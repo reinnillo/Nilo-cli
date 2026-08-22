@@ -1,0 +1,90 @@
+import { mkdir, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { assertObject, assertString, assertStringArray, readJson, writeJsonAtomic } from "./json.mjs";
+import { exists, harnessPaths, resolveProject, safeRelativePath } from "./paths.mjs";
+import { withLock } from "./lock.mjs";
+
+const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+const RISKS = new Set(["docs", "low", "medium", "high", "critical"]);
+const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
+
+function now() {
+  return new Date().toISOString();
+}
+
+function normalizePaths(paths, label) {
+  return [...new Set(assertStringArray(paths ?? [], label).map((path) => safeRelativePath(path, label)))].sort();
+}
+
+export function validateWorkItem(value) {
+  const item = assertObject(value, "work-item");
+  assertString(item.id, "work-item.id", { pattern: ID });
+  assertString(item.goal, "work-item.goal", { min: 12 });
+  if (!STATUSES.has(item.status)) throw new Error(`work-item.status desconocido: ${item.status}`);
+  if (!RISKS.has(item.risk)) throw new Error(`work-item.risk desconocido: ${item.risk}`);
+  normalizePaths(item.read_set, "work-item.read_set");
+  normalizePaths(item.write_set, "work-item.write_set");
+  assertStringArray(item.acceptance ?? [], "work-item.acceptance");
+  assertStringArray(item.tests ?? [], "work-item.tests");
+  if (item.human_gate !== null && typeof item.human_gate !== "string") throw new Error("work-item.human_gate debe ser string o null");
+  return item;
+}
+
+export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null }) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  if (!(await exists(paths.config))) throw new Error("Project Harness no esta instalado");
+  const item = validateWorkItem({
+    $schema: "../schema/work-item.schema.json",
+    schema_version: "1.0.0",
+    id,
+    goal,
+    status: "READY",
+    risk,
+    read_set: normalizePaths(readSet, "read_set"),
+    write_set: normalizePaths(writeSet, "write_set"),
+    acceptance,
+    tests,
+    human_gate: humanGate,
+    created_at: now(),
+    updated_at: now(),
+  });
+  await mkdir(paths.queue, { recursive: true });
+  const path = join(paths.queue, `${item.id}.json`);
+  return withLock(paths.locks, "control", async () => {
+    if (await exists(path)) throw new Error(`El work-item ya existe: ${item.id}`);
+    await writeJsonAtomic(path, item);
+    return item;
+  });
+}
+
+export async function listWorkItems(project = ".") {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  if (!(await exists(paths.queue))) return [];
+  const names = (await readdir(paths.queue)).filter((name) => name.endsWith(".json")).sort();
+  const items = [];
+  for (const name of names) items.push(validateWorkItem(JSON.parse(await readFile(join(paths.queue, name), "utf8"))));
+  return items;
+}
+
+export async function getWorkItem(root, id) {
+  assertString(id, "id", { pattern: ID });
+  const path = join(harnessPaths(root).queue, `${id}.json`);
+  if (!(await exists(path))) throw new Error(`Work-item inexistente: ${id}`);
+  return { path, item: validateWorkItem(await readJson(path)) };
+}
+
+export async function updateWorkItem(root, id, update) {
+  const { path, item } = await getWorkItem(root, id);
+  const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
+  await writeJsonAtomic(path, next);
+  return next;
+}
+
+export const workItemConstants = Object.freeze({ risks: [...RISKS], statuses: [...STATUSES] });
+
+export function newRunId() {
+  return `run-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
+}

@@ -1,0 +1,250 @@
+import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "./install.mjs";
+import { doctor } from "./doctor.mjs";
+import { validateProject } from "./validate.mjs";
+import { addWorkItem, listWorkItems } from "./work-items.mjs";
+import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
+import { generateCurrent, readContext } from "./handoff.mjs";
+import { readHistory, recordHistory } from "./history.mjs";
+import { buildQualityPlan } from "./quality.mjs";
+import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
+import { closeProject, prepareClose } from "./close.mjs";
+import { uninstallGenerated } from "./uninstall.mjs";
+
+const help = `Project Harness 1.0.0
+
+Uso:
+  project-harness init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--dry-run]
+  project-harness mount [mismas opciones que init]
+  project-harness docs:ensure [--project PATH] [--dry-run]
+  project-harness doctor [--project PATH]
+  project-harness validate [--project PATH]
+  project-harness status [--project PATH]
+  project-harness context [--project PATH]
+  project-harness generate [--project PATH]
+  project-harness work:add --id ID --goal TEXT [--risk LEVEL] [--read PATH] [--write PATH]
+  project-harness work:list [--project PATH]
+  project-harness claim --id ID --owner OWNER --role ROLE [--ttl SECONDS]
+  project-harness heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
+  project-harness release --id ID --claim-id UUID --owner OWNER
+  project-harness claims [--project PATH]
+  project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
+  project-harness history --id ID [--project PATH]
+  project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID]
+  project-harness audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
+  project-harness audit:verify --audit-receipt PATH [--id ID] [--head SHA]
+  project-harness close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
+  project-harness close --proposal PATH [--apply]
+  project-harness uninstall --project PATH [--apply]
+
+Reglas de instalacion:
+  - crea solamente archivos faltantes;
+  - nunca sobrescribe documentacion o configuracion existente;
+  - Git no es obligatorio para bootstrap;
+  - el modo inicial es observe, sin gates sobre deuda preexistente.
+`;
+
+function parseArgs(args) {
+  const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [] };
+  for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--dry-run") options.dryRun = true;
+    else if (arg === "--apply") options.apply = true;
+    else if (arg === "--project") options.project = args[++index];
+    else if (arg === "--name") options.name = args[++index];
+    else if (arg === "--docs-profile") options.docsProfile = args[++index];
+    else if (arg === "--id") options.id = args[++index];
+    else if (arg === "--goal") options.goal = args[++index];
+    else if (arg === "--risk") options.risk = args[++index];
+    else if (arg === "--read") options.readSet.push(args[++index]);
+    else if (arg === "--write") options.writeSet.push(args[++index]);
+    else if (arg === "--accept") options.acceptance.push(args[++index]);
+    else if (arg === "--test") options.tests.push(args[++index]);
+    else if (arg === "--human-gate") options.humanGate = args[++index];
+    else if (arg === "--owner") options.owner = args[++index];
+    else if (arg === "--claim-id") options.claimId = args[++index];
+    else if (arg === "--ttl") options.ttlSeconds = Number(args[++index]);
+    else if (arg === "--role") options.role = args[++index];
+    else if (arg === "--outcome") options.outcome = args[++index];
+    else if (arg === "--agent-id") options.agentId = args[++index];
+    else if (arg === "--run-id") options.runId = args[++index];
+    else if (arg === "--reason") options.reason = args[++index];
+    else if (arg === "--evidence") options.evidence.push(args[++index]);
+    else if (arg === "--base") options.base = args[++index];
+    else if (arg === "--head") options.head = args[++index];
+    else if (arg === "--behavior") options.behavior = args[++index];
+    else if (arg === "--environment") options.environment = args[++index];
+    else if (arg === "--verdict") options.verdict = args[++index];
+    else if (arg === "--auditor-agent") options.auditorAgent = args[++index];
+    else if (arg === "--quality-plan") options.qualityPlan = args[++index];
+    else if (arg === "--audit-receipt") options.auditReceipt = args[++index];
+    else if (arg === "--proposal") options.proposal = args[++index];
+    else if (arg === "--help" || arg === "-h") options.help = true;
+    else throw new Error(`Argumento desconocido: ${arg}`);
+  }
+  return { command, options };
+}
+
+function printJson(value) {
+  console.log(JSON.stringify(value, null, 2));
+}
+
+function printInstall(plan, result) {
+  const verb = result.dryRun ? "CREARIA" : "CREADO";
+  console.log(`${verb}: ${result.created.length}`);
+  for (const path of result.created) console.log(`  + ${path}`);
+  console.log(`PRESERVADO: ${result.preserved.length}`);
+  for (const path of result.preserved) console.log(`  = ${path}`);
+  console.log(`Proyecto: ${plan.root}`);
+}
+
+export async function runCli(args) {
+  const { command, options } = parseArgs(args);
+  if (options.help || command === "help") {
+    console.log(help);
+    return;
+  }
+
+  if (command === "init" || command === "mount") {
+    const plan = await buildInstallPlan(options);
+    const result = await applyInstallPlan(plan, options);
+    printInstall(plan, result);
+    return;
+  }
+
+  if (command === "docs:ensure") {
+    let config;
+    try {
+      config = await readHarnessConfig(options.project);
+    } catch {
+      config = null;
+    }
+    const plan = await buildInstallPlan({
+      ...options,
+      docsOnly: true,
+      docsProfile: options.docsProfile ?? config?.documentation?.profile ?? "standard",
+      name: options.name ?? config?.project?.name,
+    });
+    const result = await applyInstallPlan(plan, options);
+    printInstall(plan, result);
+    return;
+  }
+
+  if (command === "doctor") {
+    const report = await doctor(options.project);
+    for (const check of report.checks) console.log(`${check.status.padEnd(4)} ${check.id}: ${check.detail}`);
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "validate") {
+    const report = await validateProject(options.project);
+    for (const error of report.errors) console.log(`FAIL ${error}`);
+    for (const warning of report.warnings) console.log(`WARN ${warning}`);
+    if (report.ok) console.log(`PASS harness valido: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
+    else process.exitCode = 1;
+    return;
+  }
+
+  if (command === "status") {
+    const report = await validateProject(options.project);
+    const items = await listWorkItems(options.project);
+    const claims = await listClaims(options.project);
+    printJson({ ok: report.ok, errors: report.errors, warnings: report.warnings, work_items: items.map(({ id, status, risk, goal }) => ({ id, status, risk, goal })), claims });
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "context") {
+    console.log(await readContext(options.project));
+    return;
+  }
+
+  if (command === "generate") {
+    const generated = await generateCurrent(options.project);
+    printJson(generated.current);
+    return;
+  }
+
+  if (command === "work:add") {
+    const item = await addWorkItem(options);
+    await generateCurrent(options.project);
+    printJson(item);
+    return;
+  }
+
+  if (command === "work:list") {
+    printJson(await listWorkItems(options.project));
+    return;
+  }
+
+  if (command === "claim") {
+    const claim = await claimWorkItem(options);
+    await generateCurrent(options.project);
+    printJson(claim);
+    return;
+  }
+
+  if (command === "heartbeat") {
+    printJson(await heartbeatClaim(options));
+    return;
+  }
+
+  if (command === "release") {
+    const result = await releaseClaim(options);
+    await generateCurrent(options.project);
+    printJson(result);
+    return;
+  }
+
+  if (command === "claims") {
+    printJson(await listClaims(options.project));
+    return;
+  }
+
+  if (command === "history:record") {
+    const result = await recordHistory(options);
+    await generateCurrent(options.project);
+    printJson(result);
+    return;
+  }
+
+  if (command === "history") {
+    printJson(await readHistory(options.project, options.id));
+    return;
+  }
+
+  if (command === "quality:plan") {
+    printJson(await buildQualityPlan(options));
+    return;
+  }
+
+  if (command === "audit:create") {
+    printJson(await createAuditReceipt(options));
+    return;
+  }
+
+  if (command === "audit:verify") {
+    printJson(await verifyAuditReceipt(options.project, options.auditReceipt, options));
+    return;
+  }
+
+  if (command === "close:prepare") {
+    printJson(await prepareClose(options));
+    return;
+  }
+
+  if (command === "close") {
+    const result = await closeProject(options);
+    printJson(result);
+    if (!result.valid) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "uninstall") {
+    printJson(await uninstallGenerated(options));
+    return;
+  }
+
+  throw new Error(`Comando desconocido: ${command}`);
+}

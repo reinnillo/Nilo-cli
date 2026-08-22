@@ -1,0 +1,24 @@
+{
+  "name": "portable-project-harness",
+  "version": "1.0.0",
+  "description": "Harness portable para gobernar proyectos nuevos, existentes y en produccion.",
+  "type": "module",
+  "bin": {
+    "project-harness": "./bin/project-harness.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "templates",
+    "README.md",
+    "docs"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "check": "node --test && node ./bin/project-harness.mjs --help"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "license": "UNLICENSED"
+}

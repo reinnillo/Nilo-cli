@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/config-1.0.0.json",
+  "title": "Project Harness configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"],
+  "properties": {
+    "$schema": { "const": "./schema/config.schema.json" },
+    "schema_version": { "const": "1.0.0" },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": { "name": { "type": "string", "minLength": 1 } }
+    },
+    "adoption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "baseline", "enforce_existing_debt"],
+      "properties": {
+        "mode": { "enum": ["observe", "advisory", "enforce", "governed"] },
+        "baseline": { "type": "string", "minLength": 1 },
+        "enforce_existing_debt": { "type": "boolean" }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["docs", "current", "handoff", "queue", "receipts", "runtime"],
+      "properties": {
+        "docs": { "type": "string", "minLength": 1 },
+        "current": { "const": ".harness/CURRENT.json" },
+        "handoff": { "const": ".harness/HANDOFF.md" },
+        "queue": { "const": ".harness/queue" },
+        "receipts": { "const": ".harness/sessions" },
+        "runtime": { "const": ".harness/runtime" }
+      }
+    },
+    "documentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "create_missing_only", "required"],
+      "properties": {
+        "profile": { "enum": ["minimal", "standard"] },
+        "create_missing_only": { "const": true },
+        "required": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+      }
+    },
+    "scm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "required_for_governance", "required_for_bootstrap"],
+      "properties": {
+        "provider": { "const": "git" },
+        "required_for_governance": { "type": "boolean" },
+        "required_for_bootstrap": { "type": "boolean" }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands"],
+      "properties": {
+        "commands": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["docs", "low", "medium", "high", "critical"],
+          "properties": {
+            "docs": { "$ref": "#/$defs/commands" },
+            "low": { "$ref": "#/$defs/commands" },
+            "medium": { "$ref": "#/$defs/commands" },
+            "high": { "$ref": "#/$defs/commands" },
+            "critical": { "$ref": "#/$defs/commands" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "commands": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+  }
+}

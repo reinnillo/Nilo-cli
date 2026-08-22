@@ -1,0 +1,14 @@
+# Pruebas
+
+```bash
+npm test
+npm run check
+npm pack --dry-run
+```
+
+La suite cubre proyecto vacío, brownfield con `docs` humano, dry-run, idempotencia, path traversal,
+carreras de creación, uninstall seguro, work-items, handoff, claims, ownership, workflow de alto riesgo,
+quality plan, auditor independiente, CAS y cierre.
+
+Antes de publicar se debe probar Node 20/22/24 en Linux y Windows. Docker sólo es un entorno de prueba;
+no es dependencia del producto.

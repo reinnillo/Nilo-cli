@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile, access } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
+import { doctor } from "../src/doctor.mjs";
+import { documentationProfiles } from "../src/catalog.mjs";
+import { createFileSafely } from "../src/files.mjs";
+import { uninstallGenerated } from "../src/uninstall.mjs";
+
+async function fixture(name = "project with spaces") {
+  const parent = await mkdtemp(join(tmpdir(), "project-harness-"));
+  const root = join(parent, name);
+  await mkdir(root);
+  return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+test("monta harness y documentacion estandar en un proyecto vacio", async (t) => {
+  const { root, cleanup } = await fixture();
+  t.after(cleanup);
+  const plan = await buildInstallPlan({ project: root, name: "Example" });
+  const result = await applyInstallPlan(plan);
+  assert.ok(result.created.includes("docs/ARCHITECTURE.md"));
+  assert.ok(result.created.includes("docs/adr/README.md"));
+  assert.ok(result.created.includes(".harness/config.json"));
+  assert.match(await readFile(join(root, "docs", "PROJECT.md"), "utf8"), /Example/);
+  assert.equal((await doctor(root)).ok, true);
+  assert.equal(
+    result.created.filter((path) => path.startsWith("docs/")).length,
+    documentationProfiles.standard.length,
+  );
+  for (const document of documentationProfiles.standard) {
+    const source = await readFile(join(root, "docs", document), "utf8");
+    assert.match(source, /DOC-ID:/, document);
+    assert.match(source, /## Navegacion/, document);
+    assert.match(source, /rg -n/, document);
+  }
+  const index = await readFile(join(root, "docs", "README.md"), "utf8");
+  for (const document of documentationProfiles.standard) {
+    assert.ok(index.includes(document), `${document} debe aparecer en el indice`);
+  }
+});
+
+test("preserva byte a byte documentos existentes", async (t) => {
+  const { root, cleanup } = await fixture("brownfield");
+  t.after(cleanup);
+  await mkdir(join(root, "docs"));
+  await writeFile(join(root, "docs", "ARCHITECTURE.md"), "ARQUITECTURA EXISTENTE\n", "utf8");
+  const plan = await buildInstallPlan({ project: root });
+  const result = await applyInstallPlan(plan);
+  assert.ok(result.created.includes(".harness/docs/ARCHITECTURE.md"));
+  assert.equal(await readFile(join(root, "docs", "ARCHITECTURE.md"), "utf8"), "ARQUITECTURA EXISTENTE\n");
+  const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
+  assert.equal(config.paths.docs, ".harness/docs");
+  assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /\.harness\/docs\/STATUS\.md/);
+});
+
+test("dry-run no escribe ningun archivo", async (t) => {
+  const { root, cleanup } = await fixture("dry-run");
+  t.after(cleanup);
+  const plan = await buildInstallPlan({ project: root });
+  const result = await applyInstallPlan(plan, { dryRun: true });
+  assert.ok(result.created.length > 0);
+  await assert.rejects(access(join(root, "docs", "README.md")));
+  await assert.rejects(access(join(root, ".harness", "config.json")));
+});
+
+test("segundo montaje es idempotente", async (t) => {
+  const { root, cleanup } = await fixture("idempotent");
+  t.after(cleanup);
+  const first = await buildInstallPlan({ project: root });
+  await applyInstallPlan(first);
+  const second = await buildInstallPlan({ project: root });
+  const result = await applyInstallPlan(second);
+  assert.equal(result.created.length, 0);
+  assert.equal(result.preserved.length, second.actions.length);
+});
+
+test("docs-only reconstruye un documento faltante sin tocar el harness", async (t) => {
+  const { root, cleanup } = await fixture("docs-only");
+  t.after(cleanup);
+  const plan = await buildInstallPlan({ project: root, docsOnly: true, docsProfile: "minimal" });
+  const result = await applyInstallPlan(plan);
+  assert.ok(result.created.includes("docs/STATUS.md"));
+  assert.equal(result.created.some((path) => path.startsWith(".harness/")), false);
+  await assert.rejects(access(join(root, ".harness", "config.json")));
+});
+
+test("una carpeta docs preexistente nunca recibe archivos del harness", async (t) => {
+  const { root, cleanup } = await fixture("existing-docs");
+  t.after(cleanup);
+  await mkdir(join(root, "docs"));
+  await writeFile(join(root, "docs", "README.md"), "INDICE PROPIO\n", "utf8");
+  const plan = await buildInstallPlan({ project: root, name: "Existing" });
+  await applyInstallPlan(plan);
+  assert.equal(await readFile(join(root, "docs", "README.md"), "utf8"), "INDICE PROPIO\n");
+  await assert.rejects(access(join(root, "docs", "STATUS.md")));
+  assert.match(await readFile(join(root, ".harness", "docs", "STATUS.md"), "utf8"), /DOC-STATUS/);
+});
+
+test("la ruta documental configurada no puede salir del proyecto", async (t) => {
+  const { root, cleanup } = await fixture("unsafe-config");
+  t.after(cleanup);
+  await mkdir(join(root, ".harness"));
+  await writeFile(
+    join(root, ".harness", "config.json"),
+    JSON.stringify({ project: { name: "Unsafe" }, paths: { docs: "../../outside" }, documentation: { profile: "standard" } }),
+    "utf8",
+  );
+  await assert.rejects(buildInstallPlan({ project: root }), /sale del proyecto/);
+});
+
+test("creacion concurrente deja exactamente un ganador y nunca sobrescribe", async (t) => {
+  const { root, cleanup } = await fixture("concurrent");
+  t.after(cleanup);
+  const target = join(root, "docs", "STATUS.md");
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, index) => createFileSafely(target, `candidate-${index}\n`)),
+  );
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.match(await readFile(target, "utf8"), /^candidate-\d+\n$/);
+});
+
+test("uninstall es dry-run y preserva cualquier archivo modificado", async (t) => {
+  const { root, cleanup } = await fixture("uninstall");
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const projectDoc = join(root, "docs", "PROJECT.md");
+  await writeFile(projectDoc, "documento humano\n", "utf8");
+  const preview = await uninstallGenerated({ project: root });
+  assert.equal(preview.applied, false);
+  assert.ok(preview.actions.some((entry) => entry.path === "docs/PROJECT.md" && entry.action === "preserve_modified"));
+  assert.match(await readFile(projectDoc, "utf8"), /documento humano/);
+  const result = await uninstallGenerated({ project: root, apply: true });
+  assert.ok(result.preserved.includes("docs/PROJECT.md"));
+  assert.match(await readFile(projectDoc, "utf8"), /documento humano/);
+});

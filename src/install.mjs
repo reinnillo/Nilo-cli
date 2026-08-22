@@ -1,0 +1,222 @@
+import { access, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { documentsForProfile } from "./catalog.mjs";
+import { createFileSafely } from "./files.mjs";
+import { renderDocumentation, renderTemplate } from "./templates.mjs";
+import { sha256 } from "./json.mjs";
+
+async function exists(path) {
+  try {
+    await access(path, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function repoPath(root, path) {
+  return relative(root, path).replaceAll("\\", "/");
+}
+
+function safeProjectPath(root, configuredPath, label) {
+  if (typeof configuredPath !== "string" || !configuredPath.trim()) {
+    throw new Error(`${label} debe ser una ruta relativa no vacia`);
+  }
+  const absolute = resolve(root, configuredPath);
+  const child = relative(root, absolute);
+  if (child.startsWith("..") || isAbsolute(child)) {
+    throw new Error(`${label} sale del proyecto: ${configuredPath}`);
+  }
+  return child.replaceAll("\\", "/");
+}
+
+function json(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+function initialConfig({ projectName, docsProfile, docsRoot }) {
+  return {
+    $schema: "./schema/config.schema.json",
+    schema_version: "1.0.0",
+    project: { name: projectName },
+    adoption: {
+      mode: "observe",
+      baseline: "installation",
+      enforce_existing_debt: false,
+    },
+    paths: {
+      docs: docsRoot,
+      current: ".harness/CURRENT.json",
+      handoff: ".harness/HANDOFF.md",
+      queue: ".harness/queue",
+      receipts: ".harness/sessions",
+      runtime: ".harness/runtime",
+    },
+    documentation: {
+      profile: docsProfile,
+      create_missing_only: true,
+      required: documentsForProfile(docsProfile).map((path) => `${docsRoot}/${path}`),
+    },
+    scm: {
+      provider: "git",
+      required_for_governance: true,
+      required_for_bootstrap: false,
+    },
+    quality: {
+      commands: {
+        docs: [],
+        low: [],
+        medium: [],
+        high: [],
+        critical: [],
+      },
+    },
+  };
+}
+
+function initialCurrent(projectName, date) {
+  return {
+    $schema: "./schema/current.schema.json",
+    schema_version: "1.0.0",
+    updated_at: `${date}T00:00:00.000Z`,
+    project: { name: projectName },
+    adoption_mode: "observe",
+    status: "READY-FOR-INVENTORY",
+    goal: "Inventariar el proyecto y acordar el primer work-item sin cambiar comportamiento existente.",
+    human_gate: null,
+    work_item_id: null,
+  };
+}
+
+export async function buildInstallPlan({
+  project = ".",
+  name,
+  docsProfile,
+  date = new Date().toISOString().slice(0, 10),
+  docsOnly = false,
+} = {}) {
+  const root = resolve(project);
+  if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
+  const configPath = join(root, ".harness", "config.json");
+  let existingConfig = null;
+  if (await exists(configPath)) {
+    try {
+      existingConfig = JSON.parse(await readFile(configPath, "utf8"));
+    } catch {
+      throw new Error(`La configuracion existente no contiene JSON valido: ${configPath}`);
+    }
+  }
+  const projectName = name?.trim() || existingConfig?.project?.name || basename(root);
+  if (!projectName) throw new Error("El nombre del proyecto no puede estar vacio");
+  const effectiveDocsProfile = docsProfile ?? existingConfig?.documentation?.profile ?? "standard";
+  const selectedDocsRoot = existingConfig?.paths?.docs ?? ((await exists(join(root, "docs"))) ? ".harness/docs" : "docs");
+  const docsRoot = safeProjectPath(root, selectedDocsRoot, "paths.docs");
+  const context = { projectName, docsProfile: effectiveDocsProfile, date, docsRoot };
+  const candidates = [];
+  const profileDocuments = documentsForProfile(effectiveDocsProfile);
+
+  for (const document of profileDocuments) {
+    candidates.push({
+      path: join(root, docsRoot, document),
+      content: await renderDocumentation(document, context, profileDocuments),
+      kind: "documentation",
+    });
+  }
+
+  if (!docsOnly) {
+    candidates.push(
+      {
+        path: join(root, ".harness", "config.json"),
+        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot })),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "CURRENT.json"),
+        content: json(initialCurrent(projectName, date)),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "HANDOFF.md"),
+        content: await renderTemplate("harness/HANDOFF.md", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "config.schema.json"),
+        content: await renderTemplate("harness/config.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "current.schema.json"),
+        content: await renderTemplate("harness/current.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "work-item.schema.json"),
+        content: await renderTemplate("harness/work-item.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", ".gitignore"),
+        content: await renderTemplate("harness/.gitignore", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, "AGENTS.md"),
+        content: await renderTemplate("root/AGENTS.md", context),
+        kind: "integration",
+      },
+    );
+  }
+
+  const actions = [];
+  for (const candidate of candidates) {
+    actions.push({
+      ...candidate,
+      relativePath: repoPath(root, candidate.path),
+      action: (await exists(candidate.path)) ? "preserve" : "create",
+    });
+  }
+  if (!docsOnly) {
+    const managed = actions
+      .filter((action) => action.action === "create")
+      .map((action) => ({ path: action.relativePath, sha256: sha256(action.content), kind: action.kind }));
+    const manifestPath = join(root, ".harness", "manifest.json");
+    actions.push({
+      path: manifestPath,
+      relativePath: repoPath(root, manifestPath),
+      content: json({
+        schema_version: "1.0.0",
+        product: { name: "portable-project-harness", version: "0.2.0" },
+        installed_at: `${date}T00:00:00.000Z`,
+        docs_root: docsRoot,
+        managed,
+      }),
+      kind: "harness",
+      action: (await exists(manifestPath)) ? "preserve" : "create",
+    });
+  }
+  return { root, projectName, docsProfile, actions };
+}
+
+export async function applyInstallPlan(plan, { dryRun = false } = {}) {
+  const result = { created: [], preserved: [], dryRun };
+  for (const action of plan.actions) {
+    if (action.action === "preserve") {
+      result.preserved.push(action.relativePath);
+      continue;
+    }
+    if (dryRun) {
+      result.created.push(action.relativePath);
+      continue;
+    }
+    const created = await createFileSafely(action.path, action.content);
+    (created ? result.created : result.preserved).push(action.relativePath);
+  }
+  return result;
+}
+
+export async function readHarnessConfig(project = ".") {
+  const path = join(resolve(project), ".harness", "config.json");
+  return JSON.parse(await readFile(path, "utf8"));
+}

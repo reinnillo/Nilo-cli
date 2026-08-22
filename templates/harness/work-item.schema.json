@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/work-item-1.0.0.json",
+  "title": "Project Harness work item",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "human_gate", "created_at", "updated_at"],
+  "properties": {
+    "$schema": { "const": "../schema/work-item.schema.json" },
+    "schema_version": { "const": "1.0.0" },
+    "id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
+    "goal": { "type": "string", "minLength": 12 },
+    "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"] },
+    "risk": { "enum": ["docs", "low", "medium", "high", "critical"] },
+    "read_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "write_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "acceptance": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "tests": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "human_gate": { "type": ["string", "null"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

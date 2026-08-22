@@ -1,0 +1,21 @@
+# Documentacion de {{PROJECT_NAME}}
+
+Este directorio es la memoria mantenible del proyecto. Fue inicializado el {{DATE}} con el perfil
+`{{DOCS_PROFILE}}`. Los documentos existentes nunca son reemplazados por Project Harness.
+
+## Mapa
+
+- [PROJECT.md](PROJECT.md): propósito, usuarios, alcance e invariantes.
+- [STATUS.md](STATUS.md): estado actual, evidencia y siguiente trabajo.
+- [ROADMAP.md](ROADMAP.md): resultados futuros y dependencias.
+- [ARCHITECTURE.md](ARCHITECTURE.md): componentes, límites y decisiones técnicas.
+- [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md): reglas para cambios seguros.
+- [TESTING.md](TESTING.md): estrategia y comandos reales de verificación.
+- [SECURITY.md](SECURITY.md): activos, amenazas, controles y respuesta.
+- [ENVIRONMENTS.md](ENVIRONMENTS.md): entornos y configuración, sin secretos.
+- [DEPLOYMENT.md](DEPLOYMENT.md): build, release, rollout y rollback.
+- [OPERATIONS.md](OPERATIONS.md): observabilidad, incidentes y continuidad.
+- [adr/README.md](adr/README.md): registro de decisiones transversales.
+
+Elimina del índice únicamente enlaces que no apliquen al perfil elegido; conserva una sola fuente
+canónica para cada tema.

@@ -1,0 +1,85 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { documentationProfiles } from "./catalog.mjs";
+import { sha256 } from "./json.mjs";
+import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
+import { listClaims } from "./claims.mjs";
+import { listWorkItems, validateWorkItem } from "./work-items.mjs";
+import { renderHandoff, selectCurrent } from "./handoff.mjs";
+
+function check(condition, id, detail, errors) {
+  if (!condition) errors.push(`${id}: ${detail}`);
+}
+
+function exactKeys(value, expected, label, errors) {
+  const actual = Object.keys(value ?? {}).sort();
+  const wanted = [...expected].sort();
+  check(JSON.stringify(actual) === JSON.stringify(wanted), label, `campos ${actual.join(", ")} != ${wanted.join(", ")}`, errors);
+}
+
+export async function validateProject(project = ".") {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  const errors = [];
+  const warnings = [];
+  for (const [id, path] of Object.entries({ config: paths.config, current: paths.current, handoff: paths.handoff, manifest: paths.manifest })) {
+    check(await exists(path), id, `falta ${path}`, errors);
+  }
+  if (errors.length) return { root, ok: false, errors, warnings, counts: {} };
+
+  let config;
+  let current;
+  let manifest;
+  try { config = JSON.parse(await readFile(paths.config, "utf8")); } catch (error) { errors.push(`config-json: ${error.message}`); }
+  try { current = JSON.parse(await readFile(paths.current, "utf8")); } catch (error) { errors.push(`current-json: ${error.message}`); }
+  try { manifest = JSON.parse(await readFile(paths.manifest, "utf8")); } catch (error) { errors.push(`manifest-json: ${error.message}`); }
+  if (!config || !current || !manifest) return { root, ok: false, errors, warnings, counts: {} };
+
+  exactKeys(config, ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"], "config-fields", errors);
+  check(config.schema_version === "1.0.0", "config-version", config.schema_version, errors);
+  check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
+  check(["minimal", "standard"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
+  let docsRoot;
+  try { docsRoot = safeRelativePath(config.paths?.docs, "paths.docs"); } catch (error) { errors.push(`docs-root: ${error.message}`); }
+  if (docsRoot) {
+    const expectedDocs = documentationProfiles[config.documentation.profile].map((path) => `${docsRoot}/${path}`);
+    check(JSON.stringify(config.documentation.required) === JSON.stringify(expectedDocs), "docs-required", "no coincide con el perfil y docs root", errors);
+    for (const path of expectedDocs) check(await exists(underRoot(root, path)), "documentation", `falta ${path}`, errors);
+    if (docsRoot !== "docs" && await exists(join(root, "docs"))) warnings.push(`docs humano preservado; catálogo del harness en ${docsRoot}`);
+  }
+
+  const items = [];
+  try { items.push(...await listWorkItems(root)); } catch (error) { errors.push(`queue: ${error.message}`); }
+  for (const item of items) {
+    try { validateWorkItem(item); } catch (error) { errors.push(`${item.id ?? "work-item"}: ${error.message}`); }
+  }
+  const active = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR"].includes(item.status));
+  check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
+  const selected = selectCurrent(items);
+  check(current.work_item_id === (selected?.id ?? null), "current-work-item", `${current.work_item_id} != ${selected?.id ?? null}`, errors);
+  if (selected) {
+    check(current.status === selected.status, "current-status", `${current.status} != ${selected.status}`, errors);
+    check(current.goal === selected.goal, "current-goal", "no coincide con work-item", errors);
+  }
+  const expectedHandoff = renderHandoff(config.project.name, config.paths.docs, selected);
+  check(await readFile(paths.handoff, "utf8") === expectedHandoff, "handoff", "no coincide con estado/queue; ejecuta generate", errors);
+
+  try {
+    const claims = await listClaims(root);
+    for (const claim of claims) {
+      check(items.some((item) => item.id === claim.work_item_id), "claim-work-item", claim.work_item_id, errors);
+      check(Date.parse(claim.expires_at) > Date.now(), "claim-expiry", claim.work_item_id, errors);
+    }
+  } catch (error) { errors.push(`claims: ${error.message}`); }
+
+  for (const entry of manifest.managed ?? []) {
+    const path = underRoot(root, entry.path);
+    if (!(await exists(path))) {
+      warnings.push(`managed missing: ${entry.path}`);
+      continue;
+    }
+    const actual = sha256(await readFile(path));
+    if (actual !== entry.sha256) warnings.push(`managed modified: ${entry.path}`);
+  }
+  return { root, ok: errors.length === 0, errors, warnings, counts: { documents: config.documentation.required.length, work_items: items.length } };
+}

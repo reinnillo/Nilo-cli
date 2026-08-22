@@ -1,0 +1,57 @@
+import { access, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+
+export async function exists(path) {
+  try {
+    await access(path, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveProject(project = ".") {
+  const root = resolve(project);
+  if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
+  return realpath(root);
+}
+
+export function safeRelativePath(path, label = "ruta") {
+  if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
+  const normalized = path.replaceAll("\\", "/");
+  if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
+    throw new Error(`${label} debe permanecer dentro del proyecto: ${path}`);
+  }
+  const resolved = resolve("/project", normalized);
+  const child = relative("/project", resolved);
+  if (child.startsWith("..") || isAbsolute(child)) throw new Error(`${label} sale del proyecto: ${path}`);
+  return child.split(sep).join("/");
+}
+
+export function underRoot(root, relativePath) {
+  const safe = safeRelativePath(relativePath);
+  const absolute = resolve(root, safe);
+  const child = relative(root, absolute);
+  if (child.startsWith("..") || isAbsolute(child)) throw new Error(`Ruta fuera del proyecto: ${relativePath}`);
+  return absolute;
+}
+
+export function harnessPaths(root) {
+  const harness = join(root, ".harness");
+  return {
+    root,
+    harness,
+    config: join(harness, "config.json"),
+    current: join(harness, "CURRENT.json"),
+    handoff: join(harness, "HANDOFF.md"),
+    manifest: join(harness, "manifest.json"),
+    queue: join(harness, "queue"),
+    sessions: join(harness, "sessions"),
+    runtime: join(harness, "runtime"),
+    claims: join(harness, "runtime", "claims"),
+    history: join(harness, "runtime", "history"),
+    recovery: join(harness, "runtime", "recovery"),
+    locks: join(harness, "runtime", "locks"),
+  };
+}
