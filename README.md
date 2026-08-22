@@ -3,7 +3,7 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.0.1` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
+`1.0.2` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
 otro agente, CI o persona puede usar el mismo contrato.
 
 ## Garantías
@@ -26,7 +26,7 @@ otro agente, CI o persona puede usar el mismo contrato.
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.0.1.tgz
+npm install --global ./portable-project-harness-1.0.2.tgz
 project-harness --help
 ```
 
@@ -65,6 +65,16 @@ project-harness heartbeat --project /repo --id WORK-001 --claim-id UUID --owner 
 project-harness history:record --project /repo --id WORK-001 --role developer \
   --outcome COMPLETED --agent-id dev-01 --run-id run-dev-01 --evidence "npm test PASS"
 project-harness release --project /repo --id WORK-001 --claim-id UUID --owner dev-01
+```
+
+Una tarea de planificación puede ser reclamada por el agente `planner`. Al reportar `COMPLETED`,
+queda en `AWAITING_ORCHESTRATOR` para aprobación humana u orquestada:
+
+```bash
+project-harness claim --project /repo --id PLAN-001 --owner planner-01 --role planner
+project-harness history:record --project /repo --id PLAN-001 --role planner \
+  --outcome COMPLETED --run-id run-plan-01 --agent-id planner-01 \
+  --evidence "Plan maestro y criterios de aceptación documentados"
 ```
 
 Alto/crítico continúa por auditor y orquestador. Docs/low/medium vuelve directamente al orquestador.

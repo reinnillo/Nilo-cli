@@ -112,6 +112,25 @@ test("workflow high risk exige auditor y orquestador", async (t) => {
   assert.equal((await validateProject(root)).ok, true);
 });
 
+test("planner puede reclamar una tarea y entregarla al orquestador", async (t) => {
+  const { root, cleanup } = await fixture("planner");
+  t.after(cleanup);
+  await add(root, "PLAN-001", ["docs/**"], "docs");
+  const planner = await claimWorkItem({ project: root, id: "PLAN-001", owner: "planner-01", role: "planner", ttlSeconds: 60 });
+  assert.ok(planner.claim_id);
+  await recordHistory({
+    project: root,
+    id: "PLAN-001",
+    role: "planner",
+    outcome: "COMPLETED",
+    runId: "run-plan",
+    agentId: "planner-01",
+    evidence: ["Plan maestro y criterios de aceptación documentados"],
+  });
+  assert.equal((await getWorkItem(root, "PLAN-001")).item.status, "AWAITING_ORCHESTRATOR");
+  await releaseClaim({ project: root, id: "PLAN-001", claimId: planner.claim_id, owner: "planner-01" });
+});
+
 test("validate detecta handoff manipulado", async (t) => {
   const { root, cleanup } = await fixture("tamper");
   t.after(cleanup);

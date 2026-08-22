@@ -14,6 +14,11 @@ function destination(item, role, outcome, counters) {
     if (outcome !== "COMPLETED") throw new Error("developer solo puede devolver COMPLETED o BLOCKED");
     return ["high", "critical"].includes(item.risk) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
   }
+  if (role === "planner") {
+    if (outcome === "BLOCKED") return "BLOCKED";
+    if (outcome !== "COMPLETED") throw new Error("planner solo puede devolver COMPLETED o BLOCKED");
+    return "AWAITING_ORCHESTRATOR";
+  }
   if (role === "auditor") {
     if (outcome === "PASS") return "AWAITING_ORCHESTRATOR";
     if (outcome === "BLOCKED") return "BLOCKED";
@@ -33,7 +38,7 @@ function destination(item, role, outcome, counters) {
 }
 
 function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role.endsWith("maintainer");
+  if (item.status === "IN_PROGRESS") return role === "developer" || role === "planner" || role.endsWith("maintainer");
   if (item.status === "AWAITING_AUDIT") return role === "auditor";
   if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
   if (item.status === "BLOCKED") return role === "debugger" || role === "orchestrator";

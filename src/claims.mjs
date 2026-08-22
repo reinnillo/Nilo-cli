@@ -45,8 +45,8 @@ async function activeClaims(paths, at = Date.now()) {
 }
 
 function allowedRole(status, role) {
-  if (status === "READY") return role === "developer" || role.endsWith("maintainer");
-  if (status === "IN_PROGRESS") return role === "developer" || role.endsWith("maintainer");
+  if (status === "READY") return role === "developer" || role === "planner" || role.endsWith("maintainer");
+  if (status === "IN_PROGRESS") return role === "developer" || role === "planner" || role.endsWith("maintainer");
   if (status === "AWAITING_AUDIT") return role === "auditor";
   if (status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
