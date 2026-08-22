@@ -9,8 +9,9 @@ import { buildQualityPlan } from "./quality.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
 import { closeProject, prepareClose } from "./close.mjs";
 import { uninstallGenerated } from "./uninstall.mjs";
+import { VERSION } from "./version.mjs";
 
-const help = `Project Harness 1.0.0
+const help = `Project Harness ${VERSION}
 
 Uso:
   project-harness init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--dry-run]

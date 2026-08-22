@@ -5,6 +5,7 @@ import { documentsForProfile } from "./catalog.mjs";
 import { createFileSafely } from "./files.mjs";
 import { renderDocumentation, renderTemplate } from "./templates.mjs";
 import { sha256 } from "./json.mjs";
+import { PRODUCT_NAME, VERSION } from "./version.mjs";
 
 async function exists(path) {
   try {
@@ -158,7 +159,7 @@ export async function buildInstallPlan({
       },
       {
         path: join(root, ".harness", ".gitignore"),
-        content: await renderTemplate("harness/.gitignore", context),
+        content: await renderTemplate("harness/runtime.gitignore", context),
         kind: "harness",
       },
       {
@@ -187,7 +188,7 @@ export async function buildInstallPlan({
       relativePath: repoPath(root, manifestPath),
       content: json({
         schema_version: "1.0.0",
-        product: { name: "portable-project-harness", version: "0.2.0" },
+        product: { name: PRODUCT_NAME, version: VERSION },
         installed_at: `${date}T00:00:00.000Z`,
         docs_root: docsRoot,
         managed,

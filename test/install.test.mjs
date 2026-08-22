@@ -8,6 +8,8 @@ import { doctor } from "../src/doctor.mjs";
 import { documentationProfiles } from "../src/catalog.mjs";
 import { createFileSafely } from "../src/files.mjs";
 import { uninstallGenerated } from "../src/uninstall.mjs";
+import { VERSION } from "../src/version.mjs";
+import packageJson from "../package.json" with { type: "json" };
 
 async function fixture(name = "project with spaces") {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-"));
@@ -135,4 +137,13 @@ test("uninstall es dry-run y preserva cualquier archivo modificado", async (t) =
   const result = await uninstallGenerated({ project: root, apply: true });
   assert.ok(result.preserved.includes("docs/PROJECT.md"));
   assert.match(await readFile(projectDoc, "utf8"), /documento humano/);
+});
+
+test("package, CLI y manifest comparten una sola version", async (t) => {
+  const { root, cleanup } = await fixture("version");
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root }));
+  const manifest = JSON.parse(await readFile(join(root, ".harness", "manifest.json"), "utf8"));
+  assert.equal(packageJson.version, VERSION);
+  assert.equal(manifest.product.version, VERSION);
 });
