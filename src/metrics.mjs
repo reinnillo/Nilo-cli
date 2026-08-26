@@ -5,6 +5,11 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { readTelemetry } from "./telemetry.mjs";
 
 function sum(values) { return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0); }
+function percentiles(values) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const at = (ratio) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1)] : null;
+  return { p50_ms: at(0.5), p90_ms: at(0.9), p95_ms: at(0.95) };
+}
 function counts(values) {
   const result = {};
   for (const value of values) result[value] = (result[value] ?? 0) + 1;
@@ -27,6 +32,7 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
   const totalValidations = validationEvents.length;
   const required = validationEvents.filter((event) => event.whether_required).length;
   const cacheKnown = validationEvents.filter((event) => ["hit", "miss"].includes(event.cache));
+  const resultCounts = counts(validationEvents.map((event) => event.result_status ?? (event.exit_code === 0 ? "PASS" : "FAIL")));
   const roleDuration = (role) => sum(roleEvents.filter((event) => event.role === role).map((event) => event.duration_ms));
   const perWorkItem = {};
   for (const workItemId of workItemIds.sort()) {
@@ -41,10 +47,13 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
     };
   }
   return {
-    schema_version: "1.3.0", generated_at: new Date().toISOString(), work_items: workItemIds.length,
+    schema_version: "1.4.0", generated_at: new Date().toISOString(), work_items: workItemIds.length,
     duration_total_ms: sum(Object.values(perWorkItem).map((entry) => entry.duration_ms)),
     developer_duration_ms: roleDuration("developer"), auditor_duration_ms: roleDuration("auditor"),
     validation_duration_ms: sum(validationEvents.map((event) => event.duration_ms)),
+    validation_latency: percentiles(validationEvents.map((event) => event.execution_duration_ms ?? event.duration_ms)),
+    queue_latency: percentiles(validationEvents.map((event) => event.queue_duration_ms)),
+    cycle_latency: percentiles(Object.values(perWorkItem).map((entry) => entry.duration_ms)),
     orchestration_duration_ms: roleDuration("orchestrator"), debugger_duration_ms: roleDuration("debugger"),
     first_pass_acceptance_rate: audited.length ? audited.filter((events) => events[0].outcome === "PASS").length / audited.length : null,
     cycles_per_work_item: workItemIds.length ? sum(Object.values(perWorkItem).map((entry) => entry.cycles)) / workItemIds.length : null,
@@ -55,6 +64,16 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
     required_percentage: totalValidations ? required / totalValidations : null,
     additional_percentage: totalValidations ? (totalValidations - required) / totalValidations : null,
     cache_hit_rate: cacheKnown.length ? cacheKnown.filter((event) => event.cache === "hit").length / cacheKnown.length : null,
+    result_statuses: resultCounts,
+    flaky_suspected_rate: totalValidations ? (resultCounts["FLAKY-SUSPECTED"] ?? 0) / totalValidations : null,
+    infrastructure_failure_rate: totalValidations ? (resultCounts["INFRA-FAIL"] ?? 0) / totalValidations : null,
+    build_reuse_rate: validationEvents.filter((event) => event.category === "build").length
+      ? validationEvents.filter((event) => event.category === "build" && event.evidence_reused).length / validationEvents.filter((event) => event.category === "build").length : null,
+    slo: {
+      telemetry_complete: validationEvents.every((event) => Number.isFinite(event.duration_ms) && typeof event.validation_id === "string"),
+      invalid_evidence_reuse_count: validationEvents.filter((event) => event.evidence_reused && event.exit_code !== 0).length,
+      independent_auditor_evidence: validationEvents.filter((event) => event.role === "auditor").every((event) => !event.evidence_reused || event.cache_source === "harness-evidence"),
+    },
     build_count: sum(validationEvents.map((event) => event.build_count)),
     duplicated_validation_count: validationEvents.filter((event) => event.evidence_reused).length,
     e2e_count: sum(validationEvents.map((event) => event.e2e_count)),

@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { getWorkItem } from "./work-items.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { readTelemetry } from "./telemetry.mjs";
+import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath } from "./workspace-graph.mjs";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
 const COST = Object.freeze({ lint: "low", typecheck: "low", unit: "low", harness: "low", build: "medium",
@@ -36,12 +37,6 @@ function surfacesFor(path) {
   if (/(test|spec)/.test(value)) result.add("test-code");
   if (!result.size) result.add("local-code");
   return [...result];
-}
-
-function affectedPackage(path) {
-  const parts = path.split("/");
-  if (["apps", "packages", "services"].includes(parts[0]) && parts[1]) return `${parts[0]}/${parts[1]}`;
-  return ".";
 }
 
 function categoryFor(command, explicit) {
@@ -105,14 +100,19 @@ function dependenciesFor(validation, selected) {
 }
 
 export function validationEvidenceIdentity(context, validation) {
+  const evidenceContext = context.evidence_context ?? context;
   const body = {
     logical_candidate: context.work_item_id,
     candidate_surface_sha256: validation.surface_fingerprint,
     command: validation.command,
     scope: validation.scope,
     configuration_sha256: validation.config_fingerprint,
+    dependency_sha256: validation.dependency_fingerprint,
     environment: context.environment,
     fixture: validation.fixture ?? context.fixture,
+    environment_fingerprint: evidenceContext.environment_fingerprint ?? {},
+    platform: evidenceContext.platform ?? `${process.platform}-${process.arch}`,
+    node: evidenceContext.node ?? process.version,
   };
   return { body, sha256: sha256(body) };
 }
@@ -123,9 +123,12 @@ async function validationBudget(root, risk) {
   for (const event of samples) totals.set(`${event.work_item_id}:${event.run_id}`, (totals.get(`${event.work_item_id}:${event.run_id}`) ?? 0) + event.duration_ms);
   const values = [...totals.values()].sort((a, b) => a - b);
   if (values.length >= 5) {
-    return { expected_ms: Math.ceil(values[Math.floor(values.length / 2)] * 1.5), source: "historical-p50-x1.5", sample_size: values.length, hard_timeout: false };
+    const percentile = (ratio) => values[Math.min(values.length - 1, Math.ceil(values.length * ratio) - 1)];
+    return { expected_ms: Math.ceil(percentile(0.95) * 1.15), p50_ms: percentile(0.5), p90_ms: percentile(0.9), p95_ms: percentile(0.95),
+      source: "historical-p95-plus-15-percent", sample_size: values.length, cold_start: false, hard_timeout: false };
   }
-  return { expected_ms: DEFAULT_BUDGET_MS[risk], source: "conservative-default-insufficient-history", sample_size: values.length, hard_timeout: false };
+  return { expected_ms: DEFAULT_BUDGET_MS[risk], p50_ms: null, p90_ms: null, p95_ms: null,
+    source: "conservative-cold-start", sample_size: values.length, cold_start: true, hard_timeout: false };
 }
 
 export async function buildQualityPlan({ project = ".", id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
@@ -134,21 +137,37 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   if (!base) throw new Error("quality:plan requiere --base");
   const changes = changedPaths(root, base, head);
   if (!changes.length) throw new Error(`No hay diff entre ${base} y ${head}`);
-  const classified = changes.map((change) => ({ ...change, ...pathRisk(change), surfaces: surfacesFor(change.path), package: affectedPackage(change.path) }));
+  const workspaceGraph = await buildWorkspaceGraph(root);
+  const classified = changes.map((change) => {
+    const workspace = packageForPath(workspaceGraph, change.path);
+    return { ...change, ...pathRisk(change), surfaces: surfacesFor(change.path), package: workspace?.path ?? ".", workspace: workspace?.name ?? "." };
+  });
   const derivedRisk = maxRisk(classified.map((change) => change.level));
   const effectiveRisk = maxRisk([derivedRisk, item.risk]);
   const config = await readHarnessConfig(root);
   const validationSurface = [...new Set(classified.flatMap((change) => change.surfaces))].sort();
+  const affectedWorkspaces = affectedWorkspaceNames(workspaceGraph, changes.map((change) => change.path));
   const affectedPackages = [...new Set(classified.map((change) => change.package))].sort();
   const definitions = validationDefinitions(config, effectiveRisk);
   const candidateHead = candidate(root, head);
+  const environmentAllowlist = [...new Set(config.quality?.evidence?.environment_allowlist ?? [])].sort();
+  const environmentFingerprint = Object.fromEntries(environmentAllowlist.map((name) => [name, process.env[name] === undefined ? null : sha256(process.env[name])]));
   const selected = definitions.map((definition) => {
     const scope = definition.scope ?? affectedPackages.join(",");
     const choice = selection(definition, validationSurface, effectiveRisk, item.acceptance);
-    const relevant = classified.filter((change) => scope === "." || scope.split(",").some((prefix) => prefix === "." || change.path.startsWith(`${prefix}/`)));
+    const scopeParts = scope.split(",");
+    const scopedNames = workspaceGraph.packages.filter((entry) => scopeParts.includes(entry.name) || scopeParts.includes(entry.path)).map((entry) => entry.name);
+    const dependencyNames = dependencyClosure(workspaceGraph, scopedNames);
+    const relevant = classified.filter((change) => scope === "." || dependencyNames.includes(change.workspace)
+      || scopeParts.some((prefix) => prefix === "." || change.path.startsWith(`${prefix}/`)));
     const files = relevant.length ? relevant : classified;
     const fingerprint = files.map((change) => ({ path: change.path, status: change.status,
       blob: change.status.startsWith("D") ? "deleted" : git(root, ["rev-parse", `${candidateHead.commit_sha}:${change.path}`], { optional: true }) ?? "missing" }));
+    const dependencyState = {
+      packages: workspaceGraph.packages.filter((entry) => dependencyNames.includes(entry.name)).map((entry) => ({ name: entry.name, manifest_sha256: entry.manifest_sha256 })),
+      lockfiles: workspaceGraph.lockfiles,
+      toolchain_files: workspaceGraph.toolchain_files,
+    };
     return {
       id: definition.id,
       category: definition.category,
@@ -158,15 +177,24 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
       trigger: choice.trigger,
       estimated_cost_class: definition.estimated_cost_class ?? COST[definition.category] ?? "medium",
       resources: [...new Set(definition.resources ?? [])].sort(),
+      cpu_units: definition.cpu_units ?? 1,
+      memory_mb: definition.memory_mb ?? 512,
+      priority: definition.priority ?? 0,
+      runner: definition.runner ?? "default",
+      retry: definition.retry ?? { infra: 0, flaky: 0 },
+      depends_on: Array.isArray(definition.depends_on) ? [...new Set(definition.depends_on)].sort() : undefined,
       service: definition.service ?? null,
       fixture: definition.fixture ?? fixture,
       selection_bucket: choice.bucket,
       surface_fingerprint: sha256(fingerprint),
+      dependency_packages: dependencyNames,
+      dependency_fingerprint: sha256(dependencyState),
       config_fingerprint: sha256(definition),
     };
   });
   for (const validation of selected) validation.depends_on = dependenciesFor(validation, selected);
-  const identityContext = { work_item_id: id, environment, fixture };
+  const identityContext = { work_item_id: id, environment, fixture, environment_fingerprint: environmentFingerprint,
+    platform: `${process.platform}-${process.arch}`, node: process.version };
   for (const validation of selected) {
     const identity = validationEvidenceIdentity(identityContext, validation);
     validation.evidence_identity = identity.sha256;
@@ -185,7 +213,9 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
     base_sha: candidate(root, base).commit_sha, head: candidateHead, risk: effectiveRisk,
     declared_risk: item.risk, derived_risk: derivedRisk, effective_risk: effectiveRisk,
     changed_files: classified.map(({ status, path }) => ({ status, path })),
-    affected_packages: affectedPackages, validation_surface: validationSurface, impact_map: classified,
+    affected_packages: affectedPackages, affected_workspaces: affectedWorkspaces, workspace_graph: workspaceGraph,
+    validation_surface: validationSurface, impact_map: classified,
+    evidence_context: { environment_fingerprint: environmentFingerprint, platform: `${process.platform}-${process.arch}`, node: process.version },
     ...buckets,
     revalidation: {
       previously_failed: [...new Set((await readTelemetry(root, id)).filter((event) => event.operation_type === "validation" && event.exit_code !== 0).map((event) => event.validation_id))].sort(),

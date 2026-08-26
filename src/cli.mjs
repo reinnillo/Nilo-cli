@@ -14,6 +14,7 @@ import { createFinding, listFindings, verifyFindings } from "./findings.mjs";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "./security.mjs";
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
+import { qualityDoctor } from "./quality-doctor.mjs";
 
 const help = `Project Harness ${VERSION}
 
@@ -38,6 +39,7 @@ Uso:
   project-harness history --id ID [--project PATH]
   project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   project-harness quality:run --quality-plan PATH --role developer|auditor --run-id ID [--additional-justification PATH] [--budget-justification PATH]
+  project-harness quality:doctor [--project PATH]
   project-harness metrics [--id ID] [--project PATH]
   project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
   project-harness finding:list --id ID [--project PATH]
@@ -259,6 +261,13 @@ export async function runCli(args) {
     const budgetJustification = options.budgetJustificationPath
       ? (await loadJustifications(options.project, [options.budgetJustificationPath]))[0] : null;
     printJson(await executeQualityPlan({ ...options, additionalJustifications, budgetJustification }));
+    return;
+  }
+
+  if (command === "quality:doctor") {
+    const report = await qualityDoctor(options.project);
+    printJson(report);
+    if (!report.ok) process.exitCode = 1;
     return;
   }
 

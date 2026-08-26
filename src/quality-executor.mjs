@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { recordTelemetry, runtimeTiming } from "./telemetry.mjs";
 import { readHistory } from "./history.mjs";
 import { validationEvidenceIdentity } from "./quality.mjs";
+import { readHarnessConfig } from "./install.mjs";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
 
@@ -20,31 +21,76 @@ export function validateAdditionalJustification(value, validationId) {
   return value;
 }
 
-export function buildValidationDag(validations) {
+export function buildValidationDag(validations, capacity = {}) {
+  const limits = { max_concurrency: capacity.max_concurrency ?? 4, cpu_units: capacity.cpu_units ?? 4, memory_mb: capacity.memory_mb ?? 4096 };
   const byId = new Map(validations.map((entry) => [entry.id, entry]));
   if (byId.size !== validations.length) throw new Error("DAG contiene validation ids duplicados");
   for (const validation of validations) {
     for (const dependency of validation.depends_on ?? []) if (!byId.has(dependency)) throw new Error(`${validation.id} depende de validación ausente ${dependency}`);
   }
-  const remaining = new Set(byId.keys());
-  const done = new Set();
+  const indegree = new Map(validations.map((entry) => [entry.id, (entry.depends_on ?? []).length]));
+  const dependents = new Map(validations.map((entry) => [entry.id, []]));
+  for (const entry of validations) for (const dependency of entry.depends_on ?? []) dependents.get(dependency).push(entry.id);
+  let ready = validations.filter((entry) => indegree.get(entry.id) === 0).map((entry) => entry.id);
   const layers = [];
-  while (remaining.size) {
-    const ready = [...remaining].filter((id) => (byId.get(id).depends_on ?? []).every((dependency) => done.has(dependency))).sort();
-    if (!ready.length) throw new Error("DAG de validación contiene un ciclo");
+  let visited = 0;
+  while (ready.length) {
+    ready.sort((a, b) => (byId.get(b).priority ?? 0) - (byId.get(a).priority ?? 0) || a.localeCompare(b));
+    const pending = [...ready];
     const waves = [];
-    for (const id of ready) {
-      const node = byId.get(id);
-      const mutable = new Set(node.resources ?? []);
-      let wave = waves.find((candidate) => [...mutable].every((resource) => !candidate.resources.has(resource)));
-      if (!wave) { wave = { ids: [], resources: new Set() }; waves.push(wave); }
-      wave.ids.push(id);
-      for (const resource of mutable) wave.resources.add(resource);
+    while (pending.length) {
+      const wave = { ids: [], resources: new Set(), cpu: 0, memory: 0 };
+      for (let index = 0; index < pending.length;) {
+        const id = pending[index];
+        const node = byId.get(id);
+        const cpu = node.cpu_units ?? 1;
+        const memory = node.memory_mb ?? 512;
+        if (cpu > limits.cpu_units || memory > limits.memory_mb) throw new Error(`${id} excede capacidad del scheduler`);
+        const conflict = (node.resources ?? []).some((resource) => wave.resources.has(resource));
+        if (!conflict && wave.ids.length < limits.max_concurrency && wave.cpu + cpu <= limits.cpu_units && wave.memory + memory <= limits.memory_mb) {
+          wave.ids.push(id); wave.cpu += cpu; wave.memory += memory;
+          for (const resource of node.resources ?? []) wave.resources.add(resource);
+          pending.splice(index, 1);
+        } else index += 1;
+      }
+      if (!wave.ids.length) throw new Error("scheduler no pudo asignar recursos");
+      waves.push(wave.ids);
     }
-    for (const wave of waves) layers.push(wave.ids);
-    for (const id of ready) { remaining.delete(id); done.add(id); }
+    const next = [];
+    for (const id of ready) {
+      visited += 1;
+      for (const dependent of dependents.get(id)) {
+        const value = indegree.get(dependent) - 1; indegree.set(dependent, value);
+        if (value === 0) next.push(dependent);
+      }
+    }
+    for (const wave of waves) layers.push(wave);
+    ready = next;
   }
-  return { nodes: [...byId.values()].sort((a, b) => a.id.localeCompare(b.id)), layers };
+  if (visited !== validations.length) throw new Error("DAG de validación contiene un ciclo");
+  return { nodes: [...byId.values()].sort((a, b) => a.id.localeCompare(b.id)), layers, capacity: limits };
+}
+
+function classifyResult(execution) {
+  if (execution.exit_code === 0) return "PASS";
+  const output = `${execution.stdout}\n${execution.stderr}`;
+  return execution.exit_code === -1 || /ECONNREFUSED|ENOSPC|EADDRINUSE|out of memory|timed? out|network|spawn/i.test(output) ? "INFRA-FAIL" : "FAIL";
+}
+
+async function runWithRetry(validation, root) {
+  const limits = validation.retry ?? {};
+  let attempts = 0;
+  let execution;
+  let status;
+  do {
+    execution = await runCommand(validation.command, root);
+    status = classifyResult(execution);
+    const allowed = status === "INFRA-FAIL" ? (limits.infra ?? 0) : (limits.flaky ?? 0);
+    if (attempts >= allowed || status === "PASS") break;
+    attempts += 1;
+  } while (true);
+  if (execution.exit_code === 0 && attempts > 0) status = "FLAKY-SUSPECTED";
+  return { ...execution, result_status: status, retry_count: attempts };
 }
 
 function runCommand(command, root) {
@@ -128,11 +174,13 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   if (budgetJustification && (typeof budgetJustification.reason !== "string" || !Array.isArray(budgetJustification.new_validations))) {
     throw new Error("budget justification requiere reason y new_validations");
   }
-  const dag = buildValidationDag(selected);
+  const scheduler = (await readHarnessConfig(root)).quality?.scheduler ?? {};
+  const dag = buildValidationDag(selected, { max_concurrency: scheduler.max_concurrency, cpu_units: scheduler.max_cpu_units, memory_mb: scheduler.max_memory_mb });
   const paths = harnessPaths(root);
   await mkdir(paths.validationEvidence, { recursive: true });
   const cycle = Math.max(1, (await readHistory(root, plan.work_item_id))?.counters?.cycles + 1 || 1);
   const results = [];
+  const resultById = new Map();
   const services = new Map();
   try {
   for (const layer of dag.layers) {
@@ -142,6 +190,17 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     }
     const layerResults = await Promise.all(layer.map(async (id) => {
       const validation = selected.find((entry) => entry.id === id);
+      const blockedBy = (validation.depends_on ?? []).filter((dependency) => !new Set(["PASS", "CACHED"]).has(resultById.get(dependency)?.result_status));
+      if (blockedBy.length) {
+        const now = new Date().toISOString();
+        await recordTelemetry(root, { schema_version: "1.4.0", event_id: `${runId}:validation:${id}:blocked`, run_id: runId,
+          work_item_id: plan.work_item_id, role, cycle, operation_type: "validation", validation_id: id,
+          category: validation.category, scope: validation.scope, command: validation.command, exit_code: null,
+          result_status: "BLOCKED", blocked_by: blockedBy, whether_required: validation.whether_required,
+          selection_reason: validation.selection_reason, evidence_reused: false, risk: plan.risk,
+          queue_duration_ms: 0, execution_duration_ms: 0, started_at: now, finished_at: now, duration_ms: 0 });
+        return { id, exit_code: null, result_status: "BLOCKED", blocked_by: blockedBy, reused: false, duration_ms: 0 };
+      }
       const identity = validationEvidenceIdentity(plan, validation);
       const evidencePath = join(paths.validationEvidence, `${identity.sha256}.json`);
       let result;
@@ -149,37 +208,40 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
       if (await exists(evidencePath)) {
         const previous = await readJson(evidencePath);
         const independent = role !== "auditor" || previous.role === "auditor";
-        if (previous.identity_sha256 === identity.sha256 && previous.exit_code === 0 && independent) { result = previous; reused = true; }
+        if (previous.identity_sha256 === identity.sha256 && previous.exit_code === 0 && [undefined, "PASS"].includes(previous.result_status) && independent) { result = previous; reused = true; }
       }
       if (!result) {
-        const execution = await runCommand(validation.command, root);
+        const execution = await runWithRetry(validation, root);
         result = {
-          schema_version: "1.3.0", identity: identity.body, identity_sha256: identity.sha256,
+          schema_version: "1.4.0", identity: identity.body, identity_sha256: identity.sha256,
           candidate_observed: plan.head, role, validation_id: id, category: validation.category, scope: validation.scope,
-          command: validation.command, exit_code: execution.exit_code, cache: parseTurboCache(`${execution.stdout}\n${execution.stderr}`),
+          command: validation.command, exit_code: execution.exit_code, result_status: execution.result_status, retry_count: execution.retry_count,
+          cache: parseTurboCache(`${execution.stdout}\n${execution.stderr}`),
           stdout: execution.stdout, stderr: execution.stderr, ...runtimeTiming(execution.started_at, execution.finished_at),
         };
         await writeJsonAtomic(evidencePath, result);
       }
       const timing = reused ? { started_at: new Date().toISOString(), finished_at: new Date().toISOString(), duration_ms: 0 } : runtimeTiming(result.started_at, result.finished_at);
       await recordTelemetry(root, {
-        schema_version: "1.3.0", event_id: `${runId}:validation:${id}:${identity.sha256}`, run_id: runId,
+        schema_version: "1.4.0", event_id: `${runId}:validation:${id}:${identity.sha256}`, run_id: runId,
         work_item_id: plan.work_item_id, role, cycle, operation_type: "validation", validation_id: id, category: validation.category,
         scope: validation.scope, command: validation.command, exit_code: result.exit_code, cache: reused ? "hit" : result.cache,
         cache_source: reused ? "harness-evidence" : "executor", whether_required: validation.whether_required,
         selection_reason: validation.selection_reason, evidence_reused: reused, evidence_identity: identity.sha256,
-        risk: plan.risk, build_count: validation.category === "build" && !reused ? 1 : 0,
+        risk: plan.risk, result_status: reused ? "CACHED" : result.result_status, retry_count: result.retry_count ?? 0,
+        queue_duration_ms: 0, execution_duration_ms: timing.duration_ms, build_count: validation.category === "build" && !reused ? 1 : 0,
         e2e_count: validation.category === "e2e" && !reused ? 1 : 0, ...timing,
       });
-      return { id, exit_code: result.exit_code, reused, evidence: safeRelativePath(evidencePath.slice(root.length + 1)), duration_ms: timing.duration_ms };
+      return { id, exit_code: result.exit_code, result_status: reused ? "CACHED" : result.result_status, retry_count: result.retry_count ?? 0,
+        reused, evidence: safeRelativePath(evidencePath.slice(root.length + 1)), duration_ms: timing.duration_ms };
     }));
     results.push(...layerResults);
-    if (layerResults.some((entry) => entry.exit_code !== 0)) break;
+    for (const result of layerResults) resultById.set(result.id, result);
   }
   } finally {
     for (const { definition, child } of [...services.values()].reverse()) await stopSharedService(definition, child, root);
   }
-  const report = { schema_version: "1.3.0", ok: results.every((entry) => entry.exit_code === 0), work_item_id: plan.work_item_id, run_id: runId, role,
+  const report = { schema_version: "1.4.0", ok: results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
     reused_count: results.filter((entry) => entry.reused).length, duplicated_validation_count: results.filter((entry) => entry.reused).length,
     budget: { ...plan.validation_budget, estimated_cost_units: estimatedUnits, default_cost_units: Number.isFinite(defaultUnits) ? defaultUnits : null, exceeded: estimatedUnits > defaultUnits, justification: budgetJustification } };

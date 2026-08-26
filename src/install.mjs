@@ -39,7 +39,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.3.0",
+    schema_version: "1.4.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -66,6 +66,8 @@ function initialConfig({ projectName, docsProfile, docsRoot }) {
     },
     quality: {
       validations: [],
+      scheduler: { max_concurrency: 4, max_cpu_units: 4, max_memory_mb: 4096 },
+      evidence: { environment_allowlist: [], detailed_retention_days: 30 },
       validation_budget: {
         mode: "risk-signal-not-timeout",
         historical_min_samples: 5,

@@ -217,3 +217,27 @@ test("métricas agregan tiempos, categorías, cache y duplicados", async (t) => 
   assert.equal(metrics.cache_hit_rate, 1);
   assert.ok(metrics.developer_duration_ms >= 0);
 });
+
+test("un fallo bloquea sólo dependientes y conserva ramas independientes", async (t) => {
+  const data = await candidateFixture("isolated-failure", { validations: [
+    { id: "fails", category: "unit", scope: ".", command: 'node -e "process.exit(2)"' },
+    { id: "blocked", category: "unit", scope: ".", command: PASS, depends_on: ["fails"] },
+    { id: "independent", category: "unit", scope: ".", command: PASS },
+  ] }); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const run = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "isolation" });
+  assert.equal(run.ok, false);
+  assert.equal(run.results.find((entry) => entry.id === "fails").result_status, "FAIL");
+  assert.equal(run.results.find((entry) => entry.id === "independent").result_status, "PASS");
+  assert.equal(run.results.find((entry) => entry.id === "blocked").result_status, "BLOCKED");
+});
+
+test("retry explícito clasifica una recuperación como FLAKY-SUSPECTED", async (t) => {
+  const command = 'node -e "const f=require(\'fs\');if(!f.existsSync(\'attempt\')){f.writeFileSync(\'attempt\',\'1\');console.error(\'ECONNREFUSED\');process.exit(1)}"';
+  const data = await candidateFixture("infra-retry", { validations: [{ id: "unit", category: "unit", scope: ".", command, retry: { infra: 1, flaky: 0 } }] }); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const run = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "retry" });
+  assert.equal(run.results[0].retry_count, 1);
+  assert.equal(run.results[0].result_status, "FLAKY-SUSPECTED");
+  assert.equal(run.ok, false);
+});

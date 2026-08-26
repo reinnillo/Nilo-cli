@@ -3,7 +3,7 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.3.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
+`1.4.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
 otro agente, CI o persona puede usar el mismo contrato.
 
 ## Garantías
@@ -31,7 +31,7 @@ otro agente, CI o persona puede usar el mismo contrato.
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.3.0.tgz
+npm install --global ./portable-project-harness-1.4.0.tgz
 project-harness --help
 ```
 

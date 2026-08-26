@@ -1,16 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/telemetry-1.3.0.json",
+  "$id": "https://project-harness.dev/schema/telemetry-1.4.0.json",
   "type": "object",
   "required": ["schema_version", "work_item_id", "events"],
   "properties": {
-    "schema_version": { "const": "1.3.0" },
+    "schema_version": { "enum": ["1.3.0", "1.4.0"] },
     "work_item_id": { "type": "string" },
     "events": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["started_at", "finished_at", "duration_ms", "role", "work_item_id", "run_id", "cycle", "operation_type"]
+        "required": ["started_at", "finished_at", "duration_ms", "role", "work_item_id", "run_id", "cycle", "operation_type"],
+        "properties": {
+          "result_status": { "enum": ["PASS", "FAIL", "FLAKY-SUSPECTED", "INFRA-FAIL", "BLOCKED", "CACHED"] },
+          "queue_duration_ms": { "type": "number", "minimum": 0 },
+          "execution_duration_ms": { "type": "number", "minimum": 0 }
+        }
       }
     }
   }

@@ -1,14 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/quality-plan-2.0.0.json",
+  "$id": "https://project-harness.dev/schema/quality-plan-2.0.0-adaptive-1.4.json",
   "type": "object",
-  "required": ["schema_version", "work_item_id", "risk", "changed_files", "affected_packages", "validation_surface", "required", "recommended", "prohibited_unless_justified", "revalidation", "validation_budget", "plan_sha256"],
+  "required": ["schema_version", "work_item_id", "risk", "changed_files", "affected_packages", "affected_workspaces", "workspace_graph", "validation_surface", "evidence_context", "required", "recommended", "prohibited_unless_justified", "revalidation", "validation_budget", "plan_sha256"],
   "properties": {
     "schema_version": { "const": "2.0.0" },
     "work_item_id": { "type": "string" },
     "risk": { "enum": ["docs", "low", "medium", "high", "critical", "l5"] },
     "changed_files": { "type": "array" },
     "affected_packages": { "type": "array", "items": { "type": "string" } },
+    "affected_workspaces": { "type": "object", "required": ["direct", "transitive"] },
+    "workspace_graph": { "type": "object", "required": ["packages", "lockfiles", "toolchain_files", "graph_sha256"] },
+    "evidence_context": { "type": "object", "required": ["environment_fingerprint", "platform", "node"] },
     "validation_surface": { "type": "array", "items": { "type": "string" } },
     "required": { "$ref": "#/$defs/validations" },
     "recommended": { "$ref": "#/$defs/validations" },
@@ -25,7 +28,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "category", "scope", "command", "reason", "trigger", "estimated_cost_class", "depends_on", "resources", "surface_fingerprint", "config_fingerprint", "evidence_identity", "reuse_candidate"]
+        "required": ["id", "category", "scope", "command", "reason", "trigger", "estimated_cost_class", "depends_on", "resources", "cpu_units", "memory_mb", "priority", "runner", "retry", "surface_fingerprint", "dependency_fingerprint", "evidence_identity", "reuse_candidate"]
       }
     }
   }

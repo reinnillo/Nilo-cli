@@ -21,5 +21,8 @@ Quality Plan V2 añade regresiones para timestamps/duración, determinismo, CSS/
 Auditor, presupuesto, capas DAG, recursos mutables, servidor compartido, cache/revalidación, duplicados,
 receipts mal formados, métricas, Debugger único e idempotencia histórica.
 
+El control adaptativo 1.4 prueba invalidación transitiva, identidad por entorno/plataforma/lockfile,
+capacidad CPU/memoria, prioridad, locks, aislamiento de fallos y un benchmark sintético de 1.000 nodos.
+
 Antes de publicar se debe probar Node 20/22/24 en Linux y Windows. Docker sólo es un entorno de prueba;
 no es dependencia del producto.

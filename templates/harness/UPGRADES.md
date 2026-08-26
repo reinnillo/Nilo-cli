@@ -1,5 +1,19 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Control adaptativo de calidad 1.4
+
+- Detecta workspaces pnpm/Turbo/Nx y propaga impacto por dependencias transitivas.
+- Invalida evidencia con hashes de archivos relevantes, manifests, lockfiles, toolchain, entorno permitido,
+  fixture, plataforma y Node; Auditor mantiene evidencia independiente.
+- El scheduler limita concurrencia, CPU y memoria, respeta locks/prioridad y aísla fallos por rama.
+- Los resultados usan PASS, FAIL, FLAKY-SUSPECTED, INFRA-FAIL, BLOCKED y CACHED; sólo fallos de
+  infraestructura o sospecha explícita de flakiness admiten retry configurado.
+- `quality:doctor` revisa grafo, scopes y capacidad antes de ejecutar; `metrics` publica percentiles y SLO.
+- El presupuesto usa p50/p90/p95 históricos y declara cold-start cuando aún no hay muestra suficiente.
+
+La migración es compatible con config 1.0–1.3. Para activar límites explícitos agregue `quality.scheduler`
+y `quality.evidence`; el runtime conserva artefactos detallados por los días declarados sin borrar receipts.
+
 ## L5 security-adversary
 
 `security-adversary` es un rol adversarial autorizado de impacto L5. L5 informa riesgo, alcance,
