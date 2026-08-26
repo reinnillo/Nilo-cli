@@ -6,4 +6,5 @@
 - `UNRELATED-EVIDENCE` no crea deuda ni bloquea el candidato.
 - No uses un fallo de salud global para ampliar alcance o introducir correcciones ajenas.
 - Rechaza deuda técnica sin una unit responsable.
-
+- Exige un Quality Plan V2 ejecutado para auditorías nuevas y revisa pruebas adicionales, presupuesto,
+  evidencia reutilizada y métricas; el Developer no puede omitir validaciones `required`.

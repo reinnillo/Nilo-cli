@@ -3,7 +3,7 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.2.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
+`1.3.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
 otro agente, CI o persona puede usar el mismo contrato.
 
 ## Garantías
@@ -18,6 +18,8 @@ otro agente, CI o persona puede usar el mismo contrato.
 - Work-items con read/write-set, claims con TTL/heartbeat y rechazo de colisiones.
 - Historial idempotente por run/rol/resultado y continuidad por rol.
 - Calidad derivada del diff Git; los comandos sólo salen de la configuración del proyecto.
+- Quality Plan V2 ejecutable con impact map, presupuesto explicable, DAG seguro y evidencia incremental.
+- Telemetría temporal automática y métricas históricas por rol, riesgo, categoría, cache y ciclo.
 - Salud global separada formalmente del veredicto del candidato.
 - Findings tipados con seguimiento relacionado, destino responsable y relación bidireccional.
 - Rol `security-adversary` L5 con modo pasivo, autorización activa, ownership y retest post-auditoría.
@@ -29,7 +31,7 @@ otro agente, CI o persona puede usar el mismo contrato.
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.2.0.tgz
+npm install --global ./portable-project-harness-1.3.0.tgz
 project-harness --help
 ```
 
@@ -141,6 +143,9 @@ project-harness finding:add --project /repo --id WORK-001 --finding-id FIND-001 
 
 ```bash
 project-harness quality:plan --project /repo --id WORK-001 --base BASE_SHA --head HEAD
+project-harness quality:run --project /repo \
+  --quality-plan .harness/runtime/quality/plans/WORK-001.json \
+  --role auditor --run-id run-audit-01
 project-harness claim --project /repo --id WORK-001 --owner audit-01 --role auditor
 project-harness audit:create --project /repo --id WORK-001 --auditor-agent audit-01 \
   --verdict PASS --run-id run-audit-01 \
@@ -163,6 +168,7 @@ project-harness status --project /repo
 project-harness context --project /repo
 project-harness claims --project /repo
 project-harness history --project /repo --id WORK-001
+project-harness metrics --project /repo
 project-harness generate --project /repo
 ```
 
@@ -192,7 +198,7 @@ receipts no se destruyen como efecto secundario.
 ├─ sessions/
 ├─ prompts/        # contratos de developer, auditor, orchestrator y security-adversary
 ├─ profiles/       # perfiles equivalentes para Claude y Codex
-└─ runtime/        # claims, security, history, quality, auditoría y proposals; ignorado por Git
+└─ runtime/        # claims, telemetría, evidencia, quality runs, auditoría y proposals; ignorado por Git
 ```
 
 Consulta [arquitectura](docs/ARCHITECTURE.md), [seguridad](docs/SECURITY.md),

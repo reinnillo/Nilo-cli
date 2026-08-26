@@ -7,6 +7,7 @@ import { listClaims } from "./claims.mjs";
 import { listWorkItems, validateWorkItem } from "./work-items.mjs";
 import { renderHandoff, selectCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
+import { verifySessionReceipts } from "./receipts.mjs";
 
 function check(condition, id, detail, errors) {
   if (!condition) errors.push(`${id}: ${detail}`);
@@ -44,7 +45,7 @@ export async function validateProject(project = ".") {
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
   allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
   check(["minimal", "standard"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
   let docsRoot;
@@ -83,6 +84,11 @@ export async function validateProject(project = ".") {
       check(Date.parse(claim.expires_at) > Date.now(), "claim-expiry", claim.work_item_id, errors);
     }
   } catch (error) { errors.push(`claims: ${error.message}`); }
+
+  try {
+    const receipts = await verifySessionReceipts(root);
+    errors.push(...receipts.errors.map((error) => `receipt-schema: ${error}`));
+  } catch (error) { errors.push(`receipt-schema: ${error.message}`); }
 
   for (const entry of manifest.managed ?? []) {
     const path = underRoot(root, entry.path);

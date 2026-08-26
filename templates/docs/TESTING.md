@@ -32,3 +32,7 @@ Registrar comando, versión, entorno, duración, resultado y pruebas omitidas.
 - Un fallo realmente ajeno se registra como `UNRELATED-EVIDENCE` y no abre deuda.
 - Una unit L5 declara modo, superficies, rollback y `safe_test`. La actividad requiere autorización vigente
   del propietario; developer corrige, auditor certifica y el adversario sólo repite esa misma prueba.
+- Quality Plan V2 selecciona validaciones determinísticamente desde diff, package, superficie y riesgo.
+  Developer/Auditor ejecutan `required`; cualquier adicional del Auditor exige justificación estructurada.
+- El presupuesto es señal de escalación, no timeout. Registrar evidencia reutilizada, invalidada, cache,
+  dependencias, recursos serializados y servicios/builds compartidos.

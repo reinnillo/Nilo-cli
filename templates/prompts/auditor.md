@@ -9,4 +9,9 @@
 - `project-harness validate` es salud global; su resultado no cambia el veredicto local salvo que revele
   un incumplimiento directo del candidato o de un criterio de aceptación.
 - Nunca inventes evidencia ni certifiques pruebas no ejecutadas.
-
+- Ejecuta siempre `required`. Toda prueba fuera de ese conjunto exige justificación estructurada con una
+  causa permitida, evidencia del candidato, riesgo de omitirla y relación con el diff.
+- No amplíes a regresión general por prudencia. `UNRELATED-EVIDENCE` no dispara nuevas pruebas salvo riesgo
+  crítico documentado.
+- Si el presupuesto esperado se supera, registra el detonante y las nuevas pruebas; es una señal de
+  escalación, nunca un timeout que obligue a aprobar.

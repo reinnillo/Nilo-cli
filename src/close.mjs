@@ -9,12 +9,13 @@ import { verifyAuditReceipt } from "./audit.mjs";
 import { recordHistory } from "./history.mjs";
 import { generateCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
+import { verifySessionReceipts } from "./receipts.mjs";
 
 async function latestReceiptHash(paths) {
   if (!(await exists(paths.sessions))) return null;
-  const files = (await readdir(paths.sessions)).filter((name) => name.endsWith(".json")).sort();
-  if (!files.length) return null;
-  return sha256(await readFile(join(paths.sessions, files.at(-1))));
+  const report = await verifySessionReceipts(paths.root);
+  if (!report.ok) throw new Error(`Session receipt inválido: ${report.errors.join("; ")}`);
+  return report.receipts.length ? report.receipts.at(-1).sha256 : null;
 }
 
 async function currentSnapshot(root, id) {

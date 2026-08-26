@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/quality-plan-2.0.0.json",
+  "type": "object",
+  "required": ["schema_version", "work_item_id", "risk", "changed_files", "affected_packages", "validation_surface", "required", "recommended", "prohibited_unless_justified", "revalidation", "validation_budget", "plan_sha256"],
+  "properties": {
+    "schema_version": { "const": "2.0.0" },
+    "work_item_id": { "type": "string" },
+    "risk": { "enum": ["docs", "low", "medium", "high", "critical", "l5"] },
+    "changed_files": { "type": "array" },
+    "affected_packages": { "type": "array", "items": { "type": "string" } },
+    "validation_surface": { "type": "array", "items": { "type": "string" } },
+    "required": { "$ref": "#/$defs/validations" },
+    "recommended": { "$ref": "#/$defs/validations" },
+    "prohibited_unless_justified": { "$ref": "#/$defs/validations" },
+    "revalidation": {
+      "type": "object",
+      "required": ["previously_failed", "reusable_evidence", "must_execute"]
+    },
+    "validation_budget": { "type": "object" },
+    "plan_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "$defs": {
+    "validations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "scope", "command", "reason", "trigger", "estimated_cost_class", "depends_on", "resources", "surface_fingerprint", "config_fingerprint", "evidence_identity", "reuse_candidate"]
+      }
+    }
+  }
+}

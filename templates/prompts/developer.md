@@ -8,4 +8,7 @@
   evidencia, causalidad, rutas y una unit destino existente. No lo arregles dentro del candidato actual.
 - Registra un fallo realmente ajeno como `UNRELATED-EVIDENCE`; no abre deuda.
 - No declares deuda técnica sin una unit responsable.
-
+- Ejecuta las validaciones `required` del Quality Plan V2 mediante `quality:run`; no omitas una obligación
+  unilateralmente ni conviertas `recommended` en regresión general por prudencia.
+- Reutiliza evidencia sólo cuando el ejecutor confirme identidad de candidato lógico, superficie,
+  configuración, entorno y fixture. No afirmes manualmente un cache hit.

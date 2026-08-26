@@ -26,6 +26,18 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (plan.work_item_id !== id) throw new Error("El quality plan pertenece a otro work-item");
   if (plan.validation_scope !== "candidate-diff-and-direct-acceptance-only") throw new Error("Quality plan sin alcance candidato formal");
   if (plan.status !== "READY") throw new Error(`Quality plan no ejecutable: ${plan.status}`);
+  let qualityRun = null;
+  if (plan.schema_version === "2.0.0") {
+    const runPath = `.harness/runtime/quality/runs/${id}/${runId}.json`;
+    const runAbsolute = underRoot(root, runPath);
+    if (!(await exists(runAbsolute))) throw new Error(`Quality Plan V2 requiere ejecución: ${runPath}`);
+    const run = await readJson(runAbsolute);
+    if (run.role !== "auditor" || run.work_item_id !== id || run.quality_plan_sha256 !== sha256(await readFile(planAbsolute))) {
+      throw new Error("Ejecución de quality plan no pertenece a este auditor/candidato");
+    }
+    if (!run.ok || run.results.some((entry) => entry.exit_code !== 0)) throw new Error("Ejecución de quality plan contiene validaciones fallidas");
+    qualityRun = { path: runPath, sha256: sha256(await readFile(runAbsolute)) };
+  }
   const findingReport = await verifyFindings(root, id);
   if (!findingReport.ok) throw new Error(`Findings invalidos: ${findingReport.errors.join("; ")}`);
   const findingEntries = [];
@@ -50,7 +62,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     evidenceEntries.push({ path: safe, sha256: sha256(await readFile(absolute)) });
   }
   const body = {
-    schema_version: "1.1.0",
+    schema_version: "1.3.0",
     work_item_id: id,
     run_id: runId,
     candidate: auditedCandidate,
@@ -58,6 +70,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     auditor: { agent_id: auditorAgent },
     verdict,
     quality_plan: { path: planPath, sha256: sha256(await readFile(planAbsolute)) },
+    quality_run: qualityRun,
     validation_scope: "candidate-diff-and-direct-acceptance-only",
     global_health_effect: "none",
     findings: findingEntries,
@@ -87,6 +100,10 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
   if (receipt.body.candidate.commit_sha !== actual.commit_sha || receipt.body.candidate.tree_sha !== actual.tree_sha) errors.push("candidato Git cambió después de la auditoría");
   const plan = underRoot(root, receipt.body.quality_plan.path);
   if (!(await exists(plan)) || sha256(await readFile(plan)) !== receipt.body.quality_plan.sha256) errors.push("quality plan ausente o modificado");
+  if (receipt.body.quality_run) {
+    const run = underRoot(root, receipt.body.quality_run.path);
+    if (!(await exists(run)) || sha256(await readFile(run)) !== receipt.body.quality_run.sha256) errors.push("quality run ausente o modificado");
+  }
   for (const evidence of receipt.body.evidence) {
     const path = underRoot(root, evidence.path);
     if (!(await exists(path)) || sha256(await readFile(path)) !== evidence.sha256) errors.push(`evidencia ausente o modificada: ${evidence.path}`);

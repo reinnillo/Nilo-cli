@@ -1,0 +1,65 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { readJson } from "./json.mjs";
+import { exists, harnessPaths, resolveProject } from "./paths.mjs";
+import { readTelemetry } from "./telemetry.mjs";
+
+function sum(values) { return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0); }
+function counts(values) {
+  const result = {};
+  for (const value of values) result[value] = (result[value] ?? 0) + 1;
+  return Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+export async function collectMetrics(project = ".", { id = null } = {}) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  const histories = [];
+  if (await exists(paths.history)) {
+    const names = (await readdir(paths.history)).filter((name) => name.endsWith(".json") && (!id || name === `${id}.json`)).sort();
+    for (const name of names) histories.push(await readJson(join(paths.history, name)));
+  }
+  const roleEvents = histories.flatMap((history) => history.events ?? []);
+  const validationEvents = await readTelemetry(root, id);
+  const workItemIds = [...new Set([...histories.map((entry) => entry.work_item_id), ...validationEvents.map((entry) => entry.work_item_id)])];
+  const audits = histories.map((history) => (history.events ?? []).filter((event) => event.role === "auditor"));
+  const audited = audits.filter((events) => events.length);
+  const totalValidations = validationEvents.length;
+  const required = validationEvents.filter((event) => event.whether_required).length;
+  const cacheKnown = validationEvents.filter((event) => ["hit", "miss"].includes(event.cache));
+  const roleDuration = (role) => sum(roleEvents.filter((event) => event.role === role).map((event) => event.duration_ms));
+  const perWorkItem = {};
+  for (const workItemId of workItemIds.sort()) {
+    const operations = [...roleEvents.filter((event) => event.work_item_id === workItemId), ...validationEvents.filter((event) => event.work_item_id === workItemId)];
+    const starts = operations.map((event) => Date.parse(event.started_at)).filter(Number.isFinite);
+    const finishes = operations.map((event) => Date.parse(event.finished_at)).filter(Number.isFinite);
+    perWorkItem[workItemId] = {
+      duration_ms: starts.length && finishes.length ? Math.max(...finishes) - Math.min(...starts) : 0,
+      operation_duration_ms: sum(operations.map((event) => event.duration_ms)),
+      cycles: Math.max(0, ...roleEvents.filter((event) => event.work_item_id === workItemId).map((event) => event.cycle ?? 0)),
+      validations: validationEvents.filter((event) => event.work_item_id === workItemId).length,
+    };
+  }
+  return {
+    schema_version: "1.3.0", generated_at: new Date().toISOString(), work_items: workItemIds.length,
+    duration_total_ms: sum(Object.values(perWorkItem).map((entry) => entry.duration_ms)),
+    developer_duration_ms: roleDuration("developer"), auditor_duration_ms: roleDuration("auditor"),
+    validation_duration_ms: sum(validationEvents.map((event) => event.duration_ms)),
+    orchestration_duration_ms: roleDuration("orchestrator"), debugger_duration_ms: roleDuration("debugger"),
+    first_pass_acceptance_rate: audited.length ? audited.filter((events) => events[0].outcome === "PASS").length / audited.length : null,
+    cycles_per_work_item: workItemIds.length ? sum(Object.values(perWorkItem).map((entry) => entry.cycles)) / workItemIds.length : null,
+    debugger_escalation_rate: workItemIds.length ? histories.filter((entry) => (entry.counters?.escalations ?? 0) > 0).length / workItemIds.length : null,
+    tests_executed_per_risk_class: counts(validationEvents.map((event) => event.risk ?? "unknown")),
+    validation_categories_selected: counts(validationEvents.map((event) => event.category)),
+    validation_categories_added_manually: counts(validationEvents.filter((event) => !event.whether_required).map((event) => event.category)),
+    required_percentage: totalValidations ? required / totalValidations : null,
+    additional_percentage: totalValidations ? (totalValidations - required) / totalValidations : null,
+    cache_hit_rate: cacheKnown.length ? cacheKnown.filter((event) => event.cache === "hit").length / cacheKnown.length : null,
+    build_count: sum(validationEvents.map((event) => event.build_count)),
+    duplicated_validation_count: validationEvents.filter((event) => event.evidence_reused).length,
+    e2e_count: sum(validationEvents.map((event) => event.e2e_count)),
+    tokens_by_role: Object.fromEntries([...new Set(roleEvents.map((event) => event.role))].sort().map((role) => [role, sum(roleEvents.filter((event) => event.role === role).map((event) => event.tokens))]).filter(([, value]) => value > 0)),
+    cost_by_role: Object.fromEntries([...new Set(roleEvents.map((event) => event.role))].sort().map((role) => [role, sum(roleEvents.filter((event) => event.role === role).map((event) => event.cost))]).filter(([, value]) => value > 0)),
+    per_work_item: perWorkItem,
+  };
+}

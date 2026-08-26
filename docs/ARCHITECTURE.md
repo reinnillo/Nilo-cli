@@ -9,6 +9,17 @@ salud global con `candidate_effect: none`; no participa en el gate local. `findi
 directos, seguimientos relacionados y evidencia ajena. Los seguimientos relacionados enlazan dos
 work-items en ambos sentidos y el cierre vuelve a verificar destino, evidencia y hashes.
 
+Quality Plan V2 implementa un impact map ligero y determinista: diff → package → superficie → riesgo →
+validación configurada. Cada nodo incluye categoría, scope, motivo, trigger, coste, dependencias y recursos
+mutables. El ejecutor forma capas DAG; sólo paraleliza nodos sin dependencia ni recurso mutable compartido.
+Builds se expresan como dependencias y suites compatibles pueden reutilizar un servicio con lifecycle y
+ready URL explícitos.
+
+La identidad de evidencia combina candidato lógico y fingerprint de la superficie con comando, scope,
+configuración, entorno y fixture. Así una corrección limitada puede reutilizar resultados no intersectados,
+mientras un cambio relevante produce identidad nueva. Historial y validaciones generan timestamps runtime;
+`metrics` agrega ambos sin alterar receipts publicados.
+
 `security` añade un carril separado para units L5. El perfil de la unit fija modo, fase, superficies,
 rollback y `safe_test`; un recibo inmutable y con caducidad delimita cualquier prueba activa. El claim del
 rol siempre tiene write-set efectivo vacío. En mitigación, developer cambia producto, auditor certifica el

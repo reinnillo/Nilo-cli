@@ -11,6 +11,7 @@ import { recordHistory } from "../src/history.mjs";
 import { validateProject } from "../src/validate.mjs";
 import { execFileSync } from "node:child_process";
 import { buildQualityPlan } from "../src/quality.mjs";
+import { executeQualityPlan } from "../src/quality-executor.mjs";
 import { createAuditReceipt } from "../src/audit.mjs";
 import { closeProject, prepareClose } from "../src/close.mjs";
 import { createFinding, verifyFindings } from "../src/findings.mjs";
@@ -170,6 +171,7 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
   assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
   assert.equal(quality.plan.global_health.candidate_effect, "none");
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  await executeQualityPlan({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
   const evidencePath = join(root, ".harness", "runtime", "evidence", "audit.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   await writeFile(evidencePath, "node --test: PASS\n", "utf8");
@@ -273,6 +275,7 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
   await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  await executeQualityPlan({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
   await assert.rejects(createAuditReceipt({
     project: root,
     id: "WORK-001",
@@ -493,6 +496,7 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "SEC-001", base });
   const auditor = await claimWorkItem({ project: root, id: "SEC-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  await executeQualityPlan({ project: root, qualityPlan: ".harness/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit" });
   await createAuditReceipt({
     project: root,
     id: "SEC-001",

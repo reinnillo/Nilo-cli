@@ -6,6 +6,8 @@ import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claim
 import { generateCurrent, readContext } from "./handoff.mjs";
 import { readHistory, recordHistory } from "./history.mjs";
 import { buildQualityPlan } from "./quality.mjs";
+import { executeQualityPlan, loadJustifications } from "./quality-executor.mjs";
+import { collectMetrics } from "./metrics.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
 import { closeProject, prepareClose } from "./close.mjs";
 import { createFinding, listFindings, verifyFindings } from "./findings.mjs";
@@ -34,7 +36,9 @@ Uso:
   project-harness claims [--project PATH]
   project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   project-harness history --id ID [--project PATH]
-  project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID]
+  project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
+  project-harness quality:run --quality-plan PATH --role developer|auditor --run-id ID [--additional-justification PATH] [--budget-justification PATH]
+  project-harness metrics [--id ID] [--project PATH]
   project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
   project-harness finding:list --id ID [--project PATH]
   project-harness finding:verify --id ID [--project PATH]
@@ -55,7 +59,7 @@ Reglas de instalacion:
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [], additionalJustificationPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
@@ -84,6 +88,11 @@ function parseArgs(args) {
     else if (arg === "--head") options.head = args[++index];
     else if (arg === "--behavior") options.behavior = args[++index];
     else if (arg === "--environment") options.environment = args[++index];
+    else if (arg === "--fixture") options.fixture = args[++index];
+    else if (arg === "--additional-justification") options.additionalJustificationPaths.push(args[++index]);
+    else if (arg === "--budget-justification") options.budgetJustificationPath = args[++index];
+    else if (arg === "--tokens") options.tokens = Number(args[++index]);
+    else if (arg === "--cost") options.cost = Number(args[++index]);
     else if (arg === "--verdict") options.verdict = args[++index];
     else if (arg === "--auditor-agent") options.auditorAgent = args[++index];
     else if (arg === "--quality-plan") options.qualityPlan = args[++index];
@@ -242,6 +251,19 @@ export async function runCli(args) {
 
   if (command === "quality:plan") {
     printJson(await buildQualityPlan(options));
+    return;
+  }
+
+  if (command === "quality:run") {
+    const additionalJustifications = await loadJustifications(options.project, options.additionalJustificationPaths);
+    const budgetJustification = options.budgetJustificationPath
+      ? (await loadJustifications(options.project, [options.budgetJustificationPath]))[0] : null;
+    printJson(await executeQualityPlan({ ...options, additionalJustifications, budgetJustification }));
+    return;
+  }
+
+  if (command === "metrics") {
+    printJson(await collectMetrics(options.project, { id: options.id }));
     return;
   }
 

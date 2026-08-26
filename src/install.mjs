@@ -39,7 +39,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.2.0",
+    schema_version: "1.3.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -65,6 +65,11 @@ function initialConfig({ projectName, docsProfile, docsRoot }) {
       required_for_bootstrap: false,
     },
     quality: {
+      validations: [],
+      validation_budget: {
+        mode: "risk-signal-not-timeout",
+        historical_min_samples: 5,
+      },
       commands: {
         docs: [],
         low: [],
@@ -181,6 +186,21 @@ export async function buildInstallPlan({
       {
         path: join(root, ".harness", "schema", "security-authorization.schema.json"),
         content: await renderTemplate("harness/security-authorization.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "quality-plan.schema.json"),
+        content: await renderTemplate("harness/quality-plan.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "validation-justification.schema.json"),
+        content: await renderTemplate("harness/validation-justification.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "telemetry.schema.json"),
+        content: await renderTemplate("harness/telemetry.schema.json", context),
         kind: "harness",
       },
       {

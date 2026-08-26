@@ -21,6 +21,8 @@
 - No introducir secretos, datos reales ni instrumentación temporal persistente.
 - No ampliar alcance para corregir hallazgos ajenos.
 - Limitar validación de developer/auditor al diff candidato y criterios de aceptación directos.
+- Ejecutar las validaciones `required` del Quality Plan V2. Pruebas adicionales del Auditor requieren
+  justificación estructurada; el presupuesto es señal de riesgo y no un timeout de aprobación.
 - Tratar la validación completa del arnés como salud global no vinculante para el candidato.
 - Enviar fallos relacionados a una unit responsable mediante `RELATED-FOLLOW-UP`; registrar fallos
   realmente ajenos como `UNRELATED-EVIDENCE`, sin deuda abierta.

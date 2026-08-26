@@ -1,0 +1,219 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { createServer } from "node:net";
+import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
+import { addWorkItem } from "../src/work-items.mjs";
+import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
+import { recordHistory } from "../src/history.mjs";
+import { buildQualityPlan } from "../src/quality.mjs";
+import { buildValidationDag, executeQualityPlan } from "../src/quality-executor.mjs";
+import { validateProject } from "../src/validate.mjs";
+import { collectMetrics } from "../src/metrics.mjs";
+
+function git(root, args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+const PASS = 'node -e "process.exit(0)"';
+
+async function fixture(name, validations = []) {
+  const parent = await mkdtemp(join(tmpdir(), "project-harness-v2-"));
+  const root = join(parent, name);
+  await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Quality V2" }));
+  const configPath = join(root, ".harness", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = validations;
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  return { root, base: git(root, ["rev-parse", "HEAD"]), cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+async function candidateFixture(name, { path = "src/feature.js", content = "export const value = 1;\n", risk = "medium", validations = [] } = {}) {
+  const result = await fixture(name, validations);
+  await addWorkItem({ project: result.root, id: "WORK-001", goal: "Implementar cambio candidato medible", risk,
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["El cambio queda validado"], tests: [PASS] });
+  const claim = await claimWorkItem({ project: result.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await mkdir(dirname(join(result.root, path)), { recursive: true });
+  await writeFile(join(result.root, path), content);
+  git(result.root, ["add", path]);
+  git(result.root, ["commit", "-m", "candidate"]);
+  const history = await recordHistory({ project: result.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: result.root, id: "WORK-001", claimId: claim.claim_id, owner: "dev" });
+  return { ...result, history };
+}
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      server.close((error) => error ? reject(error) : resolve(port));
+    });
+  });
+}
+
+test("runtime rellena timestamps y duración sin intervención del agente", async (t) => {
+  const data = await candidateFixture("timing"); t.after(data.cleanup);
+  const event = data.history.event;
+  assert.match(event.started_at, /^\d{4}-/);
+  assert.match(event.finished_at, /^\d{4}-/);
+  assert.equal(event.duration_ms, Date.parse(event.finished_at) - Date.parse(event.started_at));
+  assert.equal(event.operation_type, "developer");
+  assert.equal(event.cycle, 1);
+});
+
+test("Quality Plan V2 es determinista para el mismo candidato", async (t) => {
+  const data = await candidateFixture("deterministic", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
+  const first = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, environment: "test" })).plan;
+  const second = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, environment: "test" })).plan;
+  assert.deepEqual(second, first);
+  assert.equal(first.schema_version, "2.0.0");
+});
+
+test("cambio CSS no dispara E2E general", async (t) => {
+  const data = await candidateFixture("css", { path: "apps/web/styles/card.css", content: ".card { color: red; }\n", validations: [
+    { id: "unit", category: "unit", scope: "apps/web", command: PASS },
+    { id: "e2e-general", category: "e2e", scope: "apps/web", command: PASS },
+  ] }); t.after(data.cleanup);
+  const plan = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base })).plan;
+  assert.equal(plan.required.some((entry) => entry.category === "e2e"), false);
+  assert.equal(plan.prohibited_unless_justified.some((entry) => entry.id === "e2e-general"), true);
+});
+
+test("cambio de auth eleva integration, security y E2E", async (t) => {
+  const validations = ["unit", "integration", "security", "e2e"].map((category) => ({ id: category, category, scope: "apps/api", command: PASS }));
+  const data = await candidateFixture("auth", { path: "apps/api/src/auth/session.js", risk: "medium", validations }); t.after(data.cleanup);
+  const plan = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base })).plan;
+  assert.deepEqual(plan.required.map((entry) => entry.category).sort(), ["e2e", "integration", "security", "unit"]);
+  assert.equal(plan.risk, "high");
+});
+
+test("Auditor no añade validaciones sin justificación estructurada", async (t) => {
+  const data = await candidateFixture("auditor-policy", { validations: [
+    { id: "unit", category: "unit", scope: ".", command: PASS },
+    { id: "coverage", category: "coverage", scope: ".", command: PASS },
+  ] }); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-extra",
+    additionalJustifications: [{ validation_id: "coverage" }] }), /reason no permitido|candidate_evidence/);
+});
+
+test("DAG paraleliza nodos independientes", () => {
+  const dag = buildValidationDag([
+    { id: "lint", depends_on: [], resources: [] }, { id: "unit", depends_on: [], resources: [] }, { id: "typecheck", depends_on: [], resources: [] },
+  ]);
+  assert.deepEqual(dag.layers, [["lint", "typecheck", "unit"]]);
+});
+
+test("DAG respeta dependencias y recursos mutables", () => {
+  const dag = buildValidationDag([
+    { id: "build", depends_on: [], resources: ["dist"] },
+    { id: "e2e-a", depends_on: ["build"], resources: ["db"] },
+    { id: "e2e-b", depends_on: ["build"], resources: ["db"] },
+  ]);
+  assert.deepEqual(dag.layers, [["build"], ["e2e-a"], ["e2e-b"]]);
+});
+
+test("suites compatibles reutilizan un único servidor compartido", async (t) => {
+  const port = await freePort();
+  const service = { id: "web", start_command: "node service.mjs", ready_url: `http://127.0.0.1:${port}/ready`, startup_timeout_ms: 5_000,
+    stop_command: `node -e "fetch('http://127.0.0.1:${port}/stop')"` };
+  const data = await fixture("shared-service", [
+    { id: "e2e-a", category: "e2e", scope: ".", command: PASS, service },
+    { id: "e2e-b", category: "e2e", scope: ".", command: PASS, service },
+  ]); t.after(data.cleanup);
+  await writeFile(join(data.root, "service.mjs"), `import { appendFileSync } from "node:fs";\nimport { createServer } from "node:http";\nappendFileSync("service-starts.txt", "start\\n");\nconst server=createServer((req,res)=>{res.end("ok");if(req.url==="/stop")setImmediate(()=>server.close());});\nserver.listen(${port},"127.0.0.1");\n`);
+  git(data.root, ["add", "service.mjs"]); git(data.root, ["commit", "-m", "service fixture"]);
+  data.base = git(data.root, ["rev-parse", "HEAD"]);
+  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Validar autenticación mediante E2E", risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Flujo E2E validado"], tests: [PASS] });
+  await mkdir(join(data.root, "src", "auth"), { recursive: true });
+  await writeFile(join(data.root, "src", "auth", "session.js"), "export const secure = true;\n");
+  git(data.root, ["add", "src/auth/session.js"]); git(data.root, ["commit", "-m", "auth candidate"]);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const run = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "shared-server" });
+  assert.equal(run.ok, true);
+  assert.equal((await readFile(join(data.root, "service-starts.txt"), "utf8")).trim().split(/\r?\n/).length, 1);
+});
+
+test("evidencia idéntica se reutiliza y detecta duplicado", async (t) => {
+  const data = await candidateFixture("reuse", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const first = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-1" });
+  const second = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-2" });
+  assert.equal(first.results[0].reused, false);
+  assert.equal(second.results[0].reused, true);
+  assert.equal(second.duplicated_validation_count, 1);
+});
+
+test("Auditor no reutiliza evidencia producida sólo por Developer", async (t) => {
+  const data = await candidateFixture("independent-evidence", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "developer-run" });
+  const audit = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "auditor-run" });
+  assert.equal(audit.results[0].reused, false);
+});
+
+test("nuevo diff que intersecta superficie invalida evidencia", async (t) => {
+  const data = await candidateFixture("invalidate", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-1" });
+  await writeFile(join(data.root, "src", "feature.js"), "export const value = 2;\n");
+  git(data.root, ["add", "src/feature.js"]); git(data.root, ["commit", "-m", "candidate correction"]);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const rerun = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-2" });
+  assert.equal(rerun.results[0].reused, false);
+});
+
+test("receipt no conforme produce error de schema legible", async (t) => {
+  const data = await fixture("bad-receipt"); t.after(data.cleanup);
+  await mkdir(join(data.root, ".harness", "sessions"), { recursive: true });
+  await writeFile(join(data.root, ".harness", "sessions", "artifact.json"), JSON.stringify({ body: {} }));
+  const report = await validateProject(data.root);
+  assert.equal(report.ok, false);
+  assert.match(report.errors.join("\n"), /receipt-schema: sessions\/artifact\.json/);
+  assert.doesNotMatch(report.errors.join("\n"), /Cannot read properties/);
+});
+
+test("Debugger conserva máximo de una escalación", async (t) => {
+  const data = await fixture("debugger"); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Diagnosticar bloqueo persistente", risk: "medium", readSet: ["src/**"], writeSet: [], acceptance: [], tests: [] });
+  const dev = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "BLOCKED", runId: "dev-block", agentId: "dev" });
+  await releaseClaim({ project: data.root, id: "WORK-001", claimId: dev.claim_id, owner: "dev" });
+  const first = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "debug", role: "debugger", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "WORK-001", role: "debugger", outcome: "BLOCKED", runId: "debug-1", agentId: "debug" });
+  await releaseClaim({ project: data.root, id: "WORK-001", claimId: first.claim_id, owner: "debug" });
+  await claimWorkItem({ project: data.root, id: "WORK-001", owner: "debug", role: "debugger", ttlSeconds: 60 });
+  await assert.rejects(recordHistory({ project: data.root, id: "WORK-001", role: "debugger", outcome: "BLOCKED", runId: "debug-2", agentId: "debug" }), /una escalación/);
+});
+
+test("eventos históricos nuevos siguen siendo idempotentes", async (t) => {
+  const data = await fixture("idempotent-history"); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Verificar evento idempotente", risk: "medium", readSet: [], writeSet: [], acceptance: [], tests: [] });
+  await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  const args = { project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "same-run", agentId: "dev" };
+  assert.equal((await recordHistory(args)).duplicate, false);
+  assert.equal((await recordHistory(args)).duplicate, true);
+});
+
+test("métricas agregan tiempos, categorías, cache y duplicados", async (t) => {
+  const data = await candidateFixture("metrics", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "metrics-1" });
+  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "metrics-2" });
+  const metrics = await collectMetrics(data.root, { id: "WORK-001" });
+  assert.equal(metrics.validation_categories_selected.unit, 2);
+  assert.equal(metrics.duplicated_validation_count, 1);
+  assert.equal(metrics.cache_hit_rate, 1);
+  assert.ok(metrics.developer_duration_ms >= 0);
+});

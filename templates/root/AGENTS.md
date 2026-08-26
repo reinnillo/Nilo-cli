@@ -15,5 +15,8 @@
    y sólo ejecuta actividad con autorización explícita del propietario y alcance vigente.
 10. Separa el dominio de producto del dominio del harness. Developer corrige, auditor certifica y el
     adversario únicamente repite la misma prueba segura para confirmar una mitigación.
+11. Usa Quality Plan V2: ejecuta `required`, justifica estructuradamente cualquier prueba adicional del
+    Auditor y no amplíes el candidato por simple prudencia.
+12. No inventes timestamps ni cache hits; el runtime registra tiempos, evidencia reutilizada y métricas.
 
 La configuración portable vive en `.harness/config.json`; los contratos de rol viven en `.harness/prompts/`.

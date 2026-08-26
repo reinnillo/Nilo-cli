@@ -4,6 +4,7 @@ import { assertString, readJson, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
 import { getWorkItem, newRunId, updateWorkItem } from "./work-items.mjs";
+import { runtimeTiming } from "./telemetry.mjs";
 
 const ROLES = new Set(["developer", "auditor", "debugger", "orchestrator", "planner", "plan-maintainer", "harness-maintainer", "security-adversary"]);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -44,7 +45,7 @@ function destination(item, role, outcome, counters) {
 }
 
 function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "planner" || role === "security-adversary" || role.endsWith("maintainer");
+  if (item.status === "IN_PROGRESS") return role === "developer" || role === "planner" || role === "debugger" || role === "security-adversary" || role.endsWith("maintainer");
   if (item.status === "AWAITING_AUDIT") return role === "auditor";
   if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
@@ -52,7 +53,7 @@ function legalRole(item, role) {
   return false;
 }
 
-export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, reason = "", evidence = [] }) {
+export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, reason = "", evidence = [], tokens = null, cost = null }) {
   assertString(role, "role");
   assertString(outcome, "outcome");
   assertString(runId, "run-id");
@@ -64,6 +65,12 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
+    const historyPath = join(paths.history, `${id}.json`);
+    const history = (await exists(historyPath)) ? await readJson(historyPath) : {
+      schema_version: "1.0.0", work_item_id: id, events: [], counters: { cycles: 0, escalations: 0 },
+    };
+    const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
+    if (duplicate) return { duplicate: true, event: duplicate, history };
     if (!legalRole(item, role)) throw new Error(`${role} no puede reportar desde ${item.status}`);
     const claimPath = join(paths.claims, `${id}.json`);
     if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
@@ -71,16 +78,18 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
     if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro antes de registrar el resultado");
     await mkdir(paths.history, { recursive: true });
-    const historyPath = join(paths.history, `${id}.json`);
-    const history = (await exists(historyPath)) ? await readJson(historyPath) : {
-      schema_version: "1.0.0", work_item_id: id, events: [], counters: { cycles: 0, escalations: 0 },
-    };
-    const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
-    if (duplicate) return { duplicate: true, event: duplicate, history };
     const counters = { ...history.counters };
     if (role === "auditor" && outcome === "FAIL") counters.cycles += 1;
-    if (role === "debugger") counters.escalations += 1;
+    if (role === "debugger") {
+      if (counters.escalations >= 1) throw new Error("Sólo se permite una escalación al Debugger por work-item");
+      counters.escalations += 1;
+    }
     const to = destination(item, role, outcome, counters);
+    const timing = runtimeTiming(claim.acquired_at);
+    const operationType = role === "auditor" ? "auditor_analysis"
+      : role === "orchestrator" ? "orchestration"
+        : role === "security-adversary" ? "security"
+          : role.endsWith("maintainer") ? "harness" : role;
     const event = {
       event_id: `${runId}:${role}:${outcome}`,
       run_id: runId,
@@ -91,6 +100,12 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
       to,
       reason,
       evidence,
+      ...timing,
+      work_item_id: id,
+      cycle: Math.max(1, counters.cycles + (role === "auditor" && outcome === "FAIL" ? 0 : 1)),
+      operation_type: operationType,
+      ...(Number.isFinite(tokens) ? { tokens } : {}),
+      ...(Number.isFinite(cost) ? { cost } : {}),
       recorded_at: new Date().toISOString(),
     };
     const next = { ...history, counters, events: [...history.events, event] };
