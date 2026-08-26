@@ -51,6 +51,7 @@ export function harnessPaths(root) {
     runtime: join(harness, "runtime"),
     claims: join(harness, "runtime", "claims"),
     history: join(harness, "runtime", "history"),
+    findings: join(harness, "runtime", "findings"),
     recovery: join(harness, "runtime", "recovery"),
     locks: join(harness, "runtime", "locks"),
   };

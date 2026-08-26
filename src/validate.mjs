@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { listClaims } from "./claims.mjs";
 import { listWorkItems, validateWorkItem } from "./work-items.mjs";
 import { renderHandoff, selectCurrent } from "./handoff.mjs";
+import { verifyFindings } from "./findings.mjs";
 
 function check(condition, id, detail, errors) {
   if (!condition) errors.push(`${id}: ${detail}`);
@@ -17,6 +18,12 @@ function exactKeys(value, expected, label, errors) {
   check(JSON.stringify(actual) === JSON.stringify(wanted), label, `campos ${actual.join(", ")} != ${wanted.join(", ")}`, errors);
 }
 
+function allowedKeys(value, required, allowed, label, errors) {
+  const actual = Object.keys(value ?? {});
+  for (const key of required) check(actual.includes(key), label, `falta ${key}`, errors);
+  for (const key of actual) check(allowed.includes(key), label, `campo desconocido ${key}`, errors);
+}
+
 export async function validateProject(project = ".") {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -25,7 +32,7 @@ export async function validateProject(project = ".") {
   for (const [id, path] of Object.entries({ config: paths.config, current: paths.current, handoff: paths.handoff, manifest: paths.manifest })) {
     check(await exists(path), id, `falta ${path}`, errors);
   }
-  if (errors.length) return { root, ok: false, errors, warnings, counts: {} };
+  if (errors.length) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
   let config;
   let current;
@@ -33,10 +40,11 @@ export async function validateProject(project = ".") {
   try { config = JSON.parse(await readFile(paths.config, "utf8")); } catch (error) { errors.push(`config-json: ${error.message}`); }
   try { current = JSON.parse(await readFile(paths.current, "utf8")); } catch (error) { errors.push(`current-json: ${error.message}`); }
   try { manifest = JSON.parse(await readFile(paths.manifest, "utf8")); } catch (error) { errors.push(`manifest-json: ${error.message}`); }
-  if (!config || !current || !manifest) return { root, ok: false, errors, warnings, counts: {} };
+  if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
-  exactKeys(config, ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"], "config-fields", errors);
-  check(config.schema_version === "1.0.0", "config-version", config.schema_version, errors);
+  const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
+  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation"], "config-fields", errors);
+  check(["1.0.0", "1.1.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
   check(["minimal", "standard"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
   let docsRoot;
@@ -52,6 +60,10 @@ export async function validateProject(project = ".") {
   try { items.push(...await listWorkItems(root)); } catch (error) { errors.push(`queue: ${error.message}`); }
   for (const item of items) {
     try { validateWorkItem(item); } catch (error) { errors.push(`${item.id ?? "work-item"}: ${error.message}`); }
+    try {
+      const findings = await verifyFindings(root, item.id);
+      errors.push(...findings.errors.map((error) => `${item.id}: ${error}`));
+    } catch (error) { errors.push(`${item.id}: findings: ${error.message}`); }
   }
   const active = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR"].includes(item.status));
   check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
@@ -81,5 +93,13 @@ export async function validateProject(project = ".") {
     const actual = sha256(await readFile(path));
     if (actual !== entry.sha256) warnings.push(`managed modified: ${entry.path}`);
   }
-  return { root, ok: errors.length === 0, errors, warnings, counts: { documents: config.documentation.required.length, work_items: items.length } };
+  return {
+    root,
+    scope: "GLOBAL_HEALTH",
+    candidate_effect: "none",
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    counts: { documents: config.documentation.required.length, work_items: items.length },
+  };
 }

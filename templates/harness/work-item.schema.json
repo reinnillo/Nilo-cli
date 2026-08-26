@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/work-item-1.0.0.json",
+  "$id": "https://project-harness.dev/schema/work-item-1.1.0.json",
   "title": "Project Harness work item",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "human_gate", "created_at", "updated_at"],
+  "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "relations", "human_gate", "created_at", "updated_at"],
   "properties": {
     "$schema": { "const": "../schema/work-item.schema.json" },
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
     "goal": { "type": "string", "minLength": 12 },
     "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"] },
@@ -16,6 +16,20 @@
     "write_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "acceptance": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "tests": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "direction", "work_item_id", "finding_id"],
+        "properties": {
+          "type": { "const": "RELATED-FOLLOW-UP" },
+          "direction": { "enum": ["inbound", "outbound"] },
+          "work_item_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
+          "finding_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" }
+        }
+      }
+    },
     "human_gate": { "type": ["string", "null"] },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }

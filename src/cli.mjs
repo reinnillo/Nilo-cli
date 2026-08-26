@@ -8,6 +8,7 @@ import { readHistory, recordHistory } from "./history.mjs";
 import { buildQualityPlan } from "./quality.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
 import { closeProject, prepareClose } from "./close.mjs";
+import { createFinding, listFindings, verifyFindings } from "./findings.mjs";
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
 
@@ -31,6 +32,9 @@ Uso:
   project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   project-harness history --id ID [--project PATH]
   project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID]
+  project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
+  project-harness finding:list --id ID [--project PATH]
+  project-harness finding:verify --id ID [--project PATH]
   project-harness audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
   project-harness audit:verify --audit-receipt PATH [--id ID] [--head SHA]
   project-harness close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
@@ -46,7 +50,7 @@ Reglas de instalacion:
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
@@ -78,6 +82,12 @@ function parseArgs(args) {
     else if (arg === "--verdict") options.verdict = args[++index];
     else if (arg === "--auditor-agent") options.auditorAgent = args[++index];
     else if (arg === "--quality-plan") options.qualityPlan = args[++index];
+    else if (arg === "--finding-id") options.findingId = args[++index];
+    else if (arg === "--classification") options.classification = args[++index];
+    else if (arg === "--summary") options.summary = args[++index];
+    else if (arg === "--causality") options.causality = args[++index];
+    else if (arg === "--path") options.paths.push(args[++index]);
+    else if (arg === "--target-id") options.targetId = args[++index];
     else if (arg === "--audit-receipt") options.auditReceipt = args[++index];
     else if (arg === "--proposal") options.proposal = args[++index];
     else if (arg === "--help" || arg === "-h") options.help = true;
@@ -142,7 +152,7 @@ export async function runCli(args) {
     const report = await validateProject(options.project);
     for (const error of report.errors) console.log(`FAIL ${error}`);
     for (const warning of report.warnings) console.log(`WARN ${warning}`);
-    if (report.ok) console.log(`PASS harness valido: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
+    if (report.ok) console.log(`PASS GLOBAL_HEALTH candidate_effect=none: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
     else process.exitCode = 1;
     return;
   }
@@ -217,6 +227,23 @@ export async function runCli(args) {
 
   if (command === "quality:plan") {
     printJson(await buildQualityPlan(options));
+    return;
+  }
+
+  if (command === "finding:add") {
+    printJson(await createFinding(options));
+    return;
+  }
+
+  if (command === "finding:list") {
+    printJson(await listFindings(options.project, options.id));
+    return;
+  }
+
+  if (command === "finding:verify") {
+    const report = await verifyFindings(options.project, options.id);
+    printJson(report);
+    if (!report.ok) process.exitCode = 1;
     return;
   }
 

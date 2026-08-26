@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-1.0.0.json",
+  "$id": "https://project-harness.dev/schema/config-1.1.0.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"],
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality", "validation"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -73,6 +73,32 @@
             "high": { "$ref": "#/$defs/commands" },
             "critical": { "$ref": "#/$defs/commands" }
           }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidate_scope", "global_health", "finding_classifications"],
+      "properties": {
+        "candidate_scope": { "const": "candidate-diff-and-direct-acceptance-only" },
+        "global_health": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command", "candidate_effect"],
+          "properties": {
+            "command": { "const": "project-harness validate" },
+            "candidate_effect": { "const": "none" }
+          }
+        },
+        "finding_classifications": {
+          "type": "array",
+          "prefixItems": [
+            { "const": "DIRECT-CANDIDATE" },
+            { "const": "RELATED-FOLLOW-UP" },
+            { "const": "UNRELATED-EVIDENCE" }
+          ],
+          "items": false
         }
       }
     }

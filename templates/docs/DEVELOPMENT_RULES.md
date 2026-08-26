@@ -20,6 +20,10 @@
 - Mantener cada unidad pequeña, coherente y reversible.
 - No introducir secretos, datos reales ni instrumentación temporal persistente.
 - No ampliar alcance para corregir hallazgos ajenos.
+- Limitar validación de developer/auditor al diff candidato y criterios de aceptación directos.
+- Tratar la validación completa del arnés como salud global no vinculante para el candidato.
+- Enviar fallos relacionados a una unit responsable mediante `RELATED-FOLLOW-UP`; registrar fallos
+  realmente ajenos como `UNRELATED-EVIDENCE`, sin deuda abierta.
 - Registrar decisiones transversales en un ADR.
 
 ## Cierre
@@ -28,3 +32,4 @@
 - Registrar comandos y resultados reales; una prueba no ejecutada no es PASS.
 - Actualizar documentación y `docs/STATUS.md`.
 - Conservar rollback para cambios operativos o de datos.
+- Confirmar relaciones bidireccionales de seguimiento y rechazar deuda sin unit responsable.

@@ -20,3 +20,12 @@ TODO: dependencias reales, dobles permitidos y datos sintéticos.
 ## Evidencia
 
 Registrar comando, versión, entorno, duración, resultado y pruebas omitidas.
+
+## Alcances de validación
+
+- La validación candidata cubre únicamente el diff y criterios de aceptación directos.
+- `project-harness validate` es salud global y siempre tiene `candidate_effect: none`.
+- Un fallo directo se registra como `DIRECT-CANDIDATE` y puede bloquear el veredicto.
+- Un fallo relacionado perteneciente a otra unit se registra como `RELATED-FOLLOW-UP`, con evidencia,
+  causalidad, rutas y destino bidireccional; no se corrige dentro del candidato actual.
+- Un fallo realmente ajeno se registra como `UNRELATED-EVIDENCE` y no abre deuda.

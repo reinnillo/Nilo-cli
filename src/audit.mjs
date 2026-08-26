@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { readHistory, recordHistory } from "./history.mjs";
 import { getWorkItem } from "./work-items.mjs";
 import { generateCurrent } from "./handoff.mjs";
+import { verifyFindings } from "./findings.mjs";
 
 export async function createAuditReceipt({ project = ".", id, auditorAgent, verdict, runId, qualityPlan, evidence = [], head = "HEAD", reason = "" }) {
   assertString(auditorAgent, "auditor-agent");
@@ -23,6 +24,25 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (!(await exists(planAbsolute))) throw new Error(`No existe quality plan: ${planPath}`);
   const plan = await readJson(planAbsolute);
   if (plan.work_item_id !== id) throw new Error("El quality plan pertenece a otro work-item");
+  if (plan.validation_scope !== "candidate-diff-and-direct-acceptance-only") throw new Error("Quality plan sin alcance candidato formal");
+  if (plan.status !== "READY") throw new Error(`Quality plan no ejecutable: ${plan.status}`);
+  const findingReport = await verifyFindings(root, id);
+  if (!findingReport.ok) throw new Error(`Findings invalidos: ${findingReport.errors.join("; ")}`);
+  const findingEntries = [];
+  const auditedCandidate = candidate(root, head);
+  for (const entry of findingReport.findings) {
+    findingEntries.push({
+      path: entry.path,
+      sha256: sha256(await readFile(underRoot(root, entry.path))),
+      classification: entry.finding.body.classification,
+    });
+  }
+  const currentDirectFinding = findingReport.findings.some((entry) => entry.finding.body.classification === "DIRECT-CANDIDATE"
+    && entry.finding.body.candidate.commit_sha === auditedCandidate.commit_sha
+    && entry.finding.body.candidate.tree_sha === auditedCandidate.tree_sha);
+  if (verdict === "FAIL" && !currentDirectFinding) {
+    throw new Error("FAIL requiere al menos un finding DIRECT-CANDIDATE");
+  }
   const evidenceEntries = [];
   for (const path of evidence) {
     const safe = safeRelativePath(path, "evidence");
@@ -30,14 +50,17 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     evidenceEntries.push({ path: safe, sha256: sha256(await readFile(absolute)) });
   }
   const body = {
-    schema_version: "1.0.0",
+    schema_version: "1.1.0",
     work_item_id: id,
     run_id: runId,
-    candidate: candidate(root, head),
+    candidate: auditedCandidate,
     developer: { agent_id: developer.agent_id, run_id: developer.run_id },
     auditor: { agent_id: auditorAgent },
     verdict,
     quality_plan: { path: planPath, sha256: sha256(await readFile(planAbsolute)) },
+    validation_scope: "candidate-diff-and-direct-acceptance-only",
+    global_health_effect: "none",
+    findings: findingEntries,
     evidence: evidenceEntries,
     reason,
     created_at: new Date().toISOString(),
@@ -67,6 +90,17 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
   for (const evidence of receipt.body.evidence) {
     const path = underRoot(root, evidence.path);
     if (!(await exists(path)) || sha256(await readFile(path)) !== evidence.sha256) errors.push(`evidencia ausente o modificada: ${evidence.path}`);
+  }
+  const findingReport = await verifyFindings(root, receipt.body.work_item_id);
+  if (!findingReport.ok) errors.push(...findingReport.errors.map((error) => `finding: ${error}`));
+  const currentFindingPaths = findingReport.findings.map((entry) => entry.path).sort();
+  const receiptFindingPaths = (receipt.body.findings ?? []).map((entry) => entry.path).sort();
+  if (JSON.stringify(currentFindingPaths) !== JSON.stringify(receiptFindingPaths)) errors.push("set de findings cambio despues de la auditoria");
+  for (const finding of receipt.body.findings ?? []) {
+    const absolute = underRoot(root, finding.path);
+    if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== finding.sha256) {
+      errors.push(`finding ausente o modificado: ${finding.path}`);
+    }
   }
   return { ok: errors.length === 0, errors, receipt, path: safe };
 }

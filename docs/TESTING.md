@@ -10,5 +10,8 @@ La suite cubre proyecto vacío, brownfield con `docs` humano, dry-run, idempoten
 carreras de creación, uninstall seguro, work-items, handoff, claims, ownership, workflow de alto riesgo,
 quality plan, auditor independiente, CAS y cierre.
 
+La suite también cubre separación entre salud global y candidato, clasificación de findings, rechazo de
+FAIL sin causalidad directa, destino obligatorio y relaciones bidireccionales antes del cierre.
+
 Antes de publicar se debe probar Node 20/22/24 en Linux y Windows. Docker sólo es un entorno de prueba;
 no es dependencia del producto.

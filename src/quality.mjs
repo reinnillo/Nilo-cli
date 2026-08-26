@@ -35,10 +35,13 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const config = await readHarnessConfig(root);
   const commands = config.quality?.commands?.[effectiveRisk] ?? [];
   const body = {
-    schema_version: "1.0.0",
+    schema_version: "1.1.0",
     work_item_id: id,
     behavior,
     environment,
+    validation_scope: "candidate-diff-and-direct-acceptance-only",
+    acceptance: item.acceptance,
+    global_health: { command: "project-harness validate", candidate_effect: "none" },
     base_sha: candidate(root, base).commit_sha,
     head: candidate(root, head),
     changes: classified,

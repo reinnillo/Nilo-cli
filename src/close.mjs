@@ -8,6 +8,7 @@ import { listClaims, releaseClaim } from "./claims.mjs";
 import { verifyAuditReceipt } from "./audit.mjs";
 import { recordHistory } from "./history.mjs";
 import { generateCurrent } from "./handoff.mjs";
+import { verifyFindings } from "./findings.mjs";
 
 async function latestReceiptHash(paths) {
   if (!(await exists(paths.sessions))) return null;
@@ -35,6 +36,12 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   const claim = (await listClaims(root)).find((entry) => entry.work_item_id === id);
   if (!claim || claim.claim_id !== claimId || claim.owner !== owner) throw new Error("Close requiere claim activo del orquestador");
   if (item.human_gate) throw new Error(`Human gate pendiente: ${item.human_gate}`);
+  const findingReport = await verifyFindings(root, id);
+  if (!findingReport.ok) throw new Error(`Cierre rechazado por findings: ${findingReport.errors.join("; ")}`);
+  const findings = [];
+  for (const entry of findingReport.findings) {
+    findings.push({ path: entry.path, sha256: sha256(await readFile(underRoot(root, entry.path))) });
+  }
   let audit = null;
   if (["high", "critical"].includes(item.risk)) {
     if (!auditReceipt) throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
@@ -44,12 +51,15 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     audit = { path: safeRelativePath(auditReceipt), body_sha256: result.receipt.body_sha256 };
   }
   const body = {
-    schema_version: "1.0.0",
+    schema_version: "1.1.0",
     work_item_id: id,
     owner,
     claim_id: claimId,
     expected: await currentSnapshot(root, id),
     audit,
+    findings,
+    validation_scope: "candidate-diff-and-direct-acceptance-only",
+    global_health_effect: "none",
     previous_receipt_sha256: await latestReceiptHash(paths),
     created_at: new Date().toISOString(),
   };
@@ -77,6 +87,13 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
     const audit = await verifyAuditReceipt(root, body.audit.path, { id: body.work_item_id });
     if (!audit.ok || audit.receipt.body_sha256 !== body.audit.body_sha256 || audit.receipt.body.verdict !== "PASS") errors.push("audit receipt dejo de ser valido");
   }
+  const findingReport = await verifyFindings(root, body.work_item_id);
+  if (!findingReport.ok) errors.push(...findingReport.errors.map((error) => `finding: ${error}`));
+  const currentFindings = [];
+  for (const entry of findingReport.findings) {
+    currentFindings.push({ path: entry.path, sha256: sha256(await readFile(underRoot(root, entry.path))) });
+  }
+  if (JSON.stringify(currentFindings) !== JSON.stringify(body.findings ?? [])) errors.push("set de findings cambio despues de preparar el cierre");
   const unexpectedDirty = dirtyPaths(root).filter((path) => !path.startsWith(".harness/"));
   if (unexpectedDirty.length) errors.push(`hay cambios de producto sin commit: ${unexpectedDirty.join(", ")}`);
   if (errors.length || !apply) return { applied: false, valid: errors.length === 0, errors, proposal: safe };
@@ -86,13 +103,14 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   await releaseClaim({ project: root, id: body.work_item_id, claimId: body.claim_id, owner: body.owner });
   await generateCurrent(root);
   const receiptBody = {
-    schema_version: "1.0.0",
+    schema_version: "1.1.0",
     session_id: runId,
     work_item_id: body.work_item_id,
     result: "DONE",
     candidate: candidate(root),
     proposal: { path: safe, sha256: sha256(await readFile(underRoot(root, safe))) },
     audit: body.audit,
+    findings: body.findings,
     previous_receipt_sha256: body.previous_receipt_sha256,
     closed_at: new Date().toISOString(),
   };

@@ -6,5 +6,10 @@
 2. Preserva cambios existentes y trabaja únicamente dentro del alcance aprobado.
 3. Usa `{{DOCS_ROOT}}/STATUS.md` como estado humano y `.harness/CURRENT.json` como índice operativo.
 4. No apruebes gates humanos ni inventes evidencia de pruebas.
+5. Limita developer/auditor al diff candidato y criterios de aceptación directos.
+6. Trata `project-harness validate` como salud global con `candidate_effect: none`.
+7. Clasifica hallazgos como `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` o `UNRELATED-EVIDENCE`;
+   todo seguimiento relacionado exige evidencia, causalidad, rutas y unit destino bidireccional.
+8. No dejes deuda técnica sin una unit responsable.
 
-La configuración portable vive en `.harness/config.json`.
+La configuración portable vive en `.harness/config.json`; los contratos de rol viven en `.harness/prompts/`.

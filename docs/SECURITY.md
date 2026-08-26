@@ -6,6 +6,9 @@
 - Los write-sets activos no pueden solaparse.
 - Quality no ejecuta comandos: selecciona únicamente comandos allowlisted en configuración.
 - Audit exige que auditor y ejecutor sean identidades distintas y liga hashes de toda evidencia.
+- Sólo un finding `DIRECT-CANDIDATE` puede justificar FAIL; la salud global no altera el veredicto local.
+- `RELATED-FOLLOW-UP` exige evidencia, causalidad, rutas, unit destino y relación bidireccional.
+- `UNRELATED-EVIDENCE` no genera deuda abierta.
 - Close vuelve a comprobar candidato, estado, work-item, claim y audit mediante CAS.
 - Runtime está ignorado por Git; receipts de cierre son evidencia publicada y no se eliminan.
 

@@ -3,7 +3,7 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.0.2` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
+`1.1.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
 otro agente, CI o persona puede usar el mismo contrato.
 
 ## Garantías
@@ -18,6 +18,8 @@ otro agente, CI o persona puede usar el mismo contrato.
 - Work-items con read/write-set, claims con TTL/heartbeat y rechazo de colisiones.
 - Historial idempotente por run/rol/resultado y continuidad por rol.
 - Calidad derivada del diff Git; los comandos sólo salen de la configuración del proyecto.
+- Salud global separada formalmente del veredicto del candidato.
+- Findings tipados con seguimiento relacionado, destino responsable y relación bidireccional.
 - Auditor independiente con recibo ligado a commit, tree, quality plan y evidencia.
 - Cierre con preview, CAS, claim vigente, audit PASS para alto riesgo y recibo publicado último.
 - Uninstall generated-only preserva archivos modificados por humanos.
@@ -26,7 +28,7 @@ otro agente, CI o persona puede usar el mismo contrato.
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.0.2.tgz
+npm install --global ./portable-project-harness-1.1.0.tgz
 project-harness --help
 ```
 
@@ -83,6 +85,21 @@ Alto/crítico continúa por auditor y orquestador. Docs/low/medium vuelve direct
 
 Configure primero los comandos permitidos por riesgo en `.harness/config.json`; el harness nunca
 ejecuta texto aportado por el work-item.
+
+Developer y auditor validan sólo el diff candidato y los criterios de aceptación directos.
+`project-harness validate` comprueba salud global con `candidate_effect: none`; su fallo no bloquea ni
+amplía la unit salvo que demuestre un incumplimiento directo.
+
+```bash
+project-harness finding:add --project /repo --id WORK-001 --finding-id FIND-001 \
+  --classification RELATED-FOLLOW-UP --summary "Fallo relacionado fuera del candidato" \
+  --causality "La integración compartida expone el fallo en otra superficie" \
+  --path src/shared/integration.js --evidence .harness/runtime/evidence/finding.txt \
+  --target-id WORK-002
+```
+
+`RELATED-FOLLOW-UP` exige una unit destino existente y crea la relación bidireccional automáticamente.
+`UNRELATED-EVIDENCE` conserva evidencia sin abrir deuda. Sólo `DIRECT-CANDIDATE` puede justificar FAIL.
 
 ```bash
 project-harness quality:plan --project /repo --id WORK-001 --base BASE_SHA --head HEAD

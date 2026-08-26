@@ -6,6 +6,8 @@
 - Declarar dependencias y gates humanos.
 - Dividir trabajo en unidades reversibles.
 - No mezclar deuda preexistente con regresiones nuevas.
+- Toda deuda relacionada debe tener una unit responsable y relación bidireccional con la unit fuente.
+- `UNRELATED-EVIDENCE` conserva evidencia, pero no entra al roadmap ni crea deuda abierta.
 
 ## Now
 
@@ -18,3 +20,8 @@ TODO: siguientes resultados ordenados por dependencia.
 ## Later
 
 TODO: opciones no comprometidas y condición que justificaría activarlas.
+
+## Seguimientos relacionados
+
+TODO: listar únicamente units destino creadas o enlazadas por `RELATED-FOLLOW-UP`, con causalidad,
+rutas, evidencia y enlace de retorno a la unit fuente.

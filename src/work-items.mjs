@@ -8,6 +8,7 @@ import { withLock } from "./lock.mjs";
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical"]);
 const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
+const RELATION_DIRECTIONS = new Set(["inbound", "outbound"]);
 
 function now() {
   return new Date().toISOString();
@@ -17,8 +18,21 @@ function normalizePaths(paths, label) {
   return [...new Set(assertStringArray(paths ?? [], label).map((path) => safeRelativePath(path, label)))].sort();
 }
 
+function normalizeRelations(relations = []) {
+  if (!Array.isArray(relations)) throw new Error("work-item.relations debe ser una lista");
+  return relations.map((relation, index) => {
+    const value = assertObject(relation, `work-item.relations[${index}]`);
+    if (value.type !== "RELATED-FOLLOW-UP") throw new Error(`Relacion desconocida: ${value.type}`);
+    if (!RELATION_DIRECTIONS.has(value.direction)) throw new Error(`Direccion de relacion desconocida: ${value.direction}`);
+    assertString(value.work_item_id, `work-item.relations[${index}].work_item_id`, { pattern: ID });
+    assertString(value.finding_id, `work-item.relations[${index}].finding_id`, { pattern: ID });
+    return value;
+  });
+}
+
 export function validateWorkItem(value) {
   const item = assertObject(value, "work-item");
+  if (!new Set(["1.0.0", "1.1.0"]).has(item.schema_version)) throw new Error(`work-item.schema_version desconocido: ${item.schema_version}`);
   assertString(item.id, "work-item.id", { pattern: ID });
   assertString(item.goal, "work-item.goal", { min: 12 });
   if (!STATUSES.has(item.status)) throw new Error(`work-item.status desconocido: ${item.status}`);
@@ -27,6 +41,7 @@ export function validateWorkItem(value) {
   normalizePaths(item.write_set, "work-item.write_set");
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");
+  normalizeRelations(item.relations ?? []);
   if (item.human_gate !== null && typeof item.human_gate !== "string") throw new Error("work-item.human_gate debe ser string o null");
   return item;
 }
@@ -37,7 +52,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   if (!(await exists(paths.config))) throw new Error("Project Harness no esta instalado");
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
-    schema_version: "1.0.0",
+    schema_version: "1.1.0",
     id,
     goal,
     status: "READY",
@@ -46,6 +61,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     write_set: normalizePaths(writeSet, "write_set"),
     acceptance,
     tests,
+    relations: [],
     human_gate: humanGate,
     created_at: now(),
     updated_at: now(),

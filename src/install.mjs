@@ -39,7 +39,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.0.0",
+    schema_version: "1.1.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -72,6 +72,14 @@ function initialConfig({ projectName, docsProfile, docsRoot }) {
         high: [],
         critical: [],
       },
+    },
+    validation: {
+      candidate_scope: "candidate-diff-and-direct-acceptance-only",
+      global_health: {
+        command: "project-harness validate",
+        candidate_effect: "none",
+      },
+      finding_classifications: ["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"],
     },
   };
 }
@@ -155,6 +163,26 @@ export async function buildInstallPlan({
       {
         path: join(root, ".harness", "schema", "work-item.schema.json"),
         content: await renderTemplate("harness/work-item.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "finding.schema.json"),
+        content: await renderTemplate("harness/finding.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "prompts", "developer.md"),
+        content: await renderTemplate("prompts/developer.md", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "prompts", "auditor.md"),
+        content: await renderTemplate("prompts/auditor.md", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "prompts", "orchestrator.md"),
+        content: await renderTemplate("prompts/orchestrator.md", context),
         kind: "harness",
       },
       {

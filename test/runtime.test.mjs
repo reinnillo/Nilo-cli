@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { buildQualityPlan } from "../src/quality.mjs";
 import { createAuditReceipt } from "../src/audit.mjs";
 import { closeProject, prepareClose } from "../src/close.mjs";
+import { createFinding, verifyFindings } from "../src/findings.mjs";
 
 async function fixture(name = "runtime") {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-runtime-"));
@@ -165,6 +166,8 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
 
   const quality = await buildQualityPlan({ project: root, id: "WORK-001", base, environment: "test" });
   assert.equal(quality.plan.status, "READY");
+  assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
+  assert.equal(quality.plan.global_health.candidate_effect, "none");
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
   const evidencePath = join(root, ".harness", "runtime", "evidence", "audit.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
@@ -196,4 +199,135 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
   assert.match(await readFile(result.receipt, "utf8"), /"result": "DONE"/);
   assert.ok(audit.receipt.body_sha256);
+});
+
+test("RELATED-FOLLOW-UP exige destino y crea relacion bidireccional", async (t) => {
+  const { root, cleanup } = await fixture("findings");
+  t.after(cleanup);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  await add(root, "WORK-001", ["src/current/**"], "medium");
+  await add(root, "WORK-002", ["src/follow-up/**"], "medium");
+  const evidencePath = join(root, ".harness", "runtime", "evidence", "related.txt");
+  await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
+  await writeFile(evidencePath, "reproduccion minima\n", "utf8");
+
+  await assert.rejects(createFinding({
+    project: root,
+    id: "WORK-001",
+    findingId: "FIND-000",
+    classification: "RELATED-FOLLOW-UP",
+    summary: "Hallazgo relacionado sin propietario",
+    causality: "La dependencia compartida conecta ambos comportamientos",
+    paths: ["src/shared.js"],
+    evidence: [".harness/runtime/evidence/related.txt"],
+  }), /target-id/);
+
+  await createFinding({
+    project: root,
+    id: "WORK-001",
+    findingId: "FIND-001",
+    classification: "RELATED-FOLLOW-UP",
+    summary: "Hallazgo relacionado con otra unit responsable",
+    causality: "La dependencia compartida conecta ambos comportamientos",
+    paths: ["src/shared.js"],
+    evidence: [".harness/runtime/evidence/related.txt"],
+    targetId: "WORK-002",
+  });
+  const report = await verifyFindings(root, "WORK-001");
+  assert.equal(report.ok, true, report.errors.join("\n"));
+  const source = (await getWorkItem(root, "WORK-001")).item;
+  const target = (await getWorkItem(root, "WORK-002")).item;
+  assert.deepEqual(source.relations[0], {
+    type: "RELATED-FOLLOW-UP", direction: "outbound", work_item_id: "WORK-002", finding_id: "FIND-001",
+  });
+  assert.deepEqual(target.relations[0], {
+    type: "RELATED-FOLLOW-UP", direction: "inbound", work_item_id: "WORK-001", finding_id: "FIND-001",
+  });
+});
+
+test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) => {
+  const { root, cleanup } = await fixture("audit-scope");
+  t.after(cleanup);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  const configPath = join(root, ".harness", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.commands.high = ["node --test"];
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  const base = git(root, ["rev-parse", "HEAD"]);
+  await add(root, "WORK-001", ["src/**"], "high");
+  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
+  git(root, ["add", "src/feature.js"]);
+  git(root, ["commit", "-m", "candidate"]);
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
+  await buildQualityPlan({ project: root, id: "WORK-001", base });
+  await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  await assert.rejects(createAuditReceipt({
+    project: root,
+    id: "WORK-001",
+    auditorAgent: "audit",
+    verdict: "FAIL",
+    runId: "run-audit",
+    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
+  }), /DIRECT-CANDIDATE/);
+  const directEvidence = join(root, ".harness", "runtime", "evidence", "direct.txt");
+  await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
+  await writeFile(directEvidence, "reproduccion directa\n", "utf8");
+  await createFinding({
+    project: root,
+    id: "WORK-001",
+    findingId: "FIND-001",
+    classification: "DIRECT-CANDIDATE",
+    summary: "Regresion causada directamente por el candidato",
+    causality: "El cambio candidato introduce la regresion reproducida",
+    paths: ["src/feature.js"],
+    evidence: [".harness/runtime/evidence/direct.txt"],
+  });
+  const audit = await createAuditReceipt({
+    project: root,
+    id: "WORK-001",
+    auditorAgent: "audit",
+    verdict: "FAIL",
+    runId: "run-audit",
+    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
+  });
+  assert.equal(audit.receipt.body.verdict, "FAIL");
+});
+
+test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => {
+  const { root, cleanup } = await fixture("global-health");
+  t.after(cleanup);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  await add(root, "WORK-001", ["src/**"], "medium");
+  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
+  git(root, ["add", "src/feature.js"]);
+  git(root, ["commit", "-m", "candidate"]);
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
+  await writeFile(join(root, ".harness", "HANDOFF.md"), "salud global rota\n", "utf8");
+  const health = await validateProject(root);
+  assert.equal(health.ok, false);
+  assert.equal(health.scope, "GLOBAL_HEALTH");
+  assert.equal(health.candidate_effect, "none");
+  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
+  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
+  const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
+  const result = await closeProject({ project: root, proposal, apply: true });
+  assert.equal(result.applied, true, result.errors.join("\n"));
 });
