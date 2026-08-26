@@ -9,6 +9,14 @@
 - Sólo un finding `DIRECT-CANDIDATE` puede justificar FAIL; la salud global no altera el veredicto local.
 - `RELATED-FOLLOW-UP` exige evidencia, causalidad, rutas, unit destino y relación bidireccional.
 - `UNRELATED-EVIDENCE` no genera deuda abierta.
+- `security-adversary` es L5, read-only por defecto y no obtiene autoridad sólo por su clasificación.
+- Una prueba activa exige autorización vigente del propietario con objetivo, entorno, targets y rollback.
+- El rol no inicia ataques contra producción, terceros, DNS, pagos, secretos, datos reales o infraestructura
+  externa, ni implementa fixes, commits o cambios de producto.
+- Sus superficies incluyen auth/sesión, autorización, tenants/IDOR, APIs/webhooks, secretos/configuración,
+  dependencias/Cloudflare y riesgos de IA: prompt injection, datos no confiables, exfiltración por
+  herramientas y permisos excesivos.
+- Developer corrige, auditor certifica y el adversario sólo repite la misma prueba segura para confirmar.
 - Close vuelve a comprobar candidato, estado, work-item, claim y audit mediante CAS.
 - Runtime está ignorado por Git; receipts de cierre son evidencia publicada y no se eliminan.
 

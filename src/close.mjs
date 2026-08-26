@@ -43,7 +43,7 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     findings.push({ path: entry.path, sha256: sha256(await readFile(underRoot(root, entry.path))) });
   }
   let audit = null;
-  if (["high", "critical"].includes(item.risk)) {
+  if (["high", "critical", "l5"].includes(item.risk)) {
     if (!auditReceipt) throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
     const result = await verifyAuditReceipt(root, auditReceipt, { id });
     if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}`);

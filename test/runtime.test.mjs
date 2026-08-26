@@ -14,6 +14,7 @@ import { buildQualityPlan } from "../src/quality.mjs";
 import { createAuditReceipt } from "../src/audit.mjs";
 import { closeProject, prepareClose } from "../src/close.mjs";
 import { createFinding, verifyFindings } from "../src/findings.mjs";
+import { createSecurityAuthorization, verifySecurityAuthorization } from "../src/security.mjs";
 
 async function fixture(name = "runtime") {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-runtime-"));
@@ -330,4 +331,197 @@ test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => 
   const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
   const result = await closeProject({ project: root, proposal, apply: true });
   assert.equal(result.applied, true, result.errors.join("\n"));
+});
+
+test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (t) => {
+  const { root, cleanup } = await fixture("security-passive");
+  t.after(cleanup);
+  await assert.rejects(addWorkItem({
+    project: root,
+    id: "SEC-001",
+    goal: "Ejecutar exploracion adversarial controlada",
+    risk: "l5",
+    tests: ["node --test"],
+  }), /superficie|rollback|safe_test/);
+  await add(root, "WORK-001", [], "medium");
+  await assert.rejects(claimWorkItem({
+    project: root, id: "WORK-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60,
+  }), /no puede reclamar/);
+  await addWorkItem({
+    project: root,
+    id: "SEC-001",
+    goal: "Ejecutar exploracion adversarial controlada",
+    risk: "l5",
+    readSet: ["src/auth/**"],
+    writeSet: [],
+    acceptance: ["Hallazgos reproducibles sin alterar producto"],
+    tests: ["node --test"],
+    securityMode: "passive",
+    securityPhase: "discovery",
+    securitySurfaces: ["authentication", "tenant-isolation"],
+    rollback: "No hay mutacion; retirar evidencia temporal local",
+    safeTest: "node --test",
+  });
+  const claim = await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60 });
+  assert.equal(claim.security.mode, "passive");
+  assert.deepEqual(claim.write_set, []);
+  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
+  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_AUDIT");
+});
+
+test("prueba activa L5 exige autorizacion explicita vigente", async (t) => {
+  const { root, cleanup } = await fixture("security-active");
+  t.after(cleanup);
+  await addWorkItem({
+    project: root,
+    id: "SEC-001",
+    goal: "Validar webhook en entorno local autorizado",
+    risk: "l5",
+    readSet: ["src/webhooks/**"],
+    writeSet: [],
+    acceptance: ["Prueba segura queda documentada"],
+    tests: ["node test/security-webhook.test.mjs"],
+    securityMode: "active",
+    securityPhase: "discovery",
+    securitySurfaces: ["webhooks"],
+    rollback: "Detener fixture local y eliminar datos sinteticos",
+    safeTest: "node test/security-webhook.test.mjs",
+  });
+  await assert.rejects(claimWorkItem({
+    project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60,
+  }), /security-authorization/);
+  const authorization = await createSecurityAuthorization({
+    project: root,
+    id: "SEC-001",
+    authorizedBy: "owner-01",
+    objective: "Validar el aislamiento del webhook con datos sinteticos",
+    environment: "local-fixture",
+    targets: ["http://127.0.0.1:4010/webhook"],
+    rollback: "Detener fixture local y eliminar datos sinteticos",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const verified = await verifySecurityAuthorization(root, authorization.path, { id: "SEC-001" });
+  assert.equal(verified.ok, true, verified.errors.join("\n"));
+  const claim = await claimWorkItem({
+    project: root,
+    id: "SEC-001",
+    owner: "red-01",
+    role: "security-adversary",
+    ttlSeconds: 60,
+    securityAuthorization: authorization.path,
+  });
+  assert.equal(claim.security.mode, "active");
+  assert.equal(claim.security.authorization.path, authorization.path);
+});
+
+test("security-adversary sólo enlaza RELATED-FOLLOW-UP hacia otra unit L5", async (t) => {
+  const { root, cleanup } = await fixture("security-follow-up");
+  t.after(cleanup);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  const securityOptions = {
+    project: root,
+    risk: "l5",
+    readSet: ["src/**"],
+    writeSet: [],
+    acceptance: ["Hallazgo seguro documentado"],
+    tests: ["node --test"],
+    securityMode: "passive",
+    securityPhase: "discovery",
+    securitySurfaces: ["idor"],
+    rollback: "No hay mutacion; retirar evidencia temporal local",
+    safeTest: "node --test",
+  };
+  await addWorkItem({ ...securityOptions, id: "SEC-001", goal: "Explorar aislamiento de recursos entre tenants" });
+  await add(root, "WORK-002", ["src/fix/**"], "medium");
+  await addWorkItem({ ...securityOptions, id: "SEC-002", goal: "Corregir hallazgo adversarial de aislamiento" });
+  await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60 });
+  await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
+  await writeFile(join(root, ".harness", "runtime", "evidence", "idor.txt"), "reproduccion segura\n", "utf8");
+  const finding = {
+    project: root,
+    id: "SEC-001",
+    findingId: "FIND-001",
+    classification: "RELATED-FOLLOW-UP",
+    summary: "Aislamiento insuficiente requiere correccion separada",
+    causality: "La consulta compartida no limita el tenant propietario",
+    paths: ["src/tenant/query.js"],
+    evidence: [".harness/runtime/evidence/idor.txt"],
+  };
+  await assert.rejects(createFinding({ ...finding, targetId: "WORK-002" }), /follow-ups L5/);
+  await createFinding({ ...finding, targetId: "SEC-002" });
+  assert.equal((await verifyFindings(root, "SEC-001")).ok, true);
+});
+
+test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) => {
+  const { root, cleanup } = await fixture("security-retest");
+  t.after(cleanup);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  const configPath = join(root, ".harness", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.commands.l5 = ["node --test"];
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  const base = git(root, ["rev-parse", "HEAD"]);
+  await addWorkItem({
+    project: root,
+    id: "SEC-001",
+    goal: "Corregir y recertificar aislamiento entre tenants",
+    risk: "l5",
+    readSet: ["src/**"],
+    writeSet: ["src/auth/**"],
+    acceptance: ["El aislamiento queda certificado"],
+    tests: ["node --test"],
+    securityMode: "active",
+    securityPhase: "mitigation-retest",
+    securitySurfaces: ["tenant-isolation"],
+    rollback: "Revertir el commit candidato y restaurar fixture local",
+    safeTest: "node --test",
+  });
+  const developer = await claimWorkItem({ project: root, id: "SEC-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await mkdir(join(root, "src", "auth"), { recursive: true });
+  await writeFile(join(root, "src", "auth", "tenant.js"), "export const isolated = true;\n", "utf8");
+  git(root, ["add", "src/auth/tenant.js"]);
+  git(root, ["commit", "-m", "fix: tenant isolation"]);
+  await recordHistory({ project: root, id: "SEC-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev" });
+  await buildQualityPlan({ project: root, id: "SEC-001", base });
+  const auditor = await claimWorkItem({ project: root, id: "SEC-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  await createAuditReceipt({
+    project: root,
+    id: "SEC-001",
+    auditorAgent: "audit",
+    verdict: "PASS",
+    runId: "run-audit",
+    qualityPlan: ".harness/runtime/quality/plans/SEC-001.json",
+  });
+  await releaseClaim({ project: root, id: "SEC-001", claimId: auditor.claim_id, owner: "audit" });
+  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_SECURITY_RETEST");
+  const authorization = await createSecurityAuthorization({
+    project: root,
+    id: "SEC-001",
+    authorizedBy: "owner-01",
+    objective: "Repetir exactamente la prueba segura certificada",
+    environment: "local-fixture",
+    targets: ["tenant-fixture"],
+    rollback: "Revertir el commit candidato y restaurar fixture local",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const red = await claimWorkItem({
+    project: root,
+    id: "SEC-001",
+    owner: "red-01",
+    role: "security-adversary",
+    ttlSeconds: 60,
+    securityAuthorization: authorization.path,
+  });
+  assert.equal(red.security.safe_test, "node --test");
+  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
+  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_ORCHESTRATOR");
 });

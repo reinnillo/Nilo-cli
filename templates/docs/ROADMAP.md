@@ -8,6 +8,8 @@
 - No mezclar deuda preexistente con regresiones nuevas.
 - Toda deuda relacionada debe tener una unit responsable y relación bidireccional con la unit fuente.
 - `UNRELATED-EVIDENCE` conserva evidencia, pero no entra al roadmap ni crea deuda abierta.
+- Todo hallazgo de `security-adversary` debe enlazar una unit L5 responsable; upgrades del harness y fixes
+  de producto usan units separadas.
 
 ## Now
 

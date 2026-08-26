@@ -11,6 +11,15 @@ solo. Clasifique el hallazgo: `DIRECT-CANDIDATE` si rompe el diff o aceptación;
 otra unit debe resolverlo; `UNRELATED-EVIDENCE` si es realmente ajeno. Sólo el seguimiento relacionado
 crea deuda y exige una unit destino existente con enlace bidireccional.
 
+Para una evaluación L5, crear una unit `security-adversary` con superficies, rollback y `safe_test`.
+Mantenerla en modo pasivo salvo autorización expresa del propietario. La autorización activa debe nombrar
+objetivo, entorno, targets y vencimiento; su recibo se verifica al reclamar la unit y nunca autoriza fuera
+de esos límites. Ante ausencia o caducidad, no ejecutar: registrar `BLOCKED`.
+
+Los hallazgos del adversario no bloquean ni se corrigen bajo ese rol. Deben conservar evidencia mínima y
+crear/enlazar una unit L5 `RELATED-FOLLOW-UP`. En una unit de mitigación, el orden es developer, auditor
+PASS, retest de la misma prueba segura y orquestador.
+
 Para recuperar un proceso interrumpido, ejecutar `claims`, revisar `runtime/recovery`, regenerar
 `CURRENT`/`HANDOFF` con `generate` y volver a validar. Nunca borrar manualmente un lock vivo.
 

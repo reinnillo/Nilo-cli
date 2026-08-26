@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-1.1.0.json",
+  "$id": "https://project-harness.dev/schema/config-1.2.0.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality", "validation"],
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "1.1.0" },
+    "schema_version": { "const": "1.2.0" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -65,13 +65,14 @@
         "commands": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["docs", "low", "medium", "high", "critical"],
+          "required": ["docs", "low", "medium", "high", "critical", "l5"],
           "properties": {
             "docs": { "$ref": "#/$defs/commands" },
             "low": { "$ref": "#/$defs/commands" },
             "medium": { "$ref": "#/$defs/commands" },
             "high": { "$ref": "#/$defs/commands" },
-            "critical": { "$ref": "#/$defs/commands" }
+            "critical": { "$ref": "#/$defs/commands" },
+            "l5": { "$ref": "#/$defs/commands" }
           }
         }
       }
@@ -100,6 +101,18 @@
           ],
           "items": false
         }
+      }
+    },
+    "security_adversary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classification", "default_mode", "active_test_authorization", "grants_automatic_permission", "follow_up"],
+      "properties": {
+        "classification": { "const": "L5" },
+        "default_mode": { "const": "passive-read-only" },
+        "active_test_authorization": { "const": "owner-objective-environment-targets-expiry-rollback" },
+        "grants_automatic_permission": { "const": false },
+        "follow_up": { "const": "RELATED-FOLLOW-UP" }
       }
     }
   },

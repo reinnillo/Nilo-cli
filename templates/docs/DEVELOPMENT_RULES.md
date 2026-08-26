@@ -29,6 +29,9 @@
 ## Cierre
 
 - Ejecutar verificaciones proporcionales al riesgo.
+- Una corrección L5 pertenece a developer; `security-adversary` sólo descubre, demuestra de forma segura
+  y reintenta la misma prueba después de la certificación del auditor.
+- Mantener separados los cambios de producto y los upgrades del harness, con units responsables distintas.
 - Registrar comandos y resultados reales; una prueba no ejecutada no es PASS.
 - Actualizar documentación y `docs/STATUS.md`.
 - Conservar rollback para cambios operativos o de datos.

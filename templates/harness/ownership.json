@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.2.0",
+  "domains": {
+    "product": "Código, datos, infraestructura y comportamiento del proyecto",
+    "harness": "Política, runtime, evidencia, relaciones y contratos del arnés"
+  },
+  "roles": {
+    "security-adversary": {
+      "classification": "L5",
+      "default_access": "read-only",
+      "primary": [".harness/runtime/security/**", ".harness/runtime/findings/**"],
+      "secondary": [".harness/queue/** para crear o enlazar RELATED-FOLLOW-UP L5"],
+      "forbidden": ["product writes", "fix implementation", "commit", "push", "unapproved active test"],
+      "domain_rule": "No mezclar cambios de producto con cambios del arnés"
+    }
+  }
+}

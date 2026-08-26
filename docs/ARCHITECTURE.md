@@ -9,9 +9,18 @@ salud global con `candidate_effect: none`; no participa en el gate local. `findi
 directos, seguimientos relacionados y evidencia ajena. Los seguimientos relacionados enlazan dos
 work-items en ambos sentidos y el cierre vuelve a verificar destino, evidencia y hashes.
 
+`security` añade un carril separado para units L5. El perfil de la unit fija modo, fase, superficies,
+rollback y `safe_test`; un recibo inmutable y con caducidad delimita cualquier prueba activa. El claim del
+rol siempre tiene write-set efectivo vacío. En mitigación, developer cambia producto, auditor certifica el
+candidato y sólo entonces el adversario puede repetir la misma prueba segura.
+
 La CLI es un adapter. En local, Docker o VPS se ejecuta el mismo proceso Node contra un filesystem
 montado. Un agente como Renn no obtiene permisos por prompt: debe invocar la CLI con un rol permitido,
 claim vigente y evidencia verificable.
+
+Ownership distingue expresamente el dominio de producto del dominio del harness. Una investigación de
+seguridad puede leer producto y escribir evidencia/relaciones del harness, pero no puede usar ese rol para
+implementar el fix ni mezclar un upgrade del harness con una corrección de producto.
 
 La coordinación usa locks de directorio atómicos y archivos JSON escritos mediante temporary + rename.
 No pretende coordinar filesystems sin semántica atómica; esos entornos requieren un adapter distinto.

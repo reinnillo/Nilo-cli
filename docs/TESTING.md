@@ -13,5 +13,9 @@ quality plan, auditor independiente, CAS y cierre.
 La suite también cubre separación entre salud global y candidato, clasificación de findings, rechazo de
 FAIL sin causalidad directa, destino obligatorio y relaciones bidireccionales antes del cierre.
 
+La regresión L5 verifica perfil obligatorio, claim read-only, rechazo de actividad sin autorización,
+autorización limitada y vigente, follow-up únicamente hacia una unit L5 y retest idéntico después del PASS
+independiente del auditor.
+
 Antes de publicar se debe probar Node 20/22/24 en Linux y Windows. Docker sólo es un entorno de prueba;
 no es dependencia del producto.

@@ -39,7 +39,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.1.0",
+    schema_version: "1.2.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -71,6 +71,7 @@ function initialConfig({ projectName, docsProfile, docsRoot }) {
         medium: [],
         high: [],
         critical: [],
+        l5: [],
       },
     },
     validation: {
@@ -80,6 +81,13 @@ function initialConfig({ projectName, docsProfile, docsRoot }) {
         candidate_effect: "none",
       },
       finding_classifications: ["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"],
+    },
+    security_adversary: {
+      classification: "L5",
+      default_mode: "passive-read-only",
+      active_test_authorization: "owner-objective-environment-targets-expiry-rollback",
+      grants_automatic_permission: false,
+      follow_up: "RELATED-FOLLOW-UP",
     },
   };
 }
@@ -171,6 +179,21 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       {
+        path: join(root, ".harness", "schema", "security-authorization.schema.json"),
+        content: await renderTemplate("harness/security-authorization.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "ownership.json"),
+        content: await renderTemplate("harness/ownership.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "UPGRADES.md"),
+        content: await renderTemplate("harness/UPGRADES.md", context),
+        kind: "harness",
+      },
+      {
         path: join(root, ".harness", "prompts", "developer.md"),
         content: await renderTemplate("prompts/developer.md", context),
         kind: "harness",
@@ -183,6 +206,21 @@ export async function buildInstallPlan({
       {
         path: join(root, ".harness", "prompts", "orchestrator.md"),
         content: await renderTemplate("prompts/orchestrator.md", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "prompts", "security-adversary.md"),
+        content: await renderTemplate("prompts/security-adversary.md", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "profiles", "claude", "security-adversary.md"),
+        content: await renderTemplate("profiles/claude/security-adversary.md", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "profiles", "codex", "security-adversary.md"),
+        content: await renderTemplate("profiles/codex/security-adversary.md", context),
         kind: "harness",
       },
       {

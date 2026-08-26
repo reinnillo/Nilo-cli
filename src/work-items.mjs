@@ -6,8 +6,8 @@ import { exists, harnessPaths, resolveProject, safeRelativePath } from "./paths.
 import { withLock } from "./lock.mjs";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
-const RISKS = new Set(["docs", "low", "medium", "high", "critical"]);
-const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
+const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
+const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
 const RELATION_DIRECTIONS = new Set(["inbound", "outbound"]);
 
 function now() {
@@ -30,9 +30,23 @@ function normalizeRelations(relations = []) {
   });
 }
 
+function normalizeSecurityProfile(profile, tests) {
+  if (profile === null || profile === undefined) return null;
+  const value = assertObject(profile, "work-item.security");
+  if (value.level !== "L5") throw new Error("work-item.security.level debe ser L5");
+  if (!new Set(["passive", "active"]).has(value.mode)) throw new Error("work-item.security.mode debe ser passive o active");
+  if (!new Set(["discovery", "mitigation-retest"]).has(value.phase)) throw new Error("work-item.security.phase desconocida");
+  const surfaces = [...new Set(assertStringArray(value.surfaces ?? [], "work-item.security.surfaces"))].sort();
+  if (!surfaces.length) throw new Error("L5 requiere al menos una superficie de seguridad");
+  assertString(value.rollback, "work-item.security.rollback", { min: 12 });
+  assertString(value.safe_test, "work-item.security.safe_test", { min: 3 });
+  if (!tests.includes(value.safe_test)) throw new Error("work-item.security.safe_test debe existir en work-item.tests");
+  return value;
+}
+
 export function validateWorkItem(value) {
   const item = assertObject(value, "work-item");
-  if (!new Set(["1.0.0", "1.1.0"]).has(item.schema_version)) throw new Error(`work-item.schema_version desconocido: ${item.schema_version}`);
+  if (!new Set(["1.0.0", "1.1.0", "1.2.0"]).has(item.schema_version)) throw new Error(`work-item.schema_version desconocido: ${item.schema_version}`);
   assertString(item.id, "work-item.id", { pattern: ID });
   assertString(item.goal, "work-item.goal", { min: 12 });
   if (!STATUSES.has(item.status)) throw new Error(`work-item.status desconocido: ${item.status}`);
@@ -42,17 +56,21 @@ export function validateWorkItem(value) {
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");
   normalizeRelations(item.relations ?? []);
+  const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
+  if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
+  if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
   if (item.human_gate !== null && typeof item.human_gate !== "string") throw new Error("work-item.human_gate debe ser string o null");
   return item;
 }
 
-export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null }) {
+export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null,
+  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Project Harness no esta instalado");
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
-    schema_version: "1.1.0",
+    schema_version: "1.2.0",
     id,
     goal,
     status: "READY",
@@ -62,6 +80,15 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     acceptance,
     tests,
     relations: [],
+    security: risk === "l5" ? {
+      level: "L5",
+      mode: securityMode,
+      phase: securityPhase,
+      surfaces: [...new Set(securitySurfaces)].sort(),
+      rollback,
+      safe_test: safeTest,
+      grants_automatic_permission: false,
+    } : null,
     human_gate: humanGate,
     created_at: now(),
     updated_at: now(),

@@ -6,7 +6,7 @@ import { harnessPaths, resolveProject } from "./paths.mjs";
 import { getWorkItem } from "./work-items.mjs";
 import { readHarnessConfig } from "./install.mjs";
 
-const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4 });
+const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
 
 function pathRisk(change) {
   const path = change.path.toLowerCase();

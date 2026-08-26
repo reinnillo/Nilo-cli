@@ -5,6 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
 import { getWorkItem, updateWorkItem } from "./work-items.mjs";
+import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "./security.mjs";
 
 function hasMagic(path) {
   return /[*?[]/.test(path);
@@ -44,16 +45,20 @@ async function activeClaims(paths, at = Date.now()) {
   return claims;
 }
 
-function allowedRole(status, role) {
-  if (status === "READY") return role === "developer" || role === "planner" || role.endsWith("maintainer");
-  if (status === "IN_PROGRESS") return role === "developer" || role === "planner" || role.endsWith("maintainer");
+function allowedRole(item, role) {
+  const status = item.status;
+  if (status === "READY" || status === "IN_PROGRESS") {
+    if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
+    return role === "developer" || role === "planner" || role.endsWith("maintainer");
+  }
   if (status === "AWAITING_AUDIT") return role === "auditor";
+  if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
 }
 
-export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900 }) {
+export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900, securityAuthorization = null }) {
   assertString(owner, "owner");
   assertString(role, "role");
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
@@ -62,18 +67,39 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   return withLock(paths.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
     if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
-    if (!allowedRole(item.status, role)) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
+    if (!allowedRole(item, role)) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
+    let security = null;
+    if (role === "security-adversary") {
+      if (item.security.phase === "discovery" && item.write_set.length) {
+        throw new Error("security-adversary discovery no admite write_set de producto; opera read-only");
+      }
+      if (item.status === "AWAITING_SECURITY_RETEST") {
+        const prerequisite = await verifySecurityRetestPrerequisite(root, id);
+        if (!prerequisite.ok) throw new Error(prerequisite.errors.join("; "));
+      }
+      if (item.security.mode === "active") {
+        if (!securityAuthorization) throw new Error("Prueba activa L5 requiere --security-authorization");
+        const authorization = await verifySecurityAuthorization(root, securityAuthorization, { id });
+        if (!authorization.ok) throw new Error(`Autorizacion L5 invalida: ${authorization.errors.join("; ")}`);
+        security = { mode: "active", safe_test: item.security.safe_test, authorization: { path: authorization.path, sha256: authorization.sha256 } };
+      } else {
+        security = { mode: "passive", safe_test: item.security.safe_test, authorization: null };
+      }
+    }
+    const effectiveWriteSet = role === "security-adversary" ? [] : item.write_set;
     const active = await activeClaims(paths);
-    const conflict = active.find((claim) => claim.work_item_id === id || writeSetsOverlap(item.write_set, claim.write_set));
+    const conflict = active.find((claim) => claim.work_item_id === id || writeSetsOverlap(effectiveWriteSet, claim.write_set));
     if (conflict) throw new Error(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner}`);
     const acquired = new Date();
     const claim = {
-      schema_version: "1.0.0",
+      schema_version: "1.2.0",
       claim_id: randomUUID(),
       work_item_id: id,
       owner,
       role,
-      write_set: item.write_set,
+      security,
+      previous_status: item.status,
+      write_set: effectiveWriteSet,
       acquired_at: acquired.toISOString(),
       heartbeat_at: acquired.toISOString(),
       expires_at: new Date(acquired.getTime() + ttlSeconds * 1000).toISOString(),
@@ -81,7 +107,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     };
     await mkdir(paths.claims, { recursive: true });
     await writeJsonAtomic(join(paths.claims, `${id}.json`), claim);
-    if (new Set(["READY", "BLOCKED"]).has(item.status)) await updateWorkItem(root, id, { status: "IN_PROGRESS" });
+    if (new Set(["READY", "BLOCKED", "AWAITING_SECURITY_RETEST"]).has(item.status)) await updateWorkItem(root, id, { status: "IN_PROGRESS" });
     return claim;
   });
 }
@@ -114,7 +140,7 @@ export async function releaseClaim({ project = ".", id, claimId, owner }) {
     const releasedPath = join(paths.recovery, `${Date.now()}-${id}-released.json`);
     await rename(claimPath, releasedPath);
     const { item } = await getWorkItem(paths.root, id);
-    if (item.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: "READY" });
+    if (item.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
     return { ...claim, released_at: new Date().toISOString(), released_path: releasedPath };
   });
 }

@@ -12,7 +12,7 @@ function destination(item, role, outcome, counters) {
   if (role === "developer") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error("developer solo puede devolver COMPLETED o BLOCKED");
-    return ["high", "critical"].includes(item.risk) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
+    return ["high", "critical", "l5"].includes(item.risk) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
   }
   if (role === "planner") {
     if (outcome === "BLOCKED") return "BLOCKED";
@@ -20,7 +20,8 @@ function destination(item, role, outcome, counters) {
     return "AWAITING_ORCHESTRATOR";
   }
   if (role === "auditor") {
-    if (outcome === "PASS") return "AWAITING_ORCHESTRATOR";
+    if (outcome === "PASS") return item.risk === "l5" && item.security?.phase === "mitigation-retest"
+      ? "AWAITING_SECURITY_RETEST" : "AWAITING_ORCHESTRATOR";
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome === "FAIL") return counters.cycles >= 2 ? "BLOCKED" : "READY";
     throw new Error("auditor solo puede devolver PASS, FAIL o BLOCKED");
@@ -28,6 +29,11 @@ function destination(item, role, outcome, counters) {
   if (role === "debugger") {
     if (outcome !== "COMPLETED" && outcome !== "BLOCKED") throw new Error("debugger solo diagnostica COMPLETED o BLOCKED");
     return outcome === "COMPLETED" ? "READY" : "BLOCKED";
+  }
+  if (role === "security-adversary") {
+    if (outcome === "BLOCKED") return "BLOCKED";
+    if (outcome !== "COMPLETED") throw new Error("security-adversary sólo puede devolver COMPLETED o BLOCKED");
+    return item.security?.phase === "discovery" ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
   }
   if (role === "orchestrator") {
     if (outcome === "PASS") return "DONE";
@@ -38,8 +44,9 @@ function destination(item, role, outcome, counters) {
 }
 
 function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "planner" || role.endsWith("maintainer");
+  if (item.status === "IN_PROGRESS") return role === "developer" || role === "planner" || role === "security-adversary" || role.endsWith("maintainer");
   if (item.status === "AWAITING_AUDIT") return role === "auditor";
+  if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
   if (item.status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;

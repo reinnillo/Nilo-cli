@@ -11,5 +11,9 @@
 7. Clasifica hallazgos como `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` o `UNRELATED-EVIDENCE`;
    todo seguimiento relacionado exige evidencia, causalidad, rutas y unit destino bidireccional.
 8. No dejes deuda técnica sin una unit responsable.
+9. `security-adversary` es L5 y read-only por defecto: no concede permiso automático, no implementa fixes
+   y sólo ejecuta actividad con autorización explícita del propietario y alcance vigente.
+10. Separa el dominio de producto del dominio del harness. Developer corrige, auditor certifica y el
+    adversario únicamente repite la misma prueba segura para confirmar una mitigación.
 
 La configuración portable vive en `.harness/config.json`; los contratos de rol viven en `.harness/prompts/`.

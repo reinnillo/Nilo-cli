@@ -26,6 +26,11 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes("docs/ARCHITECTURE.md"));
   assert.ok(result.created.includes("docs/adr/README.md"));
   assert.ok(result.created.includes(".harness/config.json"));
+  assert.ok(result.created.includes(".harness/ownership.json"));
+  assert.ok(result.created.includes(".harness/UPGRADES.md"));
+  assert.ok(result.created.includes(".harness/prompts/security-adversary.md"));
+  assert.ok(result.created.includes(".harness/profiles/claude/security-adversary.md"));
+  assert.ok(result.created.includes(".harness/profiles/codex/security-adversary.md"));
   assert.match(await readFile(join(root, "docs", "PROJECT.md"), "utf8"), /Example/);
   assert.equal((await doctor(root)).ok, true);
   assert.equal(

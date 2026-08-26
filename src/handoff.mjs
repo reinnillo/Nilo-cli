@@ -12,6 +12,7 @@ function bullets(values, empty = "- Ninguno") {
 export function selectCurrent(items) {
   return items.find((item) => item.status === "IN_PROGRESS")
     ?? items.find((item) => item.status === "AWAITING_AUDIT")
+    ?? items.find((item) => item.status === "AWAITING_SECURITY_RETEST")
     ?? items.find((item) => item.status === "AWAITING_ORCHESTRATOR")
     ?? items.find((item) => item.status === "READY")
     ?? items.find((item) => item.status === "BLOCKED")

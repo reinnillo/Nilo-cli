@@ -61,11 +61,20 @@ export async function createFinding({
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const { item: source } = await getWorkItem(root, id);
+    const claimPath = join(harness.claims, `${id}.json`);
+    const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
+    const actorRole = claim?.role ?? null;
+    if (actorRole === "security-adversary" && classification === "DIRECT-CANDIDATE") {
+      throw new Error("security-adversary no certifica ni bloquea el candidato; use RELATED-FOLLOW-UP o UNRELATED-EVIDENCE");
+    }
     let target = null;
     if (classification === "RELATED-FOLLOW-UP") {
       if (targetId === id) throw new Error("RELATED-FOLLOW-UP requiere una unit destino diferente");
       target = (await getWorkItem(root, targetId)).item;
       if (target.status === "DONE") throw new Error(`La unit destino ${target.id} ya esta DONE y no puede asumir deuda nueva`);
+      if (actorRole === "security-adversary" && target.risk !== "l5") {
+        throw new Error("security-adversary sólo puede crear o enlazar follow-ups L5");
+      }
     }
 
     const directory = join(harness.findings, id);
@@ -78,7 +87,7 @@ export async function createFinding({
       evidenceEntries.push({ path, sha256: sha256(await readFile(absolute)) });
     }
     const body = {
-      schema_version: "1.1.0",
+      schema_version: "1.2.0",
       finding_id: findingId,
       source_work_item_id: id,
       classification,
@@ -89,6 +98,7 @@ export async function createFinding({
       target_work_item_id: targetId,
       candidate: candidate(root),
       candidate_effect: classification === "DIRECT-CANDIDATE" ? "local" : "none",
+      actor_role: actorRole,
       created_at: new Date().toISOString(),
     };
     const finding = { body, body_sha256: sha256(body) };

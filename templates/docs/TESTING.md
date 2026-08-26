@@ -12,6 +12,7 @@ TODO: instalación, unitarias, integración, end-to-end, lint, typecheck, build 
 | Medio | comportamiento interno | unitarias + integración afectada |
 | Alto | API, datos, auth, despliegue | regresión + integración + seguridad |
 | Crítico | disponibilidad, migración destructiva | auditoría independiente + rollback |
+| L5 | prueba adversarial de impacto máximo | autorización explícita + auditoría + mismo retest seguro |
 
 ## Entornos y fixtures
 
@@ -29,3 +30,5 @@ Registrar comando, versión, entorno, duración, resultado y pruebas omitidas.
 - Un fallo relacionado perteneciente a otra unit se registra como `RELATED-FOLLOW-UP`, con evidencia,
   causalidad, rutas y destino bidireccional; no se corrige dentro del candidato actual.
 - Un fallo realmente ajeno se registra como `UNRELATED-EVIDENCE` y no abre deuda.
+- Una unit L5 declara modo, superficies, rollback y `safe_test`. La actividad requiere autorización vigente
+  del propietario; developer corrige, auditor certifica y el adversario sólo repite esa misma prueba.

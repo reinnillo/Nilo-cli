@@ -43,8 +43,8 @@ export async function validateProject(project = ".") {
   if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
-  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation"], "config-fields", errors);
-  check(["1.0.0", "1.1.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary"], "config-fields", errors);
+  check(["1.0.0", "1.1.0", "1.2.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
   check(["minimal", "standard"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
   let docsRoot;
@@ -65,7 +65,7 @@ export async function validateProject(project = ".") {
       errors.push(...findings.errors.map((error) => `${item.id}: ${error}`));
     } catch (error) { errors.push(`${item.id}: findings: ${error.message}`); }
   }
-  const active = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_ORCHESTRATOR"].includes(item.status));
+  const active = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"].includes(item.status));
   check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
   const selected = selectCurrent(items);
   check(current.work_item_id === (selected?.id ?? null), "current-work-item", `${current.work_item_id} != ${selected?.id ?? null}`, errors);

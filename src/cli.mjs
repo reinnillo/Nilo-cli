@@ -9,6 +9,7 @@ import { buildQualityPlan } from "./quality.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
 import { closeProject, prepareClose } from "./close.mjs";
 import { createFinding, listFindings, verifyFindings } from "./findings.mjs";
+import { createSecurityAuthorization, verifySecurityAuthorization } from "./security.mjs";
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
 
@@ -24,8 +25,10 @@ Uso:
   project-harness context [--project PATH]
   project-harness generate [--project PATH]
   project-harness work:add --id ID --goal TEXT [--risk LEVEL] [--read PATH] [--write PATH]
+    [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
+    [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   project-harness work:list [--project PATH]
-  project-harness claim --id ID --owner OWNER --role ROLE [--ttl SECONDS]
+  project-harness claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
   project-harness heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
   project-harness release --id ID --claim-id UUID --owner OWNER
   project-harness claims [--project PATH]
@@ -35,6 +38,8 @@ Uso:
   project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
   project-harness finding:list --id ID [--project PATH]
   project-harness finding:verify --id ID [--project PATH]
+  project-harness security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
+  project-harness security:verify --security-authorization PATH [--id ID]
   project-harness audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
   project-harness audit:verify --audit-receipt PATH [--id ID] [--head SHA]
   project-harness close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
@@ -50,7 +55,7 @@ Reglas de instalacion:
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
@@ -88,6 +93,16 @@ function parseArgs(args) {
     else if (arg === "--causality") options.causality = args[++index];
     else if (arg === "--path") options.paths.push(args[++index]);
     else if (arg === "--target-id") options.targetId = args[++index];
+    else if (arg === "--security-mode") options.securityMode = args[++index];
+    else if (arg === "--security-phase") options.securityPhase = args[++index];
+    else if (arg === "--surface") options.securitySurfaces.push(args[++index]);
+    else if (arg === "--rollback") options.rollback = args[++index];
+    else if (arg === "--safe-test") options.safeTest = args[++index];
+    else if (arg === "--security-authorization") options.securityAuthorization = args[++index];
+    else if (arg === "--authorized-by") options.authorizedBy = args[++index];
+    else if (arg === "--objective") options.objective = args[++index];
+    else if (arg === "--target") options.targets.push(args[++index]);
+    else if (arg === "--expires-at") options.expiresAt = args[++index];
     else if (arg === "--audit-receipt") options.auditReceipt = args[++index];
     else if (arg === "--proposal") options.proposal = args[++index];
     else if (arg === "--help" || arg === "-h") options.help = true;
@@ -242,6 +257,18 @@ export async function runCli(args) {
 
   if (command === "finding:verify") {
     const report = await verifyFindings(options.project, options.id);
+    printJson(report);
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "security:authorize") {
+    printJson(await createSecurityAuthorization(options));
+    return;
+  }
+
+  if (command === "security:verify") {
+    const report = await verifySecurityAuthorization(options.project, options.securityAuthorization, options);
     printJson(report);
     if (!report.ok) process.exitCode = 1;
     return;

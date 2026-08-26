@@ -3,7 +3,7 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.1.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
+`1.2.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
 otro agente, CI o persona puede usar el mismo contrato.
 
 ## Garantías
@@ -20,6 +20,7 @@ otro agente, CI o persona puede usar el mismo contrato.
 - Calidad derivada del diff Git; los comandos sólo salen de la configuración del proyecto.
 - Salud global separada formalmente del veredicto del candidato.
 - Findings tipados con seguimiento relacionado, destino responsable y relación bidireccional.
+- Rol `security-adversary` L5 con modo pasivo, autorización activa, ownership y retest post-auditoría.
 - Auditor independiente con recibo ligado a commit, tree, quality plan y evidencia.
 - Cierre con preview, CAS, claim vigente, audit PASS para alto riesgo y recibo publicado último.
 - Uninstall generated-only preserva archivos modificados por humanos.
@@ -28,7 +29,7 @@ otro agente, CI o persona puede usar el mismo contrato.
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.1.0.tgz
+npm install --global ./portable-project-harness-1.2.0.tgz
 project-harness --help
 ```
 
@@ -80,6 +81,43 @@ project-harness history:record --project /repo --id PLAN-001 --role planner \
 ```
 
 Alto/crítico continúa por auditor y orquestador. Docs/low/medium vuelve directamente al orquestador.
+
+## Security adversary L5
+
+`security-adversary` descubre y demuestra riesgos; no implementa correcciones ni modifica producto. Una
+unit L5 declara modo, fase, superficies, rollback y una `safe_test` incluida en sus pruebas:
+
+```bash
+project-harness work:add --project /repo --id SEC-001 \
+  --goal "Comprobar aislamiento entre tenants" --risk l5 \
+  --security-mode passive --security-phase discovery \
+  --surface authorization --surface tenant-isolation \
+  --rollback "Detener la prueba y restaurar los fixtures locales" \
+  --safe-test "npm run test:security:tenant" --test "npm run test:security:tenant"
+
+project-harness claim --project /repo --id SEC-001 \
+  --owner red-01 --role security-adversary
+```
+
+El modo `passive` sólo admite lectura, código local, fixtures o entornos locales controlados. Para una
+prueba `active`, el propietario debe emitir antes una autorización explícita, limitada y vigente:
+
+```bash
+project-harness security:authorize --project /repo --id SEC-001 \
+  --authorized-by owner@example.com --objective "Validar el webhook aislado" \
+  --environment local-fixture --target http://127.0.0.1:4173 \
+  --rollback "Detener fixture y descartar sus datos sintéticos" \
+  --expires-at 2026-08-26T22:00:00.000Z
+
+project-harness claim --project /repo --id SEC-001 \
+  --owner red-01 --role security-adversary \
+  --security-authorization .harness/runtime/security/authorizations/AUTHORIZATION.json
+```
+
+La autorización no es transferible, no concede permiso automático y no amplía targets. El rol nunca
+inicia pruebas contra producción, terceros, DNS, pagos, secretos, datos reales o infraestructura externa.
+Un hallazgo crea o enlaza una unit L5 mediante `RELATED-FOLLOW-UP`. Developer corrige, auditor certifica
+y `security-adversary` únicamente repite la misma `safe_test` después del PASS.
 
 ## Calidad, auditoría y cierre
 
@@ -152,7 +190,9 @@ receipts no se destruyen como efecto secundario.
 ├─ schema/
 ├─ queue/
 ├─ sessions/
-└─ runtime/        # claims, history, quality, auditoría y proposals; ignorado por Git
+├─ prompts/        # contratos de developer, auditor, orchestrator y security-adversary
+├─ profiles/       # perfiles equivalentes para Claude y Codex
+└─ runtime/        # claims, security, history, quality, auditoría y proposals; ignorado por Git
 ```
 
 Consulta [arquitectura](docs/ARCHITECTURE.md), [seguridad](docs/SECURITY.md),
