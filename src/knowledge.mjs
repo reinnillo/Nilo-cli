@@ -244,13 +244,15 @@ export async function buildKnowledgeContext({ project = "." } = {}) {
   return { path: output, lock, active: active.length, references: references.length };
 }
 
-export async function syncClaudeAdapter({ project = ".", target } = {}) {
+export async function syncClaudeAdapter({ project = ".", target, dynamic = false } = {}) {
   const discovery = await discoverKnowledge(project);
   const destination = target ? resolve(target) : join(discovery.project, "CLAUDE.md");
-  const content = `# Contexto administrado por Project Harness\n\nLa única memoria persistente autorizada es \`${discovery.root}\`.\n\n- No crees, escribas ni mantengas memoria en \`.claude/memory\` ni en directorios privados del proveedor.\n- Ejecuta \`project-harness context:build --project "${discovery.project}"\` antes de trabajar.\n- Lee \`${join(discovery.project, ".harness", "runtime", "context", "CONTEXT.md")}\`.\n- Usa \`project-harness knowledge:search --project "${discovery.project}" --query "..."\` para recuperar conocimiento.\n- El conocimiento nuevo debe entrar al Harness con evidencia y revisión; un adapter no es fuente canónica.\n- Respeta el archivo \`.harness/context.lock.json\`, la unit activa y los contratos locales del repositorio.\n`;
+  const content = dynamic
+    ? `# Contexto global administrado por Project Harness\n\nEste es el adapter principal de Claude. Aplica a cualquier proyecto; no está ligado a RRHH ni a otro servicio concreto.\n\n- No crees, escribas ni mantengas memoria en \`.claude/memory\` ni en directorios privados del proveedor.\n- Determina primero \`PROJECT_ROOT\`: usa la raíz Git del trabajo actual; si no hay Git, usa la raíz explícita del proyecto, no una subcarpeta accidental.\n- Ejecuta \`project-harness context:build --project "$PROJECT_ROOT"\` antes de trabajar.\n- Lee \`$PROJECT_ROOT/.harness/runtime/context/CONTEXT.md\` y \`$PROJECT_ROOT/.harness/context.lock.json\`.\n- Usa \`project-harness knowledge:search --project "$PROJECT_ROOT" --query "..."\` para recuperar conocimiento.\n- Project Harness descubre automáticamente una autoridad \`ecosystem\` en los ancestros o el registro \`standalone\` local.\n- Si no existe un Harness aplicable, informa la ausencia; no uses memoria privada como fallback.\n- Después aplica los contratos locales del proyecto, su unit activa y su \`.harness/HANDOFF.md\`.\n- El conocimiento nuevo debe entrar al Harness con fuente, scope y aprobación; este adapter no es fuente canónica.\n`
+    : `# Contexto administrado por Project Harness\n\nLa única memoria persistente autorizada es \`${discovery.root}\`.\n\n- No crees, escribas ni mantengas memoria en \`.claude/memory\` ni en directorios privados del proveedor.\n- Ejecuta \`project-harness context:build --project "${discovery.project}"\` antes de trabajar.\n- Lee \`${join(discovery.project, ".harness", "runtime", "context", "CONTEXT.md")}\`.\n- Usa \`project-harness knowledge:search --project "${discovery.project}" --query "..."\` para recuperar conocimiento.\n- El conocimiento nuevo debe entrar al Harness con evidencia y revisión; un adapter no es fuente canónica.\n- Respeta el archivo \`.harness/context.lock.json\`, la unit activa y los contratos locales del repositorio.\n`;
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, content, "utf8");
-  return { path: destination, sha256: sha256(content), policy: "harness-only" };
+  return { path: destination, sha256: sha256(content), policy: "harness-only", adapter: dynamic ? "global-dynamic" : "project-fixed" };
 }
 
 export async function auditProviderMemory({ sources = [] } = {}) {

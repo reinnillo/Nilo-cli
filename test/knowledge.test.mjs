@@ -73,6 +73,18 @@ test("audit detecta memoria externa y agents:sync genera adapter mínimo", async
   assert.match(await readFile(adapter.path, "utf8"), /única memoria persistente autorizada/);
 });
 
+test("adapter global usa el proyecto actual y nunca queda ligado al proyecto de generación", async (t) => {
+  const data = await fixture("harness-global-adapter-"); t.after(data.cleanup);
+  await initializeKnowledge({ project: data.root, mode: "standalone" });
+  const target = join(data.root, "global", "CLAUDE.md");
+  const adapter = await syncClaudeAdapter({ project: data.root, target, dynamic: true });
+  const content = await readFile(target, "utf8");
+  assert.equal(adapter.adapter, "global-dynamic");
+  assert.match(content, /adapter principal de Claude/);
+  assert.match(content, /\$PROJECT_ROOT/);
+  assert.doesNotMatch(content, new RegExp(data.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+});
+
 test("conocimiento PROJECT queda local y requiere aprobación explícita", async (t) => {
   const data = await fixture("harness-proposal-"); t.after(data.cleanup);
   const project = join(data.root, "API"); const draft = join(data.root, "draft.md");

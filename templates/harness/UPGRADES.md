@@ -15,6 +15,9 @@
 La adopción segura es: inicializar autoridad, importar fuentes heredadas, ejecutar `knowledge:doctor`,
 compilar contexto, sincronizar adapters y sólo entonces purgar cada ruta externa exacta.
 
+En 1.5.1, `agents:sync --dynamic` genera el archivo principal de una IA instalada globalmente. Resuelve el
+proyecto en cada sesión y evita que el contexto global quede fijado accidentalmente a un subproyecto.
+
 ## Control adaptativo de calidad 1.4
 
 - Detecta workspaces pnpm/Turbo/Nx y propaga impacto por dependencias transitivas.

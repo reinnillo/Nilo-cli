@@ -3,7 +3,7 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.5.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
+`1.5.1` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
 otro agente, CI o persona puede usar el mismo contrato.
 
 ## Garantías
@@ -33,7 +33,7 @@ otro agente, CI o persona puede usar el mismo contrato.
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.5.0.tgz
+npm install --global ./portable-project-harness-1.5.1.tgz
 project-harness --help
 ```
 
@@ -187,11 +187,16 @@ project-harness knowledge:init --mode ecosystem --project /var/www/ITResolve \
   --ecosystem-id itresolve --governance-root _governance
 project-harness context:build --project /var/www/ITResolve/RRHH
 project-harness agents:sync --project /var/www/ITResolve/RRHH
+project-harness agents:sync --project /var/www/ITResolve/RRHH \
+  --target /home/alexander/CLAUDE.md --dynamic
 ```
 
 No existe un tercer modo para miembros. Un proyecto descendiente descubre el locator del ecosistema y
 combina el catálogo compartido con su catálogo `PROJECT` local. `CLAUDE.md` y adapters equivalentes sólo
 apuntan al contexto compilado; `.claude/memory` queda prohibido.
+
+Para una instalación global de Claude, su `CLAUDE.md` principal debe usar `--dynamic`: determina la raíz
+del proyecto actual y nunca queda ligado al proyecto desde el cual fue generado.
 
 La migración conserva una copia cruda y un manifest con SHA-256 antes de permitir la purga explícita:
 

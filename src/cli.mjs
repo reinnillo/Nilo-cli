@@ -48,7 +48,7 @@ Uso:
   project-harness knowledge:search --project PATH --query TEXT
   project-harness knowledge:doctor [--project PATH] [--source ABSOLUTE]
   project-harness context:build [--project PATH]
-  project-harness agents:sync [--project PATH] [--target PATH]
+  project-harness agents:sync [--project PATH] [--target PATH] [--dynamic]
   project-harness memory:audit --source ABSOLUTE [--source ABSOLUTE]
   project-harness memory:purge --project PATH --source ABSOLUTE --label ID --apply
   project-harness metrics [--id ID] [--project PATH]
@@ -88,6 +88,7 @@ function parseArgs(args) {
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--target") { const value = args[++index]; options.target = value; options.targets.push(value); }
     else if (arg === "--activate") options.activate = true;
+    else if (arg === "--dynamic") options.dynamic = true;
     else if (arg === "--kind") options.kind = args[++index];
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--docs-profile") options.docsProfile = args[++index];
