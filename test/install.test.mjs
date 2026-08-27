@@ -34,6 +34,10 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".harness/schema/quality-plan.schema.json"));
   assert.ok(result.created.includes(".harness/schema/validation-justification.schema.json"));
   assert.ok(result.created.includes(".harness/schema/telemetry.schema.json"));
+  assert.ok(result.created.includes(".harness/schema/knowledge.schema.json"));
+  assert.ok(result.created.includes(".harness/schema/knowledge-catalog.schema.json"));
+  assert.ok(result.created.includes(".harness/knowledge/config.json"));
+  assert.ok(result.created.includes("CLAUDE.md"));
   assert.match(await readFile(join(root, "docs", "PROJECT.md"), "utf8"), /Example/);
   assert.equal((await doctor(root)).ok, true);
   assert.equal(

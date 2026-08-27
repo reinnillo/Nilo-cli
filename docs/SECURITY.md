@@ -19,6 +19,11 @@
 - Developer corrige, auditor certifica y el adversario sólo repite la misma prueba segura para confirmar.
 - Close vuelve a comprobar candidato, estado, work-item, claim y audit mediante CAS.
 - Runtime está ignorado por Git; receipts de cierre son evidencia publicada y no se eliminan.
+- La única memoria persistente autorizada es el registro del Harness; `.claude/memory` y equivalentes de
+  proveedor están prohibidos y `knowledge:doctor` puede tratarlos como error cuando se declaran como fuente.
+- Una importación verifica SHA-256 entre origen y copia. `memory:purge` requiere `--apply`, un manifest
+  coincidente, una ruta específica no amplia y una segunda verificación completa antes de eliminar.
+- El conocimiento propuesto permanece fuera de catálogos activos hasta `knowledge:approve --apply`.
 
 No guardar secretos en work-items, documentación, evidencia o receipts. El harness no despliega, hace
 push, migra datos ni obtiene credenciales por sí mismo.

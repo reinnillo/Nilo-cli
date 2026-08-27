@@ -38,5 +38,16 @@ Ownership distingue expresamente el dominio de producto del dominio del harness.
 seguridad puede leer producto y escribir evidencia/relaciones del harness, pero no puede usar ese rol para
 implementar el fix ni mezclar un upgrade del harness con una corrección de producto.
 
+El registro de conocimiento tiene exactamente dos topologías. `standalone` conserva autoridad y catálogo
+en el propio proyecto. `ecosystem` escribe un locator en la raíz y coloca la autoridad en una subcarpeta
+como `_governance`; cualquier proyecto descendiente la descubre recorriendo ancestros, sin registrarse como
+un tercer tipo de miembro. El contexto efectivo combina el catálogo `ECOSYSTEM` de la autoridad con el
+catálogo `PROJECT` local y queda ligado por `.harness/context.lock.json`.
+
+Las importaciones son inmutables por hash y mantienen fuente, copia y manifest. La purga de memoria externa
+es una operación separada, explícita y destructiva: sólo acepta la ruta exacta registrada y vuelve a
+verificar ambas copias. El conocimiento aprendido se prepara en runtime y no se vuelve canónico hasta una
+aprobación explícita. Los archivos de proveedor son adapters regenerables, no almacenes de memoria.
+
 La coordinación usa locks de directorio atómicos y archivos JSON escritos mediante temporary + rename.
 No pretende coordinar filesystems sin semántica atómica; esos entornos requieren un adapter distinto.

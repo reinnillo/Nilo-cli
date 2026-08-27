@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-1.4.0.json",
+  "$id": "https://project-harness.dev/schema/config-1.5.0.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality", "validation", "security_adversary"],
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "1.4.0" },
+    "schema_version": { "const": "1.5.0" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -55,6 +55,17 @@
         "provider": { "const": "git" },
         "required_for_governance": { "type": "boolean" },
         "required_for_bootstrap": { "type": "boolean" }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "discovery", "memory_policy", "external_provider_memory"],
+      "properties": {
+        "mode": { "enum": ["standalone", "ecosystem"] },
+        "discovery": { "enum": ["project-only", "ancestor-locator"] },
+        "memory_policy": { "const": "harness-only" },
+        "external_provider_memory": { "const": "forbidden" }
       }
     },
     "quality": {

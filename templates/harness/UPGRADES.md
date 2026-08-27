@@ -1,5 +1,20 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Knowledge Registry 1.5
+
+- Modos exclusivos: `standalone` para un repositorio y `ecosystem` para una raíz con múltiples proyectos.
+- En `ecosystem`, la raíz conserva un locator y la autoridad puede vivir en `_governance`; los proyectos
+  descendientes descubren el contexto automáticamente, sin modo adicional.
+- Conocimiento compartido y conocimiento local usan catálogos separados. El contexto efectivo se compila
+  con hash en `.harness/context.lock.json`.
+- Memorias privadas de Claude u otros proveedores quedan prohibidas. Sus adapters se regeneran desde el
+  Harness y no son fuentes canónicas.
+- La importación conserva cada byte y SHA-256. La purga exige manifest coincidente, revalidación y `--apply`.
+- El aprendizaje nuevo usa propuesta y aprobación; no existe escritura automática al catálogo activo.
+
+La adopción segura es: inicializar autoridad, importar fuentes heredadas, ejecutar `knowledge:doctor`,
+compilar contexto, sincronizar adapters y sólo entonces purgar cada ruta externa exacta.
+
 ## Control adaptativo de calidad 1.4
 
 - Detecta workspaces pnpm/Turbo/Nx y propaga impacto por dependencias transitivas.

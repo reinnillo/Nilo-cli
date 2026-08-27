@@ -3,7 +3,7 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.4.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
+`1.5.0` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
 otro agente, CI o persona puede usar el mismo contrato.
 
 ## Garantías
@@ -26,12 +26,14 @@ otro agente, CI o persona puede usar el mismo contrato.
 - Auditor independiente con recibo ligado a commit, tree, quality plan y evidencia.
 - Cierre con preview, CAS, claim vigente, audit PASS para alto riesgo y recibo publicado último.
 - Uninstall generated-only preserva archivos modificados por humanos.
+- Registro de conocimiento Harness-only con modos `standalone` y `ecosystem`, descubrimiento desde
+  descendientes, importación verificable y adapters sin memoria privada del proveedor.
 
 ## Instalación
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.4.0.tgz
+npm install --global ./portable-project-harness-1.5.0.tgz
 project-harness --help
 ```
 
@@ -174,6 +176,40 @@ project-harness generate --project /repo
 
 Claims vencidos se mueven a `.harness/runtime/recovery/`; no se heredan silenciosamente.
 
+## Conocimiento y memoria
+
+Un repositorio independiente usa `standalone`. Un conjunto de proyectos bajo una raíz común usa
+`ecosystem`; la raíz contiene sólo el locator y la autoridad vive en la subcarpeta indicada:
+
+```bash
+project-harness knowledge:init --mode standalone --project /repo
+project-harness knowledge:init --mode ecosystem --project /var/www/ITResolve \
+  --ecosystem-id itresolve --governance-root _governance
+project-harness context:build --project /var/www/ITResolve/RRHH
+project-harness agents:sync --project /var/www/ITResolve/RRHH
+```
+
+No existe un tercer modo para miembros. Un proyecto descendiente descubre el locator del ecosistema y
+combina el catálogo compartido con su catálogo `PROJECT` local. `CLAUDE.md` y adapters equivalentes sólo
+apuntan al contexto compilado; `.claude/memory` queda prohibido.
+
+La migración conserva una copia cruda y un manifest con SHA-256 antes de permitir la purga explícita:
+
+```bash
+project-harness knowledge:import --project /var/www/ITResolve/RRHH \
+  --source /var/www/ITResolve/.claude/memory --label legacy-memory --scope ECOSYSTEM
+project-harness knowledge:doctor --project /var/www/ITResolve/RRHH
+project-harness memory:purge --project /var/www/ITResolve/RRHH \
+  --source /var/www/ITResolve/.claude/memory --label legacy-memory --apply
+```
+
+El conocimiento nuevo entra primero como propuesta y sólo se publica con aprobación explícita:
+
+```bash
+project-harness knowledge:propose --project /repo --source /tmp/note.md --scope PROJECT --kind API
+project-harness knowledge:approve --project /repo --proposal .harness/runtime/knowledge-proposals/UUID/proposal.json --apply
+```
+
 ## Desinstalación segura
 
 ```bash
@@ -198,6 +234,7 @@ receipts no se destruyen como efecto secundario.
 ├─ sessions/
 ├─ prompts/        # contratos de developer, auditor, orchestrator y security-adversary
 ├─ profiles/       # perfiles equivalentes para Claude y Codex
+├─ knowledge/      # catálogo local o autoridad del modo standalone
 └─ runtime/        # claims, telemetría, evidencia, quality runs, auditoría y proposals; ignorado por Git
 ```
 

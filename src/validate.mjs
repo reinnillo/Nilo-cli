@@ -44,8 +44,8 @@ export async function validateProject(project = ".") {
   if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
-  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge"], "config-fields", errors);
+  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
   check(["minimal", "standard"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
   let docsRoot;

@@ -15,6 +15,7 @@ import { createSecurityAuthorization, verifySecurityAuthorization } from "./secu
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
 import { qualityDoctor } from "./quality-doctor.mjs";
+import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, searchKnowledge, syncClaudeAdapter } from "./knowledge.mjs";
 
 const help = `Project Harness ${VERSION}
 
@@ -40,6 +41,16 @@ Uso:
   project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   project-harness quality:run --quality-plan PATH --role developer|auditor --run-id ID [--additional-justification PATH] [--budget-justification PATH]
   project-harness quality:doctor [--project PATH]
+  project-harness knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
+  project-harness knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT [--activate]
+  project-harness knowledge:propose --project PATH --source ABSOLUTE --scope ECOSYSTEM|PROJECT [--kind KIND] [--title TEXT]
+  project-harness knowledge:approve --project PATH --proposal PATH --apply
+  project-harness knowledge:search --project PATH --query TEXT
+  project-harness knowledge:doctor [--project PATH] [--source ABSOLUTE]
+  project-harness context:build [--project PATH]
+  project-harness agents:sync [--project PATH] [--target PATH]
+  project-harness memory:audit --source ABSOLUTE [--source ABSOLUTE]
+  project-harness memory:purge --project PATH --source ABSOLUTE --label ID --apply
   project-harness metrics [--id ID] [--project PATH]
   project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
   project-harness finding:list --id ID [--project PATH]
@@ -61,13 +72,24 @@ Reglas de instalacion:
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], targets: [], additionalJustificationPaths: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], additionalJustificationPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--apply") options.apply = true;
     else if (arg === "--project") options.project = args[++index];
     else if (arg === "--name") options.name = args[++index];
+    else if (arg === "--mode") options.mode = args[++index];
+    else if (arg === "--ecosystem-id") options.ecosystemId = args[++index];
+    else if (arg === "--governance-root") options.governanceRoot = args[++index];
+    else if (arg === "--scope") options.scope = args[++index];
+    else if (arg === "--source") options.sourcePaths.push(args[++index]);
+    else if (arg === "--label") options.label = args[++index];
+    else if (arg === "--query") options.query = args[++index];
+    else if (arg === "--target") { const value = args[++index]; options.target = value; options.targets.push(value); }
+    else if (arg === "--activate") options.activate = true;
+    else if (arg === "--kind") options.kind = args[++index];
+    else if (arg === "--title") options.title = args[++index];
     else if (arg === "--docs-profile") options.docsProfile = args[++index];
     else if (arg === "--id") options.id = args[++index];
     else if (arg === "--goal") options.goal = args[++index];
@@ -112,7 +134,6 @@ function parseArgs(args) {
     else if (arg === "--security-authorization") options.securityAuthorization = args[++index];
     else if (arg === "--authorized-by") options.authorizedBy = args[++index];
     else if (arg === "--objective") options.objective = args[++index];
-    else if (arg === "--target") options.targets.push(args[++index]);
     else if (arg === "--expires-at") options.expiresAt = args[++index];
     else if (arg === "--audit-receipt") options.auditReceipt = args[++index];
     else if (arg === "--proposal") options.proposal = args[++index];
@@ -268,6 +289,60 @@ export async function runCli(args) {
     const report = await qualityDoctor(options.project);
     printJson(report);
     if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "knowledge:init") {
+    printJson(await initializeKnowledge(options));
+    return;
+  }
+
+  if (command === "knowledge:import") {
+    printJson(await importKnowledge({ ...options, source: options.sourcePaths[0] }));
+    return;
+  }
+
+  if (command === "knowledge:propose") {
+    printJson(await proposeKnowledge({ ...options, source: options.sourcePaths[0] }));
+    return;
+  }
+
+  if (command === "knowledge:approve") {
+    printJson(await approveKnowledge(options));
+    return;
+  }
+
+  if (command === "knowledge:search") {
+    printJson(await searchKnowledge(options));
+    return;
+  }
+
+  if (command === "knowledge:doctor") {
+    const report = await knowledgeDoctor({ project: options.project, sources: options.sourcePaths });
+    printJson(report);
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "context:build") {
+    printJson(await buildKnowledgeContext(options));
+    return;
+  }
+
+  if (command === "agents:sync") {
+    printJson(await syncClaudeAdapter(options));
+    return;
+  }
+
+  if (command === "memory:audit") {
+    const report = await auditProviderMemory({ sources: options.sourcePaths });
+    printJson(report);
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "memory:purge") {
+    printJson(await purgeImportedMemory({ ...options, source: options.sourcePaths[0] }));
     return;
   }
 

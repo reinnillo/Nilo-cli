@@ -36,10 +36,10 @@ function json(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function initialConfig({ projectName, docsProfile, docsRoot }) {
+function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.4.0",
+    schema_version: "1.5.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -63,6 +63,12 @@ function initialConfig({ projectName, docsProfile, docsRoot }) {
       provider: "git",
       required_for_governance: true,
       required_for_bootstrap: false,
+    },
+    knowledge: {
+      mode: knowledgeMode,
+      discovery: knowledgeMode === "ecosystem" ? "ancestor-locator" : "project-only",
+      memory_policy: "harness-only",
+      external_provider_memory: "forbidden",
     },
     quality: {
       validations: [],
@@ -119,6 +125,7 @@ export async function buildInstallPlan({
   docsProfile,
   date = new Date().toISOString().slice(0, 10),
   docsOnly = false,
+  mode = "standalone",
 } = {}) {
   const root = resolve(project);
   if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
@@ -136,6 +143,8 @@ export async function buildInstallPlan({
   const effectiveDocsProfile = docsProfile ?? existingConfig?.documentation?.profile ?? "standard";
   const selectedDocsRoot = existingConfig?.paths?.docs ?? ((await exists(join(root, "docs"))) ? ".harness/docs" : "docs");
   const docsRoot = safeProjectPath(root, selectedDocsRoot, "paths.docs");
+  const knowledgeMode = existingConfig?.knowledge?.mode ?? mode;
+  if (!new Set(["standalone", "ecosystem"]).has(knowledgeMode)) throw new Error("--mode debe ser standalone o ecosystem");
   const context = { projectName, docsProfile: effectiveDocsProfile, date, docsRoot };
   const candidates = [];
   const profileDocuments = documentsForProfile(effectiveDocsProfile);
@@ -152,7 +161,7 @@ export async function buildInstallPlan({
     candidates.push(
       {
         path: join(root, ".harness", "config.json"),
-        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot })),
+        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, knowledgeMode })),
         kind: "harness",
       },
       {
@@ -206,6 +215,16 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       {
+        path: join(root, ".harness", "schema", "knowledge.schema.json"),
+        content: await renderTemplate("harness/knowledge.schema.json", context),
+        kind: "harness",
+      },
+      {
+        path: join(root, ".harness", "schema", "knowledge-catalog.schema.json"),
+        content: await renderTemplate("harness/knowledge-catalog.schema.json", context),
+        kind: "harness",
+      },
+      {
         path: join(root, ".harness", "ownership.json"),
         content: await renderTemplate("harness/ownership.json", context),
         kind: "harness",
@@ -255,7 +274,28 @@ export async function buildInstallPlan({
         content: await renderTemplate("root/AGENTS.md", context),
         kind: "integration",
       },
+      {
+        path: join(root, "CLAUDE.md"),
+        content: await renderTemplate("root/CLAUDE.md", context),
+        kind: "integration",
+      },
     );
+    if (knowledgeMode === "standalone") {
+      candidates.push(
+        {
+          path: join(root, ".harness", "knowledge", "config.json"),
+          content: json({ schema_version: "1.5.0", mode: "standalone", id: projectName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
+            ecosystem_root: root, authority_root: root, discovery: "project-only", memory_policy: "harness-only",
+            external_provider_memory: "forbidden", catalogs: ["project/catalog.json"] }),
+          kind: "harness",
+        },
+        {
+          path: join(root, ".harness", "knowledge", "project", "catalog.json"),
+          content: json({ schema_version: "1.5.0", scope: "PROJECT", entries: [] }),
+          kind: "harness",
+        },
+      );
+    }
   }
 
   const actions = [];

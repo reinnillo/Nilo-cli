@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/knowledge-1.5.0.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "mode", "id", "ecosystem_root", "authority_root", "discovery", "memory_policy", "external_provider_memory", "catalogs"],
+  "properties": {
+    "schema_version": { "const": "1.5.0" },
+    "mode": { "enum": ["standalone", "ecosystem"] },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "ecosystem_root": { "type": "string", "minLength": 1 },
+    "authority_root": { "type": "string", "minLength": 1 },
+    "discovery": { "enum": ["project-only", "descendant-projects"] },
+    "memory_policy": { "const": "harness-only" },
+    "external_provider_memory": { "const": "forbidden" },
+    "catalogs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+  }
+}
