@@ -257,6 +257,7 @@ project-harness storage:submit --project /repo --kind error --risk L3 \
   --summary "El worker agota el timeout" --source-kind human --source-reference chat
 project-harness storage:run --project /repo
 project-harness storage:list --project /repo --status NEW
+project-harness storage:update --project /repo --id SIG-20260829-00000000 --status RESOLVED --reason "verificado"
 ```
 
 Para supervisión continua, ejecute `storage:watch` bajo systemd, Task Scheduler, Docker, CI o el supervisor

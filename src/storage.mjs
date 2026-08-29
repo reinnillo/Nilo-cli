@@ -9,6 +9,7 @@ import { VERSION } from "./version.mjs";
 
 const TYPES = new Set(["error", "finding", "investigation", "log", "incident", "idea", "observation"]);
 const SEVERITIES = new Set(["L1", "L2", "L3", "L4", "L5"]);
+const STATUSES = new Set(["NEW", "REVIEWING", "ACTIONABLE", "LINKED", "RESOLVED", "DISMISSED", "ARCHIVED"]);
 const SKIP = new Set([".git", ".harness", ".claude", ".codex", "node_modules", "vendor", "dist", "build", "coverage"]);
 const SENSITIVE = /(^|[._-])(env|secret|credential|private|token|password|key)([._-]|$)/i;
 const MAX_SIGNAL_BYTES = 1024 * 1024;
@@ -373,6 +374,39 @@ export async function listStorage({ project = ".", status, includeEcosystem = tr
     for (const entry of index.records) if (!status || entry.status === status.toUpperCase()) records.push({ scope: root.scope, ...entry, absolute_path: join(root.paths.root, entry.path) });
   }
   return records.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+}
+
+export async function updateStorageRecord({ project = ".", id, status, scope, reason = "manual lifecycle update" } = {}) {
+  if (!id) throw new Error("storage:update requiere --id");
+  const normalizedStatus = String(status ?? "").toUpperCase();
+  if (!STATUSES.has(normalizedStatus)) throw new Error(`status inválido: ${status}`);
+  const discovery = await discoverKnowledge(project);
+  const candidates = [{ scope: "PROJECT", paths: storagePaths(discovery.project) }];
+  if (discovery.config.mode === "ecosystem") candidates.push({ scope: "ECOSYSTEM", paths: storagePaths(discovery.authority) });
+  const selectedScope = scope?.toUpperCase();
+  const matches = [];
+  for (const candidate of candidates) {
+    if (selectedScope && candidate.scope !== selectedScope) continue;
+    const path = join(candidate.paths.records, `${id}.json`);
+    if (await exists(path)) matches.push({ ...candidate, path });
+  }
+  if (!matches.length) throw new Error(`registro no encontrado: ${id}`);
+  if (matches.length > 1) throw new Error(`registro ambiguo; especifique --scope: ${id}`);
+  const match = matches[0];
+  const record = JSON.parse(await readFile(match.path, "utf8"));
+  const previous = record.status;
+  record.status = normalizedStatus;
+  record.updated_at = new Date().toISOString();
+  record.status_history = [...(record.status_history ?? []), { from: previous, to: normalizedStatus, at: record.updated_at, reason: redact(reason) }];
+  await writeJsonAtomic(match.path, record);
+  const index = await readIndex(match.paths);
+  const entry = index.records.find((value) => value.id === id);
+  if (!entry) throw new Error(`índice inconsistente para ${id}`);
+  entry.status = normalizedStatus;
+  entry.updated_at = record.updated_at;
+  index.updated_at = record.updated_at;
+  await writeJsonAtomic(join(match.paths.index, "records.json"), index);
+  return { id, scope: match.scope, previous_status: previous, status: normalizedStatus, path: match.path };
 }
 
 export async function storageContext({ project = "." } = {}) {

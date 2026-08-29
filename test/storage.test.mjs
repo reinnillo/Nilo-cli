@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext, initializeKnowledge } from "../src/knowledge.mjs";
-import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, upgradeStorage, watchSignals } from "../src/storage.mjs";
+import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "../src/storage.mjs";
 import { validateProject } from "../src/validate.mjs";
 
 async function fixture(prefix) {
@@ -131,3 +131,19 @@ test("storage upgrade migra instalaciones 1.6 con preview y backup", async (t) =
   assert.equal(validation.ok, true);
   assert.equal(validation.warnings.some((warning) => warning.includes("managed modified: .harness/config.json")), false);
 });
+
+test("lifecycle resuelve una señal sin eliminar su evidencia", async (t) => {
+  const data = await fixture("harness-storage-lifecycle-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Solo", mode: "standalone", docsProfile: "minimal" }));
+  const signal = await submitSignal({ project: data.root, summary: "smoke test lifecycle" });
+  await processSignals({ project: data.root });
+  const updated = await updateStorageRecord({ project: data.root, id: signal.id, status: "RESOLVED", reason: "prueba sintética completada" });
+  assert.equal(updated.previous_status, "NEW");
+  assert.equal((await listStorage({ project: data.root, status: "RESOLVED" })).length, 1);
+  assert.equal((await storageContextForTest(data.root)).open, 0);
+});
+
+async function storageContextForTest(project) {
+  const { storageContext } = await import("../src/storage.mjs");
+  return storageContext({ project });
+}

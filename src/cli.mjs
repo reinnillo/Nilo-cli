@@ -18,7 +18,7 @@ import { qualityDoctor } from "./quality-doctor.mjs";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "./knowledge.mjs";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, startAgentSession } from "./agents.mjs";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "./capabilities.mjs";
-import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, upgradeStorage, watchSignals } from "./storage.mjs";
+import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "./storage.mjs";
 
 const help = `Project Harness ${VERSION}
 
@@ -75,6 +75,7 @@ Uso:
   project-harness storage:run [--project PATH]
   project-harness storage:watch [--project PATH] [--interval-seconds N] [--max-runs N]
   project-harness storage:list [--project PATH] [--status STATUS]
+  project-harness storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
   project-harness storage:doctor [--project PATH]
   project-harness memory:audit --source ABSOLUTE [--source ABSOLUTE]
   project-harness memory:purge --project PATH --source ABSOLUTE --label ID --apply
@@ -416,6 +417,7 @@ export async function runCli(args) {
     return;
   }
   if (command === "storage:list") { printJson(await listStorage(options)); return; }
+  if (command === "storage:update") { printJson(await updateStorageRecord(options)); return; }
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
   if (command === "memory:audit") {

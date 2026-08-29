@@ -16,9 +16,15 @@
     "summary": { "type": "string", "minLength": 1 },
     "source": { "type": "object" },
     "observed_at": { "type": "string", "format": "date-time" },
+    "first_seen_at": { "type": "string", "format": "date-time" },
+    "last_seen_at": { "type": "string", "format": "date-time" },
+    "occurrences": { "type": "integer", "minimum": 1 },
     "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "evidence": { "type": "array" },
     "investigation": { "type": "object" },
-    "relations": { "type": "object" }
+    "relations": { "type": "object" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "status_history": { "type": "array", "items": { "type": "object" } }
   }
 }
