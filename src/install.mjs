@@ -305,6 +305,7 @@ export async function buildInstallPlan({
       { path: join(root, ".harness", "capabilities", "policy.json"), content: json({ schema_version: "1.0.0", canonical_authority: "harness-only", provider_mirrors: "generated-only", inventory_first: true, owner_approval_required: true, overwrite_existing: false }), kind: "harness" },
       { path: join(root, ".harness", "storage", "config.json"), content: json({ schema_version: "1.9.0", scope: "PROJECT", intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint" }, investigation: { mode: "preliminary-read-only-then-agent", max_scan_files: 2000 }, automation: { enabled: false, interval_seconds: 60 }, retention: { resolved_days: 90, raw_evidence_days: 30 } }), kind: "harness" },
       { path: join(root, ".harness", "storage", ".gitignore"), content: "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", kind: "harness" },
+      { path: join(root, ".harness", "storage", "index", "records.json"), content: json({ schema_version: "1.9.0", updated_at: null, records: [] }), kind: "harness" },
       {
         path: join(root, ".harness", ".gitignore"),
         content: await renderTemplate("harness/runtime.gitignore", context),

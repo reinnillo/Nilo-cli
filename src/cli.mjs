@@ -18,7 +18,7 @@ import { qualityDoctor } from "./quality-doctor.mjs";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "./knowledge.mjs";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, startAgentSession } from "./agents.mjs";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "./capabilities.mjs";
-import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, watchSignals } from "./storage.mjs";
+import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, upgradeStorage, watchSignals } from "./storage.mjs";
 
 const help = `Project Harness ${VERSION}
 
@@ -68,6 +68,7 @@ Uso:
   project-harness skills:list [--project PATH]
   project-harness skills:doctor [--project PATH]
   project-harness storage:init [--project PATH]
+  project-harness storage:upgrade [--project PATH] [--apply]
   project-harness storage:submit [--project PATH] --summary TEXT [--scope PROJECT|ECOSYSTEM]
     [--kind error|finding|investigation|log|incident|idea|observation] [--risk L1-L5]
     [--source-kind KIND] [--source-reference REF] [--evidence PATH]
@@ -404,6 +405,7 @@ export async function runCli(args) {
   if (command === "skills:list") { printJson(await listSkills(options.project)); return; }
   if (command === "skills:doctor") { const report = await skillDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "storage:init") { printJson(await initializeStorage(options)); return; }
+  if (command === "storage:upgrade") { printJson(await upgradeStorage(options)); return; }
   if (command === "storage:submit") {
     printJson(await submitSignal({ ...options, type: options.kind, severity: options.risk, evidence: options.evidence }));
     return;

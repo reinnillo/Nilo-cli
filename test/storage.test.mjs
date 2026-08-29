@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext, initializeKnowledge } from "../src/knowledge.mjs";
-import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, watchSignals } from "../src/storage.mjs";
+import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, upgradeStorage, watchSignals } from "../src/storage.mjs";
 
 async function fixture(prefix) {
   const root = await mkdtemp(join(tmpdir(), prefix));
@@ -92,4 +92,24 @@ test("watcher programado activa el procesamiento en el siguiente intervalo", asy
   assert.equal(watched.runs, 2);
   assert.deepEqual(observations, [0, 1]);
   assert.equal((await listStorage({ project: data.root })).length, 1);
+});
+
+test("storage upgrade migra instalaciones 1.6 con preview y backup", async (t) => {
+  const data = await fixture("harness-storage-upgrade-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Legacy", mode: "standalone", docsProfile: "minimal" }));
+  const configPath = join(data.root, ".harness", "config.json");
+  const legacy = JSON.parse(await readFile(configPath, "utf8"));
+  legacy.schema_version = "1.6.0";
+  delete legacy.paths.storage;
+  delete legacy.signal_storage;
+  await writeFile(configPath, JSON.stringify(legacy, null, 2));
+  const preview = await upgradeStorage({ project: data.root });
+  assert.equal(preview.applied, false);
+  assert.ok(preview.changes.includes("añadir signal_storage"));
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "1.6.0");
+  const upgraded = await upgradeStorage({ project: data.root, apply: true });
+  assert.equal(upgraded.applied, true);
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "1.7.0");
+  assert.equal(await readFile(join(upgraded.backup, "config.json"), "utf8").then((value) => JSON.parse(value).schema_version), "1.6.0");
+  assert.equal((await storageDoctor({ project: data.root })).ok, true);
 });

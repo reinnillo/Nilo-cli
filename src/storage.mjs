@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { sha256, writeJsonAtomic } from "./json.mjs";
+import { renderTemplate } from "./templates.mjs";
 
 const TYPES = new Set(["error", "finding", "investigation", "log", "incident", "idea", "observation"]);
 const SEVERITIES = new Set(["L1", "L2", "L3", "L4", "L5"]);
@@ -67,6 +68,46 @@ export async function initializeStorage({ project = "." } = {}) {
   let ecosystem = null;
   if (discovery.config.mode === "ecosystem") ecosystem = await ensureStorageRoot(discovery.authority, "ECOSYSTEM");
   return { schema_version: "1.9.0", project: local.root, ecosystem: ecosystem?.root ?? null };
+}
+
+export async function upgradeStorage({ project = ".", apply = false } = {}) {
+  const discovery = await discoverKnowledge(project);
+  const configPath = join(discovery.project, ".harness", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  if (!new Set(["1.5.0", "1.6.0", "1.7.0"]).has(config.schema_version)) {
+    throw new Error(`storage:upgrade no reconoce config ${config.schema_version}`);
+  }
+  const changes = [];
+  if (config.schema_version !== "1.7.0") changes.push(`config schema ${config.schema_version} -> 1.7.0`);
+  if (config.paths?.storage !== ".harness/storage") changes.push("añadir paths.storage");
+  if (!config.signal_storage) changes.push("añadir signal_storage");
+  for (const path of [
+    join(discovery.project, ".harness", "schema", "config.schema.json"),
+    join(discovery.project, ".harness", "schema", "storage-record.schema.json"),
+    join(discovery.project, ".harness", "storage", ".gitignore"),
+  ]) if (!(await exists(path))) changes.push(`crear ${relative(discovery.project, path).replaceAll("\\", "/")}`);
+  if (!apply) return { applied: false, project: discovery.project, changes };
+
+  const backupRoot = join(discovery.project, ".harness", "runtime", "upgrades", "1.9.0", new Date().toISOString().replace(/[:.]/g, "-"));
+  await mkdir(backupRoot, { recursive: true });
+  await copyFile(configPath, join(backupRoot, "config.json"));
+  config.schema_version = "1.7.0";
+  config.paths = { ...config.paths, storage: ".harness/storage" };
+  config.signal_storage = {
+    authority: "harness-only",
+    local_path: ".harness/storage",
+    automatic_processing: "scheduled-one-shot",
+    automatic_investigation: "preliminary-read-only",
+    executable_work_requires_approval: true,
+  };
+  await writeJsonAtomic(configPath, config);
+  await mkdir(join(discovery.project, ".harness", "schema"), { recursive: true });
+  await writeFile(join(discovery.project, ".harness", "schema", "config.schema.json"), await renderTemplate("harness/config.schema.json", {}), "utf8");
+  await writeFile(join(discovery.project, ".harness", "schema", "storage-record.schema.json"), await renderTemplate("harness/storage-record.schema.json", {}), "utf8");
+  await initializeStorage({ project: discovery.project });
+  const ignore = join(discovery.project, ".harness", "storage", ".gitignore");
+  if (!(await exists(ignore))) await writeFile(ignore, "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", "utf8");
+  return { applied: true, project: discovery.project, changes, backup: backupRoot };
 }
 
 async function destinationFor(discovery, scope) {
@@ -294,17 +335,25 @@ export async function storageContext({ project = "." } = {}) {
 export async function storageDoctor({ project = "." } = {}) {
   const errors = [];
   const warnings = [];
-  let initialized;
-  try { initialized = await initializeStorage({ project }); } catch (error) { return { ok: false, errors: [error.message], warnings }; }
-  for (const root of [initialized.project, initialized.ecosystem].filter(Boolean)) {
+  const records = [];
+  let discovery;
+  try { discovery = await discoverKnowledge(project); } catch (error) { return { ok: false, errors: [error.message], warnings }; }
+  const roots = [{ root: storagePaths(discovery.project).root, required: true }];
+  if (discovery.config.mode === "ecosystem") roots.unshift({ root: storagePaths(discovery.authority).root, required: false });
+  for (const candidate of roots) {
+    const { root, required } = candidate;
+    if (!(await exists(root))) {
+      (required ? errors : warnings).push(`storage ${required ? "ausente" : "global aún no inicializado"}: ${root}`);
+      continue;
+    }
     const paths = storagePaths(dirname(dirname(root)));
     try {
       const config = JSON.parse(await readFile(paths.config, "utf8"));
       if (config.schema_version !== "1.9.0") errors.push(`storage config incompatible: ${paths.config}`);
-      await readIndex(paths);
+      const index = await readIndex(paths);
+      records.push(...index.records);
     } catch (error) { errors.push(`${root}: ${error.message}`); }
   }
-  const records = await listStorage({ project });
   if (records.some((entry) => entry.status === "NEW")) warnings.push("hay registros NEW pendientes de revisión por el orquestador");
   return { ok: errors.length === 0, records: records.length, errors, warnings };
 }

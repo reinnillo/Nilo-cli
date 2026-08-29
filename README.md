@@ -252,6 +252,7 @@ una señal al inbox del proyecto o del ecosistema:
 
 ```bash
 project-harness storage:init --project /repo
+project-harness storage:upgrade --project /repo --apply # instalaciones anteriores a 1.9
 project-harness storage:submit --project /repo --kind error --risk L3 \
   --summary "El worker agota el timeout" --source-kind human --source-reference chat
 project-harness storage:run --project /repo
