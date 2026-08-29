@@ -61,6 +61,20 @@ test("ecosystem mantiene storage global y de proyecto con pertenencia única", a
   assert.match(records[0].absolute_path, /_governance/);
 });
 
+test("un solo watcher ecosystem procesa proyectos hermanos", async (t) => {
+  const data = await fixture("harness-storage-siblings-"); t.after(data.cleanup);
+  const rrhh = join(data.root, "RRHH"); const facility = join(data.root, "facility");
+  await mkdir(rrhh); await mkdir(facility);
+  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "itresolve", governanceRoot: "_governance" });
+  await applyInstallPlan(await buildInstallPlan({ project: rrhh, name: "RRHH", mode: "ecosystem", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: facility, name: "facility", mode: "ecosystem", docsProfile: "minimal" }));
+  await submitSignal({ project: facility, type: "error", summary: "facility smoke alarm timeout" });
+  const run = await processSignals({ project: rrhh });
+  const sibling = run.projects.find((entry) => entry.project === facility);
+  assert.equal(sibling.processed.length, 1);
+  assert.equal((await listStorage({ project: facility, includeEcosystem: false })).length, 1);
+});
+
 test("entradas inválidas quedan en quarantine y secretos se enmascaran", async (t) => {
   const data = await fixture("harness-storage-security-"); t.after(data.cleanup);
   await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Solo", mode: "standalone", docsProfile: "minimal" }));

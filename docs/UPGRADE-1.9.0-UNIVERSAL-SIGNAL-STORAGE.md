@@ -21,6 +21,10 @@ crea una unit ejecutable.
 debe leer los registros relevantes, verificar la investigación y decidir si resuelve, descarta o prepara
 una unit DRAFT. La evidencia cruda no se carga completa por defecto.
 
+En modo `ecosystem`, un solo watcher recorre la autoridad global y todos los proyectos descendientes que
+tengan `.harness/config.json`. No se instala un proceso por microservicio. En `standalone`, el watcher sólo
+procesa el repositorio local.
+
 ## Portabilidad
 
 La automatización portable ofrece un comando one-shot (`storage:run`) y un watcher continuo

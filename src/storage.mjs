@@ -309,14 +309,41 @@ async function processInboxRoot(paths, projectRoot) {
   return result;
 }
 
+async function ecosystemProjects(ecosystemRoot) {
+  const projects = [];
+  const queue = [resolve(ecosystemRoot)];
+  while (queue.length) {
+    const directory = queue.shift();
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    if (await exists(join(directory, ".harness", "config.json"))) {
+      projects.push(directory);
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || SKIP.has(entry.name)) continue;
+      queue.push(join(directory, entry.name));
+    }
+  }
+  return [...new Set(projects)].sort();
+}
+
 export async function processSignals({ project = "." } = {}) {
   const discovery = await discoverKnowledge(project);
   const initialized = await initializeStorage({ project });
+  const projectRoots = discovery.config.mode === "ecosystem"
+    ? await ecosystemProjects(discovery.config.ecosystem_root)
+    : [discovery.project];
+  const projects = [];
+  for (const root of projectRoots) {
+    const paths = await ensureStorageRoot(root, "PROJECT");
+    projects.push({ project: root, ...(await processInboxRoot(paths, root)) });
+  }
   const localPaths = storagePaths(discovery.project);
-  const local = await processInboxRoot(localPaths, discovery.project);
+  const local = projects.find((entry) => entry.project === discovery.project) ?? { project: discovery.project, processed: [], duplicates: [], quarantined: [] };
   let ecosystem = null;
   if (initialized.ecosystem) ecosystem = await processInboxRoot(storagePaths(discovery.authority), resolve(discovery.config.ecosystem_root));
-  const receipt = { schema_version: "1.9.0", run_id: randomUUID(), project: discovery.project, started_by: "scheduled-or-manual", completed_at: new Date().toISOString(), local, ecosystem };
+  const receipt = { schema_version: "1.9.0", run_id: randomUUID(), project: discovery.project, mode: discovery.config.mode,
+    started_by: "scheduled-or-manual", completed_at: new Date().toISOString(), local, projects, ecosystem };
   const receiptPath = join(localPaths.receipts, `${receipt.completed_at.replace(/[:.]/g, "-")}-${receipt.run_id}.json`);
   await writeJsonAtomic(receiptPath, receipt);
   return { ...receipt, receipt: receiptPath };
