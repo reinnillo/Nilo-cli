@@ -1,0 +1,95 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
+import { buildKnowledgeContext, initializeKnowledge } from "../src/knowledge.mjs";
+import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, watchSignals } from "../src/storage.mjs";
+
+async function fixture(prefix) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
+}
+
+test("storage standalone recibe, investiga en lectura y aparece en el contexto", async (t) => {
+  const data = await fixture("harness-storage-standalone-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Solo", mode: "standalone", docsProfile: "minimal" }));
+  await writeFile(join(data.root, "permissions-service.mjs"), "export function permissions() { return false; }\n");
+  const queued = await submitSignal({ project: data.root, type: "error", severity: "L3", summary: "permissions service rechaza acceso", sourceKind: "human" });
+  assert.equal(queued.queued, true);
+  const run = await processSignals({ project: data.root });
+  assert.equal(run.local.processed.length, 1);
+  assert.equal(run.local.processed[0].investigation, "PRELIMINARY_COMPLETE");
+  const records = await listStorage({ project: data.root });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].status, "NEW");
+  const context = await buildKnowledgeContext({ project: data.root });
+  assert.equal(context.storage_open, 1);
+  assert.match(await readFile(context.path, "utf8"), new RegExp(queued.id));
+  assert.equal((await storageDoctor({ project: data.root })).ok, true);
+});
+
+test("storage deduplica señales normalizadas y no crea deuda ni units", async (t) => {
+  const data = await fixture("harness-storage-dedupe-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Solo", mode: "standalone", docsProfile: "minimal" }));
+  await submitSignal({ project: data.root, type: "log", summary: "Timeout 123 en worker", sourceKind: "file", sourceReference: "app.log" });
+  await processSignals({ project: data.root });
+  await submitSignal({ project: data.root, type: "log", summary: "Timeout 999 en worker", sourceKind: "file", sourceReference: "app.log" });
+  const second = await processSignals({ project: data.root });
+  assert.equal(second.local.duplicates.length, 1);
+  const records = await listStorage({ project: data.root });
+  assert.equal(records.length, 1);
+  const record = JSON.parse(await readFile(records[0].absolute_path, "utf8"));
+  assert.equal(record.occurrences, 2);
+  await assert.rejects(access(join(data.root, ".harness", "queue", `${record.id}.json`)));
+});
+
+test("ecosystem mantiene storage global y de proyecto con pertenencia única", async (t) => {
+  const data = await fixture("harness-storage-ecosystem-"); t.after(data.cleanup);
+  const project = join(data.root, "RRHH"); await mkdir(project);
+  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "itresolve", governanceRoot: "_governance" });
+  await applyInstallPlan(await buildInstallPlan({ project, name: "RRHH", mode: "ecosystem", docsProfile: "minimal" }));
+  const initialized = await initializeStorage({ project });
+  assert.match(initialized.ecosystem, /_governance/);
+  await submitSignal({ project, scope: "ECOSYSTEM", type: "finding", severity: "L4", summary: "Permisos compartidos inconsistentes" });
+  await processSignals({ project });
+  const records = await listStorage({ project });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].scope, "ECOSYSTEM");
+  assert.match(records[0].absolute_path, /_governance/);
+});
+
+test("entradas inválidas quedan en quarantine y secretos se enmascaran", async (t) => {
+  const data = await fixture("harness-storage-security-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Solo", mode: "standalone", docsProfile: "minimal" }));
+  const evidence = join(data.root, "safe-log.txt");
+  await writeFile(evidence, "token=super-secret-value\nfalló conexión\n");
+  const queued = await submitSignal({ project: data.root, type: "incident", summary: "token=visible fallo", evidence: [evidence] });
+  await writeFile(join(data.root, ".harness", "storage", "inbox", "invalid.json"), "{not-json");
+  const run = await processSignals({ project: data.root });
+  assert.equal(run.local.quarantined.length, 1);
+  const record = JSON.parse(await readFile((await listStorage({ project: data.root }))[0].absolute_path, "utf8"));
+  assert.doesNotMatch(record.summary, /visible/);
+  const evidenceText = await readFile(join(data.root, ".harness", "storage", record.evidence[0].path), "utf8");
+  assert.doesNotMatch(evidenceText, /super-secret-value/);
+  assert.equal(record.id, queued.id);
+});
+
+test("watcher programado activa el procesamiento en el siguiente intervalo", async (t) => {
+  const data = await fixture("harness-storage-watch-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Solo", mode: "standalone", docsProfile: "minimal" }));
+  const observations = [];
+  const watched = await watchSignals({
+    project: data.root,
+    intervalSeconds: 1,
+    maxRuns: 2,
+    onRun: async (result, run) => {
+      observations.push(result.local.processed.length);
+      if (run === 1) await submitSignal({ project: data.root, type: "observation", summary: "watcher programado encontró una anomalía" });
+    },
+  });
+  assert.equal(watched.runs, 2);
+  assert.deepEqual(observations, [0, 1]);
+  assert.equal((await listStorage({ project: data.root })).length, 1);
+});

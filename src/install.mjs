@@ -39,7 +39,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.6.0",
+    schema_version: "1.7.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -53,6 +53,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       queue: ".harness/queue",
       receipts: ".harness/sessions",
       runtime: ".harness/runtime",
+      storage: ".harness/storage",
     },
     documentation: {
       profile: docsProfile,
@@ -83,6 +84,13 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       discovery: "inventory-first-trusted-or-reviewed",
       installation_approval: "owner-required",
       overwrite_existing: false,
+    },
+    signal_storage: {
+      authority: "harness-only",
+      local_path: ".harness/storage",
+      automatic_processing: "scheduled-one-shot",
+      automatic_investigation: "preliminary-read-only",
+      executable_work_requires_approval: true,
     },
     quality: {
       validations: [],
@@ -243,6 +251,7 @@ export async function buildInstallPlan({
       { path: join(root, ".harness", "schema", "agent-session.schema.json"), content: await renderTemplate("harness/agent-session.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "delegation.schema.json"), content: await renderTemplate("harness/delegation.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "skill-catalog.schema.json"), content: await renderTemplate("harness/skill-catalog.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "storage-record.schema.json"), content: await renderTemplate("harness/storage-record.schema.json", context), kind: "harness" },
       {
         path: join(root, ".harness", "ownership.json"),
         content: await renderTemplate("harness/ownership.json", context),
@@ -294,6 +303,8 @@ export async function buildInstallPlan({
       { path: join(root, ".harness", "profiles", "codex", "skill-curator.md"), content: await renderTemplate("profiles/codex/skill-curator.md", context), kind: "harness" },
       { path: join(root, ".harness", "capabilities", "catalog.json"), content: json({ schema_version: "1.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
       { path: join(root, ".harness", "capabilities", "policy.json"), content: json({ schema_version: "1.0.0", canonical_authority: "harness-only", provider_mirrors: "generated-only", inventory_first: true, owner_approval_required: true, overwrite_existing: false }), kind: "harness" },
+      { path: join(root, ".harness", "storage", "config.json"), content: json({ schema_version: "1.9.0", scope: "PROJECT", intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint" }, investigation: { mode: "preliminary-read-only-then-agent", max_scan_files: 2000 }, automation: { enabled: false, interval_seconds: 60 }, retention: { resolved_days: 90, raw_evidence_days: 30 } }), kind: "harness" },
+      { path: join(root, ".harness", "storage", ".gitignore"), content: "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", kind: "harness" },
       {
         path: join(root, ".harness", ".gitignore"),
         content: await renderTemplate("harness/runtime.gitignore", context),

@@ -18,6 +18,7 @@ import { qualityDoctor } from "./quality-doctor.mjs";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "./knowledge.mjs";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, startAgentSession } from "./agents.mjs";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "./capabilities.mjs";
+import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, watchSignals } from "./storage.mjs";
 
 const help = `Project Harness ${VERSION}
 
@@ -66,6 +67,14 @@ Uso:
   project-harness skills:install --id ID --target ABSOLUTE --apply
   project-harness skills:list [--project PATH]
   project-harness skills:doctor [--project PATH]
+  project-harness storage:init [--project PATH]
+  project-harness storage:submit [--project PATH] --summary TEXT [--scope PROJECT|ECOSYSTEM]
+    [--kind error|finding|investigation|log|incident|idea|observation] [--risk L1-L5]
+    [--source-kind KIND] [--source-reference REF] [--evidence PATH]
+  project-harness storage:run [--project PATH]
+  project-harness storage:watch [--project PATH] [--interval-seconds N] [--max-runs N]
+  project-harness storage:list [--project PATH] [--status STATUS]
+  project-harness storage:doctor [--project PATH]
   project-harness memory:audit --source ABSOLUTE [--source ABSOLUTE]
   project-harness memory:purge --project PATH --source ABSOLUTE --label ID --apply
   project-harness metrics [--id ID] [--project PATH]
@@ -110,6 +119,12 @@ function parseArgs(args) {
     else if (arg === "--governance-root") options.governanceRoot = args[++index];
     else if (arg === "--scope") options.scope = args[++index];
     else if (arg === "--source") options.sourcePaths.push(args[++index]);
+    else if (arg === "--source-kind") options.sourceKind = args[++index];
+    else if (arg === "--source-reference") options.sourceReference = args[++index];
+    else if (arg === "--observed-at") options.observedAt = args[++index];
+    else if (arg === "--status") options.status = args[++index];
+    else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
+    else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
     else if (arg === "--label") options.label = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
@@ -388,6 +403,18 @@ export async function runCli(args) {
   if (command === "skills:install") { printJson(await installSkill(options)); return; }
   if (command === "skills:list") { printJson(await listSkills(options.project)); return; }
   if (command === "skills:doctor") { const report = await skillDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
+  if (command === "storage:init") { printJson(await initializeStorage(options)); return; }
+  if (command === "storage:submit") {
+    printJson(await submitSignal({ ...options, type: options.kind, severity: options.risk, evidence: options.evidence }));
+    return;
+  }
+  if (command === "storage:run") { printJson(await processSignals(options)); return; }
+  if (command === "storage:watch") {
+    await watchSignals({ ...options, onRun: (result, run) => printJson({ run, completed_at: result.completed_at, local: result.local, ecosystem: result.ecosystem, receipt: result.receipt }) });
+    return;
+  }
+  if (command === "storage:list") { printJson(await listStorage(options)); return; }
+  if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
   if (command === "memory:audit") {
     const report = await auditProviderMemory({ sources: options.sourcePaths });

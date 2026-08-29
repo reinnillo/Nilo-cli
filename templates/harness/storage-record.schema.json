@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/storage-record-1.9.0.json",
+  "title": "Harness universal storage record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "type", "scope", "project", "status", "severity", "summary", "source", "observed_at", "fingerprint", "evidence", "investigation", "relations"],
+  "properties": {
+    "schema_version": { "const": "1.9.0" },
+    "id": { "type": "string", "pattern": "^SIG-[A-Z0-9-]+$" },
+    "type": { "enum": ["error", "finding", "investigation", "log", "incident", "idea", "observation"] },
+    "scope": { "enum": ["PROJECT", "ECOSYSTEM"] },
+    "project": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["NEW", "REVIEWING", "ACTIONABLE", "LINKED", "RESOLVED", "DISMISSED", "ARCHIVED"] },
+    "severity": { "enum": ["L1", "L2", "L3", "L4", "L5"] },
+    "summary": { "type": "string", "minLength": 1 },
+    "source": { "type": "object" },
+    "observed_at": { "type": "string", "format": "date-time" },
+    "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "evidence": { "type": "array" },
+    "investigation": { "type": "object" },
+    "relations": { "type": "object" }
+  }
+}

@@ -9,6 +9,7 @@ import { renderHandoff, selectCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
 import { verifySessionReceipts } from "./receipts.mjs";
 import { agentRuntimeDoctor } from "./agents.mjs";
+import { storageDoctor } from "./storage.mjs";
 import { skillDoctor } from "./capabilities.mjs";
 
 function check(condition, id, detail, errors) {
@@ -46,8 +47,8 @@ export async function validateProject(project = ".") {
   if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
-  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage"], "config-fields", errors);
+  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
   if (config.agent_runtime) {
     check(config.agent_runtime.default_role === "orchestrator", "agent-default-role", config.agent_runtime.default_role, errors);
     check(config.agent_runtime.preflight_acknowledgement === "HARNESS-READY", "agent-preflight", config.agent_runtime.preflight_acknowledgement, errors);
@@ -104,6 +105,13 @@ export async function validateProject(project = ".") {
     const agents = await agentRuntimeDoctor(root);
     errors.push(...agents.errors.map((error) => `agent-runtime: ${error}`));
   } catch (error) { errors.push(`agent-runtime: ${error.message}`); }
+  if (config.signal_storage) {
+    try {
+      const storage = await storageDoctor({ project: root });
+      errors.push(...storage.errors.map((error) => `storage: ${error}`));
+      warnings.push(...storage.warnings.map((warning) => `storage: ${warning}`));
+    } catch (error) { errors.push(`storage: ${error.message}`); }
+  }
 
   try {
     const skills = await skillDoctor(root);

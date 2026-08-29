@@ -1,0 +1,310 @@
+import { access, chmod, copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { discoverKnowledge } from "./knowledge.mjs";
+import { sha256, writeJsonAtomic } from "./json.mjs";
+
+const TYPES = new Set(["error", "finding", "investigation", "log", "incident", "idea", "observation"]);
+const SEVERITIES = new Set(["L1", "L2", "L3", "L4", "L5"]);
+const SKIP = new Set([".git", ".harness", ".claude", ".codex", "node_modules", "vendor", "dist", "build", "coverage"]);
+const SENSITIVE = /(^|[._-])(env|secret|credential|private|token|password|key)([._-]|$)/i;
+const MAX_SIGNAL_BYTES = 1024 * 1024;
+const MAX_SCAN_FILES = 2000;
+
+async function exists(path) {
+  try { await access(path, constants.F_OK); return true; } catch { return false; }
+}
+
+function json(value) { return `${JSON.stringify(value, null, 2)}\n`; }
+function safeId(value) { return value.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80); }
+
+function redact(value) {
+  return String(value)
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, "$1[REDACTED]")
+    .replace(/\b(api[_-]?key|token|secret|password|passwd)\s*[:=]\s*([^\s,;]+)/gi, "$1=[REDACTED]");
+}
+
+function storagePaths(root) {
+  const storage = join(root, ".harness", "storage");
+  return {
+    root: storage,
+    config: join(storage, "config.json"),
+    inbox: join(storage, "inbox"),
+    records: join(storage, "records"),
+    evidence: join(storage, "evidence"),
+    index: join(storage, "index"),
+    archive: join(storage, "archive"),
+    quarantine: join(storage, "quarantine"),
+    receipts: join(storage, "automation", "receipts"),
+  };
+}
+
+async function ensureStorageRoot(root, scope) {
+  const paths = storagePaths(root);
+  for (const path of [paths.inbox, paths.records, paths.evidence, paths.index, paths.archive, paths.quarantine, paths.receipts]) {
+    await mkdir(path, { recursive: true });
+  }
+  if (!(await exists(paths.config))) {
+    await writeJsonAtomic(paths.config, {
+      schema_version: "1.9.0",
+      scope,
+      intake: { enabled: true, max_signal_bytes: MAX_SIGNAL_BYTES, deduplication: "stable-fingerprint" },
+      investigation: { mode: "preliminary-read-only-then-agent", max_scan_files: MAX_SCAN_FILES },
+      automation: { enabled: false, interval_seconds: 60 },
+      retention: { resolved_days: 90, raw_evidence_days: 30 },
+    });
+  }
+  const indexPath = join(paths.index, "records.json");
+  if (!(await exists(indexPath))) await writeJsonAtomic(indexPath, { schema_version: "1.9.0", updated_at: null, records: [] });
+  return paths;
+}
+
+export async function initializeStorage({ project = "." } = {}) {
+  const discovery = await discoverKnowledge(project);
+  const local = await ensureStorageRoot(discovery.project, "PROJECT");
+  let ecosystem = null;
+  if (discovery.config.mode === "ecosystem") ecosystem = await ensureStorageRoot(discovery.authority, "ECOSYSTEM");
+  return { schema_version: "1.9.0", project: local.root, ecosystem: ecosystem?.root ?? null };
+}
+
+async function destinationFor(discovery, scope) {
+  const normalized = (scope ?? "PROJECT").toUpperCase();
+  if (normalized === "ECOSYSTEM") {
+    if (discovery.config.mode !== "ecosystem") throw new Error("scope ECOSYSTEM requiere un Harness ecosystem");
+    return { scope: normalized, paths: await ensureStorageRoot(discovery.authority, normalized) };
+  }
+  if (normalized !== "PROJECT") throw new Error("--scope debe ser PROJECT o ECOSYSTEM");
+  return { scope: normalized, paths: await ensureStorageRoot(discovery.project, normalized) };
+}
+
+async function captureEvidence(path) {
+  const absolute = resolve(path);
+  const info = await stat(absolute);
+  if (!info.isFile()) throw new Error(`evidencia no es archivo: ${absolute}`);
+  if (info.size > MAX_SIGNAL_BYTES) throw new Error(`evidencia excede ${MAX_SIGNAL_BYTES} bytes: ${absolute}`);
+  const buffer = await readFile(absolute);
+  return { name: basename(absolute), source_path: absolute, sha256: sha256(buffer), content: redact(buffer.toString("utf8")) };
+}
+
+export async function submitSignal({ project = ".", scope = "PROJECT", type = "observation", severity = "L2", summary, sourceKind = "human", sourceReference = "manual", evidence = [], observedAt } = {}) {
+  if (!summary?.trim()) throw new Error("storage:submit requiere --summary");
+  if (!TYPES.has(type)) throw new Error(`tipo inválido: ${type}`);
+  const normalizedSeverity = severity.toUpperCase();
+  if (!SEVERITIES.has(normalizedSeverity)) throw new Error(`severidad inválida: ${severity}`);
+  const discovery = await discoverKnowledge(project);
+  const destination = await destinationFor(discovery, scope);
+  const id = `SIG-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().slice(0, 8)}`;
+  const envelope = {
+    schema_version: "1.9.0",
+    id,
+    type,
+    scope: destination.scope,
+    project: discovery.config.id,
+    status: "RECEIVED",
+    severity: normalizedSeverity,
+    summary: redact(summary.trim()),
+    source: { kind: safeId(sourceKind || "unknown"), reference: redact(sourceReference || "unknown") },
+    observed_at: observedAt ?? new Date().toISOString(),
+    received_at: new Date().toISOString(),
+    evidence: await Promise.all(evidence.map(captureEvidence)),
+  };
+  const path = join(destination.paths.inbox, `${id}.json`);
+  await writeJsonAtomic(path, envelope);
+  await chmod(path, 0o600).catch(() => {});
+  return { queued: true, id, scope: destination.scope, path };
+}
+
+function meaningfulTokens(summary) {
+  return [...new Set(summary.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9_-]+/).filter((token) => token.length >= 4 && !new Set(["para", "como", "desde", "error", "log", "finding", "with", "that", "this"]).has(token)))].slice(0, 12);
+}
+
+async function relatedPaths(root, summary, maxFiles = MAX_SCAN_FILES) {
+  const tokens = meaningfulTokens(summary);
+  if (!tokens.length) return [];
+  const queue = [root];
+  const matches = [];
+  let scanned = 0;
+  while (queue.length && scanned < maxFiles && matches.length < 12) {
+    const directory = queue.shift();
+    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isSymbolicLink() || SKIP.has(entry.name)) continue;
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) { queue.push(path); continue; }
+      scanned += 1;
+      if (SENSITIVE.test(entry.name)) continue;
+      const relativePath = relative(root, path).replaceAll("\\", "/");
+      let score = tokens.filter((token) => relativePath.toLowerCase().includes(token)).length * 3;
+      if (!score && [".md", ".js", ".mjs", ".ts", ".tsx", ".json", ".yaml", ".yml", ".py", ".php", ".go", ".sql"].includes(extname(entry.name).toLowerCase())) {
+        const info = await stat(path).catch(() => null);
+        if (info && info.size <= 128 * 1024) {
+          const text = (await readFile(path, "utf8").catch(() => "")).toLowerCase();
+          score += tokens.filter((token) => text.includes(token)).length;
+        }
+      }
+      if (score) matches.push({ path: relativePath, score });
+    }
+  }
+  return matches.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, 10);
+}
+
+function fingerprint(envelope) {
+  const normalized = envelope.summary.toLowerCase().replace(/\b\d+\b/g, "#").replace(/\s+/g, " ").trim();
+  return sha256({ type: envelope.type, scope: envelope.scope, project: envelope.project, source: envelope.source, summary: normalized });
+}
+
+async function readIndex(paths) {
+  return JSON.parse(await readFile(join(paths.index, "records.json"), "utf8"));
+}
+
+async function quarantine(paths, input, reason) {
+  const destination = join(paths.quarantine, `${Date.now()}-${basename(input)}`);
+  await rename(input, destination).catch(async () => copyFile(input, destination));
+  await writeFile(`${destination}.reason.txt`, `${reason}\n`, "utf8");
+  return destination;
+}
+
+async function processInboxRoot(paths, projectRoot) {
+  const index = await readIndex(paths);
+  const files = (await readdir(paths.inbox)).filter((name) => name.endsWith(".json")).sort();
+  const result = { processed: [], duplicates: [], quarantined: [] };
+  for (const name of files) {
+    const input = join(paths.inbox, name);
+    let envelope;
+    try {
+      const info = await stat(input);
+      if (info.size > MAX_SIGNAL_BYTES) throw new Error("signal demasiado grande");
+      envelope = JSON.parse(await readFile(input, "utf8"));
+      if (!envelope.id || !envelope.summary || !TYPES.has(envelope.type)) throw new Error("envelope incompleto");
+    } catch (error) {
+      result.quarantined.push({ path: await quarantine(paths, input, error.message), reason: error.message });
+      continue;
+    }
+    const digest = fingerprint(envelope);
+    const duplicate = index.records.find((entry) => entry.fingerprint === digest && entry.status !== "ARCHIVED");
+    if (duplicate) {
+      const recordPath = join(paths.records, `${duplicate.id}.json`);
+      const record = JSON.parse(await readFile(recordPath, "utf8"));
+      record.occurrences = (record.occurrences ?? 1) + 1;
+      record.last_seen_at = envelope.observed_at;
+      record.updated_at = new Date().toISOString();
+      await writeJsonAtomic(recordPath, record);
+      await rename(input, join(paths.archive, `${envelope.id}.duplicate.json`));
+      result.duplicates.push({ id: envelope.id, duplicate_of: duplicate.id });
+      continue;
+    }
+    const related = await relatedPaths(projectRoot, envelope.summary);
+    const evidenceDirectory = join(paths.evidence, envelope.id);
+    await mkdir(evidenceDirectory, { recursive: true });
+    const evidence = [];
+    for (const [indexNumber, item] of (envelope.evidence ?? []).entries()) {
+      const fileName = `${String(indexNumber + 1).padStart(2, "0")}-${safeId(item.name || "evidence") || "evidence"}.txt`;
+      const output = join(evidenceDirectory, fileName);
+      await writeFile(output, redact(item.content ?? ""), { encoding: "utf8", mode: 0o600 });
+      evidence.push({ path: relative(paths.root, output).replaceAll("\\", "/"), sha256: sha256(await readFile(output)) });
+    }
+    const now = new Date().toISOString();
+    const record = {
+      schema_version: "1.9.0",
+      id: envelope.id,
+      type: envelope.type,
+      scope: envelope.scope,
+      project: envelope.project,
+      status: "NEW",
+      severity: envelope.severity,
+      summary: envelope.summary,
+      source: envelope.source,
+      observed_at: envelope.observed_at,
+      first_seen_at: envelope.observed_at,
+      last_seen_at: envelope.observed_at,
+      occurrences: 1,
+      fingerprint: digest,
+      evidence,
+      investigation: {
+        mode: "automatic-preliminary-read-only",
+        status: related.length ? "PRELIMINARY_COMPLETE" : "NEEDS_AGENT_REVIEW",
+        related_paths: related,
+        conclusion: related.length
+          ? "Se localizaron rutas candidatas por coincidencia determinista; el agente debe verificar causalidad antes de proponer trabajo."
+          : "No hubo coincidencias deterministas suficientes; requiere investigación del agente en el próximo preflight.",
+        product_mutated: false,
+      },
+      relations: { work_items: [], records: [] },
+      created_at: now,
+      updated_at: now,
+    };
+    const recordPath = join(paths.records, `${record.id}.json`);
+    await writeJsonAtomic(recordPath, record);
+    index.records.push({ id: record.id, status: record.status, severity: record.severity, type: record.type, summary: record.summary, fingerprint: digest, path: relative(paths.root, recordPath).replaceAll("\\", "/"), updated_at: now });
+    await rename(input, join(paths.archive, `${envelope.id}.received.json`));
+    result.processed.push({ id: record.id, path: recordPath, investigation: record.investigation.status });
+  }
+  index.updated_at = new Date().toISOString();
+  await writeJsonAtomic(join(paths.index, "records.json"), index);
+  return result;
+}
+
+export async function processSignals({ project = "." } = {}) {
+  const discovery = await discoverKnowledge(project);
+  const initialized = await initializeStorage({ project });
+  const localPaths = storagePaths(discovery.project);
+  const local = await processInboxRoot(localPaths, discovery.project);
+  let ecosystem = null;
+  if (initialized.ecosystem) ecosystem = await processInboxRoot(storagePaths(discovery.authority), resolve(discovery.config.ecosystem_root));
+  const receipt = { schema_version: "1.9.0", run_id: randomUUID(), project: discovery.project, started_by: "scheduled-or-manual", completed_at: new Date().toISOString(), local, ecosystem };
+  const receiptPath = join(localPaths.receipts, `${receipt.completed_at.replace(/[:.]/g, "-")}-${receipt.run_id}.json`);
+  await writeJsonAtomic(receiptPath, receipt);
+  return { ...receipt, receipt: receiptPath };
+}
+
+export async function watchSignals({ project = ".", intervalSeconds = 60, maxRuns = Infinity, onRun } = {}) {
+  if (!Number.isFinite(intervalSeconds) || intervalSeconds < 1) throw new Error("--interval-seconds debe ser >= 1");
+  if (maxRuns !== Infinity && (!Number.isInteger(maxRuns) || maxRuns < 1)) throw new Error("--max-runs debe ser entero >= 1");
+  let runs = 0;
+  while (runs < maxRuns) {
+    const result = await processSignals({ project });
+    runs += 1;
+    if (onRun) await onRun(result, runs);
+    if (runs < maxRuns) await new Promise((resolvePromise) => setTimeout(resolvePromise, intervalSeconds * 1000));
+  }
+  return { stopped: true, runs };
+}
+
+export async function listStorage({ project = ".", status, includeEcosystem = true } = {}) {
+  const discovery = await discoverKnowledge(project);
+  await initializeStorage({ project });
+  const roots = [{ scope: "PROJECT", paths: storagePaths(discovery.project) }];
+  if (includeEcosystem && discovery.config.mode === "ecosystem") roots.unshift({ scope: "ECOSYSTEM", paths: storagePaths(discovery.authority) });
+  const records = [];
+  for (const root of roots) {
+    const index = await readIndex(root.paths);
+    for (const entry of index.records) if (!status || entry.status === status.toUpperCase()) records.push({ scope: root.scope, ...entry, absolute_path: join(root.paths.root, entry.path) });
+  }
+  return records.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+}
+
+export async function storageContext({ project = "." } = {}) {
+  const records = await listStorage({ project });
+  const open = records.filter((entry) => !new Set(["RESOLVED", "ARCHIVED", "DISMISSED"]).has(entry.status));
+  return { total: records.length, open: open.length, records: open.slice(0, 25) };
+}
+
+export async function storageDoctor({ project = "." } = {}) {
+  const errors = [];
+  const warnings = [];
+  let initialized;
+  try { initialized = await initializeStorage({ project }); } catch (error) { return { ok: false, errors: [error.message], warnings }; }
+  for (const root of [initialized.project, initialized.ecosystem].filter(Boolean)) {
+    const paths = storagePaths(dirname(dirname(root)));
+    try {
+      const config = JSON.parse(await readFile(paths.config, "utf8"));
+      if (config.schema_version !== "1.9.0") errors.push(`storage config incompatible: ${paths.config}`);
+      await readIndex(paths);
+    } catch (error) { errors.push(`${root}: ${error.message}`); }
+  }
+  const records = await listStorage({ project });
+  if (records.some((entry) => entry.status === "NEW")) warnings.push("hay registros NEW pendientes de revisión por el orquestador");
+  return { ok: errors.length === 0, records: records.length, errors, warnings };
+}

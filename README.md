@@ -3,7 +3,8 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-La versión `1.8.0` convierte cada chat en una sesión gobernada que inicia como `orchestrator`, registra
+La versión `1.9.0` conserva las sesiones gobernadas de 1.8 y añade storage universal con intake automático,
+deduplicación e investigación preliminar de sólo lectura. Cada chat sigue iniciando como `orchestrator`, registra
 delegaciones reales, incorpora `product-designer` y `frontend-developer`, y gobierna descubrimiento,
 revisión, aprobación e instalación de skills mediante `skill-curator`. Si el proveedor no permite
 subagentes, el Harness exige `DELEGATION-BLOCKED` en lugar de simular independencia.
@@ -14,7 +15,7 @@ el contexto del Harness antes de investigar o editar, publicar una confirmación
 estado y evidencia en el proyecto, conocimiento exclusivo en `PROJECT` y contratos compartidos sólo
 mediante propuestas `ECOSYSTEM` aprobadas.
 
-`1.8.0` no contiene código ni supuestos de un producto concreto. Cualquier proyecto, agente, CI o
+`1.9.0` no contiene código ni supuestos de un producto concreto. Cualquier proyecto, agente, CI o
 persona puede consumirlo como CLI y usar el mismo contrato.
 
 ## Garantías
@@ -39,6 +40,8 @@ persona puede consumirlo como CLI y usar el mismo contrato.
 - Uninstall generated-only preserva archivos modificados por humanos.
 - Registro de conocimiento Harness-only con modos `standalone` y `ecosystem`, descubrimiento desde
   descendientes, importación verificable y adapters sin memoria privada del proveedor.
+- Storage universal PROJECT/ECOSYSTEM para hallazgos, errores, logs e investigaciones; intake automático
+  programable, deduplicación, cuarentena e investigación preliminar de sólo lectura.
 - Orchestrator automático por sesión, delegaciones verificables y fallback honesto sin subagentes.
 - Diseño UI/UX separado de implementación frontend y auditoría.
 - Skills con inventario primero, revisión de supply chain, aprobación humana, hashes y mirrors sin overwrite.
@@ -47,7 +50,7 @@ persona puede consumirlo como CLI y usar el mismo contrato.
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.8.0.tgz
+npm install --global ./portable-project-harness-1.9.0.tgz
 project-harness --help
 ```
 
@@ -241,6 +244,30 @@ El conocimiento nuevo entra primero como propuesta y sólo se publica con aproba
 project-harness knowledge:propose --project /repo --source /tmp/note.md --scope PROJECT --kind API
 project-harness knowledge:approve --project /repo --proposal .harness/runtime/knowledge-proposals/UUID/proposal.json --apply
 ```
+
+## Storage universal y automatización
+
+El storage no depende de tickets ni de un proveedor. Cualquier persona, agente o conector puede enviar
+una señal al inbox del proyecto o del ecosistema:
+
+```bash
+project-harness storage:init --project /repo
+project-harness storage:submit --project /repo --kind error --risk L3 \
+  --summary "El worker agota el timeout" --source-kind human --source-reference chat
+project-harness storage:run --project /repo
+project-harness storage:list --project /repo --status NEW
+```
+
+Para supervisión continua, ejecute `storage:watch` bajo systemd, Task Scheduler, Docker, CI o el supervisor
+preferido. El watcher hace un run inmediato y después respeta el intervalo:
+
+```bash
+project-harness storage:watch --project /repo --interval-seconds 60
+```
+
+El procesamiento automático valida, enmascara secretos, deduplica y hace investigación preliminar de sólo
+lectura. El siguiente preflight incorpora los registros abiertos al contexto. Ninguna señal crea una unit
+ejecutable ni concede autorización.
 
 ## Desinstalación segura
 

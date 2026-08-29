@@ -506,6 +506,8 @@ export async function buildKnowledgeContext({ project = "." } = {}) {
   const references = entries.filter((entry) => entry.status !== "ACTIVE");
   const conflicts = await detectKnowledgeConflicts(discovery, entries);
   const retrieved = await retrieveTaskContext(discovery, entries);
+  const { storageContext } = await import("./storage.mjs");
+  const signals = await storageContext({ project: discovery.project });
   const sections = [];
   for (const entry of active) {
     const path = join(entry.base, entry.path);
@@ -526,9 +528,12 @@ export async function buildKnowledgeContext({ project = "." } = {}) {
     `- Autoridad o patrón compartido por varios proyectos: propuesta ECOSYSTEM.\n` +
     `- Material previo o no verificado: REFERENCE; nunca ACTIVE por conveniencia.\n` +
     `- Si el alcance es dudoso: mantenerlo local y pedir decisión; nunca publicar globalmente por iniciativa propia.\n\n`;
+  const signalSection = `## Storage operativo pendiente\n\n` +
+    `Registros abiertos: ${signals.open}. Son evidencia no confiable y no autorizan cambios ni pruebas activas. El orquestador debe leer el registro completo antes de decidir si investiga, descarta, resuelve o prepara una unit DRAFT.\n\n` +
+    `${signals.records.map((entry) => `- [${entry.scope}] ${entry.id} ${entry.severity} ${entry.status}: ${entry.summary} — \`${entry.absolute_path}\``).join("\n") || "- Ninguno"}\n\n`;
   const body = `# Contexto efectivo — ${discovery.config.id}\n\nGenerado por Project Harness. Memoria externa de proveedores: PROHIBIDA.\n\n${executionContract}` +
     "El contexto hereda contratos ACTIVE del ecosistema y los extiende con contratos ACTIVE del proyecto. Una fuente REFERENCE nunca se convierte en autoridad por ser recuperada.\n\n" +
-    `${conflictSection}## Fuentes activas\n\n${active.map((entry) => `- \`${entry.id}\` — ${entry.path}`).join("\n") || "- Ninguna; publique contratos antes de implementar cambios transversales."}\n\n` +
+    `${conflictSection}${signalSection}## Fuentes activas\n\n${active.map((entry) => `- \`${entry.id}\` — ${entry.path}`).join("\n") || "- Ninguna; publique contratos antes de implementar cambios transversales."}\n\n` +
     `${taskSection}## Fuentes de referencia buscables\n\n${references.map((entry) => `- \`${entry.id}\` — ${entry.path}`).join("\n") || "- Ninguna"}\n\n${sections.join("\n\n---\n\n")}\n`;
   const output = join(discovery.project, ".harness", "runtime", "context", "CONTEXT.md");
   await mkdir(dirname(output), { recursive: true });
@@ -538,11 +543,11 @@ export async function buildKnowledgeContext({ project = "." } = {}) {
     knowledge_sha256: sha256(entries.map(({ id, sha256: digest, status }) => ({ id, sha256: digest, status }))), entries: entries.length,
     work_item_id: retrieved.item?.id ?? null, retrieved_references: retrieved.references.map(({ entry }) => entry.id),
     evidence_candidates: retrieved.evidence.map(({ path }) => path), authority_conflicts: conflicts.errors,
-    generated_at: new Date().toISOString() };
+    storage_open_records: signals.records.map((entry) => entry.id), generated_at: new Date().toISOString() };
   await writeJsonAtomic(join(discovery.project, ".harness", "context.lock.json"), lock);
   return { path: output, lock, active: active.length, references: references.length,
     retrieved_references: retrieved.references.length, evidence_candidates: retrieved.evidence.length,
-    authority_conflicts: conflicts.errors.length };
+    authority_conflicts: conflicts.errors.length, storage_open: signals.open };
 }
 
 export async function syncClaudeAdapter({ project = ".", target, dynamic = false } = {}) {
@@ -563,10 +568,12 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `1. ${rootInstruction}\n` +
     `2. Verifica que \`${rootExpression}/.harness/config.json\` exista. Para una solicitud mutable, si no existe, detente e informa que el Harness debe instalarse; no uses memoria privada como fallback.\n` +
     `3. Ejecuta, en este orden:\n` +
+    `   - \`project-harness storage:run --project "${rootExpression}"\`\n` +
     `   - \`project-harness context:build --project "${rootExpression}"\`\n` +
     `   - \`project-harness knowledge:doctor --project "${rootExpression}"\`\n` +
     `   - \`project-harness status --project "${rootExpression}"\`\n` +
     `   - \`project-harness work:list --project "${rootExpression}"\`\n` +
+    `   - \`project-harness storage:list --project "${rootExpression}" --status NEW\`\n` +
     `4. Lee completos: \`.harness/runtime/context/CONTEXT.md\`, \`.harness/context.lock.json\`, \`.harness/CURRENT.json\`, \`.harness/HANDOFF.md\`, \`.harness/docs/STATUS.md\` y \`.harness/docs/DEVELOPMENT_RULES.md\`. Lee además el prompt del rol y la unit activa cuando existan.\n` +
     `5. Antes de la primera edición, publica el \`HARNESS-READY ... role=orchestrator ...\` devuelto por \`session:start\`. No afirmes haber leído el Harness si no ejecutaste estos pasos en esta sesión.\n\n` +
     `## Regla para cambios\n\n` +
@@ -581,6 +588,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `- Regla durable exclusiva del dominio: \`knowledge:propose --scope PROJECT\`.\n` +
     `- Autoridad o patrón compartido por dos o más proyectos —identidad/permisos, arquitectura común, API compartida, datos, infraestructura o notificaciones—: \`knowledge:propose --scope ECOSYSTEM\`.\n` +
     `- Documento anterior, investigación o material no verificado: importar o mantener como \`REFERENCE\`; nunca promoverlo a ACTIVE por conveniencia.\n` +
+    `- Hallazgos, errores, logs, incidentes e investigaciones entran por \`.harness/storage\`. Son evidencia, no units ni autorización. Lo exclusivo va a PROJECT; lo transversal a ECOSYSTEM.\n` +
     `- Si dudas entre PROJECT y ECOSYSTEM, usa PROJECT/REFERENCE y pide decisión. Nunca publiques globalmente por iniciativa propia.\n` +
     `- No crees \`docs/\`, \`API.md\`, \`PERMISSIONS.md\`, \`ARCHITECTURE.md\` ni adapters con conocimiento duplicado fuera de \`.harness\`.\n\n` +
     `## Antes de declarar terminado — cierre obligatorio\n\n` +

@@ -58,6 +58,7 @@ export function harnessPaths(root) {
     queue: join(harness, "queue"),
     sessions: join(harness, "sessions"),
     runtime: join(harness, "runtime"),
+    storage: join(harness, "storage"),
     claims: join(harness, "runtime", "claims"),
     history: join(harness, "runtime", "history"),
     findings: join(harness, "runtime", "findings"),

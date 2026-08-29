@@ -4,10 +4,10 @@
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "quality", "validation", "security_adversary"],
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "signal_storage", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "1.6.0" },
+    "schema_version": { "const": "1.7.0" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -27,14 +27,15 @@
     "paths": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["docs", "current", "handoff", "queue", "receipts", "runtime"],
+      "required": ["docs", "current", "handoff", "queue", "receipts", "runtime", "storage"],
       "properties": {
         "docs": { "type": "string", "minLength": 1 },
         "current": { "const": ".harness/CURRENT.json" },
         "handoff": { "const": ".harness/HANDOFF.md" },
         "queue": { "const": ".harness/queue" },
         "receipts": { "const": ".harness/sessions" },
-        "runtime": { "const": ".harness/runtime" }
+        "runtime": { "const": ".harness/runtime" },
+        "storage": { "const": ".harness/storage" }
       }
     },
     "documentation": {
@@ -90,6 +91,18 @@
         "discovery": { "const": "inventory-first-trusted-or-reviewed" },
         "installation_approval": { "const": "owner-required" },
         "overwrite_existing": { "const": false }
+      }
+    },
+    "signal_storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authority", "local_path", "automatic_processing", "automatic_investigation", "executable_work_requires_approval"],
+      "properties": {
+        "authority": { "const": "harness-only" },
+        "local_path": { "const": ".harness/storage" },
+        "automatic_processing": { "const": "scheduled-one-shot" },
+        "automatic_investigation": { "const": "preliminary-read-only" },
+        "executable_work_requires_approval": { "const": true }
       }
     },
     "quality": {
