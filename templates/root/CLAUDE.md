@@ -1,13 +1,41 @@
-# {{PROJECT_NAME}} — contexto administrado por Project Harness
+# {{PROJECT_NAME}} — contrato obligatorio de Claude
 
-La única memoria persistente autorizada vive en `.harness/knowledge/` o en la autoridad
-`ecosystem` descubierta por el Harness.
+Este archivo sólo conecta Claude con Project Harness. No almacena conocimiento del dominio.
 
-1. No crees, escribas ni mantengas memoria en `.claude/memory` ni en rutas privadas del proveedor.
-2. Ejecuta `project-harness context:build --project "$PWD"` antes de trabajar.
-3. Lee `.harness/runtime/context/CONTEXT.md` y `.harness/context.lock.json`.
-4. Usa `project-harness knowledge:search --project "$PWD" --query "..."` para recuperar contexto.
-5. El conocimiento nuevo entra al Harness con fuente, scope y revisión; este adapter no es
-   autoridad documental.
-6. Respeta `.harness/HANDOFF.md`, la unit activa y los contratos locales del repositorio.
+## Rol inicial automático
 
+Empieza siempre como `orchestrator`; el propietario no tiene que solicitar ese rol. Tras cargar el contexto,
+ejecuta `session:start --provider claude` indicando honestamente si dispones de subagentes. Publica el
+`acknowledgement` exacto. Para una mutación, delega al especialista y registra la delegación; no implementes
+producto bajo orchestrator. Si no puedes crear agentes reales, informa `DELEGATION-BLOCKED` y no finjas.
+
+## Antes de investigar, diseñar o editar
+
+1. Determina la raíz Git que contiene `.harness/config.json`; no uses una subcarpeta accidental.
+2. Ejecuta `context:build`, `knowledge:doctor`, `status` y `work:list` sobre esa raíz.
+3. Lee completos `CONTEXT.md`, `context.lock.json`, `CURRENT.json`, `HANDOFF.md`,
+   `{{DOCS_ROOT}}/STATUS.md`, `{{DOCS_ROOT}}/DEVELOPMENT_RULES.md`, el prompt del rol y la unit activa.
+4. Antes de editar, muestra el `HARNESS-READY ... role=orchestrator ...` devuelto por `session:start`.
+5. Una modificación requiere unit, write_set compatible, aceptación, pruebas, gates y claim del rol.
+
+No pospongas estos pasos hasta el cierre y no afirmes haberlos ejecutado si no ocurrió en esta sesión.
+
+Antes de buscar capacidades, ejecuta `skills:list`. Si falta una, usa `skill-curator`: inventario, revisión
+completa, propuesta, aprobación humana, instalación sin sobrescritura y `skills:doctor`. Las skills instaladas
+para Claude son mirrors generados; su autoridad vive en `.harness`.
+
+## Documentación
+
+- Estado/evidencia de la unit: Harness local y `{{DOCS_ROOT}}/STATUS.md`.
+- Regla durable del dominio: propuesta `PROJECT`.
+- Autoridad compartida por varios proyectos: propuesta `ECOSYSTEM`.
+- Material previo o no verificado: `REFERENCE`.
+- Si dudas: `PROJECT/REFERENCE` y pide decisión; nunca publiques globalmente por iniciativa propia.
+
+No crees, escribas ni mantengas memoria en `.claude/memory` ni documentación paralela fuera de `.harness`.
+
+## Antes de declarar terminado
+
+Ejecuta pruebas requeridas, `git diff --check`, findings, documentación, `generate`, `context:build`,
+`knowledge:doctor`, `validate` y el history/release/audit/close correspondiente. Informa cualquier paso
+no ejecutado; no declares cierre mientras falte un gate o una comprobación obligatoria.

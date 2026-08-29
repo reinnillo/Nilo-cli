@@ -3,8 +3,19 @@
 Harness independiente y multiplataforma para montar continuidad operativa, documentación y gobierno
 de cambios en proyectos nuevos, existentes o en producción.
 
-`1.5.1` no contiene código ni supuestos de VariaQR o Renn. Renn puede consumirlo como CLI; cualquier
-otro agente, CI o persona puede usar el mismo contrato.
+La versión `1.8.0` convierte cada chat en una sesión gobernada que inicia como `orchestrator`, registra
+delegaciones reales, incorpora `product-designer` y `frontend-developer`, y gobierna descubrimiento,
+revisión, aprobación e instalación de skills mediante `skill-curator`. Si el proveedor no permite
+subagentes, el Harness exige `DELEGATION-BLOCKED` en lugar de simular independencia.
+
+La versión `1.7.0` añadió un contrato operativo obligatorio para agentes. Claude y Codex deben cargar
+el contexto del Harness antes de investigar o editar, publicar una confirmación visible
+`HARNESS-READY`, trabajar dentro de una unit y cerrar con evidencia. También define dónde documentar:
+estado y evidencia en el proyecto, conocimiento exclusivo en `PROJECT` y contratos compartidos sólo
+mediante propuestas `ECOSYSTEM` aprobadas.
+
+`1.8.0` no contiene código ni supuestos de un producto concreto. Cualquier proyecto, agente, CI o
+persona puede consumirlo como CLI y usar el mismo contrato.
 
 ## Garantías
 
@@ -28,12 +39,15 @@ otro agente, CI o persona puede usar el mismo contrato.
 - Uninstall generated-only preserva archivos modificados por humanos.
 - Registro de conocimiento Harness-only con modos `standalone` y `ecosystem`, descubrimiento desde
   descendientes, importación verificable y adapters sin memoria privada del proveedor.
+- Orchestrator automático por sesión, delegaciones verificables y fallback honesto sin subagentes.
+- Diseño UI/UX separado de implementación frontend y auditoría.
+- Skills con inventario primero, revisión de supply chain, aprobación humana, hashes y mirrors sin overwrite.
 
 ## Instalación
 
 ```bash
 npm pack
-npm install --global ./portable-project-harness-1.5.1.tgz
+npm install --global ./portable-project-harness-1.8.0.tgz
 project-harness --help
 ```
 
@@ -185,6 +199,8 @@ Un repositorio independiente usa `standalone`. Un conjunto de proyectos bajo una
 project-harness knowledge:init --mode standalone --project /repo
 project-harness knowledge:init --mode ecosystem --project /var/www/ITResolve \
   --ecosystem-id itresolve --governance-root _governance
+project-harness knowledge:survey --project /var/www/ITResolve/RRHH
+project-harness knowledge:reconcile --project /var/www/ITResolve/RRHH
 project-harness context:build --project /var/www/ITResolve/RRHH
 project-harness agents:sync --project /var/www/ITResolve/RRHH
 project-harness agents:sync --project /var/www/ITResolve/RRHH \
@@ -192,8 +208,19 @@ project-harness agents:sync --project /var/www/ITResolve/RRHH \
 ```
 
 No existe un tercer modo para miembros. Un proyecto descendiente descubre el locator del ecosistema y
-combina el catálogo compartido con su catálogo `PROJECT` local. `CLAUDE.md` y adapters equivalentes sólo
-apuntan al contexto compilado; `.claude/memory` queda prohibido.
+combina el catálogo compartido con su catálogo `PROJECT` local. El contrato global tiene precedencia y el
+proyecto sólo lo extiende: una contradicción nunca se resuelve silenciosamente. `knowledge:reconcile`
+detecta documentos sombra y colisiones de autoridad en todos los proyectos instalados.
+
+La primera inicialización `ecosystem` ejecuta además un reconocimiento seguro de toda la raíz. El survey
+clasifica evidencia de permisos, arquitectura, APIs, datos, infraestructura, notificaciones, seguridad y
+pruebas; excluye secretos, volúmenes, builds y memoria de proveedores, y no activa contenido sin aprobación.
+`context:build` usa la unit activa para recuperar automáticamente las referencias y rutas de evidencia
+relevantes, de modo que un proyecto miembro hereda conocimiento global operativo, no sólo un índice.
+
+Los contratos normativos nuevos incluyen un bloque `HARNESS-CONTRACT` JSON con `scope`, `inherits` y
+`claims`. Un contrato `PROJECT` debe declarar herencia `ECOSYSTEM` y no puede cambiar una autoridad global.
+`CLAUDE.md` y adapters equivalentes sólo apuntan al contexto compilado; `.claude/memory` queda prohibido.
 
 Para una instalación global de Claude, su `CLAUDE.md` principal debe usar `--dynamic`: determina la raíz
 del proyecto actual y nunca queda ligado al proyecto desde el cual fue generado.

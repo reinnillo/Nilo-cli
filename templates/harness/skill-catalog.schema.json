@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/skill-catalog-1.0.0.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "scope", "entries"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "scope": { "enum": ["PROJECT", "ECOSYSTEM"] },
+    "entries": { "type": "array", "items": { "type": "object", "required": ["skill_id", "version", "provider", "scope", "source", "source_sha256", "permissions", "risk_indicators", "status", "approved_by"] } }
+  }
+}

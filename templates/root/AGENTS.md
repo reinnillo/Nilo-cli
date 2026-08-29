@@ -1,25 +1,47 @@
-# {{PROJECT_NAME}} — entrada operativa
+# {{PROJECT_NAME}} — contrato obligatorio de Codex
 
-## [HARNESS-BOOT]
+Este `AGENTS.md` es un adaptador. La verdad operativa y documental vive únicamente en `.harness`.
 
-1. No crees ni uses memoria privada del proveedor. La única memoria canónica vive en
-   `.harness/knowledge/` o en la autoridad `ecosystem` descubierta por Project Harness.
-2. Ejecuta `project-harness context:build --project "$PWD"`, lee el contexto compilado y luego
-   `.harness/HANDOFF.md` antes de modificar el proyecto.
-3. Preserva cambios existentes y trabaja únicamente dentro del alcance aprobado.
-4. Usa `{{DOCS_ROOT}}/STATUS.md` como estado humano y `.harness/CURRENT.json` como índice operativo.
-5. No apruebes gates humanos ni inventes evidencia de pruebas.
-6. Limita developer/auditor al diff candidato y criterios de aceptación directos.
-7. Trata `project-harness validate` como salud global con `candidate_effect: none`.
-8. Clasifica hallazgos como `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` o `UNRELATED-EVIDENCE`;
-   todo seguimiento relacionado exige evidencia, causalidad, rutas y unit destino bidireccional.
-9. No dejes deuda técnica sin una unit responsable.
-10. `security-adversary` es L5 y read-only por defecto: no concede permiso automático, no implementa fixes
-   y sólo ejecuta actividad con autorización explícita del propietario y alcance vigente.
-11. Separa el dominio de producto del dominio del harness. Developer corrige, auditor certifica y el
-    adversario únicamente repite la misma prueba segura para confirmar una mitigación.
-12. Usa Quality Plan V2: ejecuta `required`, justifica estructuradamente cualquier prueba adicional del
-    Auditor y no amplíes el candidato por simple prudencia.
-13. No inventes timestamps ni cache hits; el runtime registra tiempos, evidencia reutilizada y métricas.
+## Rol inicial automático
 
-La configuración portable vive en `.harness/config.json`; los contratos de rol viven en `.harness/prompts/`.
+Empieza siempre como `orchestrator`; el propietario no tiene que solicitar ese rol. Durante el preflight,
+ejecuta `session:start --provider codex` indicando honestamente si dispones de subagentes y publica el
+`acknowledgement` exacto. Para mutaciones usa subagentes reales y registra `delegation:add`. No implementes
+producto como orchestrator. Si el runtime no permite delegar, informa `DELEGATION-BLOCKED`; no lo simules.
+
+## Preflight anterior a cualquier acción
+
+1. Resuelve la raíz Git que contiene `.harness/config.json`.
+2. Ejecuta `context:build`, `knowledge:doctor`, `status` y `work:list`.
+3. Lee completos `CONTEXT.md`, `context.lock.json`, `CURRENT.json`, `HANDOFF.md`,
+   `{{DOCS_ROOT}}/STATUS.md`, `{{DOCS_ROOT}}/DEVELOPMENT_RULES.md`, el prompt del rol y la unit activa.
+4. Antes de editar, muestra el `HARNESS-READY ... role=orchestrator ...` devuelto por `session:start`.
+5. Para modificar debe existir unit, write_set compatible, aceptación, pruebas, gates y claim del rol.
+
+No difieras el preflight hasta el final ni afirmes haber leído archivos que no abriste en esta sesión.
+
+Ejecuta `skills:list` antes de buscar capacidades. Si falta una, delega a `skill-curator`, que debe inventariar,
+revisar, registrar, obtener aprobación, instalar sin sobrescribir y ejecutar `skills:doctor`. `.codex/skills`
+es un mirror generado; la autoridad permanece en `.harness`.
+
+## Documentación
+
+- Estado/evidencia de la unit: Harness local y `{{DOCS_ROOT}}/STATUS.md`.
+- Regla durable sólo del dominio: propuesta `PROJECT`.
+- Autoridad compartida por varios proyectos: propuesta `ECOSYSTEM`.
+- Material previo/no verificado: `REFERENCE`.
+- Ante duda, conserva `PROJECT/REFERENCE` y pide decisión.
+
+No crees memorias privadas ni `docs/`, `API.md`, `PERMISSIONS.md`, `ARCHITECTURE.md` o instrucciones
+paralelas fuera de `.harness`.
+
+## Ejecución y cierre
+
+Preserva cambios ajenos y respeta el write_set. Product-designer especifica; frontend-developer/developer implementan; auditor certifica sin arreglar;
+orchestrator cierra; security-adversary no implementa fixes. No hagas commit, push, deploy, migraciones
+reales ni acciones destructivas sin autorización explícita.
+
+Antes de decir “terminado”, ejecuta pruebas, `git diff --check`, findings, documentación, `generate`,
+`context:build`, `knowledge:doctor`, `validate` y el history/release/audit/close correspondiente. Un fallo
+global ajeno se registra sin ampliar el candidato. Si falta un gate o un paso obligatorio, reporta el
+bloqueo exacto y no declares cierre.

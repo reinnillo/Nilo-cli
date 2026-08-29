@@ -6,18 +6,23 @@ import { withLock } from "./lock.mjs";
 import { getWorkItem, newRunId, updateWorkItem } from "./work-items.mjs";
 import { runtimeTiming } from "./telemetry.mjs";
 
-const ROLES = new Set(["developer", "auditor", "debugger", "orchestrator", "planner", "plan-maintainer", "harness-maintainer", "security-adversary"]);
+const ROLES = new Set(["developer", "frontend-developer", "product-designer", "auditor", "debugger", "orchestrator", "planner", "skill-curator", "plan-maintainer", "harness-maintainer", "security-adversary"]);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
 
 function destination(item, role, outcome, counters) {
-  if (role === "developer") {
+  if (role === "developer" || role === "frontend-developer" || role === "product-designer") {
     if (outcome === "BLOCKED") return "BLOCKED";
-    if (outcome !== "COMPLETED") throw new Error("developer solo puede devolver COMPLETED o BLOCKED");
+    if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
     return ["high", "critical", "l5"].includes(item.risk) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
   }
   if (role === "planner") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error("planner solo puede devolver COMPLETED o BLOCKED");
+    return "AWAITING_ORCHESTRATOR";
+  }
+  if (role === "skill-curator") {
+    if (outcome === "BLOCKED") return "BLOCKED";
+    if (outcome !== "COMPLETED") throw new Error("skill-curator solo puede devolver COMPLETED o BLOCKED");
     return "AWAITING_ORCHESTRATOR";
   }
   if (role === "auditor") {
@@ -45,7 +50,7 @@ function destination(item, role, outcome, counters) {
 }
 
 function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "planner" || role === "debugger" || role === "security-adversary" || role.endsWith("maintainer");
+  if (item.status === "IN_PROGRESS") return role === "developer" || role === "frontend-developer" || role === "product-designer" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary" || role.endsWith("maintainer");
   if (item.status === "AWAITING_AUDIT") return role === "auditor";
   if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";

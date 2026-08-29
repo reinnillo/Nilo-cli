@@ -1,5 +1,5 @@
 import { chmod, cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createFileSafely } from "./files.mjs";
 import { readJson, sha256, writeJsonAtomic } from "./json.mjs";
@@ -23,6 +23,210 @@ async function filesRecursively(root) {
 }
 
 function knowledgeRoot(project) { return join(project, ".harness", "knowledge"); }
+
+const SURVEY_EXTENSIONS = new Set([".md", ".txt", ".sql", ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", ".yml", ".yaml", ".toml", ".sh"]);
+const SURVEY_SKIP_DIRECTORIES = new Set([".git", ".svn", ".claude", ".codex", ".agents", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", ".output", "__pycache__", ".pytest_cache", ".venv", "venv", "storage", "uploads", "volumes"]);
+const SURVEY_SENSITIVE_NAMES = /(^|[._-])(\.env|id_rsa|id_ed25519|credentials?|secrets?|private[_-]?key|cookies?|tokens?)([._-]|$)/i;
+const SURVEY_CATEGORIES = {
+  identity_permissions: /\b(permission|permissions|permiso|permisos|role|roles|rol|auth|authz|rbac|zitadel|scope|scopes|tenant)\b/i,
+  architecture: /\b(architecture|arquitectura|microservice|microservicio|service boundary|domain owner|dueño del dominio)\b/i,
+  api_integrations: /\b(api|route|router|endpoint|webhook|integration|integracion|client|gateway|proxy)\b/i,
+  data_persistence: /\b(migration|migrations|migracion|database|schema|postgres|sql|sheet|storage|persistencia)\b/i,
+  infrastructure: /\b(docker|compose|nginx|deploy|deployment|infra|terraform|kubernetes|systemd|pm2)\b/i,
+  notifications: /\b(notification|notifications|notificacion|telegram|push|email|correo)\b/i,
+  security: /\b(security|seguridad|csrf|idor|isolation|aislamiento|threat|vulnerability)\b/i,
+  testing: /\b(test|tests|testing|spec|fixture|contract test|prueba|pruebas)\b/i,
+};
+
+const TASK_STOP_WORDS = new Set(["para", "como", "desde", "hasta", "donde", "cuando", "este", "esta", "estos", "estas", "sobre", "entre", "dentro", "fuera", "debe", "deben", "hacer", "cambio", "cambios", "unit", "work", "item", "the", "and", "with", "from", "that", "this", "into", "without", "project", "service"]);
+const SHADOW_DOCUMENT_NAMES = new Set(["API.md", "PERMISSIONS.md", "ARCHITECTURE.md", "SECURITY.md", "DEPLOYMENT.md", "OPERATIONS.md", "TESTING.md", "MEMORY.md", "AGENT.md"]);
+const CONTRACT_KINDS = new Set(["GOVERNANCE", "ARCHITECTURE", "PERMISSIONS", "OPERATING-CONTRACT", "API", "SECURITY"]);
+
+function normalizeWords(value) {
+  return [...new Set(String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .split(/[^a-z0-9._-]+/).filter((word) => word.length >= 4 && !TASK_STOP_WORDS.has(word)))];
+}
+
+function taskCategories(text) {
+  const normalized = String(text ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const result = [];
+  if (/permis|role|auth|acceso|scope|tenant|zitadel/.test(normalized)) result.push("identity_permissions");
+  if (/api|endpoint|route|webhook|integracion|proxy/.test(normalized)) result.push("api_integrations");
+  if (/dato|database|postgres|sql|sheet|storage|migracion|persist/.test(normalized)) result.push("data_persistence");
+  if (/infra|deploy|docker|nginx|puerto|volume|contenedor/.test(normalized)) result.push("infrastructure");
+  if (/notifica|telegram|push|email|correo/.test(normalized)) result.push("notifications");
+  if (/security|seguridad|csrf|idor|ataque|vulnerab/.test(normalized)) result.push("security");
+  if (/test|prueba|fixture|auditor/.test(normalized)) result.push("testing");
+  if (/arquitect|dominio|microserv/.test(normalized)) result.push("architecture");
+  return [...new Set(result)];
+}
+
+function containsSensitiveMaterial(text) {
+  return /-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text)
+    || /\b(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*["']?[^\s"']{8,}/i.test(text)
+    || /\b(?:postgres(?:ql)?|mysql|mongodb):\/\/[^\s/:]+:[^\s@]+@/i.test(text)
+    || /\bAKIA[0-9A-Z]{16}\b/.test(text);
+}
+
+function parseContractMetadata(text) {
+  const match = String(text).match(/<!--\s*HARNESS-CONTRACT\s*([\s\S]*?)-->/i);
+  if (!match) return null;
+  try { return JSON.parse(match[1]); } catch { return { invalid: true }; }
+}
+
+async function shadowDocuments(project) {
+  const findings = [];
+  const queue = [project];
+  while (queue.length) {
+    const directory = queue.shift();
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const path = join(directory, entry.name);
+      const rel = relative(project, path).replaceAll("\\", "/");
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (SURVEY_SKIP_DIRECTORIES.has(entry.name) || entry.name === ".harness") continue;
+        queue.push(path);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const isNestedAdapter = (entry.name === "AGENTS.md" || entry.name === "CLAUDE.md") && dirname(path) !== project;
+      if (SHADOW_DOCUMENT_NAMES.has(entry.name) || isNestedAdapter) findings.push(rel);
+    }
+  }
+  return findings.sort();
+}
+
+async function detectKnowledgeConflicts(discovery, entries = null) {
+  const effective = entries ?? await effectiveCatalog(discovery);
+  const errors = [];
+  const warnings = [];
+  const shadows = await shadowDocuments(discovery.project);
+  for (const path of shadows) errors.push(`documento de autoridad fuera de .harness: ${path}`);
+
+  const sharedClaims = new Map();
+  const localClaims = [];
+  for (const entry of effective.filter((candidate) => candidate.status === "ACTIVE")) {
+    const path = join(entry.base, entry.path);
+    const text = await readFile(path, "utf8").catch(() => "");
+    const metadata = parseContractMetadata(text);
+    const normative = CONTRACT_KINDS.has(String(entry.kind).toUpperCase());
+    if (normative && !metadata) warnings.push(`contrato ACTIVE sin HARNESS-CONTRACT: ${entry.id}`);
+    if (metadata?.invalid) { errors.push(`HARNESS-CONTRACT inválido: ${entry.id}`); continue; }
+    if (!metadata) continue;
+    const isShared = entry.catalog === "shared/catalog.json";
+    if (isShared && metadata.scope !== "ECOSYSTEM") errors.push(`scope global inválido en ${entry.id}`);
+    if (!isShared && metadata.scope !== "PROJECT") errors.push(`scope local inválido en ${entry.id}`);
+    if (!isShared && discovery.config.mode === "ecosystem" && !(metadata.inherits ?? []).includes("ECOSYSTEM")) {
+      errors.push(`contrato local no declara herencia ECOSYSTEM: ${entry.id}`);
+    }
+    for (const [topic, authority] of Object.entries(metadata.claims ?? {})) {
+      if (isShared) sharedClaims.set(topic, { authority, entry: entry.id });
+      else localClaims.push({ topic, authority, entry: entry.id });
+    }
+  }
+  for (const claim of localClaims) {
+    const global = sharedClaims.get(claim.topic);
+    if (global && global.authority !== claim.authority) {
+      errors.push(`contradicción de autoridad ${claim.topic}: ${global.entry}=${global.authority}; ${claim.entry}=${claim.authority}`);
+    }
+  }
+  const globalTopics = new Set();
+  const localTopics = new Set();
+  for (const entry of effective.filter((candidate) => candidate.status === "ACTIVE")) {
+    const text = await readFile(join(entry.base, entry.path), "utf8").catch(() => "");
+    for (const [topic, pattern] of Object.entries(SURVEY_CATEGORIES)) {
+      if (pattern.test(text)) (entry.catalog === "shared/catalog.json" ? globalTopics : localTopics).add(topic);
+    }
+  }
+  const docsRoot = join(discovery.project, ".harness", "docs");
+  if (await exists(docsRoot)) {
+    for (const path of await filesRecursively(docsRoot)) {
+      if (extname(path).toLowerCase() !== ".md") continue;
+      const text = await readFile(path, "utf8").catch(() => "");
+      for (const [topic, pattern] of Object.entries(SURVEY_CATEGORIES)) if (pattern.test(text)) localTopics.add(topic);
+    }
+  }
+  const overlaps = [...localTopics].filter((topic) => globalTopics.has(topic)).sort();
+  if (overlaps.length) warnings.push(`temas globales extendidos localmente; revisar matriz: ${overlaps.join(", ")}`);
+  return { ok: errors.length === 0, project: discovery.project, shadows, overlaps, errors, warnings };
+}
+
+async function currentWorkItem(project) {
+  const currentPath = join(project, ".harness", "CURRENT.json");
+  if (!(await exists(currentPath))) return null;
+  const current = await readJson(currentPath).catch(() => null);
+  if (!current?.work_item_id) return null;
+  const itemPath = join(project, ".harness", "queue", `${current.work_item_id}.json`);
+  return (await exists(itemPath)) ? readJson(itemPath).catch(() => null) : null;
+}
+
+function surveyMarkdown(report) {
+  const lines = [
+    "# Reconocimiento del ecosistema",
+    "",
+    `Generado: ${report.generated_at}`,
+    `Raíz: \`${report.ecosystem_root}\``,
+    "",
+    "Este inventario es evidencia de descubrimiento, no autoridad publicada. No copia contenidos ni valores sensibles.",
+    "",
+    "## Cobertura",
+    "",
+    ...Object.entries(report.coverage).map(([category, count]) => `- \`${category}\`: ${count} candidatos`),
+    "",
+    "## Candidatos priorizados",
+    "",
+    ...report.candidates.slice(0, 200).map((candidate) => `- \`${candidate.path}\` — ${candidate.categories.join(", ")}`),
+    "",
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+export async function surveyEcosystem({ project = ".", maxFiles = 2500 } = {}) {
+  const discovery = await discoverKnowledge(project);
+  if (discovery.config.mode !== "ecosystem") throw new Error("knowledge:survey requiere mode ecosystem");
+  const ecosystemRoot = resolve(discovery.config.ecosystem_root);
+  const candidates = [];
+  const queue = [ecosystemRoot];
+  while (queue.length && candidates.length < maxFiles) {
+    const directory = queue.shift();
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (candidates.length >= maxFiles) break;
+      if (entry.isSymbolicLink()) continue;
+      const path = join(directory, entry.name);
+      const rel = relative(ecosystemRoot, path).replaceAll("\\", "/");
+      if (entry.isDirectory()) {
+        if (SURVEY_SKIP_DIRECTORIES.has(entry.name) || entry.name === ".harness" || SURVEY_SENSITIVE_NAMES.test(entry.name)) continue;
+        queue.push(path);
+        continue;
+      }
+      if (!entry.isFile() || !SURVEY_EXTENSIONS.has(extname(entry.name).toLowerCase()) || SURVEY_SENSITIVE_NAMES.test(entry.name)) continue;
+      const info = await stat(path).catch(() => null);
+      if (!info || info.size > 512 * 1024) continue;
+      const bytes = await readFile(path).catch(() => null);
+      if (!bytes || bytes.includes(0)) continue;
+      const sample = bytes.toString("utf8", 0, Math.min(bytes.length, 200 * 1024));
+      if (containsSensitiveMaterial(sample)) continue;
+      const haystack = `${rel}\n${sample}`;
+      const categories = Object.entries(SURVEY_CATEGORIES).filter(([, pattern]) => pattern.test(haystack)).map(([category]) => category);
+      if (!categories.length) continue;
+      candidates.push({ path: rel, categories, sha256: sha256(bytes), bytes: info.size,
+        score: categories.length * 10 + (/README|ARCHITECTURE|PERMISSIONS|SECURITY|migration/i.test(entry.name) ? 5 : 0) });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+  const coverage = Object.fromEntries(Object.keys(SURVEY_CATEGORIES).map((category) => [category, candidates.filter((item) => item.categories.includes(category)).length]));
+  const report = { schema_version: "1.6.0", kind: "ECOSYSTEM-SURVEY", ecosystem_id: discovery.config.id,
+    ecosystem_root: ecosystemRoot, authority_root: discovery.authority, generated_at: new Date().toISOString(),
+    policy: { content_copied: false, sensitive_files_excluded: true, activation: "explicit-approval-only" }, coverage, candidates };
+  const inventory = join(discovery.root, "inventory");
+  await mkdir(inventory, { recursive: true });
+  const path = join(inventory, "ecosystem-survey.json");
+  await writeJsonAtomic(path, report);
+  await writeFile(join(inventory, "ecosystem-survey.md"), surveyMarkdown(report), "utf8");
+  return { path, candidates: candidates.length, coverage, generated_at: report.generated_at };
+}
 
 export async function discoverKnowledge(project = ".") {
   const root = await resolveProject(project);
@@ -85,7 +289,9 @@ export async function initializeKnowledge({ project = ".", mode = "standalone", 
   if (mode === "ecosystem") candidates.push([join(root, ".harness", "ecosystem.json"), `${JSON.stringify({ schema_version: "1.5.0", ecosystem_id: config.id,
     governance_root: relative(root, governance).replaceAll("\\", "/"), discovery: "descendant-projects" }, null, 2)}\n`]);
   for (const [path, content] of candidates) if (await createFileSafely(path, content)) created.push(relative(root, path).replaceAll("\\", "/"));
-  return { schema_version: "1.5.0", mode, root, governance_root: governance, knowledge_root: target, created, preserved: candidates.length - created.length };
+  const survey = mode === "ecosystem" ? await surveyEcosystem({ project: root }) : null;
+  return { schema_version: "1.5.0", mode, root, governance_root: governance, knowledge_root: target,
+    created, preserved: candidates.length - created.length, survey };
 }
 
 function knowledgeReadme(config) {
@@ -153,6 +359,53 @@ async function effectiveCatalog(discovery) {
   return entries;
 }
 
+async function retrieveTaskContext(discovery, entries) {
+  const item = await currentWorkItem(discovery.project);
+  if (!item) return { item: null, references: [], evidence: [] };
+  const taskText = [item.id, item.goal, ...(item.read_set ?? []), ...(item.write_set ?? []), ...(item.acceptance ?? []), ...(item.tests ?? [])].join("\n");
+  const words = normalizeWords(taskText);
+  const concepts = taskCategories(taskText);
+  const references = [];
+  for (const entry of entries.filter((candidate) => candidate.status === "REFERENCE")) {
+    const path = join(entry.base, entry.path);
+    if (!(await exists(path)) || SURVEY_SENSITIVE_NAMES.test(basename(path))) continue;
+    const value = await readFile(path, "utf8").catch(() => "");
+    if (!value || containsSensitiveMaterial(value)) continue;
+    const metadata = `${entry.id}\n${entry.kind}\n${entry.path}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const semanticMetadata = metadata.replace(/[_./-]+/g, " ");
+    const haystack = `${metadata}\n${value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()}`;
+    const matched = words.filter((word) => haystack.includes(word));
+    const metadataMatches = words.filter((word) => metadata.includes(word));
+    const conceptHits = concepts.filter((concept) => SURVEY_CATEGORIES[concept]?.test(haystack));
+    const metadataConceptHits = concepts.filter((concept) => SURVEY_CATEGORIES[concept]?.test(semanticMetadata));
+    // A compact guide whose id/path names the task domain is more useful than a
+    // broad historical document that merely mentions many common task words.
+    const globalAuthorityBias = entry.catalog === "shared/catalog.json" ? 40 : 0;
+    const historicalPenalty = /(^|[:/_-])(legacy|pre[-_.]?1\.)/.test(metadata) ? 100 : 0;
+    const score = matched.length + conceptHits.length * 4 + metadataMatches.length * 12
+      + metadataConceptHits.length * 200 + globalAuthorityBias - historicalPenalty;
+    if (score > 0) references.push({ entry, value, score, matched, conceptHits, metadataMatches, metadataConceptHits });
+  }
+  references.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
+
+  const surveyPath = join(discovery.root, "inventory", "ecosystem-survey.json");
+  let evidence = [];
+  if (await exists(surveyPath)) {
+    const survey = await readJson(surveyPath).catch(() => null);
+    evidence = (survey?.candidates ?? []).map((candidate) => {
+      const normalized = candidate.path.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const semanticPath = normalized.replace(/[_./-]+/g, " ");
+      const wordHits = words.filter((word) => normalized.includes(word)).length;
+      const conceptHits = concepts.filter((concept) => candidate.categories.includes(concept)).length;
+      const pathConceptHits = concepts.filter((concept) => SURVEY_CATEGORIES[concept]?.test(semanticPath)).length;
+      return { ...candidate, relevance: wordHits + conceptHits * 5 + pathConceptHits * 100 };
+    }).filter((candidate) => candidate.relevance > 0)
+      .sort((a, b) => b.relevance - a.relevance || b.score - a.score || a.path.localeCompare(b.path))
+      .slice(0, 24);
+  }
+  return { item, references: references.slice(0, 8), evidence };
+}
+
 export async function proposeKnowledge({ project = ".", source, scope = "PROJECT", kind = "LEARNED", title } = {}) {
   if (!source || !isAbsolute(source)) throw new Error("knowledge:propose requiere --source absoluto");
   scope = scope.toUpperCase();
@@ -189,11 +442,34 @@ export async function approveKnowledge({ project = ".", proposal, apply = false 
   if (value.status !== "PROPOSED") throw new Error(`proposal no está pendiente: ${value.status}`);
   const stagedChild = relative(dirname(proposalPath), resolve(value.staged));
   if (stagedChild.startsWith("..") || isAbsolute(stagedChild)) throw new Error("contenido staged fuera de la propuesta");
-  if (sha256(await readFile(value.staged)) !== value.sha256) throw new Error("contenido propuesto cambió");
+  const stagedContent = await readFile(value.staged);
+  if (sha256(stagedContent) !== value.sha256) throw new Error("contenido propuesto cambió");
+  if (CONTRACT_KINDS.has(String(value.kind).toUpperCase())) {
+    const metadata = parseContractMetadata(stagedContent.toString("utf8"));
+    if (!metadata || metadata.invalid) throw new Error("contrato requiere bloque HARNESS-CONTRACT JSON válido");
+    if (metadata.scope !== value.scope) throw new Error(`HARNESS-CONTRACT scope debe ser ${value.scope}`);
+    if (value.scope === "PROJECT" && discovery.config.mode === "ecosystem" && !(metadata.inherits ?? []).includes("ECOSYSTEM")) {
+      throw new Error("contrato PROJECT debe declarar inherits: [\"ECOSYSTEM\"]");
+    }
+    if (value.scope === "PROJECT" && discovery.config.mode === "ecosystem") {
+      const globals = (await effectiveCatalog(discovery)).filter((entry) => entry.catalog === "shared/catalog.json" && entry.status === "ACTIVE");
+      const globalClaims = new Map();
+      for (const entry of globals) {
+        const text = await readFile(join(entry.base, entry.path), "utf8").catch(() => "");
+        const globalMetadata = parseContractMetadata(text);
+        for (const [topic, authority] of Object.entries(globalMetadata?.claims ?? {})) globalClaims.set(topic, authority);
+      }
+      for (const [topic, authority] of Object.entries(metadata.claims ?? {})) {
+        if (globalClaims.has(topic) && globalClaims.get(topic) !== authority) {
+          throw new Error(`contrato PROJECT contradice autoridad ECOSYSTEM para ${topic}`);
+        }
+      }
+    }
+  }
   const catalogTarget = await catalogFor(discovery, value.scope);
   const slug = value.title.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || value.id;
   const destination = join(catalogTarget.base, "published", value.kind.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), `${slug}.md`);
-  if (!(await createFileSafely(destination, await readFile(value.staged)))) throw new Error(`destino ya existe: ${destination}`);
+  if (!(await createFileSafely(destination, stagedContent))) throw new Error(`destino ya existe: ${destination}`);
   const catalog = await readJson(catalogTarget.path);
   const entry = { id: `approved:${value.id}`, kind: value.kind, path: relative(catalogTarget.base, destination).replaceAll("\\", "/"),
     sha256: value.sha256, status: "ACTIVE", source_manifest: relative(catalogTarget.base, proposalPath).replaceAll("\\", "/") };
@@ -228,31 +504,92 @@ export async function buildKnowledgeContext({ project = "." } = {}) {
   const entries = await effectiveCatalog(discovery);
   const active = entries.filter((entry) => entry.status === "ACTIVE");
   const references = entries.filter((entry) => entry.status !== "ACTIVE");
+  const conflicts = await detectKnowledgeConflicts(discovery, entries);
+  const retrieved = await retrieveTaskContext(discovery, entries);
   const sections = [];
   for (const entry of active) {
     const path = join(entry.base, entry.path);
     if (await exists(path)) sections.push(`## ${entry.id}\n\nFuente: \`${entry.path}\`\n\n${await readFile(path, "utf8")}`);
   }
-  const body = `# Contexto efectivo — ${discovery.config.id}\n\nGenerado por Project Harness. Memoria externa de proveedores: PROHIBIDA.\n\n## Fuentes activas\n\n${active.map((entry) => `- \`${entry.id}\` — ${entry.path}`).join("\n") || "- Ninguna; use knowledge:search sobre fuentes de referencia."}\n\n## Fuentes de referencia buscables\n\n${references.map((entry) => `- \`${entry.id}\` — ${entry.path}`).join("\n") || "- Ninguna"}\n\n${sections.join("\n\n---\n\n")}\n`;
+  const retrievedSections = retrieved.references.map(({ entry, value, matched, conceptHits }) =>
+    `### ${entry.id}\n\nFuente de evidencia: \`${entry.path}\`\nCoincidencias: ${[...matched, ...conceptHits].join(", ") || "semántica de la unit"}\n\n${value.slice(0, 16 * 1024)}${value.length > 16 * 1024 ? "\n\n[contenido truncado; leer la fuente completa antes de modificar]" : ""}`);
+  const taskSection = retrieved.item ? `## Recuperación automática para la unit ${retrieved.item.id}\n\n` +
+    "Estas fuentes se recuperaron automáticamente por el objetivo, rutas y aceptación de la unit. Son evidencia, no sustituyen los contratos ACTIVE; deben verificarse contra el código actual antes de actuar.\n\n" +
+    `### Evidencia viva priorizada\n\n${retrieved.evidence.map((candidate) => `- \`${candidate.path}\` — ${candidate.categories.join(", ")}`).join("\n") || "- No se encontraron candidatos; ejecutar `project-harness knowledge:survey`."}\n\n` +
+    `### Referencias históricas relevantes\n\n${retrievedSections.join("\n\n") || "- Ninguna referencia segura coincidió."}\n\n` : "";
+  const conflictSection = conflicts.errors.length ? `## CONFLICTOS DE AUTORIDAD — NO ASUMIR\n\n${conflicts.errors.map((error) => `- ${error}`).join("\n")}\n\nReconciliar estas fuentes dentro de .harness antes de tomar decisiones sobre los temas afectados.\n\n` : "";
+  const executionContract = `## Contrato de ejecución obligatorio\n\n` +
+    `Este contexto no es lectura opcional. Antes de modificar archivos, el agente debe confirmar en el chat: proyecto, modo de conocimiento, unit activa, estado, riesgo y conflictos. Para trabajo mutable debe existir una unit compatible y todo cambio debe caber en su write_set. Antes de declarar terminado debe ejecutar pruebas requeridas, documentar resultados reales, clasificar hallazgos, regenerar estado/contexto y ejecutar knowledge:doctor + validate. Si falta un gate o falla un comando obligatorio, debe informarlo y no fingir cierre.\n\n` +
+    `### Destino del conocimiento\n\n` +
+    `- Progreso, evidencia y estado de una unit: Harness local del proyecto.\n` +
+    `- Regla durable que sólo afecta este dominio: propuesta PROJECT.\n` +
+    `- Autoridad o patrón compartido por varios proyectos: propuesta ECOSYSTEM.\n` +
+    `- Material previo o no verificado: REFERENCE; nunca ACTIVE por conveniencia.\n` +
+    `- Si el alcance es dudoso: mantenerlo local y pedir decisión; nunca publicar globalmente por iniciativa propia.\n\n`;
+  const body = `# Contexto efectivo — ${discovery.config.id}\n\nGenerado por Project Harness. Memoria externa de proveedores: PROHIBIDA.\n\n${executionContract}` +
+    "El contexto hereda contratos ACTIVE del ecosistema y los extiende con contratos ACTIVE del proyecto. Una fuente REFERENCE nunca se convierte en autoridad por ser recuperada.\n\n" +
+    `${conflictSection}## Fuentes activas\n\n${active.map((entry) => `- \`${entry.id}\` — ${entry.path}`).join("\n") || "- Ninguna; publique contratos antes de implementar cambios transversales."}\n\n` +
+    `${taskSection}## Fuentes de referencia buscables\n\n${references.map((entry) => `- \`${entry.id}\` — ${entry.path}`).join("\n") || "- Ninguna"}\n\n${sections.join("\n\n---\n\n")}\n`;
   const output = join(discovery.project, ".harness", "runtime", "context", "CONTEXT.md");
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, body, "utf8");
   await chmod(output, 0o600);
   const lock = { schema_version: "1.5.0", ecosystem: discovery.config.id, authority_root: discovery.authority,
-    knowledge_sha256: sha256(entries.map(({ id, sha256: digest, status }) => ({ id, sha256: digest, status }))), entries: entries.length, generated_at: new Date().toISOString() };
+    knowledge_sha256: sha256(entries.map(({ id, sha256: digest, status }) => ({ id, sha256: digest, status }))), entries: entries.length,
+    work_item_id: retrieved.item?.id ?? null, retrieved_references: retrieved.references.map(({ entry }) => entry.id),
+    evidence_candidates: retrieved.evidence.map(({ path }) => path), authority_conflicts: conflicts.errors,
+    generated_at: new Date().toISOString() };
   await writeJsonAtomic(join(discovery.project, ".harness", "context.lock.json"), lock);
-  return { path: output, lock, active: active.length, references: references.length };
+  return { path: output, lock, active: active.length, references: references.length,
+    retrieved_references: retrieved.references.length, evidence_candidates: retrieved.evidence.length,
+    authority_conflicts: conflicts.errors.length };
 }
 
 export async function syncClaudeAdapter({ project = ".", target, dynamic = false } = {}) {
   const discovery = await discoverKnowledge(project);
   const destination = target ? resolve(target) : join(discovery.project, "CLAUDE.md");
-  const content = dynamic
-    ? `# Contexto global administrado por Project Harness\n\nEste es el adapter principal de Claude. Aplica a cualquier proyecto; no está ligado a RRHH ni a otro servicio concreto.\n\n- No crees, escribas ni mantengas memoria en \`.claude/memory\` ni en directorios privados del proveedor.\n- Determina primero \`PROJECT_ROOT\`: usa la raíz Git del trabajo actual; si no hay Git, usa la raíz explícita del proyecto, no una subcarpeta accidental.\n- Ejecuta \`project-harness context:build --project "$PROJECT_ROOT"\` antes de trabajar.\n- Lee \`$PROJECT_ROOT/.harness/runtime/context/CONTEXT.md\` y \`$PROJECT_ROOT/.harness/context.lock.json\`.\n- Usa \`project-harness knowledge:search --project "$PROJECT_ROOT" --query "..."\` para recuperar conocimiento.\n- Project Harness descubre automáticamente una autoridad \`ecosystem\` en los ancestros o el registro \`standalone\` local.\n- Si no existe un Harness aplicable, informa la ausencia; no uses memoria privada como fallback.\n- Después aplica los contratos locales del proyecto, su unit activa y su \`.harness/HANDOFF.md\`.\n- El conocimiento nuevo debe entrar al Harness con fuente, scope y aprobación; este adapter no es fuente canónica.\n`
-    : `# Contexto administrado por Project Harness\n\nLa única memoria persistente autorizada es \`${discovery.root}\`.\n\n- No crees, escribas ni mantengas memoria en \`.claude/memory\` ni en directorios privados del proveedor.\n- Ejecuta \`project-harness context:build --project "${discovery.project}"\` antes de trabajar.\n- Lee \`${join(discovery.project, ".harness", "runtime", "context", "CONTEXT.md")}\`.\n- Usa \`project-harness knowledge:search --project "${discovery.project}" --query "..."\` para recuperar conocimiento.\n- El conocimiento nuevo debe entrar al Harness con evidencia y revisión; un adapter no es fuente canónica.\n- Respeta el archivo \`.harness/context.lock.json\`, la unit activa y los contratos locales del repositorio.\n`;
+  const provider = basename(destination).toUpperCase() === "AGENTS.MD" ? "Codex" : "Claude";
+  const rootExpression = dynamic ? "$PROJECT_ROOT" : discovery.project;
+  const rootInstruction = dynamic
+    ? `Determina \`PROJECT_ROOT\` antes de cualquier análisis: usa \`git rev-parse --show-toplevel\`; si no hay Git, usa la raíz explícita del proyecto que contiene \`.harness/config.json\`. Nunca uses una subcarpeta accidental.`
+    : `Este adaptador pertenece a \`${discovery.project}\`. Usa esa raíz incluso si la terminal empezó en una subcarpeta.`;
+  const content = `# ${dynamic ? "Contrato global" : "Contrato del proyecto"} de ${provider} — Project Harness\n\n` +
+    `Este archivo es un adaptador obligatorio, no documentación de dominio. La única memoria persistente autorizada vive en Project Harness. No crees ni uses memoria privada del proveedor como \`.claude/memory\`; no crees una segunda verdad fuera de \`.harness\`.\n\n` +
+    `## Regla de prioridad\n\n` +
+    `Las instrucciones explícitas del propietario tienen prioridad. Dentro de su alcance, este contrato se ejecuta siempre. No pospongas el Harness hasta el final: el preflight ocurre antes de investigar, diseñar o editar. Si una instrucción contradice un contrato ACTIVE o exige un gate no concedido, señala el conflicto y pide decisión; no improvises.\n\n` +
+    `## Rol inicial automático\n\n` +
+    `Empieza siempre como orchestrator; el propietario no necesita pedir ese rol. Ejecuta \`project-harness session:start --project "${rootExpression}" --provider ${provider.toLowerCase()}\` y declara honestamente \`--supports-subagents\` sólo si el runtime realmente permite crearlos. Publica el acknowledgement exacto. Para cambios, delega al especialista con \`delegation:add\` y no implementes producto como orchestrator. Si no puedes crear un agente real, informa \`DELEGATION-BLOCKED\`; no simules una delegación ni una auditoría independiente.\n\n` +
+    `## Preflight obligatorio — antes de actuar\n\n` +
+    `1. ${rootInstruction}\n` +
+    `2. Verifica que \`${rootExpression}/.harness/config.json\` exista. Para una solicitud mutable, si no existe, detente e informa que el Harness debe instalarse; no uses memoria privada como fallback.\n` +
+    `3. Ejecuta, en este orden:\n` +
+    `   - \`project-harness context:build --project "${rootExpression}"\`\n` +
+    `   - \`project-harness knowledge:doctor --project "${rootExpression}"\`\n` +
+    `   - \`project-harness status --project "${rootExpression}"\`\n` +
+    `   - \`project-harness work:list --project "${rootExpression}"\`\n` +
+    `4. Lee completos: \`.harness/runtime/context/CONTEXT.md\`, \`.harness/context.lock.json\`, \`.harness/CURRENT.json\`, \`.harness/HANDOFF.md\`, \`.harness/docs/STATUS.md\` y \`.harness/docs/DEVELOPMENT_RULES.md\`. Lee además el prompt del rol y la unit activa cuando existan.\n` +
+    `5. Antes de la primera edición, publica el \`HARNESS-READY ... role=orchestrator ...\` devuelto por \`session:start\`. No afirmes haber leído el Harness si no ejecutaste estos pasos en esta sesión.\n\n` +
+    `## Regla para cambios\n\n` +
+    `- Una consulta de lectura puede continuar sin unit. Cualquier modificación de producto, configuración o documentación requiere una unit compatible. Si no existe, créala o pide al planner que la defina antes de editar.\n` +
+    `- Confirma read_set, write_set, aceptación, pruebas, riesgo y human_gate. Reclama la unit con el rol correcto. No escribas fuera del write_set ni mezcles otra deuda.\n` +
+    `- Preserva cambios ajenos. Product-designer especifica; frontend-developer/developer implementan; auditor certifica sin arreglar; orchestrator coordina/cierra; security-adversary no implementa fixes.\n` +
+    `- No hagas commit, push, deploy, migraciones reales ni acciones destructivas salvo autorización explícita del propietario.\n\n` +
+    `## Skills y capacidades\n\n` +
+    `Ejecuta \`project-harness skills:list --project "${rootExpression}"\` antes de buscar. Si falta una capacidad, delega a skill-curator: registra la necesidad, revisa completamente fuente/scripts/permisos, registra hash y riesgos, pide aprobación del propietario, instala sin sobrescribir y ejecuta skills:doctor. Las carpetas de skills del proveedor son mirrors generados; la autoridad vive sólo en .harness.\n\n` +
+    `## Dónde documentar\n\n` +
+    `- Estado, progreso, decisiones y evidencia de la unit: Harness local y \`.harness/docs/STATUS.md\`.\n` +
+    `- Regla durable exclusiva del dominio: \`knowledge:propose --scope PROJECT\`.\n` +
+    `- Autoridad o patrón compartido por dos o más proyectos —identidad/permisos, arquitectura común, API compartida, datos, infraestructura o notificaciones—: \`knowledge:propose --scope ECOSYSTEM\`.\n` +
+    `- Documento anterior, investigación o material no verificado: importar o mantener como \`REFERENCE\`; nunca promoverlo a ACTIVE por conveniencia.\n` +
+    `- Si dudas entre PROJECT y ECOSYSTEM, usa PROJECT/REFERENCE y pide decisión. Nunca publiques globalmente por iniciativa propia.\n` +
+    `- No crees \`docs/\`, \`API.md\`, \`PERMISSIONS.md\`, \`ARCHITECTURE.md\` ni adapters con conocimiento duplicado fuera de \`.harness\`.\n\n` +
+    `## Antes de declarar terminado — cierre obligatorio\n\n` +
+    `Antes de decir “terminado”: ejecuta las pruebas requeridas y \`git diff --check\`; registra resultados reales; clasifica findings; crea/enlaza cualquier RELATED-FOLLOW-UP; actualiza documentación local o propone conocimiento durable; ejecuta \`project-harness generate\`, \`context:build\`, \`knowledge:doctor\` y \`validate\`; completa history/release/audit/close según el estado. Un fallo global ajeno se registra, no amplía el candidato.\n\n` +
+    `En la entrega final informa unit/estado, archivos, pruebas, documentación PROJECT/ECOSYSTEM creada o propuesta, gates pendientes y si hubo commit, push, deploy o migración. Si algún paso obligatorio no pudo ejecutarse, no declares cierre: indica el comando y el bloqueo exactos.\n`;
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, content, "utf8");
-  return { path: destination, sha256: sha256(content), policy: "harness-only", adapter: dynamic ? "global-dynamic" : "project-fixed" };
+  return { path: destination, sha256: sha256(content), policy: "harness-only",
+    provider: provider.toLowerCase(), adapter: `${dynamic ? "global-dynamic" : "project-fixed"}-${provider.toLowerCase()}` };
 }
 
 export async function auditProviderMemory({ sources = [] } = {}) {
@@ -265,6 +602,35 @@ export async function auditProviderMemory({ sources = [] } = {}) {
     findings.push({ path, files: files.length, bytes: (await Promise.all(files.map((file) => stat(file)))).reduce((sum, item) => sum + item.size, 0) });
   }
   return { ok: findings.length === 0, policy: "harness-only", findings };
+}
+
+export async function reconcileKnowledge({ project = "." } = {}) {
+  const discovery = await discoverKnowledge(project);
+  const roots = [];
+  if (discovery.config.mode === "standalone") roots.push(discovery.project);
+  else {
+    const queue = [resolve(discovery.config.ecosystem_root)];
+    while (queue.length) {
+      const directory = queue.shift();
+      const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+      if (await exists(join(directory, ".harness", "config.json"))) roots.push(directory);
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || SURVEY_SKIP_DIRECTORIES.has(entry.name) || entry.name === ".harness") continue;
+        queue.push(join(directory, entry.name));
+      }
+    }
+  }
+  const projects = [];
+  for (const root of [...new Set(roots)].sort()) {
+    const childDiscovery = await discoverKnowledge(root);
+    projects.push(await detectKnowledgeConflicts(childDiscovery));
+  }
+  const report = { schema_version: "1.6.0", kind: "KNOWLEDGE-RECONCILIATION", ecosystem: discovery.config.id,
+    generated_at: new Date().toISOString(), ok: projects.every((item) => item.ok), projects };
+  const output = join(discovery.root, "inventory", "authority-reconciliation.json");
+  await mkdir(dirname(output), { recursive: true });
+  await writeJsonAtomic(output, report);
+  return { ...report, path: output };
 }
 
 export async function knowledgeDoctor({ project = ".", sources = [] } = {}) {
@@ -288,9 +654,16 @@ export async function knowledgeDoctor({ project = ".", sources = [] } = {}) {
   }
   const memory = await auditProviderMemory({ sources });
   for (const finding of memory.findings) errors.push(`memoria externa prohibida: ${finding.path} (${finding.files} files)`);
+  const conflicts = await detectKnowledgeConflicts(discovery, entries);
+  errors.push(...conflicts.errors);
+  warnings.push(...conflicts.warnings);
+  if (discovery.config.mode === "ecosystem" && !(await exists(join(discovery.root, "inventory", "ecosystem-survey.json")))) {
+    warnings.push("reconocimiento del ecosistema ausente; ejecutar knowledge:survey");
+  }
   if (!entries.length) warnings.push("knowledge registry sin fuentes");
   return { schema_version: "1.5.0", ok: errors.length === 0, mode: discovery.config.mode, authority: discovery.authority,
-    memory_policy: discovery.config.memory_policy, entries: entries.length, active: entries.filter((entry) => entry.status === "ACTIVE").length, errors, warnings };
+    memory_policy: discovery.config.memory_policy, entries: entries.length, active: entries.filter((entry) => entry.status === "ACTIVE").length,
+    authority_overlaps: conflicts.overlaps, errors, warnings };
 }
 
 export async function purgeImportedMemory({ project = ".", source, label, apply = false } = {}) {

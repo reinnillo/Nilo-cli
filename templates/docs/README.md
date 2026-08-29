@@ -1,7 +1,9 @@
 # Documentacion de {{PROJECT_NAME}}
 
-Este directorio es la memoria mantenible del proyecto. Fue inicializado el {{DATE}} con el perfil
-`{{DOCS_PROFILE}}`. Los documentos existentes nunca son reemplazados por Project Harness.
+Este directorio dentro de `.harness` es la documentación canónica local. Fue inicializado el {{DATE}}
+con el perfil `{{DOCS_PROFILE}}`. En modo `ecosystem`, extiende los contratos globales activos y nunca
+los reemplaza silenciosamente. Documentos homónimos fuera de `.harness` son evidencia a reconciliar,
+no una segunda autoridad.
 
 ## Mapa
 
@@ -18,4 +20,4 @@ Este directorio es la memoria mantenible del proyecto. Fue inicializado el {{DAT
 - [adr/README.md](adr/README.md): registro de decisiones transversales.
 
 Elimina del índice únicamente enlaces que no apliquen al perfil elegido; conserva una sola fuente
-canónica para cada tema.
+canónica local para cada tema y declara cualquier extensión de un contrato global.

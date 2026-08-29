@@ -1,21 +1,38 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertObject, assertString, assertStringArray, readJson, writeJsonAtomic } from "./json.mjs";
-import { exists, harnessPaths, resolveProject, safeRelativePath } from "./paths.mjs";
+import { exists, harnessPaths, resolveProject, scopedRelativePath } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
+import { discoverKnowledge } from "./knowledge.mjs";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
 const RELATION_DIRECTIONS = new Set(["inbound", "outbound"]);
+const ASSIGNABLE_ROLES = new Set(["planner", "product-designer", "developer", "frontend-developer", "auditor", "debugger", "security-adversary", "skill-curator", "plan-maintainer", "harness-maintainer"]);
 
 function now() {
   return new Date().toISOString();
 }
 
 function normalizePaths(paths, label) {
-  return [...new Set(assertStringArray(paths ?? [], label).map((path) => safeRelativePath(path, label)))].sort();
+  return [...new Set(assertStringArray(paths ?? [], label).map((path) => scopedRelativePath(path, label)))].sort();
+}
+
+async function validatePathScope(root, item) {
+  const discovery = await discoverKnowledge(root);
+  const scopeRoot = discovery.config.mode === "ecosystem" ? resolve(discovery.config.ecosystem_root) : root;
+  for (const [field, values] of [["read_set", item.read_set], ["write_set", item.write_set]]) {
+    for (const value of values) {
+      const target = resolve(root, value);
+      const child = relative(scopeRoot, target);
+      if (child.startsWith("..") || isAbsolute(child)) {
+        throw new Error(`work-item.${field} sale del alcance ${discovery.config.mode}: ${value}`);
+      }
+    }
+  }
+  return item;
 }
 
 function normalizeRelations(relations = []) {
@@ -46,7 +63,7 @@ function normalizeSecurityProfile(profile, tests) {
 
 export function validateWorkItem(value) {
   const item = assertObject(value, "work-item");
-  if (!new Set(["1.0.0", "1.1.0", "1.2.0"]).has(item.schema_version)) throw new Error(`work-item.schema_version desconocido: ${item.schema_version}`);
+  if (!new Set(["1.0.0", "1.1.0", "1.2.0", "1.3.0"]).has(item.schema_version)) throw new Error(`work-item.schema_version desconocido: ${item.schema_version}`);
   assertString(item.id, "work-item.id", { pattern: ID });
   assertString(item.goal, "work-item.goal", { min: 12 });
   if (!STATUSES.has(item.status)) throw new Error(`work-item.status desconocido: ${item.status}`);
@@ -56,6 +73,10 @@ export function validateWorkItem(value) {
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");
   normalizeRelations(item.relations ?? []);
+  if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
+  const dependencies = item.depends_on ?? [];
+  if (!Array.isArray(dependencies)) throw new Error("work-item.depends_on debe ser una lista");
+  for (const dependency of dependencies) assertString(dependency, "work-item.depends_on", { pattern: ID });
   const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
@@ -64,13 +85,13 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null,
-  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null }) {
+  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [] }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Project Harness no esta instalado");
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
-    schema_version: "1.2.0",
+    schema_version: "1.3.0",
     id,
     goal,
     status: "READY",
@@ -80,6 +101,8 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     acceptance,
     tests,
     relations: [],
+    assigned_role: assignedRole,
+    depends_on: [...new Set(dependsOn)].sort(),
     security: risk === "l5" ? {
       level: "L5",
       mode: securityMode,
@@ -93,6 +116,11 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     created_at: now(),
     updated_at: now(),
   });
+  await validatePathScope(root, item);
+  for (const dependency of item.depends_on) {
+    if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
+    await getWorkItem(root, dependency);
+  }
   await mkdir(paths.queue, { recursive: true });
   const path = join(paths.queue, `${item.id}.json`);
   return withLock(paths.locks, "control", async () => {
@@ -108,7 +136,7 @@ export async function listWorkItems(project = ".") {
   if (!(await exists(paths.queue))) return [];
   const names = (await readdir(paths.queue)).filter((name) => name.endsWith(".json")).sort();
   const items = [];
-  for (const name of names) items.push(validateWorkItem(JSON.parse(await readFile(join(paths.queue, name), "utf8"))));
+  for (const name of names) items.push(await validatePathScope(root, validateWorkItem(JSON.parse(await readFile(join(paths.queue, name), "utf8")))));
   return items;
 }
 
@@ -116,7 +144,7 @@ export async function getWorkItem(root, id) {
   assertString(id, "id", { pattern: ID });
   const path = join(harnessPaths(root).queue, `${id}.json`);
   if (!(await exists(path))) throw new Error(`Work-item inexistente: ${id}`);
-  return { path, item: validateWorkItem(await readJson(path)) };
+  return { path, item: await validatePathScope(root, validateWorkItem(await readJson(path))) };
 }
 
 export async function updateWorkItem(root, id, update) {

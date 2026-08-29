@@ -3,10 +3,14 @@
 ## Autoridad
 
 1. Instrucción humana explícita y vigente.
-2. Evidencia del repositorio y del entorno real.
-3. ADR aceptado.
-4. Documentación canónica del proyecto.
-5. Suposición explícita, reversible y pendiente de validación.
+2. Contratos `ACTIVE` del Harness global, cuando el proyecto pertenece a un ecosistema.
+3. Contratos `ACTIVE` y documentación `.harness/docs` del proyecto como extensión local.
+4. Evidencia del repositorio y del entorno real.
+5. ADR aceptado.
+6. Suposición explícita, reversible y pendiente de validación.
+
+Una fuente local no puede redefinir una autoridad global. Si existe solapamiento o contradicción,
+ejecutar `project-harness knowledge:reconcile` y resolverla antes de implementar.
 
 ## Antes de cambiar
 
@@ -35,6 +39,6 @@
   y reintenta la misma prueba después de la certificación del auditor.
 - Mantener separados los cambios de producto y los upgrades del harness, con units responsables distintas.
 - Registrar comandos y resultados reales; una prueba no ejecutada no es PASS.
-- Actualizar documentación y `docs/STATUS.md`.
+- Actualizar documentación y `.harness/docs/STATUS.md`.
 - Conservar rollback para cambios operativos o de datos.
 - Confirmar relaciones bidireccionales de seguimiento y rechazar deuda sin unit responsable.

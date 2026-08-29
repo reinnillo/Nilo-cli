@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
+import { initializeKnowledge } from "../src/knowledge.mjs";
+import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
+import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
+import { recordHistory } from "../src/history.mjs";
+import { agentRuntimeDoctor, completeDelegation, createDelegation, startAgentSession } from "../src/agents.mjs";
+import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "../src/capabilities.mjs";
+import { validateProject } from "../src/validate.mjs";
+
+async function fixture(name) {
+  const parent = await mkdtemp(join(tmpdir(), "harness-agents-skills-"));
+  const root = join(parent, name);
+  await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name }));
+  return { parent, root, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+async function work(root, id, writeSet = ["src/**"], risk = "medium", assignedRole = null, dependsOn = []) {
+  return addWorkItem({ project: root, id, goal: `Completar resultado verificable para ${id}`,
+    risk, readSet: ["src/**"], writeSet, acceptance: ["Resultado aceptado"], tests: ["node --test"], assignedRole, dependsOn });
+}
+
+test("toda sesión inicia como orchestrator y no finge subagentes", async (t) => {
+  const data = await fixture("session"); t.after(data.cleanup);
+  await work(data.root, "WORK-001");
+  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-001" });
+  assert.equal(session.default_role, "orchestrator");
+  assert.match(session.acknowledgement, /HARNESS-READY .*role=orchestrator/);
+  await assert.rejects(createDelegation({ project: data.root, sessionId: "chat-001", id: "WORK-001",
+    role: "developer", agentId: "dev-01", objective: "Implementar el cambio solicitado", mode: "background" }),
+  /DELEGATION-BLOCKED provider=claude capability=subagents/);
+});
+
+test("orchestrator registra una delegación real y su resultado", async (t) => {
+  const data = await fixture("delegation"); t.after(data.cleanup);
+  await work(data.root, "WORK-001");
+  await startAgentSession({ project: data.root, provider: "codex", sessionId: "chat-002", supportsSubagents: true });
+  const delegation = await createDelegation({ project: data.root, sessionId: "chat-002", id: "WORK-001",
+    role: "frontend-developer", agentId: "frontend-01", objective: "Implementar el contrato visual aprobado" });
+  assert.equal(delegation.status, "DISPATCHED");
+  const completed = await completeDelegation({ project: data.root, delegationId: delegation.delegation_id,
+    outcome: "COMPLETED", evidence: ["tests PASS"] });
+  assert.equal(completed.status, "COMPLETED");
+  assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
+});
+
+test("product-designer y frontend-developer son roles gobernados", async (t) => {
+  const data = await fixture("design-roles"); t.after(data.cleanup);
+  await work(data.root, "DESIGN-001", [".harness/docs/**"], "docs", "product-designer");
+  await assert.rejects(claimWorkItem({ project: data.root, id: "DESIGN-001", owner: "dev-01", role: "developer", ttlSeconds: 60 }), /requiere rol product-designer/);
+  const design = await claimWorkItem({ project: data.root, id: "DESIGN-001", owner: "designer-01", role: "product-designer", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "DESIGN-001", role: "product-designer", outcome: "COMPLETED",
+    runId: "design-run", agentId: "designer-01", evidence: ["Contrato UI/UX"] });
+  assert.equal((await getWorkItem(data.root, "DESIGN-001")).item.status, "AWAITING_ORCHESTRATOR");
+  await releaseClaim({ project: data.root, id: "DESIGN-001", claimId: design.claim_id, owner: "designer-01" });
+
+  await work(data.root, "FRONTEND-001", ["src/ui/**"], "high", "frontend-developer");
+  const frontend = await claimWorkItem({ project: data.root, id: "FRONTEND-001", owner: "frontend-01", role: "frontend-developer", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "FRONTEND-001", role: "frontend-developer", outcome: "COMPLETED",
+    runId: "frontend-run", agentId: "frontend-01", evidence: ["visual and a11y PASS"] });
+  assert.equal((await getWorkItem(data.root, "FRONTEND-001")).item.status, "AWAITING_AUDIT");
+  await releaseClaim({ project: data.root, id: "FRONTEND-001", claimId: frontend.claim_id, owner: "frontend-01" });
+});
+
+test("skills exige inventario, revisión, aprobación, instalación sin overwrite y detecta drift", async (t) => {
+  const data = await fixture("skills"); t.after(data.cleanup);
+  await work(data.root, "SKILL-001", [".harness/capabilities/**"], "medium");
+  const request = await requestSkill({ project: data.root, id: "ui-review", need: "Auditar accesibilidad y consistencia visual",
+    provider: "codex", workItemId: "SKILL-001" });
+  assert.equal(request.status, "MISSING_CAPABILITY");
+  const source = join(data.parent, "candidate-skill");
+  await mkdir(source);
+  await writeFile(join(source, "SKILL.md"), "# UI review\nInspecciona fixtures locales y reporta hallazgos.\n");
+  const proposal = await registerSkill({ project: data.root, id: "ui-review", source, version: "1.0.0",
+    provider: "codex", scope: "PROJECT", permissions: ["filesystem:read"] });
+  assert.equal(proposal.status, "PROPOSED");
+  await assert.rejects(installSkill({ project: data.root, id: "ui-review", target: join(data.parent, "provider", "ui-review"), apply: true }), /no aprobada/);
+  await approveSkill({ project: data.root, id: "ui-review", approvedBy: "owner", apply: true });
+  assert.equal((await listSkills(data.root)).length, 1);
+  const target = join(data.parent, "provider", "ui-review");
+  const receipt = await installSkill({ project: data.root, id: "ui-review", target, apply: true });
+  assert.equal(receipt.canonical_authority, "harness");
+  assert.equal((await skillDoctor(data.root)).ok, true);
+  await writeFile(join(target, "SKILL.md"), "drift\n");
+  assert.equal((await skillDoctor(data.root)).ok, false);
+});
+
+test("instalación 1.8 crea contratos de agentes y skills válidos", async (t) => {
+  const data = await fixture("install-180"); t.after(data.cleanup);
+  const config = JSON.parse(await readFile(join(data.root, ".harness", "config.json"), "utf8"));
+  assert.equal(config.agent_runtime.default_role, "orchestrator");
+  assert.equal(config.skills.canonical_authority, "harness-only");
+  assert.match(await readFile(join(data.root, "CLAUDE.md"), "utf8"), /session:start --provider claude/);
+  assert.match(await readFile(join(data.root, "AGENTS.md"), "utf8"), /DELEGATION-BLOCKED/);
+  const report = await validateProject(data.root);
+  assert.equal(report.ok, true, report.errors.join("\n"));
+});

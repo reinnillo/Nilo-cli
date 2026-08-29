@@ -16,6 +16,7 @@ import { createAuditReceipt } from "../src/audit.mjs";
 import { closeProject, prepareClose } from "../src/close.mjs";
 import { createFinding, verifyFindings } from "../src/findings.mjs";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "../src/security.mjs";
+import { initializeKnowledge } from "../src/knowledge.mjs";
 
 async function fixture(name = "runtime") {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-runtime-"));
@@ -63,6 +64,32 @@ test("work-item actualiza current y handoff de forma determinista", async (t) =>
   assert.match(handoff, /`src\/feature\/\*\*`/);
   const report = await validateProject(root);
   assert.equal(report.ok, true, report.errors.join("\n"));
+});
+
+test("ecosystem permite sets entre proyectos pero nunca salir del ecosistema", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "project-harness-ecosystem-scope-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const project = join(parent, "RRHH");
+  await mkdir(project);
+  await mkdir(join(parent, "auth-service"));
+  await initializeKnowledge({ project: parent, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
+  await applyInstallPlan(await buildInstallPlan({ project, name: "RRHH", mode: "ecosystem" }));
+  await addWorkItem({
+    project,
+    id: "RRHH-CROSS-SERVICE",
+    goal: "Agregar un permiso central sin duplicar autoridad local",
+    risk: "high",
+    readSet: ["../auth-service/routes/permissions.py"],
+    writeSet: ["../auth-service/db/migrations/099_rrhh_permission.sql"],
+    acceptance: ["El permiso usa auth-service"],
+    tests: ["npm test"],
+  });
+  await assert.rejects(() => addWorkItem({
+    project,
+    id: "RRHH-ESCAPE",
+    goal: "Intentar una ruta que debe rechazarse fuera del ecosistema",
+    readSet: ["../../outside.txt"],
+  }), /sale del alcance ecosystem/);
 });
 
 test("claims rechazan write-sets solapados y permiten conjuntos disjuntos", async (t) => {

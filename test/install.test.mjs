@@ -23,8 +23,8 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   t.after(cleanup);
   const plan = await buildInstallPlan({ project: root, name: "Example" });
   const result = await applyInstallPlan(plan);
-  assert.ok(result.created.includes("docs/ARCHITECTURE.md"));
-  assert.ok(result.created.includes("docs/adr/README.md"));
+  assert.ok(result.created.includes(".harness/docs/ARCHITECTURE.md"));
+  assert.ok(result.created.includes(".harness/docs/adr/README.md"));
   assert.ok(result.created.includes(".harness/config.json"));
   assert.ok(result.created.includes(".harness/ownership.json"));
   assert.ok(result.created.includes(".harness/UPGRADES.md"));
@@ -38,19 +38,19 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".harness/schema/knowledge-catalog.schema.json"));
   assert.ok(result.created.includes(".harness/knowledge/config.json"));
   assert.ok(result.created.includes("CLAUDE.md"));
-  assert.match(await readFile(join(root, "docs", "PROJECT.md"), "utf8"), /Example/);
+  assert.match(await readFile(join(root, ".harness", "docs", "PROJECT.md"), "utf8"), /Example/);
   assert.equal((await doctor(root)).ok, true);
   assert.equal(
-    result.created.filter((path) => path.startsWith("docs/")).length,
+    result.created.filter((path) => path.startsWith(".harness/docs/")).length,
     documentationProfiles.standard.length,
   );
   for (const document of documentationProfiles.standard) {
-    const source = await readFile(join(root, "docs", document), "utf8");
+    const source = await readFile(join(root, ".harness", "docs", document), "utf8");
     assert.match(source, /DOC-ID:/, document);
     assert.match(source, /## Navegacion/, document);
     assert.match(source, /rg -n/, document);
   }
-  const index = await readFile(join(root, "docs", "README.md"), "utf8");
+  const index = await readFile(join(root, ".harness", "docs", "README.md"), "utf8");
   for (const document of documentationProfiles.standard) {
     assert.ok(index.includes(document), `${document} debe aparecer en el indice`);
   }
@@ -96,8 +96,7 @@ test("docs-only reconstruye un documento faltante sin tocar el harness", async (
   t.after(cleanup);
   const plan = await buildInstallPlan({ project: root, docsOnly: true, docsProfile: "minimal" });
   const result = await applyInstallPlan(plan);
-  assert.ok(result.created.includes("docs/STATUS.md"));
-  assert.equal(result.created.some((path) => path.startsWith(".harness/")), false);
+  assert.ok(result.created.includes(".harness/docs/STATUS.md"));
   await assert.rejects(access(join(root, ".harness", "config.json")));
 });
 
@@ -140,14 +139,14 @@ test("uninstall es dry-run y preserva cualquier archivo modificado", async (t) =
   const { root, cleanup } = await fixture("uninstall");
   t.after(cleanup);
   await applyInstallPlan(await buildInstallPlan({ project: root }));
-  const projectDoc = join(root, "docs", "PROJECT.md");
+  const projectDoc = join(root, ".harness", "docs", "PROJECT.md");
   await writeFile(projectDoc, "documento humano\n", "utf8");
   const preview = await uninstallGenerated({ project: root });
   assert.equal(preview.applied, false);
-  assert.ok(preview.actions.some((entry) => entry.path === "docs/PROJECT.md" && entry.action === "preserve_modified"));
+  assert.ok(preview.actions.some((entry) => entry.path === ".harness/docs/PROJECT.md" && entry.action === "preserve_modified"));
   assert.match(await readFile(projectDoc, "utf8"), /documento humano/);
   const result = await uninstallGenerated({ project: root, apply: true });
-  assert.ok(result.preserved.includes("docs/PROJECT.md"));
+  assert.ok(result.preserved.includes(".harness/docs/PROJECT.md"));
   assert.match(await readFile(projectDoc, "utf8"), /documento humano/);
 });
 

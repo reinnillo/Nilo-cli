@@ -8,6 +8,8 @@ import { listWorkItems, validateWorkItem } from "./work-items.mjs";
 import { renderHandoff, selectCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
 import { verifySessionReceipts } from "./receipts.mjs";
+import { agentRuntimeDoctor } from "./agents.mjs";
+import { skillDoctor } from "./capabilities.mjs";
 
 function check(condition, id, detail, errors) {
   if (!condition) errors.push(`${id}: ${detail}`);
@@ -44,8 +46,16 @@ export async function validateProject(project = ".") {
   if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
-  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills"], "config-fields", errors);
+  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  if (config.agent_runtime) {
+    check(config.agent_runtime.default_role === "orchestrator", "agent-default-role", config.agent_runtime.default_role, errors);
+    check(config.agent_runtime.preflight_acknowledgement === "HARNESS-READY", "agent-preflight", config.agent_runtime.preflight_acknowledgement, errors);
+  }
+  if (config.skills) {
+    check(config.skills.canonical_authority === "harness-only", "skills-authority", config.skills.canonical_authority, errors);
+    check(config.skills.installation_approval === "owner-required", "skills-approval", config.skills.installation_approval, errors);
+  }
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
   check(["minimal", "standard"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
   let docsRoot;
@@ -89,6 +99,16 @@ export async function validateProject(project = ".") {
     const receipts = await verifySessionReceipts(root);
     errors.push(...receipts.errors.map((error) => `receipt-schema: ${error}`));
   } catch (error) { errors.push(`receipt-schema: ${error.message}`); }
+
+  try {
+    const agents = await agentRuntimeDoctor(root);
+    errors.push(...agents.errors.map((error) => `agent-runtime: ${error}`));
+  } catch (error) { errors.push(`agent-runtime: ${error.message}`); }
+
+  try {
+    const skills = await skillDoctor(root);
+    errors.push(...skills.errors.map((error) => `skills: ${error}`));
+  } catch (error) { errors.push(`skills: ${error.message}`); }
 
   for (const entry of manifest.managed ?? []) {
     const path = underRoot(root, entry.path);

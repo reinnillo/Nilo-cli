@@ -49,7 +49,7 @@ function allowedRole(item, role) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") {
     if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
-    return role === "developer" || role === "planner" || role.endsWith("maintainer");
+    return role === "developer" || role === "frontend-developer" || role === "product-designer" || role === "planner" || role === "skill-curator" || role.endsWith("maintainer");
   }
   if (status === "AWAITING_AUDIT") return role === "auditor";
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
@@ -67,6 +67,11 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   return withLock(paths.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
     if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
+    if (item.assigned_role && item.assigned_role !== role) throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
+    for (const dependency of item.depends_on ?? []) {
+      const prerequisite = (await getWorkItem(root, dependency)).item;
+      if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
+    }
     if (!allowedRole(item, role)) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
     let security = null;
     if (role === "security-adversary") {
@@ -86,7 +91,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
         security = { mode: "passive", safe_test: item.security.safe_test, authorization: null };
       }
     }
-    const effectiveWriteSet = role === "security-adversary" ? [] : item.write_set;
+    const effectiveWriteSet = role === "security-adversary" || role === "skill-curator" ? [] : item.write_set;
     const active = await activeClaims(paths);
     const conflict = active.find((claim) => claim.work_item_id === id || writeSetsOverlap(effectiveWriteSet, claim.write_set));
     if (conflict) throw new Error(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner}`);

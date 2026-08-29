@@ -1,10 +1,52 @@
 # Operación
 
+## Contrato obligatorio de cada sesión de IA
+
+Desde 1.8.0 toda sesión inicia como `orchestrator`. El agente ejecuta `session:start`, publica el
+`HARNESS-READY` devuelto y delega las mutaciones a especialistas reales. Las delegaciones se registran con
+`delegation:add` y `delegation:complete`. Si el proveedor no permite subagentes, debe reportar
+`DELEGATION-BLOCKED`; cambiarse de sombrero dentro de la misma ejecución no cuenta como independencia.
+
+Para UI/UX, `product-designer` entrega un contrato de diseño en una unit y `frontend-developer` implementa
+en otra unit enlazada. Auditor y orchestrator conservan responsabilidades separadas.
+
+Antes de buscar una skill se ejecuta `skills:list`. Si falta capacidad, `skill-curator` registra necesidad,
+revisa fuente completa, scripts, dependencias, permisos y riesgos, y crea una propuesta con hash. La
+instalación exige aprobación del propietario, no sobrescribe targets y genera receipt. `skills:doctor`
+detecta fuentes modificadas y drift en mirrors de Claude/Codex.
+
+El archivo principal del proveedor (`CLAUDE.md` o `AGENTS.md`) no es documentación decorativa: es el
+punto de entrada al Harness. Antes de investigar, diseñar o editar, el agente debe resolver la raíz del
+proyecto, ejecutar `context:build`, `knowledge:doctor`, `status` y `work:list`, leer completos los
+documentos señalados por el contexto y publicar `HARNESS-READY` con proyecto, modo, unit, estado,
+riesgo y conflictos. Si la confirmación no aparece, no se autoriza la primera edición.
+
+Una mutación requiere unit activa, aceptación, write-set, pruebas y gates definidos, además de claim
+cuando aplique. El agente no puede dejar la carga del Harness para el cierre ni afirmar que terminó si
+faltan pruebas, evidencia, documentación, `generate`, `context:build`, `knowledge:doctor` o `validate`.
+
+El enrutamiento documental es obligatorio:
+
+- avance, decisiones de ejecución y evidencia pertenecen al Harness local del proyecto;
+- conocimiento durable exclusivo del proyecto se propone con scope `PROJECT`;
+- contratos compartidos por varios proyectos se proponen con scope `ECOSYSTEM` y requieren aprobación;
+- material histórico o aún no verificado queda como `REFERENCE`;
+- ante duda, el agente no promueve información al ecosistema por iniciativa propia.
+
+Regenerar ambos adapters después de instalar o actualizar el Harness: `CLAUDE.md` para Claude y
+`AGENTS.md` para Codex. Los adapters globales deben ser dinámicos para resolver el proyecto desde el
+directorio de trabajo actual; los adapters locales fijan la raíz del proyecto.
+
 Antes de montar en producción, crear backup o snapshot del repositorio, confirmar árbol Git y ejecutar
 `init --dry-run`. El primer montaje queda en `observe`: la deuda previa no bloquea cambios nuevos.
 
 Después del apply, ejecutar `doctor` y `validate`, revisar el diff y crear un commit independiente de
 instalación. No activar work-items hasta que los comandos allowlisted de calidad sean reales.
+
+Para un ecosistema, `knowledge:init --mode ecosystem` genera el primer reconocimiento automáticamente.
+Repetir `knowledge:survey` cuando aparezcan servicios, migraciones o contratos nuevos y ejecutar
+`knowledge:reconcile` antes de declarar completa la adopción. Un documento de autoridad fuera de
+`.harness` hace fallar `knowledge:doctor`; debe importarse, reconciliarse y retirarse, no ignorarse.
 
 `project-harness validate` informa salud global. Un FAIL no amplía ni bloquea una unit candidata por sí
 solo. Clasifique el hallazgo: `DIRECT-CANDIDATE` si rompe el diff o aceptación; `RELATED-FOLLOW-UP` si

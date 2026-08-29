@@ -29,6 +29,15 @@ export function safeRelativePath(path, label = "ruta") {
   return child.split(sep).join("/");
 }
 
+export function scopedRelativePath(path, label = "ruta") {
+  if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
+  const normalized = path.replaceAll("\\", "/");
+  if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
+    throw new Error(`${label} debe ser relativa al proyecto o a su ecosistema: ${path}`);
+  }
+  return normalized;
+}
+
 export function underRoot(root, relativePath) {
   const safe = safeRelativePath(relativePath);
   const absolute = resolve(root, safe);
@@ -56,6 +65,9 @@ export function harnessPaths(root) {
     validationEvidence: join(harness, "runtime", "quality", "evidence"),
     security: join(harness, "runtime", "security"),
     securityAuthorizations: join(harness, "runtime", "security", "authorizations"),
+    agents: join(harness, "runtime", "agents"),
+    capabilities: join(harness, "capabilities"),
+    capabilityRuntime: join(harness, "runtime", "capabilities"),
     recovery: join(harness, "runtime", "recovery"),
     locks: join(harness, "runtime", "locks"),
   };

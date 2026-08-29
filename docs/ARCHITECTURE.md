@@ -44,6 +44,17 @@ como `_governance`; cualquier proyecto descendiente la descubre recorriendo ance
 un tercer tipo de miembro. El contexto efectivo combina el catálogo `ECOSYSTEM` de la autoridad con el
 catálogo `PROJECT` local y queda ligado por `.harness/context.lock.json`.
 
+En `ecosystem`, la primera inicialización ejecuta un survey read-only sobre toda la raíz. Clasifica rutas
+de evidencia por arquitectura, identidad/permisos, APIs, datos, infraestructura, notificaciones, seguridad
+y pruebas; excluye secretos, volúmenes, builds, dependencias y estado del proveedor. El inventario guarda
+metadatos y hashes, no copias del contenido. `context:build` cruza la unit activa con ese inventario y con
+referencias seguras para recuperar automáticamente el contexto operativo pertinente.
+
+La autoridad tiene precedencia explícita: contratos `ECOSYSTEM` primero y extensiones `PROJECT` después.
+Los contratos normativos declaran un bloque `HARNESS-CONTRACT` estructurado. Claims locales iguales
+confirman herencia; claims incompatibles se rechazan. `knowledge:reconcile` recorre proyectos instalados,
+detecta documentos sombra fuera de `.harness` y expone solapamientos temáticos para revisión.
+
 Las importaciones son inmutables por hash y mantienen fuente, copia y manifest. La purga de memoria externa
 es una operación separada, explícita y destructiva: sólo acepta la ruta exacta registrada y vuelve a
 verificar ambas copias. El conocimiento aprendido se prepara en runtime y no se vuelve canónico hasta una

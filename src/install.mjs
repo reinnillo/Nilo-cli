@@ -39,7 +39,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.5.0",
+    schema_version: "1.6.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -69,6 +69,20 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       discovery: knowledgeMode === "ecosystem" ? "ancestor-locator" : "project-only",
       memory_policy: "harness-only",
       external_provider_memory: "forbidden",
+    },
+    agent_runtime: {
+      default_role: "orchestrator",
+      preflight_acknowledgement: "HARNESS-READY",
+      delegation_for_mutations: "required-when-supported",
+      unavailable_subagents: "DELEGATION-BLOCKED",
+      truthful_delegation_receipts: true,
+    },
+    skills: {
+      canonical_authority: "harness-only",
+      provider_mirrors: "generated-only",
+      discovery: "inventory-first-trusted-or-reviewed",
+      installation_approval: "owner-required",
+      overwrite_existing: false,
     },
     quality: {
       validations: [],
@@ -141,7 +155,9 @@ export async function buildInstallPlan({
   const projectName = name?.trim() || existingConfig?.project?.name || basename(root);
   if (!projectName) throw new Error("El nombre del proyecto no puede estar vacio");
   const effectiveDocsProfile = docsProfile ?? existingConfig?.documentation?.profile ?? "standard";
-  const selectedDocsRoot = existingConfig?.paths?.docs ?? ((await exists(join(root, "docs"))) ? ".harness/docs" : "docs");
+  // `.harness` is the only canonical documentation root. Existing `docs/` content is
+  // evidence to inventory/reconcile, never a reason to create a second authority.
+  const selectedDocsRoot = existingConfig?.paths?.docs ?? ".harness/docs";
   const docsRoot = safeProjectPath(root, selectedDocsRoot, "paths.docs");
   const knowledgeMode = existingConfig?.knowledge?.mode ?? mode;
   if (!new Set(["standalone", "ecosystem"]).has(knowledgeMode)) throw new Error("--mode debe ser standalone o ecosystem");
@@ -224,6 +240,9 @@ export async function buildInstallPlan({
         content: await renderTemplate("harness/knowledge-catalog.schema.json", context),
         kind: "harness",
       },
+      { path: join(root, ".harness", "schema", "agent-session.schema.json"), content: await renderTemplate("harness/agent-session.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "delegation.schema.json"), content: await renderTemplate("harness/delegation.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "skill-catalog.schema.json"), content: await renderTemplate("harness/skill-catalog.schema.json", context), kind: "harness" },
       {
         path: join(root, ".harness", "ownership.json"),
         content: await renderTemplate("harness/ownership.json", context),
@@ -254,6 +273,9 @@ export async function buildInstallPlan({
         content: await renderTemplate("prompts/security-adversary.md", context),
         kind: "harness",
       },
+      { path: join(root, ".harness", "prompts", "product-designer.md"), content: await renderTemplate("prompts/product-designer.md", context), kind: "harness" },
+      { path: join(root, ".harness", "prompts", "frontend-developer.md"), content: await renderTemplate("prompts/frontend-developer.md", context), kind: "harness" },
+      { path: join(root, ".harness", "prompts", "skill-curator.md"), content: await renderTemplate("prompts/skill-curator.md", context), kind: "harness" },
       {
         path: join(root, ".harness", "profiles", "claude", "security-adversary.md"),
         content: await renderTemplate("profiles/claude/security-adversary.md", context),
@@ -264,6 +286,14 @@ export async function buildInstallPlan({
         content: await renderTemplate("profiles/codex/security-adversary.md", context),
         kind: "harness",
       },
+      { path: join(root, ".harness", "profiles", "claude", "product-designer.md"), content: await renderTemplate("profiles/claude/product-designer.md", context), kind: "harness" },
+      { path: join(root, ".harness", "profiles", "codex", "product-designer.md"), content: await renderTemplate("profiles/codex/product-designer.md", context), kind: "harness" },
+      { path: join(root, ".harness", "profiles", "claude", "frontend-developer.md"), content: await renderTemplate("profiles/claude/frontend-developer.md", context), kind: "harness" },
+      { path: join(root, ".harness", "profiles", "codex", "frontend-developer.md"), content: await renderTemplate("profiles/codex/frontend-developer.md", context), kind: "harness" },
+      { path: join(root, ".harness", "profiles", "claude", "skill-curator.md"), content: await renderTemplate("profiles/claude/skill-curator.md", context), kind: "harness" },
+      { path: join(root, ".harness", "profiles", "codex", "skill-curator.md"), content: await renderTemplate("profiles/codex/skill-curator.md", context), kind: "harness" },
+      { path: join(root, ".harness", "capabilities", "catalog.json"), content: json({ schema_version: "1.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
+      { path: join(root, ".harness", "capabilities", "policy.json"), content: json({ schema_version: "1.0.0", canonical_authority: "harness-only", provider_mirrors: "generated-only", inventory_first: true, owner_approval_required: true, overwrite_existing: false }), kind: "harness" },
       {
         path: join(root, ".harness", ".gitignore"),
         content: await renderTemplate("harness/runtime.gitignore", context),

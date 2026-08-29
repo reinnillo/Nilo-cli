@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-1.5.0.json",
+  "$id": "https://project-harness.dev/schema/config-1.6.0.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "quality", "validation", "security_adversary"],
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "1.5.0" },
+    "schema_version": { "const": "1.6.0" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -66,6 +66,30 @@
         "discovery": { "enum": ["project-only", "ancestor-locator"] },
         "memory_policy": { "const": "harness-only" },
         "external_provider_memory": { "const": "forbidden" }
+      }
+    },
+    "agent_runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_role", "preflight_acknowledgement", "delegation_for_mutations", "unavailable_subagents", "truthful_delegation_receipts"],
+      "properties": {
+        "default_role": { "const": "orchestrator" },
+        "preflight_acknowledgement": { "const": "HARNESS-READY" },
+        "delegation_for_mutations": { "const": "required-when-supported" },
+        "unavailable_subagents": { "const": "DELEGATION-BLOCKED" },
+        "truthful_delegation_receipts": { "const": true }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonical_authority", "provider_mirrors", "discovery", "installation_approval", "overwrite_existing"],
+      "properties": {
+        "canonical_authority": { "const": "harness-only" },
+        "provider_mirrors": { "const": "generated-only" },
+        "discovery": { "const": "inventory-first-trusted-or-reviewed" },
+        "installation_approval": { "const": "owner-required" },
+        "overwrite_existing": { "const": false }
       }
     },
     "quality": {
