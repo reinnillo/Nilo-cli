@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext, initializeKnowledge } from "../src/knowledge.mjs";
 import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, upgradeStorage, watchSignals } from "../src/storage.mjs";
+import { validateProject } from "../src/validate.mjs";
 
 async function fixture(prefix) {
   const root = await mkdtemp(join(tmpdir(), prefix));
@@ -112,4 +113,7 @@ test("storage upgrade migra instalaciones 1.6 con preview y backup", async (t) =
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "1.7.0");
   assert.equal(await readFile(join(upgraded.backup, "config.json"), "utf8").then((value) => JSON.parse(value).schema_version), "1.6.0");
   assert.equal((await storageDoctor({ project: data.root })).ok, true);
+  const validation = await validateProject(data.root);
+  assert.equal(validation.ok, true);
+  assert.equal(validation.warnings.some((warning) => warning.includes("managed modified: .harness/config.json")), false);
 });

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createFileSafely } from "./files.mjs";
 import { readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, resolveProject } from "./paths.mjs";
+import { VERSION } from "./version.mjs";
 
 const MODES = new Set(["standalone", "ecosystem"]);
 const FORBIDDEN_BASENAMES = new Set(["/", ".", "..", "home", "alexander", ".claude", "projects"]);
@@ -596,6 +597,18 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `En la entrega final informa unit/estado, archivos, pruebas, documentación PROJECT/ECOSYSTEM creada o propuesta, gates pendientes y si hubo commit, push, deploy o migración. Si algún paso obligatorio no pudo ejecutarse, no declares cierre: indica el comando y el bloqueo exactos.\n`;
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, content, "utf8");
+  const managedRelative = relative(discovery.project, destination).replaceAll("\\", "/");
+  if (!managedRelative.startsWith("../") && !isAbsolute(managedRelative)) {
+    const manifestPath = join(discovery.project, ".harness", "manifest.json");
+    if (await exists(manifestPath)) {
+      const manifest = await readJson(manifestPath);
+      manifest.product.version = VERSION;
+      const managed = manifest.managed.find((entry) => entry.path === managedRelative);
+      if (managed) managed.sha256 = sha256(content);
+      else manifest.managed.push({ path: managedRelative, sha256: sha256(content), kind: "adapter" });
+      await writeJsonAtomic(manifestPath, manifest);
+    }
+  }
   return { path: destination, sha256: sha256(content), policy: "harness-only",
     provider: provider.toLowerCase(), adapter: `${dynamic ? "global-dynamic" : "project-fixed"}-${provider.toLowerCase()}` };
 }

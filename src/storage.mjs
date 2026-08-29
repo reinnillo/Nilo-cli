@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { sha256, writeJsonAtomic } from "./json.mjs";
 import { renderTemplate } from "./templates.mjs";
+import { VERSION } from "./version.mjs";
 
 const TYPES = new Set(["error", "finding", "investigation", "log", "incident", "idea", "observation"]);
 const SEVERITIES = new Set(["L1", "L2", "L3", "L4", "L5"]);
@@ -107,6 +108,27 @@ export async function upgradeStorage({ project = ".", apply = false } = {}) {
   await initializeStorage({ project: discovery.project });
   const ignore = join(discovery.project, ".harness", "storage", ".gitignore");
   if (!(await exists(ignore))) await writeFile(ignore, "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", "utf8");
+  const manifestPath = join(discovery.project, ".harness", "manifest.json");
+  if (await exists(manifestPath)) {
+    await copyFile(manifestPath, join(backupRoot, "manifest.json"));
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    manifest.product.version = VERSION;
+    const managedPaths = [
+      configPath,
+      join(discovery.project, ".harness", "schema", "config.schema.json"),
+      join(discovery.project, ".harness", "schema", "storage-record.schema.json"),
+      join(discovery.project, ".harness", "storage", "config.json"),
+      ignore,
+    ];
+    for (const path of managedPaths) {
+      const relativePath = relative(discovery.project, path).replaceAll("\\", "/");
+      const digest = sha256(await readFile(path));
+      const existing = manifest.managed.find((entry) => entry.path === relativePath);
+      if (existing) existing.sha256 = digest;
+      else manifest.managed.push({ path: relativePath, sha256: digest, kind: "harness" });
+    }
+    await writeJsonAtomic(manifestPath, manifest);
+  }
   return { applied: true, project: discovery.project, changes, backup: backupRoot };
 }
 
