@@ -174,7 +174,7 @@
     },
     {
       "path": ".harness/docs/RELEASES.md",
-      "sha256": "c06866aa5d93c5854fc26acee06b90f1e4a37d9fc1a6b9d70e59b9b302cf623f",
+      "sha256": "14ad883e995f89260501b7be8d1562a6295138a47c7c1e19785036a51f19107e",
       "kind": "documentation"
     },
     {
@@ -189,7 +189,7 @@
     },
     {
       "path": ".harness/docs/STATUS.md",
-      "sha256": "ecad487efbe07261e6f4404a79cfd43c32f73ea38ef4697a301d454559a2f758",
+      "sha256": "5cb5f29010875abfd6ea4c2c2b7e1ddfde85e59b26a32c59d6a99dab92d81579",
       "kind": "documentation"
     },
     {
