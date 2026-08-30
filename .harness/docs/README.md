@@ -20,8 +20,7 @@ artefactos generados.
 ## Instalación
 
 ```text
-npm pack
-npm install --global ./portable-project-harness-2.0.0.tgz
+npm install --global https://github.com/reinnillo/HARNESS/releases/download/v2.0.0/portable-project-harness-2.0.0.tgz
 project-harness init --project /path/to/project --name Example --dry-run
 project-harness init --project /path/to/project --name Example
 project-harness doctor --project /path/to/project

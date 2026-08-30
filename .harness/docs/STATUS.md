@@ -2,7 +2,7 @@
 
 ```text
 DOC-ID: DOC-STATUS
-STATUS: AWAITING_HUMAN_REVIEW
+STATUS: RELEASE_AUTHORIZED
 OWNER: harness-maintainer
 LAST-VERIFIED: 2026-08-30
 ```
@@ -13,7 +13,7 @@ LAST-VERIFIED: 2026-08-30
 - Riesgo: critical.
 - Objetivo: cerrar prompt injection indirecta desde logs y saldar deuda de release, migración y autoridad.
 - Baseline: 1.9.0, commit `7726782`, 74 pruebas PASS antes del cambio.
-- Commit/push/tag/publicación: no autorizados.
+- Commit `cdd4897` enviado a `origin/main`; tag y publicación 2.0.0 autorizados.
 
 ## RESULTADOS REALES
 
@@ -38,4 +38,7 @@ LAST-VERIFIED: 2026-08-30
 ## BLOCKED
 
 - Auditoría independiente no disponible en esta sesión (`DELEGATION-BLOCKED`).
-- Commit, push, tag y publicación esperan autorización humana después de revisar el diff.
+- GitHub Actions no inició jobs por un bloqueo de facturación/spending limit de la cuenta; no es un fallo
+  de pruebas. La suite local completa permanece en 90/90 PASS.
+- npm no está autenticado en esta máquina. El release GitHub puede publicarse; npm requiere `npm login` y
+  verificación posterior del registro.

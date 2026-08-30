@@ -2,8 +2,8 @@
 
 ```text
 DOC-ID: DOC-CHANGELOG
-STATUS: DRAFT
-OWNER: TODO
+STATUS: ACTIVE
+OWNER: harness-maintainer
 LAST-VERIFIED: 2026-08-30
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
@@ -26,18 +26,29 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
-## Contrato actual
+## 2.0.0
 
-TODO: documentar hechos comprobados, alcance, responsables e invariantes.
+- Separa datos externos `UNTRUSTED` de instrucciones y excluye payloads crudos del contexto.
+- Añade broker sin shell, aprobación exacta de un solo uso, entorno permitido y red fail-closed.
+- Gobierna conectores opcionales mediante inventario, hash, scopes, expiración y detección de drift.
+- Añade migración con preview, backup SHA-256, `--apply`, manifest, idempotencia y rollback.
+- Unifica 11 roles, 11 prompts y 22 profiles Claude/Codex; una matriz incompleta fuerza `READ_ONLY`.
+- Mantiene instalaciones `standalone` y `ecosystem`.
 
-## Decisiones y limites
+## Decisiones y límites
 
-TODO: registrar decisiones vigentes, alternativas rechazadas y fuera de alcance.
+- `.harness` es la única autoridad documental y operativa.
+- Los consumidores se actualizan por separado; el release no modifica sus instalaciones.
+- El aislamiento de red necesita un runner externo verificable. Sin él, no hay ejecución.
 
 ## Evidencia
 
-TODO: enlazar codigo, pruebas, configuracion, metricas o fuentes primarias.
+- `npm test`: 90/90 PASS.
+- `npm pack --dry-run`, `git diff --check`, `project-harness validate` y `roles:doctor`: PASS.
+- Pruebas específicas: `test/security-boundary.test.mjs`, `test/migrations-2.test.mjs` y
+  `test/role-matrix.test.mjs`.
 
-## Pendientes
+## Pendientes operativos
 
-- TODO: convertir cada pendiente en una accion con responsable y condicion de cierre.
+- Restablecer GitHub Actions y confirmar la matriz remota.
+- Autenticar npm y publicar/confirmar `portable-project-harness@2.0.0` si se adopta ese canal.

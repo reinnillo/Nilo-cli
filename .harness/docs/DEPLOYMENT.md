@@ -2,8 +2,8 @@
 
 ```text
 DOC-ID: DOC-DEPLOYMENT
-STATUS: DRAFT
-OWNER: TODO
+STATUS: ACTIVE
+OWNER: harness-maintainer
 LAST-VERIFIED: 2026-08-30
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
@@ -26,20 +26,34 @@ rg -n "DOC-DEPLOYMENT|DEPLOYMENT" .harness/docs
 
 ## Artefactos
 
-TODO: qué se construye, versión, procedencia y verificación.
+- Tag inmutable `v2.0.0` sobre el commit de release.
+- Tarball producido por `npm pack`, adjunto al GitHub Release.
+- Archivo `.sha256` adjunto para verificar el tarball antes de instalar.
+- El registro npm es un canal adicional; sólo se considera disponible tras confirmarlo con `npm view`.
 
 ## Pipeline
 
-TODO: build, gates, promoción, aprobación y publicación.
+1. Árbol limpio y sincronizado con `origin/main`.
+2. `npm test`, `npm pack --dry-run`, `git diff --check`, pruebas del upgrade y validadores Harness.
+3. Commit y push autorizados.
+4. Commit documental de release, tag anotado y GitHub Release con tarball/checksum.
+5. Publicación npm sólo con autenticación del propietario y comprobación posterior.
 
 ## Rollout
 
-TODO: orden, compatibilidad, migraciones, canary y señales de salud.
+- `standalone`: preview, revisión, `upgrade --apply`, validación y segundo apply idempotente.
+- `ecosystem`: actualizar primero la autoridad de governance, validar pertenencia y después cada proyecto.
+- No actualizar todos los consumidores simultáneamente: comenzar con un canary no crítico.
+- Nunca copiar `.harness` desde otra instalación; ejecutar la CLI publicada sobre cada autoridad.
 
 ## Rollback
 
-TODO: disparadores, procedimiento, límites y recuperación de datos.
+Conservar la ruta de backup mostrada por `upgrade --apply`, ejecutar `upgrade:verify --backup ABSOLUTE`,
+previsualizar `upgrade:rollback --backup ABSOLUTE` y usar `--apply` sólo tras revisar el plan. El rollback
+restaura archivos migrados; no sustituye el rollback del paquete instalado.
 
 ## Verificación posterior
 
-TODO: smoke tests, métricas y propietario de la observación.
+Ejecutar `validate`, `doctor`, `roles:doctor`, `execution:doctor`, `connectors:doctor`, `storage:doctor` y
+`knowledge:doctor`. Confirmar que una segunda migración sea `noop` y que ninguna sesión degrade una matriz
+de roles incompleta mediante fallback.

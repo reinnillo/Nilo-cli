@@ -74,7 +74,7 @@
     },
     {
       "path": ".harness/docs/CHANGELOG.md",
-      "sha256": "9acac2ca3fa0e395c05346ef1c5d0eb8f8cf1abe21d9eadf2d5abdeb7b29826b",
+      "sha256": "cf822d146a2585ca263210e8a9077b78efa935e7e283accd5d2513b5409e8db2",
       "kind": "documentation"
     },
     {
@@ -89,7 +89,7 @@
     },
     {
       "path": ".harness/docs/DEPLOYMENT.md",
-      "sha256": "b1da299b46eac0cf88f1b7c6d70a2752eab22857fe6f9134adde3644147802ad",
+      "sha256": "573ecd6055a5bf693b04eec8e445be8401e75d66c5a2f85e568b264c2e77256d",
       "kind": "documentation"
     },
     {
@@ -169,12 +169,12 @@
     },
     {
       "path": ".harness/docs/README.md",
-      "sha256": "eb93ecc870ac9f142a7cbdff18a57e159be38a9658f017f72a5d5b043aa6e75d",
+      "sha256": "54491bc38b0266610781dd166f353ca556e51bd7d31b41a3d38c9474e0622e30",
       "kind": "documentation"
     },
     {
       "path": ".harness/docs/RELEASES.md",
-      "sha256": "e8f05dfebb59c5efbc97af895b65745d3733827c0a2b0c68eb35d214831a3d76",
+      "sha256": "c06866aa5d93c5854fc26acee06b90f1e4a37d9fc1a6b9d70e59b9b302cf623f",
       "kind": "documentation"
     },
     {
@@ -189,7 +189,7 @@
     },
     {
       "path": ".harness/docs/STATUS.md",
-      "sha256": "08a6cadb608a5cdcb4c9e2d59deb5ae5ffd04254a1b69ef6c30bce68fdab2eed",
+      "sha256": "ecad487efbe07261e6f4404a79cfd43c32f73ea38ef4697a301d454559a2f758",
       "kind": "documentation"
     },
     {
