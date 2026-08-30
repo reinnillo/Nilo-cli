@@ -6,6 +6,9 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
 import { getWorkItem, updateWorkItem } from "./work-items.mjs";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "./security.mjs";
+import { ROLE_IDS } from "./roles.mjs";
+
+const KNOWN_ROLES = new Set(ROLE_IDS);
 
 function hasMagic(path) {
   return /[*?[]/.test(path);
@@ -61,6 +64,7 @@ function allowedRole(item, role) {
 export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900, securityAuthorization = null }) {
   assertString(owner, "owner");
   assertString(role, "role");
+  if (!KNOWN_ROLES.has(role)) throw new Error(`Rol desconocido: ${role}`);
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
   const root = await resolveProject(project);
   const paths = harnessPaths(root);

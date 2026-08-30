@@ -18,9 +18,16 @@ en `.harness/runtime/evidence/`.
 
 TODO: degradación, dependencia caída, saturación, datos corruptos y recuperación.
 
+Antes de ejecutar herramientas externas: revisar `execution:doctor`, `connectors:doctor` y `roles:doctor`, mostrar al
+propietario ejecutable, argumentos, cwd, entorno y red, y consumir una aprobación exacta. `storage:inspect`
+es analysis-only y no concede red, comandos ni herramientas mutables.
+
 ## Backups y restauración
 
 TODO: alcance, frecuencia, retención y ensayo de restauración.
+
+Los upgrades usan preview sin escritura, backup con hashes verificado antes del primer cambio, `--apply`
+explícito, reconciliación de manifest, segundo apply no-op y rollback verificable.
 
 ## Propiedad
 

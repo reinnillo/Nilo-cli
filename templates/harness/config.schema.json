@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-1.6.0.json",
+  "$id": "https://project-harness.dev/schema/config-2.0.0.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "signal_storage", "quality", "validation", "security_adversary"],
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "1.7.0" },
+    "schema_version": { "const": "2.0.0" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -27,7 +27,7 @@
     "paths": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["docs", "current", "handoff", "queue", "receipts", "runtime", "storage"],
+      "required": ["docs", "current", "handoff", "queue", "receipts", "runtime", "storage", "connectors", "roles"],
       "properties": {
         "docs": { "type": "string", "minLength": 1 },
         "current": { "const": ".harness/CURRENT.json" },
@@ -35,7 +35,9 @@
         "queue": { "const": ".harness/queue" },
         "receipts": { "const": ".harness/sessions" },
         "runtime": { "const": ".harness/runtime" },
-        "storage": { "const": ".harness/storage" }
+        "storage": { "const": ".harness/storage" },
+        "connectors": { "const": ".harness/connectors" },
+        "roles": { "const": ".harness/roles" }
       }
     },
     "documentation": {
@@ -105,6 +107,46 @@
         "executable_work_requires_approval": { "const": true }
       }
     },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "automatic_actions", "external_processes", "shell", "inherit_environment", "network", "approval"],
+      "properties": {
+        "mode": { "const": "approval-required" },
+        "automatic_actions": { "const": "internal-read-only" },
+        "external_processes": { "const": "exact-human-approval" },
+        "shell": { "const": "forbidden" },
+        "inherit_environment": { "const": false },
+        "network": {
+          "type": "object", "additionalProperties": false,
+          "required": ["default", "unenforced", "unrestricted_requires_explicit_override"],
+          "properties": {
+            "default": { "const": "deny" },
+            "unenforced": { "const": "fail-closed" },
+            "unrestricted_requires_explicit_override": { "const": true }
+          }
+        },
+        "approval": {
+          "type": "object", "additionalProperties": false,
+          "required": ["single_use", "default_ttl_seconds", "binds_candidate_and_worktree"],
+          "properties": {
+            "single_use": { "const": true },
+            "default_ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
+            "binds_candidate_and_worktree": { "const": true }
+          }
+        }
+      }
+    },
+    "connectors": {
+      "type": "object", "additionalProperties": false,
+      "required": ["authority", "unknown", "drift", "approval"],
+      "properties": {
+        "authority": { "const": "harness-only" },
+        "unknown": { "const": "blocked" },
+        "drift": { "const": "blocked" },
+        "approval": { "const": "owner-required-expiring" }
+      }
+    },
     "quality": {
       "type": "object",
       "additionalProperties": false,
@@ -133,6 +175,9 @@
                 "properties": { "infra": { "type": "integer", "minimum": 0, "maximum": 3 }, "flaky": { "type": "integer", "minimum": 0, "maximum": 1 } }
               },
               "fixture": { "type": "string" },
+              "network_policy": { "enum": ["deny", "loopback", "allowlist", "unrestricted"] },
+              "network_allowlist": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+              "environment_allowlist": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" }, "uniqueItems": true },
               "service": {
                 "oneOf": [
                   { "type": "null" },
@@ -145,7 +190,8 @@
                       "start_command": { "type": "string", "minLength": 1 },
                       "ready_url": { "type": "string", "format": "uri" },
                       "startup_timeout_ms": { "type": "integer", "minimum": 100 },
-                      "stop_command": { "type": "string", "minLength": 1 }
+                      "stop_command": { "type": "string", "minLength": 1 },
+                      "network_policy": { "enum": ["deny", "loopback", "allowlist", "unrestricted"] }
                     }
                   }
                 ]

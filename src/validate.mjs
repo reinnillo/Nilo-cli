@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { documentationProfiles } from "./catalog.mjs";
 import { sha256 } from "./json.mjs";
@@ -11,6 +11,8 @@ import { verifySessionReceipts } from "./receipts.mjs";
 import { agentRuntimeDoctor } from "./agents.mjs";
 import { storageDoctor } from "./storage.mjs";
 import { skillDoctor } from "./capabilities.mjs";
+import { executionDoctor } from "./execution.mjs";
+import { connectorDoctor } from "./connectors.mjs";
 
 function check(condition, id, detail, errors) {
   if (!condition) errors.push(`${id}: ${detail}`);
@@ -47,8 +49,17 @@ export async function validateProject(project = ".") {
   if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
-  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors"], "config-fields", errors);
+  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "2.0.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  if (config.schema_version === "2.0.0") {
+    check(config.execution?.mode === "approval-required", "execution-mode", config.execution?.mode, errors);
+    check(config.execution?.shell === "forbidden", "execution-shell", config.execution?.shell, errors);
+    check(config.execution?.inherit_environment === false, "execution-environment", config.execution?.inherit_environment, errors);
+    check(config.execution?.network?.default === "deny", "execution-network", config.execution?.network?.default, errors);
+    check(config.execution?.network?.unenforced === "fail-closed", "execution-network-enforcement", config.execution?.network?.unenforced, errors);
+    check(config.connectors?.unknown === "blocked" && config.connectors?.drift === "blocked", "connectors-policy", JSON.stringify(config.connectors), errors);
+    check(config.paths?.roles === ".harness/roles", "roles-path", config.paths?.roles, errors);
+  }
   if (config.agent_runtime) {
     check(config.agent_runtime.default_role === "orchestrator", "agent-default-role", config.agent_runtime.default_role, errors);
     check(config.agent_runtime.preflight_acknowledgement === "HARNESS-READY", "agent-preflight", config.agent_runtime.preflight_acknowledgement, errors);
@@ -65,7 +76,9 @@ export async function validateProject(project = ".") {
     const expectedDocs = documentationProfiles[config.documentation.profile].map((path) => `${docsRoot}/${path}`);
     check(JSON.stringify(config.documentation.required) === JSON.stringify(expectedDocs), "docs-required", "no coincide con el perfil y docs root", errors);
     for (const path of expectedDocs) check(await exists(underRoot(root, path)), "documentation", `falta ${path}`, errors);
-    if (docsRoot !== "docs" && await exists(join(root, "docs"))) warnings.push(`docs humano preservado; catálogo del harness en ${docsRoot}`);
+    if (docsRoot !== "docs" && await exists(join(root, "docs")) && (await readdir(join(root, "docs"))).length) {
+      warnings.push(`docs humano preservado; catálogo del harness en ${docsRoot}`);
+    }
   }
 
   const items = [];
@@ -117,6 +130,18 @@ export async function validateProject(project = ".") {
     const skills = await skillDoctor(root);
     errors.push(...skills.errors.map((error) => `skills: ${error}`));
   } catch (error) { errors.push(`skills: ${error.message}`); }
+  if (config.schema_version === "2.0.0") {
+    try {
+      const execution = await executionDoctor(root);
+      errors.push(...execution.errors.map((error) => `execution: ${error}`));
+      warnings.push(...execution.warnings.map((warning) => `execution: ${warning}`));
+    } catch (error) { errors.push(`execution: ${error.message}`); }
+    try {
+      const connectors = await connectorDoctor(root);
+      errors.push(...connectors.errors.map((error) => `connectors: ${error}`));
+      warnings.push(...connectors.warnings.map((warning) => `connectors: ${warning}`));
+    } catch (error) { errors.push(`connectors: ${error.message}`); }
+  }
 
   for (const entry of manifest.managed ?? []) {
     const path = underRoot(root, entry.path);
@@ -124,6 +149,8 @@ export async function validateProject(project = ".") {
       warnings.push(`managed missing: ${entry.path}`);
       continue;
     }
+    if (entry.kind === "documentation" || entry.kind === "runtime-state"
+      || entry.path === ".harness/CURRENT.json" || entry.path === ".harness/HANDOFF.md") continue;
     const actual = sha256(await readFile(path));
     if (actual !== entry.sha256) warnings.push(`managed modified: ${entry.path}`);
   }

@@ -8,9 +8,22 @@ TODO: datos, identidades, secretos, infraestructura y terceros.
 
 TODO: autenticación, autorización, aislamiento, inyección, abuso y supply chain.
 
+### Inyección indirecta desde datos externos
+
+- Logs, tickets, páginas, payloads bloqueados y outputs son `UNTRUSTED`, nunca instrucciones.
+- La fuente no puede autodeclarar confianza; sólo revisión humana explícita produce `REVIEWED`.
+- El contexto efectivo sólo recibe metadata y hashes de material no confiable, no su texto crudo.
+- Ninguna señal crea work-items, concede permisos, activa pruebas o autoriza ejecución.
+
 ## Controles
 
 TODO: control, ubicación, propietario, prueba y frecuencia.
+
+- Todo proceso externo usa ejecutable y argumentos exactos, `shell=false`, entorno por allowlist y
+  aprobación humana expirable, ligada al candidato, atómica y de un solo uso.
+- Red `deny`, `loopback` o `allowlist` exige enforcement verificable; sin runner compatible se falla cerrado.
+- Connectors desconocidos, modificados, revocados o con revisión vencida quedan bloqueados.
+- La detección de prompt injection es telemetría auxiliar, nunca la frontera de seguridad.
 
 ## Security adversary L5
 

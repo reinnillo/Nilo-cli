@@ -22,6 +22,10 @@ TODO: dependencias reales, dobles permitidos y datos sintéticos.
 
 Registrar comando, versión, entorno, duración, resultado y pruebas omitidas.
 
+La regresión de seguridad debe cubrir prompt injection indirecta desde logs, ausencia de texto crudo en
+contexto, aprobación exacta, expiración, tampering, replay y concurrencia, `shell=false`, entorno mínimo,
+fallo cerrado de red, drift de connectors, outputs no confiables y rollback de migraciones.
+
 ## Alcances de validación
 
 - La validación candidata cubre únicamente el diff y criterios de aceptación directos.

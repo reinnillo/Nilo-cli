@@ -1,0 +1,23 @@
+{
+  "schema_version": "2.0.0",
+  "scope": "PROJECT",
+  "intake": {
+    "enabled": true,
+    "max_signal_bytes": 1048576,
+    "deduplication": "stable-fingerprint",
+    "trust_assignment": "harness-untrusted"
+  },
+  "investigation": {
+    "mode": "deterministic-read-only",
+    "max_scan_files": 2000,
+    "raw_content_in_context": false
+  },
+  "automation": {
+    "enabled": false,
+    "interval_seconds": 60
+  },
+  "retention": {
+    "resolved_days": 90,
+    "raw_evidence_days": 30
+  }
+}

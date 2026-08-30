@@ -1,0 +1,171 @@
+{
+  "schema_version": "2.0.0",
+  "domains": {
+    "product": "Código, datos, infraestructura y comportamiento del proyecto",
+    "harness": "Política, runtime, evidencia, relaciones y contratos del arnés"
+  },
+  "roles": {
+    "orchestrator": {
+      "classification": "control-plane",
+      "default_access": "coordination-only",
+      "primary": [
+        ".harness/runtime/agents/**",
+        ".harness/queue/**",
+        ".harness/sessions/**"
+      ],
+      "forbidden": [
+        "product implementation",
+        "fake delegation",
+        "self-audit"
+      ],
+      "domain_rule": "Inicia sesiones, coordina especialistas y aplica gates; no implementa producto."
+    },
+    "planner": {
+      "classification": "planning",
+      "default_access": "planning-only",
+      "primary": [
+        ".harness/queue/**",
+        ".harness/docs/**"
+      ],
+      "forbidden": [
+        "product implementation",
+        "self-approval",
+        "scope expansion"
+      ],
+      "domain_rule": "Convierte objetivos aprobados en units, dependencias, riesgos, write-sets y aceptación verificable."
+    },
+    "product-designer": {
+      "classification": "specialist",
+      "default_access": "design-contract-only",
+      "primary": [
+        ".harness/docs/**",
+        ".harness/runtime/evidence/**"
+      ],
+      "forbidden": [
+        "product implementation",
+        "self-audit",
+        "commit",
+        "push"
+      ],
+      "domain_rule": "Especifica UI/UX y entrega un contrato verificable al frontend-developer."
+    },
+    "developer": {
+      "classification": "implementation",
+      "default_access": "declared-write-set",
+      "primary": [
+        "product paths declared by the unit"
+      ],
+      "forbidden": [
+        "scope expansion",
+        "self-audit",
+        "silent test omission"
+      ],
+      "domain_rule": "Implementa únicamente el candidato y produce evidencia de las validaciones requeridas."
+    },
+    "frontend-developer": {
+      "classification": "specialist",
+      "default_access": "declared-write-set",
+      "primary": [
+        "frontend product paths declared by the unit"
+      ],
+      "forbidden": [
+        "scope expansion",
+        "silent design divergence",
+        "self-audit"
+      ],
+      "domain_rule": "Implementa el contrato de diseño aprobado con evidencia visual, funcional y de accesibilidad."
+    },
+    "auditor": {
+      "classification": "independent-assurance",
+      "default_access": "candidate-read-and-evidence",
+      "primary": [
+        "candidate diff",
+        ".harness/runtime/evidence/**",
+        ".harness/sessions/**"
+      ],
+      "forbidden": [
+        "candidate implementation",
+        "self-certification",
+        "unscoped regression"
+      ],
+      "domain_rule": "Certifica independientemente el candidato y clasifica hallazgos sin implementar correcciones."
+    },
+    "debugger": {
+      "classification": "diagnostics",
+      "default_access": "diagnosis-only",
+      "primary": [
+        "candidate and failure evidence",
+        ".harness/runtime/evidence/**"
+      ],
+      "forbidden": [
+        "product fix",
+        "scope expansion",
+        "second escalation",
+        "self-audit"
+      ],
+      "domain_rule": "Diagnostica una unit bloqueada, entrega causa y reproducción mínima, y permite como máximo una escalación."
+    },
+    "security-adversary": {
+      "classification": "L5",
+      "default_access": "passive-read-only",
+      "primary": [
+        ".harness/runtime/security/**",
+        ".harness/runtime/findings/**"
+      ],
+      "forbidden": [
+        "product writes",
+        "fix implementation",
+        "commit",
+        "push",
+        "unapproved active test"
+      ],
+      "domain_rule": "Ejecuta discovery pasivo o una prueba activa autorizada y sólo repite el mismo retest seguro."
+    },
+    "skill-curator": {
+      "classification": "supply-chain-control",
+      "default_access": "read-review-and-harness-metadata",
+      "primary": [
+        ".harness/capabilities/**",
+        ".harness/runtime/capabilities/**"
+      ],
+      "forbidden": [
+        "product writes",
+        "unapproved install",
+        "overwrite provider skill",
+        "authority outside harness"
+      ],
+      "domain_rule": "Inventaría, revisa, hashea y propone capacidades; instalar exige aprobación del propietario."
+    },
+    "plan-maintainer": {
+      "classification": "planning-governance",
+      "default_access": "plan-and-status-only",
+      "primary": [
+        ".harness/queue/**",
+        ".harness/docs/**",
+        ".harness/CURRENT.json",
+        ".harness/HANDOFF.md"
+      ],
+      "forbidden": [
+        "product implementation",
+        "acceptance invention",
+        "silent reprioritization"
+      ],
+      "domain_rule": "Mantiene planes, relaciones, estado y handoff sin cambiar el producto ni inventar decisiones."
+    },
+    "harness-maintainer": {
+      "classification": "harness-governance",
+      "default_access": "declared-harness-write-set",
+      "primary": [
+        ".harness/**",
+        "Harness source paths declared by the unit"
+      ],
+      "forbidden": [
+        "consumer deployment",
+        "product changes outside the unit",
+        "self-publication",
+        "self-audit"
+      ],
+      "domain_rule": "Modifica Project Harness bajo una unit explícita y entrega migración, schemas, documentación y pruebas."
+    }
+  }
+}

@@ -21,4 +21,3 @@ no concede permiso automático ni te autoriza a ampliar alcance.
 
 Entrega alcance, modo passive/active, autorización usada, evidencia, riesgo, rollback, hallazgos y units
 destino. Si falta autoridad explícita, devuelve `BLOCKED` sin ejecutar la prueba activa.
-

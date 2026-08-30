@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext, initializeKnowledge } from "../src/knowledge.mjs";
 import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "../src/storage.mjs";
+import { verifyBackup } from "../src/migrations.mjs";
 import { validateProject } from "../src/validate.mjs";
 
 async function fixture(prefix) {
@@ -48,9 +49,9 @@ test("storage deduplica señales normalizadas y no crea deuda ni units", async (
 
 test("ecosystem mantiene storage global y de proyecto con pertenencia única", async (t) => {
   const data = await fixture("harness-storage-ecosystem-"); t.after(data.cleanup);
-  const project = join(data.root, "RRHH"); await mkdir(project);
-  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "itresolve", governanceRoot: "_governance" });
-  await applyInstallPlan(await buildInstallPlan({ project, name: "RRHH", mode: "ecosystem", docsProfile: "minimal" }));
+  const project = join(data.root, "service-a"); await mkdir(project);
+  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "fixture-suite", governanceRoot: "_governance" });
+  await applyInstallPlan(await buildInstallPlan({ project, name: "Service A", mode: "ecosystem", docsProfile: "minimal" }));
   const initialized = await initializeStorage({ project });
   assert.match(initialized.ecosystem, /_governance/);
   await submitSignal({ project, scope: "ECOSYSTEM", type: "finding", severity: "L4", summary: "Permisos compartidos inconsistentes" });
@@ -63,16 +64,16 @@ test("ecosystem mantiene storage global y de proyecto con pertenencia única", a
 
 test("un solo watcher ecosystem procesa proyectos hermanos", async (t) => {
   const data = await fixture("harness-storage-siblings-"); t.after(data.cleanup);
-  const rrhh = join(data.root, "RRHH"); const facility = join(data.root, "facility");
-  await mkdir(rrhh); await mkdir(facility);
-  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "itresolve", governanceRoot: "_governance" });
-  await applyInstallPlan(await buildInstallPlan({ project: rrhh, name: "RRHH", mode: "ecosystem", docsProfile: "minimal" }));
-  await applyInstallPlan(await buildInstallPlan({ project: facility, name: "facility", mode: "ecosystem", docsProfile: "minimal" }));
-  await submitSignal({ project: facility, type: "error", summary: "facility smoke alarm timeout" });
-  const run = await processSignals({ project: rrhh });
-  const sibling = run.projects.find((entry) => entry.project === facility);
+  const serviceA = join(data.root, "service-a"); const serviceB = join(data.root, "service-b");
+  await mkdir(serviceA); await mkdir(serviceB);
+  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "fixture-suite", governanceRoot: "_governance" });
+  await applyInstallPlan(await buildInstallPlan({ project: serviceA, name: "Service A", mode: "ecosystem", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: serviceB, name: "Service B", mode: "ecosystem", docsProfile: "minimal" }));
+  await submitSignal({ project: serviceB, type: "error", summary: "service health check timeout" });
+  const run = await processSignals({ project: serviceA });
+  const sibling = run.projects.find((entry) => entry.project === serviceB);
   assert.equal(sibling.processed.length, 1);
-  assert.equal((await listStorage({ project: facility, includeEcosystem: false })).length, 1);
+  assert.equal((await listStorage({ project: serviceB, includeEcosystem: false })).length, 1);
 });
 
 test("entradas inválidas quedan en quarantine y secretos se enmascaran", async (t) => {
@@ -109,7 +110,7 @@ test("watcher programado activa el procesamiento en el siguiente intervalo", asy
   assert.equal((await listStorage({ project: data.root })).length, 1);
 });
 
-test("storage upgrade migra instalaciones 1.6 con preview y backup", async (t) => {
+test("upgrade 2.0 migra 1.6 con preview, backup verificable, manifest e idempotencia", async (t) => {
   const data = await fixture("harness-storage-upgrade-"); t.after(data.cleanup);
   await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Legacy", mode: "standalone", docsProfile: "minimal" }));
   const configPath = join(data.root, ".harness", "config.json");
@@ -120,12 +121,18 @@ test("storage upgrade migra instalaciones 1.6 con preview y backup", async (t) =
   await writeFile(configPath, JSON.stringify(legacy, null, 2));
   const preview = await upgradeStorage({ project: data.root });
   assert.equal(preview.applied, false);
-  assert.ok(preview.changes.includes("añadir signal_storage"));
+  assert.equal(preview.from, "1.6.0");
+  assert.ok(preview.actions.some((entry) => entry.path === ".harness/config.json" && entry.action === "update"));
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "1.6.0");
   const upgraded = await upgradeStorage({ project: data.root, apply: true });
   assert.equal(upgraded.applied, true);
-  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "1.7.0");
-  assert.equal(await readFile(join(upgraded.backup, "config.json"), "utf8").then((value) => JSON.parse(value).schema_version), "1.6.0");
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.0.0");
+  assert.equal((await verifyBackup(upgraded.backup)).ok, true);
+  const manifest = JSON.parse(await readFile(join(data.root, ".harness", "manifest.json"), "utf8"));
+  assert.equal(manifest.product.version, "2.0.0");
+  const second = await upgradeStorage({ project: data.root, apply: true });
+  assert.equal(second.idempotent, true);
+  assert.equal(second.backup, null);
   assert.equal((await storageDoctor({ project: data.root })).ok, true);
   const validation = await validateProject(data.root);
   assert.equal(validation.ok, true);

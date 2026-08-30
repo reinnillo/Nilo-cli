@@ -5,8 +5,9 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
 import { getWorkItem, newRunId, updateWorkItem } from "./work-items.mjs";
 import { runtimeTiming } from "./telemetry.mjs";
+import { ROLE_IDS } from "./roles.mjs";
 
-const ROLES = new Set(["developer", "frontend-developer", "product-designer", "auditor", "debugger", "orchestrator", "planner", "skill-curator", "plan-maintainer", "harness-maintainer", "security-adversary"]);
+const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
 
 function destination(item, role, outcome, counters) {

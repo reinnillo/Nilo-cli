@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/validation-justification-1.3.0.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["validation_id", "reason", "candidate_evidence", "risk_if_skipped", "related_to_diff"],
+  "properties": {
+    "validation_id": { "type": "string", "minLength": 1 },
+    "reason": { "enum": ["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"] },
+    "candidate_evidence": { "type": "string", "minLength": 12 },
+    "risk_if_skipped": { "type": "string", "minLength": 12 },
+    "related_to_diff": { "type": "boolean" }
+  }
+}

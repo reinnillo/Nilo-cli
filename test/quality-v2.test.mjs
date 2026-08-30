@@ -11,6 +11,7 @@ import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
 import { recordHistory } from "../src/history.mjs";
 import { buildQualityPlan } from "../src/quality.mjs";
 import { buildValidationDag, executeQualityPlan } from "../src/quality-executor.mjs";
+import { approveQualityExecution } from "../src/execution.mjs";
 import { validateProject } from "../src/validate.mjs";
 import { collectMetrics } from "../src/metrics.mjs";
 
@@ -19,6 +20,17 @@ function git(root, args) {
 }
 
 const PASS = 'node -e "process.exit(0)"';
+
+async function governedQualityRun(options) {
+  const approval = await approveQualityExecution({
+    project: options.project,
+    qualityPlan: options.qualityPlan,
+    approvedBy: "human-test-owner",
+    allowUnrestrictedNetwork: true,
+    apply: true,
+  });
+  return executeQualityPlan({ ...options, executionApproval: approval.path });
+}
 
 async function fixture(name, validations = []) {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-v2-"));
@@ -140,7 +152,7 @@ test("suites compatibles reutilizan un único servidor compartido", async (t) =>
   await writeFile(join(data.root, "src", "auth", "session.js"), "export const secure = true;\n");
   git(data.root, ["add", "src/auth/session.js"]); git(data.root, ["commit", "-m", "auth candidate"]);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const run = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "shared-server" });
+  const run = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "shared-server" });
   assert.equal(run.ok, true);
   assert.equal((await readFile(join(data.root, "service-starts.txt"), "utf8")).trim().split(/\r?\n/).length, 1);
 });
@@ -148,8 +160,8 @@ test("suites compatibles reutilizan un único servidor compartido", async (t) =>
 test("evidencia idéntica se reutiliza y detecta duplicado", async (t) => {
   const data = await candidateFixture("reuse", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const first = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-1" });
-  const second = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-2" });
+  const first = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-1" });
+  const second = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-2" });
   assert.equal(first.results[0].reused, false);
   assert.equal(second.results[0].reused, true);
   assert.equal(second.duplicated_validation_count, 1);
@@ -158,19 +170,19 @@ test("evidencia idéntica se reutiliza y detecta duplicado", async (t) => {
 test("Auditor no reutiliza evidencia producida sólo por Developer", async (t) => {
   const data = await candidateFixture("independent-evidence", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "developer-run" });
-  const audit = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "auditor-run" });
+  await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "developer-run" });
+  const audit = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "auditor-run" });
   assert.equal(audit.results[0].reused, false);
 });
 
 test("nuevo diff que intersecta superficie invalida evidencia", async (t) => {
   const data = await candidateFixture("invalidate", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-1" });
+  await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-1" });
   await writeFile(join(data.root, "src", "feature.js"), "export const value = 2;\n");
   git(data.root, ["add", "src/feature.js"]); git(data.root, ["commit", "-m", "candidate correction"]);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const rerun = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-2" });
+  const rerun = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-2" });
   assert.equal(rerun.results[0].reused, false);
 });
 
@@ -209,8 +221,8 @@ test("eventos históricos nuevos siguen siendo idempotentes", async (t) => {
 test("métricas agregan tiempos, categorías, cache y duplicados", async (t) => {
   const data = await candidateFixture("metrics", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "metrics-1" });
-  await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "metrics-2" });
+  await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "metrics-1" });
+  await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "metrics-2" });
   const metrics = await collectMetrics(data.root, { id: "WORK-001" });
   assert.equal(metrics.validation_categories_selected.unit, 2);
   assert.equal(metrics.duplicated_validation_count, 1);
@@ -225,7 +237,7 @@ test("un fallo bloquea sólo dependientes y conserva ramas independientes", asyn
     { id: "independent", category: "unit", scope: ".", command: PASS },
   ] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const run = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "isolation" });
+  const run = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "isolation" });
   assert.equal(run.ok, false);
   assert.equal(run.results.find((entry) => entry.id === "fails").result_status, "FAIL");
   assert.equal(run.results.find((entry) => entry.id === "independent").result_status, "PASS");
@@ -236,7 +248,7 @@ test("retry explícito clasifica una recuperación como FLAKY-SUSPECTED", async 
   const command = 'node -e "const f=require(\'fs\');if(!f.existsSync(\'attempt\')){f.writeFileSync(\'attempt\',\'1\');console.error(\'ECONNREFUSED\');process.exit(1)}"';
   const data = await candidateFixture("infra-retry", { validations: [{ id: "unit", category: "unit", scope: ".", command, retry: { infra: 1, flaky: 0 } }] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const run = await executeQualityPlan({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "retry" });
+  const run = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "retry" });
   assert.equal(run.results[0].retry_count, 1);
   assert.equal(run.results[0].result_status, "FLAKY-SUSPECTED");
   assert.equal(run.ok, false);

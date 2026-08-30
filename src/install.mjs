@@ -6,6 +6,7 @@ import { createFileSafely } from "./files.mjs";
 import { renderDocumentation, renderTemplate } from "./templates.mjs";
 import { sha256 } from "./json.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
+import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 
 async function exists(path) {
   try {
@@ -39,7 +40,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "1.7.0",
+    schema_version: "2.0.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -54,6 +55,8 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       receipts: ".harness/sessions",
       runtime: ".harness/runtime",
       storage: ".harness/storage",
+      connectors: ".harness/connectors",
+      roles: ".harness/roles",
     },
     documentation: {
       profile: docsProfile,
@@ -91,6 +94,21 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       automatic_processing: "scheduled-one-shot",
       automatic_investigation: "preliminary-read-only",
       executable_work_requires_approval: true,
+    },
+    execution: {
+      mode: "approval-required",
+      automatic_actions: "internal-read-only",
+      external_processes: "exact-human-approval",
+      shell: "forbidden",
+      inherit_environment: false,
+      network: { default: "deny", unenforced: "fail-closed", unrestricted_requires_explicit_override: true },
+      approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
+    },
+    connectors: {
+      authority: "harness-only",
+      unknown: "blocked",
+      drift: "blocked",
+      approval: "owner-required-expiring",
     },
     quality: {
       validations: [],
@@ -191,12 +209,12 @@ export async function buildInstallPlan({
       {
         path: join(root, ".harness", "CURRENT.json"),
         content: json(initialCurrent(projectName, date)),
-        kind: "harness",
+        kind: "runtime-state",
       },
       {
         path: join(root, ".harness", "HANDOFF.md"),
         content: await renderTemplate("harness/HANDOFF.md", context),
-        kind: "harness",
+        kind: "runtime-state",
       },
       {
         path: join(root, ".harness", "schema", "config.schema.json"),
@@ -252,60 +270,28 @@ export async function buildInstallPlan({
       { path: join(root, ".harness", "schema", "delegation.schema.json"), content: await renderTemplate("harness/delegation.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "skill-catalog.schema.json"), content: await renderTemplate("harness/skill-catalog.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "storage-record.schema.json"), content: await renderTemplate("harness/storage-record.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "connector-catalog.schema.json"), content: await renderTemplate("harness/connector-catalog.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "execution-proposal.schema.json"), content: await renderTemplate("harness/execution-proposal.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "execution-approval.schema.json"), content: await renderTemplate("harness/execution-approval.schema.json", context), kind: "harness" },
       {
         path: join(root, ".harness", "ownership.json"),
-        content: await renderTemplate("harness/ownership.json", context),
+        content: json(ownershipDocument()),
         kind: "harness",
       },
+      { path: join(root, ".harness", "roles", "catalog.json"), content: json(roleCatalogDocument()), kind: "harness" },
+      { path: join(root, ".harness", "schema", "role-catalog.schema.json"), content: await renderTemplate("harness/role-catalog.schema.json", context), kind: "harness" },
       {
         path: join(root, ".harness", "UPGRADES.md"),
         content: await renderTemplate("harness/UPGRADES.md", context),
         kind: "harness",
       },
-      {
-        path: join(root, ".harness", "prompts", "developer.md"),
-        content: await renderTemplate("prompts/developer.md", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".harness", "prompts", "auditor.md"),
-        content: await renderTemplate("prompts/auditor.md", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".harness", "prompts", "orchestrator.md"),
-        content: await renderTemplate("prompts/orchestrator.md", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".harness", "prompts", "security-adversary.md"),
-        content: await renderTemplate("prompts/security-adversary.md", context),
-        kind: "harness",
-      },
-      { path: join(root, ".harness", "prompts", "product-designer.md"), content: await renderTemplate("prompts/product-designer.md", context), kind: "harness" },
-      { path: join(root, ".harness", "prompts", "frontend-developer.md"), content: await renderTemplate("prompts/frontend-developer.md", context), kind: "harness" },
-      { path: join(root, ".harness", "prompts", "skill-curator.md"), content: await renderTemplate("prompts/skill-curator.md", context), kind: "harness" },
-      {
-        path: join(root, ".harness", "profiles", "claude", "security-adversary.md"),
-        content: await renderTemplate("profiles/claude/security-adversary.md", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".harness", "profiles", "codex", "security-adversary.md"),
-        content: await renderTemplate("profiles/codex/security-adversary.md", context),
-        kind: "harness",
-      },
-      { path: join(root, ".harness", "profiles", "claude", "product-designer.md"), content: await renderTemplate("profiles/claude/product-designer.md", context), kind: "harness" },
-      { path: join(root, ".harness", "profiles", "codex", "product-designer.md"), content: await renderTemplate("profiles/codex/product-designer.md", context), kind: "harness" },
-      { path: join(root, ".harness", "profiles", "claude", "frontend-developer.md"), content: await renderTemplate("profiles/claude/frontend-developer.md", context), kind: "harness" },
-      { path: join(root, ".harness", "profiles", "codex", "frontend-developer.md"), content: await renderTemplate("profiles/codex/frontend-developer.md", context), kind: "harness" },
-      { path: join(root, ".harness", "profiles", "claude", "skill-curator.md"), content: await renderTemplate("profiles/claude/skill-curator.md", context), kind: "harness" },
-      { path: join(root, ".harness", "profiles", "codex", "skill-curator.md"), content: await renderTemplate("profiles/codex/skill-curator.md", context), kind: "harness" },
+      { path: join(root, ".harness", "ROLES.md"), content: await renderTemplate("harness/ROLES.md", context), kind: "harness" },
       { path: join(root, ".harness", "capabilities", "catalog.json"), content: json({ schema_version: "1.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
       { path: join(root, ".harness", "capabilities", "policy.json"), content: json({ schema_version: "1.0.0", canonical_authority: "harness-only", provider_mirrors: "generated-only", inventory_first: true, owner_approval_required: true, overwrite_existing: false }), kind: "harness" },
-      { path: join(root, ".harness", "storage", "config.json"), content: json({ schema_version: "1.9.0", scope: "PROJECT", intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint" }, investigation: { mode: "preliminary-read-only-then-agent", max_scan_files: 2000 }, automation: { enabled: false, interval_seconds: 60 }, retention: { resolved_days: 90, raw_evidence_days: 30 } }), kind: "harness" },
+      { path: join(root, ".harness", "connectors", "catalog.json"), content: json({ schema_version: "2.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
+      { path: join(root, ".harness", "storage", "config.json"), content: json({ schema_version: "2.0.0", scope: "PROJECT", intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint", trust_assignment: "harness-untrusted" }, investigation: { mode: "deterministic-read-only", max_scan_files: 2000, raw_content_in_context: false }, automation: { enabled: false, interval_seconds: 60 }, retention: { resolved_days: 90, raw_evidence_days: 30 } }), kind: "harness" },
       { path: join(root, ".harness", "storage", ".gitignore"), content: "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", kind: "harness" },
-      { path: join(root, ".harness", "storage", "index", "records.json"), content: json({ schema_version: "1.9.0", updated_at: null, records: [] }), kind: "harness" },
+      { path: join(root, ".harness", "storage", "index", "records.json"), content: json({ schema_version: "2.0.0", updated_at: null, records: [] }), kind: "harness" },
       {
         path: join(root, ".harness", ".gitignore"),
         content: await renderTemplate("harness/runtime.gitignore", context),
@@ -322,18 +308,26 @@ export async function buildInstallPlan({
         kind: "integration",
       },
     );
+    for (const role of ROLE_IDS) {
+      candidates.push({ path: join(root, ".harness", "prompts", `${role}.md`),
+        content: await renderTemplate(`prompts/${role}.md`, context), kind: "harness" });
+      for (const provider of PROVIDER_IDS) {
+        candidates.push({ path: join(root, ".harness", "profiles", provider, `${role}.md`),
+          content: await renderTemplate(`profiles/${provider}/${role}.md`, context), kind: "harness" });
+      }
+    }
     if (knowledgeMode === "standalone") {
       candidates.push(
         {
           path: join(root, ".harness", "knowledge", "config.json"),
-          content: json({ schema_version: "1.5.0", mode: "standalone", id: projectName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
-            ecosystem_root: root, authority_root: root, discovery: "project-only", memory_policy: "harness-only",
+          content: json({ schema_version: "2.0.0", mode: "standalone", id: projectName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
+            ecosystem_root: ".", authority_root: ".", discovery: "project-only", memory_policy: "harness-only",
             external_provider_memory: "forbidden", catalogs: ["project/catalog.json"] }),
           kind: "harness",
         },
         {
           path: join(root, ".harness", "knowledge", "project", "catalog.json"),
-          content: json({ schema_version: "1.5.0", scope: "PROJECT", entries: [] }),
+          content: json({ schema_version: "2.0.0", scope: "PROJECT", entries: [] }),
           kind: "harness",
         },
       );

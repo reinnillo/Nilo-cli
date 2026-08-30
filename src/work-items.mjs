@@ -5,12 +5,13 @@ import { assertObject, assertString, assertStringArray, readJson, writeJsonAtomi
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
+import { ASSIGNABLE_ROLE_IDS } from "./roles.mjs";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
 const RELATION_DIRECTIONS = new Set(["inbound", "outbound"]);
-const ASSIGNABLE_ROLES = new Set(["planner", "product-designer", "developer", "frontend-developer", "auditor", "debugger", "security-adversary", "skill-curator", "plan-maintainer", "harness-maintainer"]);
+const ASSIGNABLE_ROLES = new Set(ASSIGNABLE_ROLE_IDS);
 
 function now() {
   return new Date().toISOString();

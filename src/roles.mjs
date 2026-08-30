@@ -1,0 +1,66 @@
+export const ROLE_CATALOG = Object.freeze({
+  orchestrator: role("control-plane", "coordination-only", false,
+    [".harness/runtime/agents/**", ".harness/queue/**", ".harness/sessions/**"],
+    ["product implementation", "fake delegation", "self-audit"],
+    "Inicia sesiones, coordina especialistas y aplica gates; no implementa producto."),
+  planner: role("planning", "planning-only", true,
+    [".harness/queue/**", ".harness/docs/**"], ["product implementation", "self-approval", "scope expansion"],
+    "Convierte objetivos aprobados en units, dependencias, riesgos, write-sets y aceptación verificable."),
+  "product-designer": role("specialist", "design-contract-only", true,
+    [".harness/docs/**", ".harness/runtime/evidence/**"], ["product implementation", "self-audit", "commit", "push"],
+    "Especifica UI/UX y entrega un contrato verificable al frontend-developer."),
+  developer: role("implementation", "declared-write-set", true,
+    ["product paths declared by the unit"], ["scope expansion", "self-audit", "silent test omission"],
+    "Implementa únicamente el candidato y produce evidencia de las validaciones requeridas."),
+  "frontend-developer": role("specialist", "declared-write-set", true,
+    ["frontend product paths declared by the unit"], ["scope expansion", "silent design divergence", "self-audit"],
+    "Implementa el contrato de diseño aprobado con evidencia visual, funcional y de accesibilidad."),
+  auditor: role("independent-assurance", "candidate-read-and-evidence", true,
+    ["candidate diff", ".harness/runtime/evidence/**", ".harness/sessions/**"],
+    ["candidate implementation", "self-certification", "unscoped regression"],
+    "Certifica independientemente el candidato y clasifica hallazgos sin implementar correcciones."),
+  debugger: role("diagnostics", "diagnosis-only", true,
+    ["candidate and failure evidence", ".harness/runtime/evidence/**"],
+    ["product fix", "scope expansion", "second escalation", "self-audit"],
+    "Diagnostica una unit bloqueada, entrega causa y reproducción mínima, y permite como máximo una escalación."),
+  "security-adversary": role("L5", "passive-read-only", true,
+    [".harness/runtime/security/**", ".harness/runtime/findings/**"],
+    ["product writes", "fix implementation", "commit", "push", "unapproved active test"],
+    "Ejecuta discovery pasivo o una prueba activa autorizada y sólo repite el mismo retest seguro."),
+  "skill-curator": role("supply-chain-control", "read-review-and-harness-metadata", true,
+    [".harness/capabilities/**", ".harness/runtime/capabilities/**"],
+    ["product writes", "unapproved install", "overwrite provider skill", "authority outside harness"],
+    "Inventaría, revisa, hashea y propone capacidades; instalar exige aprobación del propietario."),
+  "plan-maintainer": role("planning-governance", "plan-and-status-only", true,
+    [".harness/queue/**", ".harness/docs/**", ".harness/CURRENT.json", ".harness/HANDOFF.md"],
+    ["product implementation", "acceptance invention", "silent reprioritization"],
+    "Mantiene planes, relaciones, estado y handoff sin cambiar el producto ni inventar decisiones."),
+  "harness-maintainer": role("harness-governance", "declared-harness-write-set", true,
+    [".harness/**", "Harness source paths declared by the unit"],
+    ["consumer deployment", "product changes outside the unit", "self-publication", "self-audit"],
+    "Modifica Project Harness bajo una unit explícita y entrega migración, schemas, documentación y pruebas."),
+});
+
+function role(classification, defaultAccess, delegable, primary, forbidden, contract) {
+  return Object.freeze({ classification, default_access: defaultAccess, delegable, providers: ["claude", "codex"],
+    primary: Object.freeze(primary), forbidden: Object.freeze(forbidden), contract });
+}
+
+export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
+export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
+export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
+export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
+
+export function roleCatalogDocument() {
+  return { schema_version: "2.0.0", default_role: "orchestrator", roles: ROLE_CATALOG };
+}
+
+export function ownershipDocument() {
+  return { schema_version: "2.0.0", domains: {
+    product: "Código, datos, infraestructura y comportamiento del proyecto",
+    harness: "Política, runtime, evidencia, relaciones y contratos del arnés",
+  }, roles: Object.fromEntries(Object.entries(ROLE_CATALOG).map(([id, value]) => [id, {
+    classification: value.classification, default_access: value.default_access, primary: value.primary,
+    forbidden: value.forbidden, domain_rule: value.contract,
+  }])) };
+}

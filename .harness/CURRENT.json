@@ -1,0 +1,13 @@
+{
+  "$schema": "./schema/current.schema.json",
+  "schema_version": "1.0.0",
+  "updated_at": "2026-08-30T16:07:22.432Z",
+  "project": {
+    "name": "Project Harness"
+  },
+  "adoption_mode": "observe",
+  "status": "IN_PROGRESS",
+  "goal": "Implementar Project Harness 2.0 con aislamiento de datos no confiables, aprobación exacta de ejecuciones, red denegada por defecto, gobierno de conectores y migración transaccional",
+  "human_gate": null,
+  "work_item_id": "UPGRADE-2.0.0"
+}

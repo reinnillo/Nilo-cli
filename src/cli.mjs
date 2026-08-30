@@ -16,9 +16,13 @@ import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
 import { qualityDoctor } from "./quality-doctor.mjs";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "./knowledge.mjs";
-import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, startAgentSession } from "./agents.mjs";
+import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession } from "./agents.mjs";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "./capabilities.mjs";
-import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "./storage.mjs";
+import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "./storage.mjs";
+import { approveExecutionProposal, approveQualityExecution, createExecutionProposal, executionDoctor, runExecutionProposal } from "./execution.mjs";
+import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "./connectors.mjs";
+import { applyUpgrade, rollbackUpgrade, verifyBackup } from "./migrations.mjs";
+import { filesystemDoctor } from "./filesystem-doctor.mjs";
 
 const help = `Project Harness ${VERSION}
 
@@ -43,10 +47,11 @@ Uso:
   project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   project-harness history --id ID [--project PATH]
   project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
-  project-harness quality:run --quality-plan PATH --role developer|auditor --run-id ID [--additional-justification PATH] [--budget-justification PATH]
+  project-harness quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--additional-justification PATH] [--budget-justification PATH]
+  project-harness quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network] --apply
   project-harness quality:doctor [--project PATH]
   project-harness knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
-  project-harness knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT [--activate]
+  project-harness knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
   project-harness knowledge:propose --project PATH --source ABSOLUTE --scope ECOSYSTEM|PROJECT [--kind KIND] [--title TEXT]
   project-harness knowledge:approve --project PATH --proposal PATH --apply
   project-harness knowledge:search --project PATH --query TEXT
@@ -61,6 +66,8 @@ Uso:
   project-harness delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   project-harness delegation:list [--project PATH]
   project-harness agents:doctor [--project PATH]
+  project-harness roles:list [--project PATH]
+  project-harness roles:doctor [--project PATH]
   project-harness skills:request --id ID --need TEXT --provider claude|codex|any [--work-item-id ID]
   project-harness skills:register --id ID --source ABSOLUTE --version VERSION --provider PROVIDER --scope PROJECT|ECOSYSTEM [--permission NAME]
   project-harness skills:approve --id ID --approved-by OWNER --apply
@@ -69,14 +76,29 @@ Uso:
   project-harness skills:doctor [--project PATH]
   project-harness storage:init [--project PATH]
   project-harness storage:upgrade [--project PATH] [--apply]
+  project-harness upgrade [--project PATH] [--apply]
+  project-harness upgrade:verify --backup ABSOLUTE
+  project-harness upgrade:rollback --backup ABSOLUTE [--apply]
   project-harness storage:submit [--project PATH] --summary TEXT [--scope PROJECT|ECOSYSTEM]
     [--kind error|finding|investigation|log|incident|idea|observation] [--risk L1-L5]
     [--source-kind KIND] [--source-reference REF] [--evidence PATH]
   project-harness storage:run [--project PATH]
   project-harness storage:watch [--project PATH] [--interval-seconds N] [--max-runs N]
   project-harness storage:list [--project PATH] [--status STATUS]
+  project-harness storage:inspect [--project PATH] --id ID [--scope PROJECT|ECOSYSTEM]
+  project-harness storage:review [--project PATH] --id ID --reviewed-by OWNER --apply
   project-harness storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
   project-harness storage:doctor [--project PATH]
+  project-harness execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
+  project-harness execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network] --apply
+  project-harness execution:run --proposal PATH --approval PATH --apply
+  project-harness execution:doctor [--project PATH]
+  project-harness filesystem:doctor [--project PATH]
+  project-harness connectors:register --source ABSOLUTE [--scope PROJECT|ECOSYSTEM]
+  project-harness connectors:approve --id ID --approved-by OWNER [--expires-in SECONDS] --apply
+  project-harness connectors:revoke --id ID --approved-by OWNER --reason TEXT --apply
+  project-harness connectors:list [--project PATH]
+  project-harness connectors:doctor [--project PATH]
   project-harness memory:audit --source ABSOLUTE [--source ABSOLUTE]
   project-harness memory:purge --project PATH --source ABSOLUTE --label ID --apply
   project-harness metrics [--id ID] [--project PATH]
@@ -100,7 +122,7 @@ Reglas de instalacion:
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], additionalJustificationPaths: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
@@ -116,6 +138,7 @@ function parseArgs(args) {
     else if (arg === "--version") options.version = args[++index];
     else if (arg === "--permission") options.permissions.push(args[++index]);
     else if (arg === "--approved-by") options.approvedBy = args[++index];
+    else if (arg === "--reviewed-by") options.reviewedBy = args[++index];
     else if (arg === "--work-item-id") options.workItemId = args[++index];
     else if (arg === "--ecosystem-id") options.ecosystemId = args[++index];
     else if (arg === "--governance-root") options.governanceRoot = args[++index];
@@ -127,6 +150,7 @@ function parseArgs(args) {
     else if (arg === "--status") options.status = args[++index];
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
     else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
+    else if (arg === "--expires-in") options.expiresInSeconds = Number(args[++index]);
     else if (arg === "--label") options.label = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
@@ -162,6 +186,7 @@ function parseArgs(args) {
     else if (arg === "--fixture") options.fixture = args[++index];
     else if (arg === "--additional-justification") options.additionalJustificationPaths.push(args[++index]);
     else if (arg === "--budget-justification") options.budgetJustificationPath = args[++index];
+    else if (arg === "--backup") options.backup = args[++index];
     else if (arg === "--tokens") options.tokens = Number(args[++index]);
     else if (arg === "--cost") options.cost = Number(args[++index]);
     else if (arg === "--verdict") options.verdict = args[++index];
@@ -184,6 +209,14 @@ function parseArgs(args) {
     else if (arg === "--expires-at") options.expiresAt = args[++index];
     else if (arg === "--audit-receipt") options.auditReceipt = args[++index];
     else if (arg === "--proposal") options.proposal = args[++index];
+    else if (arg === "--approval") options.approval = args[++index];
+    else if (arg === "--execution-approval") options.executionApproval = args[++index];
+    else if (arg === "--command") options.command = args[++index];
+    else if (arg === "--cwd") options.cwd = args[++index];
+    else if (arg === "--network") options.networkPolicy = args[++index];
+    else if (arg === "--network-allow") options.networkAllowlist.push(args[++index]);
+    else if (arg === "--env-allow") options.environmentAllowlist.push(args[++index]);
+    else if (arg === "--allow-unrestricted-network") options.allowUnrestrictedNetwork = true;
     else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`Argumento desconocido: ${arg}`);
   }
@@ -332,6 +365,8 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "quality:approve") { printJson(await approveQualityExecution(options)); return; }
+
   if (command === "quality:doctor") {
     const report = await qualityDoctor(options.project);
     printJson(report);
@@ -399,6 +434,8 @@ export async function runCli(args) {
   if (command === "delegation:complete") { printJson(await completeDelegation(options)); return; }
   if (command === "delegation:list") { printJson(await listDelegations(options.project)); return; }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
+  if (command === "roles:list") { printJson(await listRoles(options.project)); return; }
+  if (command === "roles:doctor") { const report = await roleMatrixDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "skills:request") { printJson(await requestSkill(options)); return; }
   if (command === "skills:register") { printJson(await registerSkill({ ...options, source: options.sourcePaths[0] })); return; }
   if (command === "skills:approve") { printJson(await approveSkill(options)); return; }
@@ -407,6 +444,9 @@ export async function runCli(args) {
   if (command === "skills:doctor") { const report = await skillDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "storage:init") { printJson(await initializeStorage(options)); return; }
   if (command === "storage:upgrade") { printJson(await upgradeStorage(options)); return; }
+  if (command === "upgrade") { printJson(await applyUpgrade(options)); return; }
+  if (command === "upgrade:verify") { printJson(await verifyBackup(options.backup)); return; }
+  if (command === "upgrade:rollback") { printJson(await rollbackUpgrade(options)); return; }
   if (command === "storage:submit") {
     printJson(await submitSignal({ ...options, type: options.kind, severity: options.risk, evidence: options.evidence }));
     return;
@@ -417,8 +457,20 @@ export async function runCli(args) {
     return;
   }
   if (command === "storage:list") { printJson(await listStorage(options)); return; }
+  if (command === "storage:inspect") { printJson(await inspectStorageRecord(options)); return; }
+  if (command === "storage:review") { printJson(await reviewStorageRecord(options)); return; }
   if (command === "storage:update") { printJson(await updateStorageRecord(options)); return; }
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
+  if (command === "execution:plan") { printJson(await createExecutionProposal(options)); return; }
+  if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }
+  if (command === "execution:run") { printJson(await runExecutionProposal(options)); return; }
+  if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
+  if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
+  if (command === "connectors:register") { printJson(await registerConnector({ ...options, source: options.sourcePaths[0] })); return; }
+  if (command === "connectors:approve") { printJson(await approveConnector(options)); return; }
+  if (command === "connectors:revoke") { printJson(await revokeConnector(options)); return; }
+  if (command === "connectors:list") { printJson(await listConnectors(options.project)); return; }
+  if (command === "connectors:doctor") { const report = await connectorDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
   if (command === "memory:audit") {
     const report = await auditProviderMemory({ sources: options.sourcePaths });

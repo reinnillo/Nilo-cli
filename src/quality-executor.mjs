@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "./json.mjs";
@@ -7,6 +6,7 @@ import { recordTelemetry, runtimeTiming } from "./telemetry.mjs";
 import { readHistory } from "./history.mjs";
 import { validationEvidenceIdentity } from "./quality.mjs";
 import { readHarnessConfig } from "./install.mjs";
+import { consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "./execution.mjs";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
 
@@ -77,13 +77,13 @@ function classifyResult(execution) {
   return execution.exit_code === -1 || /ECONNREFUSED|ENOSPC|EADDRINUSE|out of memory|timed? out|network|spawn/i.test(output) ? "INFRA-FAIL" : "FAIL";
 }
 
-async function runWithRetry(validation, root) {
+async function runWithRetry(validation, executionContext, runner) {
   const limits = validation.retry ?? {};
   let attempts = 0;
   let execution;
   let status;
   do {
-    execution = await runCommand(validation.command, root);
+    execution = await runQualityOperation(executionContext, `validation:${validation.id}`, runner);
     status = classifyResult(execution);
     const allowed = status === "INFRA-FAIL" ? (limits.infra ?? 0) : (limits.flaky ?? 0);
     if (attempts >= allowed || status === "PASS") break;
@@ -93,30 +93,20 @@ async function runWithRetry(validation, root) {
   return { ...execution, result_status: status, retry_count: attempts };
 }
 
-function runCommand(command, root) {
-  return new Promise((resolve) => {
-    const startedAt = new Date().toISOString();
-    const child = spawn(command, { cwd: root, shell: true, windowsHide: true, env: process.env });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
-    child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
-    child.on("error", (error) => resolve({ ...runtimeTiming(startedAt), exit_code: -1, stdout, stderr: error.message }));
-    child.on("close", (code) => resolve({ ...runtimeTiming(startedAt), exit_code: code ?? -1, stdout, stderr }));
-  });
-}
-
-async function startSharedService(service, root) {
+async function startSharedService(service, executionContext, runner) {
   if (!service?.id || !service.start_command || !service.ready_url || !Number.isInteger(service.startup_timeout_ms)) {
     throw new Error("service compartido requiere id, start_command, ready_url y startup_timeout_ms");
   }
-  const child = spawn(service.start_command, { cwd: root, shell: true, windowsHide: true, env: process.env, stdio: "ignore" });
+  const child = spawnQualityService(executionContext, `service:${service.id}:start`, runner);
   const deadline = Date.now() + service.startup_timeout_ms;
   let lastError = "sin respuesta";
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`service ${service.id} terminó antes de estar listo (${child.exitCode})`);
     try {
-      const response = await fetch(service.ready_url);
+      const ready = new URL(service.ready_url);
+      const loopback = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]).has(ready.hostname);
+      if (executionContext.approval.network_override !== "unrestricted" && !loopback) throw new Error("ready_url requiere loopback o aprobación unrestricted");
+      const response = await fetch(ready);
       if (response.ok) return child;
       lastError = `HTTP ${response.status}`;
     } catch (error) { lastError = error.message; }
@@ -126,8 +116,8 @@ async function startSharedService(service, root) {
   throw new Error(`service ${service.id} no estuvo listo: ${lastError}`);
 }
 
-async function stopSharedService(service, child, root) {
-  if (service.stop_command) await runCommand(service.stop_command, root);
+async function stopSharedService(service, child, executionContext, runner) {
+  if (service.stop_command) await runQualityOperation(executionContext, `service:${service.id}:stop`, runner);
   if (child.exitCode === null) child.kill();
 }
 
@@ -159,7 +149,8 @@ function expandSelection(plan, additional) {
   return [...selected.values()];
 }
 
-export async function executeQualityPlan({ project = ".", qualityPlan, role = "developer", runId, additionalJustifications = [], budgetJustification = null }) {
+export async function executeQualityPlan({ project = ".", qualityPlan, role = "developer", runId, additionalJustifications = [], budgetJustification = null,
+  executionApproval, executionRunner }) {
   if (!new Set(["developer", "auditor"]).has(role)) throw new Error("quality:run role debe ser developer o auditor");
   const root = await resolveProject(project);
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
@@ -174,6 +165,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   if (budgetJustification && (typeof budgetJustification.reason !== "string" || !Array.isArray(budgetJustification.new_validations))) {
     throw new Error("budget justification requiere reason y new_validations");
   }
+  const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval });
   const scheduler = (await readHarnessConfig(root)).quality?.scheduler ?? {};
   const dag = buildValidationDag(selected, { max_concurrency: scheduler.max_concurrency, cpu_units: scheduler.max_cpu_units, memory_mb: scheduler.max_memory_mb });
   const paths = harnessPaths(root);
@@ -186,7 +178,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   for (const layer of dag.layers) {
     for (const id of layer) {
       const service = selected.find((entry) => entry.id === id)?.service;
-      if (service && !services.has(service.id)) services.set(service.id, { definition: service, child: await startSharedService(service, root) });
+      if (service && !services.has(service.id)) services.set(service.id, { definition: service, child: await startSharedService(service, executionContext, executionRunner) });
     }
     const layerResults = await Promise.all(layer.map(async (id) => {
       const validation = selected.find((entry) => entry.id === id);
@@ -211,7 +203,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
         if (previous.identity_sha256 === identity.sha256 && previous.exit_code === 0 && [undefined, "PASS"].includes(previous.result_status) && independent) { result = previous; reused = true; }
       }
       if (!result) {
-        const execution = await runWithRetry(validation, root);
+        const execution = await runWithRetry(validation, executionContext, executionRunner);
         result = {
           schema_version: "1.4.0", identity: identity.body, identity_sha256: identity.sha256,
           candidate_observed: plan.head, role, validation_id: id, category: validation.category, scope: validation.scope,
@@ -239,7 +231,12 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     for (const result of layerResults) resultById.set(result.id, result);
   }
   } finally {
-    for (const { definition, child } of [...services.values()].reverse()) await stopSharedService(definition, child, root);
+    let stopError = null;
+    try {
+      for (const { definition, child } of [...services.values()].reverse()) await stopSharedService(definition, child, executionContext, executionRunner);
+    } catch (error) { stopError = error; }
+    await consumeQualityExecutionApproval(executionContext, runId);
+    if (stopError) throw stopError;
   }
   const report = { schema_version: "1.4.0", ok: results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,

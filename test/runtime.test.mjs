@@ -12,11 +12,18 @@ import { validateProject } from "../src/validate.mjs";
 import { execFileSync } from "node:child_process";
 import { buildQualityPlan } from "../src/quality.mjs";
 import { executeQualityPlan } from "../src/quality-executor.mjs";
+import { approveQualityExecution } from "../src/execution.mjs";
 import { createAuditReceipt } from "../src/audit.mjs";
 import { closeProject, prepareClose } from "../src/close.mjs";
 import { createFinding, verifyFindings } from "../src/findings.mjs";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "../src/security.mjs";
 import { initializeKnowledge } from "../src/knowledge.mjs";
+
+async function governedQualityRun(options) {
+  const approval = await approveQualityExecution({ project: options.project, qualityPlan: options.qualityPlan,
+    approvedBy: "human-test-owner", allowUnrestrictedNetwork: true, apply: true });
+  return executeQualityPlan({ ...options, executionApproval: approval.path });
+}
 
 async function fixture(name = "runtime") {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-runtime-"));
@@ -69,24 +76,24 @@ test("work-item actualiza current y handoff de forma determinista", async (t) =>
 test("ecosystem permite sets entre proyectos pero nunca salir del ecosistema", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-ecosystem-scope-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
-  const project = join(parent, "RRHH");
+  const project = join(parent, "service-a");
   await mkdir(project);
   await mkdir(join(parent, "auth-service"));
   await initializeKnowledge({ project: parent, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
-  await applyInstallPlan(await buildInstallPlan({ project, name: "RRHH", mode: "ecosystem" }));
+  await applyInstallPlan(await buildInstallPlan({ project, name: "Service A", mode: "ecosystem" }));
   await addWorkItem({
     project,
-    id: "RRHH-CROSS-SERVICE",
+    id: "SERVICE-A-CROSS-SERVICE",
     goal: "Agregar un permiso central sin duplicar autoridad local",
     risk: "high",
     readSet: ["../auth-service/routes/permissions.py"],
-    writeSet: ["../auth-service/db/migrations/099_rrhh_permission.sql"],
+    writeSet: ["../auth-service/db/migrations/099_service_permission.sql"],
     acceptance: ["El permiso usa auth-service"],
     tests: ["npm test"],
   });
   await assert.rejects(() => addWorkItem({
     project,
-    id: "RRHH-ESCAPE",
+    id: "SERVICE-A-ESCAPE",
     goal: "Intentar una ruta que debe rechazarse fuera del ecosistema",
     readSet: ["../../outside.txt"],
   }), /sale del alcance ecosystem/);
@@ -198,7 +205,7 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
   assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
   assert.equal(quality.plan.global_health.candidate_effect, "none");
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await executeQualityPlan({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
   const evidencePath = join(root, ".harness", "runtime", "evidence", "audit.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   await writeFile(evidencePath, "node --test: PASS\n", "utf8");
@@ -302,7 +309,7 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
   await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await executeQualityPlan({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
   await assert.rejects(createAuditReceipt({
     project: root,
     id: "WORK-001",
@@ -523,7 +530,7 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "SEC-001", base });
   const auditor = await claimWorkItem({ project: root, id: "SEC-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await executeQualityPlan({ project: root, qualityPlan: ".harness/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit" });
   await createAuditReceipt({
     project: root,
     id: "SEC-001",

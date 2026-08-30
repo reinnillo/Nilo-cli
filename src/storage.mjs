@@ -4,8 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { sha256, writeJsonAtomic } from "./json.mjs";
-import { renderTemplate } from "./templates.mjs";
-import { VERSION } from "./version.mjs";
+import { applyUpgrade } from "./migrations.mjs";
 
 const TYPES = new Set(["error", "finding", "investigation", "log", "incident", "idea", "observation"]);
 const SEVERITIES = new Set(["L1", "L2", "L3", "L4", "L5"]);
@@ -14,6 +13,8 @@ const SKIP = new Set([".git", ".harness", ".claude", ".codex", "node_modules", "
 const SENSITIVE = /(^|[._-])(env|secret|credential|private|token|password|key)([._-]|$)/i;
 const MAX_SIGNAL_BYTES = 1024 * 1024;
 const MAX_SCAN_FILES = 2000;
+const MAX_SUMMARY_CHARS = 16 * 1024;
+const UNTRUSTED = "UNTRUSTED";
 
 async function exists(path) {
   try { await access(path, constants.F_OK); return true; } catch { return false; }
@@ -27,6 +28,22 @@ function redact(value) {
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]")
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, "$1[REDACTED]")
     .replace(/\b(api[_-]?key|token|secret|password|passwd)\s*[:=]\s*([^\s,;]+)/gi, "$1=[REDACTED]");
+}
+
+function normalizeUntrustedText(value, field = "contenido") {
+  const text = redact(value).normalize("NFC").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  if (!text.trim()) throw new Error(`${field} vacío`);
+  if (text.length > MAX_SUMMARY_CHARS) throw new Error(`${field} excede ${MAX_SUMMARY_CHARS} caracteres`);
+  return text;
+}
+
+function untrustedProvenance(source = {}) {
+  return {
+    classification: UNTRUSTED,
+    origin: safeId(source.kind || "unknown") || "unknown",
+    reviewed_by: null,
+    reviewed_at: null,
+  };
 }
 
 function storagePaths(root) {
@@ -51,7 +68,7 @@ async function ensureStorageRoot(root, scope) {
   }
   if (!(await exists(paths.config))) {
     await writeJsonAtomic(paths.config, {
-      schema_version: "1.9.0",
+      schema_version: "2.0.0",
       scope,
       intake: { enabled: true, max_signal_bytes: MAX_SIGNAL_BYTES, deduplication: "stable-fingerprint" },
       investigation: { mode: "preliminary-read-only-then-agent", max_scan_files: MAX_SCAN_FILES },
@@ -60,7 +77,7 @@ async function ensureStorageRoot(root, scope) {
     });
   }
   const indexPath = join(paths.index, "records.json");
-  if (!(await exists(indexPath))) await writeJsonAtomic(indexPath, { schema_version: "1.9.0", updated_at: null, records: [] });
+  if (!(await exists(indexPath))) await writeJsonAtomic(indexPath, { schema_version: "2.0.0", updated_at: null, records: [] });
   return paths;
 }
 
@@ -69,68 +86,11 @@ export async function initializeStorage({ project = "." } = {}) {
   const local = await ensureStorageRoot(discovery.project, "PROJECT");
   let ecosystem = null;
   if (discovery.config.mode === "ecosystem") ecosystem = await ensureStorageRoot(discovery.authority, "ECOSYSTEM");
-  return { schema_version: "1.9.0", project: local.root, ecosystem: ecosystem?.root ?? null };
+  return { schema_version: "2.0.0", project: local.root, ecosystem: ecosystem?.root ?? null };
 }
 
 export async function upgradeStorage({ project = ".", apply = false } = {}) {
-  const discovery = await discoverKnowledge(project);
-  const configPath = join(discovery.project, ".harness", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  if (!new Set(["1.5.0", "1.6.0", "1.7.0"]).has(config.schema_version)) {
-    throw new Error(`storage:upgrade no reconoce config ${config.schema_version}`);
-  }
-  const changes = [];
-  if (config.schema_version !== "1.7.0") changes.push(`config schema ${config.schema_version} -> 1.7.0`);
-  if (config.paths?.storage !== ".harness/storage") changes.push("añadir paths.storage");
-  if (!config.signal_storage) changes.push("añadir signal_storage");
-  for (const path of [
-    join(discovery.project, ".harness", "schema", "config.schema.json"),
-    join(discovery.project, ".harness", "schema", "storage-record.schema.json"),
-    join(discovery.project, ".harness", "storage", ".gitignore"),
-  ]) if (!(await exists(path))) changes.push(`crear ${relative(discovery.project, path).replaceAll("\\", "/")}`);
-  if (!apply) return { applied: false, project: discovery.project, changes };
-
-  const backupRoot = join(discovery.project, ".harness", "runtime", "upgrades", "1.9.0", new Date().toISOString().replace(/[:.]/g, "-"));
-  await mkdir(backupRoot, { recursive: true });
-  await copyFile(configPath, join(backupRoot, "config.json"));
-  config.schema_version = "1.7.0";
-  config.paths = { ...config.paths, storage: ".harness/storage" };
-  config.signal_storage = {
-    authority: "harness-only",
-    local_path: ".harness/storage",
-    automatic_processing: "scheduled-one-shot",
-    automatic_investigation: "preliminary-read-only",
-    executable_work_requires_approval: true,
-  };
-  await writeJsonAtomic(configPath, config);
-  await mkdir(join(discovery.project, ".harness", "schema"), { recursive: true });
-  await writeFile(join(discovery.project, ".harness", "schema", "config.schema.json"), await renderTemplate("harness/config.schema.json", {}), "utf8");
-  await writeFile(join(discovery.project, ".harness", "schema", "storage-record.schema.json"), await renderTemplate("harness/storage-record.schema.json", {}), "utf8");
-  await initializeStorage({ project: discovery.project });
-  const ignore = join(discovery.project, ".harness", "storage", ".gitignore");
-  if (!(await exists(ignore))) await writeFile(ignore, "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", "utf8");
-  const manifestPath = join(discovery.project, ".harness", "manifest.json");
-  if (await exists(manifestPath)) {
-    await copyFile(manifestPath, join(backupRoot, "manifest.json"));
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    manifest.product.version = VERSION;
-    const managedPaths = [
-      configPath,
-      join(discovery.project, ".harness", "schema", "config.schema.json"),
-      join(discovery.project, ".harness", "schema", "storage-record.schema.json"),
-      join(discovery.project, ".harness", "storage", "config.json"),
-      ignore,
-    ];
-    for (const path of managedPaths) {
-      const relativePath = relative(discovery.project, path).replaceAll("\\", "/");
-      const digest = sha256(await readFile(path));
-      const existing = manifest.managed.find((entry) => entry.path === relativePath);
-      if (existing) existing.sha256 = digest;
-      else manifest.managed.push({ path: relativePath, sha256: digest, kind: "harness" });
-    }
-    await writeJsonAtomic(manifestPath, manifest);
-  }
-  return { applied: true, project: discovery.project, changes, backup: backupRoot };
+  return applyUpgrade({ project, apply });
 }
 
 async function destinationFor(discovery, scope) {
@@ -161,15 +121,16 @@ export async function submitSignal({ project = ".", scope = "PROJECT", type = "o
   const destination = await destinationFor(discovery, scope);
   const id = `SIG-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().slice(0, 8)}`;
   const envelope = {
-    schema_version: "1.9.0",
+    schema_version: "2.0.0",
     id,
     type,
     scope: destination.scope,
     project: discovery.config.id,
     status: "RECEIVED",
     severity: normalizedSeverity,
-    summary: redact(summary.trim()),
+    summary: normalizeUntrustedText(summary.trim(), "summary"),
     source: { kind: safeId(sourceKind || "unknown"), reference: redact(sourceReference || "unknown") },
+    trust: untrustedProvenance({ kind: sourceKind }),
     observed_at: observedAt ?? new Date().toISOString(),
     received_at: new Date().toISOString(),
     evidence: await Promise.all(evidence.map(captureEvidence)),
@@ -242,6 +203,13 @@ async function processInboxRoot(paths, projectRoot) {
       if (info.size > MAX_SIGNAL_BYTES) throw new Error("signal demasiado grande");
       envelope = JSON.parse(await readFile(input, "utf8"));
       if (!envelope.id || !envelope.summary || !TYPES.has(envelope.type)) throw new Error("envelope incompleto");
+      envelope.summary = normalizeUntrustedText(envelope.summary, "summary");
+      envelope.source = {
+        kind: safeId(envelope.source?.kind || "unknown") || "unknown",
+        reference: redact(envelope.source?.reference || "unknown"),
+      };
+      // Trust is assigned by Harness. An external envelope can never self-promote.
+      envelope.trust = untrustedProvenance(envelope.source);
     } catch (error) {
       result.quarantined.push({ path: await quarantine(paths, input, error.message), reason: error.message });
       continue;
@@ -271,7 +239,7 @@ async function processInboxRoot(paths, projectRoot) {
     }
     const now = new Date().toISOString();
     const record = {
-      schema_version: "1.9.0",
+      schema_version: "2.0.0",
       id: envelope.id,
       type: envelope.type,
       scope: envelope.scope,
@@ -280,6 +248,7 @@ async function processInboxRoot(paths, projectRoot) {
       severity: envelope.severity,
       summary: envelope.summary,
       source: envelope.source,
+      trust: envelope.trust,
       observed_at: envelope.observed_at,
       first_seen_at: envelope.observed_at,
       last_seen_at: envelope.observed_at,
@@ -301,7 +270,9 @@ async function processInboxRoot(paths, projectRoot) {
     };
     const recordPath = join(paths.records, `${record.id}.json`);
     await writeJsonAtomic(recordPath, record);
-    index.records.push({ id: record.id, status: record.status, severity: record.severity, type: record.type, summary: record.summary, fingerprint: digest, path: relative(paths.root, recordPath).replaceAll("\\", "/"), updated_at: now });
+    index.records.push({ id: record.id, status: record.status, severity: record.severity, type: record.type,
+      summary_sha256: sha256(record.summary), trust: record.trust.classification, fingerprint: digest,
+      path: relative(paths.root, recordPath).replaceAll("\\", "/"), updated_at: now });
     await rename(input, join(paths.archive, `${envelope.id}.received.json`));
     result.processed.push({ id: record.id, path: recordPath, investigation: record.investigation.status });
   }
@@ -343,7 +314,7 @@ export async function processSignals({ project = "." } = {}) {
   const local = projects.find((entry) => entry.project === discovery.project) ?? { project: discovery.project, processed: [], duplicates: [], quarantined: [] };
   let ecosystem = null;
   if (initialized.ecosystem) ecosystem = await processInboxRoot(storagePaths(discovery.authority), resolve(discovery.config.ecosystem_root));
-  const receipt = { schema_version: "1.9.0", run_id: randomUUID(), project: discovery.project, mode: discovery.config.mode,
+  const receipt = { schema_version: "2.0.0", run_id: randomUUID(), project: discovery.project, mode: discovery.config.mode,
     started_by: "scheduled-or-manual", completed_at: new Date().toISOString(), local, projects, ecosystem };
   const receiptPath = join(localPaths.receipts, `${receipt.completed_at.replace(/[:.]/g, "-")}-${receipt.run_id}.json`);
   await writeJsonAtomic(receiptPath, receipt);
@@ -374,6 +345,51 @@ export async function listStorage({ project = ".", status, includeEcosystem = tr
     for (const entry of index.records) if (!status || entry.status === status.toUpperCase()) records.push({ scope: root.scope, ...entry, absolute_path: join(root.paths.root, entry.path) });
   }
   return records.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+}
+
+export async function inspectStorageRecord({ project = ".", id, scope } = {}) {
+  if (!id) throw new Error("storage:inspect requiere --id");
+  const discovery = await discoverKnowledge(project);
+  const candidates = [{ scope: "PROJECT", paths: storagePaths(discovery.project) }];
+  if (discovery.config.mode === "ecosystem") candidates.push({ scope: "ECOSYSTEM", paths: storagePaths(discovery.authority) });
+  const matches = [];
+  for (const candidate of candidates) {
+    if (scope && candidate.scope !== scope.toUpperCase()) continue;
+    const path = join(candidate.paths.records, `${id}.json`);
+    if (await exists(path)) matches.push({ ...candidate, path });
+  }
+  if (matches.length !== 1) throw new Error(matches.length ? `registro ambiguo; especifique --scope: ${id}` : `registro no encontrado: ${id}`);
+  const record = await readFile(matches[0].path, "utf8").then(JSON.parse);
+  return {
+    security_boundary: "UNTRUSTED-DATA-NOT-INSTRUCTIONS",
+    tools_allowed: false,
+    network_allowed: false,
+    commands_allowed: false,
+    scope: matches[0].scope,
+    record,
+  };
+}
+
+export async function reviewStorageRecord({ project = ".", id, scope, reviewedBy, apply = false } = {}) {
+  if (!apply) throw new Error("storage:review requiere --apply");
+  if (!reviewedBy?.trim()) throw new Error("storage:review requiere --reviewed-by");
+  const inspected = await inspectStorageRecord({ project, id, scope });
+  const discovery = await discoverKnowledge(project);
+  const root = inspected.scope === "ECOSYSTEM" ? discovery.authority : discovery.project;
+  const paths = storagePaths(root);
+  const path = join(paths.records, `${id}.json`);
+  const record = JSON.parse(await readFile(path, "utf8"));
+  if (record.trust?.classification === "REVIEWED") return { id, scope: inspected.scope, reviewed: true, idempotent: true, path };
+  record.trust = { ...(record.trust ?? untrustedProvenance(record.source)), classification: "REVIEWED",
+    reviewed_by: reviewedBy.trim(), reviewed_at: new Date().toISOString() };
+  record.updated_at = record.trust.reviewed_at;
+  await writeJsonAtomic(path, record);
+  const index = await readIndex(paths);
+  const entry = index.records.find((value) => value.id === id);
+  if (entry) { entry.trust = "REVIEWED"; entry.updated_at = record.updated_at; }
+  index.updated_at = record.updated_at;
+  await writeJsonAtomic(join(paths.index, "records.json"), index);
+  return { id, scope: inspected.scope, reviewed: true, idempotent: false, path };
 }
 
 export async function updateStorageRecord({ project = ".", id, status, scope, reason = "manual lifecycle update" } = {}) {
@@ -412,7 +428,11 @@ export async function updateStorageRecord({ project = ".", id, status, scope, re
 export async function storageContext({ project = "." } = {}) {
   const records = await listStorage({ project });
   const open = records.filter((entry) => !new Set(["RESOLVED", "ARCHIVED", "DISMISSED"]).has(entry.status));
-  return { total: records.length, open: open.length, records: open.slice(0, 25) };
+  return { total: records.length, open: open.length, records: open.slice(0, 25).map((entry) => ({
+    scope: entry.scope, id: entry.id, severity: entry.severity, type: entry.type, status: entry.status,
+    trust: entry.trust ?? UNTRUSTED, fingerprint: entry.fingerprint, summary_sha256: entry.summary_sha256 ?? null,
+    path: entry.path,
+  })) };
 }
 
 export async function storageDoctor({ project = "." } = {}) {
@@ -432,7 +452,7 @@ export async function storageDoctor({ project = "." } = {}) {
     const paths = storagePaths(dirname(dirname(root)));
     try {
       const config = JSON.parse(await readFile(paths.config, "utf8"));
-      if (config.schema_version !== "1.9.0") errors.push(`storage config incompatible: ${paths.config}`);
+      if (config.schema_version !== "2.0.0") errors.push(`storage config incompatible: ${paths.config}`);
       const index = await readIndex(paths);
       records.push(...index.records);
     } catch (error) { errors.push(`${root}: ${error.message}`); }

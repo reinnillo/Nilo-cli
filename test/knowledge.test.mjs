@@ -28,26 +28,27 @@ test("sólo existen los modos standalone y ecosystem", async (t) => {
 
 test("ecosystem descubre _governance desde cualquier proyecto descendiente", async (t) => {
   const data = await fixture("harness-ecosystem-"); t.after(data.cleanup);
-  const project = join(data.root, "RRHH"); await mkdir(project);
-  const result = await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "itresolve", governanceRoot: "_governance" });
+  const project = join(data.root, "service-a"); await mkdir(project);
+  const result = await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "fixture-suite", governanceRoot: "_governance" });
   assert.equal(result.governance_root, join(data.root, "_governance"));
   const discovery = await discoverKnowledge(project);
   assert.equal(discovery.config.mode, "ecosystem");
   assert.equal(discovery.authority, join(data.root, "_governance"));
 });
 
-test("importación conserva hashes, permite búsqueda y purga sólo tras verificar", async (t) => {
+test("importación conserva hashes como referencia no confiable y purga sólo tras verificar", async (t) => {
   const data = await fixture("harness-import-"); t.after(data.cleanup);
   const project = join(data.root, "service"); const memory = join(data.root, "provider", "memory");
   await mkdir(project, { recursive: true }); await mkdir(memory, { recursive: true });
   await writeFile(join(memory, "architecture.md"), "regla única de arquitectura transversal\n");
   await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
-  const imported = await importKnowledge({ project, source: memory, label: "claude-shared", scope: "ECOSYSTEM", activate: true });
+  await assert.rejects(importKnowledge({ project, source: memory, label: "unsafe", scope: "ECOSYSTEM", activate: true }), /ya no activa contenido/);
+  const imported = await importKnowledge({ project, source: memory, label: "claude-shared", scope: "ECOSYSTEM" });
   assert.equal(imported.files, 1);
   assert.equal((await searchKnowledge({ project, query: "arquitectura transversal" })).matches.length, 1);
   const context = await buildKnowledgeContext({ project });
-  assert.equal(context.active, 1);
-  assert.match(await readFile(context.path, "utf8"), /regla única/);
+  assert.equal(context.active, 0);
+  assert.doesNotMatch(await readFile(context.path, "utf8"), /regla única de arquitectura/);
   assert.equal((await knowledgeDoctor({ project })).ok, true);
   const purged = await purgeImportedMemory({ project, source: memory, label: "claude-shared", apply: true });
   assert.equal(purged.files, 1);
@@ -114,7 +115,7 @@ test("conocimiento PROJECT queda local y requiere aprobación explícita", async
   const approved = await approveKnowledge({ project, proposal: proposal.path, apply: true });
   assert.match(approved.published, /API[\\/].harness[\\/]knowledge[\\/]published/);
   assert.equal((await searchKnowledge({ project, query: "Contrato API" })).matches.length, 1);
-  const sibling = join(data.root, "RRHH"); await mkdir(sibling);
+  const sibling = join(data.root, "service-a"); await mkdir(sibling);
   assert.equal((await searchKnowledge({ project: sibling, query: "Contrato API" })).matches.length, 0);
 });
 
@@ -141,22 +142,22 @@ test("ecosystem init ejecuta survey seguro y clasifica permisos sin copiar conte
 
 test("contexto de unit recupera referencias y evidencia global relevante automáticamente", async (t) => {
   const data = await fixture("harness-retrieval-"); t.after(data.cleanup);
-  const project = join(data.root, "RRHH");
+  const project = join(data.root, "service-a");
   const migrationDir = join(data.root, "auth-service", "db", "migrations");
   const source = join(data.root, "legacy-permissions.md");
   const genericSource = join(data.root, "large-general-history.md");
   await mkdir(project, { recursive: true }); await mkdir(migrationDir, { recursive: true });
   await writeFile(join(migrationDir, "010_roles_permissions.sql"), "INSERT INTO auth.role_permissions SELECT role_id, permission_id;\n");
   await writeFile(source, "Los permisos se crean en auth-service y se asignan a roles mediante role_permissions.\n");
-  await writeFile(genericSource, "RRHH frontend backend permisos usuarios autorización roles auth-service pruebas migración.\n".repeat(40));
+  await writeFile(genericSource, "service frontend backend permisos usuarios autorización roles auth-service pruebas migración.\n".repeat(40));
   await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
-  await applyInstallPlan(await buildInstallPlan({ project, name: "RRHH", mode: "ecosystem", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project, name: "Service A", mode: "ecosystem", docsProfile: "minimal" }));
   await importKnowledge({ project, source, label: "legacy-permissions", scope: "ECOSYSTEM" });
   await importKnowledge({ project, source: genericSource, label: "large-general-history", scope: "ECOSYSTEM" });
   await mkdir(join(project, ".harness", "queue"), { recursive: true });
-  await writeFile(join(project, ".harness", "queue", "RRHH-PERMISSION.json"), JSON.stringify({ id: "RRHH-PERMISSION", goal: "Agregar un permiso de RRHH y asignarlo a un role específico", read_set: [], write_set: [], acceptance: [], tests: [] }));
+  await writeFile(join(project, ".harness", "queue", "SERVICE-PERMISSION.json"), JSON.stringify({ id: "SERVICE-PERMISSION", goal: "Agregar un permiso de dominio y asignarlo a un role específico", read_set: [], write_set: [], acceptance: [], tests: [] }));
   const current = JSON.parse(await readFile(join(project, ".harness", "CURRENT.json"), "utf8"));
-  current.work_item_id = "RRHH-PERMISSION";
+  current.work_item_id = "SERVICE-PERMISSION";
   await writeFile(join(project, ".harness", "CURRENT.json"), JSON.stringify(current));
   const context = await buildKnowledgeContext({ project });
   const text = await readFile(context.path, "utf8");
@@ -164,14 +165,16 @@ test("contexto de unit recupera referencias y evidencia global relevante automá
   assert.equal(context.lock.retrieved_references[0], "legacy-permissions:legacy-permissions.md");
   assert.ok(context.evidence_candidates >= 1);
   assert.match(text, /auth-service\/db\/migrations\/010_roles_permissions\.sql/);
-  assert.match(text, /permisos se crean en auth-service/);
+  assert.doesNotMatch(text, /Los permisos se crean en auth-service/);
+  assert.match(text, /El contenido no se incorporó al contexto/);
+  assert.match(text, /SHA-256/);
 });
 
 test("doctor y reconcile detectan documentos sombra fuera de .harness", async (t) => {
   const data = await fixture("harness-conflicts-"); t.after(data.cleanup);
-  const project = join(data.root, "RRHH"); await mkdir(project);
+  const project = join(data.root, "service-a"); await mkdir(project);
   await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
-  await applyInstallPlan(await buildInstallPlan({ project, name: "RRHH", mode: "ecosystem", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project, name: "Service A", mode: "ecosystem", docsProfile: "minimal" }));
   await mkdir(join(project, "docs")); await writeFile(join(project, "docs", "PERMISSIONS.md"), "segunda autoridad\n");
   const doctor = await knowledgeDoctor({ project });
   assert.equal(doctor.ok, false);
@@ -183,14 +186,14 @@ test("doctor y reconcile detectan documentos sombra fuera de .harness", async (t
 
 test("aprobación contractual exige herencia y rechaza contradicción global", async (t) => {
   const data = await fixture("harness-contract-conflict-"); t.after(data.cleanup);
-  const project = join(data.root, "RRHH"); await mkdir(project);
+  const project = join(data.root, "service-a"); await mkdir(project);
   await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
   const globalDraft = join(data.root, "global.md");
   await writeFile(globalDraft, '<!-- HARNESS-CONTRACT\n{"scope":"ECOSYSTEM","inherits":[],"claims":{"identity_permissions.authority":"auth-service"}}\n-->\nGlobal\n');
   const globalProposal = await proposeKnowledge({ project, source: globalDraft, scope: "ECOSYSTEM", kind: "GOVERNANCE", title: "Global auth" });
   await approveKnowledge({ project, proposal: globalProposal.path, apply: true });
   const localDraft = join(data.root, "local.md");
-  await writeFile(localDraft, '<!-- HARNESS-CONTRACT\n{"scope":"PROJECT","inherits":["ECOSYSTEM"],"claims":{"identity_permissions.authority":"rrhh-service"}}\n-->\nLocal\n');
+  await writeFile(localDraft, '<!-- HARNESS-CONTRACT\n{"scope":"PROJECT","inherits":["ECOSYSTEM"],"claims":{"identity_permissions.authority":"domain-service"}}\n-->\nLocal\n');
   const localProposal = await proposeKnowledge({ project, source: localDraft, scope: "PROJECT", kind: "PERMISSIONS", title: "Local auth" });
   await assert.rejects(approveKnowledge({ project, proposal: localProposal.path, apply: true }), /contradice autoridad ECOSYSTEM/);
 });

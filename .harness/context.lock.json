@@ -1,0 +1,13 @@
+{
+  "schema_version": "2.0.0",
+  "ecosystem": "project-harness",
+  "authority_root": ".",
+  "knowledge_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "entries": 0,
+  "work_item_id": "UPGRADE-2.0.0",
+  "retrieved_references": [],
+  "evidence_candidates": [],
+  "authority_conflicts": [],
+  "storage_open_records": [],
+  "generated_at": "2026-08-30T16:05:04.743Z"
+}

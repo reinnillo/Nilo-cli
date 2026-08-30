@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/finding-1.2.0.json",
+  "title": "Project Harness validation finding",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["body", "body_sha256"],
+  "properties": {
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "finding_id", "source_work_item_id", "classification", "summary", "causality", "paths", "evidence", "target_work_item_id", "candidate", "candidate_effect", "actor_role", "created_at"],
+      "properties": {
+        "schema_version": { "const": "1.2.0" },
+        "finding_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
+        "source_work_item_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
+        "classification": { "enum": ["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"] },
+        "summary": { "type": "string", "minLength": 12 },
+        "causality": { "type": "string" },
+        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "evidence": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["path", "sha256"] } },
+        "target_work_item_id": { "type": ["string", "null"] },
+        "candidate": { "type": "object" },
+        "candidate_effect": { "enum": ["local", "none"] },
+        "actor_role": { "type": ["string", "null"] },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "body_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  }
+}

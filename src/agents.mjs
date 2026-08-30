@@ -1,18 +1,19 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { assertString, readJson, writeJsonAtomic } from "./json.mjs";
+import { assertString, canonicalJson, readJson, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { getWorkItem, listWorkItems } from "./work-items.mjs";
 import { listClaims } from "./claims.mjs";
+import { readHarnessConfig } from "./install.mjs";
+import { executionDoctor } from "./execution.mjs";
+import { connectorDoctor } from "./connectors.mjs";
+import { DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 
-export const AGENT_ROLES = Object.freeze([
-  "orchestrator", "planner", "product-designer", "developer", "frontend-developer",
-  "auditor", "debugger", "security-adversary", "skill-curator", "plan-maintainer", "harness-maintainer",
-]);
+export const AGENT_ROLES = ROLE_IDS;
 
-const DELEGATE_ROLES = new Set(AGENT_ROLES.filter((role) => role !== "orchestrator"));
+const DELEGATE_ROLES = new Set(DELEGATE_ROLE_IDS);
 const PROVIDERS = new Set(["claude", "codex", "generic"]);
 
 function agentPaths(root) {
@@ -41,12 +42,18 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   const active = items.find((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED"].includes(item.status))
     ?? items.find((item) => item.status === "READY") ?? null;
   const claims = await listClaims(root);
+  const config = await readHarnessConfig(root);
+  const execution = await executionDoctor(root);
+  const connectors = await connectorDoctor(root);
+  const roles = await roleMatrixDoctor(root);
+  const enforcementReady = config.execution?.mode === "approval-required"
+    && config.execution?.network?.unenforced === "fail-closed" && execution.ok && connectors.ok && roles.ok;
   const session = {
     schema_version: "1.0.0",
     session_id: sessionId,
     provider,
     default_role: "orchestrator",
-    status: "READY",
+    status: enforcementReady ? "READY" : "READ_ONLY",
     project: root,
     knowledge_mode: discovery.config.mode,
     work_item_id: active?.id ?? null,
@@ -55,6 +62,10 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     conflicts: claims.length,
     supports_subagents: Boolean(supportsSubagents),
     fallback: "DELEGATION-BLOCKED",
+    execution_enforcement: enforcementReady ? "APPROVAL-REQUIRED-FAIL-CLOSED" : "UNAVAILABLE",
+    connector_inventory: connectors.entries,
+    role_matrix: roles.ok ? "COMPLETE" : "INVALID",
+    role_count: roles.roles,
     started_at: new Date().toISOString(),
   };
   const paths = agentPaths(root);
@@ -64,7 +75,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   await writeJsonAtomic(destination, session);
   return {
     ...session,
-    acknowledgement: `HARNESS-READY project=${root} mode=${session.knowledge_mode} role=orchestrator unit=${session.work_item_id ?? "none"} status=${session.work_item_status ?? "READY"} risk=${session.risk ?? "none"} conflicts=${session.conflicts}`,
+    acknowledgement: `HARNESS-READY project=${root} mode=${session.knowledge_mode} role=orchestrator unit=${session.work_item_id ?? "none"} status=${session.work_item_status ?? "READY"} risk=${session.risk ?? "none"} conflicts=${session.conflicts} runtime=${session.status}`,
   };
 }
 
@@ -128,12 +139,58 @@ export async function listDelegations(project = ".") {
   return readDirectory(agentPaths(root).delegations);
 }
 
+export async function listRoles(project = ".") {
+  const root = await resolveProject(project);
+  return readJson(join(root, ".harness", "roles", "catalog.json"));
+}
+
+function compareIds(actual, expected, label, errors) {
+  const left = [...actual].sort(); const right = [...expected].sort();
+  if (canonicalJson(left) !== canonicalJson(right)) errors.push(`${label}: esperado=${right.join(",")} actual=${left.join(",")}`);
+}
+
+export async function roleMatrixDoctor(project = ".") {
+  const root = await resolveProject(project);
+  const errors = [];
+  const catalogPath = join(root, ".harness", "roles", "catalog.json");
+  const ownershipPath = join(root, ".harness", "ownership.json");
+  let catalog = null;
+  try { catalog = await readJson(catalogPath); } catch (error) { errors.push(`role catalog: ${error.message}`); }
+  if (catalog) {
+    compareIds(Object.keys(catalog.roles ?? {}), ROLE_IDS, "role catalog ids", errors);
+    if (catalog.default_role !== "orchestrator") errors.push("role catalog default_role debe ser orchestrator");
+    if (canonicalJson(catalog) !== canonicalJson(roleCatalogDocument())) errors.push("role catalog difiere del runtime instalado");
+  }
+  try {
+    const ownership = await readJson(ownershipPath);
+    compareIds(Object.keys(ownership.roles ?? {}), ROLE_IDS, "ownership ids", errors);
+  } catch (error) { errors.push(`ownership: ${error.message}`); }
+
+  const promptRoot = join(root, ".harness", "prompts");
+  const promptFiles = (await readdir(promptRoot).catch(() => [])).filter((name) => name.endsWith(".md"));
+  compareIds(promptFiles.map((name) => name.slice(0, -3)), ROLE_IDS, "prompt ids", errors);
+  for (const provider of PROVIDER_IDS) {
+    const profileRoot = join(root, ".harness", "profiles", provider);
+    const files = (await readdir(profileRoot).catch(() => [])).filter((name) => name.endsWith(".md"));
+    compareIds(files.map((name) => name.slice(0, -3)), ROLE_IDS, `${provider} profile ids`, errors);
+    for (const role of ROLE_IDS) {
+      const path = join(profileRoot, `${role}.md`);
+      const content = await readFile(path, "utf8").catch(() => "");
+      if (!content.includes(`.harness/prompts/${role}.md`)) errors.push(`${provider}/${role}: no referencia su prompt canónico`);
+    }
+  }
+  return { ok: errors.length === 0, roles: ROLE_IDS.length, prompts: promptFiles.length,
+    profiles: PROVIDER_IDS.length * ROLE_IDS.length, providers: PROVIDER_IDS, errors };
+}
+
 export async function agentRuntimeDoctor(project = ".") {
   const root = await resolveProject(project);
   const sessions = await listAgentSessions(root);
   const delegations = await listDelegations(root);
   const sessionIds = new Set(sessions.map((item) => item.session_id));
   const errors = [];
+  const matrix = await roleMatrixDoctor(root);
+  errors.push(...matrix.errors.map((error) => `roles: ${error}`));
   for (const session of sessions) {
     if (session.default_role !== "orchestrator") errors.push(`${session.session_id}: default_role no es orchestrator`);
   }
@@ -141,5 +198,5 @@ export async function agentRuntimeDoctor(project = ".") {
     if (!sessionIds.has(delegation.session_id)) errors.push(`${delegation.delegation_id}: sesión inexistente`);
     if (!DELEGATE_ROLES.has(delegation.to_role)) errors.push(`${delegation.delegation_id}: rol desconocido`);
   }
-  return { ok: errors.length === 0, errors, sessions: sessions.length, delegations: delegations.length };
+  return { ok: errors.length === 0, errors, sessions: sessions.length, delegations: delegations.length, role_matrix: matrix };
 }
