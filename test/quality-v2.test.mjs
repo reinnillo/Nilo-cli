@@ -253,3 +253,72 @@ test("retry explícito clasifica una recuperación como FLAKY-SUSPECTED", async 
   assert.equal(run.results[0].result_status, "FLAKY-SUSPECTED");
   assert.equal(run.ok, false);
 });
+
+async function approvalCwds(root) {
+  const { approval } = await approveQualityExecution({ project: root,
+    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", approvedBy: "human-test-owner" });
+  return Object.fromEntries(approval.operations.map((entry) => [entry.id, entry.cwd]));
+}
+
+test("cwd de la aprobación nunca usa un scope que no es un directorio real", async (t) => {
+  const data = await candidateFixture("scope-cwd-inexistente", { validations: [
+    { id: "backend-unit", category: "unit", scope: "backend", command: "npm test" },
+    { id: "backend-lint", category: "lint", scope: "backend", command: PASS },
+    { id: "multi-unit", category: "integration", scope: "backend,frontend", command: PASS },
+  ] }); t.after(data.cleanup);
+  await writeFile(join(data.root, "package.json"), `${JSON.stringify({ name: "servicio-raiz", scripts: { test: "node -e 0" } }, null, 2)}\n`);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const cwd = await approvalCwds(data.root);
+  assert.equal(cwd["validation:backend-unit"], ".");
+  assert.equal(cwd["validation:backend-lint"], ".");
+  assert.equal(cwd["validation:multi-unit"], ".");
+});
+
+test("cwd respeta el paquete del workspace cuando el comando corre ahí", async (t) => {
+  const data = await candidateFixture("scope-cwd-paquete", { validations: [
+    { id: "api-por-path", category: "unit", scope: "apps/api", command: "npm test" },
+    { id: "api-por-nombre", category: "lint", scope: "@servicio/api", command: "npm run lint" },
+    { id: "api-generico", category: "integration", scope: "apps/api", command: PASS },
+  ] }); t.after(data.cleanup);
+  await mkdir(join(data.root, "apps", "api"), { recursive: true });
+  await writeFile(join(data.root, "package.json"), `${JSON.stringify({ name: "raiz", workspaces: ["apps/*"] }, null, 2)}\n`);
+  await writeFile(join(data.root, "apps", "api", "package.json"),
+    `${JSON.stringify({ name: "@servicio/api", scripts: { test: "node -e 0", lint: "node -e 0" } }, null, 2)}\n`);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const cwd = await approvalCwds(data.root);
+  assert.equal(cwd["validation:api-por-path"], "apps/api");
+  assert.equal(cwd["validation:api-por-nombre"], "apps/api");
+  assert.equal(cwd["validation:api-generico"], "apps/api");
+});
+
+test("cwd cae a la raíz cuando el script sólo existe en el paquete raíz", async (t) => {
+  const data = await candidateFixture("scope-cwd-raiz", { validations: [
+    { id: "frontend-build", category: "build", scope: "frontend", command: "npm run build:frontend" },
+    { id: "frontend-workspace", category: "unit", scope: "frontend", command: "npm run test --workspace=frontend" },
+    { id: "frontend-propio", category: "lint", scope: "frontend", command: "npm run lint" },
+  ] }); t.after(data.cleanup);
+  await mkdir(join(data.root, "frontend"), { recursive: true });
+  await writeFile(join(data.root, "package.json"),
+    `${JSON.stringify({ name: "raiz", workspaces: ["frontend"], scripts: { "build:frontend": "node -e 0", test: "node -e 0" } }, null, 2)}\n`);
+  await writeFile(join(data.root, "frontend", "package.json"),
+    `${JSON.stringify({ name: "inventario_frontend", scripts: { lint: "node -e 0" } }, null, 2)}\n`);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const cwd = await approvalCwds(data.root);
+  assert.equal(cwd["validation:frontend-build"], ".");
+  assert.equal(cwd["validation:frontend-workspace"], ".");
+  assert.equal(cwd["validation:frontend-propio"], "frontend");
+});
+
+test("cwd declarado manda y se verifica contra el filesystem", async (t) => {
+  const data = await candidateFixture("scope-cwd-declarado", { validations: [
+    { id: "declarado-ok", category: "unit", scope: "backend", cwd: "frontend", command: "npm test" },
+  ] }); t.after(data.cleanup);
+  await mkdir(join(data.root, "frontend"), { recursive: true });
+  await writeFile(join(data.root, "frontend", "package.json"), `${JSON.stringify({ name: "web" }, null, 2)}\n`);
+  const { plan } = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  assert.equal(plan.required.find((entry) => entry.id === "declarado-ok").cwd, "frontend");
+  const cwd = await approvalCwds(data.root);
+  assert.equal(cwd["validation:declarado-ok"], "frontend");
+  await rm(join(data.root, "frontend"), { recursive: true, force: true });
+  await assert.rejects(approvalCwds(data.root), /cwd declarado no existe/);
+});

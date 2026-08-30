@@ -16,7 +16,7 @@ export async function qualityDoctor(project = ".") {
   const graph = await buildWorkspaceGraph(root);
   const knownScopes = new Set([".", ...graph.packages.flatMap((entry) => [entry.name, entry.path])]);
   for (const validation of validations) {
-    for (const scope of (validation.scope ?? ".").split(",")) if (!knownScopes.has(scope)) warnings.push(`${validation.id}: scope no detectado ${scope}`);
+    for (const scope of (validation.scope ?? ".").split(",")) if (!knownScopes.has(scope)) warnings.push(`${validation.id}: scope no detectado ${scope}; la validación se ejecutará en la raíz del proyecto`);
   }
   if (!(config.quality?.evidence?.environment_allowlist ?? []).length) warnings.push("evidence.environment_allowlist está vacía");
   return { schema_version: "1.4.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
