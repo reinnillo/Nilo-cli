@@ -86,3 +86,11 @@ export function dependencyClosure(graph, packageNames) {
   }
   return [...closure].sort();
 }
+
+export function resolveScopePackage(graph, scope) {
+  const value = typeof scope === "string" ? scope.trim() : "";
+  if (!value || value === "." || value.includes(",")) return null;
+  return graph.packages.find((entry) => entry.name === value)
+    ?? graph.packages.find((entry) => entry.path === value)
+    ?? null;
+}

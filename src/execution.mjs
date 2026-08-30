@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { candidate, git } from "./git.mjs";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
+import { buildWorkspaceGraph, resolveScopePackage } from "./workspace-graph.mjs";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
@@ -254,6 +255,56 @@ function validationsInPlan(plan) {
   return [...new Map(values.map((entry) => [entry.id, entry])).values()];
 }
 
+const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const LIFECYCLE_SCRIPTS = new Set(["test", "start", "stop", "restart"]);
+const WORKSPACE_FLAGS = [/^--workspace(=|$)/, /^--workspaces$/, /^-w$/, /^--filter(=|$)/, /^--recursive$/, /^-r$/];
+
+function runnerName(executable) {
+  const base = executable.split(/[\\/]/).pop() ?? executable;
+  return base.toLowerCase().replace(/\.(cmd|bat|exe|ps1)$/, "");
+}
+
+export function packageScriptTarget(command) {
+  let parsed;
+  try { parsed = parseCommand(command); } catch { return null; }
+  if (!SCRIPT_RUNNERS.has(runnerName(parsed.executable))) return null;
+  if (parsed.args.some((arg) => WORKSPACE_FLAGS.some((pattern) => pattern.test(arg)))) return { workspace_run: true, script: null };
+  const positional = parsed.args.filter((arg) => !arg.startsWith("-"));
+  if (!positional.length) return null;
+  if (positional[0] === "run" || positional[0] === "run-script") {
+    return positional[1] ? { workspace_run: false, script: positional[1] } : null;
+  }
+  if (LIFECYCLE_SCRIPTS.has(positional[0])) return { workspace_run: false, script: positional[0] };
+  return null;
+}
+
+async function definesScript(root, directory, script) {
+  const path = join(underRoot(root, directory), "package.json");
+  if (!(await exists(path))) return false;
+  try {
+    const manifest = await readJson(path);
+    return typeof manifest?.scripts?.[script] === "string";
+  } catch { return false; }
+}
+
+async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: declared, command }) {
+  if (typeof declared === "string" && declared.trim()) {
+    const path = safeRelativePath(declared.trim(), "cwd") || ".";
+    if (path !== "." && !(await exists(underRoot(root, path)))) throw new Error(`${id}: cwd declarado no existe (${declared})`);
+    return path;
+  }
+  const scoped = resolveScopePackage(workspaceGraph, scope);
+  const raw = scoped?.path ?? (typeof scope === "string" ? scope.trim() : "");
+  const candidatePath = raw && !raw.includes(",") ? safeRelativePath(raw, "cwd") || "." : ".";
+  if (candidatePath === "." || !(await exists(underRoot(root, candidatePath)))) return ".";
+  const target = packageScriptTarget(command);
+  if (!target) return candidatePath;
+  if (target.workspace_run) return ".";
+  if (await definesScript(root, candidatePath, target.script)) return candidatePath;
+  if (await definesScript(root, ".", target.script)) return ".";
+  return candidatePath;
+}
+
 export async function approveQualityExecution({ project = ".", qualityPlan, approvedBy, apply = false,
   expiresInSeconds = 900, allowUnrestrictedNetwork = false } = {}) {
   if (!qualityPlan) throw new Error("quality:approve requiere --quality-plan");
@@ -263,20 +314,22 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const planBytes = await readFile(planPath);
   const plan = JSON.parse(planBytes.toString("utf8"));
   const operations = [];
+  const workspaceGraph = await buildWorkspaceGraph(root);
   for (const validation of validationsInPlan(plan)) {
+    const cwdFor = (command) => resolveOperationCwd(root, workspaceGraph, { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd, command });
     operations.push(await operationFromCommand(root, `validation:${validation.id}`, validation.command, {
-      cwd: validation.scope || ".", network_policy: validation.network_policy ?? "deny",
+      cwd: await cwdFor(validation.command), network_policy: validation.network_policy ?? "deny",
       network_allowlist: validation.network_allowlist ?? [], environment_allowlist: validation.environment_allowlist ?? [],
     }));
     if (validation.service) {
       const service = validation.service;
       if (!operations.some((entry) => entry.id === `service:${service.id}:start`)) {
         operations.push(await operationFromCommand(root, `service:${service.id}:start`, service.start_command, {
-          cwd: validation.scope || ".", network_policy: service.network_policy ?? "loopback" }));
+          cwd: await cwdFor(service.start_command), network_policy: service.network_policy ?? "loopback" }));
       }
       if (service.stop_command && !operations.some((entry) => entry.id === `service:${service.id}:stop`)) {
         operations.push(await operationFromCommand(root, `service:${service.id}:stop`, service.stop_command, {
-          cwd: validation.scope || ".", network_policy: service.network_policy ?? "loopback" }));
+          cwd: await cwdFor(service.stop_command), network_policy: service.network_policy ?? "loopback" }));
       }
     }
   }
