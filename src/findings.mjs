@@ -1,13 +1,21 @@
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "./json.mjs";
-import { candidate } from "./git.mjs";
+import { candidate, isClean } from "./git.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { getWorkItem, updateWorkItem } from "./work-items.mjs";
 import { withLock } from "./lock.mjs";
 
 const FINDING_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
+
+function openLifecycle() {
+  return { status: "OPEN", resolution: null };
+}
+
+function signedFinding(body, lifecycle = openLifecycle()) {
+  return { body, body_sha256: sha256(body), lifecycle, lifecycle_sha256: sha256(lifecycle) };
+}
 
 function unique(values) {
   return [...new Set(values)].sort();
@@ -101,7 +109,7 @@ export async function createFinding({
       actor_role: actorRole,
       created_at: new Date().toISOString(),
     };
-    const finding = { body, body_sha256: sha256(body) };
+    const finding = signedFinding(body);
     await mkdir(directory, { recursive: true });
     await writeJsonAtomic(findingPath, finding);
 
@@ -121,6 +129,96 @@ export async function createFinding({
   });
 }
 
+function sameCandidate(left, right) {
+  return left?.commit_sha === right?.commit_sha && left?.tree_sha === right?.tree_sha;
+}
+
+async function exactFile(root, value, label) {
+  const path = safeRelativePath(value, label);
+  const absolute = underRoot(root, path);
+  if (!(await exists(absolute))) throw new Error(`No existe ${label}: ${path}`);
+  return { path, absolute, sha256: sha256(await readFile(absolute)) };
+}
+
+export async function resolveFinding({
+  project = ".", id, findingId, claimId, owner, qualityPlan, qualityRun, evidence = [], head = "HEAD",
+}) {
+  assertString(id, "id", { pattern: FINDING_ID });
+  assertString(findingId, "finding-id", { pattern: FINDING_ID });
+  assertString(claimId, "claim-id");
+  assertString(owner, "owner");
+  if (!evidence.length) throw new Error("finding:resolve requiere evidencia nueva");
+  const root = await resolveProject(project);
+  const harness = harnessPaths(root);
+  return withLock(harness.locks, "control", async () => {
+    const { item } = await getWorkItem(root, id);
+    if (item.status !== "AWAITING_AUDIT") throw new Error(`${id} no espera auditoria`);
+    const claimPath = join(harness.claims, `${id}.json`);
+    if (!(await exists(claimPath))) throw new Error("finding:resolve requiere claim activo del auditor");
+    const claim = await readJson(claimPath);
+    if (claim.claim_id !== claimId || claim.owner !== owner || claim.role !== "auditor") {
+      throw new Error("finding:resolve sólo admite el auditor propietario del claim activo");
+    }
+    if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim del auditor expiró");
+    if (!isClean(root)) throw new Error("finding:resolve requiere árbol Git limpio");
+
+    const findingPath = join(harness.findings, id, `${findingId}.json`);
+    if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
+    const finding = await readJson(findingPath);
+    if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
+      throw new Error("Finding no conserva sus firmas de integridad");
+    }
+    if (finding.body.source_work_item_id !== id || finding.body.classification !== "DIRECT-CANDIDATE") {
+      throw new Error("finding:resolve sólo resuelve DIRECT-CANDIDATE de la unit indicada");
+    }
+    if (finding.lifecycle?.status !== "OPEN" || finding.lifecycle.resolution !== null) {
+      throw new Error("Sólo se permite la transición OPEN -> RESOLVED");
+    }
+    const currentCandidate = candidate(root, head);
+    if (sameCandidate(currentCandidate, finding.body.candidate) || currentCandidate.tree_sha === finding.body.candidate?.tree_sha) {
+      throw new Error("La resolución requiere un candidato nuevo con árbol distinto al finding");
+    }
+
+    const planFile = await exactFile(root, qualityPlan, "quality-plan");
+    const plan = await readJson(planFile.absolute);
+    const { plan_sha256: planHash, ...planBody } = plan;
+    if (planHash !== sha256(planBody) || plan.status !== "READY" || plan.work_item_id !== id
+      || plan.validation_scope !== "candidate-diff-and-direct-acceptance-only" || !sameCandidate(plan.head, currentCandidate)) {
+      throw new Error("Quality Plan no está READY o no liga exactamente unit/candidato");
+    }
+    const runFile = await exactFile(root, qualityRun, "quality-run");
+    const run = await readJson(runFile.absolute);
+    if (run.work_item_id !== id || run.role !== "auditor" || run.quality_plan !== planFile.path
+      || run.quality_plan_sha256 !== planFile.sha256 || !run.ok || !(run.results ?? []).every((entry) => entry.exit_code === 0
+        && new Set(["PASS", "CACHED"]).has(entry.result_status))) {
+      throw new Error("Quality Run no es un retest auditor PASS ligado exactamente al plan");
+    }
+    const historicalPaths = new Set((finding.body.evidence ?? []).map((entry) => entry.path));
+    const evidenceEntries = [];
+    for (const value of unique(evidence.map((entry) => safeRelativePath(entry, "evidence")))) {
+      if (historicalPaths.has(value)) throw new Error(`La evidencia de resolución debe ser nueva: ${value}`);
+      const exact = await exactFile(root, value, "evidence");
+      evidenceEntries.push({ path: exact.path, sha256: exact.sha256 });
+    }
+    const lifecycle = {
+      status: "RESOLVED",
+      resolution: {
+        candidate: currentCandidate,
+        resolved_at: new Date().toISOString(),
+        resolved_by: owner,
+        evidence: evidenceEntries,
+        retest: {
+          quality_plan: { path: planFile.path, sha256: planFile.sha256 },
+          quality_run: { path: runFile.path, sha256: runFile.sha256, run_id: run.run_id },
+        },
+      },
+    };
+    const next = { ...finding, lifecycle, lifecycle_sha256: sha256(lifecycle) };
+    await writeJsonAtomic(findingPath, next);
+    return { path: safeRelativePath(findingPath.slice(root.length + 1)), finding: next };
+  });
+}
+
 export async function listFindings(project = ".", id) {
   const root = await resolveProject(project);
   const directory = join(harnessPaths(root).findings, id);
@@ -134,20 +232,74 @@ export async function listFindings(project = ".", id) {
   return findings;
 }
 
-export async function verifyFindings(project = ".", id) {
+export async function verifyFindings(project = ".", id, { allowOpenDirect = false, head = "HEAD" } = {}) {
   const root = await resolveProject(project);
   const entries = await listFindings(root, id);
   const errors = [];
+  const warnings = [];
   const { item: source } = await getWorkItem(root, id);
   for (const entry of entries) {
     const { body, body_sha256: bodyHash } = entry.finding;
     if (bodyHash !== sha256(body)) errors.push(`${body.finding_id}: body_sha256 no coincide`);
     if (body.source_work_item_id !== id) errors.push(`${body.finding_id}: source_work_item_id no coincide`);
     if (!CLASSIFICATIONS.has(body.classification)) errors.push(`${body.finding_id}: clasificacion desconocida`);
+    const lifecycle = entry.finding.lifecycle;
+    const lifecycleValid = lifecycle && entry.finding.lifecycle_sha256 === sha256(lifecycle)
+      && new Set(["OPEN", "RESOLVED"]).has(lifecycle.status)
+      && ((lifecycle.status === "OPEN" && lifecycle.resolution === null) || (lifecycle.status === "RESOLVED" && lifecycle.resolution));
+    if (!lifecycleValid) errors.push(`${body.finding_id}: lifecycle ausente, inválido o con firma incorrecta`);
     for (const evidence of body.evidence ?? []) {
-      const absolute = underRoot(root, evidence.path);
-      if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256) {
-        errors.push(`${body.finding_id}: evidencia ausente o modificada ${evidence.path}`);
+      let drifted = false;
+      try {
+        const absolute = underRoot(root, evidence.path);
+        drifted = !(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256;
+      } catch (error) {
+        errors.push(`${body.finding_id}: evidencia estructuralmente inválida ${evidence.path}: ${error.message}`);
+        continue;
+      }
+      if (drifted) {
+        const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}`;
+        (body.classification === "UNRELATED-EVIDENCE"
+          || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED") ? warnings : errors).push(message);
+      }
+    }
+    if (body.classification === "DIRECT-CANDIDATE" && lifecycleValid) {
+      if (lifecycle.status === "OPEN") {
+        if (!allowOpenDirect) errors.push(`${body.finding_id}: DIRECT-CANDIDATE permanece OPEN`);
+      } else {
+        const resolution = lifecycle.resolution;
+        if (!sameCandidate(resolution.candidate, candidate(root, head))) {
+          errors.push(`${body.finding_id}: candidato de resolución no coincide con el candidato actual`);
+        }
+        if (typeof resolution.resolved_by !== "string" || !resolution.resolved_by
+          || !Number.isFinite(Date.parse(resolution.resolved_at))) errors.push(`${body.finding_id}: resolución sin auditor/fecha válidos`);
+        const resolutionEvidence = resolution.evidence ?? [];
+        if (!resolutionEvidence.length) errors.push(`${body.finding_id}: resolución sin evidencia nueva`);
+        for (const evidence of resolutionEvidence) {
+          try {
+            const absolute = underRoot(root, evidence.path);
+            if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256) {
+              errors.push(`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}`);
+            }
+          } catch (error) { errors.push(`${body.finding_id}: evidencia de resolución inválida ${error.message}`); }
+        }
+        const planRef = resolution.retest?.quality_plan;
+        const runRef = resolution.retest?.quality_run;
+        try {
+          const planAbsolute = underRoot(root, planRef?.path);
+          const runAbsolute = underRoot(root, runRef?.path);
+          const planBytes = await readFile(planAbsolute);
+          const runBytes = await readFile(runAbsolute);
+          const plan = JSON.parse(planBytes);
+          const run = JSON.parse(runBytes);
+          if (sha256(planBytes) !== planRef.sha256 || sha256(runBytes) !== runRef.sha256
+            || !sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
+            || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
+            || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
+            || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {
+            errors.push(`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
+          }
+        } catch (error) { errors.push(`${body.finding_id}: retest de resolución ausente o inválido: ${error.message}`); }
       }
     }
     if (body.classification === "RELATED-FOLLOW-UP") {
@@ -165,7 +317,7 @@ export async function verifyFindings(project = ".", id) {
       if (!outbound || !inbound) errors.push(`${body.finding_id}: relacion bidireccional incompleta con ${target.id}`);
     }
   }
-  return { ok: errors.length === 0, errors, findings: entries };
+  return { schema_version: "1.0.0", ok: errors.length === 0, errors, warnings, findings: entries };
 }
 
 export const findingConstants = Object.freeze({ classifications: [...CLASSIFICATIONS] });

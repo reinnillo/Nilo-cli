@@ -38,7 +38,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     if (!run.ok || run.results.some((entry) => entry.exit_code !== 0)) throw new Error("Ejecución de quality plan contiene validaciones fallidas");
     qualityRun = { path: runPath, sha256: sha256(await readFile(runAbsolute)) };
   }
-  const findingReport = await verifyFindings(root, id);
+  const findingReport = await verifyFindings(root, id, { allowOpenDirect: verdict === "FAIL", head });
   if (!findingReport.ok) throw new Error(`Findings invalidos: ${findingReport.errors.join("; ")}`);
   const findingEntries = [];
   const auditedCandidate = candidate(root, head);
@@ -50,6 +50,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     });
   }
   const currentDirectFinding = findingReport.findings.some((entry) => entry.finding.body.classification === "DIRECT-CANDIDATE"
+    && entry.finding.lifecycle?.status === "OPEN"
     && entry.finding.body.candidate.commit_sha === auditedCandidate.commit_sha
     && entry.finding.body.candidate.tree_sha === auditedCandidate.tree_sha);
   if (verdict === "FAIL" && !currentDirectFinding) {
@@ -74,6 +75,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     validation_scope: "candidate-diff-and-direct-acceptance-only",
     global_health_effect: "none",
     findings: findingEntries,
+    finding_warnings: findingReport.warnings,
     evidence: evidenceEntries,
     reason,
     created_at: new Date().toISOString(),
@@ -94,6 +96,7 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
   const safe = safeRelativePath(receiptPath, "audit-receipt");
   const receipt = await readJson(underRoot(root, safe));
   const errors = [];
+  const warnings = [];
   if (receipt.body_sha256 !== sha256(receipt.body)) errors.push("body_sha256 no coincide");
   if (id && receipt.body.work_item_id !== id) errors.push("work_item_id no coincide");
   const actual = candidate(root, head);
@@ -108,16 +111,25 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
     const path = underRoot(root, evidence.path);
     if (!(await exists(path)) || sha256(await readFile(path)) !== evidence.sha256) errors.push(`evidencia ausente o modificada: ${evidence.path}`);
   }
-  const findingReport = await verifyFindings(root, receipt.body.work_item_id);
+  const findingReport = await verifyFindings(root, receipt.body.work_item_id, {
+    allowOpenDirect: receipt.body.verdict === "FAIL",
+    head,
+  });
   if (!findingReport.ok) errors.push(...findingReport.errors.map((error) => `finding: ${error}`));
-  const currentFindingPaths = findingReport.findings.map((entry) => entry.path).sort();
-  const receiptFindingPaths = (receipt.body.findings ?? []).map((entry) => entry.path).sort();
-  if (JSON.stringify(currentFindingPaths) !== JSON.stringify(receiptFindingPaths)) errors.push("set de findings cambio despues de la auditoria");
+  warnings.push(...findingReport.warnings.map((warning) => `finding: ${warning}`));
+  const currentFindings = new Map(findingReport.findings.map((entry) => [entry.path, entry.finding.body.classification]));
+  const receiptFindings = new Map((receipt.body.findings ?? []).map((entry) => [entry.path, entry.classification]));
+  for (const [path, classification] of currentFindings) if (!receiptFindings.has(path)) {
+    (classification === "UNRELATED-EVIDENCE" ? warnings : errors).push(`finding agregado después de auditoría: ${path}`);
+  }
+  for (const [path, classification] of receiptFindings) if (!currentFindings.has(path)) {
+    (classification === "UNRELATED-EVIDENCE" ? warnings : errors).push(`finding ausente después de auditoría: ${path}`);
+  }
   for (const finding of receipt.body.findings ?? []) {
     const absolute = underRoot(root, finding.path);
     if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== finding.sha256) {
-      errors.push(`finding ausente o modificado: ${finding.path}`);
+      (finding.classification === "UNRELATED-EVIDENCE" ? warnings : errors).push(`finding ausente o modificado: ${finding.path}`);
     }
   }
-  return { ok: errors.length === 0, errors, receipt, path: safe };
+  return { ok: errors.length === 0, errors, warnings, receipt, path: safe };
 }

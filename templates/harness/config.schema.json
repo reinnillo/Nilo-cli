@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-2.0.0.json",
+  "$id": "https://project-harness.dev/schema/config-2.0.1.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "2.0.0" },
+    "schema_version": { "const": "2.0.1" },
     "project": {
       "type": "object",
       "additionalProperties": false,

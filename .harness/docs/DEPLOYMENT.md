@@ -26,7 +26,7 @@ rg -n "DOC-DEPLOYMENT|DEPLOYMENT" .harness/docs
 
 ## Artefactos
 
-- Tag inmutable `v2.0.0` sobre el commit de release.
+- Tags inmutables por versión; `v2.0.0` permanece intacto y el candidato usa un nuevo `v2.0.1`.
 - Tarball producido por `npm pack`, adjunto al GitHub Release.
 - Archivo `.sha256` adjunto para verificar el tarball antes de instalar.
 - El registro npm es un canal adicional; sólo se considera disponible tras confirmarlo con `npm view`.
@@ -51,6 +51,8 @@ rg -n "DOC-DEPLOYMENT|DEPLOYMENT" .harness/docs
 Conservar la ruta de backup mostrada por `upgrade --apply`, ejecutar `upgrade:verify --backup ABSOLUTE`,
 previsualizar `upgrade:rollback --backup ABSOLUTE` y usar `--apply` sólo tras revisar el plan. El rollback
 restaura archivos migrados; no sustituye el rollback del paquete instalado.
+El manifest 2.0.1 debe pertenecer al proyecto invocante y toda ruta debe permanecer bajo el proyecto o la
+autoridad ecosystem descubierta; manifests rehasheados con traversal se rechazan antes del preview.
 
 ## Verificación posterior
 

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
@@ -90,6 +90,50 @@ test("Quality Plan V2 es determinista para el mismo candidato", async (t) => {
   const second = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, environment: "test" })).plan;
   assert.deepEqual(second, first);
   assert.equal(first.schema_version, "2.0.0");
+});
+
+test("Quality reserva antes del runner y un resultado incierto no puede repetirse", async (t) => {
+  const data = await candidateFixture("quality-no-replay", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] });
+  t.after(data.cleanup);
+  const plan = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const planPath = relative(data.root, plan.path).replaceAll("\\", "/");
+  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
+    allowUnrestrictedNetwork: true, apply: true });
+  let attempts = 0;
+  const runner = { enforces_network: true, run: async () => { attempts += 1; throw new Error("quality runner disconnected"); } };
+  await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-1",
+    executionApproval: approval.path, executionRunner: runner }), /disconnected/);
+  const durable = JSON.parse(await readFile(join(data.root, approval.path), "utf8"));
+  assert.equal(durable.status, "FAILED_UNCERTAIN");
+  assert.ok(durable.reserved_at);
+  assert.ok(durable.execution_started_at);
+  await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-2",
+    executionApproval: approval.path, executionRunner: runner }), /reservada|consumida/);
+  assert.equal(attempts, 1);
+});
+
+test("Project Harness declara gates de release y genera Quality Plan READY", async (t) => {
+  const root = process.cwd();
+  const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
+  const expected = new Map([
+    ["npm-test", "npm test"],
+    ["package-dry-run", "npm pack --dry-run"],
+    ["diff-check", "git diff --check"],
+    ["security-boundary", "node --test test/security-boundary.test.mjs"],
+    ["harness-validate", "node ./bin/project-harness.mjs validate --project ."],
+    ["roles-doctor", "node ./bin/project-harness.mjs roles:doctor --project ."],
+  ]);
+  assert.deepEqual(new Map(config.quality.validations.map((entry) => [entry.id, entry.command])), expected);
+  const data = await candidateFixture("project-release-gates", {
+    path: "src/auth/security.js",
+    risk: "critical",
+    validations: config.quality.validations,
+  });
+  t.after(data.cleanup);
+  const plan = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base })).plan;
+  assert.equal(plan.status, "READY");
+  assert.deepEqual(plan.required.map((entry) => entry.id).sort(), [...expected.keys()].sort());
+  assert.deepEqual(plan.commands.sort(), [...expected.values()].sort());
 });
 
 test("cambio CSS no dispara E2E general", async (t) => {

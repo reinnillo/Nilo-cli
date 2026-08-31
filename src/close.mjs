@@ -59,6 +59,7 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     expected: await currentSnapshot(root, id),
     audit,
     findings,
+    finding_warnings: findingReport.warnings,
     validation_scope: "candidate-diff-and-direct-acceptance-only",
     global_health_effect: "none",
     previous_receipt_sha256: await latestReceiptHash(paths),
@@ -78,6 +79,7 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   const safe = safeRelativePath(proposalPath, "proposal");
   const proposal = await readJson(underRoot(root, safe));
   const errors = [];
+  const warnings = [];
   if (proposal.body_sha256 !== sha256(proposal.body)) errors.push("body_sha256 no coincide");
   const body = proposal.body;
   const snapshot = await currentSnapshot(root, body.work_item_id);
@@ -90,6 +92,7 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   }
   const findingReport = await verifyFindings(root, body.work_item_id);
   if (!findingReport.ok) errors.push(...findingReport.errors.map((error) => `finding: ${error}`));
+  warnings.push(...findingReport.warnings.map((warning) => `finding: ${warning}`));
   const currentFindings = [];
   for (const entry of findingReport.findings) {
     currentFindings.push({ path: entry.path, sha256: sha256(await readFile(underRoot(root, entry.path))) });
@@ -97,7 +100,7 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   if (JSON.stringify(currentFindings) !== JSON.stringify(body.findings ?? [])) errors.push("set de findings cambio despues de preparar el cierre");
   const unexpectedDirty = dirtyPaths(root).filter((path) => !path.startsWith(".harness/"));
   if (unexpectedDirty.length) errors.push(`hay cambios de producto sin commit: ${unexpectedDirty.join(", ")}`);
-  if (errors.length || !apply) return { applied: false, valid: errors.length === 0, errors, proposal: safe };
+  if (errors.length || !apply) return { applied: false, valid: errors.length === 0, errors, warnings, proposal: safe };
 
   const runId = `close-${Date.now().toString(36)}`;
   await recordHistory({ project: root, id: body.work_item_id, role: "orchestrator", outcome: "PASS", runId, agentId: body.owner, evidence: [safe, ...(body.audit ? [body.audit.path] : [])] });
@@ -112,6 +115,7 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
     proposal: { path: safe, sha256: sha256(await readFile(underRoot(root, safe))) },
     audit: body.audit,
     findings: body.findings,
+    finding_warnings: warnings,
     previous_receipt_sha256: body.previous_receipt_sha256,
     closed_at: new Date().toISOString(),
   };
@@ -119,5 +123,5 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   await mkdir(paths.sessions, { recursive: true });
   const receiptPath = join(paths.sessions, `${runId}-${basename(safe, ".json")}.json`);
   await writeJsonAtomic(receiptPath, receipt);
-  return { applied: true, valid: true, errors: [], receipt: receiptPath };
+  return { applied: true, valid: true, errors: [], warnings, receipt: receiptPath };
 }

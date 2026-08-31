@@ -36,13 +36,15 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".harness/schema/telemetry.schema.json"));
   assert.ok(result.created.includes(".harness/schema/knowledge.schema.json"));
   assert.ok(result.created.includes(".harness/schema/knowledge-catalog.schema.json"));
+  assert.ok(result.created.includes(".harness/schema/finding-verification.schema.json"));
   assert.ok(result.created.includes(".harness/knowledge/config.json"));
+  assert.ok(result.created.includes(".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"));
   assert.ok(result.created.includes("CLAUDE.md"));
   assert.match(await readFile(join(root, ".harness", "docs", "PROJECT.md"), "utf8"), /Example/);
   assert.equal((await doctor(root)).ok, true);
   assert.equal(
     result.created.filter((path) => path.startsWith(".harness/docs/")).length,
-    documentationProfiles.standard.length,
+    documentationProfiles.standard.length + 1,
   );
   for (const document of documentationProfiles.standard) {
     const source = await readFile(join(root, ".harness", "docs", document), "utf8");

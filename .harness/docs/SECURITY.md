@@ -13,6 +13,8 @@ LAST-VERIFIED: 2026-08-30
 - La fuente no puede autodeclarar confianza. Harness asigna `UNTRUSTED`; sólo una revisión humana produce `REVIEWED`.
 - Ningún resumen, evidencia u output no confiable se interpola en el contexto efectivo.
 - Toda ejecución externa requiere aprobación exacta, expirable, ligada al candidato y consumible una vez.
+- Antes de cualquier spawn la aprobación queda duramente `RESERVED` y después `EXECUTING`. Un error o
+  resultado incierto termina en `FAILED_UNCERTAIN`; ninguno de esos estados puede volver a `APPROVED`.
 - `shell:true`, entorno heredado y credenciales ambientales quedan prohibidos.
 - Red denegada por defecto; ausencia de enforcement produce `NETWORK-ISOLATION-UNAVAILABLE`.
 - Connector desconocido, modificado, revocado o con revisión vencida queda bloqueado.
@@ -23,5 +25,10 @@ La detección de prompt injection es telemetría auxiliar, nunca una frontera de
 de salida, mínimo privilegio, aprobación humana y aislamiento determinista deben resistir aunque el modelo
 obedezca por completo al contenido atacante.
 
-Backups y receipts usan SHA-256. Migraciones verifican el backup antes de escribir, reconcilian manifest
-y ofrecen rollback explícito. No se guardan secretos en proposals, logs, evidencia o documentación.
+Backups y receipts usan SHA-256. El rollback valida schema, liga el manifest al proyecto invocante y sólo
+acepta `target_root`, `relative_path` y `backup_path` contenidos en las autoridades declaradas y verificadas.
+Recalcular el hash de un manifest malicioso no evita esos controles estructurales.
+
+Cada run de storage limita registros, proyectos, directorios, entradas de cola, bytes y deadline. Al alcanzar
+un límite deja la entrada original pendiente y registra `truncated`, uso y backpressure en el receipt.
+No se guardan secretos en proposals, logs, evidencia o documentación.

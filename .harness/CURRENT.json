@@ -1,13 +1,13 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-08-30T16:18:46.525Z",
+  "updated_at": "2026-08-31T15:08:47.486Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
-  "status": "IN_PROGRESS",
-  "goal": "Implementar Project Harness 2.0 con aislamiento de datos no confiables, aprobación exacta de ejecuciones, red denegada por defecto, gobierno de conectores y migración transaccional",
+  "status": "AWAITING_AUDIT",
+  "goal": "Publicar Project Harness 2.0.1 corrigiendo replay de aprobaciones, containment de rollback, límites de storage y deadlock de roles de auditoría",
   "human_gate": null,
-  "work_item_id": "UPGRADE-2.0.0"
+  "work_item_id": "PATCH-2.0.1"
 }

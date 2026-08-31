@@ -1,6 +1,6 @@
 {
   "$schema": "./schema/config.schema.json",
-  "schema_version": "2.0.0",
+  "schema_version": "2.0.1",
   "project": {
     "name": "Project Harness"
   },
@@ -95,7 +95,44 @@
     "executable_work_requires_approval": true
   },
   "quality": {
-    "validations": [],
+    "validations": [
+      {
+        "id": "npm-test",
+        "category": "unit",
+        "scope": ".",
+        "command": "npm test"
+      },
+      {
+        "id": "package-dry-run",
+        "category": "build",
+        "scope": ".",
+        "command": "npm pack --dry-run"
+      },
+      {
+        "id": "diff-check",
+        "category": "harness",
+        "scope": ".",
+        "command": "git diff --check"
+      },
+      {
+        "id": "security-boundary",
+        "category": "security",
+        "scope": ".",
+        "command": "node --test test/security-boundary.test.mjs"
+      },
+      {
+        "id": "harness-validate",
+        "category": "integration",
+        "scope": ".",
+        "command": "node ./bin/project-harness.mjs validate --project ."
+      },
+      {
+        "id": "roles-doctor",
+        "category": "harness",
+        "scope": ".",
+        "command": "node ./bin/project-harness.mjs roles:doctor --project ."
+      }
+    ],
     "scheduler": {
       "max_concurrency": 4,
       "max_cpu_units": 4,

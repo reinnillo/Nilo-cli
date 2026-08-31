@@ -1,27 +1,25 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: UPGRADE-2.0.0
-STATUS: IN_PROGRESS
+WORK-ITEM: PATCH-2.0.1
+STATUS: AWAITING_AUDIT
 RISK: critical
 HUMAN-GATE: none
 
 ## Objetivo
 
-Implementar Project Harness 2.0 con aislamiento de datos no confiables, aprobación exacta de ejecuciones, red denegada por defecto, gobierno de conectores y migración transaccional
+Publicar Project Harness 2.0.1 corrigiendo replay de aprobaciones, containment de rollback, límites de storage y deadlock de roles de auditoría
 
 ## Read-set
 
-- `**`
+- `.harness/**`
+- `src/**`
+- `templates/**`
+- `test/**`
 
 ## Write-set
 
-- `.github/**`
 - `.harness/**`
-- `AGENTS.md`
-- `CLAUDE.md`
 - `README.md`
-- `bin/**`
-- `docs/**`
 - `package.json`
 - `src/**`
 - `templates/**`
@@ -29,11 +27,11 @@ Implementar Project Harness 2.0 con aislamiento de datos no confiables, aprobaci
 
 ## Aceptación
 
-- `Contenido no confiable nunca se convierte en instrucciones ni acciones`
-- `Todo proceso externo requiere aprobación humana exacta, vigente y de un solo uso`
-- `La red queda denegada por defecto y los conectores requieren revisión`
-- `Migración 1.5-1.9 ofrece preview, backup verificable, apply idempotente, manifest y rollback`
-- `Standalone y ecosystem conservan compatibilidad`
+- `Una aprobación queda reservada antes de ejecutar y nunca puede reusarse tras resultado incierto`
+- `Rollback sólo puede leer backups y escribir targets contenidos en autoridades permitidas`
+- `Storage limita registros, proyectos, directorios, bytes y tiempo por ejecución con backpressure trazable`
+- `assigned_role no bloquea auditor, security retest u orchestrator en sus fases`
+- `Version, tag, tarball, checksum y documentación publican 2.0.1 sin sobrescribir 2.0.0`
 
 ## Pruebas
 

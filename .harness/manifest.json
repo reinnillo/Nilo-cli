@@ -2,7 +2,7 @@
   "schema_version": "2.0.0",
   "product": {
     "name": "portable-project-harness",
-    "version": "2.0.0"
+    "version": "2.0.1"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
   "docs_root": ".harness/docs",
@@ -24,12 +24,12 @@
     },
     {
       "path": ".harness/config.json",
-      "sha256": "56c8f8ad08906d64222dfc645047f418e127ada57bcfcce776c32af3e8734189",
+      "sha256": "23c80ec9d726c1a47c4072d3b3fbd323fd5b636b1f059cf8b28662097636ccf1",
       "kind": "harness"
     },
     {
       "path": ".harness/connectors/catalog.json",
-      "sha256": "cdb1896ac10228720fb0bf0b691368b0a694700634143da9c87c6b760d716b00",
+      "sha256": "16e6cf17041d0cf83e24778c8046c5d3686833ed5624e9b4d0892899e040c9b4",
       "kind": "harness"
     },
     {
@@ -213,6 +213,11 @@
       "kind": "documentation"
     },
     {
+      "path": ".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md",
+      "sha256": "a4e6ab499cd84e3c2d0d739f7a2892b41658508fb6162ac442bb01e0535d84d0",
+      "kind": "documentation"
+    },
+    {
       "path": ".harness/docs/UX_RESEARCH.md",
       "sha256": "cd515322b0ffa8c7499655c4ad50d098a4f19e98328129a71fe1dca599f6d9d4",
       "kind": "documentation"
@@ -224,12 +229,12 @@
     },
     {
       "path": ".harness/knowledge/config.json",
-      "sha256": "62db047aa28ba11fba9c68c7128a2c6d6f45f51191f058d538180164369b4a58",
+      "sha256": "aa318b44f0dbffe0965b0dc0715f8a8ce1d731ad34befb89cf0fefae1e5298e4",
       "kind": "harness"
     },
     {
       "path": ".harness/knowledge/project/catalog.json",
-      "sha256": "cdb1896ac10228720fb0bf0b691368b0a694700634143da9c87c6b760d716b00",
+      "sha256": "16e6cf17041d0cf83e24778c8046c5d3686833ed5624e9b4d0892899e040c9b4",
       "kind": "harness"
     },
     {
@@ -418,8 +423,13 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/schema/backup-manifest.schema.json",
+      "sha256": "2943c74e9b9e98467570bb98b718242b3468a7c101e13c3ad46b4cb8bfe11cc1",
+      "kind": "harness"
+    },
+    {
       "path": ".harness/schema/config.schema.json",
-      "sha256": "abe6fed089dcdd3697f849a0deaa11afcab11e9b30c2cd47f0e95045f08f461a",
+      "sha256": "fa800e621491775b84fcb31531f6cbcf3b0e9db81bb6475eaeade08f7767050c",
       "kind": "harness"
     },
     {
@@ -439,7 +449,7 @@
     },
     {
       "path": ".harness/schema/execution-approval.schema.json",
-      "sha256": "0dac3264d2a592d6d8c55d09c490f3cbe5c1b94f0252c1fdeb0aa0b23837c7ab",
+      "sha256": "06797c52d56098ed7457f61733bb867f154c6c248d082962b1072662ad18f1b9",
       "kind": "harness"
     },
     {
@@ -448,8 +458,13 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/schema/finding-verification.schema.json",
+      "sha256": "21819f18385ec9b407d38953fe74f81b02bc236b3937495a03a637faf8f58f05",
+      "kind": "harness"
+    },
+    {
       "path": ".harness/schema/finding.schema.json",
-      "sha256": "8144a409a33c4bf08c7e8c78829c7e032612746c099b7ef9f78f0444cfa5f23a",
+      "sha256": "5e79c3a9d55934c71d5ad51d78c97288f3c9c271f9cc544dc622e48972993d8c",
       "kind": "harness"
     },
     {
@@ -483,6 +498,11 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/schema/storage-config.schema.json",
+      "sha256": "585893092b13bc06f80d46dc30da754ab423456621c63e1c839e2169173d11a9",
+      "kind": "harness"
+    },
+    {
       "path": ".harness/schema/storage-record.schema.json",
       "sha256": "a9c42e816c372873eafd110cfc21fd184ebe3a5318f0e2c2b8ad2a762bb863be",
       "kind": "harness"
@@ -509,12 +529,12 @@
     },
     {
       "path": ".harness/storage/config.json",
-      "sha256": "06bdee2d37d4fe3b0ac761381dadf929358bedfdc9aa4bffe547a90191d0beae",
+      "sha256": "158bfe77ea84ebd4051a9e0c602539fc9689b76ced008c598d8afb2aba602d62",
       "kind": "harness"
     },
     {
       "path": ".harness/storage/index/records.json",
-      "sha256": "c4065e19e10eaeb7c1f476f3f8e4feebb2184c06e1d48560e89495900d34eda4",
+      "sha256": "f7a25e6ebc88104026c19757d7531346fd3574f3cfc059039afe900ce6165d2c",
       "kind": "harness"
     },
     {

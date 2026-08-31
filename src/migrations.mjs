@@ -1,22 +1,26 @@
-import { copyFile, mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
-import { exists, resolveProject } from "./paths.mjs";
+import { exists, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 
-const TARGET_VERSION = "2.0.0";
-const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0"]);
+const TARGET_VERSION = "2.0.1";
+const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1"]);
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
-function storageConfig(scope) {
-  return { schema_version: TARGET_VERSION, scope, intake: { enabled: true, max_signal_bytes: 1048576,
-    deduplication: "stable-fingerprint", trust_assignment: "harness-untrusted" },
-  investigation: { mode: "deterministic-read-only", max_scan_files: 2000, raw_content_in_context: false },
-  automation: { enabled: false, interval_seconds: 60 }, retention: { resolved_days: 90, raw_evidence_days: 30 } };
+async function storageConfig(path, scope) {
+  const current = (await exists(path)) ? await readJson(path) : {};
+  return { ...current, schema_version: TARGET_VERSION, scope,
+    intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint", trust_assignment: "harness-untrusted", ...(current.intake ?? {}) },
+    investigation: { mode: "deterministic-read-only", max_scan_files: 2000, raw_content_in_context: false, ...(current.investigation ?? {}) },
+    limits: { max_records_per_run: 100, max_projects_per_run: 100, max_directories_per_run: 5000,
+      max_queue_entries_per_run: 1000, max_bytes_per_run: 10485760, deadline_ms: 30000, ...(current.limits ?? {}) },
+    automation: { enabled: false, interval_seconds: 60, ...(current.automation ?? {}) },
+    retention: { resolved_days: 90, raw_evidence_days: 30, ...(current.retention ?? {}) } };
 }
 
 function transformConfig(config) {
@@ -66,6 +70,31 @@ function target(root, path, content, kind = "harness", label = "project") {
   return { root, label, path: join(root, path), relative_path: normalized(path), content: Buffer.isBuffer(content) ? content : Buffer.from(content), kind };
 }
 
+async function findingLifecycleTargets(root) {
+  const directory = join(root, ".harness", "runtime", "findings");
+  if (!(await exists(directory))) return [];
+  const targets = [];
+  for (const unit of await readdir(directory, { withFileTypes: true })) {
+    if (!unit.isDirectory()) continue;
+    const unitDirectory = join(directory, unit.name);
+    for (const file of await readdir(unitDirectory, { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      const path = join(unitDirectory, file.name);
+      const finding = await readJson(path);
+      if ((finding.lifecycle === undefined) !== (finding.lifecycle_sha256 === undefined)) {
+        throw new Error(`finding lifecycle incompleto: ${unit.name}/${file.name}`);
+      }
+      const migrated = finding.lifecycle === undefined
+        ? { ...finding, lifecycle: { status: "OPEN", resolution: null } }
+        : finding;
+      if (migrated.lifecycle_sha256 === undefined) migrated.lifecycle_sha256 = sha256(migrated.lifecycle);
+      targets.push(target(root, `.harness/runtime/findings/${unit.name}/${file.name}`,
+        `${JSON.stringify(migrated, null, 2)}\n`, "runtime-state"));
+    }
+  }
+  return targets;
+}
+
 async function buildTargets(discovery, config) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".harness/docs" };
@@ -75,15 +104,19 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/schema/config.schema.json", await renderTemplate("harness/config.schema.json", context)),
     target(discovery.project, ".harness/schema/knowledge.schema.json", await renderTemplate("harness/knowledge.schema.json", context)),
     target(discovery.project, ".harness/schema/storage-record.schema.json", await renderTemplate("harness/storage-record.schema.json", context)),
+    target(discovery.project, ".harness/schema/storage-config.schema.json", await renderTemplate("harness/storage-config.schema.json", context)),
     target(discovery.project, ".harness/schema/knowledge-catalog.schema.json", await renderTemplate("harness/knowledge-catalog.schema.json", context)),
     target(discovery.project, ".harness/schema/connector-catalog.schema.json", await renderTemplate("harness/connector-catalog.schema.json", context)),
     target(discovery.project, ".harness/schema/execution-proposal.schema.json", await renderTemplate("harness/execution-proposal.schema.json", context)),
     target(discovery.project, ".harness/schema/execution-approval.schema.json", await renderTemplate("harness/execution-approval.schema.json", context)),
+    target(discovery.project, ".harness/schema/backup-manifest.schema.json", await renderTemplate("harness/backup-manifest.schema.json", context)),
     target(discovery.project, ".harness/schema/role-catalog.schema.json", await renderTemplate("harness/role-catalog.schema.json", context)),
     target(discovery.project, ".harness/schema/agent-session.schema.json", await renderTemplate("harness/agent-session.schema.json", context)),
     target(discovery.project, ".harness/schema/delegation.schema.json", await renderTemplate("harness/delegation.schema.json", context)),
     target(discovery.project, ".harness/schema/work-item.schema.json", await renderTemplate("harness/work-item.schema.json", context)),
-    target(discovery.project, ".harness/storage/config.json", `${JSON.stringify(storageConfig("PROJECT"), null, 2)}\n`),
+    target(discovery.project, ".harness/schema/finding.schema.json", await renderTemplate("harness/finding.schema.json", context)),
+    target(discovery.project, ".harness/schema/finding-verification.schema.json", await renderTemplate("harness/finding-verification.schema.json", context)),
+    target(discovery.project, ".harness/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.project, ".harness/storage/config.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, ".harness/storage/index/records.json", `${JSON.stringify(await transformedIndex(join(discovery.project, ".harness/storage/index/records.json")), null, 2)}\n`),
     target(discovery.project, ".harness/storage/.gitignore", "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n"),
     target(discovery.project, ".harness/connectors/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".harness/connectors/catalog.json"), "PROJECT"), null, 2)}\n`),
@@ -93,7 +126,9 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
     target(discovery.project, ".harness/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
     target(discovery.project, ".harness/ROLES.md", await renderTemplate("harness/ROLES.md", context)),
+    target(discovery.project, ".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
+  targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {
     targets.push(target(discovery.project, `.harness/prompts/${role}.md`, await renderTemplate(`prompts/${role}.md`, context)));
     for (const provider of PROVIDER_IDS) targets.push(target(discovery.project, `.harness/profiles/${provider}/${role}.md`,
@@ -104,7 +139,7 @@ async function buildTargets(discovery, config) {
     `${JSON.stringify(await transformedKnowledgeConfig(projectKnowledgeConfig, discovery.project), null, 2)}\n`));
   if (discovery.config.mode === "ecosystem" && discovery.authority !== discovery.project) {
     targets.push(
-      target(discovery.authority, ".harness/storage/config.json", `${JSON.stringify(storageConfig("ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
+      target(discovery.authority, ".harness/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.authority, ".harness/storage/config.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
       target(discovery.authority, ".harness/storage/index/records.json", `${JSON.stringify(await transformedIndex(join(discovery.authority, ".harness/storage/index/records.json")), null, 2)}\n`, "harness", "authority"),
       target(discovery.authority, ".harness/storage/.gitignore", "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", "harness", "authority"),
       target(discovery.authority, ".harness/connectors/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.authority, ".harness/connectors/catalog.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
@@ -140,8 +175,8 @@ async function buildManifest(root, targets) {
   const manifest = (await exists(path)) ? await readJson(path) : { schema_version: "2.0.0", product: {}, installed_at: new Date().toISOString(), docs_root: ".harness/docs", managed: [] };
   manifest.schema_version = "2.0.0";
   manifest.product = { name: PRODUCT_NAME, version: VERSION };
-  manifest.managed ??= [];
-  for (const item of targets.filter((candidate) => candidate.root === root)) {
+  manifest.managed = (manifest.managed ?? []).filter((entry) => !entry.path.startsWith(".harness/runtime/findings/"));
+  for (const item of targets.filter((candidate) => candidate.root === root && candidate.kind !== "runtime-state")) {
     const digest = sha256(item.content);
     const entry = manifest.managed.find((candidate) => candidate.path === item.relative_path);
     if (entry) Object.assign(entry, { sha256: digest, kind: item.kind });
@@ -170,7 +205,7 @@ export async function planUpgrade({ project = "." } = {}) {
     actions.push({ label: item.label, root: item.root, path: item.relative_path, action: before === after ? "noop" : before ? "update" : "create",
       before_sha256: before, after_sha256: after, kind: item.kind });
   }
-  const planBody = { schema_version: TARGET_VERSION, migration: "1.5-1.9-to-2.0", project: discovery.project,
+  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.0.1", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody, plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets };
 }
@@ -192,21 +227,94 @@ async function createBackup(plan) {
     entries.push({ label: item.label, target_root: item.root, relative_path: item.relative_path, existed,
       source_sha256: existed ? digest : null, backup_path: existed ? normalized(relative(backupRoot, backupPath)) : null, backup_sha256: digest });
   }
-  const body = { schema_version: TARGET_VERSION, backup_id: backupId, migration_plan_sha256: plan.plan_sha256,
-    created_at: new Date().toISOString(), entries };
+  const body = { schema_version: TARGET_VERSION, backup_id: backupId, project: plan.project, mode: plan.mode,
+    authority_roots: [...new Set(plan._targets.map((item) => resolve(item.root)))].sort(),
+    migration_plan_sha256: plan.plan_sha256, created_at: new Date().toISOString(), entries };
   const manifest = { ...body, manifest_sha256: sha256(body) };
   await writeJsonAtomic(join(backupRoot, "backup-manifest.json"), manifest);
   await verifyBackup(backupRoot);
   return { backupRoot, manifest };
 }
 
-export async function verifyBackup(backupRoot) {
+function samePath(left, right) {
+  const a = resolve(left); const b = resolve(right);
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function assertContained(root, path, label) {
+  const child = relative(resolve(root), resolve(path));
+  if (!child || child.startsWith("..") || isAbsolute(child)) {
+    if (!child) return resolve(path);
+    throw new Error(`${label} fuera de la raíz permitida`);
+  }
+  return resolve(path);
+}
+
+async function assertPhysicalContainment(root, path, label) {
+  const lexical = assertContained(root, path, label);
+  let existing = lexical;
+  while (!(await exists(existing))) {
+    const parent = dirname(existing);
+    if (parent === existing) throw new Error(`${label} sin ancestro verificable`);
+    existing = parent;
+  }
+  const [physicalRoot, physicalExisting] = await Promise.all([realpath(root), realpath(existing)]);
+  assertContained(physicalRoot, physicalExisting, `${label} mediante symlink`);
+  return lexical;
+}
+
+async function validateBackupManifest(manifest, backupRoot, { project = null, allowedRoots = null } = {}) {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("backup manifest inválido");
+  for (const field of ["schema_version", "backup_id", "project", "mode", "migration_plan_sha256", "created_at", "entries", "authority_roots", "manifest_sha256"]) {
+    if (!(field in manifest)) throw new Error(`backup manifest sin ${field}`);
+  }
+  if (manifest.schema_version !== TARGET_VERSION || !isAbsolute(manifest.project)) throw new Error("backup manifest schema/project inválido");
+  if (!new Set(["standalone", "ecosystem"]).has(manifest.mode)) throw new Error("backup manifest mode inválido");
+  if (!Array.isArray(manifest.authority_roots) || !manifest.authority_roots.length || manifest.authority_roots.some((root) => !isAbsolute(root))) {
+    throw new Error("backup manifest authority_roots inválido");
+  }
+  if (!Array.isArray(manifest.entries)) throw new Error("backup manifest entries inválido");
+  const expectedBackupBase = join(resolve(manifest.project), ".harness", "runtime", "upgrades", TARGET_VERSION);
+  await assertPhysicalContainment(expectedBackupBase, backupRoot, "backupRoot");
+  if (project && !samePath(manifest.project, project)) throw new Error("backup pertenece a otro proyecto");
+  const manifestRoots = manifest.authority_roots.map((root) => resolve(root));
+  if (!manifestRoots.some((root) => samePath(root, manifest.project))) throw new Error("backup no autoriza project root");
+  if (manifest.mode === "standalone" && manifestRoots.length !== 1) throw new Error("backup standalone contiene autoridades extra");
+  if (allowedRoots) {
+    for (const root of manifestRoots) if (!allowedRoots.some((allowed) => samePath(root, allowed))) throw new Error(`target_root fuera de autoridad permitida: ${root}`);
+  }
+  const targets = new Set(); const backups = new Set();
+  for (const entry of manifest.entries) {
+    if (!entry || typeof entry !== "object" || !isAbsolute(entry.target_root) || !manifestRoots.some((root) => samePath(root, entry.target_root))) {
+      throw new Error("backup entry target_root inválido");
+    }
+    const relativePath = safeRelativePath(entry.relative_path, "relative_path");
+    const targetPath = underRoot(entry.target_root, relativePath);
+    await assertPhysicalContainment(entry.target_root, targetPath, "target");
+    const targetKey = `${resolve(entry.target_root)}\0${relativePath}`.toLowerCase();
+    if (targets.has(targetKey)) throw new Error(`backup target duplicado: ${relativePath}`);
+    targets.add(targetKey);
+    if (typeof entry.existed !== "boolean") throw new Error(`backup entry existed inválido: ${relativePath}`);
+    if (entry.existed) {
+      const backupPath = safeRelativePath(entry.backup_path, "backup_path");
+      const sourcePath = underRoot(backupRoot, backupPath);
+      await assertPhysicalContainment(backupRoot, sourcePath, "backup_path");
+      if (backups.has(backupPath.toLowerCase())) throw new Error(`backup_path duplicado: ${backupPath}`);
+      backups.add(backupPath.toLowerCase());
+      if (!/^[a-f0-9]{64}$/.test(entry.backup_sha256 ?? "")) throw new Error(`backup hash inválido: ${relativePath}`);
+      if (entry.source_sha256 !== entry.backup_sha256) throw new Error(`source/backup hash no coincide: ${relativePath}`);
+    } else if (entry.backup_path !== null || entry.backup_sha256 !== null) throw new Error(`backup inexistente con payload: ${relativePath}`);
+  }
+}
+
+export async function verifyBackup(backupRoot, options = {}) {
   const manifest = await readJson(join(backupRoot, "backup-manifest.json"));
+  await validateBackupManifest(manifest, backupRoot, options);
   const { manifest_sha256, ...body } = manifest;
   if (sha256(body) !== manifest_sha256) throw new Error("backup manifest modificado");
   for (const entry of manifest.entries) {
     if (!entry.existed) continue;
-    const path = join(backupRoot, entry.backup_path);
+    const path = underRoot(backupRoot, safeRelativePath(entry.backup_path, "backup_path"));
     if (!(await exists(path)) || sha256(await readFile(path)) !== entry.backup_sha256) throw new Error(`backup corrupto: ${entry.relative_path}`);
   }
   return { ok: true, entries: manifest.entries.length, manifest_sha256 };
@@ -245,25 +353,27 @@ function resolveBackupRoot(project, backup) {
 
 export async function rollbackUpgrade({ project = ".", backup, apply = false } = {}) {
   const root = await resolveProject(project);
+  const discovery = await discoverKnowledge(root);
   const backupRoot = resolveBackupRoot(root, backup);
-  await verifyBackup(backupRoot);
+  const allowedRoots = [discovery.project, ...(discovery.config.mode === "ecosystem" ? [discovery.authority] : [])];
+  await verifyBackup(backupRoot, { project: root, allowedRoots });
   const manifest = await readJson(join(backupRoot, "backup-manifest.json"));
-  const actions = manifest.entries.map((entry) => ({ target: join(entry.target_root, entry.relative_path), action: entry.existed ? "restore" : "remove-created",
+  const actions = manifest.entries.map((entry) => ({ target: underRoot(entry.target_root, safeRelativePath(entry.relative_path, "relative_path")), action: entry.existed ? "restore" : "remove-created",
     expected_sha256: entry.backup_sha256 }));
   if (!apply) return { applied: false, backup: backupRoot, actions };
-  await restoreBackup(backupRoot);
+  await restoreBackup(backupRoot, { project: root, allowedRoots });
   const receipt = { schema_version: TARGET_VERSION, backup: backupRoot, rolled_back_at: new Date().toISOString(), actions };
   await writeJsonAtomic(join(backupRoot, "rollback-receipt.json"), receipt);
   return { applied: true, backup: backupRoot, actions, receipt };
 }
 
-async function restoreBackup(backupRoot) {
-  await verifyBackup(backupRoot);
+async function restoreBackup(backupRoot, options = {}) {
+  await verifyBackup(backupRoot, options);
   const manifest = await readJson(join(backupRoot, "backup-manifest.json"));
   for (const entry of [...manifest.entries].reverse()) {
-    const targetPath = join(entry.target_root, entry.relative_path);
+    const targetPath = underRoot(entry.target_root, safeRelativePath(entry.relative_path, "relative_path"));
     if (entry.existed) {
-      const source = join(backupRoot, entry.backup_path);
+      const source = underRoot(backupRoot, safeRelativePath(entry.backup_path, "backup_path"));
       await writeBytesAtomic(targetPath, await readFile(source));
       if (sha256(await readFile(targetPath)) !== entry.backup_sha256) throw new Error(`rollback no verificable: ${entry.relative_path}`);
     } else await rm(targetPath, { force: true });

@@ -21,9 +21,15 @@ TODO: control, ubicación, propietario, prueba y frecuencia.
 
 - Todo proceso externo usa ejecutable y argumentos exactos, `shell=false`, entorno por allowlist y
   aprobación humana expirable, ligada al candidato, atómica y de un solo uso.
+- La aprobación se persiste como `RESERVED`/`EXECUTING` antes del spawn. Fallos inciertos terminan en
+  `FAILED_UNCERTAIN` y nunca permiten replay.
 - Red `deny`, `loopback` o `allowlist` exige enforcement verificable; sin runner compatible se falla cerrado.
 - Connectors desconocidos, modificados, revocados o con revisión vencida quedan bloqueados.
 - La detección de prompt injection es telemetría auxiliar, nunca la frontera de seguridad.
+- Rollback valida schema y containment contra el proyecto y autoridades ecosystem verificadas, incluso si
+  un atacante recalcula el hash del manifest.
+- Storage aplica límites por run a registros, proyectos, directorios, queue, bytes y deadline, con
+  backpressure explícito en receipts.
 
 ## Security adversary L5
 

@@ -30,6 +30,11 @@ ejecutar `project-harness knowledge:reconcile` y resolverla antes de implementar
 - Tratar la validación completa del arnés como salud global no vinculante para el candidato.
 - Enviar fallos relacionados a una unit responsable mediante `RELATED-FOLLOW-UP`; registrar fallos
   realmente ajenos como `UNRELATED-EVIDENCE`, sin deuda abierta.
+- Drift de evidencia en `UNRELATED-EVIDENCE` es warning no bloqueante; el mismo drift en
+  `DIRECT-CANDIDATE` o `RELATED-FOLLOW-UP` bloquea. La estructura del finding nunca se degrada a warning.
+- `DIRECT-CANDIDATE` usa lifecycle firmado: nace `OPEN` y sólo el auditor con claim activo puede
+  cambiarlo una vez a `RESOLVED`, ligado al candidato limpio, plan READY, run auditor PASS y evidencia
+  nueva exactos. OPEN bloquea PASS/validate/close; drift del retest o resolución siempre bloquea.
 - Registrar decisiones transversales en un ADR.
 
 ## Cierre

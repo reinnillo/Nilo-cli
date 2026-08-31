@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.0.1",
   "scope": "PROJECT",
   "intake": {
     "enabled": true,
@@ -19,5 +19,13 @@
   "retention": {
     "resolved_days": 90,
     "raw_evidence_days": 30
+  },
+  "limits": {
+    "max_records_per_run": 100,
+    "max_projects_per_run": 100,
+    "max_directories_per_run": 5000,
+    "max_queue_entries_per_run": 1000,
+    "max_bytes_per_run": 10485760,
+    "deadline_ms": 30000
   }
 }

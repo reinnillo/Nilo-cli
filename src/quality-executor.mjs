@@ -97,7 +97,7 @@ async function startSharedService(service, executionContext, runner) {
   if (!service?.id || !service.start_command || !service.ready_url || !Number.isInteger(service.startup_timeout_ms)) {
     throw new Error("service compartido requiere id, start_command, ready_url y startup_timeout_ms");
   }
-  const child = spawnQualityService(executionContext, `service:${service.id}:start`, runner);
+  const child = await spawnQualityService(executionContext, `service:${service.id}:start`, runner);
   const deadline = Date.now() + service.startup_timeout_ms;
   let lastError = "sin respuesta";
   while (Date.now() < deadline) {
@@ -165,7 +165,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   if (budgetJustification && (typeof budgetJustification.reason !== "string" || !Array.isArray(budgetJustification.new_validations))) {
     throw new Error("budget justification requiere reason y new_validations");
   }
-  const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval });
+  const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId });
   const scheduler = (await readHarnessConfig(root)).quality?.scheduler ?? {};
   const dag = buildValidationDag(selected, { max_concurrency: scheduler.max_concurrency, cpu_units: scheduler.max_cpu_units, memory_mb: scheduler.max_memory_mb });
   const paths = harnessPaths(root);
@@ -174,6 +174,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const results = [];
   const resultById = new Map();
   const services = new Map();
+  let uncertain = true;
   try {
   for (const layer of dag.layers) {
     for (const id of layer) {
@@ -230,12 +231,13 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     results.push(...layerResults);
     for (const result of layerResults) resultById.set(result.id, result);
   }
+    uncertain = false;
   } finally {
     let stopError = null;
     try {
       for (const { definition, child } of [...services.values()].reverse()) await stopSharedService(definition, child, executionContext, executionRunner);
     } catch (error) { stopError = error; }
-    await consumeQualityExecutionApproval(executionContext, runId);
+    await consumeQualityExecutionApproval(executionContext, runId, { uncertain: uncertain || Boolean(stopError) });
     if (stopError) throw stopError;
   }
   const report = { schema_version: "1.4.0", ok: results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,

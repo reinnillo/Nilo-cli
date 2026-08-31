@@ -10,7 +10,7 @@ import { executeQualityPlan, loadJustifications } from "./quality-executor.mjs";
 import { collectMetrics } from "./metrics.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
 import { closeProject, prepareClose } from "./close.mjs";
-import { createFinding, listFindings, verifyFindings } from "./findings.mjs";
+import { createFinding, listFindings, resolveFinding, verifyFindings } from "./findings.mjs";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "./security.mjs";
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
@@ -105,6 +105,7 @@ Uso:
   project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
   project-harness finding:list --id ID [--project PATH]
   project-harness finding:verify --id ID [--project PATH]
+  project-harness finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
   project-harness security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
   project-harness security:verify --security-authorization PATH [--id ID]
   project-harness audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
@@ -192,6 +193,7 @@ function parseArgs(args) {
     else if (arg === "--verdict") options.verdict = args[++index];
     else if (arg === "--auditor-agent") options.auditorAgent = args[++index];
     else if (arg === "--quality-plan") options.qualityPlan = args[++index];
+    else if (arg === "--quality-run") options.qualityRun = args[++index];
     else if (arg === "--finding-id") options.findingId = args[++index];
     else if (arg === "--classification") options.classification = args[++index];
     else if (arg === "--summary") options.summary = args[++index];
@@ -503,6 +505,11 @@ export async function runCli(args) {
     const report = await verifyFindings(options.project, options.id);
     printJson(report);
     if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "finding:resolve") {
+    printJson(await resolveFinding(options));
     return;
   }
 

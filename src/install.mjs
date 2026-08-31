@@ -40,7 +40,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "2.0.0",
+    schema_version: "2.0.1",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -236,6 +236,7 @@ export async function buildInstallPlan({
         content: await renderTemplate("harness/finding.schema.json", context),
         kind: "harness",
       },
+      { path: join(root, ".harness", "schema", "finding-verification.schema.json"), content: await renderTemplate("harness/finding-verification.schema.json", context), kind: "harness" },
       {
         path: join(root, ".harness", "schema", "security-authorization.schema.json"),
         content: await renderTemplate("harness/security-authorization.schema.json", context),
@@ -270,9 +271,11 @@ export async function buildInstallPlan({
       { path: join(root, ".harness", "schema", "delegation.schema.json"), content: await renderTemplate("harness/delegation.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "skill-catalog.schema.json"), content: await renderTemplate("harness/skill-catalog.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "storage-record.schema.json"), content: await renderTemplate("harness/storage-record.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "storage-config.schema.json"), content: await renderTemplate("harness/storage-config.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "connector-catalog.schema.json"), content: await renderTemplate("harness/connector-catalog.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "execution-proposal.schema.json"), content: await renderTemplate("harness/execution-proposal.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "execution-approval.schema.json"), content: await renderTemplate("harness/execution-approval.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "backup-manifest.schema.json"), content: await renderTemplate("harness/backup-manifest.schema.json", context), kind: "harness" },
       {
         path: join(root, ".harness", "ownership.json"),
         content: json(ownershipDocument()),
@@ -286,10 +289,11 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       { path: join(root, ".harness", "ROLES.md"), content: await renderTemplate("harness/ROLES.md", context), kind: "harness" },
+      { path: join(root, docsRoot, "UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"), content: await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), kind: "documentation" },
       { path: join(root, ".harness", "capabilities", "catalog.json"), content: json({ schema_version: "1.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
       { path: join(root, ".harness", "capabilities", "policy.json"), content: json({ schema_version: "1.0.0", canonical_authority: "harness-only", provider_mirrors: "generated-only", inventory_first: true, owner_approval_required: true, overwrite_existing: false }), kind: "harness" },
       { path: join(root, ".harness", "connectors", "catalog.json"), content: json({ schema_version: "2.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
-      { path: join(root, ".harness", "storage", "config.json"), content: json({ schema_version: "2.0.0", scope: "PROJECT", intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint", trust_assignment: "harness-untrusted" }, investigation: { mode: "deterministic-read-only", max_scan_files: 2000, raw_content_in_context: false }, automation: { enabled: false, interval_seconds: 60 }, retention: { resolved_days: 90, raw_evidence_days: 30 } }), kind: "harness" },
+      { path: join(root, ".harness", "storage", "config.json"), content: json({ schema_version: "2.0.1", scope: "PROJECT", intake: { enabled: true, max_signal_bytes: 1048576, deduplication: "stable-fingerprint", trust_assignment: "harness-untrusted" }, investigation: { mode: "deterministic-read-only", max_scan_files: 2000, raw_content_in_context: false }, limits: { max_records_per_run: 100, max_projects_per_run: 100, max_directories_per_run: 5000, max_queue_entries_per_run: 1000, max_bytes_per_run: 10485760, deadline_ms: 30000 }, automation: { enabled: false, interval_seconds: 60 }, retention: { resolved_days: 90, raw_evidence_days: 30 } }), kind: "harness" },
       { path: join(root, ".harness", "storage", ".gitignore"), content: "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", kind: "harness" },
       { path: join(root, ".harness", "storage", "index", "records.json"), content: json({ schema_version: "2.0.0", updated_at: null, records: [] }), kind: "harness" },
       {

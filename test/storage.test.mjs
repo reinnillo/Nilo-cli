@@ -126,10 +126,10 @@ test("upgrade 2.0 migra 1.6 con preview, backup verificable, manifest e idempote
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "1.6.0");
   const upgraded = await upgradeStorage({ project: data.root, apply: true });
   assert.equal(upgraded.applied, true);
-  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.0.0");
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.0.1");
   assert.equal((await verifyBackup(upgraded.backup)).ok, true);
   const manifest = JSON.parse(await readFile(join(data.root, ".harness", "manifest.json"), "utf8"));
-  assert.equal(manifest.product.version, "2.0.0");
+  assert.equal(manifest.product.version, "2.0.1");
   const second = await upgradeStorage({ project: data.root, apply: true });
   assert.equal(second.idempotent, true);
   assert.equal(second.backup, null);
@@ -137,6 +137,41 @@ test("upgrade 2.0 migra 1.6 con preview, backup verificable, manifest e idempote
   const validation = await validateProject(data.root);
   assert.equal(validation.ok, true);
   assert.equal(validation.warnings.some((warning) => warning.includes("managed modified: .harness/config.json")), false);
+});
+
+test("storage aplica backpressure durable por records, queue y bytes", async (t) => {
+  const data = await fixture("harness-storage-limits-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Limits", mode: "standalone", docsProfile: "minimal" }));
+  for (let index = 0; index < 3; index += 1) await submitSignal({ project: data.root, summary: `señal limitada número ${index}` });
+  const first = await processSignals({ project: data.root, limits: { max_records_per_run: 1, max_queue_entries_per_run: 2 } });
+  assert.equal(first.truncated, true);
+  assert.equal(first.usage.records, 1);
+  assert.ok(first.truncation_reasons.some((reason) => /max_records|max_queue/.test(reason)));
+  assert.equal(first.backpressure.active, true);
+  assert.equal(first.backpressure.pending_queue_entries, 2);
+  const bytes = await processSignals({ project: data.root, limits: { max_bytes_per_run: 1 } });
+  assert.equal(bytes.truncated, true);
+  assert.ok(bytes.truncation_reasons.includes("max_bytes_per_run"));
+  assert.equal(bytes.backpressure.pending_queue_entries, 2);
+  const drained = await processSignals({ project: data.root });
+  assert.equal(drained.local.processed.length + drained.local.duplicates.length, 2);
+});
+
+test("storage limita descubrimiento de proyectos, directorios y deadline por run", async (t) => {
+  const data = await fixture("harness-storage-discovery-limits-"); t.after(data.cleanup);
+  const serviceA = join(data.root, "service-a"); const serviceB = join(data.root, "service-b");
+  await mkdir(serviceA); await mkdir(serviceB);
+  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "limits", governanceRoot: "_governance" });
+  await applyInstallPlan(await buildInstallPlan({ project: serviceA, name: "A", mode: "ecosystem", docsProfile: "minimal" }));
+  await applyInstallPlan(await buildInstallPlan({ project: serviceB, name: "B", mode: "ecosystem", docsProfile: "minimal" }));
+  const projects = await processSignals({ project: serviceA, limits: { max_projects_per_run: 1 } });
+  assert.ok(projects.truncation_reasons.includes("max_projects_per_run"));
+  assert.equal(projects.usage.projects, 1);
+  const directories = await processSignals({ project: serviceA, limits: { max_directories_per_run: 1 } });
+  assert.ok(directories.truncation_reasons.includes("max_directories_per_run"));
+  const deadline = await processSignals({ project: serviceA, limits: { deadline_ms: 1 } });
+  assert.equal(deadline.truncated, true);
+  assert.ok(deadline.truncation_reasons.includes("deadline_ms"));
 });
 
 test("lifecycle resuelve una señal sin eliminar su evidencia", async (t) => {

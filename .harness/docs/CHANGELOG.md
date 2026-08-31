@@ -26,6 +26,15 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.0.1 — candidato
+
+- Reserva aprobaciones de execution y Quality antes del spawn; un resultado incierto queda terminal y no
+  puede repetirse.
+- Endurece rollback con schema, binding al proyecto y containment de targets y backups.
+- Añade presupuestos configurables de storage por run y receipts de truncamiento/backpressure.
+- Limita `assigned_role` a implementación para no bloquear auditor, security retest u orchestrator.
+- Migra 2.0.0 a 2.0.1 con preview, backup verificado, `--apply` e idempotencia.
+
 ## 2.0.0
 
 - Separa datos externos `UNTRUSTED` de instrucciones y excluye payloads crudos del contexto.

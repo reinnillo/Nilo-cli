@@ -41,6 +41,10 @@ async function activeClaims(paths, at = Date.now()) {
     const claim = await readJson(path);
     if (Date.parse(claim.expires_at) <= at) {
       await rename(path, join(paths.recovery, `${Date.now()}-${name}`));
+      const { item } = await getWorkItem(paths.root, claim.work_item_id);
+      if (item.status === "IN_PROGRESS") {
+        await updateWorkItem(paths.root, claim.work_item_id, { status: claim.previous_status ?? "READY" });
+      }
     } else {
       claims.push(claim);
     }
@@ -69,9 +73,12 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
+    const active = await activeClaims(paths);
     const { item } = await getWorkItem(root, id);
     if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
-    if (item.assigned_role && item.assigned_role !== role) throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
+    if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
+      throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
+    }
     for (const dependency of item.depends_on ?? []) {
       const prerequisite = (await getWorkItem(root, dependency)).item;
       if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
@@ -96,7 +103,6 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
       }
     }
     const effectiveWriteSet = role === "security-adversary" || role === "skill-curator" ? [] : item.write_set;
-    const active = await activeClaims(paths);
     const conflict = active.find((claim) => claim.work_item_id === id || writeSetsOverlap(effectiveWriteSet, claim.write_set));
     if (conflict) throw new Error(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner}`);
     const acquired = new Date();

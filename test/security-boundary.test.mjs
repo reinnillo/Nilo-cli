@@ -9,6 +9,7 @@ import { buildKnowledgeContext } from "../src/knowledge.mjs";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "../src/storage.mjs";
 import { approveExecutionProposal, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector } from "../src/connectors.mjs";
+import { sha256 } from "../src/json.mjs";
 
 function git(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -78,6 +79,40 @@ test("una aprobación no puede consumirse en paralelo", async (t) => {
   assert.equal(results.filter((entry) => entry.status === "fulfilled").length, 1);
   assert.equal(results.filter((entry) => entry.status === "rejected").length, 1);
   assert.match(results.find((entry) => entry.status === "rejected").reason.message, /ya está en uso|ya consumida/);
+});
+
+test("una excepción incierta después de reservar nunca permite replay", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-REPLAY",
+    command: 'node -e "process.exit(0)"', networkPolicy: "deny" });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
+  let attempts = 0;
+  const runner = { enforces_network: true, run: async () => { attempts += 1; throw new Error("runner disconnected after spawn"); } };
+  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true, runner }), /disconnected/);
+  const durable = JSON.parse(await readFile(join(data.root, approval.path), "utf8"));
+  assert.equal(durable.status, "FAILED_UNCERTAIN");
+  assert.ok(durable.reserved_at);
+  assert.ok(durable.execution_started_at);
+  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true, runner }), /reservada|consumida/);
+  assert.equal(attempts, 1);
+});
+
+test("una reserva huérfana se reconcilia a estado terminal seguro", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-RECOVER",
+    command: 'node -e "process.exit(0)"', networkPolicy: "deny" });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
+  const path = join(data.root, approval.path);
+  const value = JSON.parse(await readFile(path, "utf8"));
+  delete value.approval_sha256;
+  Object.assign(value, { status: "RESERVED", used_at: new Date().toISOString(), reserved_at: new Date().toISOString(), run_id: "orphaned-run" });
+  value.approval_sha256 = sha256(value);
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
+  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true,
+    runner: { enforces_network: true, run: async () => ({ exit_code: 0 }) } }), /reservada/);
+  const reconciled = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(reconciled.status, "FAILED_UNCERTAIN");
+  assert.ok(reconciled.reconciled_at);
 });
 
 test("el broker no hereda secretos ambientales y rechaza cambios posteriores a la aprobación", async (t) => {

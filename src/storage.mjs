@@ -15,6 +15,8 @@ const MAX_SIGNAL_BYTES = 1024 * 1024;
 const MAX_SCAN_FILES = 2000;
 const MAX_SUMMARY_CHARS = 16 * 1024;
 const UNTRUSTED = "UNTRUSTED";
+const DEFAULT_RUN_LIMITS = Object.freeze({ max_records_per_run: 100, max_projects_per_run: 100,
+  max_directories_per_run: 5000, max_queue_entries_per_run: 1000, max_bytes_per_run: 10 * 1024 * 1024, deadline_ms: 30_000 });
 
 async function exists(path) {
   try { await access(path, constants.F_OK); return true; } catch { return false; }
@@ -68,10 +70,11 @@ async function ensureStorageRoot(root, scope) {
   }
   if (!(await exists(paths.config))) {
     await writeJsonAtomic(paths.config, {
-      schema_version: "2.0.0",
+      schema_version: "2.0.1",
       scope,
       intake: { enabled: true, max_signal_bytes: MAX_SIGNAL_BYTES, deduplication: "stable-fingerprint" },
       investigation: { mode: "preliminary-read-only-then-agent", max_scan_files: MAX_SCAN_FILES },
+      limits: { ...DEFAULT_RUN_LIMITS },
       automation: { enabled: false, interval_seconds: 60 },
       retention: { resolved_days: 90, raw_evidence_days: 30 },
     });
@@ -146,13 +149,46 @@ function meaningfulTokens(summary) {
     .split(/[^a-z0-9_-]+/).filter((token) => token.length >= 4 && !new Set(["para", "como", "desde", "error", "log", "finding", "with", "that", "this"]).has(token)))].slice(0, 12);
 }
 
-async function relatedPaths(root, summary, maxFiles = MAX_SCAN_FILES) {
+function runBudget(config = {}, overrides = {}) {
+  const limits = { ...DEFAULT_RUN_LIMITS, ...(config.limits ?? {}), ...overrides };
+  for (const [name, value] of Object.entries(limits)) {
+    if (!Number.isInteger(value) || value < 1) throw new Error(`storage limit inválido ${name}: ${value}`);
+  }
+  const usage = { records: 0, projects: 0, directories: 0, queue_entries: 0, bytes: 0, elapsed_ms: 0 };
+  const reasons = new Set();
+  const started = Date.now();
+  const limitFor = { records: "max_records_per_run", projects: "max_projects_per_run", directories: "max_directories_per_run",
+    queue_entries: "max_queue_entries_per_run", bytes: "max_bytes_per_run" };
+  const mark = (reason) => { reasons.add(reason); return false; };
+  return {
+    limits, usage, reasons, started,
+    deadline() {
+      usage.elapsed_ms = Date.now() - started;
+      return usage.elapsed_ms >= limits.deadline_ms ? mark("deadline_ms") : true;
+    },
+    take(kind, amount = 1) {
+      if (!this.deadline()) return false;
+      const field = limitFor[kind];
+      if (usage[kind] + amount > limits[field]) return mark(field);
+      usage[kind] += amount; return true;
+    },
+    finish() { usage.elapsed_ms = Date.now() - started; return { limits, usage: { ...usage }, truncation_reasons: [...reasons].sort() }; },
+  };
+}
+
+async function readStorageConfig(paths) {
+  const value = JSON.parse(await readFile(paths.config, "utf8"));
+  return value;
+}
+
+async function relatedPaths(root, summary, maxFiles = MAX_SCAN_FILES, budget = null) {
   const tokens = meaningfulTokens(summary);
   if (!tokens.length) return [];
   const queue = [root];
   const matches = [];
   let scanned = 0;
   while (queue.length && scanned < maxFiles && matches.length < 12) {
+    if (budget && !budget.take("directories")) break;
     const directory = queue.shift();
     for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
       if (entry.isSymbolicLink() || SKIP.has(entry.name)) continue;
@@ -165,6 +201,7 @@ async function relatedPaths(root, summary, maxFiles = MAX_SCAN_FILES) {
       if (!score && [".md", ".js", ".mjs", ".ts", ".tsx", ".json", ".yaml", ".yml", ".py", ".php", ".go", ".sql"].includes(extname(entry.name).toLowerCase())) {
         const info = await stat(path).catch(() => null);
         if (info && info.size <= 128 * 1024) {
+          if (budget && !budget.take("bytes", info.size)) break;
           const text = (await readFile(path, "utf8").catch(() => "")).toLowerCase();
           score += tokens.filter((token) => text.includes(token)).length;
         }
@@ -191,15 +228,17 @@ async function quarantine(paths, input, reason) {
   return destination;
 }
 
-async function processInboxRoot(paths, projectRoot) {
+async function processInboxRoot(paths, projectRoot, budget) {
   const index = await readIndex(paths);
   const files = (await readdir(paths.inbox)).filter((name) => name.endsWith(".json")).sort();
-  const result = { processed: [], duplicates: [], quarantined: [] };
+  const result = { processed: [], duplicates: [], quarantined: [], pending: 0 };
   for (const name of files) {
+    if (!budget.take("queue_entries")) break;
     const input = join(paths.inbox, name);
     let envelope;
     try {
       const info = await stat(input);
+      if (!budget.take("bytes", info.size)) break;
       if (info.size > MAX_SIGNAL_BYTES) throw new Error("signal demasiado grande");
       envelope = JSON.parse(await readFile(input, "utf8"));
       if (!envelope.id || !envelope.summary || !TYPES.has(envelope.type)) throw new Error("envelope incompleto");
@@ -217,6 +256,7 @@ async function processInboxRoot(paths, projectRoot) {
     const digest = fingerprint(envelope);
     const duplicate = index.records.find((entry) => entry.fingerprint === digest && entry.status !== "ARCHIVED");
     if (duplicate) {
+      if (!budget.take("records")) break;
       const recordPath = join(paths.records, `${duplicate.id}.json`);
       const record = JSON.parse(await readFile(recordPath, "utf8"));
       record.occurrences = (record.occurrences ?? 1) + 1;
@@ -227,7 +267,9 @@ async function processInboxRoot(paths, projectRoot) {
       result.duplicates.push({ id: envelope.id, duplicate_of: duplicate.id });
       continue;
     }
-    const related = await relatedPaths(projectRoot, envelope.summary);
+    if (!budget.take("records")) break;
+    const configured = await readStorageConfig(paths);
+    const related = await relatedPaths(projectRoot, envelope.summary, configured.investigation?.max_scan_files ?? MAX_SCAN_FILES, budget);
     const evidenceDirectory = join(paths.evidence, envelope.id);
     await mkdir(evidenceDirectory, { recursive: true });
     const evidence = [];
@@ -278,16 +320,19 @@ async function processInboxRoot(paths, projectRoot) {
   }
   index.updated_at = new Date().toISOString();
   await writeJsonAtomic(join(paths.index, "records.json"), index);
+  result.pending = (await readdir(paths.inbox)).filter((name) => name.endsWith(".json")).length;
   return result;
 }
 
-async function ecosystemProjects(ecosystemRoot) {
+async function ecosystemProjects(ecosystemRoot, budget) {
   const projects = [];
   const queue = [resolve(ecosystemRoot)];
   while (queue.length) {
+    if (!budget.take("directories")) break;
     const directory = queue.shift();
     const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
     if (await exists(join(directory, ".harness", "config.json"))) {
+      if (!budget.take("projects")) break;
       projects.push(directory);
       continue;
     }
@@ -299,23 +344,28 @@ async function ecosystemProjects(ecosystemRoot) {
   return [...new Set(projects)].sort();
 }
 
-export async function processSignals({ project = "." } = {}) {
+export async function processSignals({ project = ".", limits = {} } = {}) {
   const discovery = await discoverKnowledge(project);
   const initialized = await initializeStorage({ project });
+  const localPaths = storagePaths(discovery.project);
+  const budget = runBudget(await readStorageConfig(localPaths), limits);
   const projectRoots = discovery.config.mode === "ecosystem"
-    ? await ecosystemProjects(discovery.config.ecosystem_root)
-    : [discovery.project];
+    ? await ecosystemProjects(discovery.config.ecosystem_root, budget)
+    : (budget.take("projects") ? [discovery.project] : []);
   const projects = [];
   for (const root of projectRoots) {
     const paths = await ensureStorageRoot(root, "PROJECT");
-    projects.push({ project: root, ...(await processInboxRoot(paths, root)) });
+    projects.push({ project: root, ...(await processInboxRoot(paths, root, budget)) });
   }
-  const localPaths = storagePaths(discovery.project);
   const local = projects.find((entry) => entry.project === discovery.project) ?? { project: discovery.project, processed: [], duplicates: [], quarantined: [] };
   let ecosystem = null;
-  if (initialized.ecosystem) ecosystem = await processInboxRoot(storagePaths(discovery.authority), resolve(discovery.config.ecosystem_root));
-  const receipt = { schema_version: "2.0.0", run_id: randomUUID(), project: discovery.project, mode: discovery.config.mode,
-    started_by: "scheduled-or-manual", completed_at: new Date().toISOString(), local, projects, ecosystem };
+  if (initialized.ecosystem && budget.deadline()) ecosystem = await processInboxRoot(storagePaths(discovery.authority), resolve(discovery.config.ecosystem_root), budget);
+  const budgetResult = budget.finish();
+  const pending = projects.reduce((sum, entry) => sum + entry.pending, 0) + (ecosystem?.pending ?? 0);
+  const receipt = { schema_version: "2.0.1", run_id: randomUUID(), project: discovery.project, mode: discovery.config.mode,
+    started_by: "scheduled-or-manual", completed_at: new Date().toISOString(), local, projects, ecosystem,
+    truncated: budgetResult.truncation_reasons.length > 0, ...budgetResult,
+    backpressure: { active: pending > 0 && budgetResult.truncation_reasons.length > 0, pending_queue_entries: pending } };
   const receiptPath = join(localPaths.receipts, `${receipt.completed_at.replace(/[:.]/g, "-")}-${receipt.run_id}.json`);
   await writeJsonAtomic(receiptPath, receipt);
   return { ...receipt, receipt: receiptPath };
@@ -452,7 +502,10 @@ export async function storageDoctor({ project = "." } = {}) {
     const paths = storagePaths(dirname(dirname(root)));
     try {
       const config = JSON.parse(await readFile(paths.config, "utf8"));
-      if (config.schema_version !== "2.0.0") errors.push(`storage config incompatible: ${paths.config}`);
+      if (!new Set(["2.0.0", "2.0.1"]).has(config.schema_version)) errors.push(`storage config incompatible: ${paths.config}`);
+      if (config.schema_version === "2.0.1") {
+        try { runBudget(config); } catch (error) { errors.push(`${paths.config}: ${error.message}`); }
+      }
       const index = await readIndex(paths);
       records.push(...index.records);
     } catch (error) { errors.push(`${root}: ${error.message}`); }
