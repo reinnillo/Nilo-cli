@@ -47,7 +47,7 @@ Uso:
   project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   project-harness history --id ID [--project PATH]
   project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
-  project-harness quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--additional-justification PATH] [--budget-justification PATH]
+  project-harness quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
   project-harness quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network] --apply
   project-harness quality:doctor [--project PATH]
   project-harness knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
@@ -213,6 +213,7 @@ function parseArgs(args) {
     else if (arg === "--proposal") options.proposal = args[++index];
     else if (arg === "--approval") options.approval = args[++index];
     else if (arg === "--execution-approval") options.executionApproval = args[++index];
+    else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--cwd") options.cwd = args[++index];
     else if (arg === "--network") options.networkPolicy = args[++index];

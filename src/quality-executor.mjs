@@ -6,7 +6,7 @@ import { recordTelemetry, runtimeTiming } from "./telemetry.mjs";
 import { readHistory } from "./history.mjs";
 import { validationEvidenceIdentity } from "./quality.mjs";
 import { readHarnessConfig } from "./install.mjs";
-import { consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "./execution.mjs";
+import { configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "./execution.mjs";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
 
@@ -83,7 +83,13 @@ async function runWithRetry(validation, executionContext, runner) {
   let execution;
   let status;
   do {
-    execution = await runQualityOperation(executionContext, `validation:${validation.id}`, runner);
+    try {
+      execution = await runQualityOperation(executionContext, `validation:${validation.id}`, runner);
+    } catch (error) {
+      const now = new Date().toISOString();
+      execution = { exit_code: -1, stdout: "", stderr: error.message, started_at: now, finished_at: now,
+        enforcement: { status: "FAILED-CLOSED", error: error.message } };
+    }
     status = classifyResult(execution);
     const allowed = status === "INFRA-FAIL" ? (limits.infra ?? 0) : (limits.flaky ?? 0);
     if (attempts >= allowed || status === "PASS") break;
@@ -150,7 +156,7 @@ function expandSelection(plan, additional) {
 }
 
 export async function executeQualityPlan({ project = ".", qualityPlan, role = "developer", runId, additionalJustifications = [], budgetJustification = null,
-  executionApproval, executionRunner }) {
+  executionApproval, executionRunner, executionRunnerName = null }) {
   if (!new Set(["developer", "auditor"]).has(role)) throw new Error("quality:run role debe ser developer o auditor");
   const root = await resolveProject(project);
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
@@ -165,8 +171,10 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   if (budgetJustification && (typeof budgetJustification.reason !== "string" || !Array.isArray(budgetJustification.new_validations))) {
     throw new Error("budget justification requiere reason y new_validations");
   }
+  const config = await readHarnessConfig(root);
+  const effectiveRunner = executionRunner ?? await configuredQualityRunner(root, executionRunnerName);
   const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId });
-  const scheduler = (await readHarnessConfig(root)).quality?.scheduler ?? {};
+  const scheduler = config.quality?.scheduler ?? {};
   const dag = buildValidationDag(selected, { max_concurrency: scheduler.max_concurrency, cpu_units: scheduler.max_cpu_units, memory_mb: scheduler.max_memory_mb });
   const paths = harnessPaths(root);
   await mkdir(paths.validationEvidence, { recursive: true });
@@ -179,7 +187,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   for (const layer of dag.layers) {
     for (const id of layer) {
       const service = selected.find((entry) => entry.id === id)?.service;
-      if (service && !services.has(service.id)) services.set(service.id, { definition: service, child: await startSharedService(service, executionContext, executionRunner) });
+      if (service && !services.has(service.id)) services.set(service.id, { definition: service, child: await startSharedService(service, executionContext, effectiveRunner) });
     }
     const layerResults = await Promise.all(layer.map(async (id) => {
       const validation = selected.find((entry) => entry.id === id);
@@ -204,11 +212,12 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
         if (previous.identity_sha256 === identity.sha256 && previous.exit_code === 0 && [undefined, "PASS"].includes(previous.result_status) && independent) { result = previous; reused = true; }
       }
       if (!result) {
-        const execution = await runWithRetry(validation, executionContext, executionRunner);
+        const execution = await runWithRetry(validation, executionContext, effectiveRunner);
         result = {
           schema_version: "1.4.0", identity: identity.body, identity_sha256: identity.sha256,
           candidate_observed: plan.head, role, validation_id: id, category: validation.category, scope: validation.scope,
           command: validation.command, exit_code: execution.exit_code, result_status: execution.result_status, retry_count: execution.retry_count,
+          enforcement: execution.enforcement ?? null,
           cache: parseTurboCache(`${execution.stdout}\n${execution.stderr}`),
           stdout: execution.stdout, stderr: execution.stderr, ...runtimeTiming(execution.started_at, execution.finished_at),
         };
@@ -226,7 +235,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
         e2e_count: validation.category === "e2e" && !reused ? 1 : 0, ...timing,
       });
       return { id, exit_code: result.exit_code, result_status: reused ? "CACHED" : result.result_status, retry_count: result.retry_count ?? 0,
-        reused, evidence: safeRelativePath(evidencePath.slice(root.length + 1)), duration_ms: timing.duration_ms };
+        reused, enforcement: result.enforcement ?? null, evidence: safeRelativePath(evidencePath.slice(root.length + 1)), duration_ms: timing.duration_ms };
     }));
     results.push(...layerResults);
     for (const result of layerResults) resultById.set(result.id, result);
@@ -235,13 +244,14 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   } finally {
     let stopError = null;
     try {
-      for (const { definition, child } of [...services.values()].reverse()) await stopSharedService(definition, child, executionContext, executionRunner);
+      for (const { definition, child } of [...services.values()].reverse()) await stopSharedService(definition, child, executionContext, effectiveRunner);
     } catch (error) { stopError = error; }
     await consumeQualityExecutionApproval(executionContext, runId, { uncertain: uncertain || Boolean(stopError) });
     if (stopError) throw stopError;
   }
   const report = { schema_version: "1.4.0", ok: results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
+    enforcement: { requested_runner: executionRunnerName, receipts: results.filter((entry) => entry.enforcement).map((entry) => ({ validation_id: entry.id, ...entry.enforcement })) },
     reused_count: results.filter((entry) => entry.reused).length, duplicated_validation_count: results.filter((entry) => entry.reused).length,
     budget: { ...plan.validation_budget, estimated_cost_units: estimatedUnits, default_cost_units: Number.isFinite(defaultUnits) ? defaultUnits : null, exceeded: estimatedUnits > defaultUnits, justification: budgetJustification } };
   const runPath = join(paths.runtime, "quality", "runs", plan.work_item_id, `${runId}.json`);

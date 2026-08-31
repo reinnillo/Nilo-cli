@@ -50,8 +50,8 @@ export async function validateProject(project = ".") {
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
   allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1"].includes(config.schema_version), "config-version", config.schema_version, errors);
-  if (new Set(["2.0.0", "2.0.1"]).has(config.schema_version)) {
+  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  if (new Set(["2.0.0", "2.0.1", "2.0.2"]).has(config.schema_version)) {
     check(config.execution?.mode === "approval-required", "execution-mode", config.execution?.mode, errors);
     check(config.execution?.shell === "forbidden", "execution-shell", config.execution?.shell, errors);
     check(config.execution?.inherit_environment === false, "execution-environment", config.execution?.inherit_environment, errors);
@@ -131,7 +131,7 @@ export async function validateProject(project = ".") {
     const skills = await skillDoctor(root);
     errors.push(...skills.errors.map((error) => `skills: ${error}`));
   } catch (error) { errors.push(`skills: ${error.message}`); }
-  if (new Set(["2.0.0", "2.0.1"]).has(config.schema_version)) {
+  if (new Set(["2.0.0", "2.0.1", "2.0.2"]).has(config.schema_version)) {
     try {
       const execution = await executionDoctor(root);
       errors.push(...execution.errors.map((error) => `execution: ${error}`));

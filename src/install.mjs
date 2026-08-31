@@ -40,7 +40,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "2.0.1",
+    schema_version: "2.0.2",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -103,6 +103,9 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       inherit_environment: false,
       network: { default: "deny", unenforced: "fail-closed", unrestricted_requires_explicit_override: true },
       approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
+      runners: { docker: { enabled: false, executable: "docker", image: null, user: "65534:65534", cpus: 2,
+        memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, rootfs_read_only: true,
+        no_new_privileges: true, cap_drop_all: true } },
     },
     connectors: {
       authority: "harness-only",

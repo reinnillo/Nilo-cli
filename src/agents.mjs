@@ -39,8 +39,9 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   const root = await resolveProject(project);
   const discovery = await discoverKnowledge(root);
   const items = await listWorkItems(root);
-  const active = items.find((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED"].includes(item.status))
-    ?? items.find((item) => item.status === "READY") ?? null;
+  const active = items.find((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"].includes(item.status))
+    ?? items.find((item) => item.status === "READY")
+    ?? items.find((item) => item.status === "BLOCKED") ?? null;
   const claims = await listClaims(root);
   const config = await readHarnessConfig(root);
   const execution = await executionDoctor(root);

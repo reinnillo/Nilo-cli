@@ -8,6 +8,10 @@ import { getWorkItem } from "./work-items.mjs";
 import { generateCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
 
+function qualityRunPassed(run) {
+  return run.ok === true && Array.isArray(run.results) && run.results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status) && entry.exit_code === 0);
+}
+
 export async function createAuditReceipt({ project = ".", id, auditorAgent, verdict, runId, qualityPlan, evidence = [], head = "HEAD", reason = "" }) {
   assertString(auditorAgent, "auditor-agent");
   assertString(runId, "run-id");
@@ -35,10 +39,12 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     if (run.role !== "auditor" || run.work_item_id !== id || run.quality_plan_sha256 !== sha256(await readFile(planAbsolute))) {
       throw new Error("Ejecución de quality plan no pertenece a este auditor/candidato");
     }
-    if (!run.ok || run.results.some((entry) => entry.exit_code !== 0)) throw new Error("Ejecución de quality plan contiene validaciones fallidas");
+    const passed = qualityRunPassed(run);
+    if (verdict === "PASS" && !passed) throw new Error("PASS requiere Quality Run auditor exitoso");
+    if (verdict !== "PASS" && passed) throw new Error(`${verdict} requiere Quality Run auditor fallido o bloqueado`);
     qualityRun = { path: runPath, sha256: sha256(await readFile(runAbsolute)) };
   }
-  const findingReport = await verifyFindings(root, id, { allowOpenDirect: verdict === "FAIL", head });
+  const findingReport = await verifyFindings(root, id, { allowOpenDirect: verdict !== "PASS", head });
   if (!findingReport.ok) throw new Error(`Findings invalidos: ${findingReport.errors.join("; ")}`);
   const findingEntries = [];
   const auditedCandidate = candidate(root, head);
@@ -106,13 +112,19 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
   if (receipt.body.quality_run) {
     const run = underRoot(root, receipt.body.quality_run.path);
     if (!(await exists(run)) || sha256(await readFile(run)) !== receipt.body.quality_run.sha256) errors.push("quality run ausente o modificado");
+    else {
+      const value = await readJson(run);
+      const passed = qualityRunPassed(value);
+      if (receipt.body.verdict === "PASS" && !passed) errors.push("PASS no corresponde a Quality Run exitoso");
+      if (receipt.body.verdict !== "PASS" && passed) errors.push(`${receipt.body.verdict} no corresponde a Quality Run fallido o bloqueado`);
+    }
   }
   for (const evidence of receipt.body.evidence) {
     const path = underRoot(root, evidence.path);
     if (!(await exists(path)) || sha256(await readFile(path)) !== evidence.sha256) errors.push(`evidencia ausente o modificada: ${evidence.path}`);
   }
   const findingReport = await verifyFindings(root, receipt.body.work_item_id, {
-    allowOpenDirect: receipt.body.verdict === "FAIL",
+    allowOpenDirect: receipt.body.verdict !== "PASS",
     head,
   });
   if (!findingReport.ok) errors.push(...findingReport.errors.map((error) => `finding: ${error}`));
