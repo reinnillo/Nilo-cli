@@ -1,7 +1,7 @@
 # Project Harness — handoff operativo
 
 WORK-ITEM: PATCH-2.0.2
-STATUS: IN_PROGRESS
+STATUS: READY
 RISK: critical
 HUMAN-GATE: none
 
@@ -38,6 +38,8 @@ Certificar ejecuciones de calidad con runner Docker opcional que demuestre red d
 - `src/install.mjs`
 - `src/migrations.mjs`
 - `src/quality-executor.mjs`
+- `src/storage.mjs`
+- `src/validate.mjs`
 - `src/version.mjs`
 - `package.json`
 - `templates`

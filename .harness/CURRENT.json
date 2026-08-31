@@ -1,12 +1,12 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-08-31T16:08:25.180Z",
+  "updated_at": "2026-08-31T19:04:50.079Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
-  "status": "IN_PROGRESS",
+  "status": "READY",
   "goal": "Certificar ejecuciones de calidad con runner Docker opcional que demuestre red denegada y corregir el binding claim/aprobación y receipts audit FAIL",
   "human_gate": null,
   "work_item_id": "PATCH-2.0.2"
