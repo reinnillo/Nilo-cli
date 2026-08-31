@@ -1,4 +1,4 @@
-# Project Harness 2.0.1
+# Project Harness 2.0.2
 
 Project Harness es un arnés portable y agnóstico para gobernar proyectos `standalone` y `ecosystem`.
 La única verdad documental y operativa vive en `.harness`; adapters y documentos distribuidos son
@@ -20,7 +20,7 @@ artefactos generados.
 ## Instalación
 
 ```text
-npm install --global https://github.com/reinnillo/HARNESS/releases/download/v2.0.1/portable-project-harness-2.0.1.tgz
+npm install --global https://github.com/reinnillo/HARNESS/releases/download/v2.0.2/portable-project-harness-2.0.2.tgz
 project-harness init --project /path/to/project --name Example --dry-run
 project-harness init --project /path/to/project --name Example
 project-harness doctor --project /path/to/project
@@ -62,7 +62,7 @@ project-harness execution:run --project /path/to/project --proposal .harness/run
 Los modos `deny`, `loopback` y `allowlist` requieren un runner externo verificable. Un override
 `unrestricted` es excepcional, visible y requiere aprobación explícita.
 
-## Upgrade 2.0.1
+## Upgrade 2.0.2
 
 ```text
 project-harness upgrade --project /path/to/project

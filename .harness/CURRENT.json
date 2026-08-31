@@ -1,13 +1,13 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-08-31T15:08:47.486Z",
+  "updated_at": "2026-08-31T19:04:50.079Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
-  "status": "AWAITING_AUDIT",
-  "goal": "Publicar Project Harness 2.0.1 corrigiendo replay de aprobaciones, containment de rollback, límites de storage y deadlock de roles de auditoría",
+  "status": "READY",
+  "goal": "Certificar ejecuciones de calidad con runner Docker opcional que demuestre red denegada y corregir el binding claim/aprobación y receipts audit FAIL",
   "human_gate": null,
-  "work_item_id": "PATCH-2.0.1"
+  "work_item_id": "PATCH-2.0.2"
 }

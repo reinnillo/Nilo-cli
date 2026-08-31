@@ -8,8 +8,8 @@ import { renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 
-const TARGET_VERSION = "2.0.1";
-const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1"]);
+const TARGET_VERSION = "2.0.2";
+const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2"]);
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
 async function storageConfig(path, scope) {
@@ -34,7 +34,10 @@ function transformConfig(config) {
     execution: { mode: "approval-required", automatic_actions: "internal-read-only", external_processes: "exact-human-approval",
       shell: "forbidden", inherit_environment: false,
       network: { default: "deny", unenforced: "fail-closed", unrestricted_requires_explicit_override: true },
-      approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true } },
+      approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
+      runners: { docker: { enabled: false, executable: "docker", image: null, user: "65534:65534", cpus: 2,
+        memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, rootfs_read_only: true,
+        no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) } } },
     connectors: { authority: "harness-only", unknown: "blocked", drift: "blocked", approval: "owner-required-expiring" },
   };
 }
@@ -205,7 +208,7 @@ export async function planUpgrade({ project = "." } = {}) {
     actions.push({ label: item.label, root: item.root, path: item.relative_path, action: before === after ? "noop" : before ? "update" : "create",
       before_sha256: before, after_sha256: after, kind: item.kind });
   }
-  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.0.1", project: discovery.project,
+  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.0.2", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody, plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets };
 }

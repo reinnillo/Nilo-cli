@@ -4,10 +4,10 @@
   "authority_root": ".",
   "knowledge_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "entries": 0,
-  "work_item_id": "PATCH-2.0.1",
+  "work_item_id": "PATCH-2.0.2",
   "retrieved_references": [],
   "evidence_candidates": [],
   "authority_conflicts": [],
   "storage_open_records": [],
-  "generated_at": "2026-08-31T15:08:47.943Z"
+  "generated_at": "2026-08-31T16:31:27.209Z"
 }

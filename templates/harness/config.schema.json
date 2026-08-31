@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-2.0.1.json",
+  "$id": "https://project-harness.dev/schema/config-2.0.2.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "2.0.1" },
+    "schema_version": { "const": "2.0.2" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -110,7 +110,7 @@
     "execution": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "automatic_actions", "external_processes", "shell", "inherit_environment", "network", "approval"],
+      "required": ["mode", "automatic_actions", "external_processes", "shell", "inherit_environment", "network", "approval", "runners"],
       "properties": {
         "mode": { "const": "approval-required" },
         "automatic_actions": { "const": "internal-read-only" },
@@ -133,6 +133,22 @@
             "single_use": { "const": true },
             "default_ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
             "binds_candidate_and_worktree": { "const": true }
+          }
+        },
+        "runners": {
+          "type": "object", "additionalProperties": false, "required": ["docker"],
+          "properties": {
+            "docker": {
+              "type": "object", "additionalProperties": false,
+              "required": ["enabled", "executable", "image", "user", "cpus", "memory_mb", "pids", "tmpfs_mb", "workspace_read_only", "rootfs_read_only", "no_new_privileges", "cap_drop_all"],
+              "properties": {
+                "enabled": { "type": "boolean" }, "executable": { "type": "string", "minLength": 1 },
+                "image": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^(?:[a-zA-Z0-9._/-]+@)?sha256:[a-fA-F0-9]{64}$" }] },
+                "user": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" }, "cpus": { "type": "number", "exclusiveMinimum": 0 },
+                "memory_mb": { "type": "integer", "minimum": 64 }, "pids": { "type": "integer", "minimum": 16 }, "tmpfs_mb": { "type": "integer", "minimum": 16 },
+                "workspace_read_only": { "const": true }, "rootfs_read_only": { "const": true }, "no_new_privileges": { "const": true }, "cap_drop_all": { "const": true }
+              }
+            }
           }
         }
       }

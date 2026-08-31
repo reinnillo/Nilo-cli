@@ -92,7 +92,7 @@ test("Quality Plan V2 es determinista para el mismo candidato", async (t) => {
   assert.equal(first.schema_version, "2.0.0");
 });
 
-test("Quality reserva antes del runner y un resultado incierto no puede repetirse", async (t) => {
+test("Quality reserva antes del runner, registra fallo cerrado y no permite repetición", async (t) => {
   const data = await candidateFixture("quality-no-replay", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] });
   t.after(data.cleanup);
   const plan = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
@@ -101,10 +101,13 @@ test("Quality reserva antes del runner y un resultado incierto no puede repetirs
     allowUnrestrictedNetwork: true, apply: true });
   let attempts = 0;
   const runner = { enforces_network: true, run: async () => { attempts += 1; throw new Error("quality runner disconnected"); } };
-  await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-1",
-    executionApproval: approval.path, executionRunner: runner }), /disconnected/);
+  const failed = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-1",
+    executionApproval: approval.path, executionRunner: runner });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.results[0].result_status, "INFRA-FAIL");
+  assert.equal(failed.results[0].enforcement.status, "FAILED-CLOSED");
   const durable = JSON.parse(await readFile(join(data.root, approval.path), "utf8"));
-  assert.equal(durable.status, "FAILED_UNCERTAIN");
+  assert.equal(durable.status, "CONSUMED");
   assert.ok(durable.reserved_at);
   assert.ok(durable.execution_started_at);
   await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-2",

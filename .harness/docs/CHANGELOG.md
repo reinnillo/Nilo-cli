@@ -4,7 +4,7 @@
 DOC-ID: DOC-CHANGELOG
 STATUS: ACTIVE
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-08-30
+LAST-VERIFIED: 2026-08-31
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
 
@@ -25,6 +25,17 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 ## Proposito
 
 Cambios observables por version.
+
+## 2.0.2 — candidato
+
+- Certifica un runner Docker opcional fail-closed (`--network none`, imagen local pinned por digest,
+  usuario no-root, capabilities dropped) para ejecuciones de calidad con red denegada; su ausencia
+  mantiene la ejecución fail-closed.
+- Corrige el binding claim/aprobación: `gitBinding()` excluye `CURRENT.json`, `HANDOFF.md` y
+  `context.lock.json` del hash de working tree, para que un claim no invalide una Quality Approval vigente.
+- Permite recibos de auditoría FAIL/BLOCKED cuando el Quality Run falla antes de completarse; PASS sigue
+  exigiendo un Quality Run auditor exitoso.
+- Amplía las allow-lists de `schema_version` en `validate.mjs` y `storage.mjs` a `2.0.2`.
 
 ## 2.0.1 — candidato
 

@@ -25,6 +25,9 @@ async function governedQualityRun(options) {
   return executeQualityPlan({ ...options, executionApproval: approval.path });
 }
 
+const FAILED_RUNNER = { enforces_network: true, run: async () => { const now = new Date().toISOString();
+  return { exit_code: 1, stdout: "", stderr: "controlled failure", started_at: now, finished_at: now }; } };
+
 async function fixture(name = "runtime") {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-runtime-"));
   const root = join(parent, name);
@@ -365,7 +368,7 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
   await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", executionRunner: FAILED_RUNNER });
   const unrelatedEvidence = join(root, ".harness", "runtime", "evidence", "unrelated.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   await writeFile(unrelatedEvidence, "salud global inicial\n", "utf8");
@@ -426,7 +429,7 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   git(root, ["add", "."]); git(root, ["commit", "-m", "candidate vulnerable"]);
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   const auditorA = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit-a", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-a" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-a", executionRunner: FAILED_RUNNER });
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   const historicalPath = join(root, ".harness", "runtime", "evidence", "reproduction.txt");
   await writeFile(historicalPath, "reproducción directa\n");

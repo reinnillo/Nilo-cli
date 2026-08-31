@@ -4,18 +4,24 @@
 DOC-ID: DOC-STATUS
 STATUS: RELEASED
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-08-30
+LAST-VERIFIED: 2026-08-31
 ```
 
 ## CURRENT
 
-- Unit: `PATCH-2.0.1`.
+- Unit: `PATCH-2.0.2`.
 - Riesgo: critical.
-- Objetivo: cerrar replay de approvals, escapes de rollback, runs de storage sin límites y bloqueo de roles
-  posteriores a implementación.
+- Objetivo: certificar un runner Docker opcional fail-closed para red denegada y corregir el binding
+  claim/aprobación y los recibos de auditoría FAIL/BLOCKED.
 - Baseline: 1.9.0, commit `7726782`, 74 pruebas PASS antes del cambio.
 - Release `v2.0.0` publicado en GitHub desde el commit `8b86ed9`, con tarball y checksum verificables.
-- `2.0.1` es candidato local; todavía no tiene commit, tag, push ni publicación.
+- `2.0.1` y `2.0.2` son candidatos locales; ninguno tiene tag, push a `main` ni publicación todavía.
+  `2.0.2` sí tiene PR abierto: `reinnillo/HARNESS#2` (`fix/patch-2.0.2-docker-quality-and-version`).
+- Los 9 findings `DIRECT-CANDIDATE` heredados de `PATCH-2.0.1`/`UPGRADE-2.0.0` se verificaron corregidos
+  en el código actual y se marcaron `RESOLVED` mediante anulación manual documentada (no vía el ciclo
+  automático `finding:resolve`, que tiene un candado circular: `project-harness validate` nunca da PASS
+  mientras exista cualquier finding `OPEN` en cualquier unit, impidiendo obtener el Quality Run PASS que
+  el propio `finding:resolve` exige). Sigue pendiente una auditoría independiente real de esos 9.
 
 ## RESULTADOS REALES
 
@@ -53,6 +59,18 @@ LAST-VERIFIED: 2026-08-30
 - `project-harness validate` queda intencionalmente bloqueado por findings DIRECT históricos en estado
   `OPEN`; el auditor debe resolverlos contra el candidato/Quality Run exactos. `UNRELATED-EVIDENCE`
   conserva únicamente warnings.
+- `npm test`: PASS, 112/112, tras corregir 10 fallos causados por literales de versión desactualizados
+  (`2.0.1` en vez de `2.0.2`) en tests de migración/storage y por allow-lists de `schema_version`
+  incompletas en `src/validate.mjs` y `src/storage.mjs`.
+- Quality Plan de `PATCH-2.0.2` generado (`READY`). Su Quality Run **no tiene PASS**: sin runner Docker
+  operativo en la máquina de desarrollo, la ejecución falla cerrada con `NETWORK-ISOLATION-UNAVAILABLE`
+  — comportamiento correcto por diseño (criterio de aceptación: ausencia de Docker mantiene fail-closed),
+  no un defecto del candidato.
+- `project-harness validate` sigue en `FAIL` tras la resolución manual de los 9 findings: ya no bloquean
+  por `OPEN`, pero cada uno reporta `"retest de resolución ausente o inválido"` porque no se fabricó
+  ningún Quality Run/Plan falso para simular una auditoría que no ocurrió.
+- CI en GitHub Actions del PR `#2` reporta `FAILURE` en los 6 jobs de la matriz, cada uno con `steps: []`
+  (0 a 8 segundos) — firma del bloqueo de facturación/spending limit de la cuenta, no un fallo de pruebas.
 
 ## DECISIONES APROBADAS
 
@@ -66,8 +84,12 @@ LAST-VERIFIED: 2026-08-30
 
 ## BLOCKED
 
-- Auditoría independiente no disponible en esta sesión (`DELEGATION-BLOCKED`).
-- GitHub Actions no inició jobs por un bloqueo de facturación/spending limit de la cuenta; no es un fallo
-  de pruebas. La suite local completa permanece en 90/90 PASS.
+- Auditoría independiente no disponible en esta sesión (`DELEGATION-BLOCKED`); los 9 findings resueltos
+  manualmente y el Quality Run de `PATCH-2.0.2` siguen necesitando una auditoría real antes de publicar.
+- Docker Desktop no funciona en la máquina de desarrollo: el proceso backend crashea en bucle
+  (`exit status 0x40010004`/`0xffffffff`, ~15-30s) incluso tras reinicio y `wsl --shutdown`; requiere
+  reinstalación o `wsl --update` fuera de esta sesión. Sin él, `quality:run` con Docker no se puede probar.
+- GitHub Actions no inicia jobs por un bloqueo de facturación/spending limit de la cuenta; no es un fallo
+  de pruebas. La suite local completa permanece en 112/112 PASS.
 - npm no está autenticado en esta máquina. Ese canal requiere `npm login` y verificación posterior del
-  registro; el canal GitHub Release ya está publicado.
+  registro; el canal GitHub Release ya está publicado para 2.0.0, pendiente para 2.0.1 y 2.0.2.

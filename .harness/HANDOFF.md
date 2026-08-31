@@ -1,43 +1,68 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: PATCH-2.0.1
-STATUS: AWAITING_AUDIT
+WORK-ITEM: PATCH-2.0.2
+STATUS: READY
 RISK: critical
 HUMAN-GATE: none
 
 ## Objetivo
 
-Publicar Project Harness 2.0.1 corrigiendo replay de aprobaciones, containment de rollback, límites de storage y deadlock de roles de auditoría
+Certificar ejecuciones de calidad con runner Docker opcional que demuestre red denegada y corregir el binding claim/aprobación y receipts audit FAIL
 
 ## Read-set
 
-- `.harness/**`
-- `src/**`
-- `templates/**`
-- `test/**`
+- `.harness/config.json`
+- `.harness/schema`
+- `src/agents.mjs`
+- `src/audit.mjs`
+- `src/cli.mjs`
+- `src/execution.mjs`
+- `src/findings.mjs`
+- `src/install.mjs`
+- `src/migrations.mjs`
+- `src/quality-executor.mjs`
 
 ## Write-set
 
-- `.harness/**`
+- `.harness/config.json`
+- `.harness/docs`
+- `.harness/manifest.json`
+- `.harness/queue/PATCH-2.0.2.json`
+- `.harness/schema`
 - `README.md`
+- `src/agents.mjs`
+- `src/audit.mjs`
+- `src/cli.mjs`
+- `src/execution.mjs`
+- `src/findings.mjs`
+- `src/install.mjs`
+- `src/migrations.mjs`
+- `src/quality-executor.mjs`
+- `src/storage.mjs`
+- `src/validate.mjs`
+- `src/version.mjs`
 - `package.json`
-- `src/**`
-- `templates/**`
-- `test/**`
+- `templates`
+- `test`
 
 ## Aceptación
 
-- `Una aprobación queda reservada antes de ejecutar y nunca puede reusarse tras resultado incierto`
-- `Rollback sólo puede leer backups y escribir targets contenidos en autoridades permitidas`
-- `Storage limita registros, proyectos, directorios, bytes y tiempo por ejecución con backpressure trazable`
-- `assigned_role no bloquea auditor, security retest u orchestrator en sus fases`
-- `Version, tag, tarball, checksum y documentación publican 2.0.1 sin sobrescribir 2.0.0`
+- `Docker es un runner opcional, explícitamente configurado y su ausencia mantiene ejecución fail-closed`
+- `Las operaciones de red deny se ejecutan sin shell, con --network none y un recibo que prueba el runner e imagen fijados`
+- `Los metadatos runtime generados por claim no invalidan una aprobación del mismo commit candidato, sin excluir cambios de producto`
+- `Un audit FAIL o BLOCKED emite recibo verificable con evidencia de Quality Run fallido; un audit PASS sigue exigiendo Quality Run PASS`
+- `Configuración, schema, CLI, migración idempotente, manifest, plantillas, documentación y pruebas se mantienen coherentes`
+- `La versión 2.0.2, tag, tarball, checksum y documentación se publican sólo tras Quality Plan, aprobación y auditoría PASS`
 
 ## Pruebas
 
 - `npm test`
 - `npm pack --dry-run`
 - `git diff --check`
+- `node --test test/security-boundary.test.mjs`
+- `project-harness upgrade --project .`
+- `project-harness upgrade --project . --apply`
+- `project-harness upgrade:verify --backup <backup>`
 
 ## Documentación mínima
 

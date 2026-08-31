@@ -502,8 +502,8 @@ export async function storageDoctor({ project = "." } = {}) {
     const paths = storagePaths(dirname(dirname(root)));
     try {
       const config = JSON.parse(await readFile(paths.config, "utf8"));
-      if (!new Set(["2.0.0", "2.0.1"]).has(config.schema_version)) errors.push(`storage config incompatible: ${paths.config}`);
-      if (config.schema_version === "2.0.1") {
+      if (!new Set(["2.0.0", "2.0.1", "2.0.2"]).has(config.schema_version)) errors.push(`storage config incompatible: ${paths.config}`);
+      if (new Set(["2.0.1", "2.0.2"]).has(config.schema_version)) {
         try { runBudget(config); } catch (error) { errors.push(`${paths.config}: ${error.message}`); }
       }
       const index = await readIndex(paths);

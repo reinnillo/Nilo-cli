@@ -7,9 +7,12 @@ import { candidate, git } from "./git.mjs";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { buildWorkspaceGraph, resolveScopePackage } from "./workspace-graph.mjs";
+import { readHarnessConfig } from "./install.mjs";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
+const GENERATED_BINDING_ARTIFACTS = new Set([".harness/CURRENT.json", ".harness/HANDOFF.md", ".harness/context.lock.json"]);
+const IMMUTABLE_IMAGE = /^(?:[a-z0-9._/-]+@)?sha256:[a-f0-9]{64}$/i;
 
 function executionPaths(root) {
   const base = join(harnessPaths(root).runtime, "execution");
@@ -74,6 +77,7 @@ async function operationFromCommand(root, id, command, options = {}) {
   if (!NETWORK_POLICIES.has(networkPolicy)) throw new Error(`network_policy inválida: ${networkPolicy}`);
   return {
     id,
+    requested_executable: parsed.executable,
     executable,
     executable_sha256: executableBytes ? sha256(executableBytes) : null,
     args: parsed.args,
@@ -85,16 +89,86 @@ async function operationFromCommand(root, id, command, options = {}) {
   };
 }
 
-function gitBinding(root) {
+export function gitBinding(root) {
   const current = candidate(root);
-  const status = git(root, ["status", "--porcelain=v1"], { optional: true }) ?? "";
-  const tracked = git(root, ["diff", "--binary", "--no-ext-diff"], { optional: true }) ?? "";
-  const staged = git(root, ["diff", "--cached", "--binary", "--no-ext-diff"], { optional: true }) ?? "";
-  const untrackedOutput = git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "";
+  const exclusions = [...GENERATED_BINDING_ARTIFACTS].map((path) => `:(exclude)${path}`);
+  const scope = ["--", ".", ...exclusions];
+  const status = git(root, ["status", "--porcelain=v1", ...scope], { optional: true }) ?? "";
+  const tracked = git(root, ["diff", "--binary", "--no-ext-diff", ...scope], { optional: true }) ?? "";
+  const staged = git(root, ["diff", "--cached", "--binary", "--no-ext-diff", ...scope], { optional: true }) ?? "";
+  const untrackedOutput = git(root, ["ls-files", "--others", "--exclude-standard", ...scope], { optional: true }) ?? "";
   const untrackedPaths = untrackedOutput ? untrackedOutput.split(/\r?\n/).filter(Boolean) : [];
   if (untrackedPaths.length > 1000) throw new Error("working tree excede el límite de 1000 archivos no rastreados");
   const untracked = untrackedPaths.map((path) => ({ path, sha256: git(root, ["hash-object", "--", path]) }));
   return { ...current, working_tree_sha256: sha256({ status, tracked, staged, untracked }) };
+}
+
+function dockerConfig(config) {
+  const value = config?.execution?.runners?.docker;
+  if (!value?.enabled) throw new Error("DOCKER-RUNNER-DISABLED");
+  if (!IMMUTABLE_IMAGE.test(value.image ?? "")) throw new Error("DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST");
+  return value;
+}
+
+function containerExecutable(operation) {
+  const requested = operation.requested_executable ?? operation.executable;
+  if (requested.includes("/") || requested.includes("\\") || isAbsolute(requested)) {
+    throw new Error("DOCKER-RUNNER-REQUIRES-PORTABLE-EXECUTABLE");
+  }
+  return requested.replace(/\.(cmd|bat|exe|ps1)$/i, "");
+}
+
+export function buildDockerInvocation(config, operation, root) {
+  const runner = dockerConfig(config);
+  const cwd = safeRelativePath(operation.cwd ?? ".", "cwd") || ".";
+  const workspace = resolve(root);
+  const containerCwd = cwd === "." ? "/workspace" : `/workspace/${cwd.replaceAll("\\", "/")}`;
+  const args = ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+    "--security-opt", "no-new-privileges", "--pids-limit", String(runner.pids),
+    "--memory", `${runner.memory_mb}m`, "--cpus", String(runner.cpus), "--user", runner.user,
+    "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`,
+    "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`, "--workdir", containerCwd,
+    runner.image, containerExecutable(operation), ...operation.args];
+  return { executable: runner.executable, args, cwd: workspace, shell: false, image: runner.image,
+    limits: { cpus: runner.cpus, memory_mb: runner.memory_mb, pids: runner.pids, tmpfs_mb: runner.tmpfs_mb } };
+}
+
+function invokeDocker(executable, args, options = {}) {
+  return new Promise((resolvePromise) => {
+    const startedAt = new Date().toISOString();
+    const child = spawn(executable, args, { cwd: options.cwd, shell: false, windowsHide: true,
+      env: sanitizedEnvironment([]) });
+    let stdout = ""; let stderr = "";
+    child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
+    child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
+    child.on("error", (error) => resolvePromise({ exit_code: -1, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString() }));
+    child.on("close", (code) => resolvePromise({ exit_code: code ?? -1, stdout, stderr, started_at: startedAt, finished_at: new Date().toISOString() }));
+  });
+}
+
+export function createDockerQualityRunner(config, { invoke = invokeDocker } = {}) {
+  const runner = dockerConfig(config);
+  return {
+    name: "docker", enforces_network: true,
+    async run(operation, root) {
+      if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
+      const invocation = buildDockerInvocation(config, operation, root);
+      const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: root, shell: false });
+      const imageId = inspected.stdout.trim();
+      if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
+      const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
+      return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
+        image_id: imageId, network: "none", shell: false, rootfs_read_only: true, workspace_read_only: true,
+        cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
+        limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
+    },
+  };
+}
+
+export async function configuredQualityRunner(project, name, options = {}) {
+  if (!name) return null;
+  if (name !== "docker") throw new Error(`execution runner desconocido: ${name}`);
+  return createDockerQualityRunner(await readHarnessConfig(project), options);
 }
 
 export async function createExecutionProposal({ project = ".", workItemId, command, cwd = ".", networkPolicy = "deny",
@@ -204,6 +278,7 @@ function spawnCaptured(operation, root, { networkOverride, runner } = {}) {
 
 function spawnChild(operation, root, { networkOverride, runner } = {}) {
   if (runner?.spawn) return runner.spawn(operation, root);
+  if (runner) throw new Error("RUNNER-SERVICE-UNSUPPORTED");
   if (operation.network_policy !== "unrestricted" && networkOverride !== "unrestricted" && !runner?.enforces_network) {
     throw new Error(`NETWORK-ISOLATION-UNAVAILABLE policy=${operation.network_policy}`);
   }
