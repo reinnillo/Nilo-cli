@@ -48,7 +48,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   const connectors = await connectorDoctor(root);
   const roles = await roleMatrixDoctor(root);
   const enforcementReady = config.execution?.mode === "approval-required"
-    && config.execution?.network?.unenforced === "fail-closed" && execution.ok && connectors.ok && roles.ok;
+    && config.execution?.network?.unenforced === "record-only" && execution.ok && connectors.ok && roles.ok;
   const session = {
     schema_version: "1.0.0",
     session_id: sessionId,
@@ -63,7 +63,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     conflicts: claims.length,
     supports_subagents: Boolean(supportsSubagents),
     fallback: "DELEGATION-BLOCKED",
-    execution_enforcement: enforcementReady ? "APPROVAL-REQUIRED-FAIL-CLOSED" : "UNAVAILABLE",
+    execution_enforcement: enforcementReady ? "APPROVAL-REQUIRED-RECEIPT-RECORDED" : "UNAVAILABLE",
     connector_inventory: connectors.entries,
     role_matrix: roles.ok ? "COMPLETE" : "INVALID",
     role_count: roles.roles,

@@ -182,7 +182,7 @@
     "inherit_environment": false,
     "network": {
       "default": "deny",
-      "unenforced": "fail-closed",
+      "unenforced": "record-only",
       "unrestricted_requires_explicit_override": true
     },
     "approval": {

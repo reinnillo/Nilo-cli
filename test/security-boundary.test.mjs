@@ -47,20 +47,25 @@ test("ejecución exige aprobación exacta, explícita y de un solo uso", async (
   await assert.rejects(approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true }), /unrestricted requiere/);
   const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner",
     allowUnrestrictedNetwork: true, apply: true });
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true,
+    runner: { enforces_network: false, run: async () => { throw new Error("unverified runner must not run"); } } });
   assert.equal(run.result.exit_code, 0);
   assert.equal(run.result.stdout_trust, "UNTRUSTED");
   assert.equal(await readFile(join(data.root, "approved.txt"), "utf8"), "ok");
   await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true }), /ya consumida/);
 });
 
-test("la política de red falla cerrada cuando no existe aislamiento verificable", async (t) => {
+test("la política de red sin runner verificable permite ejecución y declara enforcement no verificado", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-002",
     command: 'node -e "require(\'fs\').writeFileSync(\'should-not-exist.txt\',\'x\')"', networkPolicy: "deny" });
   const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
-  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true }), /NETWORK-ISOLATION-UNAVAILABLE/);
-  await assert.rejects(access(join(data.root, "should-not-exist.txt")));
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true });
+  assert.equal(run.result.exit_code, 0);
+  assert.equal(run.result.enforcement.network_enforced, false);
+  assert.equal(run.result.enforcement.status, "UNVERIFIED");
+  assert.match(run.result.enforcement.warning, /not verified/);
+  assert.equal(await readFile(join(data.root, "should-not-exist.txt"), "utf8"), "x");
 });
 
 test("una aprobación no puede consumirse en paralelo", async (t) => {

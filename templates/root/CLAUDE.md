@@ -46,7 +46,8 @@ No crees, escribas ni mantengas memoria en `.claude/memory` ni documentación pa
 
 Toda ejecución externa requiere proposal, aprobación humana exacta y receipt consumible una sola vez.
 No uses shell implícito ni heredes el entorno completo. Red denegada, loopback y allowlists requieren
-aislamiento demostrable; si falta, detente con `NETWORK-ISOLATION-UNAVAILABLE`. Revisa conectores antes de usarlos.
+aislamiento demostrable; si no hay runner verificable, permite el proceso local aprobado y registra
+`network_enforced=false` como enforcement no verificado. Revisa conectores antes de usarlos.
 
 ## Antes de declarar terminado
 

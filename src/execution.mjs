@@ -256,13 +256,14 @@ async function verifyExecutable(operation) {
 }
 
 function spawnCaptured(operation, root, { networkOverride, runner } = {}) {
-  if (operation.network_policy !== "unrestricted" && networkOverride !== "unrestricted" && !runner?.enforces_network) {
-    throw new Error(`NETWORK-ISOLATION-UNAVAILABLE policy=${operation.network_policy}`);
-  }
   if (operation.network_policy === "unrestricted" && networkOverride !== "unrestricted") {
     throw new Error("network unrestricted no fue aprobada");
   }
-  if (runner) return runner.run(operation, root);
+  if (runner?.enforces_network) return runner.run(operation, root);
+  const enforcement = operation.network_policy === "unrestricted" || networkOverride === "unrestricted"
+    ? { network_enforced: false, network_policy: "unrestricted", status: "NOT-REQUESTED" }
+    : { network_enforced: false, network_policy: operation.network_policy, status: "UNVERIFIED",
+      warning: "network enforcement was not verified; local process was allowed by explicit owner policy" };
   return new Promise((resolvePromise) => {
     const startedAt = new Date().toISOString();
     const child = spawn(operation.executable, operation.args, { cwd: underRoot(root, operation.cwd), shell: false,
@@ -271,17 +272,14 @@ function spawnCaptured(operation, root, { networkOverride, runner } = {}) {
     let stderr = "";
     child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
     child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
-    child.on("error", (error) => resolvePromise({ exit_code: -1, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString() }));
-    child.on("close", (code) => resolvePromise({ exit_code: code ?? -1, stdout, stderr, started_at: startedAt, finished_at: new Date().toISOString() }));
+    child.on("error", (error) => resolvePromise({ exit_code: -1, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
+    child.on("close", (code) => resolvePromise({ exit_code: code ?? -1, stdout, stderr, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
   });
 }
 
 function spawnChild(operation, root, { networkOverride, runner } = {}) {
-  if (runner?.spawn) return runner.spawn(operation, root);
-  if (runner) throw new Error("RUNNER-SERVICE-UNSUPPORTED");
-  if (operation.network_policy !== "unrestricted" && networkOverride !== "unrestricted" && !runner?.enforces_network) {
-    throw new Error(`NETWORK-ISOLATION-UNAVAILABLE policy=${operation.network_policy}`);
-  }
+  if (runner?.enforces_network && runner.spawn) return runner.spawn(operation, root);
+  if (runner?.enforces_network) throw new Error("RUNNER-SERVICE-UNSUPPORTED");
   if (operation.network_policy === "unrestricted" && networkOverride !== "unrestricted") throw new Error("network unrestricted no fue aprobada");
   return spawn(operation.executable, operation.args, { cwd: underRoot(root, operation.cwd), shell: false,
     windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist), stdio: "ignore" });
@@ -348,7 +346,7 @@ export async function executionDoctor(project = ".") {
       } catch (error) { errors.push(`${kind} ${name}: ${error.message}`); }
     }
   }
-  warnings.push("network deny/loopback/allowlist requiere un runner externo verificable; sin él la ejecución falla cerrada");
+  warnings.push("network deny/loopback/allowlist sin runner verificable se ejecuta localmente y el recibo declara network_enforced=false");
   return { ok: errors.length === 0, mode: "approval-required", proposals, approvals, errors, warnings };
 }
 

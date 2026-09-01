@@ -16,7 +16,8 @@ LAST-VERIFIED: 2026-08-30
 - Antes de cualquier spawn la aprobación queda duramente `RESERVED` y después `EXECUTING`. Un error o
   resultado incierto termina en `FAILED_UNCERTAIN`; ninguno de esos estados puede volver a `APPROVED`.
 - `shell:true`, entorno heredado y credenciales ambientales quedan prohibidos.
-- Red denegada por defecto; ausencia de enforcement produce `NETWORK-ISOLATION-UNAVAILABLE`.
+- Red denegada por defecto. Sin runner con enforcement verificable, el proceso aprobado se ejecuta
+  localmente y su receipt declara `network_enforced=false` y `UNVERIFIED`; no se afirma aislamiento.
 - Connector desconocido, modificado, revocado o con revisión vencida queda bloqueado.
 - Automatización interna sólo puede leer, validar, deduplicar, hashear y poner en cuarentena.
 - Ninguna señal crea work-items, concede permisos, activa pruebas L5 o autoriza acciones.

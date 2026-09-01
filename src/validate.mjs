@@ -56,7 +56,7 @@ export async function validateProject(project = ".") {
     check(config.execution?.shell === "forbidden", "execution-shell", config.execution?.shell, errors);
     check(config.execution?.inherit_environment === false, "execution-environment", config.execution?.inherit_environment, errors);
     check(config.execution?.network?.default === "deny", "execution-network", config.execution?.network?.default, errors);
-    check(config.execution?.network?.unenforced === "fail-closed", "execution-network-enforcement", config.execution?.network?.unenforced, errors);
+    check(config.execution?.network?.unenforced === "record-only", "execution-network-enforcement", config.execution?.network?.unenforced, errors);
     check(config.connectors?.unknown === "blocked" && config.connectors?.drift === "blocked", "connectors-policy", JSON.stringify(config.connectors), errors);
     check(config.paths?.roles === ".harness/roles", "roles-path", config.paths?.roles, errors);
   }

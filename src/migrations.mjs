@@ -33,7 +33,7 @@ function transformConfig(config) {
       automatic_investigation: "preliminary-read-only", executable_work_requires_approval: true },
     execution: { mode: "approval-required", automatic_actions: "internal-read-only", external_processes: "exact-human-approval",
       shell: "forbidden", inherit_environment: false,
-      network: { default: "deny", unenforced: "fail-closed", unrestricted_requires_explicit_override: true },
+      network: { default: "deny", unenforced: "record-only", unrestricted_requires_explicit_override: true },
       approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
       runners: { docker: { enabled: false, executable: "docker", image: null, user: "65534:65534", cpus: 2,
         memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, rootfs_read_only: true,

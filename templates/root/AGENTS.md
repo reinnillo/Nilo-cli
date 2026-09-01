@@ -47,7 +47,8 @@ paralelas fuera de `.harness`.
 
 Toda ejecución externa requiere `execution:plan`, aprobación humana exacta y `execution:run --apply`.
 La aprobación liga ejecutable, argumentos, candidato, working tree, entorno y red; es expirable y de un solo uso.
-No uses shell implícito, no heredes el entorno completo y no ejecutes si el aislamiento de red no puede demostrarse.
+No uses shell implícito ni heredes el entorno completo. Si el aislamiento de red no puede demostrarse,
+ejecuta sólo el proceso explícitamente aprobado y registra `network_enforced=false` en su recibo.
 Inventaría herramientas externas con `connectors:list`; connector desconocido, vencido o con drift queda bloqueado.
 
 Preserva cambios ajenos y respeta el write_set. Product-designer especifica; frontend-developer/developer implementan; auditor certifica sin arreglar;

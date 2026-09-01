@@ -70,6 +70,8 @@ ejecutar `project-harness knowledge:reconcile` y resolverla antes de implementar
   y reintenta la misma prueba después de la certificación del auditor.
 - Mantener separados los cambios de producto y los upgrades del harness, con units responsables distintas.
 - Registrar comandos y resultados reales; una prueba no ejecutada no es PASS.
+- La ausencia de un runner de red verificable no bloquea un proceso externo ya aprobado. El recibo debe
+  declarar `network_enforced=false` y `UNVERIFIED`; nunca se describe esa ejecución como aislada.
 - Actualizar documentación y `.harness/docs/STATUS.md`.
 - Conservar rollback para cambios operativos o de datos.
 - Confirmar relaciones bidireccionales de seguimiento y rechazar deuda sin unit responsable.
