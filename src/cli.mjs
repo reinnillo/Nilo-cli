@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "./install.mjs";
 import { doctor } from "./doctor.mjs";
 import { validateProject } from "./validate.mjs";
-import { addWorkItem, listWorkItems } from "./work-items.mjs";
+import { addWorkItem, listPendingUpgrades, listWorkItems } from "./work-items.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
 import { generateCurrent, readContext } from "./handoff.mjs";
 import { readHistory, recordHistory } from "./history.mjs";
@@ -290,8 +290,9 @@ export async function runCli(args) {
   if (command === "status") {
     const report = await validateProject(options.project);
     const items = await listWorkItems(options.project);
+    const upgrades = await listPendingUpgrades(options.project);
     const claims = await listClaims(options.project);
-    printJson({ ok: report.ok, errors: report.errors, warnings: report.warnings, work_items: items.map(({ id, status, risk, goal }) => ({ id, status, risk, goal })), claims });
+    printJson({ ok: report.ok, errors: report.errors, warnings: report.warnings, work_items: items.map(({ id, status, risk, goal }) => ({ id, status, risk, goal })), upgrades, claims });
     if (!report.ok) process.exitCode = 1;
     return;
   }
@@ -315,7 +316,7 @@ export async function runCli(args) {
   }
 
   if (command === "work:list") {
-    printJson(await listWorkItems(options.project));
+    printJson({ work_items: await listWorkItems(options.project), upgrades: await listPendingUpgrades(options.project) });
     return;
   }
 
