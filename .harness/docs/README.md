@@ -1,4 +1,4 @@
-# Project Harness 2.0.2
+# Project Harness 2.0.4
 
 Project Harness es un arnés portable y agnóstico para gobernar proyectos `standalone` y `ecosystem`.
 La única verdad documental y operativa vive en `.harness`; adapters y documentos distribuidos son
@@ -12,15 +12,39 @@ artefactos generados.
 - Storage universal con límites, redacción, deduplicación y automatización determinista de sólo lectura.
 - Datos externos marcados `UNTRUSTED` y excluidos del contexto efectivo.
 - Procesos externos sin shell, con entorno mínimo y aprobación humana exacta de un solo uso.
-- Red denegada por defecto; ausencia de enforcement falla cerrada.
+- Red denegada por defecto cuando existe enforcement verificable; ejecuciones autorizadas sin runner se
+  registran como `UNVERIFIED` en vez de bloquear el trabajo.
 - Conectores opcionales inventariados, revisados, hasheados y con permisos expiran.
 - Matriz completa de roles con contratos canónicos, profiles Claude/Codex y fallo visible ante drift.
 - Migraciones con preview, backup verificable, `--apply`, manifest, idempotencia y rollback.
 
-## Instalación
+## Distribución privada mediante organización de GitHub
+
+Para distribuir Harness sin publicar el repositorio, transfiere `HARNESS` a una organización de GitHub.
+El owner crea la organización, transfiere el repositorio desde **Settings > General > Danger Zone > Transfer**
+y agrega a cada persona como miembro con acceso **Read** al repositorio. Cada persona debe aceptar la
+invitación: no compartas cuentas, tokens ni credenciales.
+
+Cada persona crea su propio token fine-grained en
+`https://github.com/settings/personal-access-tokens/new`, seleccionando la organización, **Only select
+repositories** > `HARNESS`, y el permiso **Contents: Read-only**. El token pertenece a la persona y a una
+sola máquina; no se pega en chats, tickets, scripts ni repositorios.
+
+## Instalación o actualización global desde un release privado
+
+```bash
+# Ejecutar de forma interactiva; pega el token sólo cuando gh lo solicite.
+gh auth login
+
+gh release download v2.0.4 --repo <organizacion>/HARNESS \
+  --pattern 'portable-project-harness-2.0.4.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.0.4.tgz --prefix ~/.local
+~/.local/bin/project-harness --version
+```
+
+No se requiere acceso de escritura al repositorio de Harness. Para crear un proyecto nuevo:
 
 ```text
-npm install --global https://github.com/reinnillo/HARNESS/releases/download/v2.0.2/portable-project-harness-2.0.2.tgz
 project-harness init --project /path/to/project --name Example --dry-run
 project-harness init --project /path/to/project --name Example
 project-harness doctor --project /path/to/project
@@ -59,14 +83,25 @@ project-harness execution:approve --project /path/to/project --proposal .harness
 project-harness execution:run --project /path/to/project --proposal .harness/runtime/execution/proposals/ID.json --approval .harness/runtime/execution/approvals/ID.json --apply
 ```
 
-Los modos `deny`, `loopback` y `allowlist` requieren un runner externo verificable. Un override
-`unrestricted` es excepcional, visible y requiere aprobación explícita.
+Los modos `deny`, `loopback` y `allowlist` usan un runner externo verificable cuando está disponible. Sin
+runner, una ejecución aprobada continúa con un recibo `UNVERIFIED`; un override `unrestricted` sigue siendo
+excepcional, visible y requiere aprobación explícita.
 
-## Upgrade 2.0.2
+## Actualización de cada proyecto
 
-```text
+```bash
+cd /path/to/project
+git status --short
 project-harness upgrade --project /path/to/project
 project-harness upgrade --project /path/to/project --apply
+project-harness validate --project /path/to/project
+git diff --check
+```
+
+Si el upgrade sólo cambia `.harness`, confírmalo en un commit separado. No uses `git reset --hard`,
+`git checkout --` ni comandos que descarten cambios locales.
+
+```text
 project-harness upgrade:verify --backup /absolute/backup/path
 project-harness upgrade:rollback --project /path/to/project --backup /absolute/backup/path
 project-harness upgrade:rollback --project /path/to/project --backup /absolute/backup/path --apply

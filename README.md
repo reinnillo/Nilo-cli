@@ -16,19 +16,21 @@ project-harness init --project /path/to/project --name Example
 project-harness doctor --project /path/to/project
 ```
 
-## Actualización desde un release privado
+## Actualización desde un release privado de organización
 
-El repositorio y sus releases son privados. Cada persona necesita acceso de **lectura** al repositorio
-`reinnillo/HARNESS`; no compartas tokens entre personas o máquinas.
+El repositorio y sus releases son privados. El owner debe transferir `HARNESS` a la organización e invitar a
+cada persona; cada miembro debe aceptar la invitación. Cada persona necesita acceso de **lectura** al
+repositorio `<organizacion>/HARNESS`; no compartas tokens entre personas o máquinas.
 
-1. Crea un token fine-grained de GitHub, limitado a `reinnillo/HARNESS`, con `Contents: Read-only`.
-   Crea uno por máquina y nunca lo pegues en un chat, ticket, script o repositorio.
+1. Crea un token fine-grained de GitHub seleccionando la organización, **Only select repositories** →
+   `HARNESS` y `Contents: Read-only`. Crea uno por persona y máquina; nunca lo pegues en un chat, ticket,
+   script o repositorio.
 2. En la terminal de esa máquina, autentícate de forma interactiva: `gh auth login`. Elige GitHub.com,
    HTTPS y pega el token únicamente cuando la herramienta lo solicite.
 3. Descarga e instala el release:
 
 ```bash
-gh release download v2.0.4 --repo reinnillo/HARNESS \
+gh release download v2.0.4 --repo <organizacion>/HARNESS \
   --pattern 'portable-project-harness-2.0.4.tgz' --dir /tmp
 npm install -g /tmp/portable-project-harness-2.0.4.tgz --prefix ~/.local
 ~/.local/bin/project-harness --version
