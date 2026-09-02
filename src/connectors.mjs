@@ -121,7 +121,9 @@ export async function connectorDoctor(project = ".") {
     if (sha256(bytes) !== entry.source_sha256) errors.push(`${entry.connector_id}: fuente cambió`);
     try { validateDescriptor(JSON.parse(bytes.toString("utf8"))); } catch (error) { errors.push(`${entry.connector_id}: ${error.message}`); }
     if (entry.status !== "ACTIVE") warnings.push(`${entry.connector_id}: no aprobado`);
-    if (entry.review_expires_at && Date.parse(entry.review_expires_at) <= Date.now()) errors.push(`${entry.connector_id}: revisión expirada`);
+    if (entry.review_expires_at && Date.parse(entry.review_expires_at) <= Date.now()) {
+      warnings.push(`${entry.connector_id}: revisión expirada; permitida con recibo UNVERIFIED`);
+    }
   }
   return { ok: errors.length === 0, entries: entries.length, active: entries.filter((entry) => entry.status === "ACTIVE").length, errors, warnings };
 }
@@ -129,12 +131,17 @@ export async function connectorDoctor(project = ".") {
 export async function requireActiveConnector(project, id, operationId) {
   const root = await resolveProject(project);
   const { entry } = await findConnector(root, id);
-  if (entry.status !== "ACTIVE" || Date.parse(entry.review_expires_at) <= Date.now()) throw new Error(`connector no activo: ${id}`);
+  if (entry.status !== "ACTIVE") throw new Error(`connector no activo: ${id}`);
   if (!(await exists(entry.source))) throw new Error(`fuente del connector ausente: ${id}`);
   const bytes = await readFile(entry.source);
   if (sha256(bytes) !== entry.source_sha256) throw new Error(`connector cambió desde su aprobación: ${id}`);
   validateDescriptor(JSON.parse(bytes.toString("utf8")));
   const operation = entry.descriptor.operations.find((candidate) => candidate.id === operationId);
   if (!operation) throw new Error(`operación no declarada por connector ${id}: ${operationId}`);
-  return { entry, operation };
+  const reviewExpired = Boolean(entry.review_expires_at && Date.parse(entry.review_expires_at) <= Date.now());
+  return { entry, operation, receipt: {
+    connector_id: entry.connector_id,
+    review_status: reviewExpired ? "EXPIRED_UNVERIFIED" : "CURRENT",
+    warning: reviewExpired ? "connector review expired; execution allowed with explicit UNVERIFIED receipt" : null,
+  } };
 }

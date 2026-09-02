@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext } from "../src/knowledge.mjs";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "../src/storage.mjs";
 import { approveExecutionProposal, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
-import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector } from "../src/connectors.mjs";
+import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "../src/connectors.mjs";
 import { sha256 } from "../src/json.mjs";
 
 function git(root, args) {
@@ -155,4 +155,25 @@ test("connectors bloquea capacidades mutables sin gate y detecta drift después 
     operations: [{ id: "write-events", type: "write", requires_human_approval: false }], endpoints: [], permissions: [], secret_names: [] }));
   assert.equal((await connectorDoctor(data.root)).ok, false);
   await assert.rejects(requireActiveConnector(data.root, "fixture.connector", "read-events"), /cambió desde su aprobación/);
+});
+
+test("connector expirado advierte con recibo, pero un connector revocado sigue bloqueado", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const descriptorPath = join(data.root, "connector.json");
+  await writeFile(descriptorPath, JSON.stringify({ id: "fixture.expiring", version: "1.0.0",
+    operations: [{ id: "read-events", type: "read", requires_human_approval: false }],
+    endpoints: ["https://example.invalid"], permissions: ["events:read"], secret_names: [] }));
+  await registerConnector({ project: data.root, source: descriptorPath });
+  await approveConnector({ project: data.root, id: "fixture.expiring", approvedBy: "owner", expiresInSeconds: 3600, apply: true });
+  const catalogPath = join(data.root, ".harness", "connectors", "catalog.json");
+  const catalog = JSON.parse(await readFile(catalogPath, "utf8"));
+  catalog.entries[0].review_expires_at = new Date(Date.now() - 1_000).toISOString();
+  await writeFile(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
+  const doctor = await connectorDoctor(data.root);
+  assert.equal(doctor.ok, true);
+  assert.match(doctor.warnings.join("\n"), /revisión expirada/);
+  const active = await requireActiveConnector(data.root, "fixture.expiring", "read-events");
+  assert.equal(active.receipt.review_status, "EXPIRED_UNVERIFIED");
+  await revokeConnector({ project: data.root, id: "fixture.expiring", approvedBy: "owner", reason: "connector no longer permitted", apply: true });
+  await assert.rejects(requireActiveConnector(data.root, "fixture.expiring", "read-events"), /no encontrado|no activo/);
 });

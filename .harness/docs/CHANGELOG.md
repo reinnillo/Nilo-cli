@@ -26,6 +26,13 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.0.3
+
+- Cuando no hay runner verificable, las ejecuciones autorizadas conservan entorno saneado y sin shell,
+  y registran `network_enforced=false` / `UNVERIFIED` en vez de bloquearse por ausencia de Docker.
+- La expiración de revisión de un connector activo pasa a ser advertencia y queda registrada como
+  `EXPIRED_UNVERIFIED`; connectors revocados, desconocidos o con drift continúan bloqueados.
+
 ## 2.0.2 — candidato
 
 - Certifica un runner Docker opcional fail-closed (`--network none`, imagen local pinned por digest,
