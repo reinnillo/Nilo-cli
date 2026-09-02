@@ -16,6 +16,37 @@ project-harness init --project /path/to/project --name Example
 project-harness doctor --project /path/to/project
 ```
 
+## Actualización desde un release privado
+
+El repositorio y sus releases son privados. Cada persona necesita acceso de **lectura** al repositorio
+`reinnillo/HARNESS`; no compartas tokens entre personas o máquinas.
+
+1. Crea un token fine-grained de GitHub, limitado a `reinnillo/HARNESS`, con `Contents: Read-only`.
+   Crea uno por máquina y nunca lo pegues en un chat, ticket, script o repositorio.
+2. En la terminal de esa máquina, autentícate de forma interactiva: `gh auth login`. Elige GitHub.com,
+   HTTPS y pega el token únicamente cuando la herramienta lo solicite.
+3. Descarga e instala el release:
+
+```bash
+gh release download v2.0.3 --repo reinnillo/HARNESS \
+  --pattern 'portable-project-harness-2.0.3.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.0.3.tgz --prefix ~/.local
+~/.local/bin/project-harness --version
+```
+
+4. En cada proyecto, revisa primero los cambios existentes y aplica el upgrade:
+
+```bash
+cd /ruta/al/proyecto
+git status --short
+project-harness upgrade --project . --apply
+project-harness validate --project .
+git diff --check
+```
+
+No uses `git reset --hard`, `git checkout --` ni otros comandos que descarten cambios locales. Si el
+upgrade modifica sólo `.harness`, confirma y publica exclusivamente esos archivos en un commit separado.
+
 Version 2.0.3 allows authorized executions to proceed without Docker while recording unverified network
 enforcement, and permits expired active connector reviews with an `EXPIRED_UNVERIFIED` receipt. Revoked,
 unknown, or changed connectors remain blocked.
