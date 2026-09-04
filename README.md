@@ -1,6 +1,6 @@
 <!-- GENERATED-FROM: .harness/docs/README.md -->
 
-# Project Harness 2.0.4
+# Project Harness 2.0.5
 
 Portable, provider-neutral governance for `standalone` projects and multi-project `ecosystem` roots.
 
@@ -10,7 +10,7 @@ generated distribution adapter and must not become an independent source of poli
 ## Safe bootstrap
 
 ```text
-npm install --global https://github.com/reinnillo/HARNESS/releases/download/v2.0.4/portable-project-harness-2.0.4.tgz
+npm install --global https://github.com/reinnillo/HARNESS/releases/download/v2.0.5/portable-project-harness-2.0.5.tgz
 project-harness init --project /path/to/project --name Example --dry-run
 project-harness init --project /path/to/project --name Example
 project-harness doctor --project /path/to/project
@@ -30,9 +30,9 @@ repositorio `<organizacion>/HARNESS`; no compartas tokens entre personas o máqu
 3. Descarga e instala el release:
 
 ```bash
-gh release download v2.0.4 --repo <organizacion>/HARNESS \
-  --pattern 'portable-project-harness-2.0.4.tgz' --dir /tmp
-npm install -g /tmp/portable-project-harness-2.0.4.tgz --prefix ~/.local
+gh release download v2.0.5 --repo <organizacion>/HARNESS \
+  --pattern 'portable-project-harness-2.0.5.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.0.5.tgz --prefix ~/.local
 ~/.local/bin/project-harness --version
 ```
 
@@ -49,7 +49,9 @@ git diff --check
 No uses `git reset --hard`, `git checkout --` ni otros comandos que descarten cambios locales. Si el
 upgrade modifica sólo `.harness`, confirma y publica exclusivamente esos archivos en un commit separado.
 
-Version 2.0.4 allows authorized executions to proceed without Docker while recording unverified network
+Version 2.0.5 includes the prior execution changes and adds hierarchical work plans: phases, sessions,
+blocks and units each have a title and a derived status. The commands `work:plan` and `work:plan:status`
+manage and report this hierarchy. Version 2.0.4 allows authorized executions to proceed without Docker while recording unverified network
 enforcement, and permits expired active connector reviews with an `EXPIRED_UNVERIFIED` receipt. Revoked,
 unknown, or changed connectors remain blocked. It also reports pending upgrade coverage in `work:list` and
 `status`: use `STATUS: DOCUMENTED`, `STATUS: READY`, or `STATUS: BLOCKED` in

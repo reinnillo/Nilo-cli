@@ -26,6 +26,12 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.0.5
+
+- Añade planes de trabajo jerárquicos (`phase` → `session` → `block` → `unit`) mediante
+  `work:plan` y `work:plan:status`. Cada nivel tiene título y estado derivado desde sus hijos,
+  para que fases y bloques se puedan seguir y cerrar con trazabilidad.
+
 ## 2.0.3
 
 - Cuando no hay runner verificable, las ejecuciones autorizadas conservan entorno saneado y sin shell,

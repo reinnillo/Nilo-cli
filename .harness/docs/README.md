@@ -1,4 +1,4 @@
-# Project Harness 2.0.4
+# Project Harness 2.0.5
 
 Project Harness es un arnés portable y agnóstico para gobernar proyectos `standalone` y `ecosystem`.
 La única verdad documental y operativa vive en `.harness`; adapters y documentos distribuidos son
@@ -36,9 +36,9 @@ sola máquina; no se pega en chats, tickets, scripts ni repositorios.
 # Ejecutar de forma interactiva; pega el token sólo cuando gh lo solicite.
 gh auth login
 
-gh release download v2.0.4 --repo <organizacion>/HARNESS \
-  --pattern 'portable-project-harness-2.0.4.tgz' --dir /tmp
-npm install -g /tmp/portable-project-harness-2.0.4.tgz --prefix ~/.local
+gh release download v2.0.5 --repo <organizacion>/HARNESS \
+  --pattern 'portable-project-harness-2.0.5.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.0.5.tgz --prefix ~/.local
 ~/.local/bin/project-harness --version
 ```
 
