@@ -7,6 +7,7 @@ import { exists, resolveProject, safeRelativePath, underRoot } from "./paths.mjs
 import { renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
+import { buildInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
 
 const TARGET_VERSION = "2.0.2";
 const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2"]);
@@ -132,8 +133,9 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/ROLES.md", await renderTemplate("harness/ROLES.md", context)),
     target(discovery.project, ".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
-  if (!(await exists(join(discovery.project, ".harness/work-plan.json")))) {
-    targets.push(target(discovery.project, ".harness/work-plan.json", `${JSON.stringify({ $schema: "./schema/work-plan.schema.json", schema_version: "1.0.0", phases: [] }, null, 2)}\n`));
+  if (!(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
+    targets.push(target(discovery.project, ".harness/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [] }, null, 2)}\n`));
+    targets.push(target(discovery.project, ".harness/work/index.json", `${JSON.stringify({ schema_version: "1.0.0", initiatives: [], units: [], edges: [] }, null, 2)}\n`));
   }
   targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {
@@ -199,6 +201,11 @@ export async function planUpgrade({ project = "." } = {}) {
   const configPath = join(discovery.project, ".harness", "config.json");
   const config = await readJson(configPath);
   const targets = await buildTargets(discovery, config);
+  // The queue is captured before any target is planned.  No control work-item is
+  // created here: the exact captured set is what gets mirrored.
+  const queueSnapshot = await snapshotQueue(discovery.project);
+  const workspace = await buildInitiativesWorkspace(discovery.project, queueSnapshot);
+  for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "harness"));
   const projectManifest = await buildManifest(discovery.project, targets);
   targets.push(target(discovery.project, ".harness/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".harness", "manifest.json"))) {
@@ -214,7 +221,14 @@ export async function planUpgrade({ project = "." } = {}) {
   }
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.0.2", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
-  return { ...planBody, plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets };
+  return { ...planBody, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets };
+}
+
+async function assertQueueSnapshot(plan) {
+  const current = await snapshotQueue(plan.project);
+  const expected = canonicalJson(plan.queue_snapshot);
+  const actual = canonicalJson(current.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })));
+  if (expected !== actual) throw new Error("queue cambió durante el upgrade; vuelve a ejecutar el preview para tomar un snapshot estable");
 }
 
 async function createBackup(plan) {
@@ -332,6 +346,7 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
   const publicPlan = Object.fromEntries(Object.entries(plan).filter(([key]) => key !== "_targets"));
   if (!apply) return publicPlan;
   if (plan.idempotent) return { ...publicPlan, applied: true, idempotent: true, backup: null };
+  await assertQueueSnapshot(plan);
   const { backupRoot } = await createBackup(plan);
   try {
     for (const item of plan._targets) {
@@ -339,6 +354,7 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
       await writeBytesAtomic(item.path, item.content);
       if (sha256(await readFile(item.path)) !== sha256(item.content)) throw new Error(`post-write hash incorrecto: ${item.relative_path}`);
     }
+    await validateInitiativesWorkspace(plan.project);
   } catch (error) {
     await restoreBackup(backupRoot);
     throw new Error(`${error.message}; rollback automático verificado`);

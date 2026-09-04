@@ -7,6 +7,8 @@ import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { initializeKnowledge } from "../src/knowledge.mjs";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "../src/migrations.mjs";
 import { sha256 } from "../src/json.mjs";
+import { addWorkItem } from "../src/work-items.mjs";
+import { validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
 
 async function installed(prefix, mode = "standalone") {
   const parent = await mkdtemp(join(tmpdir(), prefix));
@@ -146,4 +148,40 @@ test("migración añade lifecycle OPEN firmado a findings runtime sin alterar bo
   const manifest = JSON.parse(await readFile(join(data.root, ".harness", "manifest.json"), "utf8"));
   assert.equal(manifest.managed.some((entry) => entry.path.startsWith(".harness/runtime/findings/")), false);
   assert.equal((await applyUpgrade({ project: data.root, apply: true })).idempotent, true);
+});
+
+test("upgrade genera initiatives desde un snapshot estable y conserva queue", async (t) => {
+  const data = await installed("harness-migration-initiatives-"); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-MIGRATE-ONE", goal: "Migrar una unit al workspace de iniciativas", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Conserva contenido"], tests: ["node --test"] });
+  await addWorkItem({ project: data.root, id: "UNIT-MIGRATE-TWO", goal: "Migrar una segunda unit con dependencia", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Conserva relaciones"], tests: ["node --test"], dependsOn: ["UNIT-MIGRATE-ONE"] });
+  const preview = await applyUpgrade({ project: data.root });
+  assert.ok(preview.actions.some((entry) => entry.path.endsWith("initiatives/UNASSIGNED/units/UNIT-MIGRATE-ONE.md")));
+  const applied = await applyUpgrade({ project: data.root, apply: true });
+  const markdown = await readFile(join(data.root, ".harness", "work", "initiatives", "UNASSIGNED", "units", "UNIT-MIGRATE-TWO.md"), "utf8");
+  assert.match(markdown, /depends_on: \["UNIT-MIGRATE-ONE"\]/);
+  assert.ok(JSON.parse(await readFile(join(data.root, ".harness", "queue", "UNIT-MIGRATE-ONE.json"), "utf8")));
+  const index = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
+  assert.deepEqual(Object.keys(index.units).sort(), ["UNIT-MIGRATE-ONE", "UNIT-MIGRATE-TWO"]);
+  assert.equal((await verifyBackup(applied.backup)).ok, true);
+  assert.equal((await applyUpgrade({ project: data.root, apply: true })).idempotent, true);
+  await writeWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "INIT-POST-UPGRADE", title: "Plan posterior al upgrade", status: "READY", phases: [{ id: "PHASE-POST-UPGRADE", title: "Fase posterior", status: "READY", sessions: [{ id: "SESSION-POST-UPGRADE", title: "Sesión posterior", status: "READY", blocks: [{ id: "BLOCK-POST-UPGRADE", title: "Bloque posterior", status: "READY", units: [{ id: "NODE-MIGRATE-ONE", title: "Primera unit", status: "READY", work_item_id: "UNIT-MIGRATE-ONE" }, { id: "NODE-MIGRATE-TWO", title: "Segunda unit", status: "READY", work_item_id: "UNIT-MIGRATE-TWO" }] }] }] }] }] } });
+  assert.equal((await validateInitiativesWorkspace(data.root)).ok, true);
+  const rewritten = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
+  assert.equal(rewritten.schema_version, "2.0.0");
+  assert.ok(rewritten.blocks["BLOCK-POST-UPGRADE"]);
+});
+
+test("upgrade conserva la jerarquía work-plan legacy y rechaza frontmatter alterado", async (t) => {
+  const data = await installed("harness-migration-legacy-hierarchy-"); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-LEGACY-HIER", goal: "Conservar jerarquía legacy durante el upgrade", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Respeta fase"], tests: ["node --test"] });
+  const legacy = { schema_version: "1.0.0", phases: [{ id: "PHASE-LEGACY", title: "Fase histórica", status: "READY", sessions: [{ id: "SESSION-LEGACY", title: "Sesión histórica", status: "READY", blocks: [{ id: "BLOCK-LEGACY", title: "Bloque histórico", status: "READY", units: [{ id: "NODE-LEGACY", title: "Unit histórica", status: "READY", work_item_id: "UNIT-LEGACY-HIER" }] }] }] }] };
+  await writeFile(join(data.root, ".harness", "work-plan.json"), `${JSON.stringify(legacy, null, 2)}\n`);
+  await applyUpgrade({ project: data.root, apply: true });
+  const index = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
+  assert.equal(index.units["UNIT-LEGACY-HIER"].phase_id, "PHASE-LEGACY");
+  assert.deepEqual(index.initiatives["LEGACY-INITIATIVE"].phase_ids, ["PHASE-LEGACY"]);
+  const markdownPath = join(data.root, ".harness", "work", "initiatives", "LEGACY-INITIATIVE", "units", "UNIT-LEGACY-HIER.md");
+  const modified = (await readFile(markdownPath, "utf8")).replace('risk: "low"', 'risk: "high"'); await writeFile(markdownPath, modified);
+  index.units["UNIT-LEGACY-HIER"].sha256 = sha256(modified); await writeFile(join(data.root, ".harness", "work", "index.json"), `${JSON.stringify(index, null, 2)}\n`);
+  await assert.rejects(validateInitiativesWorkspace(data.root), /frontmatter no conserva/);
 });

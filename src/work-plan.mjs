@@ -1,89 +1,181 @@
-import { readFile } from "node:fs/promises";
-import { assertObject, assertString, writeJsonAtomic } from "./json.mjs";
+import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { listWorkItems, updateWorkItem } from "./work-items.mjs";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
-const NODE_STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
-const UNIT_TO_NODE = new Map([["BLOCKED", "BLOCKED"], ["DONE", "DONE"], ["READY", "READY"]]);
+const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
+const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
+const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
-function nodeStatus(status) { return UNIT_TO_NODE.get(status) ?? "ACTIVE"; }
-function derive(children) {
-  const states = children.map((child) => child.status);
-  if (states.includes("BLOCKED")) return "BLOCKED";
-  if (states.includes("ACTIVE")) return "ACTIVE";
-  if (states.includes("READY")) return "READY";
-  return "DONE";
-}
-
-function validateNode(value, kind, unitIds) {
+function validateNode(value, kind, items) {
   const node = assertObject(value, `work-plan.${kind}`);
-  assertString(node.id, `work-plan.${kind}.id`, { pattern: ID });
-  assertString(node.title, `work-plan.${kind}.title`, { min: 3 });
-  if (!NODE_STATUSES.has(node.status)) throw new Error(`work-plan.${kind}.status desconocido: ${node.status}`);
+  assertString(node.id, `work-plan.${kind}.id`, { pattern: ID }); assertString(node.title, `work-plan.${kind}.title`, { min: 3 });
+  if (!STATUSES.has(node.status)) throw new Error(`work-plan.${kind}.status desconocido: ${node.status}`);
   if (kind === "unit") {
     assertString(node.work_item_id, "work-plan.unit.work_item_id", { pattern: ID });
-    if (!unitIds.has(node.work_item_id)) throw new Error(`work-plan.unit referencia una unit inexistente: ${node.work_item_id}`);
-    return { ...node, status: nodeStatus(unitIds.get(node.work_item_id).status) };
+    if (!items.has(node.work_item_id)) throw new Error(`work-plan.unit referencia una unit inexistente: ${node.work_item_id}`);
+    return { ...node, status: unitStatus(items.get(node.work_item_id).status) };
   }
-  const childKind = kind === "phase" ? "session" : kind === "session" ? "block" : "unit";
-  const plural = `${childKind}s`;
-  if (!Array.isArray(node[plural]) || !node[plural].length) throw new Error(`work-plan.${kind}.${plural} debe tener hijos`);
-  const children = node[plural].map((child) => validateNode(child, childKind, unitIds));
-  const unique = new Set(children.map((child) => child.id));
-  if (unique.size !== children.length) throw new Error(`work-plan.${kind}.${plural} contiene ids duplicados`);
+  const child = kind === "initiative" ? "phase" : kind === "phase" ? "session" : kind === "session" ? "block" : "unit";
+  const plural = `${child}s`; if (!Array.isArray(node[plural]) || !node[plural].length) throw new Error(`work-plan.${kind}.${plural} debe tener hijos`);
+  const children = node[plural].map((x) => validateNode(x, child, items));
+  if (new Set(children.map((x) => x.id)).size !== children.length) throw new Error(`work-plan.${kind}.${plural} contiene ids duplicados`);
   return { ...node, status: derive(children), [plural]: children };
 }
 
-export function validateWorkPlan(value, workItems = []) {
+export function validateWorkPlan(value, items = []) {
   const plan = assertObject(value, "work-plan");
-  if (plan.schema_version !== "1.0.0") throw new Error(`work-plan.schema_version desconocido: ${plan.schema_version}`);
-  if (plan.$schema !== "./schema/work-plan.schema.json") throw new Error("work-plan.$schema inválido");
-  const unitIds = new Map(workItems.map((item) => [item.id, item]));
-  if (!Array.isArray(plan.phases)) throw new Error("work-plan.phases debe ser una lista");
-  const phases = plan.phases.map((phase) => validateNode(phase, "phase", unitIds));
-  if (new Set(phases.map((phase) => phase.id)).size !== phases.length) throw new Error("work-plan.phases contiene ids duplicados");
-  return { ...plan, phases };
+  if (plan.schema_version !== "2.0.0" || plan.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 en .harness/work/work-plan.json");
+  if (!Array.isArray(plan.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
+  const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateNode(x, "initiative", map));
+  if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error("work-plan.initiatives contiene ids duplicados");
+  return { ...plan, initiatives };
 }
 
-function unassigned(items) {
-  if (!items.length) return [];
-  const units = items.map((item) => ({ id: `UNIT-${item.id}`, title: item.goal, status: nodeStatus(item.status), work_item_id: item.id }));
-  const block = { id: "LEGACY-UNITS", title: "Units existentes sin jerarquía", status: derive(units), units };
-  const session = { id: "LEGACY-SESSION", title: "Trabajo existente", status: derive([block]), blocks: [block] };
-  return [{ id: "LEGACY-PHASE", title: "Units existentes", status: derive([session]), sessions: [session] }];
+function rows(plan) { const out = []; for (const initiative of plan.initiatives) for (const phase of initiative.phases) for (const session of phase.sessions) for (const block of session.blocks) for (const unit of block.units) out.push({ initiative, phase, session, block, unit }); return out; }
+function legacyTree(items) {
+  const units = items.map((item) => ({ id: `NODE-${item.id}`, title: item.goal, status: unitStatus(item.status), work_item_id: item.id })); if (!units.length) return [];
+  const block = { id: "LEGACY-BLOCK", title: "Units existentes", status: derive(units), units }; const session = { id: "LEGACY-SESSION", title: "Trabajo existente", status: derive([block]), blocks: [block] }; const phase = { id: "LEGACY-PHASE", title: "Trabajo sin migrar", status: derive([session]), sessions: [session] };
+  return [{ id: "LEGACY-INITIATIVE", title: "Iniciativa migrada", status: derive([phase]), phases: [phase] }];
+}
+function frontmatter(fields, text) { return `---\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join("\n")}\n---\n\n${text}\n`; }
+
+// Queue is intentionally read as a snapshot.  This migration never creates a
+// work item, so the set being mirrored cannot grow because of its own bookkeeping.
+export async function snapshotQueue(project = ".") {
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const names = (await exists(paths.queue)) ? (await readdir(paths.queue)).filter((name) => name.endsWith(".json")).sort() : [];
+  const entries = [];
+  for (const name of names) {
+    const content = await readFile(join(paths.queue, name));
+    const item = JSON.parse(content);
+    entries.push({ id: item.id, file: name, sha256: sha256(content), item });
+  }
+  if (new Set(entries.map((entry) => entry.id)).size !== entries.length) throw new Error("queue contiene ids duplicados");
+  return { schema_version: "1.0.0", source: ".harness/queue", entries };
+}
+
+function hierarchyFor(item, planRows) {
+  const row = planRows.get(item.id);
+  return row ? { initiative_id: row.initiative.id, initiative_title: row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title, session_id: row.session.id, session_title: row.session.title, block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title }
+    : { initiative_id: "UNASSIGNED", initiative_title: "Trabajo sin clasificación", phase_id: "UNASSIGNED", phase_title: "Sin fase asignada", session_id: "UNASSIGNED", session_title: "Sin sesión asignada", block_id: "UNASSIGNED", block_title: "Sin bloque asignado", unit_title: item.goal };
+}
+
+async function hierarchyRows(paths, items) {
+  // A populated 2.0 plan wins.  Older projects stored phases directly in the
+  // root work-plan, so retain that hierarchy instead of flattening it.
+  if (await exists(paths.workPlan)) {
+    try {
+      const current = validateWorkPlan(JSON.parse(await readFile(paths.workPlan, "utf8")), items);
+      if (current.initiatives.length) return rows(current);
+    } catch { /* fall through to legacy compatibility */ }
+  }
+  if (await exists(paths.legacyWorkPlan)) {
+    const legacy = assertObject(JSON.parse(await readFile(paths.legacyWorkPlan, "utf8")), "work-plan legado");
+    if (legacy.schema_version !== "1.0.0" || !Array.isArray(legacy.phases)) throw new Error("work-plan legado inválido");
+    const converted = validateWorkPlan({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: legacy.phases.length ? [{ id: "LEGACY-INITIATIVE", title: "Iniciativa migrada", status: "READY", phases: legacy.phases }] : [] }, items);
+    return rows(converted);
+  }
+  return [];
+}
+
+function detectCycles(entries) {
+  const ids = new Set(entries.map((entry) => entry.id)); const visiting = new Set(); const visited = new Set();
+  const walk = (id) => { if (visiting.has(id)) throw new Error(`ciclo de dependencias: ${id}`); if (visited.has(id)) return; visiting.add(id); const entry = entries.find((x) => x.id === id); for (const next of entry.item.depends_on ?? []) { if (!ids.has(next)) throw new Error(`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
+  for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!ids.has(relation.work_item_id)) throw new Error(`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
+}
+
+export async function buildInitiativesWorkspace(project = ".", snapshot = null) {
+  const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
+  detectCycles(queue.entries);
+  const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item))).map((row) => [row.unit.work_item_id, row]));
+  const groups = new Map(); const files = [];
+  for (const entry of queue.entries) {
+    const hierarchy = hierarchyFor(entry.item, planRows); const key = hierarchy.initiative_id;
+    if (!groups.has(key)) groups.set(key, hierarchy);
+    const relative = `initiatives/${key}/units/${entry.id}.md`;
+    // Use the source revision timestamp rather than wall-clock time so a second
+    // preview is byte-identical and can truthfully be idempotent.
+    const document = frontmatter({ ...entry.item, ...hierarchy, title: hierarchy.unit_title, source_schema: entry.item.schema_version, migrated_from: `.harness/queue/${entry.file}`, migrated_at: entry.item.updated_at, source_sha256: entry.sha256 }, "Generado por project-harness upgrade; no editar como fuente operativa.");
+    files.push({ path: relative, content: Buffer.from(document), id: entry.id, hierarchy, source_sha256: entry.sha256 });
+  }
+  for (const [id, hierarchy] of groups) files.push({ path: `initiatives/${id}/initiative.md`, content: Buffer.from(frontmatter({ id, title: hierarchy.initiative_title, status: "READY", phase_id: hierarchy.phase_id, session_id: hierarchy.session_id, block_id: hierarchy.block_id }, "Iniciativa generada desde el snapshot de queue.")) });
+  const units = files.filter((file) => file.id).map((file) => ({ id: file.id, title: file.hierarchy.unit_title, path: file.path, sha256: sha256(file.content), status: file.hierarchy ? queue.entries.find((entry) => entry.id === file.id).item.status : null, ...file.hierarchy, source_sha256: file.source_sha256 }));
+  const hierarchyMaps = { initiatives: {}, phases: {}, sessions: {}, blocks: {} };
+  for (const unit of units) {
+    const add = (map, id, value, childKey, child) => { if (!map[id]) map[id] = { id, ...value, [childKey]: [] }; if (!map[id][childKey].includes(child)) map[id][childKey].push(child); };
+    add(hierarchyMaps.initiatives, unit.initiative_id, { title: unit.initiative_title }, "phase_ids", unit.phase_id);
+    add(hierarchyMaps.phases, unit.phase_id, { title: unit.phase_title, initiative_id: unit.initiative_id }, "session_ids", unit.session_id);
+    add(hierarchyMaps.sessions, unit.session_id, { title: unit.session_title, phase_id: unit.phase_id }, "block_ids", unit.block_id);
+    add(hierarchyMaps.blocks, unit.block_id, { title: unit.block_title, session_id: unit.session_id }, "unit_ids", unit.id);
+  }
+  const index = { schema_version: "2.0.0", generated: true, source: ".harness/queue", snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])), edges: queue.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]) };
+  files.push({ path: "index.json", content: Buffer.from(`${JSON.stringify(index, null, 2)}\n`) });
+  files.push({ path: "snapshot.json", content: Buffer.from(`${JSON.stringify({ schema_version: "1.0.0", queue: index.snapshot }, null, 2)}\n`) });
+  return { snapshot: queue, files, index };
+}
+
+function parseFrontmatter(content) {
+  const source = content.toString("utf8"); const match = /^---\n([\s\S]*?)\n---\n/.exec(source);
+  if (!match) throw new Error("unit markdown sin frontmatter");
+  const fields = {};
+  for (const line of match[1].split("\n")) { const at = line.indexOf(": "); if (at < 1) throw new Error("frontmatter inválido"); fields[line.slice(0, at)] = JSON.parse(line.slice(at + 2)); }
+  return fields;
+}
+
+export async function validateInitiativesWorkspace(project = ".", snapshot = null) {
+  const root = await resolveProject(project); const paths = harnessPaths(root); const expected = snapshot ?? await snapshotQueue(root); const index = JSON.parse(await readFile(paths.workIndex, "utf8"));
+  const source = new Set(expected.entries.map((entry) => entry.id)); const actual = new Set(Object.keys(index.units ?? {}));
+  if (source.size !== actual.size || [...source].some((id) => !actual.has(id))) throw new Error("work index no tiene igualdad exacta con queue");
+  detectCycles(expected.entries);
+  const expectedEdges = expected.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]);
+  if (canonicalJson(index.edges) !== canonicalJson(expectedEdges)) throw new Error("work index tiene edges distintos a queue");
+  const maps = ["initiatives", "phases", "sessions", "blocks"];
+  if (maps.some((key) => !index[key] || typeof index[key] !== "object" || Array.isArray(index[key]))) throw new Error("work index sin mapas jerárquicos v2");
+  for (const unit of Object.values(index.units)) {
+    const block = index.blocks[unit.block_id]; const session = index.sessions[unit.session_id]; const phase = index.phases[unit.phase_id]; const initiative = index.initiatives[unit.initiative_id];
+    if (!block || !session || !phase || !initiative) throw new Error(`work index con padre inexistente: ${unit.id}`);
+    if (!block.unit_ids.includes(unit.id) || !session.block_ids.includes(unit.block_id) || !phase.session_ids.includes(unit.session_id) || !initiative.phase_ids.includes(unit.phase_id)) throw new Error(`work index con hijo fuera de jerarquía: ${unit.id}`);
+    if (block.session_id !== unit.session_id || session.phase_id !== unit.phase_id || phase.initiative_id !== unit.initiative_id) throw new Error(`work index con relación de padre inválida: ${unit.id}`);
+  }
+  for (const [id, block] of Object.entries(index.blocks)) for (const child of block.unit_ids) if (!index.units[child] || index.units[child].block_id !== id) throw new Error(`block con unit inválida: ${id}`);
+  for (const [id, session] of Object.entries(index.sessions)) for (const child of session.block_ids) if (!index.blocks[child] || index.blocks[child].session_id !== id) throw new Error(`session con block inválido: ${id}`);
+  for (const [id, phase] of Object.entries(index.phases)) for (const child of phase.session_ids) if (!index.sessions[child] || index.sessions[child].phase_id !== id) throw new Error(`phase con session inválida: ${id}`);
+  for (const [id, initiative] of Object.entries(index.initiatives)) for (const child of initiative.phase_ids) if (!index.phases[child] || index.phases[child].initiative_id !== id) throw new Error(`initiative con phase inválida: ${id}`);
+  for (const entry of expected.entries) {
+    const unit = index.units[entry.id]; const content = await readFile(join(paths.work, unit.path)); if (sha256(content) !== unit.sha256) throw new Error(`unit markdown modificada: ${unit.id}`);
+    const frontmatter = parseFrontmatter(content); for (const [key, value] of Object.entries(entry.item)) if (canonicalJson(frontmatter[key]) !== canonicalJson(value)) throw new Error(`frontmatter no conserva ${entry.id}.${key}`);
+    if (frontmatter.source_sha256 !== entry.sha256 || frontmatter.migrated_from !== `.harness/queue/${entry.file}`) throw new Error(`provenance inválida: ${entry.id}`);
+    for (const key of ["initiative_id", "phase_id", "session_id", "block_id"]) if (frontmatter[key] !== unit[key]) throw new Error(`jerarquía inválida: ${entry.id}.${key}`);
+  }
+  return { ok: true, units: actual.size };
 }
 
 export async function readWorkPlan(project = ".") {
-  const root = await resolveProject(project);
+  const root = await resolveProject(project); const path = harnessPaths(root).workPlan; const items = await listWorkItems(root);
+  if (!(await exists(path))) throw new Error("Workspace de iniciativas inexistente; ejecuta work:migrate");
+  const plan = validateWorkPlan(JSON.parse(await readFile(path, "utf8")), items);
+  return plan.initiatives.length || !items.length ? plan : validateWorkPlan({ ...plan, initiatives: legacyTree(items) }, items);
+}
+export async function writeWorkPlan({ project = ".", plan }) { const root = await resolveProject(project); const normalized = validateWorkPlan(plan, await listWorkItems(root)); await writeJsonAtomic(harnessPaths(root).workPlan, normalized); await generateWorkIndex(root); return normalized; }
+
+async function materializeWorkspace(root, workspace) {
   const paths = harnessPaths(root);
-  const items = await listWorkItems(root);
-  if (!(await exists(paths.workPlan))) return validateWorkPlan({ $schema: "./schema/work-plan.schema.json", schema_version: "1.0.0", phases: unassigned(items) }, items);
-  const plan = validateWorkPlan(JSON.parse(await readFile(paths.workPlan, "utf8")), items);
-  const attached = new Set();
-  for (const phase of plan.phases) for (const session of phase.sessions) for (const block of session.blocks) for (const unit of block.units) attached.add(unit.work_item_id);
-  const missing = items.filter((item) => !attached.has(item.id));
-  return validateWorkPlan({ ...plan, phases: [...plan.phases, ...unassigned(missing)] }, items);
+  for (const file of workspace.files) { const destination = join(paths.work, file.path); await mkdir(join(destination, ".."), { recursive: true }); await writeFile(destination, file.content); }
+  await validateInitiativesWorkspace(root, workspace.snapshot);
+  return workspace.index;
 }
 
-export async function writeWorkPlan({ project = ".", plan }) {
-  const root = await resolveProject(project);
-  const items = await listWorkItems(root);
-  const normalized = validateWorkPlan(plan, items);
-  await writeJsonAtomic(harnessPaths(root).workPlan, normalized);
-  return normalized;
+export async function generateWorkIndex(project = ".") {
+  const root = await resolveProject(project); return materializeWorkspace(root, await buildInitiativesWorkspace(root));
 }
 
-export async function setHierarchicalStatus({ project = ".", id, status }) {
-  if (!NODE_STATUSES.has(status)) throw new Error(`status jerárquico desconocido: ${status}`);
-  const root = await resolveProject(project);
-  const plan = await readWorkPlan(root);
-  let matched = null;
-  for (const phase of plan.phases) for (const session of phase.sessions) for (const block of session.blocks) for (const unit of block.units) {
-    if (unit.id === id || unit.work_item_id === id) matched = unit;
-  }
-  if (!matched) throw new Error(`Sólo se puede actualizar una unit existente: ${id}`);
-  const itemStatus = status === "ACTIVE" ? "IN_PROGRESS" : status;
-  await updateWorkItem(root, matched.work_item_id, { status: itemStatus });
-  return readWorkPlan(root);
+export async function migrateWorkPlan({ project = "." } = {}) {
+  const root = await resolveProject(project); const paths = harnessPaths(root); const workspace = await buildInitiativesWorkspace(root); await materializeWorkspace(root, workspace);
+  return { plan: await readWorkPlan(root), index: workspace.index, legacy_queue_preserved: true, legacy_work_plan_preserved: await exists(paths.legacyWorkPlan) };
 }
+
+export async function searchWork({ project = ".", query }) { assertString(query, "query", { min: 2 }); const root = await resolveProject(project); const path = harnessPaths(root).workIndex; const index = (await exists(path)) ? JSON.parse(await readFile(path, "utf8")) : await generateWorkIndex(root); const units = Array.isArray(index.units) ? index.units : Object.values(index.units ?? {}); const q = query.toLowerCase(); const matches = units.filter((x) => `${x.id} ${x.title}`.toLowerCase().includes(q)); const selected = new Set(matches.map((x) => x.id)); const edges = index.edges.filter((x) => selected.has(x.from) || selected.has(x.to)); return { matches, connected: units.filter((x) => edges.some((e) => e.from === x.id || e.to === x.id)), edges }; }
+export async function setHierarchicalStatus({ project = ".", id, status }) { if (!STATUSES.has(status)) throw new Error(`status jerárquico desconocido: ${status}`); const root = await resolveProject(project); const plan = await readWorkPlan(root); const row = rows(plan).find((x) => x.unit.id === id || x.unit.work_item_id === id); if (!row) throw new Error(`Unit inexistente: ${id}`); await updateWorkItem(root, row.unit.work_item_id, { status: status === "ACTIVE" ? "IN_PROGRESS" : status }); return readWorkPlan(root); }
