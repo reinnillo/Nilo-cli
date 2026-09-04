@@ -117,6 +117,7 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/schema/agent-session.schema.json", await renderTemplate("harness/agent-session.schema.json", context)),
     target(discovery.project, ".harness/schema/delegation.schema.json", await renderTemplate("harness/delegation.schema.json", context)),
     target(discovery.project, ".harness/schema/work-item.schema.json", await renderTemplate("harness/work-item.schema.json", context)),
+    target(discovery.project, ".harness/schema/work-plan.schema.json", await renderTemplate("harness/work-plan.schema.json", context)),
     target(discovery.project, ".harness/schema/finding.schema.json", await renderTemplate("harness/finding.schema.json", context)),
     target(discovery.project, ".harness/schema/finding-verification.schema.json", await renderTemplate("harness/finding-verification.schema.json", context)),
     target(discovery.project, ".harness/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.project, ".harness/storage/config.json"), "PROJECT"), null, 2)}\n`),
@@ -131,6 +132,9 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/ROLES.md", await renderTemplate("harness/ROLES.md", context)),
     target(discovery.project, ".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
+  if (!(await exists(join(discovery.project, ".harness/work-plan.json")))) {
+    targets.push(target(discovery.project, ".harness/work-plan.json", `${JSON.stringify({ $schema: "./schema/work-plan.schema.json", schema_version: "1.0.0", phases: [] }, null, 2)}\n`));
+  }
   targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {
     targets.push(target(discovery.project, `.harness/prompts/${role}.md`, await renderTemplate(`prompts/${role}.md`, context)));

@@ -5,6 +5,7 @@ import { sha256 } from "./json.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { listClaims } from "./claims.mjs";
 import { listWorkItems, validateWorkItem } from "./work-items.mjs";
+import { readWorkPlan } from "./work-plan.mjs";
 import { renderHandoff, selectCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
 import { verifySessionReceipts } from "./receipts.mjs";
@@ -83,6 +84,7 @@ export async function validateProject(project = ".") {
 
   const items = [];
   try { items.push(...await listWorkItems(root)); } catch (error) { errors.push(`queue: ${error.message}`); }
+  try { await readWorkPlan(root); } catch (error) { errors.push(`work-plan: ${error.message}`); }
   for (const item of items) {
     try { validateWorkItem(item); } catch (error) { errors.push(`${item.id ?? "work-item"}: ${error.message}`); }
     try {

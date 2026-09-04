@@ -21,3 +21,9 @@ no una segunda autoridad.
 
 Elimina del índice únicamente enlaces que no apliquen al perfil elegido; conserva una sola fuente
 canónica local para cada tema y declara cualquier extensión de un contrato global.
+
+## Plan jerárquico de trabajo
+
+`.harness/work-plan.json` organiza el trabajo como `phases → sessions → blocks → units`. Cada nodo tiene
+`id`, `title` y `status`; el estado de phase, session y block se deriva de sus hijos con prioridad
+`BLOCKED → ACTIVE → READY → DONE`. Las units siguen siendo los archivos compatibles de `.harness/queue/`.

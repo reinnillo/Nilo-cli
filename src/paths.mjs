@@ -56,6 +56,7 @@ export function harnessPaths(root) {
     handoff: join(harness, "HANDOFF.md"),
     manifest: join(harness, "manifest.json"),
     queue: join(harness, "queue"),
+    workPlan: join(harness, "work-plan.json"),
     sessions: join(harness, "sessions"),
     runtime: join(harness, "runtime"),
     storage: join(harness, "storage"),

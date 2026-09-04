@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/work-plan-1.0.0.json",
+  "title": "Project Harness hierarchical work plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "schema_version", "phases"],
+  "properties": {
+    "$schema": { "const": "./schema/work-plan.schema.json" },
+    "schema_version": { "const": "1.0.0" },
+    "phases": { "type": "array", "items": { "$ref": "#/$defs/phase" } }
+  },
+  "$defs": {
+    "base": {
+      "type": "object",
+      "required": ["id", "title", "status"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
+        "title": { "type": "string", "minLength": 3 },
+        "status": { "enum": ["READY", "ACTIVE", "BLOCKED", "DONE"] }
+      }
+    },
+    "phase": {
+      "allOf": [
+        { "$ref": "#/$defs/base" },
+        { "type": "object", "additionalProperties": false, "required": ["sessions"], "properties": { "id": true, "title": true, "status": true, "sessions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/session" } } } }
+      ]
+    },
+    "session": {
+      "allOf": [
+        { "$ref": "#/$defs/base" },
+        { "type": "object", "additionalProperties": false, "required": ["blocks"], "properties": { "id": true, "title": true, "status": true, "blocks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/block" } } } }
+      ]
+    },
+    "block": {
+      "allOf": [
+        { "$ref": "#/$defs/base" },
+        { "type": "object", "additionalProperties": false, "required": ["units"], "properties": { "id": true, "title": true, "status": true, "units": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/unit" } } } }
+      ]
+    },
+    "unit": {
+      "allOf": [
+        { "$ref": "#/$defs/base" },
+        { "type": "object", "additionalProperties": false, "required": ["work_item_id"], "properties": { "id": true, "title": true, "status": true, "work_item_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" } } }
+      ]
+    }
+  }
+}

@@ -109,3 +109,16 @@ project-harness upgrade:rollback --project /path/to/project --backup /absolute/b
 
 Documentos normativos: `ARCHITECTURE.md`, `SECURITY.md`, `OPERATIONS.md`, `TESTING.md` y
 `UPGRADE-2.0.0-TRUST-AND-EXECUTION.md` y `UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md` dentro de esta carpeta.
+
+## Plan jerárquico de trabajo
+
+`.harness/work-plan.json` organiza el trabajo como `phases → sessions → blocks → units`. Cada nodo tiene
+`id`, `title` y `status`; el estado de phase, session y block se deriva de sus hijos con prioridad
+`BLOCKED → ACTIVE → READY → DONE`. Las units siguen siendo los archivos compatibles de `.harness/queue/`.
+
+```text
+project-harness work:plan --project /path/to/project
+project-harness work:plan:status --project /path/to/project --id UNIT-1 --status ACTIVE
+```
+
+Las units heredadas sin jerarquía se muestran bajo `LEGACY-PHASE` sin cambiar ni perder sus JSON existentes.

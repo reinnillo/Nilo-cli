@@ -2,6 +2,7 @@ import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "./install
 import { doctor } from "./doctor.mjs";
 import { validateProject } from "./validate.mjs";
 import { addWorkItem, listPendingUpgrades, listWorkItems } from "./work-items.mjs";
+import { readWorkPlan, setHierarchicalStatus } from "./work-plan.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
 import { generateCurrent, readContext } from "./handoff.mjs";
 import { readHistory, recordHistory } from "./history.mjs";
@@ -40,6 +41,8 @@ Uso:
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   project-harness work:list [--project PATH]
+  project-harness work:plan [--project PATH]
+  project-harness work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
   project-harness claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
   project-harness heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
   project-harness release --id ID --claim-id UUID --owner OWNER
@@ -316,7 +319,17 @@ export async function runCli(args) {
   }
 
   if (command === "work:list") {
-    printJson({ work_items: await listWorkItems(options.project), upgrades: await listPendingUpgrades(options.project) });
+    printJson({ work_items: await listWorkItems(options.project), work_plan: await readWorkPlan(options.project), upgrades: await listPendingUpgrades(options.project) });
+    return;
+  }
+
+  if (command === "work:plan") {
+    printJson(await readWorkPlan(options.project));
+    return;
+  }
+
+  if (command === "work:plan:status") {
+    printJson(await setHierarchicalStatus(options));
     return;
   }
 
