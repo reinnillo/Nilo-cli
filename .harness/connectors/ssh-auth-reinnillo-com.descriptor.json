@@ -1,0 +1,20 @@
+{
+  "id": "ssh.auth-reinnillo-com",
+  "version": "1.0.0",
+  "operations": [
+    {
+      "id": "repository-update",
+      "type": "shell",
+      "requires_human_approval": true
+    }
+  ],
+  "endpoints": [
+    "auth.reinnillo.com:22"
+  ],
+  "permissions": [
+    "Execute only the owner-approved Git update and Project Harness verification commands in ~/.local/src/HARNESS"
+  ],
+  "secret_names": [
+    "SSH_AUTH_SOCK"
+  ]
+}
