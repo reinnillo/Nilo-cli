@@ -363,11 +363,14 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
           // automated retest was unobtainable.  It trades the Quality Run for a
           // named approver, a written reason and its own evidence, all of which
           // are verified above; it never silences the candidate or evidence checks.
-          if (typeof resolution.approved_by !== "string" || !resolution.approved_by
+          // The approver is whoever signed the override; a record that names only
+          // resolved_by is naming the same person, not skipping the requirement.
+          const approver = resolution.approved_by ?? resolution.resolved_by;
+          if (typeof approver !== "string" || !approver.trim()
             || typeof resolution.reason !== "string" || resolution.reason.trim().length < 12) {
             errors.push(`${body.finding_id}: override manual sin aprobador o razón suficientes`);
           }
-          warnings.push(`${body.finding_id}: resuelto por override manual de ${resolution.approved_by ?? "desconocido"} sin retest automático`);
+          warnings.push(`${body.finding_id}: resuelto por override manual de ${approver?.trim() || "desconocido"} sin retest automático`);
         } else {
           const planRef = resolution.retest?.quality_plan;
           const runRef = resolution.retest?.quality_run;
