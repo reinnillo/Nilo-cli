@@ -99,6 +99,22 @@ async function findingLifecycleTargets(root) {
   return targets;
 }
 
+async function curatedInitiativesWorkspaceExists(root) {
+  if (await exists(join(root, ".harness/work/initiatives"))) return true;
+  const indexPath = join(root, ".harness/work/index.json");
+  if (!(await exists(indexPath))) return false;
+  // Fresh installs carried an empty v1 scaffold.  It is safe to replace that
+  // scaffold; every populated or v2 index is treated as user-curated data.
+  try {
+    const index = await readJson(indexPath);
+    return index.schema_version !== "1.0.0"
+      || Object.keys(index.initiatives ?? {}).length > 0
+      || Object.keys(index.units ?? {}).length > 0;
+  } catch {
+    return true;
+  }
+}
+
 async function buildTargets(discovery, config) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".harness/docs" };
@@ -133,7 +149,8 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/ROLES.md", await renderTemplate("harness/ROLES.md", context)),
     target(discovery.project, ".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
-  if (!(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
+  const curatedWorkspaceExists = await curatedInitiativesWorkspaceExists(discovery.project);
+  if (!curatedWorkspaceExists && !(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
     targets.push(target(discovery.project, ".harness/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [] }, null, 2)}\n`));
   }
   targets.push(...await findingLifecycleTargets(discovery.project));
@@ -203,8 +220,11 @@ export async function planUpgrade({ project = "." } = {}) {
   // The queue is captured before any target is planned.  No control work-item is
   // created here: the exact captured set is what gets mirrored.
   const queueSnapshot = await snapshotQueue(discovery.project);
-  const workspace = await buildInitiativesWorkspace(discovery.project, queueSnapshot);
-  for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "harness"));
+  const curatedWorkspaceExists = await curatedInitiativesWorkspaceExists(discovery.project);
+  if (!curatedWorkspaceExists) {
+    const workspace = await buildInitiativesWorkspace(discovery.project, queueSnapshot);
+    for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "harness"));
+  }
   const projectManifest = await buildManifest(discovery.project, targets);
   targets.push(target(discovery.project, ".harness/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".harness", "manifest.json"))) {
@@ -353,7 +373,9 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
       await writeBytesAtomic(item.path, item.content);
       if (sha256(await readFile(item.path)) !== sha256(item.content)) throw new Error(`post-write hash incorrecto: ${item.relative_path}`);
     }
-    await validateInitiativesWorkspace(plan.project);
+    if (plan._targets.some((item) => item.relative_path === ".harness/work/index.json")) {
+      await validateInitiativesWorkspace(plan.project);
+    }
   } catch (error) {
     await restoreBackup(backupRoot);
     throw new Error(`${error.message}; rollback automático verificado`);

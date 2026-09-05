@@ -183,6 +183,33 @@ test("upgrade crea el índice v2 una sola vez si falta work/work-plan.json", asy
   assert.deepEqual(Object.keys(index).filter((key) => ["initiatives", "phases", "sessions", "blocks", "units"].includes(key)).sort(), ["blocks", "initiatives", "phases", "sessions", "units"]);
 });
 
+test("upgrade preserva byte a byte un workspace curado con index existente", async (t) => {
+  const data = await installed("harness-migration-preserve-curated-index-"); t.after(data.cleanup);
+  const initiative = join(data.root, ".harness", "work", "initiatives", "UNASSIGNED", "initiative.md");
+  await mkdir(join(initiative, ".."), { recursive: true });
+  const curated = "---\nid: \"UNASSIGNED\"\napproved_by: \"Alexander Reina P\"\n---\n\nDecisión curada.\n";
+  await writeFile(initiative, curated);
+  await writeFile(join(data.root, ".harness", "work", "index.json"), "{\"schema_version\":\"2.0.0\",\"curated\":true}\n");
+  const preview = await applyUpgrade({ project: data.root });
+  assert.equal(preview.actions.some((entry) => entry.path.startsWith(".harness/work/")), false);
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(await readFile(initiative, "utf8"), curated);
+});
+
+test("upgrade preserva un workspace curado aunque todavía no tenga index", async (t) => {
+  const data = await installed("harness-migration-preserve-curated-directory-"); t.after(data.cleanup);
+  const initiative = join(data.root, ".harness", "work", "initiatives", "UNASSIGNED", "initiative.md");
+  await rm(join(data.root, ".harness", "work", "index.json"));
+  await mkdir(join(initiative, ".."), { recursive: true });
+  const curated = "---\nid: \"UNASSIGNED\"\n---\n\nWorkspace curado sin índice.\n";
+  await writeFile(initiative, curated);
+  const preview = await applyUpgrade({ project: data.root });
+  assert.equal(preview.actions.some((entry) => entry.path.startsWith(".harness/work/")), false);
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(await readFile(initiative, "utf8"), curated);
+  await assert.rejects(readFile(join(data.root, ".harness", "work", "index.json"), "utf8"), { code: "ENOENT" });
+});
+
 test("upgrade conserva la jerarquía work-plan legacy y rechaza frontmatter alterado", async (t) => {
   const data = await installed("harness-migration-legacy-hierarchy-"); t.after(data.cleanup);
   await addWorkItem({ project: data.root, id: "UNIT-LEGACY-HIER", goal: "Conservar jerarquía legacy durante el upgrade", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Respeta fase"], tests: ["node --test"] });
