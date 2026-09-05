@@ -10,6 +10,8 @@ LAST-VERIFIED: 2026-09-05
 ## CURRENT
 
 - Candidato de integración: `RELEASE-2.1.0`, versión local `2.1.0`; sin commit, tag, tarball ni publicación.
+- `execution:plan --execution-class release` documenta bindings exactos para tag o GitHub Release y exige
+  aprobación del propietario. No se ha solicitado ni consumido esa aprobación.
 - Evidencia local directa: `test/cli-version.test.mjs`, `test/install.test.mjs` y
   `test/migrations-2.test.mjs` PASS (26/26); `git diff --check` PASS.
 - Limitación global: `project-harness validate` falla por findings históricos y cardinalidad de units activas.

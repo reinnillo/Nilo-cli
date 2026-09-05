@@ -34,6 +34,8 @@ Cambios observables por version.
   Harness: `node --test test/install.test.mjs`.
 - Mantiene importaciones locales explícitas, logs pasivos por defecto y publicación de hechos con evidencia
   verificable y `--apply`.
+- `execution:plan --execution-class release` liga tag o GitHub Release al candidato exacto y conserva la
+  publicación bajo aprobación del propietario; no publica por sí mismo.
 
 **Evidencia local:** `node --test test/cli-version.test.mjs test/install.test.mjs test/migrations-2.test.mjs`
 pasó 26/26; `git diff --check` pasó. `project-harness validate` es salud global y permanece fallido por

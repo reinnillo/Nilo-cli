@@ -1,13 +1,13 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-08-31T19:04:50.079Z",
+  "updated_at": "2026-09-05T22:45:44.870Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
-  "status": "READY",
-  "goal": "Certificar ejecuciones de calidad con runner Docker opcional que demuestre red denegada y corregir el binding claim/aprobación y receipts audit FAIL",
+  "status": "AWAITING_AUDIT",
+  "goal": "Actualizar el launcher Project Harness del usuario alex en ssh.reinnillo.com desde el checkout 8dbf01b",
   "human_gate": null,
-  "work_item_id": "PATCH-2.0.2"
+  "work_item_id": "DEPLOY-2.0.2-SERVER"
 }

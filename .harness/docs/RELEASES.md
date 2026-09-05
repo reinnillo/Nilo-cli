@@ -8,6 +8,8 @@ LAST-VERIFIED: 2026-09-05
 ```
 
 - Candidato actual: `v2.1.0` local; no tiene tag, tarball comprobado ni publicación.
+- La clase `release` del plan de ejecución sólo admite operaciones de tag/publicación ligadas al candidato
+  exacto y exige aprobación del propietario; este registro no constituye esa aprobación.
 - Evidencia del candidato: 26/26 PASS en CLI, instalación y migraciones; `git diff --check` PASS.
 - `project-harness validate` sigue FAIL por deuda histórica y cardinalidad de units activas ajenas al
   candidato. Es salud global con `candidate_effect=none`; no certifica ni invalida este release.
