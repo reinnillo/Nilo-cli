@@ -9,7 +9,7 @@ import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "../src/
 import { generateCurrent } from "../src/handoff.mjs";
 import { recordHistory } from "../src/history.mjs";
 import { validateProject } from "../src/validate.mjs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { buildQualityPlan } from "../src/quality.mjs";
 import { executeQualityPlan } from "../src/quality-executor.mjs";
 import { approveQualityExecution } from "../src/execution.mjs";
@@ -19,13 +19,34 @@ import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings 
 import { createSecurityAuthorization, verifySecurityAuthorization } from "../src/security.mjs";
 import { initializeKnowledge } from "../src/knowledge.mjs";
 
-async function governedQualityRun(options) {
-  const approval = await approveQualityExecution({ project: options.project, qualityPlan: options.qualityPlan,
-    approvedBy: "human-test-owner", allowUnrestrictedNetwork: true, apply: true });
-  return executeQualityPlan({ ...options, executionApproval: approval.path });
+/** Mirrors a host-owned runner: only such a runner earns an implicit local authorization. */
+function trustedFixtureRunner() {
+  return {
+    enforces_network: true, isolates_credentials: true, confines_workspace: true,
+    run(operation, root) {
+      return new Promise((resolve) => {
+        const started_at = new Date().toISOString(); let stdout = ""; let stderr = "";
+        const child = spawn(operation.executable, operation.args,
+          { cwd: join(root, operation.cwd), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        child.stdout.on("data", (chunk) => { stdout += chunk; });
+        child.stderr.on("data", (chunk) => { stderr += chunk; });
+        const settle = (exit_code, error) => resolve({ exit_code, stdout, stderr: error ?? stderr, started_at,
+          finished_at: new Date().toISOString(), enforcement: { network_enforced: true } });
+        child.on("error", (error) => settle(-1, error.message));
+        child.on("close", (code) => settle(code ?? -1));
+      });
+    },
+  };
 }
 
-const FAILED_RUNNER = { enforces_network: true, run: async () => { const now = new Date().toISOString();
+async function governedQualityRun({ claimId, owner, ...options }) {
+  const approval = await approveQualityExecution({ project: options.project, qualityPlan: options.qualityPlan,
+    approvedBy: "human-test-owner", allowUnrestrictedNetwork: true, apply: true, claimId, owner });
+  return executeQualityPlan({ executionRunner: trustedFixtureRunner(), ...options, executionApproval: approval.path });
+}
+
+const FAILED_RUNNER = { enforces_network: true, isolates_credentials: true, confines_workspace: true,
+  run: async () => { const now = new Date().toISOString();
   return { exit_code: 1, stdout: "", stderr: "controlled failure", started_at: now, finished_at: now }; } };
 
 async function fixture(name = "runtime") {
@@ -218,7 +239,11 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
   git(root, ["config", "user.name", "Harness Test"]);
   const configPath = join(root, ".harness", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.commands.high = ["node --test"];
+  config.quality.validations = [
+    { id: "unit", category: "unit", scope: "src", command: "node --test" },
+    { id: "integration", category: "integration", scope: "src", command: "node --test" },
+    { id: "build", category: "build", scope: "src", command: "node --test" },
+  ];
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
@@ -238,7 +263,7 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
   assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
   assert.equal(quality.plan.global_health.candidate_effect, "none");
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
   const evidencePath = join(root, ".harness", "runtime", "evidence", "audit.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   await writeFile(evidencePath, "node --test: PASS\n", "utf8");
@@ -353,7 +378,11 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
   git(root, ["config", "user.name", "Harness Test"]);
   const configPath = join(root, ".harness", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.commands.high = ["node --test"];
+  config.quality.validations = [
+    { id: "unit", category: "unit", scope: "src", command: "node --test" },
+    { id: "integration", category: "integration", scope: "src", command: "node --test" },
+    { id: "build", category: "build", scope: "src", command: "node --test" },
+  ];
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
@@ -367,8 +396,8 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
   await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
   await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "WORK-001", base });
-  await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", executionRunner: FAILED_RUNNER });
+  const failingAuditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", executionRunner: FAILED_RUNNER, claimId: failingAuditor.claim_id, owner: "audit" });
   const unrelatedEvidence = join(root, ".harness", "runtime", "evidence", "unrelated.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   await writeFile(unrelatedEvidence, "salud global inicial\n", "utf8");
@@ -416,8 +445,11 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   git(root, ["init"]); git(root, ["config", "user.email", "harness@example.invalid"]); git(root, ["config", "user.name", "Harness Test"]);
   const configPath = join(root, ".harness", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.commands.high = ["node --test"];
-  config.quality.commands.critical = ["node --test"];
+  config.quality.validations = [
+    { id: "unit", category: "unit", scope: "src", command: "node --test" },
+    { id: "integration", category: "integration", scope: "src", command: "node --test" },
+    { id: "build", category: "build", scope: "src", command: "node --test" },
+  ];
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
   const base = git(root, ["rev-parse", "HEAD"]);
@@ -429,7 +461,7 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   git(root, ["add", "."]); git(root, ["commit", "-m", "candidate vulnerable"]);
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   const auditorA = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit-a", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-a", executionRunner: FAILED_RUNNER });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-a", executionRunner: FAILED_RUNNER, claimId: auditorA.claim_id, owner: "audit-a" });
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   const historicalPath = join(root, ".harness", "runtime", "evidence", "reproduction.txt");
   await writeFile(historicalPath, "reproducción directa\n");
@@ -452,7 +484,7 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   const auditorB = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit-b", role: "auditor", ttlSeconds: 60 });
   const run = await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
-    role: "auditor", runId: "audit-b" });
+    role: "auditor", runId: "audit-b", claimId: auditorB.claim_id, owner: "audit-b" });
   const resolutionPath = join(root, ".harness", "runtime", "evidence", "retest.txt");
   await writeFile(resolutionPath, "retest exacto PASS\n");
   const resolved = await resolveFinding({ project: root, id: "WORK-001", findingId: "DIRECT-001",
@@ -665,7 +697,13 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   git(root, ["config", "user.name", "Harness Test"]);
   const configPath = join(root, ".harness", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.commands.l5 = ["node --test"];
+  config.quality.validations = [
+    { id: "unit", category: "unit", scope: "src", command: "node --test" },
+    { id: "integration", category: "integration", scope: "src", command: "node --test" },
+    { id: "security", category: "security", scope: "src", command: "node --test" },
+    { id: "build", category: "build", scope: "src", command: "node --test" },
+    { id: "e2e", category: "e2e", scope: "src", command: "node --test" },
+  ];
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
@@ -695,7 +733,7 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "SEC-001", base });
   const auditor = await claimWorkItem({ project: root, id: "SEC-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
   await createAuditReceipt({
     project: root,
     id: "SEC-001",
