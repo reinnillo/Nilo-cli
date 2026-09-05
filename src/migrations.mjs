@@ -135,7 +135,6 @@ async function buildTargets(discovery, config) {
   ];
   if (!(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
     targets.push(target(discovery.project, ".harness/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [] }, null, 2)}\n`));
-    targets.push(target(discovery.project, ".harness/work/index.json", `${JSON.stringify({ schema_version: "1.0.0", initiatives: [], units: [], edges: [] }, null, 2)}\n`));
   }
   targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {

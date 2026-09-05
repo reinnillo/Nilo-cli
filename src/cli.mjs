@@ -245,6 +245,11 @@ function printInstall(plan, result) {
 }
 
 export async function runCli(args) {
+  if (args.length === 1 && args[0] === "--version") {
+    console.log(`Project Harness ${VERSION}`);
+    return;
+  }
+
   const { command, options } = parseArgs(args);
   if (options.help || command === "help") {
     console.log(help);
