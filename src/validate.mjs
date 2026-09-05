@@ -50,9 +50,9 @@ export async function validateProject(project = ".") {
   if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
-  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors"], "config-fields", errors);
-  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2"].includes(config.schema_version), "config-version", config.schema_version, errors);
-  if (new Set(["2.0.0", "2.0.1", "2.0.2"]).has(config.schema_version)) {
+  allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors", "observability"], "config-fields", errors);
+  check(["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"].includes(config.schema_version), "config-version", config.schema_version, errors);
+  if (new Set(["2.0.0", "2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) {
     check(config.execution?.mode === "approval-required", "execution-mode", config.execution?.mode, errors);
     check(config.execution?.shell === "forbidden", "execution-shell", config.execution?.shell, errors);
     check(config.execution?.inherit_environment === false, "execution-environment", config.execution?.inherit_environment, errors);
@@ -64,6 +64,12 @@ export async function validateProject(project = ".") {
   if (config.agent_runtime) {
     check(config.agent_runtime.default_role === "orchestrator", "agent-default-role", config.agent_runtime.default_role, errors);
     check(config.agent_runtime.preflight_acknowledgement === "HARNESS-READY", "agent-preflight", config.agent_runtime.preflight_acknowledgement, errors);
+    if (config.schema_version === "2.1.0") check(config.agent_runtime.skill_decision_required === true, "agent-skill-decision", config.agent_runtime.skill_decision_required, errors);
+  }
+  if (config.schema_version === "2.1.0") {
+    check(config.knowledge?.facts?.registry === ".harness/knowledge/facts.json", "knowledge-facts", config.knowledge?.facts?.registry, errors);
+    check(config.observability?.logs?.discovery === "local-config-and-registered-connectors", "logs-discovery", config.observability?.logs?.discovery, errors);
+    check(config.observability?.usage?.imports === "explicit-local-files-only", "usage-imports", config.observability?.usage?.imports, errors);
   }
   if (config.skills) {
     check(config.skills.canonical_authority === "harness-only", "skills-authority", config.skills.canonical_authority, errors);
@@ -133,7 +139,7 @@ export async function validateProject(project = ".") {
     const skills = await skillDoctor(root);
     errors.push(...skills.errors.map((error) => `skills: ${error}`));
   } catch (error) { errors.push(`skills: ${error.message}`); }
-  if (new Set(["2.0.0", "2.0.1", "2.0.2"]).has(config.schema_version)) {
+  if (new Set(["2.0.0", "2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) {
     try {
       const execution = await executionDoctor(root);
       errors.push(...execution.errors.map((error) => `execution: ${error}`));

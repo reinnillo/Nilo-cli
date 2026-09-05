@@ -4,15 +4,22 @@
 DOC-ID: DOC-STATUS
 STATUS: RELEASED
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-08-31
+LAST-VERIFIED: 2026-09-05
 ```
 
 ## CURRENT
 
+- Candidato de integración: `RELEASE-2.1.0`, versión local `2.1.0`; sin commit, tag, tarball ni publicación.
+- Evidencia local directa: `test/cli-version.test.mjs`, `test/install.test.mjs` y
+  `test/migrations-2.test.mjs` PASS (26/26); `git diff --check` PASS.
+- Limitación global: `project-harness validate` falla por findings históricos y cardinalidad de units activas.
+  Su contrato declara salud global con `candidate_effect=none`, por lo que no prueba un fallo del candidato
+  2.1.0 ni sustituye su auditoría independiente.
+
 - Unit: `PATCH-2.0.2`.
 - Riesgo: critical.
-- Objetivo: certificar un runner Docker opcional fail-closed para red denegada y corregir el binding
-  claim/aprobación y los recibos de auditoría FAIL/BLOCKED.
+- Objetivo: eliminar el bloqueo por runner Docker ausente, conservando aprobación y binding exactos,
+  y hacer que los recibos declaren cuando el enforcement de red no fue verificado.
 - Baseline: 1.9.0, commit `7726782`, 74 pruebas PASS antes del cambio.
 - Release `v2.0.0` publicado en GitHub desde el commit `8b86ed9`, con tarball y checksum verificables.
 - `2.0.1` y `2.0.2` son candidatos locales; ninguno tiene tag, push a `main` ni publicación todavía.
@@ -62,10 +69,10 @@ LAST-VERIFIED: 2026-08-31
 - `npm test`: PASS, 112/112, tras corregir 10 fallos causados por literales de versión desactualizados
   (`2.0.1` en vez de `2.0.2`) en tests de migración/storage y por allow-lists de `schema_version`
   incompletas en `src/validate.mjs` y `src/storage.mjs`.
-- Quality Plan de `PATCH-2.0.2` generado (`READY`). Su Quality Run **no tiene PASS**: sin runner Docker
-  operativo en la máquina de desarrollo, la ejecución falla cerrada con `NETWORK-ISOLATION-UNAVAILABLE`
-  — comportamiento correcto por diseño (criterio de aceptación: ausencia de Docker mantiene fail-closed),
-  no un defecto del candidato.
+- **Registro histórico superado por 2.1.0:** la política previa que permitía ejecutar sin runner y emitía
+  `network_enforced=false`/`UNVERIFIED` ya no aplica. Las operaciones operacionales con red restringida
+  requieren un runner que evidencie el aislamiento; las sensibles requieren además autoridad externa.
+  Si no se puede demostrar ese control, la ejecución queda bloqueada.
 - `project-harness validate` sigue en `FAIL` tras la resolución manual de los 9 findings: ya no bloquean
   por `OPEN`, pero cada uno reporta `"retest de resolución ausente o inválido"` porque no se fabricó
   ningún Quality Run/Plan falso para simular una auditoría que no ocurrió.
@@ -78,7 +85,8 @@ LAST-VERIFIED: 2026-08-31
 - Patch 2.0.1 preparado como versión nueva sin sobrescribir 2.0.0.
 - Datos externos separados de instrucciones.
 - Aprobación humana exacta para procesos externos.
-- Red deny-by-default y fallo cerrado sin enforcement.
+- Red deny-by-default: operaciones operacionales requieren runner con aislamiento verificable; operaciones
+  sensibles requieren autoridad externa. La ausencia de esa evidencia bloquea la ejecución.
 - Registro obligatorio de conectores.
 - Migración universal verificable e idempotente.
 

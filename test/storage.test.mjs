@@ -126,10 +126,10 @@ test("upgrade 2.0 migra 1.6 con preview, backup verificable, manifest e idempote
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "1.6.0");
   const upgraded = await upgradeStorage({ project: data.root, apply: true });
   assert.equal(upgraded.applied, true);
-  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.0.2");
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.1.0");
   assert.equal((await verifyBackup(upgraded.backup)).ok, true);
   const manifest = JSON.parse(await readFile(join(data.root, ".harness", "manifest.json"), "utf8"));
-  assert.equal(manifest.product.version, "2.0.5");
+  assert.equal(manifest.product.version, "2.1.0");
   const second = await upgradeStorage({ project: data.root, apply: true });
   assert.equal(second.idempotent, true);
   assert.equal(second.backup, null);

@@ -46,6 +46,17 @@ export function underRoot(root, relativePath) {
   return absolute;
 }
 
+// Resolve existing inputs before reading or executing them. Lexical checks alone
+// do not confine junctions and symlinks. A privileged broker must also prevent
+// concurrent link replacement; this check is not an OS sandbox.
+export async function confinedPath(root, path) {
+  const canonicalRoot = await realpath(root);
+  const absolute = await realpath(underRoot(canonicalRoot, path));
+  const child = relative(canonicalRoot, absolute);
+  if (child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child)) throw new Error(`SYMLINK-ESCAPE: ${path}`);
+  return absolute;
+}
+
 export function harnessPaths(root) {
   const harness = join(root, ".harness");
   return {

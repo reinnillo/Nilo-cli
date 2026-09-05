@@ -25,12 +25,15 @@ async function exists(path) {
 function json(value) { return `${JSON.stringify(value, null, 2)}\n`; }
 function safeId(value) { return value.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80); }
 
-function redact(value) {
+export function redactStorageText(value) {
   return String(value)
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]")
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, "$1[REDACTED]")
-    .replace(/\b(api[_-]?key|token|secret|password|passwd)\s*[:=]\s*([^\s,;]+)/gi, "$1=[REDACTED]");
+    .replace(/\b(api[_-]?key|token|secret|password|passwd|authorization|cookie|set-cookie)\s*["']?\s*[:=]\s*["']?([^\r\n,;]+)/gi, "$1=[REDACTED]")
+    .replace(/\b(?:eyJ[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED_JWT]")
+    .replace(/(https?:\/\/|postgres(?:ql)?:\/\/|mysql:\/\/|mongodb(?:\+srv)?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
 }
+const redact = redactStorageText;
 
 function normalizeUntrustedText(value, field = "contenido") {
   const text = redact(value).normalize("NFC").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
@@ -228,9 +231,9 @@ async function quarantine(paths, input, reason) {
   return destination;
 }
 
-async function processInboxRoot(paths, projectRoot, budget) {
+async function processInboxRoot(paths, projectRoot, budget, signalId = null) {
   const index = await readIndex(paths);
-  const files = (await readdir(paths.inbox)).filter((name) => name.endsWith(".json")).sort();
+  const files = (await readdir(paths.inbox)).filter((name) => name.endsWith(".json") && (!signalId || name === `${signalId}.json`)).sort();
   const result = { processed: [], duplicates: [], quarantined: [], pending: 0 };
   for (const name of files) {
     if (!budget.take("queue_entries")) break;
@@ -344,22 +347,23 @@ async function ecosystemProjects(ecosystemRoot, budget) {
   return [...new Set(projects)].sort();
 }
 
-export async function processSignals({ project = ".", limits = {} } = {}) {
+export async function processSignals({ project = ".", limits = {}, signalId = null } = {}) {
+  if (signalId !== null && !/^SIG-[A-Za-z0-9-]+$/.test(signalId)) throw new Error("invalid signalId");
   const discovery = await discoverKnowledge(project);
   const initialized = await initializeStorage({ project });
   const localPaths = storagePaths(discovery.project);
   const budget = runBudget(await readStorageConfig(localPaths), limits);
-  const projectRoots = discovery.config.mode === "ecosystem"
+  const projectRoots = discovery.config.mode === "ecosystem" && !signalId
     ? await ecosystemProjects(discovery.config.ecosystem_root, budget)
     : (budget.take("projects") ? [discovery.project] : []);
   const projects = [];
   for (const root of projectRoots) {
     const paths = await ensureStorageRoot(root, "PROJECT");
-    projects.push({ project: root, ...(await processInboxRoot(paths, root, budget)) });
+    projects.push({ project: root, ...(await processInboxRoot(paths, root, budget, signalId)) });
   }
   const local = projects.find((entry) => entry.project === discovery.project) ?? { project: discovery.project, processed: [], duplicates: [], quarantined: [] };
   let ecosystem = null;
-  if (initialized.ecosystem && budget.deadline()) ecosystem = await processInboxRoot(storagePaths(discovery.authority), resolve(discovery.config.ecosystem_root), budget);
+  if (initialized.ecosystem && !signalId && budget.deadline()) ecosystem = await processInboxRoot(storagePaths(discovery.authority), resolve(discovery.config.ecosystem_root), budget);
   const budgetResult = budget.finish();
   const pending = projects.reduce((sum, entry) => sum + entry.pending, 0) + (ecosystem?.pending ?? 0);
   const receipt = { schema_version: "2.0.1", run_id: randomUUID(), project: discovery.project, mode: discovery.config.mode,
@@ -502,8 +506,11 @@ export async function storageDoctor({ project = "." } = {}) {
     const paths = storagePaths(dirname(dirname(root)));
     try {
       const config = JSON.parse(await readFile(paths.config, "utf8"));
-      if (!new Set(["2.0.0", "2.0.1", "2.0.2"]).has(config.schema_version)) errors.push(`storage config incompatible: ${paths.config}`);
-      if (new Set(["2.0.1", "2.0.2"]).has(config.schema_version)) {
+      // Storage config remains backward-compatible while the enclosing Harness
+      // configuration advances.  Rejecting 2.1.0 here made a freshly upgraded
+      // installation fail its own storage doctor.
+      if (!new Set(["2.0.0", "2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) errors.push(`storage config incompatible: ${paths.config}`);
+      if (new Set(["2.0.1", "2.0.2", "2.1.0"]).has(config.schema_version)) {
         try { runBudget(config); } catch (error) { errors.push(`${paths.config}: ${error.message}`); }
       }
       const index = await readIndex(paths);

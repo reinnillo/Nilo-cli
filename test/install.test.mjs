@@ -40,6 +40,8 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".harness/knowledge/config.json"));
   assert.ok(result.created.includes(".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"));
   assert.ok(result.created.includes("CLAUDE.md"));
+  const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
+  assert.deepEqual(config.quality.validations, [{ id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs" }]);
   assert.match(await readFile(join(root, ".harness", "docs", "PROJECT.md"), "utf8"), /Example/);
   assert.equal((await doctor(root)).ok, true);
   assert.equal(

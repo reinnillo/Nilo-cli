@@ -41,7 +41,8 @@ test("orchestrator registra una delegación real y su resultado", async (t) => {
   await work(data.root, "WORK-001");
   await startAgentSession({ project: data.root, provider: "codex", sessionId: "chat-002", supportsSubagents: true });
   const delegation = await createDelegation({ project: data.root, sessionId: "chat-002", id: "WORK-001",
-    role: "frontend-developer", agentId: "frontend-01", objective: "Implementar el contrato visual aprobado" });
+    role: "frontend-developer", agentId: "frontend-01", objective: "Implementar el contrato visual aprobado",
+    skillDecision: { mode: "none", reason: "El contrato no necesita una capability adicional." } });
   assert.equal(delegation.status, "DISPATCHED");
   const completed = await completeDelegation({ project: data.root, delegationId: delegation.delegation_id,
     outcome: "COMPLETED", evidence: ["tests PASS"] });

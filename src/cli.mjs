@@ -24,6 +24,13 @@ import { approveExecutionProposal, approveQualityExecution, createExecutionPropo
 import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "./connectors.mjs";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "./migrations.mjs";
 import { filesystemDoctor } from "./filesystem-doctor.mjs";
+import { discoverLogs, buildLogRequest } from "./logs.mjs";
+import { importUsage, usageReport } from "./usage.mjs";
+import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "./knowledge-facts.mjs";
+import { readFile } from "node:fs/promises";
+import { sha256 } from "./json.mjs";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 const help = `Project Harness ${VERSION}
 
@@ -68,6 +75,7 @@ Uso:
   project-harness session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents]
   project-harness session:list [--project PATH]
   project-harness delegation:add --session-id ID --id WORK --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
+    --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME]
   project-harness delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   project-harness delegation:list [--project PATH]
   project-harness agents:doctor [--project PATH]
@@ -107,6 +115,14 @@ Uso:
   project-harness memory:audit --source ABSOLUTE [--source ABSOLUTE]
   project-harness memory:purge --project PATH --source ABSOLUTE --label ID --apply
   project-harness metrics [--id ID] [--project PATH]
+  project-harness usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
+  project-harness usage:report [--id ID] [--project PATH]
+  project-harness logs:discover [--project PATH]
+  project-harness logs:request --source-id ID --start ISO --end ISO --grant-id ID
+  project-harness knowledge:fact:publish --key ID --value TEXT --evidence PATH [--scope PROJECT|ECOSYSTEM] [--depends-on ID] [--supersedes ID]
+    --verified-by ID --apply
+  project-harness knowledge:fact:list [--scope PROJECT|ECOSYSTEM] [--status STATUS]
+  project-harness knowledge:fact:reconcile [--scope PROJECT|ECOSYSTEM]
   project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
   project-harness finding:list --id ID [--project PATH]
   project-harness finding:verify --id ID [--project PATH]
@@ -138,6 +154,16 @@ function parseArgs(args) {
     else if (arg === "--name") options.name = args[++index];
     else if (arg === "--mode") options.mode = args[++index];
     else if (arg === "--provider") options.provider = args[++index];
+    else if (arg === "--source-id") options.sourceId = args[++index];
+    else if (arg === "--model") options.model = args[++index];
+    else if (arg === "--skill-decision") options.skillDecisionMode = args[++index];
+    else if (arg === "--skill-reason") options.skillReason = args[++index];
+    else if (arg === "--skill-id") options.skillId = args[++index];
+    else if (arg === "--value") options.value = args[++index];
+    else if (arg === "--supersedes") options.supersedes = args[++index];
+    else if (arg === "--start") options.start = args[++index];
+    else if (arg === "--end") options.end = args[++index];
+    else if (arg === "--grant-id") options.grantId = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--supports-subagents") options.supportsSubagents = true;
     else if (arg === "--delegation-id") options.delegationId = args[++index];
@@ -168,6 +194,8 @@ function parseArgs(args) {
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--docs-profile") options.docsProfile = args[++index];
     else if (arg === "--id") options.id = args[++index];
+    else if (arg === "--key") options.key = args[++index];
+    else if (arg === "--verified-by") options.verifiedBy = args[++index];
     else if (arg === "--goal") options.goal = args[++index];
     else if (arg === "--assigned-role") options.assignedRole = args[++index];
     else if (arg === "--depends-on") options.dependsOn.push(args[++index]);
@@ -467,7 +495,7 @@ export async function runCli(args) {
 
   if (command === "session:start") { printJson(await startAgentSession(options)); return; }
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }
-  if (command === "delegation:add") { printJson(await createDelegation(options)); return; }
+  if (command === "delegation:add") { printJson(await createDelegation({ ...options, skillDecision: { mode: options.skillDecisionMode, reason: options.skillReason, skill_id: options.skillId, permissions: options.permissions } })); return; }
   if (command === "delegation:complete") { printJson(await completeDelegation(options)); return; }
   if (command === "delegation:list") { printJson(await listDelegations(options.project)); return; }
   if (command === "agents:doctor") { const report = await agentRuntimeDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
@@ -525,6 +553,16 @@ export async function runCli(args) {
     printJson(await collectMetrics(options.project, { id: options.id }));
     return;
   }
+  if (command === "usage:import") { printJson(await importUsage({ ...options, source: options.sourcePaths[0] })); return; }
+  if (command === "usage:report") { printJson(await usageReport(options.project, { id: options.id })); return; }
+  if (command === "logs:discover") { printJson(await discoverLogs(options)); return; }
+  if (command === "logs:request") { const sources = await discoverLogs(options); const source = sources.sources.find((entry) => entry.id === options.sourceId); if (!source) throw new Error("log source desconocido"); printJson(buildLogRequest(source, options)); return; }
+  if (command === "knowledge:fact:publish") {
+    const evidence = await Promise.all(options.evidence.map(async (path) => ({ path, sha256: sha256(await readFile(path)) })));
+    printJson(await publishKnowledgeFact({ ...options, evidence, dependsOn: options.dependsOn })); return;
+  }
+  if (command === "knowledge:fact:list") { printJson(await listKnowledgeFacts(options)); return; }
+  if (command === "knowledge:fact:reconcile") { printJson(await reconcileKnowledgeFacts(options)); return; }
 
   if (command === "finding:add") {
     printJson(await createFinding(options));
@@ -593,4 +631,15 @@ export async function runCli(args) {
   }
 
   throw new Error(`Comando desconocido: ${command}`);
+}
+
+export async function main(args = process.argv.slice(2)) {
+  return runCli(args);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
 }

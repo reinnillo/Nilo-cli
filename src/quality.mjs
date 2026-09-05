@@ -77,7 +77,7 @@ function selection(validation, surfaces, risk, acceptance) {
   const acceptanceText = acceptance.join(" ").toLowerCase();
   const required = new Set(["lint", "typecheck", "unit", "harness"]);
   if (["high", "critical", "l5"].includes(risk) || contract) required.add("integration");
-  if (auth || risk === "l5") required.add("security");
+  if (auth || surfaces.includes("data") || risk === "l5") required.add("security");
   if ((auth || contract || /e2e|end.to.end/.test(acceptanceText)) && !styleOnly) required.add("e2e");
   if (/visual/.test(acceptanceText)) required.add("visual");
   if (/accessib|a11y/.test(acceptanceText)) required.add("a11y");
@@ -88,6 +88,17 @@ function selection(validation, surfaces, risk, acceptance) {
     return { bucket: "recommended", reason: `validación disponible pero no obligatoria para ${surfaces.join(",")}`, trigger: "available-nonrequired" };
   }
   return { bucket: "prohibited_unless_justified", reason: "sin relación determinista con el diff o aceptación", trigger: "no-impact-link" };
+}
+
+export function requiredQualityCategories(surfaces, risk, acceptance = []) {
+  const required = new Set(risk === "docs" ? [] : ["unit"]);
+  const text = acceptance.join(" ").toLowerCase();
+  if (["high", "critical", "l5"].includes(risk) || surfaces.some((v) => ["data", "contract-api", "shared-behavior"].includes(v))) required.add("integration");
+  if (risk === "l5" || surfaces.some((v) => ["security", "authentication-authorization", "data"].includes(v))) required.add("security");
+  if (surfaces.includes("authentication-authorization") || /e2e|end.to.end/.test(text)) required.add("e2e");
+  if (/visual/.test(text)) required.add("visual");
+  if (/accessib|a11y/.test(text)) required.add("a11y");
+  return [...required].sort();
 }
 
 function dependenciesFor(validation, selected) {
@@ -103,6 +114,9 @@ export function validationEvidenceIdentity(context, validation) {
   const evidenceContext = context.evidence_context ?? context;
   const body = {
     logical_candidate: context.work_item_id,
+    candidate_head: context.head ?? evidenceContext.head ?? null,
+    execution_binding: evidenceContext.execution_binding ?? null,
+    runner_fingerprint: evidenceContext.runner_fingerprint ?? null,
     candidate_surface_sha256: validation.surface_fingerprint,
     command: validation.command,
     scope: validation.scope,
@@ -195,7 +209,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   });
   for (const validation of selected) validation.depends_on = dependenciesFor(validation, selected);
   const identityContext = { work_item_id: id, environment, fixture, environment_fingerprint: environmentFingerprint,
-    platform: `${process.platform}-${process.arch}`, node: process.version };
+    head: candidateHead, platform: `${process.platform}-${process.arch}`, node: process.version };
   for (const validation of selected) {
     const identity = validationEvidenceIdentity(identityContext, validation);
     validation.evidence_identity = identity.sha256;
@@ -206,6 +220,8 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const buckets = { required: [], recommended: [], prohibited_unless_justified: [] };
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
+  const requiredCategories = requiredQualityCategories(validationSurface, effectiveRisk, item.acceptance);
+  const missingCategories = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
   const generatedAt = git(root, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
@@ -218,6 +234,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
     validation_surface: validationSurface, impact_map: classified,
     evidence_context: { environment_fingerprint: environmentFingerprint, platform: `${process.platform}-${process.arch}`, node: process.version },
     ...buckets,
+    required_categories: requiredCategories, missing_required_categories: missingCategories,
     revalidation: {
       previously_failed: [...new Set((await readTelemetry(root, id)).filter((event) => event.operation_type === "validation" && event.exit_code !== 0).map((event) => event.validation_id))].sort(),
       reusable_evidence: selected.filter((entry) => entry.reuse_candidate).map((entry) => entry.id).sort(),
@@ -225,7 +242,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
     },
     validation_budget: await validationBudget(root, effectiveRisk),
     commands: buckets.required.map((entry) => entry.command),
-    status: buckets.required.length || effectiveRisk === "docs" ? "READY" : "CONFIGURATION_REQUIRED",
+    status: !missingCategories.length && (buckets.required.length || effectiveRisk === "docs") ? "READY" : "CONFIGURATION_REQUIRED",
     generated_at: generatedAt,
   };
   const plan = { ...body, plan_sha256: sha256(body) };

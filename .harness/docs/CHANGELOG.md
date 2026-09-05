@@ -4,7 +4,7 @@
 DOC-ID: DOC-CHANGELOG
 STATUS: ACTIVE
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-08-31
+LAST-VERIFIED: 2026-09-05
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
 
@@ -25,6 +25,19 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 ## Proposito
 
 Cambios observables por version.
+
+## 2.1.0 — candidato local
+
+- Expone importación y reporte de uso medido, descubrimiento y solicitud acotada de logs, y hechos de
+  conocimiento versionados mediante CLI; las delegaciones exigen una decisión explícita de skill.
+- Añade configuración y migración 2.1.0 para hechos, observabilidad y una evidencia E2E reproducible del
+  Harness: `node --test test/install.test.mjs`.
+- Mantiene importaciones locales explícitas, logs pasivos por defecto y publicación de hechos con evidencia
+  verificable y `--apply`.
+
+**Evidencia local:** `node --test test/cli-version.test.mjs test/install.test.mjs test/migrations-2.test.mjs`
+pasó 26/26; `git diff --check` pasó. `project-harness validate` es salud global y permanece fallido por
+findings históricos y múltiples units activas; no es evidencia de un defecto directo del candidato 2.1.0.
 
 ## 2.0.5
 

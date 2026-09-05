@@ -5,9 +5,9 @@ import { assertString, readJson, writeJsonAtomic } from "./json.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { getWorkItem } from "./work-items.mjs";
+import { assertProviderId } from "./roles.mjs";
 
 const ID = /^[a-z0-9][a-z0-9._-]{2,79}$/;
-const PROVIDERS = new Set(["claude", "codex", "any"]);
 const SCOPES = new Set(["PROJECT", "ECOSYSTEM"]);
 const RISK_PATTERNS = [
   ["network-download", /\b(curl|wget|Invoke-WebRequest|fetch\s*\(|https?:\/\/)/i],
@@ -57,7 +57,7 @@ async function loadCatalog(root, scope) {
 export async function requestSkill({ project = ".", id, need, provider = "any", workItemId } = {}) {
   assertString(id, "id", { pattern: ID });
   assertString(need, "need", { min: 12 });
-  if (!PROVIDERS.has(provider)) throw new Error("provider debe ser claude, codex o any");
+  assertProviderId(provider);
   const root = await resolveProject(project);
   if (workItemId) await getWorkItem(root, workItemId);
   const request = { schema_version: "1.0.0", request_id: id, need, provider, work_item_id: workItemId ?? null,
@@ -73,7 +73,7 @@ export async function registerSkill({ project = ".", id, source, version, provid
   assertString(id, "id", { pattern: ID });
   assertString(version, "version");
   if (!source || !isAbsolute(source)) throw new Error("skills:register requiere --source absoluto");
-  if (!PROVIDERS.has(provider)) throw new Error("provider debe ser claude, codex o any");
+  assertProviderId(provider);
   if (!SCOPES.has(scope)) throw new Error("scope debe ser PROJECT o ECOSYSTEM");
   if (!Array.isArray(permissions) || permissions.some((item) => typeof item !== "string")) throw new Error("permissions debe ser una lista");
   const root = await resolveProject(project);
@@ -129,6 +129,27 @@ async function catalogsForProject(root) {
 export async function listSkills(project = ".") {
   const root = await resolveProject(project);
   return catalogsForProject(root);
+}
+
+export async function resolveSkillDecision({ project = ".", decision, provider = "generic", permissions = [] } = {}) {
+  assertProviderId(provider);
+  if (!decision || !["none", "use", "request"].includes(decision.mode)) throw new Error("skill_decision requiere none/use/request explícito");
+  assertString(decision.reason, "skill_decision.reason", { min: 8 });
+  if (!Array.isArray(permissions) || permissions.some((entry) => typeof entry !== "string")) throw new Error("permissions debe ser lista");
+  if (decision.mode === "none") return { mode: "none", reason: decision.reason, permissions: [] };
+  assertString(decision.skill_id, "skill_id", { pattern: ID });
+  if (decision.mode === "request") return { mode: "request", reason: decision.reason, skill_id: decision.skill_id, permissions: [], ready: false };
+  const entry = [...await listSkills(project)].reverse().find((candidate) => candidate.skill_id === decision.skill_id && candidate.status === "ACTIVE");
+  if (!entry) throw new Error(`Skill no aprobada: ${decision.skill_id}`);
+  if (entry.provider !== "any" && entry.provider !== provider) throw new Error("Skill incompatible con provider");
+  if (decision.version !== entry.version || decision.sha256 !== entry.source_sha256) throw new Error("Skill version/hash no coincide con catálogo");
+  if ((await sourceDigest(entry.source)).sha256 !== entry.source_sha256) throw new Error("Skill con drift en fuente");
+  const requested = decision.permissions ?? entry.permissions;
+  if (!Array.isArray(requested) || requested.some((value) => !entry.permissions.includes(value) || !permissions.includes(value))) {
+    throw new Error("Skill excede permisos de catálogo o delegación");
+  }
+  return { mode: "use", reason: decision.reason, skill_id: entry.skill_id, version: entry.version,
+    sha256: entry.source_sha256, permissions: [...new Set(requested)].sort(), ready: true };
 }
 
 export async function installSkill({ project = ".", id, target, apply = false } = {}) {

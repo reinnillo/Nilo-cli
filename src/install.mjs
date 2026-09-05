@@ -8,6 +8,10 @@ import { sha256 } from "./json.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 
+const HARNESS_E2E_VALIDATION = Object.freeze({
+  id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs",
+});
+
 async function exists(path) {
   try {
     await access(path, constants.F_OK);
@@ -40,7 +44,7 @@ function json(value) {
 function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
   return {
     $schema: "./schema/config.schema.json",
-    schema_version: "2.0.2",
+    schema_version: "2.1.0",
     project: { name: projectName },
     adoption: {
       mode: "observe",
@@ -73,6 +77,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       discovery: knowledgeMode === "ecosystem" ? "ancestor-locator" : "project-only",
       memory_policy: "harness-only",
       external_provider_memory: "forbidden",
+      facts: { registry: ".harness/knowledge/facts.json", replacement: "atomic-versioned" },
     },
     agent_runtime: {
       default_role: "orchestrator",
@@ -80,6 +85,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       delegation_for_mutations: "required-when-supported",
       unavailable_subagents: "DELEGATION-BLOCKED",
       truthful_delegation_receipts: true,
+      skill_decision_required: true,
     },
     skills: {
       canonical_authority: "harness-only",
@@ -94,6 +100,10 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       automatic_processing: "scheduled-one-shot",
       automatic_investigation: "preliminary-read-only",
       executable_work_requires_approval: true,
+    },
+    observability: {
+      logs: { discovery: "local-config-and-registered-connectors", sources: [] },
+      usage: { imports: "explicit-local-files-only", retain_raw_content: false },
     },
     execution: {
       mode: "approval-required",
@@ -114,7 +124,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       approval: "owner-required-expiring",
     },
     quality: {
-      validations: [],
+      validations: [HARNESS_E2E_VALIDATION],
       scheduler: { max_concurrency: 4, max_cpu_units: 4, max_memory_mb: 4096 },
       evidence: { environment_allowlist: [], detailed_retention_days: 30 },
       validation_budget: {
@@ -277,6 +287,8 @@ export async function buildInstallPlan({
         content: await renderTemplate("harness/knowledge-catalog.schema.json", context),
         kind: "harness",
       },
+      { path: join(root, ".harness", "schema", "knowledge-facts.schema.json"), content: await renderTemplate("harness/knowledge-facts.schema.json", context), kind: "harness" },
+      { path: join(root, ".harness", "schema", "usage-event.schema.json"), content: await renderTemplate("harness/usage-event.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "agent-session.schema.json"), content: await renderTemplate("harness/agent-session.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "delegation.schema.json"), content: await renderTemplate("harness/delegation.schema.json", context), kind: "harness" },
       { path: join(root, ".harness", "schema", "skill-catalog.schema.json"), content: await renderTemplate("harness/skill-catalog.schema.json", context), kind: "harness" },
@@ -336,9 +348,10 @@ export async function buildInstallPlan({
           path: join(root, ".harness", "knowledge", "config.json"),
           content: json({ schema_version: "2.0.0", mode: "standalone", id: projectName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
             ecosystem_root: ".", authority_root: ".", discovery: "project-only", memory_policy: "harness-only",
-            external_provider_memory: "forbidden", catalogs: ["project/catalog.json"] }),
+          external_provider_memory: "forbidden", catalogs: ["project/catalog.json"] }),
           kind: "harness",
         },
+        { path: join(root, ".harness", "knowledge", "facts.json"), content: json({ schema_version: "2.1.0", generation: 0, facts: [] }), kind: "harness" },
         {
           path: join(root, ".harness", "knowledge", "project", "catalog.json"),
           content: json({ schema_version: "2.0.0", scope: "PROJECT", entries: [] }),
