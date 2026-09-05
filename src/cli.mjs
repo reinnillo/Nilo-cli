@@ -11,7 +11,7 @@ import { executeQualityPlan, loadJustifications } from "./quality-executor.mjs";
 import { collectMetrics } from "./metrics.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
 import { closeProject, prepareClose } from "./close.mjs";
-import { createFinding, listFindings, resolveFinding, verifyFindings } from "./findings.mjs";
+import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "./findings.mjs";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "./security.mjs";
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
@@ -111,6 +111,7 @@ Uso:
   project-harness finding:list --id ID [--project PATH]
   project-harness finding:verify --id ID [--project PATH]
   project-harness finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
+  project-harness finding:accept-limitation --id ID --finding-id ID --approved-by OWNER --reason TEXT --evidence PATH --apply
   project-harness security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
   project-harness security:verify --security-authorization PATH [--id ID]
   project-harness audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
@@ -544,6 +545,11 @@ export async function runCli(args) {
 
   if (command === "finding:resolve") {
     printJson(await resolveFinding(options));
+    return;
+  }
+
+  if (command === "finding:accept-limitation") {
+    printJson(await acceptFindingLimitation(options));
     return;
   }
 

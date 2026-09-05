@@ -219,6 +219,55 @@ export async function resolveFinding({
   });
 }
 
+/**
+ * Records an owner-approved decision that a DIRECT-CANDIDATE is an accepted
+ * limitation.  This is deliberately not a resolution: the original finding
+ * remains intact and its acceptance is separately signed and evidenced.
+ */
+export async function acceptFindingLimitation({
+  project = ".", id, findingId, approvedBy, reason, evidence = [], apply = false,
+}) {
+  assertString(id, "id", { pattern: FINDING_ID });
+  assertString(findingId, "finding-id", { pattern: FINDING_ID });
+  assertString(approvedBy, "approved-by", { min: 1 });
+  assertString(reason, "reason", { min: 12 });
+  if (!apply) throw new Error("finding:accept-limitation requiere --apply");
+  if (!evidence.length) throw new Error("finding:accept-limitation requiere evidencia");
+  const root = await resolveProject(project);
+  const harness = harnessPaths(root);
+  return withLock(harness.locks, "control", async () => {
+    const findingPath = join(harness.findings, id, `${findingId}.json`);
+    if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
+    const finding = await readJson(findingPath);
+    if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
+      throw new Error("Finding no conserva sus firmas de integridad");
+    }
+    if (finding.body.source_work_item_id !== id || finding.body.classification !== "DIRECT-CANDIDATE") {
+      throw new Error("finding:accept-limitation sólo admite DIRECT-CANDIDATE de la unit indicada");
+    }
+    if (finding.lifecycle?.status !== "OPEN" || finding.lifecycle.resolution !== null) {
+      throw new Error("Sólo se permite la transición OPEN -> ACCEPTED_LIMITATION");
+    }
+    const acceptanceEvidence = [];
+    for (const value of unique(evidence.map((entry) => safeRelativePath(entry, "evidence")))) {
+      acceptanceEvidence.push(await exactFile(root, value, "evidence"));
+    }
+    const lifecycle = {
+      status: "ACCEPTED_LIMITATION",
+      resolution: null,
+      acceptance: {
+        approved_by: approvedBy,
+        accepted_at: new Date().toISOString(),
+        reason,
+        evidence: acceptanceEvidence.map(({ path, sha256: digest }) => ({ path, sha256: digest })),
+      },
+    };
+    const next = { ...finding, lifecycle, lifecycle_sha256: sha256(lifecycle) };
+    await writeJsonAtomic(findingPath, next);
+    return { path: safeRelativePath(findingPath.slice(root.length + 1)), finding: next };
+  });
+}
+
 export async function listFindings(project = ".", id) {
   const root = await resolveProject(project);
   const directory = join(harnessPaths(root).findings, id);
@@ -245,8 +294,10 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
     if (!CLASSIFICATIONS.has(body.classification)) errors.push(`${body.finding_id}: clasificacion desconocida`);
     const lifecycle = entry.finding.lifecycle;
     const lifecycleValid = lifecycle && entry.finding.lifecycle_sha256 === sha256(lifecycle)
-      && new Set(["OPEN", "RESOLVED"]).has(lifecycle.status)
-      && ((lifecycle.status === "OPEN" && lifecycle.resolution === null) || (lifecycle.status === "RESOLVED" && lifecycle.resolution));
+      && new Set(["OPEN", "RESOLVED", "ACCEPTED_LIMITATION"]).has(lifecycle.status)
+      && ((lifecycle.status === "OPEN" && lifecycle.resolution === null)
+        || (lifecycle.status === "RESOLVED" && lifecycle.resolution)
+        || (lifecycle.status === "ACCEPTED_LIMITATION" && lifecycle.resolution === null && lifecycle.acceptance));
     if (!lifecycleValid) errors.push(`${body.finding_id}: lifecycle ausente, inválido o con firma incorrecta`);
     for (const evidence of body.evidence ?? []) {
       let drifted = false;
@@ -266,7 +317,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
     if (body.classification === "DIRECT-CANDIDATE" && lifecycleValid) {
       if (lifecycle.status === "OPEN") {
         if (!allowOpenDirect) errors.push(`${body.finding_id}: DIRECT-CANDIDATE permanece OPEN`);
-      } else {
+      } else if (lifecycle.status === "RESOLVED") {
         const resolution = lifecycle.resolution;
         if (!sameCandidate(resolution.candidate, candidate(root, head))) {
           errors.push(`${body.finding_id}: candidato de resolución no coincide con el candidato actual`);
@@ -300,6 +351,22 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
             errors.push(`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
           }
         } catch (error) { errors.push(`${body.finding_id}: retest de resolución ausente o inválido: ${error.message}`); }
+      } else {
+        const acceptance = lifecycle.acceptance;
+        if (typeof acceptance?.approved_by !== "string" || !acceptance.approved_by
+          || !Number.isFinite(Date.parse(acceptance.accepted_at))
+          || typeof acceptance.reason !== "string" || !acceptance.reason.trim()
+          || !(acceptance.evidence ?? []).length) {
+          errors.push(`${body.finding_id}: aceptación sin aprobador/fecha/razón/evidencia válidos`);
+        }
+        for (const evidence of acceptance?.evidence ?? []) {
+          try {
+            const absolute = underRoot(root, evidence.path);
+            if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256) {
+              errors.push(`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}`);
+            }
+          } catch (error) { errors.push(`${body.finding_id}: evidencia de aceptación inválida ${error.message}`); }
+        }
       }
     }
     if (body.classification === "RELATED-FOLLOW-UP") {

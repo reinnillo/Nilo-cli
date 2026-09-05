@@ -15,7 +15,7 @@ import { executeQualityPlan } from "../src/quality-executor.mjs";
 import { approveQualityExecution } from "../src/execution.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "../src/audit.mjs";
 import { closeProject, prepareClose } from "../src/close.mjs";
-import { createFinding, resolveFinding, verifyFindings } from "../src/findings.mjs";
+import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "../src/findings.mjs";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "../src/security.mjs";
 import { initializeKnowledge } from "../src/knowledge.mjs";
 
@@ -478,6 +478,32 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   const drifted = await verifyFindings(root, "WORK-001");
   assert.equal(drifted.ok, false);
   assert.match(drifted.errors.join("\n"), /evidencia de resolución/);
+});
+
+test("un DIRECT sólo deja de bloquear con limitación aceptada, evidenciada y aplicada explícitamente", async (t) => {
+  const { root, cleanup } = await fixture("accepted-limitation"); t.after(cleanup);
+  git(root, ["init"]); git(root, ["config", "user.email", "harness@example.invalid"]); git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
+  await add(root, "WORK-001", ["src/**"], "medium");
+  await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
+  await writeFile(join(root, ".harness", "runtime", "evidence", "finding.txt"), "hallazgo reproducible\n");
+  await writeFile(join(root, ".harness", "runtime", "evidence", "acceptance.txt"), "decisión explícita del propietario\n");
+  await createFinding({ project: root, id: "WORK-001", findingId: "DIRECT-001", classification: "DIRECT-CANDIDATE",
+    summary: "Hallazgo directo que no se corregirá en este ciclo", causality: "La corrección excede el alcance aprobado de este ciclo",
+    paths: ["src/feature.js"], evidence: [".harness/runtime/evidence/finding.txt"] });
+  assert.equal((await verifyFindings(root, "WORK-001")).ok, false);
+  assert.match((await validateProject(root)).errors.join("\n"), /DIRECT-CANDIDATE permanece OPEN/);
+  await assert.rejects(acceptFindingLimitation({ project: root, id: "WORK-001", findingId: "DIRECT-001", approvedBy: "owner",
+    reason: "Limitación aceptada por prioridad explícita del propietario", evidence: [".harness/runtime/evidence/acceptance.txt"] }), /requiere --apply/);
+  const accepted = await acceptFindingLimitation({ project: root, id: "WORK-001", findingId: "DIRECT-001", approvedBy: "owner",
+    reason: "Limitación aceptada por prioridad explícita del propietario", evidence: [".harness/runtime/evidence/acceptance.txt"], apply: true });
+  assert.equal(accepted.finding.lifecycle.status, "ACCEPTED_LIMITATION");
+  assert.equal((await verifyFindings(root, "WORK-001")).ok, true);
+  assert.equal((await validateProject(root)).ok, true);
+  await writeFile(join(root, ".harness", "runtime", "evidence", "acceptance.txt"), "evidencia alterada\n");
+  const drifted = await verifyFindings(root, "WORK-001");
+  assert.equal(drifted.ok, false);
+  assert.match(drifted.errors.join("\n"), /evidencia de aceptación ausente o modificada/);
 });
 
 test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => {
