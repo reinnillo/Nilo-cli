@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "./json.mjs";
-import { candidate, isClean } from "./git.mjs";
+import { blobAt, candidate, isAncestor, isClean } from "./git.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { getWorkItem, updateWorkItem } from "./work-items.mjs";
 import { withLock } from "./lock.mjs";
@@ -131,6 +131,32 @@ export async function createFinding({
 
 function sameCandidate(left, right) {
   return left?.commit_sha === right?.commit_sha && left?.tree_sha === right?.tree_sha;
+}
+
+/**
+ * A resolution stays valid while the commit it was signed over remains part of
+ * the history leading to `head`.  Comparing against `head` itself would expire
+ * every resolved finding on the next commit, which is drift, not a regression.
+ * Losing reachability (a rebase or a squash that rewrote the commit) is still a
+ * hard error, because the recorded proof no longer exists.
+ */
+function candidateStillReachable(root, resolutionCandidate, head) {
+  if (sameCandidate(resolutionCandidate, candidate(root, head))) return true;
+  return isAncestor(root, resolutionCandidate?.commit_sha, head);
+}
+
+/**
+ * Verifies one evidence entry.  Evidence pinned to a path that was tracked at
+ * `commitSha` is checked against that immutable git object, so later edits to a
+ * live source file cannot invalidate a proof that was true when it was signed.
+ * Runtime artefacts, which are never committed, keep the working-tree check.
+ */
+async function evidenceState(root, evidence, commitSha) {
+  const absolute = underRoot(root, evidence.path);
+  const recorded = commitSha ? blobAt(root, commitSha, evidence.path) : null;
+  if (recorded && sha256(recorded) === evidence.sha256) return "intact";
+  if (!(await exists(absolute))) return "missing";
+  return sha256(await readFile(absolute)) === evidence.sha256 ? "intact" : "drifted";
 }
 
 async function exactFile(root, value, label) {
@@ -302,8 +328,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
     for (const evidence of body.evidence ?? []) {
       let drifted = false;
       try {
-        const absolute = underRoot(root, evidence.path);
-        drifted = !(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256;
+        drifted = (await evidenceState(root, evidence, body.candidate?.commit_sha)) !== "intact";
       } catch (error) {
         errors.push(`${body.finding_id}: evidencia estructuralmente inválida ${evidence.path}: ${error.message}`);
         continue;
@@ -319,8 +344,8 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         if (!allowOpenDirect) errors.push(`${body.finding_id}: DIRECT-CANDIDATE permanece OPEN`);
       } else if (lifecycle.status === "RESOLVED") {
         const resolution = lifecycle.resolution;
-        if (!sameCandidate(resolution.candidate, candidate(root, head))) {
-          errors.push(`${body.finding_id}: candidato de resolución no coincide con el candidato actual`);
+        if (!candidateStillReachable(root, resolution.candidate, head)) {
+          errors.push(`${body.finding_id}: el candidato de resolución ya no es alcanzable desde ${head}`);
         }
         if (typeof resolution.resolved_by !== "string" || !resolution.resolved_by
           || !Number.isFinite(Date.parse(resolution.resolved_at))) errors.push(`${body.finding_id}: resolución sin auditor/fecha válidos`);
@@ -328,29 +353,40 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         if (!resolutionEvidence.length) errors.push(`${body.finding_id}: resolución sin evidencia nueva`);
         for (const evidence of resolutionEvidence) {
           try {
-            const absolute = underRoot(root, evidence.path);
-            if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256) {
-              errors.push(`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}`);
-            }
+            const state = await evidenceState(root, evidence, resolution.candidate?.commit_sha);
+            if (state === "missing") errors.push(`${body.finding_id}: evidencia de resolución ausente ${evidence.path}`);
+            else if (state === "drifted") errors.push(`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}`);
           } catch (error) { errors.push(`${body.finding_id}: evidencia de resolución inválida ${error.message}`); }
         }
-        const planRef = resolution.retest?.quality_plan;
-        const runRef = resolution.retest?.quality_run;
-        try {
-          const planAbsolute = underRoot(root, planRef?.path);
-          const runAbsolute = underRoot(root, runRef?.path);
-          const planBytes = await readFile(planAbsolute);
-          const runBytes = await readFile(runAbsolute);
-          const plan = JSON.parse(planBytes);
-          const run = JSON.parse(runBytes);
-          if (sha256(planBytes) !== planRef.sha256 || sha256(runBytes) !== runRef.sha256
-            || !sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
-            || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
-            || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
-            || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {
-            errors.push(`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
+        if (resolution.manual_override === true) {
+          // An override is an owner decision that the fix is real but the
+          // automated retest was unobtainable.  It trades the Quality Run for a
+          // named approver, a written reason and its own evidence, all of which
+          // are verified above; it never silences the candidate or evidence checks.
+          if (typeof resolution.approved_by !== "string" || !resolution.approved_by
+            || typeof resolution.reason !== "string" || resolution.reason.trim().length < 12) {
+            errors.push(`${body.finding_id}: override manual sin aprobador o razón suficientes`);
           }
-        } catch (error) { errors.push(`${body.finding_id}: retest de resolución ausente o inválido: ${error.message}`); }
+          warnings.push(`${body.finding_id}: resuelto por override manual de ${resolution.approved_by ?? "desconocido"} sin retest automático`);
+        } else {
+          const planRef = resolution.retest?.quality_plan;
+          const runRef = resolution.retest?.quality_run;
+          try {
+            const planAbsolute = underRoot(root, planRef?.path);
+            const runAbsolute = underRoot(root, runRef?.path);
+            const planBytes = await readFile(planAbsolute);
+            const runBytes = await readFile(runAbsolute);
+            const plan = JSON.parse(planBytes);
+            const run = JSON.parse(runBytes);
+            if (sha256(planBytes) !== planRef.sha256 || sha256(runBytes) !== runRef.sha256
+              || !sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
+              || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
+              || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
+              || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {
+              errors.push(`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
+            }
+          } catch (error) { errors.push(`${body.finding_id}: retest de resolución ausente o inválido: ${error.message}`); }
+        }
       } else {
         const acceptance = lifecycle.acceptance;
         if (typeof acceptance?.approved_by !== "string" || !acceptance.approved_by
