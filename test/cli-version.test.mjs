@@ -20,5 +20,5 @@ test("--version imprime únicamente la versión del Harness", () => {
 test("help expone los adaptadores 2.1 y decisión explícita de skills", () => {
   const result = spawnSync(process.execPath, [join(root, "bin", "project-harness.mjs"), "--help"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
-  for (const command of ["usage:import", "usage:report", "logs:discover", "logs:request", "knowledge:fact:publish", "--skill-decision"]) assert.match(result.stdout, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  for (const command of ["usage:import", "usage:report", "logs:discover", "logs:request", "knowledge:fact:publish", "--skill-decision", "--execution-class local|operational|sensitive|release"]) assert.match(result.stdout, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });

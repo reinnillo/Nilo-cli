@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { candidate, git } from "./git.mjs";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
@@ -97,6 +97,38 @@ async function operationFromCommand(root, id, command, options = {}) {
   };
 }
 
+function releaseRepository(remoteUrl) {
+  const normalized = remoteUrl.replace(/\/$/, "").replace(/\.git$/, "");
+  const match = normalized.match(/(?:[:/])([^/:]+\/[^/:]+)$/);
+  if (!match) throw new Error("RELEASE-REMOTE-REPOSITORY-INVALID");
+  return match[1];
+}
+
+function optionValue(args, option) {
+  const index = args.indexOf(option);
+  return index >= 0 ? args[index + 1] : null;
+}
+
+function releaseBinding(root, operation, candidateBinding) {
+  const executable = basename(operation.requested_executable ?? operation.executable).replace(/\.(?:exe|cmd|bat)$/i, "").toLowerCase();
+  if (executable === "git" && operation.args[0] === "tag") {
+    return { kind: "git-tag", tag: operation.args[2], commit_sha: operation.args[3] };
+  }
+  if (executable === "git" && operation.args[0] === "push") {
+    const remote = operation.args[1];
+    const refspec = operation.args[2] ?? "";
+    const tag = /^refs\/tags\/(v[^:]+):refs\/tags\/\1$/.exec(refspec)?.[1] ?? null;
+    return { kind: "git-push-tag", tag, commit_sha: candidateBinding.commit_sha, remote, remote_url: git(root, ["remote", "get-url", remote]) };
+  }
+  if (executable === "gh" && operation.args[0] === "release" && operation.args[1] === "create") {
+    const remote = "origin";
+    const remoteUrl = git(root, ["remote", "get-url", remote]);
+    return { kind: "github-release", tag: operation.args[2], commit_sha: optionValue(operation.args, "--target"), remote,
+      remote_url: remoteUrl, repository: releaseRepository(remoteUrl) };
+  }
+  return null;
+}
+
 export function gitBinding(root) {
   const current = candidate(root);
   const exclusions = [...GENERATED_BINDING_ARTIFACTS].map((path) => `:(exclude)${path}`);
@@ -189,9 +221,11 @@ export async function createExecutionProposal({ project = ".", workItemId, comma
   const operation = await operationFromCommand(root, "command", command, { cwd, network_policy: networkPolicy,
     network_allowlist: networkAllowlist, environment_allowlist: environmentAllowlist,
     execution_class: executionClass, connector_id: connectorId, operation_id: operationId, target });
+  const candidateBinding = gitBinding(root);
+  if (executionClass === "release") operation.release_binding = releaseBinding(root, operation, candidateBinding);
   const createdAt = new Date();
   const body = { schema_version: "2.0.0", proposal_id: randomUUID(), project: root, work_item_id: workItemId,
-    candidate: gitBinding(root), claim_id: claimId, owner, operation, created_at: createdAt.toISOString(),
+    candidate: candidateBinding, claim_id: claimId, owner, operation, created_at: createdAt.toISOString(),
     expires_at: new Date(createdAt.getTime() + expiresInSeconds * 1000).toISOString(), status: "PROPOSED" };
   const proposal = { ...body, proposal_sha256: sha256(body) };
   const paths = executionPaths(root);
@@ -307,7 +341,7 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
   const authorization = await authorizeOperation({ root, workItemId: proposalValue.work_item_id, claimId: proposalValue.claim_id,
     owner: proposalValue.owner, operation: proposalValue.operation, runner, envelope: grant, authority, candidate: proposalValue.candidate });
   if (!approval) {
-    if (proposalValue.operation.execution_class === "sensitive") throw new Error("SENSITIVE-SINGLE-USE-APPROVAL-REQUIRED");
+    if (["sensitive", "release"].includes(proposalValue.operation.execution_class)) throw new Error("EXECUTION-SINGLE-USE-APPROVAL-REQUIRED");
     await verifyExecutable(proposalValue.operation);
     const result = await spawnCaptured(proposalValue.operation, root, { runner });
     const run = { schema_version: "2.1.0", run_id: randomUUID(), proposal_id: proposalValue.proposal_id, authorization,

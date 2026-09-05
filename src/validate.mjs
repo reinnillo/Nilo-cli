@@ -58,6 +58,10 @@ export async function validateProject(project = ".") {
     check(config.execution?.inherit_environment === false, "execution-environment", config.execution?.inherit_environment, errors);
     check(config.execution?.network?.default === "deny", "execution-network", config.execution?.network?.default, errors);
     check(config.execution?.network?.unenforced === "record-only", "execution-network-enforcement", config.execution?.network?.unenforced, errors);
+    if (config.schema_version === "2.1.0") {
+      check(config.execution?.classes?.release?.candidate_binding === "exact", "release-candidate-binding", config.execution?.classes?.release?.candidate_binding, errors);
+      check(config.execution?.classes?.release?.publication === "owner-approval-required", "release-owner-approval", config.execution?.classes?.release?.publication, errors);
+    }
     check(config.connectors?.unknown === "blocked" && config.connectors?.drift === "blocked", "connectors-policy", JSON.stringify(config.connectors), errors);
     check(config.paths?.roles === ".harness/roles", "roles-path", config.paths?.roles, errors);
   }

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext } from "../src/knowledge.mjs";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "../src/storage.mjs";
-import { createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
+import { approveExecutionProposal, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "../src/connectors.mjs";
@@ -65,6 +65,26 @@ test("runner sin aislamiento no puede usar una autorización local implícita", 
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-002", command: "node -e process.exit(0)", ...identity });
   await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
     runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /AUTHORITY|NETWORK-ISOLATION/);
+});
+
+test("release exige aprobación humana de un tag exacto, pero no broker de DB/API", async (t) => {
+  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "REL-001");
+  const commit = git(data.root, ["rev-parse", "HEAD"]);
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "REL-001",
+    command: `git tag -a v1.2.3 ${commit} -m "release 1.2.3"`, networkPolicy: "unrestricted",
+    executionClass: "release", ...identity });
+  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true }), /SINGLE-USE-APPROVAL/);
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", allowUnrestrictedNetwork: true, apply: true });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true });
+  assert.equal(run.authorization.mode, "release-owner-approval-required");
+  assert.equal(git(data.root, ["rev-list", "-n", "1", "v1.2.3"]), commit);
+});
+
+test("release rechaza binarios, secretos heredados y argumentos no ligados", async (t) => {
+  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "REL-002");
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "REL-002",
+    command: "node -e process.exit(0)", networkPolicy: "unrestricted", executionClass: "release", ...identity });
+  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true }), /RELEASE-EXECUTABLE-NOT-ALLOWED/);
 });
 
 test("connectors bloquea drift, vencimiento y revocación", async (t) => {

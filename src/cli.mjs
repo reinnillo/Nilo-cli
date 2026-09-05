@@ -103,6 +103,7 @@ Uso:
   project-harness storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
   project-harness storage:doctor [--project PATH]
   project-harness execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
+    [--execution-class local|operational|sensitive|release]
   project-harness execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network] --apply
   project-harness execution:run --proposal PATH --approval PATH --apply
   project-harness execution:doctor [--project PATH]
@@ -248,6 +249,7 @@ function parseArgs(args) {
     else if (arg === "--approval") options.approval = args[++index];
     else if (arg === "--execution-approval") options.executionApproval = args[++index];
     else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
+    else if (arg === "--execution-class") options.executionClass = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--cwd") options.cwd = args[++index];
     else if (arg === "--network") options.networkPolicy = args[++index];

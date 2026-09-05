@@ -119,7 +119,7 @@
     "execution": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "automatic_actions", "external_processes", "shell", "inherit_environment", "network", "approval", "runners"],
+      "required": ["mode", "automatic_actions", "external_processes", "shell", "inherit_environment", "network", "approval", "classes", "runners"],
       "properties": {
         "mode": { "const": "approval-required" },
         "automatic_actions": { "const": "internal-read-only" },
@@ -143,6 +143,13 @@
             "default_ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
             "binds_candidate_and_worktree": { "const": true }
           }
+        },
+        "classes": {
+          "type": "object", "additionalProperties": false, "required": ["release"],
+          "properties": { "release": { "type": "object", "additionalProperties": false,
+            "required": ["candidate_binding", "publication", "operations"],
+            "properties": { "candidate_binding": { "const": "exact" }, "publication": { "const": "owner-approval-required" },
+              "operations": { "type": "array", "prefixItems": [{ "const": "git-tag" }, { "const": "git-push-tag" }, { "const": "github-release" }], "items": false } } } }
         },
         "runners": {
           "type": "object", "additionalProperties": false, "required": ["docker"],
