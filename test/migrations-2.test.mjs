@@ -34,7 +34,7 @@ for (const version of ["1.5.0", "1.6.0", "1.7.0"]) {
     assert.equal(await readFile(configPath, "utf8"), legacyBytes);
     const applied = await applyUpgrade({ project: data.root, apply: true });
     assert.equal((await verifyBackup(applied.backup)).ok, true);
-    assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.0.2");
+    assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.1.0");
     assert.equal((await applyUpgrade({ project: data.root, apply: true })).idempotent, true);
     const rollbackPreview = await rollbackUpgrade({ project: data.root, backup: applied.backup });
     assert.equal(rollbackPreview.applied, false);
@@ -71,7 +71,7 @@ test("backup alterado se rechaza antes de restaurar", async (t) => {
   await writeFile(join(applied.backup, entry.backup_path), "corrupt\n");
   await assert.rejects(verifyBackup(applied.backup), /backup corrupto/);
   await assert.rejects(rollbackUpgrade({ project: data.root, backup: applied.backup, apply: true }), /backup corrupto/);
-  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.0.2");
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.1.0");
 });
 
 test("rollback rechaza traversal y target_root ajeno aunque el atacante recalcule el hash", async (t) => {

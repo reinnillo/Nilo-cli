@@ -2,7 +2,8 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
-import { readTelemetry } from "./telemetry.mjs";
+import { readActivityIntervals, readTelemetry, summarizeActivity } from "./telemetry.mjs";
+import { usageReport } from "./usage.mjs";
 
 function sum(values) { return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0); }
 function percentiles(values) {
@@ -48,6 +49,9 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
   }
   return {
     schema_version: "1.4.0", generated_at: new Date().toISOString(), work_items: workItemIds.length,
+    measured_usage: await usageReport(root, { id }),
+    observed_timing: summarizeActivity(await readActivityIntervals(root, id)),
+    legacy_duration_semantics: "claim-and-operation-elapsed-not-instrumented-agent-activity",
     duration_total_ms: sum(Object.values(perWorkItem).map((entry) => entry.duration_ms)),
     developer_duration_ms: roleDuration("developer"), auditor_duration_ms: roleDuration("auditor"),
     validation_duration_ms: sum(validationEvents.map((event) => event.duration_ms)),

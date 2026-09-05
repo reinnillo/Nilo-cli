@@ -51,6 +51,21 @@ export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== 
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
 
+// Bundled profiles are presets, not an allow-list of supported providers.
+export function assertProviderId(provider) {
+  if (typeof provider !== "string" || !/^[a-z][a-z0-9._-]{0,63}$/.test(provider)) {
+    throw new Error("provider debe ser un identificador seguro (a-z, 0-9, punto, guion)");
+  }
+  return provider;
+}
+
+export function providerRoleProfile(provider, roleId) {
+  assertProviderId(provider);
+  if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
+  return { provider, role: roleId, profile_mode: PROVIDER_IDS.includes(provider) ? "bundled" : "canonical-generic",
+    canonical_prompt: `.harness/prompts/${roleId}.md`, capability_assumptions: [] };
+}
+
 export function roleCatalogDocument() {
   return { schema_version: "2.0.0", default_role: "orchestrator", roles: ROLE_CATALOG };
 }

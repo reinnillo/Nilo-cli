@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { canonicalJson } from "../src/json.mjs";
+import { verifyAuthorityGrant } from "../src/approval-authority.mjs";
+import { confinedPath } from "../src/paths.mjs";
+import { requiredQualityCategories, validationEvidenceIdentity } from "../src/quality.mjs";
+
+test("grant authenticity, expiration and revocation fail closed", () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const grant = { id: "grant-1", not_before: "2026-01-01T00:00:00Z", expires_at: "2026-02-01T00:00:00Z", target: "staging" };
+  const envelope = { grant, signature: sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString("base64") };
+  const authority = { publicKey, now: Date.parse("2026-01-15T00:00:00Z") };
+  assert.equal(verifyAuthorityGrant(envelope, authority).target, "staging");
+  assert.throws(() => verifyAuthorityGrant({ ...envelope, grant: { ...grant, target: "production" } }, authority), /SIGNATURE/);
+  assert.throws(() => verifyAuthorityGrant(envelope, { ...authority, revokedIds: [grant.id] }), /REVOKED/);
+  assert.throws(() => verifyAuthorityGrant(envelope, { ...authority, now: Date.parse(grant.expires_at) }), /EXPIRED/);
+  assert.throws(() => verifyAuthorityGrant(envelope), /AUTHORITY/);
+});
+
+test("confinement rejects a symlink into another directory", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-confinement-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "workspace"); const outside = join(parent, "outside");
+  await mkdir(root); await mkdir(outside); await writeFile(join(outside, "secret"), "fixture");
+  await symlink(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(confinedPath(root, "escape/secret"), /SYMLINK-ESCAPE/);
+  assert.equal(await confinedPath(root, "."), root);
+});
+
+test("auth and data require security and integration even when lint exists", () => {
+  assert.deepEqual(requiredQualityCategories(["authentication-authorization"], "high"), ["e2e", "integration", "security", "unit"]);
+  assert.deepEqual(requiredQualityCategories(["data"], "critical"), ["integration", "security", "unit"]);
+  assert.deepEqual(requiredQualityCategories(["local-code"], "docs"), []);
+});
+
+test("same diff after rebase and changed execution inputs invalidate evidence", () => {
+  const validation = { command: "node test.mjs", surface_fingerprint: "same-diff", dependency_fingerprint: "same-manifest" };
+  const context = { work_item_id: "UNIT", head: { commit_sha: "before", tree_sha: "tree1" } };
+  const original = validationEvidenceIdentity(context, validation).sha256;
+  assert.notEqual(validationEvidenceIdentity({ ...context, head: { commit_sha: "after", tree_sha: "tree2" } }, validation).sha256, original);
+  assert.notEqual(validationEvidenceIdentity({ ...context, evidence_context: { execution_binding: "dirty-helper" } }, validation).sha256, original);
+});

@@ -36,6 +36,9 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     const runAbsolute = underRoot(root, runPath);
     if (!(await exists(runAbsolute))) throw new Error(`Quality Plan V2 requiere ejecución: ${runPath}`);
     const run = await readJson(runAbsolute);
+    const currentCandidate = candidate(root, head);
+    if (sha256(plan.head) !== sha256(currentCandidate) || sha256(run.candidate) !== sha256(currentCandidate)) throw new Error("AUDIT-PLAN-RUN-CANDIDATE-MISMATCH");
+    if (run.binding_unchanged !== true || run.agent_id !== auditorAgent) throw new Error("AUDIT-RUN-IDENTITY-OR-BINDING-MISMATCH");
     if (run.role !== "auditor" || run.work_item_id !== id || run.quality_plan_sha256 !== sha256(await readFile(planAbsolute))) {
       throw new Error("Ejecución de quality plan no pertenece a este auditor/candidato");
     }
@@ -114,6 +117,7 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
     if (!(await exists(run)) || sha256(await readFile(run)) !== receipt.body.quality_run.sha256) errors.push("quality run ausente o modificado");
     else {
       const value = await readJson(run);
+      if (sha256(value.candidate) !== sha256(actual) || value.agent_id !== receipt.body.auditor.agent_id || value.binding_unchanged !== true) errors.push("quality run candidato/identidad/binding no coincide");
       const passed = qualityRunPassed(value);
       if (receipt.body.verdict === "PASS" && !passed) errors.push("PASS no corresponde a Quality Run exitoso");
       if (receipt.body.verdict !== "PASS" && passed) errors.push(`${receipt.body.verdict} no corresponde a Quality Run fallido o bloqueado`);

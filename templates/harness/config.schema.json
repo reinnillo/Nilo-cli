@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-2.0.2.json",
+  "$id": "https://project-harness.dev/schema/config-2.1.0.json",
   "title": "Project Harness configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors", "quality", "validation", "security_adversary"],
+  "required": ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime", "skills", "signal_storage", "observability", "execution", "connectors", "quality", "validation", "security_adversary"],
   "properties": {
     "$schema": { "const": "./schema/config.schema.json" },
-    "schema_version": { "const": "2.0.2" },
+    "schema_version": { "const": "2.1.0" },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -63,24 +63,26 @@
     "knowledge": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "discovery", "memory_policy", "external_provider_memory"],
+      "required": ["mode", "discovery", "memory_policy", "external_provider_memory", "facts"],
       "properties": {
         "mode": { "enum": ["standalone", "ecosystem"] },
         "discovery": { "enum": ["project-only", "ancestor-locator"] },
         "memory_policy": { "const": "harness-only" },
-        "external_provider_memory": { "const": "forbidden" }
+        "external_provider_memory": { "const": "forbidden" },
+        "facts": { "type": "object", "additionalProperties": false, "required": ["registry", "replacement"], "properties": { "registry": { "const": ".harness/knowledge/facts.json" }, "replacement": { "const": "atomic-versioned" } } }
       }
     },
     "agent_runtime": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["default_role", "preflight_acknowledgement", "delegation_for_mutations", "unavailable_subagents", "truthful_delegation_receipts"],
+      "required": ["default_role", "preflight_acknowledgement", "delegation_for_mutations", "unavailable_subagents", "truthful_delegation_receipts", "skill_decision_required"],
       "properties": {
         "default_role": { "const": "orchestrator" },
         "preflight_acknowledgement": { "const": "HARNESS-READY" },
         "delegation_for_mutations": { "const": "required-when-supported" },
         "unavailable_subagents": { "const": "DELEGATION-BLOCKED" },
-        "truthful_delegation_receipts": { "const": true }
+        "truthful_delegation_receipts": { "const": true },
+        "skill_decision_required": { "const": true }
       }
     },
     "skills": {
@@ -107,10 +109,17 @@
         "executable_work_requires_approval": { "const": true }
       }
     },
+    "observability": {
+      "type": "object", "additionalProperties": false, "required": ["logs", "usage"],
+      "properties": {
+        "logs": { "type": "object", "additionalProperties": false, "required": ["discovery", "sources"], "properties": { "discovery": { "const": "local-config-and-registered-connectors" }, "sources": { "type": "array" } } },
+        "usage": { "type": "object", "additionalProperties": false, "required": ["imports", "retain_raw_content"], "properties": { "imports": { "const": "explicit-local-files-only" }, "retain_raw_content": { "const": false } } }
+      }
+    },
     "execution": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "automatic_actions", "external_processes", "shell", "inherit_environment", "network", "approval", "runners"],
+      "required": ["mode", "automatic_actions", "external_processes", "shell", "inherit_environment", "network", "approval", "classes", "runners"],
       "properties": {
         "mode": { "const": "approval-required" },
         "automatic_actions": { "const": "internal-read-only" },
@@ -134,6 +143,13 @@
             "default_ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
             "binds_candidate_and_worktree": { "const": true }
           }
+        },
+        "classes": {
+          "type": "object", "additionalProperties": false, "required": ["release"],
+          "properties": { "release": { "type": "object", "additionalProperties": false,
+            "required": ["candidate_binding", "publication", "operations"],
+            "properties": { "candidate_binding": { "const": "exact" }, "publication": { "const": "owner-approval-required" },
+              "operations": { "type": "array", "prefixItems": [{ "const": "git-tag" }, { "const": "git-push-tag" }, { "const": "github-release" }], "items": false } } } }
         },
         "runners": {
           "type": "object", "additionalProperties": false, "required": ["docker"],

@@ -36,3 +36,30 @@ export function dirtyPaths(root) {
   if (!output) return [];
   return output.split(/\r?\n/).map((line) => line.slice(3).replace(/^.* -> /, "").replaceAll("\\", "/"));
 }
+
+/**
+ * True when `ancestor` is reachable from `descendant` (or is the same commit).
+ * Returns false when either revision is unknown to this repository, which is
+ * the honest answer after a rebase or a squash rewrites the recorded commit.
+ */
+export function isAncestor(root, ancestor, descendant) {
+  if (typeof ancestor !== "string" || !ancestor) return false;
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", ancestor, descendant],
+      { cwd: root, stdio: "ignore", windowsHide: true });
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * Bytes of `path` as recorded in `commit`, or null when the path was not
+ * tracked there.  This lets evidence be verified against the immutable object
+ * it was signed over instead of against a working tree that keeps moving.
+ */
+export function blobAt(root, commit, path) {
+  if (typeof commit !== "string" || !commit || typeof path !== "string" || !path) return null;
+  try {
+    return execFileSync("git", ["cat-file", "blob", `${commit}:${path}`],
+      { cwd: root, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  } catch { return null; }
+}

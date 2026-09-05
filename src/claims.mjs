@@ -164,3 +164,14 @@ export async function listClaims(project = ".") {
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "control", () => activeClaims(harnessPaths(root)));
 }
+
+export async function requireExecutionClaim(project, id, { claimId, owner, role } = {}) {
+  const root = await resolveProject(project);
+  const { item } = await getWorkItem(root, id);
+  const claim = await readJson(join(harnessPaths(root).claims, `${item.id}.json`)).catch(() => null);
+  if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) throw new Error("EXECUTION-CLAIM-REQUIRED");
+  if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
+  if (claim.work_item_id !== item.id || !allowedRole(item, claim.role)) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
+  if (JSON.stringify(claim.write_set) !== JSON.stringify(item.write_set) && claim.write_set.length) throw new Error("EXECUTION-WRITE-SET-DRIFT");
+  return { item, claim };
+}

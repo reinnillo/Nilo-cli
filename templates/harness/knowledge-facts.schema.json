@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/knowledge-facts-2.1.0.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "generation", "facts"],
+  "properties": {
+    "schema_version": { "const": "2.1.0" },
+    "generation": { "type": "integer", "minimum": 0 },
+    "facts": { "type": "array" }
+  }
+}

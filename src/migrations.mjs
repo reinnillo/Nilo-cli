@@ -9,8 +9,11 @@ import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 import { buildInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
 
-const TARGET_VERSION = "2.0.2";
-const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2"]);
+const TARGET_VERSION = "2.1.0";
+const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"]);
+const HARNESS_E2E_VALIDATION = Object.freeze({
+  id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs",
+});
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
 async function storageConfig(path, scope) {
@@ -29,6 +32,12 @@ function transformConfig(config) {
   return {
     ...config,
     schema_version: TARGET_VERSION,
+    knowledge: { ...(config.knowledge ?? {}), facts: { registry: ".harness/knowledge/facts.json", replacement: "atomic-versioned" } },
+    agent_runtime: { ...(config.agent_runtime ?? {}), skill_decision_required: true },
+    observability: { logs: { discovery: "local-config-and-registered-connectors", sources: [] }, usage: { imports: "explicit-local-files-only", retain_raw_content: false } },
+    quality: { ...(config.quality ?? {}), validations: [
+      ...(config.quality?.validations ?? []).filter((entry) => entry?.id !== HARNESS_E2E_VALIDATION.id), HARNESS_E2E_VALIDATION,
+    ] },
     paths: { ...config.paths, storage: ".harness/storage", connectors: ".harness/connectors", roles: ".harness/roles" },
     signal_storage: { authority: "harness-only", local_path: ".harness/storage", automatic_processing: "scheduled-one-shot",
       automatic_investigation: "preliminary-read-only", executable_work_requires_approval: true },
@@ -36,6 +45,7 @@ function transformConfig(config) {
       shell: "forbidden", inherit_environment: false,
       network: { default: "deny", unenforced: "record-only", unrestricted_requires_explicit_override: true },
       approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
+      classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
       runners: { docker: { enabled: false, executable: "docker", image: null, user: "65534:65534", cpus: 2,
         memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, rootfs_read_only: true,
         no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) } } },
@@ -66,7 +76,7 @@ async function transformedKnowledgeConfig(path, root) {
     const absolute = value ? (isAbsolute(value) ? value : resolve(root, value)) : fallback;
     return normalized(relative(root, absolute) || ".");
   };
-  return { ...config, schema_version: TARGET_VERSION,
+  return { ...config, schema_version: "2.0.0",
     ecosystem_root: portable(config.ecosystem_root, root), authority_root: portable(config.authority_root, root) };
 }
 
@@ -126,6 +136,8 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/schema/storage-record.schema.json", await renderTemplate("harness/storage-record.schema.json", context)),
     target(discovery.project, ".harness/schema/storage-config.schema.json", await renderTemplate("harness/storage-config.schema.json", context)),
     target(discovery.project, ".harness/schema/knowledge-catalog.schema.json", await renderTemplate("harness/knowledge-catalog.schema.json", context)),
+    target(discovery.project, ".harness/schema/knowledge-facts.schema.json", await renderTemplate("harness/knowledge-facts.schema.json", context)),
+    target(discovery.project, ".harness/schema/usage-event.schema.json", await renderTemplate("harness/usage-event.schema.json", context)),
     target(discovery.project, ".harness/schema/connector-catalog.schema.json", await renderTemplate("harness/connector-catalog.schema.json", context)),
     target(discovery.project, ".harness/schema/execution-proposal.schema.json", await renderTemplate("harness/execution-proposal.schema.json", context)),
     target(discovery.project, ".harness/schema/execution-approval.schema.json", await renderTemplate("harness/execution-approval.schema.json", context)),
@@ -149,6 +161,7 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/ROLES.md", await renderTemplate("harness/ROLES.md", context)),
     target(discovery.project, ".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
+  if (!(await exists(join(discovery.project, ".harness/knowledge/facts.json")))) targets.push(target(discovery.project, ".harness/knowledge/facts.json", `${JSON.stringify({ schema_version: "2.1.0", generation: 0, facts: [] }, null, 2)}\n`));
   const curatedWorkspaceExists = await curatedInitiativesWorkspaceExists(discovery.project);
   if (!curatedWorkspaceExists && !(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
     targets.push(target(discovery.project, ".harness/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [] }, null, 2)}\n`));
@@ -238,7 +251,7 @@ export async function planUpgrade({ project = "." } = {}) {
     actions.push({ label: item.label, root: item.root, path: item.relative_path, action: before === after ? "noop" : before ? "update" : "create",
       before_sha256: before, after_sha256: after, kind: item.kind });
   }
-  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.0.2", project: discovery.project,
+  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets };
 }
@@ -391,7 +404,7 @@ function resolveBackupRoot(project, backup) {
   const allowed = join(project, ".harness", "runtime", "upgrades", TARGET_VERSION);
   const resolved = resolve(backup);
   const child = relative(allowed, resolved);
-  if (child.startsWith("..") || isAbsolute(child)) throw new Error("backup fuera del directorio de upgrades 2.0");
+  if (child.startsWith("..") || isAbsolute(child)) throw new Error("backup fuera del directorio de upgrades 2.1");
   return resolved;
 }
 

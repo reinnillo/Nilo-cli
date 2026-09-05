@@ -4,10 +4,20 @@
   "authority_root": ".",
   "knowledge_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "entries": 0,
-  "work_item_id": "PATCH-2.0.2",
+  "work_item_id": "DEPLOY-2.0.2-SERVER",
   "retrieved_references": [],
+  "role": "orchestrator",
+  "max_bytes": 65536,
+  "context_bytes": 2490,
+  "included_active": [],
+  "omitted_active": [],
+  "included_facts": [],
+  "facts_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "context_sha256": "facd2640dbf28cf0fae86b167da68f4795ace97627838f9c13232e1b67ee579d",
   "evidence_candidates": [],
   "authority_conflicts": [],
-  "storage_open_records": [],
-  "generated_at": "2026-08-31T16:31:27.209Z"
+  "storage_open_records": [
+    "SIG-20260905-9cb5dbd2"
+  ],
+  "generated_at": "2026-09-05T22:45:45.238Z"
 }

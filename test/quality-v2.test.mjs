@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
@@ -21,15 +21,37 @@ function git(root, args) {
 
 const PASS = 'node -e "process.exit(0)"';
 
+function trustedFixtureRunner() {
+  return {
+    enforces_network: true, isolates_credentials: true, confines_workspace: true,
+    run(operation, root) {
+      return new Promise((resolve) => {
+        const started_at = new Date().toISOString(); let stdout = ""; let stderr = "";
+        const child = spawn(operation.executable, operation.args, { cwd: join(root, operation.cwd), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        child.stdout.on("data", (chunk) => { stdout += chunk; }); child.stderr.on("data", (chunk) => { stderr += chunk; });
+        child.on("error", (error) => resolve({ exit_code: -1, stdout, stderr: error.message, started_at, finished_at: new Date().toISOString(), enforcement: { network_enforced: true } }));
+        child.on("close", (code) => resolve({ exit_code: code ?? -1, stdout, stderr, started_at, finished_at: new Date().toISOString(), enforcement: { network_enforced: true } }));
+      });
+    },
+    spawn: (operation, root) => spawn(operation.executable, operation.args, {
+      cwd: join(root, operation.cwd), shell: false, windowsHide: true, stdio: "ignore",
+    }),
+  };
+}
+
 async function governedQualityRun(options) {
+  const claim = options.claim ?? JSON.parse(await readFile(join(options.project, ".harness", "runtime", "claims", "WORK-001.json"), "utf8"));
+  const isolatedRunner = options.executionRunner ?? trustedFixtureRunner();
   const approval = await approveQualityExecution({
     project: options.project,
     qualityPlan: options.qualityPlan,
     approvedBy: "human-test-owner",
     allowUnrestrictedNetwork: true,
     apply: true,
+    claimId: claim.claim_id,
+    owner: claim.owner,
   });
-  return executeQualityPlan({ ...options, executionApproval: approval.path });
+  return executeQualityPlan({ ...options, executionApproval: approval.path, executionRunner: isolatedRunner, claimId: claim.claim_id, owner: claim.owner });
 }
 
 async function fixture(name, validations = []) {
@@ -58,9 +80,9 @@ async function candidateFixture(name, { path = "src/feature.js", content = "expo
   await writeFile(join(result.root, path), content);
   git(result.root, ["add", path]);
   git(result.root, ["commit", "-m", "candidate"]);
-  const history = await recordHistory({ project: result.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
-  await releaseClaim({ project: result.root, id: "WORK-001", claimId: claim.claim_id, owner: "dev" });
-  return { ...result, history };
+  // Quality must run while the implementer still owns the active candidate.
+  // Completion and its AWAITING_AUDIT transition occur after this evidence exists.
+  return { ...result, claim };
 }
 
 async function freePort() {
@@ -76,7 +98,8 @@ async function freePort() {
 
 test("runtime rellena timestamps y duración sin intervención del agente", async (t) => {
   const data = await candidateFixture("timing"); t.after(data.cleanup);
-  const event = data.history.event;
+  const history = await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  const event = history.event;
   assert.match(event.started_at, /^\d{4}-/);
   assert.match(event.finished_at, /^\d{4}-/);
   assert.equal(event.duration_ms, Date.parse(event.finished_at) - Date.parse(event.started_at));
@@ -98,11 +121,12 @@ test("Quality reserva antes del runner, registra fallo cerrado y no permite repe
   const plan = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
   const planPath = relative(data.root, plan.path).replaceAll("\\", "/");
   const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true });
+    allowUnrestrictedNetwork: true, apply: true, claimId: data.claim.claim_id, owner: data.claim.owner });
   let attempts = 0;
-  const runner = { enforces_network: true, run: async () => { attempts += 1; throw new Error("quality runner disconnected"); } };
+  const runner = { enforces_network: true, isolates_credentials: true, confines_workspace: true,
+    run: async () => { attempts += 1; throw new Error("quality runner disconnected"); } };
   const failed = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-1",
-    executionApproval: approval.path, executionRunner: runner });
+    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner });
   assert.equal(failed.ok, false);
   assert.equal(failed.results[0].result_status, "INFRA-FAIL");
   assert.equal(failed.results[0].enforcement.status, "FAILED-CLOSED");
@@ -111,11 +135,11 @@ test("Quality reserva antes del runner, registra fallo cerrado y no permite repe
   assert.ok(durable.reserved_at);
   assert.ok(durable.execution_started_at);
   await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-2",
-    executionApproval: approval.path, executionRunner: runner }), /reservada|consumida/);
+    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner }), /reservada|consumida/);
   assert.equal(attempts, 1);
 });
 
-test("Project Harness declara gates de release y genera Quality Plan READY", async (t) => {
+test("Project Harness declara gates de release y bloquea un riesgo auth sin e2e", async (t) => {
   const root = process.cwd();
   const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
   const expected = new Map([
@@ -134,7 +158,8 @@ test("Project Harness declara gates de release y genera Quality Plan READY", asy
   });
   t.after(data.cleanup);
   const plan = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base })).plan;
-  assert.equal(plan.status, "READY");
+  assert.equal(plan.status, "CONFIGURATION_REQUIRED");
+  assert.deepEqual(plan.missing_required_categories, ["e2e"]);
   assert.deepEqual(plan.required.map((entry) => entry.id).sort(), [...expected.keys()].sort());
   assert.deepEqual(plan.commands.sort(), [...expected.values()].sort());
 });
@@ -188,10 +213,13 @@ test("suites compatibles reutilizan un único servidor compartido", async (t) =>
   const service = { id: "web", start_command: "node service.mjs", ready_url: `http://127.0.0.1:${port}/ready`, startup_timeout_ms: 5_000,
     stop_command: `node -e "fetch('http://127.0.0.1:${port}/stop')"` };
   const data = await fixture("shared-service", [
+    { id: "unit", category: "unit", scope: ".", command: PASS },
+    { id: "integration", category: "integration", scope: ".", command: PASS },
+    { id: "security", category: "security", scope: ".", command: PASS },
     { id: "e2e-a", category: "e2e", scope: ".", command: PASS, service },
     { id: "e2e-b", category: "e2e", scope: ".", command: PASS, service },
   ]); t.after(data.cleanup);
-  await writeFile(join(data.root, "service.mjs"), `import { appendFileSync } from "node:fs";\nimport { createServer } from "node:http";\nappendFileSync("service-starts.txt", "start\\n");\nconst server=createServer((req,res)=>{res.end("ok");if(req.url==="/stop")setImmediate(()=>server.close());});\nserver.listen(${port},"127.0.0.1");\n`);
+  await writeFile(join(data.root, "service.mjs"), `import { appendFileSync } from "node:fs";\nimport { createServer } from "node:http";\nappendFileSync(".harness/runtime/service-starts.txt", "start\\n");\nconst server=createServer((req,res)=>{res.end("ok");if(req.url==="/stop")setImmediate(()=>server.close());});\nserver.listen(${port},"127.0.0.1");\n`);
   git(data.root, ["add", "service.mjs"]); git(data.root, ["commit", "-m", "service fixture"]);
   data.base = git(data.root, ["rev-parse", "HEAD"]);
   await addWorkItem({ project: data.root, id: "WORK-001", goal: "Validar autenticación mediante E2E", risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Flujo E2E validado"], tests: [PASS] });
@@ -199,9 +227,10 @@ test("suites compatibles reutilizan un único servidor compartido", async (t) =>
   await writeFile(join(data.root, "src", "auth", "session.js"), "export const secure = true;\n");
   git(data.root, ["add", "src/auth/session.js"]); git(data.root, ["commit", "-m", "auth candidate"]);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   const run = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "shared-server" });
   assert.equal(run.ok, true);
-  assert.equal((await readFile(join(data.root, "service-starts.txt"), "utf8")).trim().split(/\r?\n/).length, 1);
+  assert.equal((await readFile(join(data.root, ".harness", "runtime", "service-starts.txt"), "utf8")).trim().split(/\r?\n/).length, 1);
 });
 
 test("evidencia idéntica se reutiliza y detecta duplicado", async (t) => {
@@ -215,10 +244,13 @@ test("evidencia idéntica se reutiliza y detecta duplicado", async (t) => {
 });
 
 test("Auditor no reutiliza evidencia producida sólo por Developer", async (t) => {
-  const data = await candidateFixture("independent-evidence", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] }); t.after(data.cleanup);
+  const data = await candidateFixture("independent-evidence", { risk: "high", validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }, { id: "integration", category: "integration", scope: ".", command: PASS }] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
   await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "developer-run" });
-  const audit = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "auditor-run" });
+  await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "developer-complete", agentId: "dev" });
+  await releaseClaim({ project: data.root, id: "WORK-001", claimId: data.claim.claim_id, owner: data.claim.owner });
+  const auditorClaim = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  const audit = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "auditor-run", claim: auditorClaim });
   assert.equal(audit.results[0].reused, false);
 });
 
@@ -302,8 +334,9 @@ test("retry explícito clasifica una recuperación como FLAKY-SUSPECTED", async 
 });
 
 async function approvalCwds(root) {
+  const claim = JSON.parse(await readFile(join(root, ".harness", "runtime", "claims", "WORK-001.json"), "utf8"));
   const { approval } = await approveQualityExecution({ project: root,
-    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", approvedBy: "human-test-owner" });
+    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", approvedBy: "human-test-owner", claimId: claim.claim_id, owner: claim.owner });
   return Object.fromEntries(approval.operations.map((entry) => [entry.id, entry.cwd]));
 }
 

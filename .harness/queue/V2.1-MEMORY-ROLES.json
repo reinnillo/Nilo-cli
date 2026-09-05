@@ -1,0 +1,38 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "V2.1-MEMORY-ROLES",
+  "goal": "Implementar memoria vigente contexto acotado y skills explicitas por delegacion agnostica de proveedor",
+  "status": "READY",
+  "risk": "high",
+  "read_set": [
+    ".harness/docs/IMPLEMENTATION-2.1.0.md",
+    "src/**",
+    "test/**"
+  ],
+  "write_set": [
+    "src/agents.mjs",
+    "src/capabilities.mjs",
+    "src/handoff.mjs",
+    "src/knowledge-facts.mjs",
+    "src/knowledge.mjs",
+    "src/roles.mjs",
+    "test/agents-skills.test.mjs",
+    "test/knowledge-facts.test.mjs",
+    "test/knowledge.test.mjs",
+    "test/role-matrix.test.mjs"
+  ],
+  "acceptance": [
+    "Cambio Zitadel Kratos sustituye hechos e invalida dependientes; memoria privada detectada; contexto por unit; decision skill none use request por delegacion"
+  ],
+  "tests": [
+    "node --test test/knowledge.test.mjs test/knowledge-facts.test.mjs test/agents-skills.test.mjs"
+  ],
+  "relations": [],
+  "assigned_role": "harness-maintainer",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-05T05:23:29.937Z",
+  "updated_at": "2026-09-05T20:02:45.372Z"
+}

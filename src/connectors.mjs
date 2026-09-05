@@ -122,7 +122,7 @@ export async function connectorDoctor(project = ".") {
     try { validateDescriptor(JSON.parse(bytes.toString("utf8"))); } catch (error) { errors.push(`${entry.connector_id}: ${error.message}`); }
     if (entry.status !== "ACTIVE") warnings.push(`${entry.connector_id}: no aprobado`);
     if (entry.review_expires_at && Date.parse(entry.review_expires_at) <= Date.now()) {
-      warnings.push(`${entry.connector_id}: revisión expirada; permitida con recibo UNVERIFIED`);
+      warnings.push(`${entry.connector_id}: revisión expirada; ejecución bloqueada`);
     }
   }
   return { ok: errors.length === 0, entries: entries.length, active: entries.filter((entry) => entry.status === "ACTIVE").length, errors, warnings };
@@ -135,7 +135,9 @@ export async function requireActiveConnector(project, id, operationId) {
   if (!(await exists(entry.source))) throw new Error(`fuente del connector ausente: ${id}`);
   const bytes = await readFile(entry.source);
   if (sha256(bytes) !== entry.source_sha256) throw new Error(`connector cambió desde su aprobación: ${id}`);
-  validateDescriptor(JSON.parse(bytes.toString("utf8")));
+  const descriptor = validateDescriptor(JSON.parse(bytes.toString("utf8")));
+  if (sha256(descriptor) !== sha256(entry.descriptor)) throw new Error(`connector descriptor drift: ${id}`);
+  if (!Number.isFinite(Date.parse(entry.review_expires_at)) || Date.parse(entry.review_expires_at) <= Date.now()) throw new Error(`connector revisión expirada: ${id}`);
   const operation = entry.descriptor.operations.find((candidate) => candidate.id === operationId);
   if (!operation) throw new Error(`operación no declarada por connector ${id}: ${operationId}`);
   const reviewExpired = Boolean(entry.review_expires_at && Date.parse(entry.review_expires_at) <= Date.now());

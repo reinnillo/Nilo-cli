@@ -9,12 +9,12 @@ import { listClaims } from "./claims.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { executionDoctor } from "./execution.mjs";
 import { connectorDoctor } from "./connectors.mjs";
-import { DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
+import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument, providerRoleProfile } from "./roles.mjs";
+import { resolveSkillDecision } from "./capabilities.mjs";
 
 export const AGENT_ROLES = ROLE_IDS;
 
 const DELEGATE_ROLES = new Set(DELEGATE_ROLE_IDS);
-const PROVIDERS = new Set(["claude", "codex", "generic"]);
 
 function agentPaths(root) {
   const runtime = harnessPaths(root).runtime;
@@ -33,15 +33,15 @@ async function readDirectory(path) {
   return values;
 }
 
-export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents = false } = {}) {
-  if (!PROVIDERS.has(provider)) throw new Error("provider debe ser claude, codex o generic");
+export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents = false, workItemId } = {}) {
+  assertProviderId(provider);
   assertString(sessionId, "session-id");
   const root = await resolveProject(project);
   const discovery = await discoverKnowledge(root);
   const items = await listWorkItems(root);
-  const active = items.find((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"].includes(item.status))
-    ?? items.find((item) => item.status === "READY")
-    ?? items.find((item) => item.status === "BLOCKED") ?? null;
+  const candidates = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "READY", "BLOCKED"].includes(item.status));
+  const active = workItemId ? (await getWorkItem(root, workItemId)).item : candidates.length === 1 ? candidates[0] : null;
+  if (active && !candidates.some((item) => item.id === active.id)) throw new Error("La unit seleccionada no está abierta");
   const claims = await listClaims(root);
   const config = await readHarnessConfig(root);
   const execution = await executionDoctor(root);
@@ -53,6 +53,9 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     schema_version: "1.0.0",
     session_id: sessionId,
     provider,
+    role_profile: providerRoleProfile(provider, "orchestrator"),
+    unit_selection: workItemId ? "explicit" : candidates.length === 1 ? "sole-open-unit" : "unbound",
+    available_units: active ? [] : candidates.map((item) => item.id),
     default_role: "orchestrator",
     status: enforcementReady ? "READY" : "READ_ONLY",
     project: root,
@@ -85,7 +88,7 @@ export async function listAgentSessions(project = ".") {
   return readDirectory(agentPaths(root).sessions);
 }
 
-export async function createDelegation({ project = ".", sessionId, id, role, agentId, mode = "background", objective = "" } = {}) {
+export async function createDelegation({ project = ".", sessionId, id, role, agentId, mode = "background", objective = "", skillDecision, permissions = [] } = {}) {
   assertString(sessionId, "session-id");
   assertString(id, "id");
   assertString(role, "role");
@@ -102,7 +105,10 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
   if (mode === "background" && !session.supports_subagents) {
     throw new Error(`DELEGATION-BLOCKED provider=${session.provider} capability=subagents`);
   }
-  await getWorkItem(root, id);
+  const { item } = await getWorkItem(root, id);
+  if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
+  // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.
+  const skill = await resolveSkillDecision({ project: root, decision: skillDecision, provider: session.provider, permissions });
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: randomUUID(),
@@ -113,7 +119,12 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
     agent_id: agentId,
     mode,
     objective,
-    status: "DISPATCHED",
+    read_set: item.read_set,
+    write_set: item.write_set,
+    permissions: [...new Set(permissions)].sort(),
+    skill_decision: skill,
+    role_profile: providerRoleProfile(session.provider, role),
+    status: skill.mode === "request" ? "BLOCKED" : "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };
   await mkdir(paths.delegations, { recursive: true });

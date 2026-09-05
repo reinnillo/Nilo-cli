@@ -4,11 +4,17 @@
 DOC-ID: DOC-RELEASES
 STATUS: ACTIVE
 OWNER: Project Harness
-LAST-VERIFIED: 2026-08-30
+LAST-VERIFIED: 2026-09-05
 ```
 
-- Release actual: `v2.0.5`, pendiente de tag, tarball y publicación en GitHub durante este corte.
-- El release anterior publicado es `v2.0.4`.
+- Candidato actual: `v2.1.0` local; no tiene tag, tarball comprobado ni publicación.
+- La clase `release` del plan de ejecución sólo admite operaciones de tag/publicación ligadas al candidato
+  exacto y exige aprobación del propietario; este registro no constituye esa aprobación.
+- Evidencia del candidato: 26/26 PASS en CLI, instalación y migraciones; `git diff --check` PASS.
+- `project-harness validate` sigue FAIL por deuda histórica y cardinalidad de units activas ajenas al
+  candidato. Es salud global con `candidate_effect=none`; no certifica ni invalida este release.
+- Release anterior registrado: `v2.0.5`, pendiente de tag, tarball y publicación en GitHub durante este corte.
+- El release anterior publicado confirmado remotamente es `v2.0.9`.
 - Los cambios identificados documentalmente como 1.6.0–1.9.0 existen en `main` pero no tienen tags remotos.
 - No se crearán tags retroactivos sin evidencia inequívoca de cada corte.
 - El canal GitHub Release es el canal verificable inicial. La publicación en npm es independiente y exige

@@ -1,12 +1,13 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readJson, sha256, writeJsonAtomic } from "./json.mjs";
+import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
+import { candidate } from "./git.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { recordTelemetry, runtimeTiming } from "./telemetry.mjs";
 import { readHistory } from "./history.mjs";
 import { validationEvidenceIdentity } from "./quality.mjs";
 import { readHarnessConfig } from "./install.mjs";
-import { configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "./execution.mjs";
+import { gitBinding, configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "./execution.mjs";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
 
@@ -156,12 +157,15 @@ function expandSelection(plan, additional) {
 }
 
 export async function executeQualityPlan({ project = ".", qualityPlan, role = "developer", runId, additionalJustifications = [], budgetJustification = null,
-  executionApproval, executionRunner, executionRunnerName = null }) {
+  executionApproval, executionRunner, executionRunnerName = null, claimId, owner, grant, authority }) {
   if (!new Set(["developer", "auditor"]).has(role)) throw new Error("quality:run role debe ser developer o auditor");
   const root = await resolveProject(project);
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
   const plan = await readJson(underRoot(root, planPath));
   if (plan.schema_version !== "2.0.0") throw new Error("quality:run requiere Quality Plan V2");
+  if (plan.status !== "READY" || plan.missing_required_categories?.length) throw new Error("QUALITY-CONFIGURATION-REQUIRED");
+  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error("QUALITY-HEAD-MISMATCH");
+  const observedBinding = gitBinding(root);
   if (typeof runId !== "string" || !runId.trim()) throw new Error("quality:run requiere --run-id");
   if (role !== "auditor" && additionalJustifications.length) throw new Error("Sólo Auditor puede solicitar validaciones adicionales");
   const selected = expandSelection(plan, additionalJustifications);
@@ -173,7 +177,14 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   }
   const config = await readHarnessConfig(root);
   const effectiveRunner = executionRunner ?? await configuredQualityRunner(root, executionRunnerName);
-  const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId });
+  const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId,
+    runner: effectiveRunner, claimId, owner, grant, authority });
+  const expectedRole = role === "auditor" ? "auditor" : null;
+  const { requireExecutionClaim } = await import("./claims.mjs");
+  await requireExecutionClaim(root, plan.work_item_id, { claimId: executionContext.approval.claim_id, owner: executionContext.approval.owner, role: expectedRole });
+  const runPlan = { ...plan, evidence_context: { ...plan.evidence_context, execution_binding: observedBinding,
+    runner_fingerprint: sha256({ name: effectiveRunner?.name ?? "unisolated", config: config.execution ?? {},
+      operations: [...executionContext.operations.values()] }) } };
   const scheduler = config.quality?.scheduler ?? {};
   const dag = buildValidationDag(selected, { max_concurrency: scheduler.max_concurrency, cpu_units: scheduler.max_cpu_units, memory_mb: scheduler.max_memory_mb });
   const paths = harnessPaths(root);
@@ -202,7 +213,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
           queue_duration_ms: 0, execution_duration_ms: 0, started_at: now, finished_at: now, duration_ms: 0 });
         return { id, exit_code: null, result_status: "BLOCKED", blocked_by: blockedBy, reused: false, duration_ms: 0 };
       }
-      const identity = validationEvidenceIdentity(plan, validation);
+      const identity = validationEvidenceIdentity(runPlan, validation);
       const evidencePath = join(paths.validationEvidence, `${identity.sha256}.json`);
       let result;
       let reused = false;
@@ -249,7 +260,9 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     await consumeQualityExecutionApproval(executionContext, runId, { uncertain: uncertain || Boolean(stopError) });
     if (stopError) throw stopError;
   }
-  const report = { schema_version: "1.4.0", ok: results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
+  const bindingUnchanged = canonicalJson(observedBinding) === canonicalJson(gitBinding(root));
+  const report = { schema_version: "1.4.0", candidate: plan.head, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
+    agent_id: executionContext.approval.owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
     enforcement: { requested_runner: executionRunnerName, receipts: results.filter((entry) => entry.enforcement).map((entry) => ({ validation_id: entry.id, ...entry.enforcement })) },
     reused_count: results.filter((entry) => entry.reused).length, duplicated_validation_count: results.filter((entry) => entry.reused).length,
