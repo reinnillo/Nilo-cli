@@ -149,7 +149,12 @@ test("Project Harness declara gates de release y bloquea un riesgo auth sin e2e"
     ["security-boundary", "node --test test/security-boundary.test.mjs"],
     ["harness-validate", "node ./bin/project-harness.mjs validate --project ."],
     ["roles-doctor", "node ./bin/project-harness.mjs roles:doctor --project ."],
+    ["harness-install", "node --test test/install.test.mjs"],
   ]);
+  // Ninguna validación declarada puede cubrir el hueco de `e2e`: el auto-test de
+  // instalación es `harness`, y si volviera a declararse `e2e` este candidato de
+  // riesgo auth pasaría a READY sin haber ejercido ningún camino end-to-end.
+  assert.equal(config.quality.validations.some((entry) => entry.category === "e2e"), false);
   assert.deepEqual(new Map(config.quality.validations.map((entry) => [entry.id, entry.command])), expected);
   const data = await candidateFixture("project-release-gates", {
     path: "src/auth/security.js",

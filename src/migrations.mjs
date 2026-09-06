@@ -8,12 +8,10 @@ import { renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 import { buildInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
+import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS } from "./install.mjs";
 
 const TARGET_VERSION = "2.1.0";
 const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"]);
-const HARNESS_E2E_VALIDATION = Object.freeze({
-  id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs",
-});
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
 async function storageConfig(path, scope) {
@@ -60,8 +58,8 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
     },
     observability: { logs: { discovery: "local-config-and-registered-connectors", sources: [] }, usage: { imports: "explicit-local-files-only", retain_raw_content: false } },
     quality: { ...(config.quality ?? {}), validations: [
-      ...(config.quality?.validations ?? []).filter((entry) => entry?.id !== HARNESS_E2E_VALIDATION.id),
-      ...(seedHarnessSelfTest ? [HARNESS_E2E_VALIDATION] : []),
+      ...(config.quality?.validations ?? []).filter((entry) => !HARNESS_SELF_TEST_IDS.includes(entry?.id)),
+      ...(seedHarnessSelfTest ? [HARNESS_SELF_TEST] : []),
     ] },
     paths: { ...config.paths, storage: ".harness/storage", connectors: ".harness/connectors", roles: ".harness/roles" },
     signal_storage: { authority: "harness-only", local_path: ".harness/storage", automatic_processing: "scheduled-one-shot",
