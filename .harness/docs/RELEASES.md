@@ -7,7 +7,7 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-05
 ```
 
-- Candidato actual: `v2.1.1` local; `v2.1.0` quedó publicado con tag anotado y GitHub Release.
+- Candidato actual: `v2.1.2` local; `v2.1.0` y `v2.1.1` publicados con tag anotado y GitHub Release.
 - 2.1.1 añade `quality:validation:*` para declarar validaciones sin dejar el config gestionado en deriva.
 - La clase `release` del plan de ejecución sólo admite operaciones de tag/publicación ligadas al candidato
   exacto y exige aprobación del propietario; este registro no constituye esa aprobación.

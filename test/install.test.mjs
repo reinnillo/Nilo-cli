@@ -41,7 +41,9 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"));
   assert.ok(result.created.includes("CLAUDE.md"));
   const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
-  assert.deepEqual(config.quality.validations, [{ id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs" }]);
+  // Un proyecto cualquiera no recibe el auto-test del Harness: su comando no
+  // existiría allí y la selección del plan es por categoría, no por scope.
+  assert.deepEqual(config.quality.validations, []);
   assert.deepEqual(config.execution.classes.release, { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] });
   assert.match(await readFile(join(root, ".harness", "docs", "PROJECT.md"), "utf8"), /Example/);
   assert.equal((await doctor(root)).ok, true);
@@ -162,4 +164,16 @@ test("package, CLI y manifest comparten una sola version", async (t) => {
   const manifest = JSON.parse(await readFile(join(root, ".harness", "manifest.json"), "utf8"));
   assert.equal(packageJson.version, VERSION);
   assert.equal(manifest.product.version, VERSION);
+});
+
+test("el auto-test del Harness sólo se siembra en el repositorio del propio Harness", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "project-harness-selftest-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "harness-like");
+  await mkdir(join(root, "test"), { recursive: true });
+  await writeFile(join(root, "test", "install.test.mjs"), "// marcador del repositorio del Harness\n", "utf8");
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Harness Like" }));
+  const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
+  assert.deepEqual(config.quality.validations,
+    [{ id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs" }]);
 });

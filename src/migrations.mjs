@@ -27,7 +27,11 @@ async function storageConfig(path, scope) {
     retention: { resolved_days: 90, raw_evidence_days: 30, ...(current.retention ?? {}) } };
 }
 
-function transformConfig(config) {
+// El auto-test del Harness sólo tiene sentido en el propio repositorio del
+// Harness. Sembrarlo en cualquier proyecto migrado planta una validación de
+// categoría e2e cuyo comando no existe allí, y como la selección del plan es
+// por categoría y no por scope, entraría al bucket requerido y fallaría.
+function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
   if (!LEGACY_CONFIGS.has(config.schema_version)) throw new Error(`upgrade no reconoce config ${config.schema_version}`);
   return {
     ...config,
@@ -36,7 +40,8 @@ function transformConfig(config) {
     agent_runtime: { ...(config.agent_runtime ?? {}), skill_decision_required: true },
     observability: { logs: { discovery: "local-config-and-registered-connectors", sources: [] }, usage: { imports: "explicit-local-files-only", retain_raw_content: false } },
     quality: { ...(config.quality ?? {}), validations: [
-      ...(config.quality?.validations ?? []).filter((entry) => entry?.id !== HARNESS_E2E_VALIDATION.id), HARNESS_E2E_VALIDATION,
+      ...(config.quality?.validations ?? []).filter((entry) => entry?.id !== HARNESS_E2E_VALIDATION.id),
+      ...(seedHarnessSelfTest ? [HARNESS_E2E_VALIDATION] : []),
     ] },
     paths: { ...config.paths, storage: ".harness/storage", connectors: ".harness/connectors", roles: ".harness/roles" },
     signal_storage: { authority: "harness-only", local_path: ".harness/storage", automatic_processing: "scheduled-one-shot",
@@ -128,7 +133,9 @@ async function curatedInitiativesWorkspaceExists(root) {
 async function buildTargets(discovery, config) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".harness/docs" };
-  const nextConfig = transformConfig(config);
+  const nextConfig = transformConfig(config, {
+    seedHarnessSelfTest: await exists(join(discovery.project, "test", "install.test.mjs")),
+  });
   const targets = [
     target(discovery.project, ".harness/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
     target(discovery.project, ".harness/schema/config.schema.json", await renderTemplate("harness/config.schema.json", context)),
