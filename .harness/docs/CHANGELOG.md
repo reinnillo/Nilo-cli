@@ -26,6 +26,17 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.1
+
+- Añade `quality:validation:list|add|remove`: declarar una validación de calidad deja de exigir editar a
+  mano `.harness/config.json`, que es un archivo gestionado del manifest. El comando reestampa su sha256,
+  así que el cambio queda gobernado en vez de aparecer como deriva inexplicada en `validate`.
+- Rechaza categoría desconocida, id con formato inválido, duplicados, `estimated_cost_class` inválido y
+  `depends_on` hacia validaciones inexistentes; quitar una validación de la que otra depende también se
+  rechaza. Toda mutación exige `--apply`.
+- Corrige el hueco que dejaba a un auditor sin comando canónico para una categoría no declarada: sin
+  validación `e2e` registrada, cada auditor improvisaba su propia invocación.
+
 ## 2.1.0 — candidato local
 
 - Expone importación y reporte de uso medido, descubrimiento y solicitud acotada de logs, y hechos de
