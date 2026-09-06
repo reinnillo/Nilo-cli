@@ -9,6 +9,7 @@ import { applyUpgrade, rollbackUpgrade, verifyBackup } from "../src/migrations.m
 import { sha256 } from "../src/json.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
 import { validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
+import { validateProject } from "../src/validate.mjs";
 
 async function installed(prefix, mode = "standalone") {
   const parent = await mkdtemp(join(tmpdir(), prefix));
@@ -223,4 +224,42 @@ test("upgrade conserva la jerarquía work-plan legacy y rechaza frontmatter alte
   const modified = (await readFile(markdownPath, "utf8")).replace('risk: "low"', 'risk: "high"'); await writeFile(markdownPath, modified);
   index.units["UNIT-LEGACY-HIER"].sha256 = sha256(modified); await writeFile(join(data.root, ".harness", "work", "index.json"), `${JSON.stringify(index, null, 2)}\n`);
   await assert.rejects(validateInitiativesWorkspace(data.root), /frontmatter no conserva/);
+});
+
+test("migrar un config sin agent_runtime ni skills produce uno que validate acepta", async (t) => {
+  const data = await installed("harness-migration-defaults-"); t.after(data.cleanup);
+  const configPath = join(data.root, ".harness", "config.json");
+  const legacy = JSON.parse(await readFile(configPath, "utf8"));
+  // Un 2.0.2 real puede no traer ninguno de los dos bloques.
+  legacy.schema_version = "1.7.0";
+  delete legacy.agent_runtime; delete legacy.skills; delete legacy.execution; delete legacy.connectors;
+  await writeFile(configPath, `${JSON.stringify(legacy, null, 2)}\n`);
+
+  await applyUpgrade({ project: data.root, apply: true });
+  const migrated = JSON.parse(await readFile(configPath, "utf8"));
+  assert.equal(migrated.agent_runtime.default_role, "orchestrator");
+  assert.equal(migrated.agent_runtime.preflight_acknowledgement, "HARNESS-READY");
+  assert.equal(migrated.agent_runtime.skill_decision_required, true);
+  assert.equal(migrated.skills.canonical_authority, "harness-only");
+
+  const report = await validateProject(data.root);
+  const agentErrors = report.errors.filter((entry) => entry.startsWith("agent-"));
+  assert.deepEqual(agentErrors, [], report.errors.join("\n"));
+});
+
+test("la migración conserva un agent_runtime ya elegido por el proyecto", async (t) => {
+  const data = await installed("harness-migration-keep-"); t.after(data.cleanup);
+  const configPath = join(data.root, ".harness", "config.json");
+  const legacy = JSON.parse(await readFile(configPath, "utf8"));
+  legacy.schema_version = "1.7.0";
+  legacy.agent_runtime = { default_role: "orchestrator", preflight_acknowledgement: "HARNESS-READY",
+    unavailable_subagents: "DELEGATION-BLOCKED", delegation_for_mutations: "required-when-supported",
+    truthful_delegation_receipts: false };
+  delete legacy.execution; delete legacy.connectors;
+  await writeFile(configPath, `${JSON.stringify(legacy, null, 2)}\n`);
+
+  await applyUpgrade({ project: data.root, apply: true });
+  const migrated = JSON.parse(await readFile(configPath, "utf8"));
+  assert.equal(migrated.agent_runtime.truthful_delegation_receipts, false);
+  assert.equal(migrated.agent_runtime.skill_decision_required, true);
 });

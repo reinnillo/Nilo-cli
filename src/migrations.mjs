@@ -37,7 +37,27 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
     ...config,
     schema_version: TARGET_VERSION,
     knowledge: { ...(config.knowledge ?? {}), facts: { registry: ".harness/knowledge/facts.json", replacement: "atomic-versioned" } },
-    agent_runtime: { ...(config.agent_runtime ?? {}), skill_decision_required: true },
+    // Un config anterior puede no traer estos bloques. Fusionar sólo la clave
+    // nueva dejaba un agent_runtime sin default_role ni acknowledgement, que
+    // validate rechaza, y un proyecto sin bloque skills. Los canónicos van
+    // primero para que cualquier valor ya elegido por el proyecto los gane.
+    agent_runtime: {
+      default_role: "orchestrator",
+      preflight_acknowledgement: "HARNESS-READY",
+      delegation_for_mutations: "required-when-supported",
+      unavailable_subagents: "DELEGATION-BLOCKED",
+      truthful_delegation_receipts: true,
+      ...(config.agent_runtime ?? {}),
+      skill_decision_required: true,
+    },
+    skills: {
+      canonical_authority: "harness-only",
+      provider_mirrors: "generated-only",
+      discovery: "inventory-first-trusted-or-reviewed",
+      installation_approval: "owner-required",
+      overwrite_existing: false,
+      ...(config.skills ?? {}),
+    },
     observability: { logs: { discovery: "local-config-and-registered-connectors", sources: [] }, usage: { imports: "explicit-local-files-only", retain_raw_content: false } },
     quality: { ...(config.quality ?? {}), validations: [
       ...(config.quality?.validations ?? []).filter((entry) => entry?.id !== HARNESS_E2E_VALIDATION.id),
