@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { assertString, readJson, sha256, writeJsonAtomic } from "./json.mjs";
-import { exists, harnessPaths, resolveProject } from "./paths.mjs";
+import { exists, harnessPaths, resolveProject, safeRelativePath } from "./paths.mjs";
+import { coverageDeclaration } from "./quality-coverage.mjs";
 import { withLock } from "./lock.mjs";
 
 const VALIDATION_ID = /^[a-z0-9][a-z0-9._-]+$/;
@@ -53,8 +54,20 @@ export async function listQualityValidations(project = ".") {
   return { schema_version: "1.0.0", validations: readValidations(config), categories: [...CATEGORIES] };
 }
 
+/** `--coverage-requires contador=N` -> { contador: N }. */
+export function parseCoverageRequires(values = []) {
+  const requires = {};
+  for (const value of values) {
+    const match = /^([A-Za-z][A-Za-z0-9_]*)=([0-9]+)$/.exec(String(value).trim());
+    if (!match) throw new Error(`--coverage-requires espera contador=N, recibido: ${value}`);
+    requires[match[1]] = Number(match[2]);
+  }
+  return requires;
+}
+
 export async function addQualityValidation({
   project = ".", id, category, scope, command, costClass = null, dependsOn = [], apply = false,
+  coverageReceipt = null, coverageRequires = [],
 }) {
   assertString(id, "id", { pattern: VALIDATION_ID });
   assertString(category, "category");
@@ -78,6 +91,16 @@ export async function addQualityValidation({
     const validation = { id, category, scope, command };
     if (costClass) validation.estimated_cost_class = costClass;
     if (dependsOn.length) validation.depends_on = [...new Set(dependsOn)].sort();
+    if (coverageReceipt || coverageRequires.length) {
+      if (!coverageReceipt) throw new Error("--coverage-requires exige tambien --coverage-receipt");
+      if (!coverageRequires.length) throw new Error("--coverage-receipt exige al menos un --coverage-requires contador=N");
+      validation.coverage = {
+        receipt: safeRelativePath(coverageReceipt, "coverage-receipt"),
+        requires: parseCoverageRequires(coverageRequires),
+      };
+      // Falla aqui, con un mensaje legible, en vez de en mitad de un Quality Run.
+      coverageDeclaration(validation);
+    }
     const result = await writeValidations(root, config, [...validations, validation]);
     return { schema_version: "1.0.0", added: validation, ...result };
   });
