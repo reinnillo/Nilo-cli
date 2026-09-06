@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
-import { renderTemplate } from "./templates.mjs";
+import { renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 import { buildInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
@@ -195,7 +195,7 @@ async function buildTargets(discovery, config) {
   }
   targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {
-    targets.push(target(discovery.project, `.harness/prompts/${role}.md`, await renderTemplate(`prompts/${role}.md`, context)));
+    targets.push(target(discovery.project, `.harness/prompts/${role}.md`, await renderRolePrompt(role, context)));
     for (const provider of PROVIDER_IDS) targets.push(target(discovery.project, `.harness/profiles/${provider}/${role}.md`,
       await renderTemplate(`profiles/${provider}/${role}.md`, context)));
   }

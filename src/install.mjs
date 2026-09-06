@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { documentsForProfile } from "./catalog.mjs";
 import { createFileSafely } from "./files.mjs";
-import { renderDocumentation, renderTemplate } from "./templates.mjs";
+import { renderDocumentation, renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { sha256 } from "./json.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
@@ -338,7 +338,7 @@ export async function buildInstallPlan({
     );
     for (const role of ROLE_IDS) {
       candidates.push({ path: join(root, ".harness", "prompts", `${role}.md`),
-        content: await renderTemplate(`prompts/${role}.md`, context), kind: "harness" });
+        content: await renderRolePrompt(role, context), kind: "harness" });
       for (const provider of PROVIDER_IDS) {
         candidates.push({ path: join(root, ".harness", "profiles", provider, `${role}.md`),
           content: await renderTemplate(`profiles/${provider}/${role}.md`, context), kind: "harness" });
