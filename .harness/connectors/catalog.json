@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0.1",
+  "schema_version": "2.1.0",
   "scope": "PROJECT",
   "entries": [
     {
@@ -36,7 +36,8 @@
       "review_expires_at": "2026-09-01T20:01:56.291Z",
       "revoked_by": "reinnillo",
       "revoked_at": "2026-08-31T20:14:42.216Z",
-      "revoke_reason": "El propietario corrigió el destino a ssh.reinnillo.com"
+      "revoke_reason": "El propietario corrigió el destino a ssh.reinnillo.com",
+      "trust": "UNTRUSTED"
     },
     {
       "schema_version": "2.0.0",
@@ -68,7 +69,8 @@
       "registered_at": "2026-09-01T06:45:42.956Z",
       "approved_by": "reinnillo",
       "approved_at": "2026-09-01T06:45:43.055Z",
-      "review_expires_at": "2026-09-02T06:45:43.055Z"
+      "review_expires_at": "2026-09-02T06:45:43.055Z",
+      "trust": "REVIEWED"
     },
     {
       "schema_version": "2.0.0",
@@ -99,7 +101,8 @@
       "registered_at": "2026-08-31T20:14:42.330Z",
       "approved_by": "reinnillo",
       "approved_at": "2026-08-31T20:14:42.445Z",
-      "review_expires_at": "2026-09-01T20:14:42.445Z"
+      "review_expires_at": "2026-09-01T20:14:42.445Z",
+      "trust": "REVIEWED"
     }
   ]
 }
