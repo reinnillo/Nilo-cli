@@ -3,18 +3,21 @@ export const ROLE_CATALOG = Object.freeze({
     [".harness/runtime/agents/**", ".harness/queue/**", ".harness/sessions/**"],
     ["product implementation", "fake delegation", "self-audit"],
     "Inicia sesiones, coordina especialistas y aplica gates; no implementa producto."),
-  planner: role("planning", "planning-only", true,
-    [".harness/queue/**", ".harness/docs/**"], ["product implementation", "self-approval", "scope expansion"],
-    "Convierte objetivos aprobados en units, dependencias, riesgos, write-sets y aceptación verificable."),
+  architect: role("discovery", "proposal-only", true,
+    [".harness/docs/**", ".harness/knowledge/**"],
+    ["product implementation", "unit creation", "self-approval", "unapproved stack decision"],
+    "Investiga y propone función, arquitectura y stack como decisión aprobable; no implementa ni crea units."),
+  planner: role("planning", "planning-and-status-only", true,
+    [".harness/queue/**", ".harness/docs/**", ".harness/CURRENT.json", ".harness/HANDOFF.md"],
+    ["product implementation", "self-approval", "scope expansion", "acceptance invention", "silent reprioritization"],
+    "Convierte decisiones aprobadas en units, dependencias, riesgos, write-sets y aceptación verificable, y mantiene plan y estado."),
   "product-designer": role("specialist", "design-contract-only", true,
     [".harness/docs/**", ".harness/runtime/evidence/**"], ["product implementation", "self-audit", "commit", "push"],
-    "Especifica UI/UX y entrega un contrato verificable al frontend-developer."),
+    "Especifica UI/UX y entrega un contrato verificable al developer."),
   developer: role("implementation", "declared-write-set", true,
-    ["product paths declared by the unit"], ["scope expansion", "self-audit", "silent test omission"],
-    "Implementa únicamente el candidato y produce evidencia de las validaciones requeridas."),
-  "frontend-developer": role("specialist", "declared-write-set", true,
-    ["frontend product paths declared by the unit"], ["scope expansion", "silent design divergence", "self-audit"],
-    "Implementa el contrato de diseño aprobado con evidencia visual, funcional y de accesibilidad."),
+    ["product paths declared by the unit"],
+    ["scope expansion", "self-audit", "silent test omission", "silent design divergence"],
+    "Implementa únicamente el candidato, de interfaz o de servidor, y produce evidencia de las validaciones requeridas."),
   auditor: role("independent-assurance", "candidate-read-and-evidence", true,
     ["candidate diff", ".harness/runtime/evidence/**", ".harness/sessions/**"],
     ["candidate implementation", "self-certification", "unscoped regression"],
@@ -31,10 +34,6 @@ export const ROLE_CATALOG = Object.freeze({
     [".harness/capabilities/**", ".harness/runtime/capabilities/**"],
     ["product writes", "unapproved install", "overwrite provider skill", "authority outside harness"],
     "Inventaría, revisa, hashea y propone capacidades; instalar exige aprobación del propietario."),
-  "plan-maintainer": role("planning-governance", "plan-and-status-only", true,
-    [".harness/queue/**", ".harness/docs/**", ".harness/CURRENT.json", ".harness/HANDOFF.md"],
-    ["product implementation", "acceptance invention", "silent reprioritization"],
-    "Mantiene planes, relaciones, estado y handoff sin cambiar el producto ni inventar decisiones."),
   "harness-maintainer": role("harness-governance", "declared-harness-write-set", true,
     [".harness/**", "Harness source paths declared by the unit"],
     ["consumer deployment", "product changes outside the unit", "self-publication", "self-audit"],
@@ -47,6 +46,26 @@ function role(classification, defaultAccess, delegable, primary, forbidden, cont
 }
 
 export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
+
+/**
+ * Roles retirados en 2.1.7. `frontend-developer` se disolvió en `developer`
+ * porque su única diferencia era qué rutas tocaba, y eso ya lo declara la unit;
+ * `plan-maintainer` se disolvió en `planner`, misma autoridad de planificación.
+ *
+ * Se conservan aquí porque el historial es inmutable: hay delegaciones y eventos
+ * ya escritos con esos roles y `agentRuntimeDoctor` los leería como desconocidos.
+ * Se aceptan al leer evidencia pasada; nunca para una delegación nueva.
+ */
+export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer"]);
+export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner" });
+
+/**
+ * `harness-maintainer` modifica el producto Harness. Eso pertenece al repositorio
+ * del producto y llega a los consumidores por release, nunca editando el
+ * `.harness` de un proyecto instalado: hacerlo produce deriva que el manifest
+ * detecta pero que ya rompió la instalación.
+ */
+export const PRODUCT_ONLY_ROLE_IDS = Object.freeze(["harness-maintainer"]);
 export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);

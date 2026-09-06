@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { agentRuntimeDoctor, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
-import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleContractBlock } from "../src/roles.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
+import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "../src/install.mjs";
+import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleContractBlock } from "../src/roles.mjs";
+import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
+import { recordHistory } from "../src/history.mjs";
 import { applyUpgrade } from "../src/migrations.mjs";
 
 async function fixture() {
@@ -20,7 +21,7 @@ async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
 
-test("catálogo, prompts, ownership y profiles cubren exactamente los 11 roles", async (t) => {
+test("catálogo, prompts, ownership y profiles cubren exactamente los 10 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const expected = [...ROLE_IDS].sort();
   const catalog = JSON.parse(await readFile(join(data.root, ".harness", "roles", "catalog.json"), "utf8"));
@@ -36,7 +37,7 @@ test("catálogo, prompts, ownership y profiles cubren exactamente los 11 roles",
     }
   }
   const report = await roleMatrixDoctor(data.root);
-  assert.equal(report.ok, true); assert.equal(report.roles, 11); assert.equal(report.profiles, 22);
+  assert.equal(report.ok, true); assert.equal(report.roles, 10); assert.equal(report.profiles, 20);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
@@ -44,7 +45,10 @@ test("schemas y runtime comparten los mismos roles asignables y delegables", asy
   const workSchema = JSON.parse(await readFile(new URL("../templates/harness/work-item.schema.json", import.meta.url), "utf8"));
   const delegationSchema = JSON.parse(await readFile(new URL("../templates/harness/delegation.schema.json", import.meta.url), "utf8"));
   assert.deepEqual(workSchema.properties.assigned_role.enum.filter(Boolean).sort(), [...ASSIGNABLE_ROLE_IDS].sort());
-  assert.deepEqual(delegationSchema.properties.to_role.enum.sort(), [...DELEGATE_ROLE_IDS].sort());
+  // El schema admite además los roles retirados: hay delegaciones ya escritas
+  // con ellos y el historial no puede volverse inválido por una fusión.
+  assert.deepEqual(delegationSchema.properties.to_role.enum.sort(), [...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS].sort());
+  for (const retired of RETIRED_ROLE_IDS) assert.equal(workSchema.properties.assigned_role.enum.includes(retired), false, retired);
 });
 
 test("profile faltante bloquea la sesión en READ_ONLY y nunca usa fallback silencioso", async (t) => {
@@ -131,4 +135,82 @@ test("la migración inyecta el contrato en prompts legacy sin bloque", async (t)
   await applyUpgrade({ project: data.root, apply: true });
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
   assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
+});
+
+test("la matriz 2.1.7 tiene 10 roles, incluye architect y no conserva los retirados", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  assert.equal(ROLE_IDS.length, 10);
+  assert.ok(ROLE_IDS.includes("architect"));
+  for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
+  // Ni prompts ni profiles quedan de un rol retirado.
+  const prompts = await idsIn(join(data.root, ".harness", "prompts"));
+  assert.deepEqual(prompts, [...ROLE_IDS].sort());
+  for (const provider of PROVIDER_IDS) {
+    assert.deepEqual(await idsIn(join(data.root, ".harness", "profiles", provider)), [...ROLE_IDS].sort());
+  }
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+});
+
+test("una delegación histórica a un rol retirado sigue siendo legible", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-HIST", goal: "Unit con historial previo a la fusión",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
+  const delegations = join(data.root, ".harness", "runtime", "agents", "delegations");
+  await mkdir(delegations, { recursive: true });
+  // Escrita por 2.1.6: el historial es inmutable y no puede volverse inválido.
+  await writeFile(join(delegations, "legacy.json"), JSON.stringify({
+    schema_version: "1.0.0", delegation_id: "legacy", session_id: session.session_id,
+    work_item_id: "UNIT-HIST", from_role: "orchestrator", to_role: "frontend-developer",
+    agent_id: "a1", mode: "background", objective: "implementar la vista previa",
+  }, null, 2));
+  const doctor = await agentRuntimeDoctor(data.root);
+  assert.deepEqual(doctor.errors, []);
+  // Pero ya no se puede crear una nueva.
+  await assert.rejects(() => createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-HIST",
+    role: "frontend-developer", agentId: "a2", objective: "implementar la vista previa",
+    skillDecision: { mode: "none", reason: "sin skill nueva para este cambio" } }), /Rol no delegable/);
+});
+
+test("harness-maintainer no está disponible en un proyecto consumidor", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnés desde un consumidor",
+    risk: "medium", readSet: [".harness/**"], writeSet: [".harness/**"], acceptance: ["ok"], tests: ["npm test"] });
+  // El Harness se modifica en su repositorio y llega por release; hacerlo aquí
+  // sería deriva en la instalación.
+  await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
+    role: "harness-maintainer", ttlSeconds: 60 }), /ROLE-NOT-AVAILABLE-IN-CONSUMER-PROJECT/);
+  // Otro rol sí puede.
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev", role: "developer", ttlSeconds: 60 });
+  assert.ok(claim.claim_id);
+});
+
+test("harness-maintainer sí está disponible en el repositorio del producto", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  // El predicado exige el paquete completo, no un fichero suelto con ese nombre.
+  await mkdir(join(data.root, "test"), { recursive: true });
+  await mkdir(join(data.root, "src"), { recursive: true });
+  await writeFile(join(data.root, "test", "install.test.mjs"), "// marcador\n");
+  await writeFile(join(data.root, "src", "version.mjs"), 'export const VERSION = "0.0.0";\n');
+  assert.equal(await isHarnessProductRepo(data.root), false, "sin package.json no es el producto");
+  await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "portable-project-harness" }, null, 2));
+  assert.equal(await isHarnessProductRepo(data.root), true);
+  await addWorkItem({ project: data.root, id: "UNIT-HM2", goal: "Cambiar el arnés en su propio repositorio",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-HM2", owner: "dev", role: "harness-maintainer", ttlSeconds: 60 });
+  assert.ok(claim.claim_id);
+});
+
+test("architect entrega una propuesta al orchestrator, nunca a auditoría", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-ARCH", goal: "Proponer stack para el modulo nuevo",
+    risk: "high", readSet: [".harness/docs/**"], writeSet: [".harness/docs/**"], acceptance: ["Propuesta con alternativas"], tests: ["npm test"] });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-ARCH", owner: "arch", role: "architect", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "UNIT-ARCH", role: "architect", outcome: "COMPLETED",
+    runId: "arch-1", agentId: "arch", reason: "propuesta entregada", evidence: [] });
+  const { item } = await getWorkItem(data.root, "UNIT-ARCH");
+  // Riesgo high mandaría un candidato a AWAITING_AUDIT; una propuesta no es un
+  // candidato, así que vuelve al propietario.
+  assert.equal(item.status, "AWAITING_ORCHESTRATOR");
+  assert.ok(claim.claim_id);
 });

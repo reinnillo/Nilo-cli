@@ -6,15 +6,18 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { getWorkItem, listWorkItems } from "./work-items.mjs";
 import { listClaims } from "./claims.mjs";
-import { readHarnessConfig } from "./install.mjs";
+import { isHarnessProductRepo, readHarnessConfig } from "./install.mjs";
 import { executionDoctor } from "./execution.mjs";
 import { connectorDoctor } from "./connectors.mjs";
-import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, providerRoleProfile } from "./roles.mjs";
+import { assertProviderId, DELEGATE_ROLE_IDS, PRODUCT_ONLY_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, providerRoleProfile } from "./roles.mjs";
 import { resolveSkillDecision } from "./capabilities.mjs";
 
 export const AGENT_ROLES = ROLE_IDS;
 
 const DELEGATE_ROLES = new Set(DELEGATE_ROLE_IDS);
+// El historial es inmutable: hay delegaciones ya escritas con roles retirados y
+// leerlas como "rol desconocido" convertiría evidencia válida en un error.
+const HISTORICAL_ROLES = new Set([...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS]);
 
 function agentPaths(root) {
   const runtime = harnessPaths(root).runtime;
@@ -97,6 +100,11 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
   if (!DELEGATE_ROLES.has(role)) throw new Error(`Rol no delegable: ${role}`);
   if (!new Set(["background", "sequential"]).has(mode)) throw new Error("mode debe ser background o sequential");
   const root = await resolveProject(project);
+  // Mismo motivo que en el claim: el Harness se modifica en su repositorio y
+  // llega a los consumidores por release.
+  if (PRODUCT_ONLY_ROLE_IDS.includes(role) && !(await isHarnessProductRepo(root))) {
+    throw new Error(`ROLE-NOT-AVAILABLE-IN-CONSUMER-PROJECT: ${role}`);
+  }
   const paths = agentPaths(root);
   const sessionPath = join(paths.sessions, `${sessionId}.json`);
   if (!(await exists(sessionPath))) throw new Error(`Sesión inexistente: ${sessionId}`);
@@ -215,7 +223,7 @@ export async function agentRuntimeDoctor(project = ".") {
   }
   for (const delegation of delegations) {
     if (!sessionIds.has(delegation.session_id)) errors.push(`${delegation.delegation_id}: sesión inexistente`);
-    if (!DELEGATE_ROLES.has(delegation.to_role)) errors.push(`${delegation.delegation_id}: rol desconocido`);
+    if (!HISTORICAL_ROLES.has(delegation.to_role)) errors.push(`${delegation.delegation_id}: rol desconocido`);
   }
   return { ok: errors.length === 0, errors, sessions: sessions.length, delegations: delegations.length, role_matrix: matrix };
 }

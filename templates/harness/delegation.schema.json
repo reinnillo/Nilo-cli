@@ -9,7 +9,7 @@
     "session_id": { "type": "string", "minLength": 3 },
     "work_item_id": { "type": "string", "minLength": 3 },
     "from_role": { "const": "orchestrator" },
-    "to_role": { "enum": ["planner", "product-designer", "developer", "frontend-developer", "auditor", "debugger", "security-adversary", "skill-curator", "plan-maintainer", "harness-maintainer"] },
+    "to_role": { "enum": ["architect", "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator", "harness-maintainer", "frontend-developer", "plan-maintainer"] },
     "agent_id": { "type": "string", "minLength": 1 },
     "mode": { "enum": ["background", "sequential"] },
     "objective": { "type": "string", "minLength": 12 },

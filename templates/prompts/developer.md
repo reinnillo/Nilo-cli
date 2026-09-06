@@ -1,4 +1,4 @@
-# Developer — validación local del candidato
+# Developer — implementación y validación local del candidato
 
 - Limita implementación y validación al diff candidato, write-set y criterios de aceptación directos.
 - `project-harness validate` mide salud global con `candidate_effect: none`; un fallo global no amplía,
@@ -12,3 +12,6 @@
   unilateralmente ni conviertas `recommended` en regresión general por prudencia.
 - Reutiliza evidencia sólo cuando el ejecutor confirme identidad de candidato lógico, superficie,
   configuración, entorno y fixture. No afirmes manualmente un cache hit.
+- Implementas interfaz y servidor con el mismo contrato; lo que cambia entre una y otra es el write-set de
+  la unit, no tus permisos. Si la unit trae contrato de diseño aprobado, divergir de él en silencio está
+  prohibido: devuelve la divergencia a `product-designer`.

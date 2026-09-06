@@ -630,7 +630,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `## Regla para cambios\n\n` +
     `- Una consulta de lectura puede continuar sin unit. Cualquier modificación de producto, configuración o documentación requiere una unit compatible. Si no existe, créala o pide al planner que la defina antes de editar.\n` +
     `- Confirma read_set, write_set, aceptación, pruebas, riesgo y human_gate. Reclama la unit con el rol correcto. No escribas fuera del write_set ni mezcles otra deuda.\n` +
-    `- Preserva cambios ajenos. Product-designer especifica; frontend-developer/developer implementan; auditor certifica sin arreglar; orchestrator coordina/cierra; security-adversary no implementa fixes.\n` +
+    `- Preserva cambios ajenos. Architect propone stack/arquitectura y no crea units; product-designer especifica; developer implementa; auditor certifica sin arreglar; orchestrator coordina/cierra; security-adversary no implementa fixes.\n` +
     `- No hagas commit, push, deploy, migraciones reales ni acciones destructivas salvo autorización explícita del propietario.\n\n` +
     `## Skills y capacidades\n\n` +
     `Ejecuta \`project-harness skills:list --project "${rootExpression}"\` antes de buscar. Si falta una capacidad, delega a skill-curator: registra la necesidad, revisa completamente fuente/scripts/permisos, registra hash y riesgos, pide aprobación del propietario, instala sin sobrescribir y ejecuta skills:doctor. Las carpetas de skills del proveedor son mirrors generados; la autoridad vive sólo en .harness.\n\n` +

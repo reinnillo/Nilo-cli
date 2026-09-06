@@ -11,14 +11,16 @@ const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
 
 function destination(item, role, outcome, counters) {
-  if (role === "developer" || role === "frontend-developer" || role === "product-designer") {
+  if (role === "developer" || role === "product-designer") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
     return ["high", "critical", "l5"].includes(item.risk) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
   }
-  if (role === "planner") {
+  // architect entrega una propuesta, no un candidato: vuelve al orchestrator
+  // para que el propietario decida, nunca a auditoría.
+  if (role === "planner" || role === "architect") {
     if (outcome === "BLOCKED") return "BLOCKED";
-    if (outcome !== "COMPLETED") throw new Error("planner solo puede devolver COMPLETED o BLOCKED");
+    if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
     return "AWAITING_ORCHESTRATOR";
   }
   if (role === "skill-curator") {
@@ -51,7 +53,7 @@ function destination(item, role, outcome, counters) {
 }
 
 function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "frontend-developer" || role === "product-designer" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary" || role.endsWith("maintainer");
+  if (item.status === "IN_PROGRESS") return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary" || role.endsWith("maintainer");
   if (item.status === "AWAITING_AUDIT") return role === "auditor";
   if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
