@@ -402,3 +402,135 @@ test("cwd declarado manda y se verifica contra el filesystem", async (t) => {
   await rm(join(data.root, "frontend"), { recursive: true, force: true });
   await assert.rejects(approvalCwds(data.root), /cwd declarado no existe/);
 });
+
+async function monorepoFixture(name, validations) {
+  const parent = await mkdtemp(join(tmpdir(), "project-harness-scope-"));
+  const root = join(parent, name);
+  await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Scope" }));
+  const configPath = join(root, ".harness", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = validations;
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  // web depende de core; admin es independiente.
+  const packages = {
+    "packages/core": { name: "core", version: "1.0.0" },
+    "apps/web": { name: "web", version: "1.0.0", dependencies: { core: "1.0.0" } },
+    "apps/admin": { name: "admin", version: "1.0.0" },
+  };
+  for (const [path, manifest] of Object.entries(packages)) {
+    await mkdir(join(root, path, "src"), { recursive: true });
+    await writeFile(join(root, path, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    await writeFile(join(root, path, "src", "index.js"), "export const v = 0;\n");
+  }
+  await writeFile(join(root, "package.json"), `${JSON.stringify({ name: "root", private: true }, null, 2)}\n`);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  const base = git(root, ["rev-parse", "HEAD"]);
+  await addWorkItem({ project: root, id: "WORK-001", goal: "Implementar el cambio candidato medible", risk: "high",
+    readSet: ["**"], writeSet: ["**"], acceptance: ["El cambio queda validado"], tests: [PASS] });
+  return { root, base, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+async function planTouching(data, path) {
+  await mkdir(dirname(join(data.root, path)), { recursive: true });
+  await writeFile(join(data.root, path), "export const x = 1;\n");
+  git(data.root, ["add", path]);
+  git(data.root, ["commit", "-m", `touch ${path}`]);
+  const { plan } = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, head: "HEAD" });
+  return plan;
+}
+
+const SCOPED = [
+  { id: "unit-core", category: "unit", scope: "core", command: "npm -w core test" },
+  { id: "unit-web", category: "unit", scope: "web", command: "npm -w web test" },
+  { id: "unit-admin", category: "unit", scope: "admin", command: "npm -w admin test" },
+  { id: "e2e-admin", category: "e2e", scope: "admin", command: "playwright test admin" },
+];
+
+test("una validación cuyo scope no está afectado deja de ser required", async (t) => {
+  const data = await monorepoFixture("aislado", SCOPED); t.after(data.cleanup);
+  const plan = await planTouching(data, "apps/web/src/auth.js");
+  // El diff vive entero en apps/web. Antes, el E2E de admin entraba a required
+  // sólo por ser de categoría e2e.
+  assert.deepEqual(plan.affected_workspaces.transitive, ["web"]);
+  assert.deepEqual(plan.required.map((entry) => entry.id).sort(), ["unit-web"]);
+  const admin = plan.recommended.filter((entry) => entry.scope === "admin");
+  assert.deepEqual(admin.map((entry) => entry.id).sort(), ["e2e-admin", "unit-admin"]);
+  // Degradada, no prohibida: el auditor puede añadirla con justificación.
+  assert.equal(plan.prohibited_unless_justified.some((entry) => entry.scope === "admin"), false);
+  for (const entry of admin) assert.equal(entry.trigger, "scope-not-affected");
+});
+
+test("un cambio en un paquete compartido mantiene required a sus dependientes", async (t) => {
+  const data = await monorepoFixture("compartido", SCOPED); t.after(data.cleanup);
+  const plan = await planTouching(data, "packages/core/src/helper.js");
+  // web depende de core: sub-seleccionarlo sería peor que correr de más.
+  assert.deepEqual(plan.affected_workspaces.transitive, ["core", "web"]);
+  assert.deepEqual(plan.required.map((entry) => entry.id).sort(), ["unit-core", "unit-web"]);
+  assert.deepEqual(plan.recommended.map((entry) => entry.id).sort(), ["e2e-admin", "unit-admin"]);
+});
+
+test("un scope que no resuelve a ningún paquete nunca se degrada", async (t) => {
+  const data = await monorepoFixture("no-resoluble", [
+    { id: "harness-install-e2e", category: "unit", scope: "harness-install", command: "node --test test/install.test.mjs" },
+  ]); t.after(data.cleanup);
+  const plan = await planTouching(data, "apps/admin/src/panel.js");
+  // No se puede probar la irrelevancia, así que se corre. No saber nunca degrada.
+  assert.deepEqual(plan.required.map((entry) => entry.id), ["harness-install-e2e"]);
+});
+
+test("un repositorio de un solo paquete se comporta exactamente como antes", async (t) => {
+  const data = await candidateFixture("mono-paquete", {
+    validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }],
+  }); t.after(data.cleanup);
+  const { plan } = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, head: "HEAD" });
+  assert.deepEqual(plan.required.map((entry) => entry.id), ["unit"]);
+});
+
+test("el plan y el ejecutor comparten el criterio de reúso de evidencia", async (t) => {
+  const data = await candidateFixture("reuso", {
+    validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }],
+  }); t.after(data.cleanup);
+  const first = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, head: "HEAD" });
+  const validation = first.plan.required.find((entry) => entry.id === "unit");
+  const evidencePath = join(data.root, ".harness", "runtime", "quality", "evidence", `${validation.evidence_identity}.json`);
+  await mkdir(dirname(evidencePath), { recursive: true });
+
+  // La evidencia que 2.1.4 escribe cuando la prueba sale con 0 sin probar cobertura.
+  await writeFile(evidencePath, JSON.stringify({ schema_version: "1.5.0", identity_sha256: validation.evidence_identity,
+    validation_id: "unit", exit_code: 0, result_status: "COVERAGE-UNPROVEN" }, null, 2));
+  const unproven = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, head: "HEAD" });
+  assert.deepEqual(unproven.plan.revalidation.reusable_evidence, []);
+  assert.deepEqual(unproven.plan.revalidation.must_execute, ["unit"]);
+
+  // Una evidencia que no declara su veredicto tampoco puede firmar un PASS.
+  await writeFile(evidencePath, JSON.stringify({ schema_version: "1.4.0", identity_sha256: validation.evidence_identity,
+    validation_id: "unit", exit_code: 0 }, null, 2));
+  const silent = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, head: "HEAD" });
+  assert.deepEqual(silent.plan.revalidation.must_execute, ["unit"]);
+
+  // Un PASS explícito sí es reutilizable.
+  await writeFile(evidencePath, JSON.stringify({ schema_version: "1.5.0", identity_sha256: validation.evidence_identity,
+    validation_id: "unit", exit_code: 0, result_status: "PASS" }, null, 2));
+  const pass = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, head: "HEAD" });
+  assert.deepEqual(pass.plan.revalidation.reusable_evidence, ["unit"]);
+  assert.deepEqual(pass.plan.revalidation.must_execute, []);
+});
+
+test("un cambio que cae en el paquete raíz nunca degrada a un subpaquete", async (t) => {
+  const data = await monorepoFixture("raiz", SCOPED); t.after(data.cleanup);
+  // `src/compartido.js` no vive dentro de ningún subpaquete, así que el grafo lo
+  // atribuye a la raíz: eso significa "no sabemos de qué paquete es", y su
+  // relación con web/admin/core no es expresable en dependencias declaradas.
+  const plan = await planTouching(data, "src/compartido.js");
+  assert.deepEqual(plan.affected_packages, ["."]);
+  assert.deepEqual(plan.required.map((entry) => entry.id).sort(), ["unit-admin", "unit-core", "unit-web"]);
+  // e2e-admin sigue en recommended por la regla de categoría preexistente
+  // (la superficie no es auth ni contrato), no por su scope.
+  const all = [...plan.required, ...plan.recommended, ...plan.prohibited_unless_justified];
+  assert.deepEqual(all.filter((entry) => entry.trigger === "scope-not-affected"), []);
+});

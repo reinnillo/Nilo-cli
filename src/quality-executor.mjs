@@ -5,7 +5,7 @@ import { candidate } from "./git.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { recordTelemetry, runtimeTiming } from "./telemetry.mjs";
 import { readHistory } from "./history.mjs";
-import { validationEvidenceIdentity } from "./quality.mjs";
+import { reusableEvidence, validationEvidenceIdentity } from "./quality.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "./quality-coverage.mjs";
 import { gitBinding, configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "./execution.mjs";
@@ -220,8 +220,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
       let reused = false;
       if (await exists(evidencePath)) {
         const previous = await readJson(evidencePath);
-        const independent = role !== "auditor" || previous.role === "auditor";
-        if (previous.identity_sha256 === identity.sha256 && previous.exit_code === 0 && [undefined, "PASS"].includes(previous.result_status) && independent) { result = previous; reused = true; }
+        if (reusableEvidence(previous, identity.sha256, { role })) { result = previous; reused = true; }
       }
       if (!result) {
         // Un recibo de cobertura viejo dejaría pasar el gate aunque esta

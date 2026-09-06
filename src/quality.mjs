@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { getWorkItem } from "./work-items.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { readTelemetry } from "./telemetry.mjs";
-import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath } from "./workspace-graph.mjs";
+import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath, resolveScopePackage } from "./workspace-graph.mjs";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
 const COST = Object.freeze({ lint: "low", typecheck: "low", unit: "low", harness: "low", build: "medium",
@@ -69,7 +69,36 @@ function validationDefinitions(config, risk) {
   });
 }
 
-function selection(validation, surfaces, risk, acceptance) {
+/**
+ * ¿Se puede *demostrar* que esta validación no ejerce nada del diff?
+ *
+ * La selección era por categoría y nunca miraba el `scope` declarado: en un
+ * monorepo, un diff enteramente dentro de `apps/web` marcaba como `required` el
+ * E2E de `apps/admin`. El propio `migrations.mjs` lo documentaba al dejar de
+ * sembrar el auto-test del Harness en proyectos ajenos.
+ *
+ * Sub-seleccionar es peor que correr de más, así que la carga de la prueba va
+ * en la dirección segura: sólo se degrada cuando el scope resuelve a un paquete
+ * real del grafo y ese paquete no está en el cierre de afectados —que ya
+ * incluye los dependientes, es decir, quien podría romperse por el cambio—.
+ * Un scope que no resuelve, `.`, una lista o un repo de un solo paquete siguen
+ * exactamente como antes. No saber nunca degrada.
+ *
+ * Se degrada a `recommended`, no a `prohibited`: el auditor puede seguir
+ * añadiéndola con justificación.
+ */
+function provablyOutOfScope(scope, workspaceGraph, affectedWorkspaces, affectedPackages) {
+  if (workspaceGraph.packages.length < 2) return false;
+  // El paquete raíz recoge todo archivo que no cae dentro de un subpaquete, así
+  // que "afecta a la raíz" significa en realidad "no sabemos de qué paquete es",
+  // y su relación con los subpaquetes no está en el grafo de dependencias.
+  if (affectedPackages.includes(".")) return false;
+  const scoped = resolveScopePackage(workspaceGraph, scope);
+  if (!scoped || scoped.path === ".") return false;
+  return !affectedWorkspaces.transitive.includes(scoped.name);
+}
+
+function selection(validation, surfaces, risk, acceptance, outOfScope = false) {
   const category = validation.category;
   const auth = surfaces.includes("authentication-authorization") || surfaces.includes("security");
   const contract = surfaces.includes("contract-api") || surfaces.includes("shared-behavior");
@@ -82,7 +111,13 @@ function selection(validation, surfaces, risk, acceptance) {
   if (/visual/.test(acceptanceText)) required.add("visual");
   if (/accessib|a11y/.test(acceptanceText)) required.add("a11y");
   if (["high", "critical", "l5"].includes(risk)) required.add("build");
-  if (required.has(category)) return { bucket: "required", reason: `categoría ${category} requerida por riesgo/superficie`, trigger: auth ? "auth-security" : contract ? "contract-shared" : `risk:${risk}` };
+  if (required.has(category)) {
+    if (outOfScope) {
+      return { bucket: "recommended", trigger: "scope-not-affected",
+        reason: `categoría ${category} requerida por riesgo/superficie, pero su scope ${validation.scope} no está entre los paquetes afectados ni entre sus dependientes` };
+    }
+    return { bucket: "required", reason: `categoría ${category} requerida por riesgo/superficie`, trigger: auth ? "auth-security" : contract ? "contract-shared" : `risk:${risk}` };
+  }
   if (styleOnly && category === "e2e") return { bucket: "prohibited_unless_justified", reason: "cambio de estilo localizado no justifica regresión E2E general", trigger: "ui-style-only" };
   if (["e2e", "visual", "a11y", "coverage", "build", "integration", "security"].includes(category)) {
     return { bucket: "recommended", reason: `validación disponible pero no obligatoria para ${surfaces.join(",")}`, trigger: "available-nonrequired" };
@@ -131,6 +166,28 @@ export function validationEvidenceIdentity(context, validation) {
   return { body, sha256: sha256(body) };
 }
 
+/**
+ * Único criterio de reúso de evidencia, compartido por el plan y el ejecutor.
+ *
+ * Estaban separados y no coincidían: el ejecutor exigía además que el veredicto
+ * registrado fuera PASS, mientras el plan miraba sólo `exit_code === 0`. Con la
+ * evidencia que 2.1.4 escribe al fallar el gate de cobertura
+ * (`exit_code: 0`, `result_status: COVERAGE-UNPROVEN`), el plan declaraba
+ * `reusable_evidence: [...]` y `must_execute: []` para una validación que el
+ * ejecutor sí volvía a correr. El gate aguantaba, pero el documento firmado con
+ * `plan_sha256` que lee el auditor decía que no había nada que ejecutar.
+ *
+ * Se exige `result_status: "PASS"` explícito: una evidencia que no declara su
+ * propio veredicto no puede firmar uno ajeno, y el coste de no reusarla es
+ * volver a ejecutar.
+ */
+export function reusableEvidence(previous, identitySha256, { role = null } = {}) {
+  if (!previous || previous.identity_sha256 !== identitySha256) return false;
+  if (previous.exit_code !== 0 || previous.result_status !== "PASS") return false;
+  // El auditor no hereda la evidencia del implementador: sería auto-certificación.
+  return role !== "auditor" || previous.role === "auditor";
+}
+
 async function validationBudget(root, risk) {
   const samples = (await readTelemetry(root)).filter((event) => event.operation_type === "validation" && event.risk === risk && Number.isFinite(event.duration_ms));
   const totals = new Map();
@@ -168,7 +225,8 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const environmentFingerprint = Object.fromEntries(environmentAllowlist.map((name) => [name, process.env[name] === undefined ? null : sha256(process.env[name])]));
   const selected = definitions.map((definition) => {
     const scope = definition.scope ?? affectedPackages.join(",");
-    const choice = selection(definition, validationSurface, effectiveRisk, item.acceptance);
+    const outOfScope = provablyOutOfScope(scope, workspaceGraph, affectedWorkspaces, affectedPackages);
+    const choice = selection({ ...definition, scope }, validationSurface, effectiveRisk, item.acceptance, outOfScope);
     const scopeParts = scope.split(",");
     const scopedNames = workspaceGraph.packages.filter((entry) => scopeParts.includes(entry.name) || scopeParts.includes(entry.path)).map((entry) => entry.name);
     const dependencyNames = dependencyClosure(workspaceGraph, scopedNames);
@@ -216,7 +274,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
     validation.evidence_identity = identity.sha256;
     const evidencePath = join(harnessPaths(root).validationEvidence, `${identity.sha256}.json`);
     const evidence = (await exists(evidencePath)) ? await readJson(evidencePath) : null;
-    validation.reuse_candidate = evidence?.identity_sha256 === identity.sha256 && evidence?.exit_code === 0;
+    validation.reuse_candidate = reusableEvidence(evidence, identity.sha256);
   }
   const buckets = { required: [], recommended: [], prohibited_unless_justified: [] };
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
