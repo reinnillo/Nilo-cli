@@ -26,6 +26,14 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.3
+
+- La migración a 2.1.0 completa `agent_runtime` y `skills` con sus valores canónicos cuando el config
+  anterior no los traía. Antes fusionaba sólo la clave nueva, así que un proyecto migrado quedaba sin
+  `default_role` ni `preflight_acknowledgement` y sin bloque `skills`, y `validate` fallaba con
+  `agent-default-role` y `agent-preflight` justo después de un upgrade correcto.
+- Un valor ya elegido por el proyecto gana sobre el canónico; sólo `skill_decision_required` se fuerza.
+
 ## 2.1.2
 
 - El auto-test del Harness (`harness-install-e2e`, `node --test test/install.test.mjs`) sólo se siembra en
