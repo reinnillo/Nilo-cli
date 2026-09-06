@@ -26,6 +26,19 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.4
+
+- Añade el gate de cobertura de una validación: `quality.validations[].coverage` declara un recibo y unos
+  contadores mínimos, y la validación tiene que demostrarlos. Salir con `exit_code: 0` deja de bastar para
+  registrar un PASS.
+- El recibo se borra antes de ejecutar, así que uno de una corrida anterior nunca satisface el gate. Un
+  recibo ausente, ajeno, incompleto o por debajo del mínimo produce `COVERAGE-UNPROVEN`, que no cuenta como
+  PASS ni se reutiliza como evidencia.
+- Cierra el hueco real: una auditoría E2E cuyo barrido nunca alcanzaba la escena auditada contaba 0 pasos,
+  su aserción `toBe(0)` pasaba sola y el Harness firmaba un PASS con evidencia que no demostraba nada.
+- `quality:validation:add` acepta `--coverage-receipt` y `--coverage-requires CONTADOR=N`. Una validación
+  sin `coverage` se comporta exactamente como antes.
+
 ## 2.1.3
 
 - La migración a 2.1.0 completa `agent_runtime` y `skills` con sus valores canónicos cuando el config

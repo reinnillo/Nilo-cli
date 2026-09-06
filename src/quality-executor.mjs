@@ -7,6 +7,7 @@ import { recordTelemetry, runtimeTiming } from "./telemetry.mjs";
 import { readHistory } from "./history.mjs";
 import { validationEvidenceIdentity } from "./quality.mjs";
 import { readHarnessConfig } from "./install.mjs";
+import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "./quality-coverage.mjs";
 import { gitBinding, configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "./execution.mjs";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
@@ -223,11 +224,20 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
         if (previous.identity_sha256 === identity.sha256 && previous.exit_code === 0 && [undefined, "PASS"].includes(previous.result_status) && independent) { result = previous; reused = true; }
       }
       if (!result) {
+        // Un recibo de cobertura viejo dejaría pasar el gate aunque esta
+        // corrida no cubriera nada, así que se borra antes de ejecutar.
+        await clearCoverageReceipt(root, validation);
         const execution = await runWithRetry(validation, executionContext, effectiveRunner);
+        // Salir con 0 no demuestra haber ejercido el objetivo. Si la validación
+        // declara cobertura y no la prueba, no se registra como PASS.
+        const coverage = await verifyCoverage(root, validation);
+        const status = coverage && !coverage.ok && execution.result_status === "PASS"
+          ? COVERAGE_UNPROVEN : execution.result_status;
         result = {
-          schema_version: "1.4.0", identity: identity.body, identity_sha256: identity.sha256,
+          schema_version: "1.5.0", identity: identity.body, identity_sha256: identity.sha256,
           candidate_observed: plan.head, role, validation_id: id, category: validation.category, scope: validation.scope,
-          command: validation.command, exit_code: execution.exit_code, result_status: execution.result_status, retry_count: execution.retry_count,
+          command: validation.command, exit_code: execution.exit_code, result_status: status, retry_count: execution.retry_count,
+          coverage,
           enforcement: execution.enforcement ?? null,
           cache: parseTurboCache(`${execution.stdout}\n${execution.stderr}`),
           stdout: execution.stdout, stderr: execution.stderr, ...runtimeTiming(execution.started_at, execution.finished_at),

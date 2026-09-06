@@ -64,7 +64,8 @@ Uso:
   project-harness quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network] --apply
   project-harness quality:validation:list [--project PATH]
   project-harness quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
-    [--cost-class low|medium|high] [--depends-on ID] --apply
+    [--cost-class low|medium|high] [--depends-on ID]
+    [--coverage-receipt PATH --coverage-requires CONTADOR=N] --apply
   project-harness quality:validation:remove --id ID --apply
   project-harness quality:doctor [--project PATH]
   project-harness knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
@@ -151,7 +152,7 @@ Reglas de instalacion:
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
@@ -207,6 +208,8 @@ function parseArgs(args) {
     else if (arg === "--depends-on") options.dependsOn.push(args[++index]);
     else if (arg === "--category") options.category = args[++index];
     else if (arg === "--cost-class") options.costClass = args[++index];
+    else if (arg === "--coverage-receipt") options.coverageReceipt = args[++index];
+    else if (arg === "--coverage-requires") options.coverageRequires.push(args[++index]);
     else if (arg === "--risk") options.risk = args[++index];
     else if (arg === "--read") options.readSet.push(args[++index]);
     else if (arg === "--write") options.writeSet.push(args[++index]);

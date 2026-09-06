@@ -1,6 +1,6 @@
 {
   "name": "portable-project-harness",
-  "version": "2.1.3",
+  "version": "2.1.4",
   "description": "Harness portable para gobernar proyectos nuevos, existentes y en produccion.",
   "type": "module",
   "bin": {
