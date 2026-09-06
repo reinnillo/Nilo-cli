@@ -26,6 +26,28 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.7
+
+- La matriz pasa de 11 a 10 roles. Criterio: un rol existe por su **autoridad**, no por su tecnologia.
+- `frontend-developer` se disuelve en `developer`. Su unica diferencia era que rutas tocaba, y eso ya lo
+  declara el write-set de la unit. La prohibicion `silent design divergence` pasa al rol fusionado.
+- `plan-maintainer` se disuelve en `planner`: misma autoridad de planificacion, sin tocar producto.
+- **`architect` es nuevo.** Entra antes de que exista una unit —funcion nueva, modulo, pagina, proyecto de
+  cero o cambio de stack— y entrega una propuesta aprobable con alternativas, no una decision tomada.
+  Registra lo aprobado como hechos (`knowledge:fact:*`), de modo que un cambio de stack deja STALE lo que
+  dependia de el. No implementa producto ni crea units: su salida es la entrada de `planner`. Aunque la
+  unit sea de riesgo alto, entrega a `AWAITING_ORCHESTRATOR`: una propuesta no es un candidato auditable.
+- **`harness-maintainer` sólo esta disponible en el repositorio del producto.** Modificar el Harness dentro
+  de una instalacion consumidora produce deriva y salta el canal de release; ahora el claim y la delegacion
+  fallan con `ROLE-NOT-AVAILABLE-IN-CONSUMER-PROJECT`. El predicado exige el paquete completo
+  (`test/install.test.mjs`, `src/version.mjs` y el nombre en `package.json`), no un fichero homonimo.
+- La migracion sabe **retirar**: borra prompts y profiles del rol retirado, los quita del manifest y
+  reasigna las units con `assigned_role` obsoleto al rol que lo absorbio. El workspace de iniciativas
+  espeja el queue campo a campo, asi que tambien se actualizan frontmatter e indice; si esta curado se
+  editan las lineas afectadas en vez de regenerarlo. Todo respaldado: el rollback devuelve lo borrado.
+- El historial es inmutable: las delegaciones y eventos ya escritos con un rol retirado siguen siendo
+  legibles y `roles:doctor` no los marca. Crear una delegacion nueva a ese rol si falla.
+
 ## 2.1.6
 
 - El runner docker vuelve a poder ejecutarse. `authorizeOperation` concede el carril `unit-local-isolated`
