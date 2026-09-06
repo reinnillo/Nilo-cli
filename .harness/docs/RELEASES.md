@@ -7,7 +7,12 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-06
 ```
 
-- Candidato actual: `v2.1.5` local; `v2.1.0` a `v2.1.4` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.1.6` local; `v2.1.0` a `v2.1.5` publicados con tag anotado y GitHub Release.
+- 2.1.6 corrige un defecto introducido en 2.1.0: el runner docker incluido no podía ejecutarse porque no
+  declaraba las capacidades de aislamiento que el propio gate exige. Ahora se calculan de la invocación.
+- Evidencia del candidato: `node --test` 160/160 PASS; `git diff --check` PASS; verificado por inyección de
+  fallo y contra la versión sin el arreglo.
+- **Pendiente de despliegue por decisión del propietario:** publicado en GitHub, no instalado en el servidor.
 - 2.1.5 corrige la selección por categoría del Quality Plan, alinea el criterio de reúso de evidencia entre
   plan y ejecutor, y genera el contrato de rol dentro del prompt canónico.
 - Evidencia del candidato: `node --test` 154/154 PASS; `git diff --check` PASS; cada cambio verificado
