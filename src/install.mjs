@@ -41,7 +41,7 @@ function json(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
+function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seedHarnessSelfTest = false }) {
   return {
     $schema: "./schema/config.schema.json",
     schema_version: "2.1.0",
@@ -125,7 +125,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode }) {
       approval: "owner-required-expiring",
     },
     quality: {
-      validations: [HARNESS_E2E_VALIDATION],
+      validations: seedHarnessSelfTest ? [HARNESS_E2E_VALIDATION] : [],
       scheduler: { max_concurrency: 4, max_cpu_units: 4, max_memory_mb: 4096 },
       evidence: { environment_allowlist: [], detailed_retention_days: 30 },
       validation_budget: {
@@ -217,7 +217,8 @@ export async function buildInstallPlan({
     candidates.push(
       {
         path: join(root, ".harness", "config.json"),
-        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, knowledgeMode })),
+        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, knowledgeMode,
+          seedHarnessSelfTest: await exists(join(root, "test", "install.test.mjs")) })),
         kind: "harness",
       },
       {

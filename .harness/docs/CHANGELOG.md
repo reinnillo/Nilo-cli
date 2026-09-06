@@ -26,6 +26,13 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.2
+
+- El auto-test del Harness (`harness-install-e2e`, `node --test test/install.test.mjs`) sólo se siembra en
+  el repositorio del propio Harness. Instalarlo o migrarlo en cualquier otro proyecto plantaba una
+  validación de categoría `e2e` cuyo comando no existe allí; como la selección del plan es por categoría y
+  no por scope, entraba al bucket requerido y fallaba.
+
 ## 2.1.1
 
 - Añade `quality:validation:list|add|remove`: declarar una validación de calidad deja de exigir editar a
