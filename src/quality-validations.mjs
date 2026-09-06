@@ -1,0 +1,104 @@
+import { readFile } from "node:fs/promises";
+import { assertString, readJson, sha256, writeJsonAtomic } from "./json.mjs";
+import { exists, harnessPaths, resolveProject } from "./paths.mjs";
+import { withLock } from "./lock.mjs";
+
+const VALIDATION_ID = /^[a-z0-9][a-z0-9._-]+$/;
+const MANAGED_CONFIG = ".harness/config.json";
+
+// Mirrors templates/harness/config.schema.json. Kept as an explicit list so a
+// bad category fails here, with a readable message, instead of surviving until
+// some later plan quietly refuses to select the validation.
+const CATEGORIES = Object.freeze([
+  "developer", "auditor_analysis", "lint", "typecheck", "unit", "integration", "e2e",
+  "visual", "a11y", "build", "coverage", "security", "harness", "debugger", "orchestration", "other",
+]);
+const COST_CLASSES = Object.freeze(["low", "medium", "high"]);
+
+/**
+ * `.harness/config.json` is a managed file: the manifest carries its sha256 and
+ * `validate` reports drift when the bytes stop matching. Editing it by hand is
+ * therefore not a configuration change, it is unexplained drift. Re-stamping
+ * here is what makes a declared validation a governed change instead.
+ */
+async function restampManagedConfig(root) {
+  const paths = harnessPaths(root);
+  if (!(await exists(paths.manifest))) return null;
+  const manifest = await readJson(paths.manifest);
+  const entry = (manifest.managed ?? []).find((candidate) => candidate.path === MANAGED_CONFIG);
+  if (!entry) return null;
+  entry.sha256 = sha256(await readFile(paths.config));
+  await writeJsonAtomic(paths.manifest, manifest);
+  return entry.sha256;
+}
+
+function readValidations(config) {
+  return [...(config.quality?.validations ?? [])];
+}
+
+async function writeValidations(root, config, validations) {
+  const paths = harnessPaths(root);
+  const next = {
+    ...config,
+    quality: { ...config.quality, validations: [...validations].sort((a, b) => a.id.localeCompare(b.id)) },
+  };
+  await writeJsonAtomic(paths.config, next);
+  const stamped = await restampManagedConfig(root);
+  return { validations: next.quality.validations, config_sha256: stamped };
+}
+
+export async function listQualityValidations(project = ".") {
+  const root = await resolveProject(project);
+  const config = await readJson(harnessPaths(root).config);
+  return { schema_version: "1.0.0", validations: readValidations(config), categories: [...CATEGORIES] };
+}
+
+export async function addQualityValidation({
+  project = ".", id, category, scope, command, costClass = null, dependsOn = [], apply = false,
+}) {
+  assertString(id, "id", { pattern: VALIDATION_ID });
+  assertString(category, "category");
+  assertString(scope, "scope");
+  assertString(command, "command");
+  if (!CATEGORIES.includes(category)) throw new Error(`Categoria desconocida: ${category} (usa una de ${CATEGORIES.join(", ")})`);
+  if (costClass !== null && !COST_CLASSES.includes(costClass)) {
+    throw new Error(`estimated_cost_class desconocido: ${costClass} (low, medium o high)`);
+  }
+  if (!apply) throw new Error("quality:validation:add requiere --apply");
+
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+    const config = await readJson(paths.config);
+    const validations = readValidations(config);
+    if (validations.some((entry) => entry.id === id)) throw new Error(`Ya existe una validacion con id ${id}`);
+    const missing = dependsOn.filter((dependency) => !validations.some((entry) => entry.id === dependency));
+    if (missing.length) throw new Error(`depends_on referencia validaciones inexistentes: ${missing.join(", ")}`);
+
+    const validation = { id, category, scope, command };
+    if (costClass) validation.estimated_cost_class = costClass;
+    if (dependsOn.length) validation.depends_on = [...new Set(dependsOn)].sort();
+    const result = await writeValidations(root, config, [...validations, validation]);
+    return { schema_version: "1.0.0", added: validation, ...result };
+  });
+}
+
+export async function removeQualityValidation({ project = ".", id, apply = false }) {
+  assertString(id, "id", { pattern: VALIDATION_ID });
+  if (!apply) throw new Error("quality:validation:remove requiere --apply");
+
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+    const config = await readJson(paths.config);
+    const validations = readValidations(config);
+    const removed = validations.find((entry) => entry.id === id);
+    if (!removed) throw new Error(`No existe una validacion con id ${id}`);
+    const dependents = validations.filter((entry) => (entry.depends_on ?? []).includes(id)).map((entry) => entry.id);
+    if (dependents.length) throw new Error(`No se puede quitar ${id}: ${dependents.join(", ")} depende de ella`);
+    const result = await writeValidations(root, config, validations.filter((entry) => entry.id !== id));
+    return { schema_version: "1.0.0", removed, ...result };
+  });
+}
+
+export const qualityValidationConstants = Object.freeze({ categories: [...CATEGORIES], cost_classes: [...COST_CLASSES] });

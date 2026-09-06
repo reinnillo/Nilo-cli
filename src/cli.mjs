@@ -12,6 +12,7 @@ import { collectMetrics } from "./metrics.mjs";
 import { createAuditReceipt, verifyAuditReceipt } from "./audit.mjs";
 import { closeProject, prepareClose } from "./close.mjs";
 import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "./findings.mjs";
+import { addQualityValidation, listQualityValidations, removeQualityValidation } from "./quality-validations.mjs";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "./security.mjs";
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
@@ -61,6 +62,10 @@ Uso:
   project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   project-harness quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
   project-harness quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network] --apply
+  project-harness quality:validation:list [--project PATH]
+  project-harness quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
+    [--cost-class low|medium|high] [--depends-on ID] --apply
+  project-harness quality:validation:remove --id ID --apply
   project-harness quality:doctor [--project PATH]
   project-harness knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
   project-harness knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
@@ -200,6 +205,8 @@ function parseArgs(args) {
     else if (arg === "--goal") options.goal = args[++index];
     else if (arg === "--assigned-role") options.assignedRole = args[++index];
     else if (arg === "--depends-on") options.dependsOn.push(args[++index]);
+    else if (arg === "--category") options.category = args[++index];
+    else if (arg === "--cost-class") options.costClass = args[++index];
     else if (arg === "--risk") options.risk = args[++index];
     else if (arg === "--read") options.readSet.push(args[++index]);
     else if (arg === "--write") options.writeSet.push(args[++index]);
@@ -433,6 +440,12 @@ export async function runCli(args) {
   }
 
   if (command === "quality:approve") { printJson(await approveQualityExecution(options)); return; }
+
+  if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
+
+  if (command === "quality:validation:add") { printJson(await addQualityValidation(options)); return; }
+
+  if (command === "quality:validation:remove") { printJson(await removeQualityValidation(options)); return; }
 
   if (command === "quality:doctor") {
     const report = await qualityDoctor(options.project);
