@@ -43,6 +43,26 @@ function safeProjectPath(root, configuredPath, label) {
   return child.replaceAll("\\", "/");
 }
 
+/**
+ * ¿Este proyecto **es** el producto Project Harness, o sólo lo tiene instalado?
+ *
+ * La distinción manda dos cosas: sembrar el auto-test, y quién puede modificar
+ * el Harness. Cambiarlo dentro de un proyecto consumidor produce deriva que el
+ * manifest detecta cuando ya rompió la instalación; el producto se cambia en su
+ * repositorio y llega por release.
+ *
+ * Se exige el paquete, no sólo un fichero suelto: un proyecto cualquiera puede
+ * tener un `test/install.test.mjs` propio.
+ */
+export async function isHarnessProductRepo(root) {
+  if (!(await exists(join(root, "test", "install.test.mjs")))) return false;
+  if (!(await exists(join(root, "src", "version.mjs")))) return false;
+  try {
+    const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+    return manifest.name === PRODUCT_NAME;
+  } catch { return false; }
+}
+
 function json(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
@@ -224,7 +244,7 @@ export async function buildInstallPlan({
       {
         path: join(root, ".harness", "config.json"),
         content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, knowledgeMode,
-          seedHarnessSelfTest: await exists(join(root, "test", "install.test.mjs")) })),
+          seedHarnessSelfTest: await isHarnessProductRepo(root) })),
         kind: "harness",
       },
       {
