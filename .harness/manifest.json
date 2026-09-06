@@ -24,7 +24,7 @@
     },
     {
       "path": ".harness/config.json",
-      "sha256": "18c44e5755a5d4efafc6efca9e5c1d64c4e23765e5d2872fea8df1baf74c31f7",
+      "sha256": "f2a6eb9d5c44604dc0d7686efe9ef878b385c2d13afbd3b03c0058811adb8f4d",
       "kind": "harness"
     },
     {
@@ -359,57 +359,57 @@
     },
     {
       "path": ".harness/prompts/auditor.md",
-      "sha256": "206a99f53d95fc3904c43ed1cbbbc2e5f88c5b5d3f89e82001832ada5fe80abb",
+      "sha256": "efe14ae625c8a0f194dd3c285673a47bb71f8549e5732516659dc0bd394b4354",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/debugger.md",
-      "sha256": "55140e15b02e23a97bd419fc9ad0a4139b0f49e14a5939351b45953d7fecf373",
+      "sha256": "74bf776363e6f4c53961d22504169c7535d51ec27c6e594d5d2b5629b3e057f0",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/developer.md",
-      "sha256": "99e3b1b1641da0bc712c5ee672d5808aca4b4882c5f2473e4f0879d9e66f4226",
+      "sha256": "29b3c670b1c3d54d3fef39785288a592d179cb3c0f363047fb2b70ead61f4e49",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/frontend-developer.md",
-      "sha256": "fbeb632f153a7e9b984e74eece60c4c34f993cf2f09bf04c5557f845aa3e9676",
+      "sha256": "1ba5ae3c8252758e2382454e1c55c03d103556532ccb89355be6fa20fc949ea6",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/harness-maintainer.md",
-      "sha256": "b92fc60627fc8b56f16867926cce8fa89ef1c0e96621d3e7391f0e21264968dd",
+      "sha256": "6fc307b933a794cd66b8abb425f4b1199436f008a041c847fbe6de570376d966",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/orchestrator.md",
-      "sha256": "62f2290257b0ed8b86a779c0b989151920f97dd0ce650cc2c4efbda44c3ccd10",
+      "sha256": "a2599baa4fbb078d47a940b7864c9ce8a3f78e99f2587bfa85decb85f16d169c",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/plan-maintainer.md",
-      "sha256": "50fcdd0c273c76ad170b05c4cbac800770ed89dac61aeb319f46dd4695493ef1",
+      "sha256": "5fa72d6c40743ad14fed39dc46683a9480c4a7312ae622915821a970eea176e9",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/planner.md",
-      "sha256": "583f562588cccf1df38f2fef987b98669891871ea720e1a8b359350c924c1784",
+      "sha256": "a1a0b769522dc511946ab938683d8bf0951436c2c26848110819236e064a28bc",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/product-designer.md",
-      "sha256": "deed267e90e8c708024c469f0e2a3837ec28e957cf319ddd3e618f795e956516",
+      "sha256": "40dba4eb2534336f30dfcc4845d68a0d50dd8ae4036f0001e11735edb7eb7734",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/security-adversary.md",
-      "sha256": "03f76286d00c7b3deb0cebbeaf0af81dce93515a56a34650cff40f91e1a844c2",
+      "sha256": "42aa6a972e9a2b00055262c966c0257f4dac734bfde9403c292660164186fce7",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/skill-curator.md",
-      "sha256": "44aa90cf29a52631aa13103d14c6071b3bbfae8824d656e9da51a69dbd1b18af",
+      "sha256": "0112ab01217513e530d61d50b84997761ec6ffdf0632a9df16c647fecd7f00a4",
       "kind": "harness"
     },
     {

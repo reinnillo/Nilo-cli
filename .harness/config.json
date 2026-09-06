@@ -138,8 +138,8 @@
         "command": "node ./bin/project-harness.mjs roles:doctor --project ."
       },
       {
-        "id": "harness-install-e2e",
-        "category": "e2e",
+        "id": "harness-install",
+        "category": "harness",
         "scope": "harness-install",
         "command": "node --test test/install.test.mjs"
       }
