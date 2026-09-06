@@ -2,7 +2,7 @@
   "schema_version": "2.0.0",
   "product": {
     "name": "portable-project-harness",
-    "version": "2.0.5"
+    "version": "2.1.4"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
   "docs_root": ".harness/docs",
@@ -24,12 +24,12 @@
     },
     {
       "path": ".harness/config.json",
-      "sha256": "23c80ec9d726c1a47c4072d3b3fbd323fd5b636b1f059cf8b28662097636ccf1",
+      "sha256": "f2a6eb9d5c44604dc0d7686efe9ef878b385c2d13afbd3b03c0058811adb8f4d",
       "kind": "harness"
     },
     {
       "path": ".harness/connectors/catalog.json",
-      "sha256": "16e6cf17041d0cf83e24778c8046c5d3686833ed5624e9b4d0892899e040c9b4",
+      "sha256": "f574d8fee12c9755973063277ad354e562bdb118344e433ed58d5f2bd58def16",
       "kind": "harness"
     },
     {
@@ -229,12 +229,17 @@
     },
     {
       "path": ".harness/knowledge/config.json",
-      "sha256": "aa318b44f0dbffe0965b0dc0715f8a8ce1d731ad34befb89cf0fefae1e5298e4",
+      "sha256": "62db047aa28ba11fba9c68c7128a2c6d6f45f51191f058d538180164369b4a58",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/knowledge/facts.json",
+      "sha256": "1785696fbbf73a14e3afadc76a9937b9388bf20d753a27c1dcc68b17f59b33cd",
       "kind": "harness"
     },
     {
       "path": ".harness/knowledge/project/catalog.json",
-      "sha256": "16e6cf17041d0cf83e24778c8046c5d3686833ed5624e9b4d0892899e040c9b4",
+      "sha256": "adb3e15e5d834851ebdca6dcc3fa67f91c5cf667ea44d5c088e58ab3713350df",
       "kind": "harness"
     },
     {
@@ -354,57 +359,57 @@
     },
     {
       "path": ".harness/prompts/auditor.md",
-      "sha256": "206a99f53d95fc3904c43ed1cbbbc2e5f88c5b5d3f89e82001832ada5fe80abb",
+      "sha256": "efe14ae625c8a0f194dd3c285673a47bb71f8549e5732516659dc0bd394b4354",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/debugger.md",
-      "sha256": "55140e15b02e23a97bd419fc9ad0a4139b0f49e14a5939351b45953d7fecf373",
+      "sha256": "74bf776363e6f4c53961d22504169c7535d51ec27c6e594d5d2b5629b3e057f0",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/developer.md",
-      "sha256": "99e3b1b1641da0bc712c5ee672d5808aca4b4882c5f2473e4f0879d9e66f4226",
+      "sha256": "29b3c670b1c3d54d3fef39785288a592d179cb3c0f363047fb2b70ead61f4e49",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/frontend-developer.md",
-      "sha256": "fbeb632f153a7e9b984e74eece60c4c34f993cf2f09bf04c5557f845aa3e9676",
+      "sha256": "1ba5ae3c8252758e2382454e1c55c03d103556532ccb89355be6fa20fc949ea6",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/harness-maintainer.md",
-      "sha256": "b92fc60627fc8b56f16867926cce8fa89ef1c0e96621d3e7391f0e21264968dd",
+      "sha256": "6fc307b933a794cd66b8abb425f4b1199436f008a041c847fbe6de570376d966",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/orchestrator.md",
-      "sha256": "62f2290257b0ed8b86a779c0b989151920f97dd0ce650cc2c4efbda44c3ccd10",
+      "sha256": "a2599baa4fbb078d47a940b7864c9ce8a3f78e99f2587bfa85decb85f16d169c",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/plan-maintainer.md",
-      "sha256": "50fcdd0c273c76ad170b05c4cbac800770ed89dac61aeb319f46dd4695493ef1",
+      "sha256": "5fa72d6c40743ad14fed39dc46683a9480c4a7312ae622915821a970eea176e9",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/planner.md",
-      "sha256": "583f562588cccf1df38f2fef987b98669891871ea720e1a8b359350c924c1784",
+      "sha256": "a1a0b769522dc511946ab938683d8bf0951436c2c26848110819236e064a28bc",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/product-designer.md",
-      "sha256": "deed267e90e8c708024c469f0e2a3837ec28e957cf319ddd3e618f795e956516",
+      "sha256": "40dba4eb2534336f30dfcc4845d68a0d50dd8ae4036f0001e11735edb7eb7734",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/security-adversary.md",
-      "sha256": "03f76286d00c7b3deb0cebbeaf0af81dce93515a56a34650cff40f91e1a844c2",
+      "sha256": "42aa6a972e9a2b00055262c966c0257f4dac734bfde9403c292660164186fce7",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/skill-curator.md",
-      "sha256": "44aa90cf29a52631aa13103d14c6071b3bbfae8824d656e9da51a69dbd1b18af",
+      "sha256": "0112ab01217513e530d61d50b84997761ec6ffdf0632a9df16c647fecd7f00a4",
       "kind": "harness"
     },
     {
@@ -429,7 +434,7 @@
     },
     {
       "path": ".harness/schema/config.schema.json",
-      "sha256": "fa800e621491775b84fcb31531f6cbcf3b0e9db81bb6475eaeade08f7767050c",
+      "sha256": "4fba9e0c66a8e29d3cf0284307f92530540652d6ed0a14b6e82e5071905a51a4",
       "kind": "harness"
     },
     {
@@ -464,12 +469,17 @@
     },
     {
       "path": ".harness/schema/finding.schema.json",
-      "sha256": "5e79c3a9d55934c71d5ad51d78c97288f3c9c271f9cc544dc622e48972993d8c",
+      "sha256": "11f89186b3e61bc79ea0429ad7406362aa47c14b1a195110e8060fa77f2cda23",
       "kind": "harness"
     },
     {
       "path": ".harness/schema/knowledge-catalog.schema.json",
       "sha256": "9a1fc403c7dbf3c097a278bf461b68756db2a6f7e4abebe8023437c3524e81e0",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/schema/knowledge-facts.schema.json",
+      "sha256": "f72843f2adcd698af82d1a0cc5488d59c17ecb667e2a4a3530da54b879a49c0b",
       "kind": "harness"
     },
     {
@@ -513,6 +523,11 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/schema/usage-event.schema.json",
+      "sha256": "22f189152bcfa25daf4868b3309b05e3d11d6e80f0df437a20bb4f435a9f3e9e",
+      "kind": "harness"
+    },
+    {
       "path": ".harness/schema/validation-justification.schema.json",
       "sha256": "448e6c3f1b30600ef92c462161d22154ac0eced0b89793e7ee7f03c72133444e",
       "kind": "harness"
@@ -523,18 +538,23 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/schema/work-plan.schema.json",
+      "sha256": "3a2a5f02db7e28e45a948972740dc50890cb0024b29ce2658d88e2a9c4302e91",
+      "kind": "harness"
+    },
+    {
       "path": ".harness/storage/.gitignore",
       "sha256": "43f5f2125154e1270141b4c9bb03f7cd14640102a363a101c30331f1c30a5c01",
       "kind": "harness"
     },
     {
       "path": ".harness/storage/config.json",
-      "sha256": "158bfe77ea84ebd4051a9e0c602539fc9689b76ced008c598d8afb2aba602d62",
+      "sha256": "b74384b223231e332e6f8556ff7837bec3232dac6be507108b55d2a1ea73bb62",
       "kind": "harness"
     },
     {
       "path": ".harness/storage/index/records.json",
-      "sha256": "f7a25e6ebc88104026c19757d7531346fd3574f3cfc059039afe900ce6165d2c",
+      "sha256": "7d2cf975564814b13413b2aa5a5b0d7e23e6092adddfc110a529582703a25231",
       "kind": "harness"
     },
     {
@@ -543,13 +563,223 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/work/index.json",
+      "sha256": "29101898d0a0244f89e2a67fab69c14bafc753b1d5643100e25cebd81d764ee5",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/initiative.md",
+      "sha256": "f8b04c58a26bd1b8f6c0a7ede4109f4500088893b5804afe9ba6d621342ad03b",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS.md",
+      "sha256": "cc1a173ba722c3b1528925d999e76e57e9c636d2773e0b6a5e23d9c543c8ac62",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/CONSOLIDATE-REINNILLO-INSTRUCTIONS.md",
+      "sha256": "2406b2c35d00ca97b22314ccec1e951a9d831203f1acf6ff8996fb08c2390c3f",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/DELETE-MERGED-PATCH-BRANCH.md",
+      "sha256": "666b4682609a9355f04a4f9ff2a57127e5c85dd7a655e4c2845991b933090ca6",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/DEPLOY-2.0.2-SERVER.md",
+      "sha256": "9a14d77a60d8e459a17a7d845b53f63b819e5b8f691ba23285b642cfbcfbc712",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/DISCOVER-RRHH-ITRESOLVE.md",
+      "sha256": "cbe5e3598193d1f673d6c7c2f9712dd970e67e8a1f2a87f5746706b34b838705",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/DOC-PRIVATE-ORG-UPDATES.md",
+      "sha256": "c756138a3b2d43d19551253d4a064b56a42a8d8c7cb2895608bfa731d84ec009",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/DOCUMENT-PRIVATE-RELEASE-UPDATES.md",
+      "sha256": "b333cb4d8bce15da29db51b823443de42e8c60ef02904f9ff739be17e6a47316",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/GLOBAL-INITIATIVES-MIGRATION.md",
+      "sha256": "fb36610f7487360c644d74b2887bde061be62762fe8c44031ba26b097f9ef2bc",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/HARNESS-PASSIVE-SECURITY-REVIEW.md",
+      "sha256": "5e7d3a344f7a1dada4db329670988a14be726f5e6e769d8edce18a3e3a13ff51",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/HIERARCHICAL-WORK-PLAN.md",
+      "sha256": "54c03f55f446f9dcaa9eefccf270fadda0daab27f0bac7e4eb298885748b8f70",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/INITIATIVE-WORKSPACE-STRUCTURE.md",
+      "sha256": "26dceab0ee984c83cc0bf95ff059fd3126433bcf3fc37574138971eb920c0d4e",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/PATCH-2.0.1.md",
+      "sha256": "43e2430854927d44e51932119e430dd3741f84b3f42791edda8a785a648cc6de",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/PATCH-2.0.2.md",
+      "sha256": "7835d7cca8aad48a18d8147aa2e8e2f2f15b77be58981f88f65476de0b32f05b",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/PRESERVE-AND-REFRESH-VARIAQR-HARNESS.md",
+      "sha256": "5beff1bbb060885275cdcf646a4697cd34bdac7c646672b0cd5740b994118724",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/PUBLISH-AUDIT-VARIAQR-HARNESS.md",
+      "sha256": "bf7932a9f44dfcfcd733f14a71c04d0ef7a6666b24e6657db076e386a8ecfdd9",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/REFRESH-AUDIT-HARNESS-REINNILLO.md",
+      "sha256": "3d448e009eb39e28d416eeb36d775040aec4490041be4b2d1bcb3c8fbe70d6c9",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/REFRESH-REINNILLO-GLOBAL-HARNESS.md",
+      "sha256": "fd4602862c17bb27aa481892de2fb6937fc7c9837c0d68e719f6b6ffda1a81a8",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/REGISTER-SSH-ITRESOLVE.md",
+      "sha256": "82310bd5b68bc50cef18a46584cd3bd5033a8e263ab68da2f40398073413bc78",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.0.3.md",
+      "sha256": "f9c4eb93ac497085e89438348f604677cbc4a2231769eb50df62d42d85e887af",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.0.4-UPGRADE-VISIBILITY.md",
+      "sha256": "30243f5b8355f688e9ec617f61fdef283fd36603b586185357a47d752a042998",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.0.5-HIERARCHICAL-PLAN.md",
+      "sha256": "753c0d9017497895560b97ba43154a794e5459e43500bef6cd00a2a3f8d22640",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.0.6-INITIATIVES-MIGRATION.md",
+      "sha256": "05198a78ebce61f3dfabbd1933f400e214756ca42bab348ad0be3e03553eafb5",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.0.7-INITIATIVES-BACKUP-FIX.md",
+      "sha256": "f40357dcd69cf8ce3f09a178a8a13f03d5a7f9c6dd42e57d65c723b23b503251",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES.md",
+      "sha256": "dcc2acb96c22e1dd6b9c9ee8bfcdcb7001d6e4fc68d301972fc7b3906f43ac64",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.0.9-ACCEPTED-LIMITATIONS.md",
+      "sha256": "71ebf8b1815c4158a5c18f8cf42546a23a4bf738c4f8988a5a1913d2fdb05b6e",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.1.0-IMPLEMENTATION-PLAN.md",
+      "sha256": "ebdd1ba3d7866d81cd8b4ca82dc7da6b64feaf041b66b26b2d232eeaff99d880",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/RELEASE-2.1.0.md",
+      "sha256": "392dbd00340e8b7d7d7fd5ead9ccfe1e77292086532c311b10aaee6f2feef253",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/REMOVE-CONNECTOR-EXPIRY-GATE.md",
+      "sha256": "a8783576adef7058a56efb6f353e5e8191ca7a12ed655b8624c3a9d3ecd51c7e",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/REMOVE-NETWORK-RUNNER-GATE.md",
+      "sha256": "a3c9a5bd81f3e455a3b9afcb0b596c58b628f510bec72934f37116e9a7c9ca1e",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/REPAIR-DOCKER-WSL-RUNTIME.md",
+      "sha256": "0de0c9864b6ab91464ff04963d52d19b0f4ff0833d914267c5ca525eeb9e1d02",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/UPDATE-AUDIT-HARNESS-2.0.2-SERVER.md",
+      "sha256": "2afdf276c359eeaf551a7b47d776748dd49b798ff5d63173af960b347ad93f66",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/UPDATE-AUDIT-PRODUCT-SERVER.md",
+      "sha256": "1dc5e3b5cb998509e6cad851ab4f0012e9593846f73971900046615999cedaa1",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/UPDATE-AUDIT-SERVER.md",
+      "sha256": "3eb3c2c06147b409d9d9a8a1cf3dcceb4d49e5ec229ef32b0346a9f014194d29",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/UPDATE-VARIAQR-HARNESS-SERVER.md",
+      "sha256": "1dd72d13ae6351f2484109861d4c01932b3cc00cd1e1bbd8d86a7eee0edd99ef",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/UPGRADE-2.0.0.md",
+      "sha256": "544363e07655df239eee66333b11dae626afef3755ecaa13a415535d91f20fae",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/V2.1-EXECUTION-QUALITY.md",
+      "sha256": "4c8ffdd5b4ff019494c240793f447296fcc425c8565a2307de34ce60855c2104",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/V2.1-MEMORY-ROLES.md",
+      "sha256": "c88d7703f1a3f67516644d6d0cf23f3422f4e3c8c2e50cecdb47aec24cbba294",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/initiatives/UNASSIGNED/units/V2.1-OBSERVABILITY.md",
+      "sha256": "84ec2cec68cbad1c2ee0ac532761a668af73afffc71c65e8f460ab473e28a0e8",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/snapshot.json",
+      "sha256": "d78123aecaf278b8c3a6ccc3917f55b397a7afdc79ae3fcf09c3d1ad1fc17e0e",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/work/work-plan.json",
+      "sha256": "c25fb1c77b67b118509d9896b2c82f8fb03d4c241bba2791bc0ef1620ee4c628",
+      "kind": "harness"
+    },
+    {
       "path": "AGENTS.md",
-      "sha256": "2355f1c4aab94d26996a350492ac3c0c94f32de3583576e982be052f5d33d800",
+      "sha256": "e589f9b45499a5908607eeb930c32ec980daeddfb94cff778134e714a6b8f238",
       "kind": "integration"
     },
     {
       "path": "CLAUDE.md",
-      "sha256": "f999b2c4c5c18a7c88ca5266807ed1784b95ca1b92c08ae88e81eeeb47b69772",
+      "sha256": "35d5ef84d4d54eb34541ef604b743969822ceb50051ca33cb9ebdd11bdf896a6",
       "kind": "integration"
     }
   ]

@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { agentRuntimeDoctor, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
-import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS } from "../src/roles.mjs";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleContractBlock } from "../src/roles.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
 import { applyUpgrade } from "../src/migrations.mjs";
@@ -82,4 +82,53 @@ test("migración completa una matriz legacy incompleta y luego es idempotente", 
   assert.ok(applied.backup);
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
   assert.equal((await applyUpgrade({ project: data.root, apply: true })).idempotent, true);
+});
+
+test("cada prompt canónico declara el contrato y las prohibiciones de su rol", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const catalog = JSON.parse(await readFile(join(data.root, ".harness", "roles", "catalog.json"), "utf8"));
+  for (const role of ROLE_IDS) {
+    const prompt = await readFile(join(data.root, ".harness", "prompts", `${role}.md`), "utf8");
+    assert.ok(prompt.includes(roleContractBlock(role)), `${role} no incluye su bloque de contrato`);
+    // No basta con que el bloque esté: debe llevar literalmente lo que el
+    // catálogo prohíbe, que es lo que antes vivía sólo en el JSON.
+    assert.ok(prompt.includes(catalog.roles[role].contract), `${role} no declara su contrato`);
+    for (const forbidden of catalog.roles[role].forbidden) {
+      assert.ok(prompt.includes(forbidden), `${role} no declara la prohibición ${forbidden}`);
+    }
+  }
+});
+
+test("roles:doctor detecta un prompt al que le quitaron o aflojaron el contrato", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const path = join(data.root, ".harness", "prompts", "developer.md");
+  const original = await readFile(path, "utf8");
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+
+  // Borrado del bloque completo.
+  await writeFile(path, original.split("## Contrato del rol")[0]);
+  const removed = await roleMatrixDoctor(data.root);
+  assert.equal(removed.ok, false);
+  assert.deepEqual(removed.errors, ["prompt developer: no declara el contrato del catálogo"]);
+
+  // Suavizado de una sola prohibición, dejando el resto intacto: el caso que
+  // una comprobación por existencia de archivo nunca vería.
+  await writeFile(path, original.replace("`silent test omission`", "`omisión de pruebas si urge`"));
+  const softened = await roleMatrixDoctor(data.root);
+  assert.equal(softened.ok, false);
+  assert.deepEqual(softened.errors, ["prompt developer: no declara el contrato del catálogo"]);
+
+  await writeFile(path, original);
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+});
+
+test("la migración inyecta el contrato en prompts legacy sin bloque", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const path = join(data.root, ".harness", "prompts", "auditor.md");
+  const legacy = (await readFile(path, "utf8")).split("## Contrato del rol")[0];
+  await writeFile(path, legacy);
+  assert.equal((await roleMatrixDoctor(data.root)).ok, false);
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+  assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
 });

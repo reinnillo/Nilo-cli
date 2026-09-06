@@ -174,6 +174,8 @@ test("el auto-test del Harness sólo se siembra en el repositorio del propio Har
   await writeFile(join(root, "test", "install.test.mjs"), "// marcador del repositorio del Harness\n", "utf8");
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Harness Like" }));
   const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
+  // Categoría `harness`: una prueba de instalación no ejerce ningún camino
+  // end-to-end, y declararla `e2e` la haría cubrir esa obligación del Quality Plan.
   assert.deepEqual(config.quality.validations,
-    [{ id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs" }]);
+    [{ id: "harness-install", category: "harness", scope: "harness-install", command: "node --test test/install.test.mjs" }]);
 });

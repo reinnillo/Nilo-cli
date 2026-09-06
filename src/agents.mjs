@@ -9,7 +9,7 @@ import { listClaims } from "./claims.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { executionDoctor } from "./execution.mjs";
 import { connectorDoctor } from "./connectors.mjs";
-import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument, providerRoleProfile } from "./roles.mjs";
+import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, providerRoleProfile } from "./roles.mjs";
 import { resolveSkillDecision } from "./capabilities.mjs";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -181,6 +181,13 @@ export async function roleMatrixDoctor(project = ".") {
   const promptRoot = join(root, ".harness", "prompts");
   const promptFiles = (await readdir(promptRoot).catch(() => [])).filter((name) => name.endsWith(".md"));
   compareIds(promptFiles.map((name) => name.slice(0, -3)), ROLE_IDS, "prompt ids", errors);
+  // Que el archivo exista no prueba que diga lo que el catálogo exige. Sin esta
+  // comprobación, el contrato y las prohibiciones del rol vivían sólo en el JSON
+  // y el prompt que el agente sí lee podía no mencionarlos.
+  for (const role of ROLE_IDS) {
+    const content = await readFile(join(promptRoot, `${role}.md`), "utf8").catch(() => "");
+    if (!content.includes(roleContractBlock(role))) errors.push(`prompt ${role}: no declara el contrato del catálogo`);
+  }
   for (const provider of PROVIDER_IDS) {
     const profileRoot = join(root, ".harness", "profiles", provider);
     const files = (await readdir(profileRoot).catch(() => [])).filter((name) => name.endsWith(".md"));

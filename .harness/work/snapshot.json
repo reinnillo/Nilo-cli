@@ -1,0 +1,195 @@
+{
+  "schema_version": "1.0.0",
+  "queue": [
+    {
+      "id": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS",
+      "file": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS.json",
+      "sha256": "bce0911d2fa9145fef9f10707f59882f88123a7d80af4d1bd862b1378d15242e"
+    },
+    {
+      "id": "CONSOLIDATE-REINNILLO-INSTRUCTIONS",
+      "file": "CONSOLIDATE-REINNILLO-INSTRUCTIONS.json",
+      "sha256": "899126ec73c259f5efcc49ab3639b4b8404eb209fc91c043436296b40f0b1e14"
+    },
+    {
+      "id": "DELETE-MERGED-PATCH-BRANCH",
+      "file": "DELETE-MERGED-PATCH-BRANCH.json",
+      "sha256": "2161c6fb1b5253e6b30d4d25cb4ef169638fd60b04392b07ad67dfeeecd7eee3"
+    },
+    {
+      "id": "DEPLOY-2.0.2-SERVER",
+      "file": "DEPLOY-2.0.2-SERVER.json",
+      "sha256": "a35a347105f10ebcc7721b09c6d4ea482a001f49e36e81999e6372b69731f858"
+    },
+    {
+      "id": "DISCOVER-RRHH-ITRESOLVE",
+      "file": "DISCOVER-RRHH-ITRESOLVE.json",
+      "sha256": "c74f8419f1656ea4b12523dcd8ec6acfba010842b09eff4570192e336cd6e1f0"
+    },
+    {
+      "id": "DOC-PRIVATE-ORG-UPDATES",
+      "file": "DOC-PRIVATE-ORG-UPDATES.json",
+      "sha256": "e433893b9053150bcec5b7ad57c8d5c0bb0c8345b9a2ac0f85fa30491f0b5cd9"
+    },
+    {
+      "id": "DOCUMENT-PRIVATE-RELEASE-UPDATES",
+      "file": "DOCUMENT-PRIVATE-RELEASE-UPDATES.json",
+      "sha256": "0fb1e09a0271901ffeb1601ef9e6236ccc53ccb685954ffbac7d90415b19697f"
+    },
+    {
+      "id": "GLOBAL-INITIATIVES-MIGRATION",
+      "file": "GLOBAL-INITIATIVES-MIGRATION.json",
+      "sha256": "35a1cfbdda5c6732166dbb430e39a393e63035d5451c0c9a3953f1933137058c"
+    },
+    {
+      "id": "HARNESS-PASSIVE-SECURITY-REVIEW",
+      "file": "HARNESS-PASSIVE-SECURITY-REVIEW.json",
+      "sha256": "f1c8fd11eb7c9513b0398e76fd916dd408ba3cb027311bfc163904160b99c10a"
+    },
+    {
+      "id": "HIERARCHICAL-WORK-PLAN",
+      "file": "HIERARCHICAL-WORK-PLAN.json",
+      "sha256": "0cb4a8ada8718c57c765072a5bf44b602ced361d87aacaec4f65ce153db70529"
+    },
+    {
+      "id": "INITIATIVE-WORKSPACE-STRUCTURE",
+      "file": "INITIATIVE-WORKSPACE-STRUCTURE.json",
+      "sha256": "7863f8af53f906951104f52790f684cf51239b2f4352944ae29baf8e373331a1"
+    },
+    {
+      "id": "PATCH-2.0.1",
+      "file": "PATCH-2.0.1.json",
+      "sha256": "83eb3d4d282ea426b1b1e17f8d43267ad0ad48985f34a0f7acbe4315ca1ad055"
+    },
+    {
+      "id": "PATCH-2.0.2",
+      "file": "PATCH-2.0.2.json",
+      "sha256": "fe9336ede058dca6b34efd65696bcd87001204f501779fef1238ce5e8bc6575b"
+    },
+    {
+      "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
+      "file": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS.json",
+      "sha256": "dd7e762a831c12c78054def9c3e40777f8f1e06ffec9b8e92ee251c7bfd21d93"
+    },
+    {
+      "id": "PUBLISH-AUDIT-VARIAQR-HARNESS",
+      "file": "PUBLISH-AUDIT-VARIAQR-HARNESS.json",
+      "sha256": "d1f8075acc289dc5e17487a3b44d67ef96785bb247c4efee72f5bdef1f122786"
+    },
+    {
+      "id": "REFRESH-AUDIT-HARNESS-REINNILLO",
+      "file": "REFRESH-AUDIT-HARNESS-REINNILLO.json",
+      "sha256": "dcb2d9807c5a4b60184279128c2636307cd740b42bdaf6caf4b461018d3d677a"
+    },
+    {
+      "id": "REFRESH-REINNILLO-GLOBAL-HARNESS",
+      "file": "REFRESH-REINNILLO-GLOBAL-HARNESS.json",
+      "sha256": "875dbca8c348f3e9b175c0c67bbc48b7afe15fcc5c81f9bafa25afe2c7b29efd"
+    },
+    {
+      "id": "REGISTER-SSH-ITRESOLVE",
+      "file": "REGISTER-SSH-ITRESOLVE.json",
+      "sha256": "3c22f80fedbbb1a3b8c8ae4888ac2b5e1614b687291d3f67f8d3b6d5d8848edd"
+    },
+    {
+      "id": "RELEASE-2.0.3",
+      "file": "RELEASE-2.0.3.json",
+      "sha256": "3c3cdfaab5dcd05ac2a5e63f63f274a8db7ce1e681d82bf4f48f436512de01da"
+    },
+    {
+      "id": "RELEASE-2.0.4-UPGRADE-VISIBILITY",
+      "file": "RELEASE-2.0.4-UPGRADE-VISIBILITY.json",
+      "sha256": "94055203440a5a1bb5620a49932dbca3c84a64a127c0cadaddeb42e0e24886ca"
+    },
+    {
+      "id": "RELEASE-2.0.5-HIERARCHICAL-PLAN",
+      "file": "RELEASE-2.0.5-HIERARCHICAL-PLAN.json",
+      "sha256": "8723dc9855891b9168519e4b4e485e6e4a614f9cd26844bac46648d48be88e0e"
+    },
+    {
+      "id": "RELEASE-2.0.6-INITIATIVES-MIGRATION",
+      "file": "RELEASE-2.0.6-INITIATIVES-MIGRATION.json",
+      "sha256": "95aaf1bee6a815dbd9438edc8638fcb5f059dce1e1c60e1ed64625a9fcec2b17"
+    },
+    {
+      "id": "RELEASE-2.0.7-INITIATIVES-BACKUP-FIX",
+      "file": "RELEASE-2.0.7-INITIATIVES-BACKUP-FIX.json",
+      "sha256": "3ffdb1c4d7a27161575772babccb6834da6753d8ac1cff091e046c7d0a92736b"
+    },
+    {
+      "id": "RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES",
+      "file": "RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES.json",
+      "sha256": "ce23763f20bb6752ef6669be21479af1acaa62dec52fbe0e2bec67e225f2090a"
+    },
+    {
+      "id": "RELEASE-2.0.9-ACCEPTED-LIMITATIONS",
+      "file": "RELEASE-2.0.9-ACCEPTED-LIMITATIONS.json",
+      "sha256": "5881ea02b6fa2c6c04faa3af2bfd2d4f2ef2c8d38b9eba5a1818708de89ae185"
+    },
+    {
+      "id": "RELEASE-2.1.0-IMPLEMENTATION-PLAN",
+      "file": "RELEASE-2.1.0-IMPLEMENTATION-PLAN.json",
+      "sha256": "ee8a75c18559eb0786dbd81c0a0f3bddfb3b1c44f115a09fad0f1a9201393eab"
+    },
+    {
+      "id": "RELEASE-2.1.0",
+      "file": "RELEASE-2.1.0.json",
+      "sha256": "a62b0518a9c546661bc7c5e36f74656910f607653ab918877ad3c512cef95eb5"
+    },
+    {
+      "id": "REMOVE-CONNECTOR-EXPIRY-GATE",
+      "file": "REMOVE-CONNECTOR-EXPIRY-GATE.json",
+      "sha256": "6a35c60cee2286ab7b0dc95c738ccc0e0523fd6d39527d28c38158f2da863d0f"
+    },
+    {
+      "id": "REMOVE-NETWORK-RUNNER-GATE",
+      "file": "REMOVE-NETWORK-RUNNER-GATE.json",
+      "sha256": "ec0e2ad21d1221f1230b8dc023be3be494fa9481e732bead22a801b41ba9e21b"
+    },
+    {
+      "id": "REPAIR-DOCKER-WSL-RUNTIME",
+      "file": "REPAIR-DOCKER-WSL-RUNTIME.json",
+      "sha256": "34dda8d263b4ac91fa320205d3e0a3c81f25f45953f442684172cfc9c67a5bd9"
+    },
+    {
+      "id": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER",
+      "file": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER.json",
+      "sha256": "f2c7c3592969af5d66dcdb9e6264f11f3eeff56ec67c658a982b5aee6f604637"
+    },
+    {
+      "id": "UPDATE-AUDIT-PRODUCT-SERVER",
+      "file": "UPDATE-AUDIT-PRODUCT-SERVER.json",
+      "sha256": "b26efb37bc1f4c33118b800d469e178effe96566fe8bac8d4d30bbff367560ee"
+    },
+    {
+      "id": "UPDATE-AUDIT-SERVER",
+      "file": "UPDATE-AUDIT-SERVER.json",
+      "sha256": "0493fec2cd4ef9d9459269e109a85de3601bb4298846b194476884c8c6312fd7"
+    },
+    {
+      "id": "UPDATE-VARIAQR-HARNESS-SERVER",
+      "file": "UPDATE-VARIAQR-HARNESS-SERVER.json",
+      "sha256": "2150ab30a0099e2da7f6916989f67f64c67b922631a7901da07ba9d4af668fa8"
+    },
+    {
+      "id": "UPGRADE-2.0.0",
+      "file": "UPGRADE-2.0.0.json",
+      "sha256": "e0a59cef0522e4d2ff4b88aa3660da5a0740142b142aa58fb004c4ac7283f515"
+    },
+    {
+      "id": "V2.1-EXECUTION-QUALITY",
+      "file": "V2.1-EXECUTION-QUALITY.json",
+      "sha256": "3d674c2bb85a4324aa3539901b8ae0c797382de8292c8ffe40b026f217527b76"
+    },
+    {
+      "id": "V2.1-MEMORY-ROLES",
+      "file": "V2.1-MEMORY-ROLES.json",
+      "sha256": "7c7f96dd184ad7ab958e6872a734a589f892c418fad515c0330168a1f0c5993c"
+    },
+    {
+      "id": "V2.1-OBSERVABILITY",
+      "file": "V2.1-OBSERVABILITY.json",
+      "sha256": "297eb7caf1cbedfe3d15100b186c28bdc23e06038ad7cb0b972b8a40d98fc1ab"
+    }
+  ]
+}

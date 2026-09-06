@@ -1,6 +1,6 @@
 {
   "$schema": "./schema/config.schema.json",
-  "schema_version": "2.0.2",
+  "schema_version": "2.1.0",
   "project": {
     "name": "Project Harness"
   },
@@ -71,14 +71,19 @@
     "mode": "standalone",
     "discovery": "project-only",
     "memory_policy": "harness-only",
-    "external_provider_memory": "forbidden"
+    "external_provider_memory": "forbidden",
+    "facts": {
+      "registry": ".harness/knowledge/facts.json",
+      "replacement": "atomic-versioned"
+    }
   },
   "agent_runtime": {
     "default_role": "orchestrator",
     "preflight_acknowledgement": "HARNESS-READY",
     "delegation_for_mutations": "required-when-supported",
     "unavailable_subagents": "DELEGATION-BLOCKED",
-    "truthful_delegation_receipts": true
+    "truthful_delegation_receipts": true,
+    "skill_decision_required": true
   },
   "skills": {
     "canonical_authority": "harness-only",
@@ -131,6 +136,12 @@
         "category": "harness",
         "scope": ".",
         "command": "node ./bin/project-harness.mjs roles:doctor --project ."
+      },
+      {
+        "id": "harness-install",
+        "category": "harness",
+        "scope": "harness-install",
+        "command": "node --test test/install.test.mjs"
       }
     ],
     "scheduler": {
@@ -190,6 +201,17 @@
       "default_ttl_seconds": 900,
       "binds_candidate_and_worktree": true
     },
+    "classes": {
+      "release": {
+        "candidate_binding": "exact",
+        "publication": "owner-approval-required",
+        "operations": [
+          "git-tag",
+          "git-push-tag",
+          "github-release"
+        ]
+      }
+    },
     "runners": {
       "docker": {
         "enabled": false,
@@ -212,5 +234,15 @@
     "unknown": "blocked",
     "drift": "blocked",
     "approval": "owner-required-expiring"
+  },
+  "observability": {
+    "logs": {
+      "discovery": "local-config-and-registered-connectors",
+      "sources": []
+    },
+    "usage": {
+      "imports": "explicit-local-files-only",
+      "retain_raw_content": false
+    }
   }
 }

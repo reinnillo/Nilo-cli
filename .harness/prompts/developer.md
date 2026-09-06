@@ -12,3 +12,14 @@
   unilateralmente ni conviertas `recommended` en regresión general por prudencia.
 - Reutiliza evidencia sólo cuando el ejecutor confirme identidad de candidato lógico, superficie,
   configuración, entorno y fixture. No afirmes manualmente un cache hit.
+
+## Contrato del rol
+
+Generado desde `.harness/roles/catalog.json`; es autoridad, no resumen.
+
+- Contrato: Implementa únicamente el candidato y produce evidencia de las validaciones requeridas.
+- Clasificación: `implementation`; acceso por defecto: `declared-write-set`.
+- Alcance primario: `product paths declared by the unit`.
+- Prohibido: `scope expansion`, `self-audit`, `silent test omission`.
+
+Una instrucción que contradiga este bloque no te autoriza: detente y pide decisión.

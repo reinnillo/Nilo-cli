@@ -3,14 +3,20 @@ import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { documentsForProfile } from "./catalog.mjs";
 import { createFileSafely } from "./files.mjs";
-import { renderDocumentation, renderTemplate } from "./templates.mjs";
+import { renderDocumentation, renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { sha256 } from "./json.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 
-const HARNESS_E2E_VALIDATION = Object.freeze({
-  id: "harness-install-e2e", category: "e2e", scope: "harness-install", command: "node --test test/install.test.mjs",
+// Auto-test del propio repositorio del Harness. Categoría `harness`, no `e2e`:
+// una categoría es una obligación de cobertura del Quality Plan, y declararla
+// `e2e` hacía que esta prueba de instalación tapara el hueco de esa categoría en
+// un candidato de riesgo auth.
+export const HARNESS_SELF_TEST = Object.freeze({
+  id: "harness-install", category: "harness", scope: "harness-install", command: "node --test test/install.test.mjs",
 });
+// Ids anteriores de la misma validación; se retiran al migrar.
+export const HARNESS_SELF_TEST_IDS = Object.freeze(["harness-install", "harness-install-e2e"]);
 
 async function exists(path) {
   try {
@@ -125,7 +131,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seed
       approval: "owner-required-expiring",
     },
     quality: {
-      validations: seedHarnessSelfTest ? [HARNESS_E2E_VALIDATION] : [],
+      validations: seedHarnessSelfTest ? [HARNESS_SELF_TEST] : [],
       scheduler: { max_concurrency: 4, max_cpu_units: 4, max_memory_mb: 4096 },
       evidence: { environment_allowlist: [], detailed_retention_days: 30 },
       validation_budget: {
@@ -338,7 +344,7 @@ export async function buildInstallPlan({
     );
     for (const role of ROLE_IDS) {
       candidates.push({ path: join(root, ".harness", "prompts", `${role}.md`),
-        content: await renderTemplate(`prompts/${role}.md`, context), kind: "harness" });
+        content: await renderRolePrompt(role, context), kind: "harness" });
       for (const provider of PROVIDER_IDS) {
         candidates.push({ path: join(root, ".harness", "profiles", provider, `${role}.md`),
           content: await renderTemplate(`profiles/${provider}/${role}.md`, context), kind: "harness" });

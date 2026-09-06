@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { definitionForDocument, documentationCatalog } from "./catalog.mjs";
+import { roleContractBlock } from "./roles.mjs";
 
 const templatesRoot = new URL("../templates/", import.meta.url);
 
@@ -119,4 +120,14 @@ export async function renderDocumentation(path, context, profilePaths) {
   const heading = newline === -1 ? specialized : specialized.slice(0, newline);
   const body = newline === -1 ? "" : specialized.slice(newline + 1);
   return `${heading}\n${metadata(definition, context)}\n${body}`;
+}
+
+/**
+ * Prompt canónico de un rol: la plantilla editable más el bloque de contrato
+ * generado desde el catálogo. Install y upgrade lo usan igual, de modo que un
+ * proyecto ya migrado recibe el contrato sin edición manual.
+ */
+export async function renderRolePrompt(roleId, context) {
+  const body = (await renderTemplate(`prompts/${roleId}.md`, context)).trimEnd();
+  return `${body}\n\n${roleContractBlock(roleId)}\n`;
 }
