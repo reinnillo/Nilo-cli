@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildDockerInvocation, createDockerQualityRunner, gitBinding } from "../src/execution.mjs";
+import { buildDockerInvocation, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "../src/execution.mjs";
 
 const digest = "a".repeat(64);
 const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image: `harness-test@sha256:${digest}`,
@@ -67,4 +67,81 @@ test("binding ignora sólo artefactos runtime generados y conserva cambios de pr
   assert.equal(gitBinding(root).working_tree_sha256, before.working_tree_sha256);
   await writeFile(join(root, "product.txt"), "changed\n");
   assert.notEqual(gitBinding(root).working_tree_sha256, before.working_tree_sha256);
+});
+
+test("las capacidades del runner docker se leen de la invocación, no se declaran", () => {
+  const runner = createDockerQualityRunner(config);
+  // Las tres son las que `authorizeOperation` exige para el carril
+  // `unit-local-isolated`. Sin ellas, quality:run moría con
+  // EXTERNAL-AUTHORITY-REQUIRED y la CLI no expone `--grant`.
+  assert.equal(runner.enforces_network, true);
+  assert.equal(runner.isolates_credentials, true);
+  assert.equal(runner.confines_workspace, true);
+});
+
+test("cada garantía que se retira de la invocación apaga su capacidad", () => {
+  const invocation = buildDockerInvocation(config, operation, "C:/workspace/project");
+  const { args, image } = invocation;
+  const capabilities = (next) => dockerInvocationCapabilities({ args: next, image });
+  assert.deepEqual(dockerInvocationCapabilities(invocation),
+    { enforces_network: true, isolates_credentials: true, confines_workspace: true });
+
+  const withoutNetwork = args.map((value, index) => args[index - 1] === "--network" ? "bridge" : value);
+  assert.equal(capabilities(withoutNetwork).enforces_network, false);
+  // Sin red aislada tampoco puede afirmarse que no alcance un metadata service.
+  assert.equal(capabilities(withoutNetwork).isolates_credentials, false);
+
+  for (const flag of ["--env", "-e", "--env-file"]) {
+    assert.equal(capabilities([flag, "AWS_SECRET_ACCESS_KEY", ...args]).isolates_credentials, false, flag);
+  }
+
+  assert.equal(capabilities(args.filter((value) => value !== "--read-only")).confines_workspace, false);
+  assert.equal(capabilities(args.map((value) => value.replace(",readonly", ""))).confines_workspace, false);
+  const escapedWorkdir = args.map((value, index) => args[index - 1] === "--workdir" ? "/etc" : value);
+  assert.equal(capabilities(escapedWorkdir).confines_workspace, false);
+});
+
+test("los argumentos del comando del contenedor no se leen como flags de docker", () => {
+  // `node -e "..."` lleva un -e que no es el --env de docker. Escanear el argv
+  // entero hacía fallar cerrada una corrida perfectamente aislada.
+  const evaluated = { requested_executable: "node", executable: "node", args: ["-e", "process.exit(0)"], cwd: ".", network_policy: "deny" };
+  const invocation = buildDockerInvocation(config, evaluated, "C:/workspace/project");
+  assert.ok(invocation.args.includes("-e"));
+  assert.equal(dockerInvocationCapabilities(invocation).isolates_credentials, true);
+});
+
+test("una invocación que no cumple lo declarado falla cerrado en vez de emitir recibo", async () => {
+  // La sonda declara las tres capacidades; la invocación de esta operación
+  // concreta pierde el confinamiento del workspace. Firmar el recibo afirmaría
+  // un aislamiento que no ocurrió, así que la corrida falla cerrada.
+  const degraded = { ...operation, cwd: "packages/leaky" };
+  const runner = createDockerQualityRunner(config, {
+    buildInvocation: (cfg, op, root) => {
+      const invocation = buildDockerInvocation(cfg, op, root);
+      if (op.cwd !== degraded.cwd) return invocation;
+      return { ...invocation, args: invocation.args.filter((value) => value !== "--read-only") };
+    },
+    invoke: async () => {
+      const now = new Date().toISOString();
+      return { exit_code: 0, stdout: `sha256:${digest}
+`, stderr: "", started_at: now, finished_at: now };
+    },
+  });
+  assert.equal(runner.confines_workspace, true);
+  await assert.rejects(() => runner.run(degraded, "C:/workspace/project"),
+    /DOCKER-RUNNER-CAPABILITY-REGRESSION: confines_workspace/);
+  // La misma operación sin degradar sí corre.
+  await runner.run(operation, "C:/workspace/project");
+});
+
+test("el recibo registra las capacidades observadas en esa corrida", async () => {
+  const runner = createDockerQualityRunner(config, { invoke: async (executable, args) => {
+    const now = new Date().toISOString();
+    return args[0] === "image"
+      ? { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now }
+      : { exit_code: 0, stdout: "ok", stderr: "", started_at: now, finished_at: now };
+  } });
+  const result = await runner.run(operation, "C:/workspace/project");
+  assert.deepEqual(result.enforcement.capabilities,
+    { enforces_network: true, isolates_credentials: true, confines_workspace: true });
 });

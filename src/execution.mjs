@@ -186,19 +186,70 @@ function invokeDocker(executable, args, options = {}) {
   });
 }
 
-export function createDockerQualityRunner(config, { invoke = invokeDocker } = {}) {
-  const runner = dockerConfig(config);
+// Flags que meterían credenciales del host dentro del contenedor.
+const CREDENTIAL_FLAGS = new Set(["--env", "-e", "--env-file"]);
+
+/**
+ * Capacidades de aislamiento **leídas de la invocación real**, no declaradas.
+ *
+ * `authorizeOperation` concede el carril `unit-local-isolated` a un runner que
+ * declare `enforces_network`, `isolates_credentials` y `confines_workspace`. El
+ * runner docker sólo declaraba la primera desde que ese gate entró en 2.1.0, así
+ * que `quality:run --execution-runner docker` caía a `verifyAuthorityGrant` y
+ * moría con `EXTERNAL-AUTHORITY-REQUIRED`; la CLI no expone `--grant`, de modo
+ * que no había vía soportada de ejecutarlo.
+ *
+ * Declararlas a mano habría sido una aserción de confianza sin respaldo, que es
+ * la clase de agujero que cerró el gate de cobertura. Aquí se calculan
+ * escaneando el vector de argumentos que produce `buildDockerInvocation`: si
+ * alguien añade un `--env`, quita `--network none` o deja de montar el
+ * workspace en sólo lectura, la capacidad correspondiente pasa a `false` sola y
+ * el runner vuelve a exigir autoridad externa.
+ */
+export function dockerInvocationCapabilities({ args, image }) {
+  // Sólo las flags de docker, nunca los argumentos del comando del contenedor:
+  // el `-e` de `node -e "..."` no es el `--env` de docker, y confundirlos hacía
+  // que una corrida legítima fallara cerrada.
+  const boundary = args.indexOf(image);
+  if (boundary === -1) throw new Error("DOCKER-INVOCATION-IMAGE-NOT-FOUND");
+  const flags = args.slice(0, boundary);
+  const valueAfter = (flag) => { const index = flags.indexOf(flag); return index === -1 ? null : flags[index + 1] ?? null; };
+  const mount = valueAfter("--mount") ?? "";
+  const workdir = valueAfter("--workdir") ?? "";
+  const networkNone = valueAfter("--network") === "none";
   return {
-    name: "docker", enforces_network: true,
+    enforces_network: networkNone,
+    // Sin --env/--env-file no entra ninguna credencial, y sin red no puede ir a
+    // buscarla a un metadata service.
+    isolates_credentials: networkNone && !flags.some((flag) => CREDENTIAL_FLAGS.has(flag)),
+    confines_workspace: flags.includes("--read-only")
+      && /(^|,)type=bind(,|$)/.test(mount) && /(^|,)dst=\/workspace(,|$)/.test(mount) && /(^|,)readonly(,|$)/.test(mount)
+      && (workdir === "/workspace" || workdir.startsWith("/workspace/")),
+  };
+}
+
+// Invocación representativa para leer las capacidades antes de tener operación.
+const CAPABILITY_PROBE = Object.freeze({ executable: "node", requested_executable: "node", args: [], cwd: ".", network_policy: "deny" });
+
+export function createDockerQualityRunner(config, { invoke = invokeDocker, buildInvocation = buildDockerInvocation } = {}) {
+  const runner = dockerConfig(config);
+  const capabilities = dockerInvocationCapabilities(buildInvocation(config, CAPABILITY_PROBE, "."));
+  return {
+    name: "docker", ...capabilities,
     async run(operation, root) {
       if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
-      const invocation = buildDockerInvocation(config, operation, root);
+      const invocation = buildInvocation(config, operation, root);
+      // La invocación real puede diferir de la sonda; una capacidad declarada
+      // que esta corrida no cumple falla cerrado en vez de firmar un recibo.
+      const observed = dockerInvocationCapabilities(invocation);
+      const regressed = Object.keys(capabilities).filter((name) => capabilities[name] && !observed[name]);
+      if (regressed.length) throw new Error(`DOCKER-RUNNER-CAPABILITY-REGRESSION: ${regressed.sort().join(", ")}`);
       const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: root, shell: false });
       const imageId = inspected.stdout.trim();
       if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
       const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
       return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
-        image_id: imageId, network: "none", shell: false, rootfs_read_only: true, workspace_read_only: true,
+        image_id: imageId, capabilities: observed, network: "none", shell: false, rootfs_read_only: true, workspace_read_only: true,
         cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
         limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
     },

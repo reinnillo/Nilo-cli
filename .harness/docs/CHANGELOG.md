@@ -26,6 +26,24 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.6
+
+- El runner docker vuelve a poder ejecutarse. `authorizeOperation` concede el carril `unit-local-isolated`
+  a un runner que declare `enforces_network`, `isolates_credentials` y `confines_workspace`, pero el runner
+  incluido sólo declaraba la primera desde que ese gate entró en **2.1.0**. `quality:run --execution-runner
+  docker` caía a `verifyAuthorityGrant` y moría con `EXTERNAL-AUTHORITY-REQUIRED`; como la CLI no expone
+  `--grant`, no existía vía soportada de ejecutarlo. Afecta a 2.1.0–2.1.5 por igual.
+- Las capacidades no se declaran: se calculan escaneando el argv que produce `buildDockerInvocation`
+  (`dockerInvocationCapabilities`). Si alguien añade un `--env`, quita `--network none` o deja de montar el
+  workspace en sólo lectura, la capacidad afectada pasa a `false` sola y el runner vuelve a exigir autoridad
+  externa. Declararlas a mano habría sido una aserción de confianza sin respaldo.
+- Sólo se leen las flags de docker, nunca los argumentos del comando del contenedor: el `-e` de
+  `node -e "..."` no es el `--env` de docker.
+- Cada corrida recomprueba la invocación real contra lo declarado y falla cerrada con
+  `DOCKER-RUNNER-CAPABILITY-REGRESSION` en vez de firmar un recibo que afirme un aislamiento que no ocurrió.
+  El recibo registra las capacidades observadas en esa corrida.
+- El invariante de 2.1.0 no se afloja: un runner que no cumple las tres sigue sin poder usar el carril local.
+
 ## 2.1.5
 
 - La selección del Quality Plan deja de ser sólo por categoría y tiene en cuenta el `scope` declarado.
