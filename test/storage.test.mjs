@@ -8,6 +8,7 @@ import { buildKnowledgeContext, initializeKnowledge } from "../src/knowledge.mjs
 import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "../src/storage.mjs";
 import { verifyBackup } from "../src/migrations.mjs";
 import { validateProject } from "../src/validate.mjs";
+import { VERSION } from "../src/version.mjs";
 
 async function fixture(prefix) {
   const root = await mkdtemp(join(tmpdir(), prefix));
@@ -129,7 +130,7 @@ test("upgrade 2.0 migra 1.6 con preview, backup verificable, manifest e idempote
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).schema_version, "2.1.0");
   assert.equal((await verifyBackup(upgraded.backup)).ok, true);
   const manifest = JSON.parse(await readFile(join(data.root, ".harness", "manifest.json"), "utf8"));
-  assert.equal(manifest.product.version, "2.1.0");
+  assert.equal(manifest.product.version, VERSION);
   const second = await upgradeStorage({ project: data.root, apply: true });
   assert.equal(second.idempotent, true);
   assert.equal(second.backup, null);

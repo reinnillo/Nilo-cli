@@ -3,6 +3,7 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { VERSION } from "../src/version.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -13,7 +14,7 @@ test("--version imprime únicamente la versión del Harness", () => {
   });
 
   assert.equal(result.status, 0);
-  assert.equal(result.stdout, "Project Harness 2.1.0\n");
+  assert.equal(result.stdout, `Project Harness ${VERSION}\n`);
   assert.equal(result.stderr, "");
 });
 
