@@ -10,6 +10,7 @@ import { sha256 } from "../src/json.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
 import { validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
 import { validateProject } from "../src/validate.mjs";
+import { roleMatrixDoctor } from "../src/agents.mjs";
 
 async function installed(prefix, mode = "standalone") {
   const parent = await mkdtemp(join(tmpdir(), prefix));
@@ -262,4 +263,63 @@ test("la migración conserva un agent_runtime ya elegido por el proyecto", async
   const migrated = JSON.parse(await readFile(configPath, "utf8"));
   assert.equal(migrated.agent_runtime.truthful_delegation_receipts, false);
   assert.equal(migrated.agent_runtime.skill_decision_required, true);
+});
+
+test("retirar un rol reasigna sus units sobre un workspace curado sin romper el espejo", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-retire-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "consumidor"); await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumidor" }));
+  await addWorkItem({ project: root, id: "UNIT-UI", goal: "Implementar la pantalla de inventario",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La pantalla lista items"], tests: ["npm test"] });
+  await addWorkItem({ project: root, id: "UNIT-PLAN", goal: "Mantener el plan del trimestre",
+    risk: "low", readSet: [".harness/**"], writeSet: [".harness/**"], acceptance: ["Plan al dia"], tests: ["npm test"] });
+
+  // Primer upgrade: deja el workspace de iniciativas materializado, que es el
+  // estado real de los proyectos ya migrados.
+  await applyUpgrade({ project: root, apply: true });
+  await validateInitiativesWorkspace(root);
+
+  // Estado 2.1.6: roles retirados en disco y units asignadas a ellos.
+  for (const [id, role] of [["UNIT-UI", "frontend-developer"], ["UNIT-PLAN", "plan-maintainer"]]) {
+    const path = join(root, ".harness", "queue", `${id}.json`);
+    const item = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, `${JSON.stringify({ ...item, assigned_role: role }, null, 2)}\n`);
+    await writeFile(join(root, ".harness", "prompts", `${role}.md`), `# ${role}\n`);
+    for (const provider of ["claude", "codex"]) {
+      await writeFile(join(root, ".harness", "profiles", provider, `${role}.md`), `# ${role}\n`);
+    }
+  }
+
+  const preview = await applyUpgrade({ project: root });
+  const deletes = preview.actions.filter((entry) => entry.action === "delete").map((entry) => entry.path).sort();
+  assert.deepEqual(deletes, [
+    ".harness/profiles/claude/frontend-developer.md", ".harness/profiles/claude/plan-maintainer.md",
+    ".harness/profiles/codex/frontend-developer.md", ".harness/profiles/codex/plan-maintainer.md",
+    ".harness/prompts/frontend-developer.md", ".harness/prompts/plan-maintainer.md",
+  ]);
+
+  await applyUpgrade({ project: root, apply: true });
+  // El workspace espeja el queue campo a campo y guarda el hash de ambos: si la
+  // reasignación no tocara el frontmatter y el índice, esto fallaría.
+  await validateInitiativesWorkspace(root);
+  assert.equal(JSON.parse(await readFile(join(root, ".harness", "queue", "UNIT-UI.json"), "utf8")).assigned_role, "developer");
+  assert.equal(JSON.parse(await readFile(join(root, ".harness", "queue", "UNIT-PLAN.json"), "utf8")).assigned_role, "planner");
+  assert.equal((await roleMatrixDoctor(root)).ok, true);
+  assert.equal((await applyUpgrade({ project: root, apply: true })).idempotent, true);
+});
+
+test("si el retiro falla a mitad, el rollback devuelve los ficheros del rol", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-retire-rb-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "p"); await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Rollback" }));
+  const prompt = join(root, ".harness", "prompts", "frontend-developer.md");
+  await writeFile(prompt, "# frontend-developer\n");
+  for (const provider of ["claude", "codex"]) {
+    await writeFile(join(root, ".harness", "profiles", provider, "frontend-developer.md"), "# frontend-developer\n");
+  }
+  const applied = await applyUpgrade({ project: root, apply: true });
+  assert.ok(applied.backup);
+  // Lo borrado quedó respaldado: el rollback tiene que poder devolverlo.
+  await rollbackUpgrade({ project: root, backup: applied.backup, apply: true });
+  assert.equal(await readFile(prompt, "utf8"), "# frontend-developer\n");
 });

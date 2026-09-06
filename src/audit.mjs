@@ -4,6 +4,7 @@ import { candidate } from "./git.mjs";
 import { assertString, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { readHistory, recordHistory } from "./history.mjs";
+import { RETIRED_ROLE_IDS } from "./roles.mjs";
 import { getWorkItem } from "./work-items.mjs";
 import { generateCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
@@ -20,7 +21,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   const { item } = await getWorkItem(root, id);
   if (item.status !== "AWAITING_AUDIT") throw new Error(`${id} no espera auditoria`);
   const history = await readHistory(root, id);
-  const developer = [...(history?.events ?? [])].reverse().find((event) => ["developer", "frontend-developer", "product-designer"].includes(event.role) || event.role.endsWith("maintainer"));
+  const developer = [...(history?.events ?? [])].reverse().find((event) => ["developer", "product-designer", ...RETIRED_ROLE_IDS].includes(event.role) || event.role.endsWith("maintainer"));
   if (!developer) throw new Error("No existe ejecución candidata de developer/maintainer");
   if (developer.agent_id === auditorAgent) throw new Error("El auditor debe ser independiente del ejecutor");
   const planPath = safeRelativePath(qualityPlan, "quality-plan");

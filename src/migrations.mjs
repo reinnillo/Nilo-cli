@@ -6,14 +6,82 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
-import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
+import { ownershipDocument, PROVIDER_IDS, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 import { buildInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
-import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS } from "./install.mjs";
+import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, isHarnessProductRepo } from "./install.mjs";
 
 const TARGET_VERSION = "2.1.0";
 const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"]);
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
+
+/**
+ * Ficheros de un rol retirado. La migración sólo sabía crear y actualizar, así
+ * que fusionar dos roles habría dejado su prompt y sus profiles en disco y en el
+ * manifest: `roles:doctor` los leería como ids sobrantes y el proyecto quedaría
+ * en INVALID después de un upgrade correcto.
+ */
+async function retiredRoleFiles(root) {
+  const retirements = [];
+  for (const role of RETIRED_ROLE_IDS) {
+    const paths = [`.harness/prompts/${role}.md`, ...PROVIDER_IDS.map((provider) => `.harness/profiles/${provider}/${role}.md`)];
+    for (const relative_path of paths) {
+      const path = join(root, relative_path);
+      if (await exists(path)) retirements.push({ label: "project", root, relative_path, path });
+    }
+  }
+  return retirements;
+}
+
+/**
+ * Una unit con `assigned_role` retirado dejaría de validar. Se reasigna al rol
+ * que absorbió sus responsabilidades, que es exactamente lo que la fusión
+ * significa; no se toca ningún otro campo.
+ *
+ * El workspace de iniciativas espeja el queue: el frontmatter de cada unit debe
+ * coincidir campo a campo y el índice guarda el hash de ambos. Se editan sólo
+ * las líneas afectadas en vez de regenerar el workspace, porque 2.0.8 decidió
+ * conservar el workspace curado por el propietario y regenerarlo lo destruiría.
+ */
+async function reassignedUnits(root, { patchWorkspace }) {
+  const queue = join(root, ".harness", "queue");
+  if (!(await exists(queue))) return { targets: [], changes: [] };
+  const changes = [];
+  for (const name of (await readdir(queue)).filter((entry) => entry.endsWith(".json")).sort()) {
+    const item = JSON.parse(await readFile(join(queue, name), "utf8"));
+    const replacement = RETIRED_ROLE_REPLACEMENT[item.assigned_role];
+    if (!replacement) continue;
+    const content = Buffer.from(`${JSON.stringify({ ...item, assigned_role: replacement }, null, 2)}
+`);
+    changes.push({ id: item.id, file: name, replacement, content, sha256: sha256(content) });
+  }
+  if (!changes.length) return { targets: [], changes };
+  const targets = changes.map((change) => target(root, `.harness/queue/${change.file}`, change.content, "runtime-state"));
+
+  // Si el workspace se va a regenerar desde el snapshot, ya sale correcto y
+  // tocarlo aquí produciría dos targets para el mismo índice.
+  const indexPath = join(root, ".harness", "work", "index.json");
+  if (!patchWorkspace || !(await exists(indexPath))) return { targets, changes };
+  const index = JSON.parse(await readFile(indexPath, "utf8"));
+  for (const change of changes) {
+    const unit = index.units?.[change.id];
+    if (!unit) continue;
+    const documentPath = join(root, ".harness", "work", unit.path);
+    if (!(await exists(documentPath))) continue;
+    const document = (await readFile(documentPath, "utf8"))
+      .replace(/^assigned_role: .*$/m, `assigned_role: ${JSON.stringify(change.replacement)}`)
+      .replace(/^source_sha256: .*$/m, `source_sha256: ${JSON.stringify(change.sha256)}`);
+    const documentContent = Buffer.from(document);
+    targets.push(target(root, `.harness/work/${unit.path}`, documentContent, "runtime-state"));
+    unit.sha256 = sha256(documentContent);
+    unit.source_sha256 = change.sha256;
+    const snapshotEntry = (index.snapshot ?? []).find((entry) => entry.id === change.id);
+    if (snapshotEntry) snapshotEntry.sha256 = change.sha256;
+  }
+  targets.push(target(root, ".harness/work/index.json", `${JSON.stringify(index, null, 2)}
+`, "runtime-state"));
+  return { targets, changes };
+}
 async function storageConfig(path, scope) {
   const current = (await exists(path)) ? await readJson(path) : {};
   return { ...current, schema_version: TARGET_VERSION, scope,
@@ -152,7 +220,7 @@ async function buildTargets(discovery, config) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".harness/docs" };
   const nextConfig = transformConfig(config, {
-    seedHarnessSelfTest: await exists(join(discovery.project, "test", "install.test.mjs")),
+    seedHarnessSelfTest: await isHarnessProductRepo(discovery.project),
   });
   const targets = [
     target(discovery.project, ".harness/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
@@ -233,12 +301,13 @@ async function writeBytesAtomic(path, content) {
 
 function randomSuffix() { return randomUUID(); }
 
-async function buildManifest(root, targets) {
+async function buildManifest(root, targets, retirements = []) {
   const path = join(root, ".harness", "manifest.json");
   const manifest = (await exists(path)) ? await readJson(path) : { schema_version: "2.0.0", product: {}, installed_at: new Date().toISOString(), docs_root: ".harness/docs", managed: [] };
   manifest.schema_version = "2.0.0";
   manifest.product = { name: PRODUCT_NAME, version: VERSION };
-  manifest.managed = (manifest.managed ?? []).filter((entry) => !entry.path.startsWith(".harness/runtime/findings/"));
+  const retired = new Set(retirements.filter((entry) => entry.root === root).map((entry) => entry.relative_path));
+  manifest.managed = (manifest.managed ?? []).filter((entry) => !entry.path.startsWith(".harness/runtime/findings/") && !retired.has(entry.path));
   for (const item of targets.filter((candidate) => candidate.root === root && candidate.kind !== "runtime-state")) {
     const digest = sha256(item.content);
     const entry = manifest.managed.find((candidate) => candidate.path === item.relative_path);
@@ -259,14 +328,23 @@ export async function planUpgrade({ project = "." } = {}) {
   // created here: the exact captured set is what gets mirrored.
   const queueSnapshot = await snapshotQueue(discovery.project);
   const curatedWorkspaceExists = await curatedInitiativesWorkspaceExists(discovery.project);
+  const reassigned = await reassignedUnits(discovery.project, { patchWorkspace: curatedWorkspaceExists });
+  targets.push(...reassigned.targets);
   if (!curatedWorkspaceExists) {
-    const workspace = await buildInitiativesWorkspace(discovery.project, queueSnapshot);
+    // El workspace espeja el queue: se regenera desde el snapshot ya reasignado,
+    // no desde el de disco, o el frontmatter conservaría el rol retirado.
+    const patched = { ...queueSnapshot, entries: queueSnapshot.entries.map((entry) => {
+      const change = reassigned.changes.find((candidate) => candidate.id === entry.id);
+      return change ? { ...entry, sha256: change.sha256, item: { ...entry.item, assigned_role: change.replacement } } : entry;
+    }) };
+    const workspace = await buildInitiativesWorkspace(discovery.project, patched);
     for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "harness"));
   }
-  const projectManifest = await buildManifest(discovery.project, targets);
+  const retirements = await retiredRoleFiles(discovery.project);
+  const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".harness/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".harness", "manifest.json"))) {
-    const authorityManifest = await buildManifest(discovery.authority, targets);
+    const authorityManifest = await buildManifest(discovery.authority, targets, retirements);
     targets.push(target(discovery.authority, ".harness/manifest.json", authorityManifest.content, "harness", "authority"));
   }
   const actions = [];
@@ -276,9 +354,13 @@ export async function planUpgrade({ project = "." } = {}) {
     actions.push({ label: item.label, root: item.root, path: item.relative_path, action: before === after ? "noop" : before ? "update" : "create",
       before_sha256: before, after_sha256: after, kind: item.kind });
   }
+  for (const item of retirements) {
+    actions.push({ label: item.label, root: item.root, path: item.relative_path, action: "delete",
+      before_sha256: await currentHash(item.path), after_sha256: null, kind: "harness" });
+  }
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
-  return { ...planBody, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets };
+  return { ...planBody, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -292,7 +374,7 @@ async function createBackup(plan) {
   const backupId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${plan.plan_sha256.slice(0, 12)}`;
   const backupRoot = join(plan.project, ".harness", "runtime", "upgrades", TARGET_VERSION, backupId);
   const entries = [];
-  for (const item of plan._targets) {
+  for (const item of [...plan._targets, ...(plan._retirements ?? [])]) {
     const existed = await exists(item.path);
     const backupPath = join(backupRoot, "raw", item.label, item.relative_path);
     let digest = null;
@@ -306,7 +388,7 @@ async function createBackup(plan) {
       source_sha256: existed ? digest : null, backup_path: existed ? normalized(relative(backupRoot, backupPath)) : null, backup_sha256: digest });
   }
   const body = { schema_version: TARGET_VERSION, backup_id: backupId, project: plan.project, mode: plan.mode,
-    authority_roots: [...new Set(plan._targets.map((item) => resolve(item.root)))].sort(),
+    authority_roots: [...new Set([...plan._targets, ...(plan._retirements ?? [])].map((item) => resolve(item.root)))].sort(),
     migration_plan_sha256: plan.plan_sha256, created_at: new Date().toISOString(), entries };
   const manifest = { ...body, manifest_sha256: sha256(body) };
   await writeJsonAtomic(join(backupRoot, "backup-manifest.json"), manifest);
@@ -400,7 +482,7 @@ export async function verifyBackup(backupRoot, options = {}) {
 
 export async function applyUpgrade({ project = ".", apply = false } = {}) {
   const plan = await planUpgrade({ project });
-  const publicPlan = Object.fromEntries(Object.entries(plan).filter(([key]) => key !== "_targets"));
+  const publicPlan = Object.fromEntries(Object.entries(plan).filter(([key]) => !key.startsWith("_")));
   if (!apply) return publicPlan;
   if (plan.idempotent) return { ...publicPlan, applied: true, idempotent: true, backup: null };
   await assertQueueSnapshot(plan);
@@ -411,6 +493,9 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
       await writeBytesAtomic(item.path, item.content);
       if (sha256(await readFile(item.path)) !== sha256(item.content)) throw new Error(`post-write hash incorrecto: ${item.relative_path}`);
     }
+    // Después de escribir: si algo falla antes, el rollback restaura y estos
+    // ficheros no llegaron a desaparecer.
+    for (const item of plan._retirements ?? []) await rm(item.path, { force: true });
     if (plan._targets.some((item) => item.relative_path === ".harness/work/index.json")) {
       await validateInitiativesWorkspace(plan.project);
     }

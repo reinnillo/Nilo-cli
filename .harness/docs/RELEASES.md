@@ -7,7 +7,9 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-06
 ```
 
-- Candidato actual: `v2.1.6` local; `v2.1.0` a `v2.1.5` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.1.7` local; `v2.1.0` a `v2.1.6` publicados con tag anotado y GitHub Release.
+- 2.1.7 reduce la matriz a 10 roles, anade `architect` y restringe `harness-maintainer` al repositorio del
+  producto. Evidencia: `node --test` 167/167 PASS; `git diff --check` PASS; verificado por inyeccion de fallo.
 - 2.1.6 corrige un defecto introducido en 2.1.0: el runner docker incluido no podía ejecutarse porque no
   declaraba las capacidades de aislamiento que el propio gate exige. Ahora se calculan de la invocación.
 - Evidencia del candidato: `node --test` 160/160 PASS; `git diff --check` PASS; verificado por inyección de

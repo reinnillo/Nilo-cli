@@ -169,9 +169,20 @@ test("package, CLI y manifest comparten una sola version", async (t) => {
 test("el auto-test del Harness sólo se siembra en el repositorio del propio Harness", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "project-harness-selftest-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
+  // Un fichero suelto con ese nombre no basta: un proyecto cualquiera puede
+  // tener su propio test/install.test.mjs y no por eso es el producto.
+  const impostor = join(parent, "impostor");
+  await mkdir(join(impostor, "test"), { recursive: true });
+  await writeFile(join(impostor, "test", "install.test.mjs"), "// homonimo ajeno", "utf8");
+  await applyInstallPlan(await buildInstallPlan({ project: impostor, name: "Impostor" }));
+  assert.deepEqual(JSON.parse(await readFile(join(impostor, ".harness", "config.json"), "utf8")).quality.validations, []);
+
   const root = join(parent, "harness-like");
   await mkdir(join(root, "test"), { recursive: true });
-  await writeFile(join(root, "test", "install.test.mjs"), "// marcador del repositorio del Harness\n", "utf8");
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "test", "install.test.mjs"), "// marcador del repositorio del Harness", "utf8");
+  await writeFile(join(root, "src", "version.mjs"), "export const VERSION = \"0.0.0\";", "utf8");
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "portable-project-harness" }, null, 2), "utf8");
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Harness Like" }));
   const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
   // Categoría `harness`: una prueba de instalación no ejerce ningún camino

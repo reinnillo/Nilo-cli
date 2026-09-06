@@ -41,7 +41,7 @@ test("orchestrator registra una delegación real y su resultado", async (t) => {
   await work(data.root, "WORK-001");
   await startAgentSession({ project: data.root, provider: "codex", sessionId: "chat-002", supportsSubagents: true });
   const delegation = await createDelegation({ project: data.root, sessionId: "chat-002", id: "WORK-001",
-    role: "frontend-developer", agentId: "frontend-01", objective: "Implementar el contrato visual aprobado",
+    role: "developer", agentId: "frontend-01", objective: "Implementar el contrato visual aprobado",
     skillDecision: { mode: "none", reason: "El contrato no necesita una capability adicional." } });
   assert.equal(delegation.status, "DISPATCHED");
   const completed = await completeDelegation({ project: data.root, delegationId: delegation.delegation_id,
@@ -50,7 +50,7 @@ test("orchestrator registra una delegación real y su resultado", async (t) => {
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
-test("product-designer y frontend-developer son roles gobernados", async (t) => {
+test("product-designer y developer son roles gobernados", async (t) => {
   const data = await fixture("design-roles"); t.after(data.cleanup);
   await work(data.root, "DESIGN-001", [".harness/docs/**"], "docs", "product-designer");
   await assert.rejects(claimWorkItem({ project: data.root, id: "DESIGN-001", owner: "dev-01", role: "developer", ttlSeconds: 60 }), /requiere rol product-designer/);
@@ -60,9 +60,12 @@ test("product-designer y frontend-developer son roles gobernados", async (t) => 
   assert.equal((await getWorkItem(data.root, "DESIGN-001")).item.status, "AWAITING_ORCHESTRATOR");
   await releaseClaim({ project: data.root, id: "DESIGN-001", claimId: design.claim_id, owner: "designer-01" });
 
-  await work(data.root, "FRONTEND-001", ["src/ui/**"], "high", "frontend-developer");
-  const frontend = await claimWorkItem({ project: data.root, id: "FRONTEND-001", owner: "frontend-01", role: "frontend-developer", ttlSeconds: 60 });
-  await recordHistory({ project: data.root, id: "FRONTEND-001", role: "frontend-developer", outcome: "COMPLETED",
+  // La unit de interfaz ya no tiene rol propio: lo que cambia entre interfaz y
+  // servidor es el write-set, y eso lo declara la unit, no la matriz.
+  await work(data.root, "FRONTEND-001", ["src/ui/**"], "high", "developer");
+  await assert.rejects(claimWorkItem({ project: data.root, id: "FRONTEND-001", owner: "x", role: "product-designer", ttlSeconds: 60 }), /requiere rol developer/);
+  const frontend = await claimWorkItem({ project: data.root, id: "FRONTEND-001", owner: "frontend-01", role: "developer", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "FRONTEND-001", role: "developer", outcome: "COMPLETED",
     runId: "frontend-run", agentId: "frontend-01", evidence: ["visual and a11y PASS"] });
   assert.equal((await getWorkItem(data.root, "FRONTEND-001")).item.status, "AWAITING_AUDIT");
   await releaseClaim({ project: data.root, id: "FRONTEND-001", claimId: frontend.claim_id, owner: "frontend-01" });

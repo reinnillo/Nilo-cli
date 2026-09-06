@@ -51,7 +51,7 @@ No uses shell implícito ni heredes el entorno completo. Si el aislamiento de re
 ejecuta sólo el proceso explícitamente aprobado y registra `network_enforced=false` en su recibo.
 Inventaría herramientas externas con `connectors:list`; connector desconocido, vencido o con drift queda bloqueado.
 
-Preserva cambios ajenos y respeta el write_set. Product-designer especifica; frontend-developer/developer implementan; auditor certifica sin arreglar;
+Preserva cambios ajenos y respeta el write_set. Architect propone stack y arquitectura; product-designer especifica; developer implementa; auditor certifica sin arreglar;
 orchestrator cierra; security-adversary no implementa fixes. No hagas commit, push, deploy, migraciones
 reales ni acciones destructivas sin autorización explícita.
 
