@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext } from "../src/knowledge.mjs";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "../src/storage.mjs";
-import { approveExecutionProposal, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
+import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "../src/connectors.mjs";
@@ -58,6 +58,29 @@ test("ejecución local exige unit, claim y runner que aísle red, credenciales y
   assert.equal(invoked, false);
   const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: isolatedRunner() });
   assert.equal(run.authorization.mode, "unit-local-isolated"); assert.equal(run.result.exit_code, 0);
+});
+
+test("el runner docker incluido alcanza el carril aislado sin autoridad externa", async (t) => {
+  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-DOCKER");
+  const digest = "b".repeat(64);
+  const config = { execution: { runners: { docker: { enabled: true, executable: "docker",
+    image: `harness-test@sha256:${digest}`, user: "65534:65534", cpus: 1, memory_mb: 512, pids: 64, tmpfs_mb: 16 } } } };
+  const docker = createDockerQualityRunner(config, { invoke: async (executable, args) => {
+    const now = new Date().toISOString();
+    return args[0] === "image"
+      ? { exit_code: 0, stdout: `sha256:${digest}
+`, stderr: "", started_at: now, finished_at: now }
+      : { exit_code: 0, stdout: "", stderr: "", started_at: now, finished_at: now };
+  } });
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-DOCKER",
+    command: "node -e process.exit(0)", ...identity });
+  // Desde que el gate de aislamiento entró en 2.1.0, el runner docker sólo
+  // declaraba enforces_network, así que esto moría en EXTERNAL-AUTHORITY-REQUIRED
+  // y la CLI no expone --grant: no había vía soportada de ejecutarlo.
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: docker });
+  assert.equal(run.authorization.mode, "unit-local-isolated");
+  assert.equal(run.authorization.human_authenticated, false);
+  assert.equal(run.result.exit_code, 0);
 });
 
 test("runner sin aislamiento no puede usar una autorización local implícita", async (t) => {
