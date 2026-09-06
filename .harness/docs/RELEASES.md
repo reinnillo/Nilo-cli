@@ -4,10 +4,14 @@
 DOC-ID: DOC-RELEASES
 STATUS: ACTIVE
 OWNER: Project Harness
-LAST-VERIFIED: 2026-09-05
+LAST-VERIFIED: 2026-09-06
 ```
 
-- Candidato actual: `v2.1.4` local; `v2.1.0` a `v2.1.3` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.1.5` local; `v2.1.0` a `v2.1.4` publicados con tag anotado y GitHub Release.
+- 2.1.5 corrige la selección por categoría del Quality Plan, alinea el criterio de reúso de evidencia entre
+  plan y ejecutor, y genera el contrato de rol dentro del prompt canónico.
+- Evidencia del candidato: `node --test` 154/154 PASS; `git diff --check` PASS; cada cambio verificado
+  además inyectando el fallo que debe detectar y contra la versión sin el arreglo.
 - 2.1.1 añade `quality:validation:*` para declarar validaciones sin dejar el config gestionado en deriva.
 - La clase `release` del plan de ejecución sólo admite operaciones de tag/publicación ligadas al candidato
   exacto y exige aprobación del propietario; este registro no constituye esa aprobación.

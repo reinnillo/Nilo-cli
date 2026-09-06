@@ -4,7 +4,7 @@
 DOC-ID: DOC-CHANGELOG
 STATUS: ACTIVE
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-09-05
+LAST-VERIFIED: 2026-09-06
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
 
@@ -25,6 +25,28 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 ## Proposito
 
 Cambios observables por version.
+
+## 2.1.5
+
+- La selección del Quality Plan deja de ser sólo por categoría y tiene en cuenta el `scope` declarado.
+  Antes, en un monorepo, un diff enteramente dentro de `apps/web` marcaba `required` el E2E de `apps/admin`.
+- Sólo se degrada una validación cuando puede probarse su irrelevancia: su `scope` resuelve a un paquete
+  real del grafo y ese paquete no está en el cierre de afectados, que ya incluye los dependientes. Un scope
+  no resoluble, `.`, una lista, un repositorio de un solo paquete o un diff atribuido al paquete raíz se
+  comportan exactamente como antes. La degradación es a `recommended`, nunca a `prohibited`.
+- Efecto que conviene anticipar: si ninguna validación con scope afectado cubre una categoría obligatoria,
+  el plan queda `CONFIGURATION_REQUIRED` en vez de firmar un PASS con la suite de otro paquete.
+- El plan y el ejecutor comparten `reusableEvidence`. El plan miraba sólo `exit_code === 0`, así que con la
+  evidencia `COVERAGE-UNPROVEN` de 2.1.4 publicaba `must_execute: []` para una validación que el ejecutor sí
+  volvía a correr. Ahora se exige `result_status: "PASS"` explícito: una evidencia que no declara su propio
+  veredicto ya no firma uno.
+- Los prompts canónicos de rol incluyen un bloque de contrato generado desde `.harness/roles/catalog.json`
+  con el contrato, el alcance primario y las prohibiciones del rol. `roles:doctor` lo compara literalmente,
+  así que quitarlo o aflojar una sola prohibición es un error y no un silencio. Antes ninguna prohibición
+  del catálogo aparecía en su prompt y el doctor informaba `ok: true`.
+- El auto-test del repositorio del Harness pasa a categoría `harness` con id `harness-install`. Declarado
+  `e2e` cubría esa obligación de cobertura: un candidato crítico de auth pasaba a `READY` con el hueco de
+  e2e tapado por una prueba de instalación. La migración retira el id anterior.
 
 ## 2.1.4
 
