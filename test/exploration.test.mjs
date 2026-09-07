@@ -140,3 +140,46 @@ test("un .env solo se denuncia si git lo sigue de verdad", async (t) => {
   assert.ok(gap, JSON.stringify(seguido.gaps));
   assert.match(gap.detail, /git sigue 1 fichero\(s\) \.env/);
 });
+
+test("un monorepo con manifiestos por servicio se detecta entero", async (t) => {
+  // Medido sobre una plataforma real de 49 microservicios: tenia
+  // `package-lock.json` en la raiz y ningun `package.json`, asi que mirar solo
+  // la raiz devolvia lenguajes, frameworks, runners y linters vacios y
+  // denunciaba "pruebas sin runner" sobre 103 ficheros de prueba reales.
+  const data = await project({
+    "package-lock.json": { lockfileVersion: 3 },
+    "auth-service/package.json": { name: "auth", dependencies: { express: "4.0.0" }, devDependencies: { jest: "29.0.0" }, scripts: { test: "jest" } },
+    "auth-service/src/index.js": "1",
+    "auth-service/test/auth.test.js": "1",
+    "auth-service/Dockerfile": "FROM node:20",
+    "stock-service/package.json": { name: "stock", dependencies: { fastify: "4.0.0" }, devDependencies: { eslint: "9.0.0" } },
+    "stock-service/src/index.js": "1",
+    "frontend/package.json": { name: "web", dependencies: { next: "14.0.0", react: "18.0.0" } },
+    "frontend/src/app.tsx": "1",
+  }); t.after(data.cleanup);
+
+  const report = await exploreProject(data.root);
+  assert.equal(report.stack.packages, 3, "debe leer los tres manifiestos, no solo la raiz");
+  assert.deepEqual(report.stack.languages, ["javascript"]);
+  assert.deepEqual(report.stack.frameworks.sort(), ["express", "fastify", "next.js", "react"]);
+  assert.deepEqual(report.stack.test_runners, ["jest"]);
+  assert.deepEqual(report.stack.linters, ["eslint"]);
+  // Un Dockerfile por servicio cuenta: la plataforma esta containerizada.
+  assert.equal(report.stack.containerized, true);
+  // Y con runner declarado por servicio, no se denuncia "pruebas sin runner".
+  assert.equal(report.gaps.some((entry) => entry.id === "pruebas-sin-runner"), false, JSON.stringify(report.gaps));
+  assert.equal(report.gaps.some((entry) => entry.id === "sin-linter"), false);
+});
+
+test("una propuesta de hecho sin evidencia no se emite", async (t) => {
+  const data = await project({
+    "package.json": { name: "app" },
+    "src/a.js": "1",
+  }); t.after(data.cleanup);
+  const report = await exploreProject(data.root);
+  // Proponer `stack.containerized: false` con evidencia vacia afirmaba una
+  // ausencia como si fuera un hallazgo.
+  assert.equal(report.stack.containerized, false);
+  assert.equal(report.proposed_facts.some((entry) => entry.key === "stack.containerized"), false);
+  for (const fact of report.proposed_facts) assert.ok(fact.evidence.length, `${fact.key} sin evidencia`);
+});
