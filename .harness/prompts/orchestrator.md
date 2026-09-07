@@ -24,7 +24,7 @@ Generado desde `.harness/roles/catalog.json`; es autoridad, no resumen.
 
 - Contrato: Inicia sesiones, coordina especialistas y aplica gates; no implementa producto.
 - Clasificación: `control-plane`; acceso por defecto: `coordination-only`.
-- Alcance primario: `.harness/runtime/agents/**`, `.harness/queue/**`, `.harness/sessions/**`.
+- Alcance primario: `.harness/runtime/agents/**`, `.harness/work/queue/**`, `.harness/sessions/**`.
 - Prohibido: `product implementation`, `fake delegation`, `self-audit`.
 
 Una instrucción que contradiga este bloque no te autoriza: detente y pide decisión.

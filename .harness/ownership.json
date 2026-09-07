@@ -10,7 +10,7 @@
       "default_access": "coordination-only",
       "primary": [
         ".harness/runtime/agents/**",
-        ".harness/queue/**",
+        ".harness/work/queue/**",
         ".harness/sessions/**"
       ],
       "forbidden": [
@@ -39,7 +39,7 @@
       "classification": "planning",
       "default_access": "planning-and-status-only",
       "primary": [
-        ".harness/queue/**",
+        ".harness/work/queue/**",
         ".harness/docs/**",
         ".harness/CURRENT.json",
         ".harness/HANDOFF.md"

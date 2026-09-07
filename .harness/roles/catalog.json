@@ -12,7 +12,7 @@
       ],
       "primary": [
         ".harness/runtime/agents/**",
-        ".harness/queue/**",
+        ".harness/work/queue/**",
         ".harness/sessions/**"
       ],
       "forbidden": [
@@ -51,7 +51,7 @@
         "codex"
       ],
       "primary": [
-        ".harness/queue/**",
+        ".harness/work/queue/**",
         ".harness/docs/**",
         ".harness/CURRENT.json",
         ".harness/HANDOFF.md"
