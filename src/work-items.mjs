@@ -89,6 +89,10 @@ export function validateWorkItem(value) {
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
   if (item.human_gate !== null && typeof item.human_gate !== "string") throw new Error("work-item.human_gate debe ser string o null");
+  // El historial de correcciones de riesgo es inmutable y sólo crece.
+  if (item.risk_corrections !== undefined && !Array.isArray(item.risk_corrections)) {
+    throw new Error("work-item.risk_corrections debe ser una lista");
+  }
   return item;
 }
 
@@ -235,6 +239,41 @@ export async function reviewWorkItems(project = ".") {
     clean: reviewed.filter((entry) => entry.ok && !entry.advisory.length).length,
     reviews: reviewed.sort((left, right) => left.id.localeCompare(right.id)),
   };
+}
+
+/**
+ * Corrige el riesgo declarado de una unit **dejando constancia**.
+ *
+ * Medido en `products/audit`: 30 units cerradas se declararon por debajo de lo
+ * que su alcance implicaba, y asi esquivaron al auditor. Reescribir su `risk` a
+ * secas haria que el historial afirmara que se gobernaron a ese nivel, cuando no
+ * ocurrio: borraria justo la evidencia de que se esquivo el control.
+ *
+ * Por eso la correccion no sustituye el pasado, lo anota. `risk_corrections`
+ * guarda el valor anterior, el nuevo, quien lo corrigio, cuando y por que. El
+ * registro pasa a decir "se declaro medium y se corrigio despues", que es
+ * verdad, en vez de "siempre fue critical", que no lo es.
+ *
+ * Subir el riesgo no necesita mas que una razon. Bajarlo exige ademas que el
+ * alcance lo sostenga: bajarse el riesgo es como se esquiva al auditor.
+ */
+export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy, reason }) {
+  assertString(id, "id", { pattern: ID });
+  assertString(risk, "risk");
+  assertString(correctedBy, "corrected-by", { min: 2 });
+  assertString(reason, "reason", { min: 12 });
+  if (!RISKS.has(risk)) throw new Error(`work-item.risk desconocido: ${risk}`);
+  const root = await resolveProject(project);
+  const { item } = await getWorkItem(root, id);
+  if (item.risk === risk) throw new Error(`${id} ya está declarado ${risk}`);
+
+  const review = reviewUnitDefinition({ ...item, risk });
+  const lowering = review.blocking.some((entry) => entry.includes("por debajo"));
+  if (lowering) throw new Error(`RISK-CORRECTION-BELOW-SCOPE: ${review.blocking.find((entry) => entry.includes("por debajo"))}`);
+
+  const correction = { from: item.risk, to: risk, corrected_by: correctedBy, reason, corrected_at: now(),
+    status_when_corrected: item.status, derived_risk: review.derived_risk };
+  return updateWorkItem(root, id, { risk, risk_corrections: [...(item.risk_corrections ?? []), correction] });
 }
 
 export const workItemConstants = Object.freeze({ risks: [...RISKS], statuses: [...STATUSES] });
