@@ -9,7 +9,7 @@ import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
 import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
 import { recordHistory } from "../src/history.mjs";
 import { prepareClose } from "../src/close.mjs";
-import { requiredRolesFor, surfacesForPaths, verifyRequiredRoles } from "../src/role-requirements.mjs";
+import { requiredRoleStatus, requiredRolesFor, surfacesForPaths, verifyRequiredRoles } from "../src/role-requirements.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-required-roles-"));
@@ -149,4 +149,33 @@ test("declarar el rol no exime de auditoria si un developer hizo el trabajo", as
   const check = await verifyRequiredRoles(data.root, "UNIT-MIXTA", (await getWorkItem(data.root, "UNIT-MIXTA")).item);
   assert.equal(check.produced_candidate, true);
   assert.deepEqual(check.missing.map((entry) => entry.role), ["auditor"]);
+});
+
+test("work:list y el cierre responden lo mismo sobre el auditor", () => {
+  // Medido en produccion: tres units `high` de planner/architect ya en DONE
+  // seguian anunciando `auditor` obligatorio en work:list, porque esa vista usaba
+  // `requiredRolesFor` (solo riesgo) mientras la exencion vivia en el cierre. Un
+  // agente gasto una investigacion entera buscando la transicion a
+  // AWAITING_AUDIT que nadie le iba a pedir.
+  const item = { risk: "high", status: "READY", write_set: ["src/**"] };
+  const estado = (unit, history) => requiredRoleStatus(unit, history).map((entry) => [entry.role, entry.status]);
+
+  // Sin empezar: hara falta si aparece candidato, asi que ni se exige ni se exime.
+  const fresca = requiredRoleStatus(item, null);
+  assert.deepEqual(fresca.map((entry) => entry.status), ["CONDITIONAL"]);
+  assert.match(fresca[0].condition, /candidato auditable/);
+
+  const conDeveloper = { events: [{ role: "developer" }] };
+  assert.deepEqual(estado(item, conDeveloper), [["auditor", "REQUIRED"]]);
+  assert.deepEqual(estado(item, { events: [{ role: "developer" }, { role: "auditor" }] }), [["auditor", "SATISFIED"]]);
+
+  // Una unit de planner que ya cerro no puede producir candidato nunca: exenta.
+  assert.deepEqual(estado({ ...item, status: "DONE" }, { events: [{ role: "planner" }] }), [["auditor", "EXEMPT"]]);
+  // Pero terminar no exime si el candidato existio.
+  assert.deepEqual(estado({ ...item, status: "DONE" }, conDeveloper), [["auditor", "REQUIRED"]]);
+
+  // security-adversary no es condicional: no depende de que haya candidato.
+  const l5 = requiredRoleStatus({ risk: "l5", status: "READY", write_set: ["src/auth/**"] }, null);
+  assert.deepEqual(l5.map((entry) => [entry.role, entry.status]), [["auditor", "CONDITIONAL"], ["security-adversary", "REQUIRED"]]);
+  assert.equal(l5.find((entry) => entry.role === "security-adversary").condition, undefined);
 });
