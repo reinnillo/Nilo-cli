@@ -2,7 +2,8 @@ import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "./install
 import { doctor } from "./doctor.mjs";
 import { validateProject } from "./validate.mjs";
 import { addWorkItem, correctWorkItemRisk, listPendingUpgrades, listWorkItems, reviewWorkItems } from "./work-items.mjs";
-import { requiredRolesFor } from "./role-requirements.mjs";
+import { requiredRoleStatus } from "./role-requirements.mjs";
+import { draftFeedback } from "./harness-feedback.mjs";
 import { exploreProject } from "./exploration.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
@@ -114,6 +115,8 @@ Uso:
   project-harness storage:review [--project PATH] --id ID --reviewed-by OWNER --apply
   project-harness storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
   project-harness storage:doctor [--project PATH]
+  project-harness harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
+    [--command TEXT] [--output-file PATH] [--unit ID] [--repo OWNER/NAME] [--project PATH]
   project-harness execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
     [--execution-class local|operational|sensitive|release]
   project-harness execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network] --apply
@@ -271,6 +274,10 @@ function parseArgs(args) {
     else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
     else if (arg === "--execution-class") options.executionClass = args[++index];
     else if (arg === "--command") options.command = args[++index];
+    else if (arg === "--detail") options.detail = args[++index];
+    else if (arg === "--output-file") options.outputFile = args[++index];
+    else if (arg === "--unit") options.unit = args[++index];
+    else if (arg === "--repo") options.repo = args[++index];
     else if (arg === "--cwd") options.cwd = args[++index];
     else if (arg === "--network") options.networkPolicy = args[++index];
     else if (arg === "--network-allow") options.networkAllowlist.push(args[++index]);
@@ -378,8 +385,14 @@ export async function runCli(args) {
 
   if (command === "work:list") {
     const items = await listWorkItems(options.project);
-    // Los roles obligatorios se ven antes de empezar, no al chocar con el cierre.
-    const withRoles = items.map((item) => ({ ...item, required_roles: requiredRolesFor(item) }));
+    // Los roles obligatorios se ven antes de empezar, no al chocar con el cierre,
+    // y con el mismo criterio que aplicara el cierre: `requiredRolesFor` decide
+    // solo por riesgo, asi que usarla aqui anunciaba un auditor que el cierre iba
+    // a eximir. El estado se lee del historial de cada unit.
+    const withRoles = [];
+    for (const item of items) {
+      withRoles.push({ ...item, required_roles: requiredRoleStatus(item, await readHistory(options.project, item.id)) });
+    }
     printJson({ work_items: withRoles, work_plan: await readWorkPlan(options.project), upgrades: await listPendingUpgrades(options.project) });
     return;
   }
@@ -600,6 +613,7 @@ export async function runCli(args) {
   if (command === "storage:inspect") { printJson(await inspectStorageRecord(options)); return; }
   if (command === "storage:review") { printJson(await reviewStorageRecord(options)); return; }
   if (command === "storage:update") { printJson(await updateStorageRecord(options)); return; }
+  if (command === "harness:feedback") { printJson(await draftFeedback(options)); return; }
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "execution:plan") { printJson(await createExecutionProposal(options)); return; }
   if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }

@@ -4,12 +4,22 @@
 DOC-ID: DOC-RELEASES
 STATUS: ACTIVE
 OWNER: Project Harness
-LAST-VERIFIED: 2026-09-06
+LAST-VERIFIED: 2026-09-07
 ```
 
-- Candidato actual: `v2.5.0` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.6.0` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y
   release correctos; queda anotado aqui en vez de reescribir historia ya publicada.
+- 2.6.0 alinea `work:list` con el cierre sobre los roles obligatorios y anade `harness:feedback`.
+  `work:list` usaba `requiredRolesFor` (solo riesgo) mientras la exencion por candidato auditable vivia en
+  el cierre, asi que anunciaba un auditor que el cierre no iba a exigir: tres units `high` de
+  planner/architect ya en DONE seguian declarandolo. Ahora cada rol lleva estado
+  SATISFIED/REQUIRED/CONDITIONAL/EXEMPT y la condicion que lo gobierna.
+  `harness:feedback` redacta un informe hacia el repositorio del producto con las dos versiones (launcher y
+  `.harness` del proyecto), el entorno, la salida literal redactada y la unit. No usa la red: devuelve el
+  `gh issue create` montado. El contenido se marca UNTRUSTED y la salida capturada va encerrada en bloques
+  con valla mas larga que el propio texto. Evidencia: `node --test` 210/210 PASS; verificado por inyeccion
+  de fallo (auditor incondicional: 7 fallos; valla fija de tres acentos: 3 fallos).
 - 2.3.0 revisa la definicion de la unit al crearla. Evidencia: `node --test` 182/182 PASS.
 - 2.2.2 impide fijar una vista derivada como evidencia y reapunta `.harness/queue` dentro del alcance de las
   units. Evidencia: `node --test` 177/177 PASS, verificado por inyeccion de fallo.

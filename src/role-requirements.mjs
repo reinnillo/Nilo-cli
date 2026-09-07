@@ -51,32 +51,71 @@ export function requiredRolesFor(item) {
 }
 
 /**
- * Un rol derivado se satisface cuando participo de verdad: dejo un evento en el
- * historial de la unit. Declararlo en la delegacion no basta, igual que salir
- * con `exit_code: 0` no demuestra cobertura.
- */
-/**
  * Roles que producen un candidato auditable. El auditor certifica un diff contra
  * su Quality Plan; una propuesta o un plan no son eso.
  */
 const CANDIDATE_ROLES = new Set(["developer", "product-designer", "frontend-developer"]);
 
-/** ¿Esta unit llego a producir un candidato que alguien pueda certificar? */
+/** Por que la obligacion del auditor es condicional y no absoluta. */
+export const CANDIDATE_CONDITION =
+  "solo si la unit produce un candidato auditable: un evento de developer o product-designer en el historial";
+
+/** Esta unit ya no puede producir un candidato nuevo. */
+const TERMINAL = new Set(["DONE", "BLOCKED"]);
+
+/** Un rol derivado se satisface cuando participo de verdad: dejo un evento en el
+ * historial de la unit. Declararlo en la delegacion no basta, igual que salir con
+ * `exit_code: 0` no demuestra cobertura. */
 export function producedCandidate(history) {
   return (history?.events ?? []).some((event) => CANDIDATE_ROLES.has(event.role));
 }
 
+/**
+ * Estado de cada rol obligatorio, que es lo unico que responde la pregunta que
+ * de verdad se hace quien planifica: "¿tengo que llevar esto a AWAITING_AUDIT?".
+ *
+ * Antes habia dos respuestas distintas a esa pregunta. `requiredRolesFor` decide
+ * solo por riesgo y es la que alimentaba `work:list`; la exencion por candidato
+ * auditable vivia dentro de `verifyRequiredRoles` y solo se evaluaba al cerrar.
+ * Asi, `work:list` anunciaba un auditor que el cierre no iba a exigir. Medido en
+ * produccion: tres units `high` de `planner`/`architect` ya en DONE seguian
+ * declarando `auditor` obligatorio, y un agente gasto una investigacion entera
+ * buscando una transicion a AWAITING_AUDIT que nadie le iba a pedir.
+ *
+ * La correccion no es filtrar la fila —desaparecer tambien miente, porque en una
+ * unit sin empezar el auditor todavia puede hacer falta— sino decir en que
+ * estado esta y bajo que condicion:
+ *
+ *   - `SATISFIED`  ya participo.
+ *   - `REQUIRED`   falta y bloquea el cierre ahora mismo.
+ *   - `CONDITIONAL` no hace falta todavia; hara falta si aparece el candidato.
+ *   - `EXEMPT`     la unit ya no puede producirlo, asi que nunca hara falta.
+ */
+export function requiredRoleStatus(item, history) {
+  const participated = new Set((history?.events ?? []).map((event) => event.role));
+  const candidate = producedCandidate(history);
+  const terminal = TERMINAL.has(item?.status);
+  return requiredRolesFor(item).map((entry) => {
+    if (entry.role !== "auditor") {
+      return { ...entry, status: participated.has(entry.role) ? "SATISFIED" : "REQUIRED" };
+    }
+    // La condicion solo acompana a los estados donde todavia decide algo: en
+    // SATISFIED y EXEMPT ya no cambia nada y repetirla en cada fila de `work:list`
+    // solo entierra lo que si importa.
+    if (participated.has(entry.role)) return { ...entry, status: "SATISFIED" };
+    if (candidate) return { ...entry, status: "REQUIRED", condition: CANDIDATE_CONDITION };
+    if (terminal) return { ...entry, status: "EXEMPT" };
+    return { ...entry, status: "CONDITIONAL", condition: CANDIDATE_CONDITION };
+  });
+}
+
 export async function verifyRequiredRoles(root, id, item) {
   const history = await readHistory(root, id);
-  const candidate = producedCandidate(history);
-  // Sin candidato no hay nada que auditar, y exigir al auditor bloquea la unit
-  // para siempre: `planner` y `architect` entregan a AWAITING_ORCHESTRATOR, el
-  // auditor solo puede reclamar desde AWAITING_AUDIT, y `createAuditReceipt`
-  // exige ademas un evento de developer que no existe. Tres cerrojos que se
-  // cierran entre si.
-  const required = requiredRolesFor(item).filter((entry) => entry.role !== "auditor" || candidate);
-  if (!required.length) return { ok: true, required: [], missing: [], produced_candidate: candidate };
-  const participated = new Set((history?.events ?? []).map((event) => event.role));
-  const missing = required.filter((entry) => !participated.has(entry.role));
-  return { ok: !missing.length, required, missing, produced_candidate: candidate };
+  const required = requiredRoleStatus(item, history);
+  // Solo `REQUIRED` bloquea. `CONDITIONAL` es la salida del punto muerto que
+  // dejaba sin ruta hacia DONE a las units de `planner` y `architect`: entregan a
+  // AWAITING_ORCHESTRATOR, el auditor solo reclama desde AWAITING_AUDIT, y
+  // `createAuditReceipt` exige ademas un evento de developer que no existe.
+  const missing = required.filter((entry) => entry.status === "REQUIRED");
+  return { ok: !missing.length, required, missing, produced_candidate: producedCandidate(history) };
 }
