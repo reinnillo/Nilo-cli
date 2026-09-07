@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, resolveProject } from "./paths.mjs";
+import { git } from "./git.mjs";
 
 /**
  * Exploración de un proyecto que ya está en producción.
@@ -112,7 +113,16 @@ export async function exploreProject(project = ".") {
   const testFiles = files.filter((path) => /(^|\/)(tests?|__tests__|spec)\//.test(path)
     || /\.(test|spec)\.[a-z]+$/.test(path) || /(^|\/)test_[^/]+\.py$/.test(path));
   const workflows = files.filter((path) => path.startsWith(".github/workflows/"));
-  const committedEnv = files.filter((path) => /(^|\/)\.env(\.|$)/.test(path) && !/\.example$|\.sample$|\.template$/.test(path));
+  // Un `.env` en disco no es un secreto filtrado: casi siempre esta ignorado y
+  // asi debe estar. Medido al estrenar esto contra los 5 proyectos reales: los 9
+  // ficheros .env encontrados estaban correctamente fuera de git, y la alerta
+  // salto en los 5. Una alerta de seguridad que grita sin motivo enseña a
+  // ignorarla, asi que se comprueba si git los sigue de verdad.
+  const envFiles = files.filter((path) => /(^|\/)\.env(\.|$)/.test(path) && !/\.example$|\.sample$|\.template$/.test(path));
+  const isRepository = git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true";
+  const trackedEnv = isRepository
+    ? envFiles.filter((path) => git(root, ["ls-files", "--error-unmatch", "--", path], { optional: true }) !== null)
+    : [];
 
   const stack = {
     languages, package_managers: packageManagers, frameworks, test_runners: testRunners, linters,
@@ -132,7 +142,8 @@ export async function exploreProject(project = ".") {
   if (!linters.length) gap("sin-linter", "no hay linter declarado ni configurado");
   if (languages.includes("typescript") && !stack.typescript_strict) gap("typescript-no-estricto", "tsconfig.json sin compilerOptions.strict");
   if (!packageManagers.length && manifest) gap("sin-lockfile", "hay package.json pero ningún lockfile: las dependencias no están fijadas");
-  if (committedEnv.length) gap("env-versionado", `hay ${committedEnv.length} fichero(s) .env en el árbol: revisa si contienen secretos`);
+  if (trackedEnv.length) gap("env-versionado", `git sigue ${trackedEnv.length} fichero(s) .env: ${trackedEnv.join(", ")}. Revisa si contienen secretos`);
+  else if (!isRepository && envFiles.length) gap("env-sin-control-de-versiones", `hay ${envFiles.length} fichero(s) .env y el proyecto no es un repositorio git: no se puede comprobar si estan ignorados`);
   if (!some((path) => /^(readme|README)/.test(path))) gap("sin-readme", "no hay README en la raíz");
   if (!has("SECURITY.md") && !has(".github/SECURITY.md")) gap("sin-politica-seguridad", "no hay SECURITY.md");
 
@@ -159,7 +170,9 @@ export async function exploreProject(project = ".") {
       test_files: testFiles.length,
       ci_workflows: workflows.length,
       scripts: Object.keys(scripts).sort(),
-      committed_env_files: committedEnv,
+      env_files: envFiles,
+      tracked_env_files: trackedEnv,
+      git_repository: isRepository,
     },
     gaps,
     proposed_facts,
