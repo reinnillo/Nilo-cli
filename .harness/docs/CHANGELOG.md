@@ -26,6 +26,34 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.2.0
+
+Cambio de almacenamiento. La unit deja de vivir en `.harness/queue/<ID>.json` y pasa a vivir dentro de la
+jerarquia:
+
+```
+.harness/work/queue/<INICIATIVA>/initiative.json
+.harness/work/queue/<INICIATIVA>/units/<slug>.json
+```
+
+- **`queue/` se elimina literalmente**, ficheros y directorio. `initiatives/` se renombra a `queue/` y sus
+  documentos pasan de Markdown con frontmatter a JSON.
+- Habia **dos copias del mismo dato con una sola autoridad**: la unit en `queue/` y su espejo en Markdown.
+  El espejo solo se regeneraba al migrar, asi que se pudria en silencio; medido en produccion, un proyecto
+  tenia 1 unit en el indice contra 7 en el queue. Ahora hay una sola copia y el indice vuelve a ser una
+  vista derivada: la clase entera de deriva desaparece porque ya no hay dos fuentes que puedan discrepar.
+- **El nombre del fichero es una etiqueta, no la identidad.** Es el id en minusculas, cortado en frontera de
+  segmento a 40 caracteres y desambiguado de forma estable cuando hace falta. La identidad sigue siendo el
+  campo `id` de dentro, asi que el listado recorre el arbol y lee el id de cada fichero: renombrar un
+  fichero no pierde la unit.
+- La agrupacion en iniciativas vive ahora en el arbol de directorios, no en un fichero regenerable. Por eso
+  el indice puede reconstruirse siempre sin destruir curacion, y desaparece la rama "workspace curado" que
+  bloqueaba upgrades.
+- La migracion mueve las units conservando la agrupacion del indice anterior, reasigna de paso cualquier rol
+  retirado, y retira el `queue/` legacy y el arbol Markdown. Todo respaldado: el rollback lo devuelve.
+- `validateInitiativesWorkspace` deja de comparar espejos y comprueba lo unico que queda verificable: que el
+  indice apunte al fichero correcto, sin modificar y con el estado al dia.
+
 ## 2.1.9
 
 - **`harness-maintainer` se retira.** Restringirlo al repositorio del producto (2.1.7) no bastaba: mientras
