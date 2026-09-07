@@ -2,7 +2,7 @@
   "schema_version": "2.0.0",
   "product": {
     "name": "portable-project-harness",
-    "version": "2.3.0"
+    "version": "2.3.1"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
   "docs_root": ".harness/docs",
@@ -504,7 +504,7 @@
     },
     {
       "path": ".harness/schema/work-item.schema.json",
-      "sha256": "76c3c48382659e6ed4d911cb25a06397541652ea837c1714142d46ae1e928cd6",
+      "sha256": "c7e1acc3aa3a7296fd540712115ab688076a9f4865765e98d44690b7834abbfb",
       "kind": "harness"
     },
     {
