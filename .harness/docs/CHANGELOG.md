@@ -26,6 +26,18 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.3.1
+
+- `work:risk` corrige el riesgo declarado de una unit **dejando constancia**. Medido en `products/audit`:
+  30 units cerradas se declararon por debajo de lo que su alcance implicaba, y asi esquivaron al auditor.
+  Reescribir su `risk` a secas haria que el historial afirmara que se gobernaron a ese nivel, cuando no
+  ocurrio: borraria justo la evidencia de que se esquivo el control.
+- `risk_corrections` guarda valor anterior, nuevo, autor, razon, fecha y el estado de la unit al corregir.
+  El registro pasa a decir "se declaro medium y se corrigio despues", que es verdad.
+- Subir el riesgo solo exige autor y razon. Bajarlo exige ademas que el alcance lo sostenga, y falla con
+  `RISK-CORRECTION-BELOW-SCOPE`: bajarse el riesgo es como se esquiva al auditor.
+- `l5` no se alcanza corrigiendo el riesgo: sigue exigiendo perfil de seguridad completo.
+
 ## 2.3.0
 
 Unit bien definida desde el inicio. Medido sobre las 158 units del servidor antes de escribir esto:
