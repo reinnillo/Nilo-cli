@@ -2,7 +2,7 @@
   "schema_version": "2.0.0",
   "product": {
     "name": "portable-project-harness",
-    "version": "2.2.0"
+    "version": "2.2.1"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
   "docs_root": ".harness/docs",
@@ -24,7 +24,7 @@
     },
     {
       "path": ".harness/config.json",
-      "sha256": "f2a6eb9d5c44604dc0d7686efe9ef878b385c2d13afbd3b03c0058811adb8f4d",
+      "sha256": "a1b6f8f5b979ab8852b7bad024ed31225c63f1c01d970e70a18c16513238b493",
       "kind": "harness"
     },
     {
@@ -530,16 +530,6 @@
     {
       "path": ".harness/UPGRADES.md",
       "sha256": "7f5159005e67890a7c8decc08dce42d70e56731a5e72a0b0c7ffd7103243097e",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/work/index.json",
-      "sha256": "29101898d0a0244f89e2a67fab69c14bafc753b1d5643100e25cebd81d764ee5",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/work/snapshot.json",
-      "sha256": "d78123aecaf278b8c3a6ccc3917f55b397a7afdc79ae3fcf09c3d1ad1fc17e0e",
       "kind": "harness"
     },
     {
