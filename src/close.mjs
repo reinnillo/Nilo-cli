@@ -10,6 +10,7 @@ import { recordHistory } from "./history.mjs";
 import { generateCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
 import { verifySessionReceipts } from "./receipts.mjs";
+import { verifyRequiredRoles } from "./role-requirements.mjs";
 
 async function latestReceiptHash(paths) {
   if (!(await exists(paths.sessions))) return null;
@@ -43,6 +44,13 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   for (const entry of findingReport.findings) {
     findings.push({ path: entry.path, sha256: sha256(await readFile(underRoot(root, entry.path))) });
   }
+  // Un rol derivado del riesgo y del write-set tiene que haber participado de
+  // verdad, no haber sido declarado. Sin esto, la matriz de roles depende de que
+  // el orquestador se acuerde.
+  const roles = await verifyRequiredRoles(root, id, item);
+  if (!roles.ok) {
+    throw new Error(`Cierre rechazado por roles obligatorios sin participacion: ${roles.missing.map((entry) => `${entry.role} (${entry.reason})`).join("; ")}`);
+  }
   let audit = null;
   if (["high", "critical", "l5"].includes(item.risk)) {
     if (!auditReceipt) throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
@@ -57,6 +65,7 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     owner,
     claim_id: claimId,
     expected: await currentSnapshot(root, id),
+    required_roles: roles.required,
     audit,
     findings,
     finding_warnings: findingReport.warnings,
