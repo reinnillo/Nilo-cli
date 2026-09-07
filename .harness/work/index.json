@@ -66,7 +66,7 @@
     {
       "id": "PATCH-2.0.2",
       "file": "queue/UNASSIGNED/units/patch-2-0-2.json",
-      "sha256": "fe9336ede058dca6b34efd65696bcd87001204f501779fef1238ce5e8bc6575b"
+      "sha256": "1def382863ca8637b926944d5be1c241ead1a12be0cb35907e566f8bbe0952ea"
     },
     {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
@@ -467,7 +467,7 @@
       "id": "PATCH-2.0.2",
       "title": "Certificar ejecuciones de calidad con runner Docker opcional que demuestre red denegada y corregir el binding claim/aprobación y receipts audit FAIL",
       "path": "queue/UNASSIGNED/units/patch-2-0-2.json",
-      "sha256": "fe9336ede058dca6b34efd65696bcd87001204f501779fef1238ce5e8bc6575b",
+      "sha256": "1def382863ca8637b926944d5be1c241ead1a12be0cb35907e566f8bbe0952ea",
       "status": "AWAITING_AUDIT",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",

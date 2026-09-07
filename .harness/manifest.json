@@ -2,7 +2,7 @@
   "schema_version": "2.0.0",
   "product": {
     "name": "portable-project-harness",
-    "version": "2.2.1"
+    "version": "2.2.2"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
   "docs_root": ".harness/docs",

@@ -21,7 +21,7 @@
     ".harness/config.json",
     ".harness/docs",
     ".harness/manifest.json",
-    ".harness/queue/PATCH-2.0.2.json",
+    ".harness/work/queue/PATCH-2.0.2.json",
     ".harness/schema",
     "README.md",
     "src/agents.mjs",
