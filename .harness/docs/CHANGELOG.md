@@ -26,6 +26,24 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.2.2
+
+Cierra los dos residuos que quedaron tras migrar los 9 proyectos.
+
+- **Una vista derivada no puede fijarse como evidencia de un finding.** `.harness/work/index.json` y
+  `snapshot.json` los regenera el Harness en cada upgrade, asi que pinear su sha256 no prueba nada y produce
+  un fallo que nadie puede resolver. Caso real: un finding de `products/audit` lo fijo y dejo el proyecto en
+  FAIL permanente, con la evidencia ya desactualizada antes de que ninguna migracion la tocara. Crear un
+  finding con esa evidencia se rechaza con `DERIVED-VIEW-NOT-EVIDENCE`.
+- Una evidencia derivada ya fijada por una version anterior deja de bloquear y pasa a warning explicito
+  (`no verificable por ser una vista derivada`). Es un aflojamiento acotado y deliberado: se aplica **solo**
+  a los ficheros que el propio Harness declara derivados; cualquier otra deriva de evidencia sigue
+  bloqueando igual. Un proyecto en rojo permanente entrena a ignorar los FAIL, que es peor que clasificar
+  bien.
+- La migracion reapunta `.harness/queue` dentro del `read_set` y el `write_set` de las units. Varias units
+  de `products/audit` lo declaraban en su alcance, y un alcance que apunta a un directorio inexistente no
+  acota nada. No se toca ningun otro campo de la unit.
+
 ## 2.2.1
 
 Dos defectos que 2.2.0 introdujo y que detectaron los verificadores tras desplegarlo en los 9 proyectos.

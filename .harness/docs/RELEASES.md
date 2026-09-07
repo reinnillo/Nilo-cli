@@ -7,7 +7,9 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-06
 ```
 
-- Candidato actual: `v2.2.1` local; `v2.1.0` a `v2.2.0` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.2.2` local; `v2.1.0` a `v2.2.1` publicados con tag anotado y GitHub Release.
+- 2.2.2 impide fijar una vista derivada como evidencia y reapunta `.harness/queue` dentro del alcance de las
+  units. Evidencia: `node --test` 177/177 PASS, verificado por inyeccion de fallo.
 - 2.2.1 corrige dos defectos de 2.2.0 detectados al verificar el despliegue: el manifest gestionaba vistas
   derivadas y la migracion dejaba `paths.queue` apuntando al directorio eliminado.
 - 2.2.0 mueve la unit dentro de la jerarquia y elimina `.harness/queue/`. Es un cambio de almacenamiento:
