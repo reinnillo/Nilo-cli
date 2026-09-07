@@ -30,6 +30,8 @@ import { git } from "./git.mjs";
 const SKIP = new Set([".git", "node_modules", ".next", "dist", "build", "coverage", "vendor",
   "__pycache__", ".venv", "venv", "target", ".harness"]);
 const MAX_ENTRIES = 4000;
+// Un monorepo grande puede tener decenas de manifiestos; se leen acotados.
+const MAX_MANIFESTS = 200;
 
 /** Recorrido acotado: un proyecto en produccion puede ser enorme. */
 async function walk(root) {
@@ -89,14 +91,30 @@ export async function exploreProject(project = ".") {
   const root = await resolveProject(project);
   const files = await walk(root);
   const fileSet = new Set(files);
-  const has = (path) => fileSet.has(path);
   const some = (predicate) => files.some(predicate);
+  const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 
-  const manifest = await readJsonSafe(root, "package.json");
-  const dependencies = manifest
-    ? { ...manifest.dependencies, ...manifest.devDependencies, ...manifest.peerDependencies, ...manifest.optionalDependencies }
-    : {};
-  const scripts = manifest?.scripts ?? {};
+  // Una plataforma real casi nunca tiene un solo manifiesto en la raiz. Medido
+  // sobre un monorepo de 49 microservicios: tenia `package-lock.json` en la raiz
+  // pero ningun `package.json`, asi que mirar solo la raiz devolvia lenguajes,
+  // frameworks, runners y linters vacios, y denunciaba "pruebas sin runner"
+  // sobre 103 ficheros de prueba cuyos runners estaban declarados por servicio.
+  // Un marcador cuenta este donde este.
+  const has = (path) => fileSet.has(path) || files.some((entry) => base(entry) === path);
+
+  const manifestPaths = files.filter((path) => base(path) === "package.json").slice(0, MAX_MANIFESTS);
+  const manifests = [];
+  for (const path of manifestPaths) {
+    const value = await readJsonSafe(root, path);
+    if (value) manifests.push({ path, value });
+  }
+  const dependencies = {};
+  const scripts = {};
+  for (const { value } of manifests) {
+    Object.assign(dependencies, value.dependencies, value.devDependencies, value.peerDependencies, value.optionalDependencies);
+    Object.assign(scripts, value.scripts);
+  }
+  const manifest = manifests.find((entry) => entry.path === "package.json")?.value ?? null;
   const hasDependency = (name) => Object.hasOwn(dependencies, name);
 
   const languages = [...new Set(detect(LANGUAGE_MARKERS, has))];
@@ -127,7 +145,8 @@ export async function exploreProject(project = ".") {
   const stack = {
     languages, package_managers: packageManagers, frameworks, test_runners: testRunners, linters,
     workspaces: Array.isArray(manifest?.workspaces) ? manifest.workspaces : (manifest?.workspaces?.packages ?? []),
-    containerized: has("Dockerfile") || has("docker-compose.yml") || has("compose.yaml"),
+    packages: manifests.length,
+    containerized: some((path) => ["Dockerfile", "docker-compose.yml", "compose.yaml", "Containerfile"].includes(base(path))),
     typescript_strict: (await readJsonSafe(root, "tsconfig.json"))?.compilerOptions?.strict === true,
   };
 
@@ -150,12 +169,21 @@ export async function exploreProject(project = ".") {
   // Propuestas, no hechos. Publicarlos exige `knowledge:fact:publish` con
   // aprobación del propietario: la exploración observa, no decide.
   const proposed_facts = [];
-  const propose = (key, value, evidence) => { if (value !== null && value !== undefined && (!Array.isArray(value) || value.length)) proposed_facts.push({ key, value, evidence }); };
-  propose("stack.languages", languages, LANGUAGE_MARKERS.filter(([marker]) => has(marker)).map(([marker]) => marker));
-  propose("stack.package_manager", packageManagers[0] ?? null, PACKAGE_MANAGERS.filter(([marker]) => has(marker)).map(([marker]) => marker));
-  propose("stack.frameworks", frameworks, ["package.json"]);
-  propose("stack.test_runners", testRunners, ["package.json"]);
-  propose("stack.containerized", stack.containerized, ["Dockerfile", "docker-compose.yml"].filter(has));
+  // Sin evidencia no hay propuesta. Proponer `stack.containerized: false` con
+  // `evidence: []` afirmaba una ausencia como si fuera un hallazgo, y en un
+  // monorepo esa ausencia era ademas falsa.
+  const propose = (key, value, evidence) => {
+    if (value === null || value === undefined) return;
+    if (Array.isArray(value) && !value.length) return;
+    if (!evidence.length) return;
+    proposed_facts.push({ key, value, evidence });
+  };
+  propose("stack.languages", languages, files.filter((path) => LANGUAGE_MARKERS.some(([marker]) => base(path) === marker)).slice(0, 8));
+  propose("stack.package_manager", packageManagers[0] ?? null, files.filter((path) => PACKAGE_MANAGERS.some(([marker]) => base(path) === marker)).slice(0, 8));
+  propose("stack.frameworks", frameworks, manifestPaths.slice(0, 8));
+  propose("stack.test_runners", testRunners, manifestPaths.slice(0, 8));
+  propose("stack.containerized", stack.containerized || null,
+    files.filter((path) => ["Dockerfile", "docker-compose.yml", "compose.yaml", "Containerfile"].includes(base(path))).slice(0, 8));
 
   return {
     schema_version: "1.0.0",

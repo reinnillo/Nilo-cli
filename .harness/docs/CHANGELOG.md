@@ -26,6 +26,21 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.4.2
+
+`project:explore` miraba solo la raiz del proyecto, y una plataforma real casi nunca tiene ahi su unico
+manifiesto.
+
+- Medido sobre un monorepo de **49 microservicios**: tenia `package-lock.json` en la raiz y **ningun**
+  `package.json`, asi que el informe devolvia `languages: []`, `frameworks: []`, `test_runners: []`,
+  `linters: []` y `scripts: []`, y denunciaba `pruebas-sin-runner` sobre **103 ficheros de prueba** cuyos
+  runners estaban declarados por servicio. Tambien decia `containerized: false` en una plataforma que casi
+  con seguridad tiene un Dockerfile por servicio.
+- Ahora un marcador cuenta este donde este: los manifiestos se leen en todo el arbol (acotados a 200) y sus
+  dependencias y scripts se agregan. El informe publica `stack.packages` para que se vea que es un monorepo.
+- **Sin evidencia no hay propuesta de hecho.** Se proponia `stack.containerized: false` con `evidence: []`,
+  que afirmaba una ausencia como si fuera un hallazgo y ademas era falsa en ese monorepo.
+
 ## 2.4.1
 
 - El hueco `env-versionado` solo se declara si **git sigue el fichero de verdad**. La version anterior
