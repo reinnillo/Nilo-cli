@@ -26,6 +26,27 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.9
+
+- **`harness-maintainer` se retira.** Restringirlo al repositorio del producto (2.1.7) no bastaba: mientras
+  el rol existiera seguia siendo un rol capaz de escribir `.harness/**` entero, y su uso medido estaba 17 de
+  17 veces en proyectos consumidores. La matriz queda en 9 roles.
+- No orfana nada. En el repositorio del producto el codigo del Harness *es* el producto, asi que lo cubre
+  `developer` con el write-set que declare la unit. En un consumidor cada zona de `.harness/**` ya tenia un
+  rol mas estrecho: queue y docs de `planner`, capabilities de `skill-curator`, runtime de agentes del
+  `orchestrator`, evidencia de `auditor` y `debugger`. La migracion reasigna sus units a `developer`.
+- **Roles obligatorios derivados del riesgo y del write-set.** Nada decidia cuando hacia falta un rol, y la
+  reparticion medida lo mostraba: 90 delegaciones a developer, 10 a auditor, 1 a product-designer. Ahora
+  `work:list` publica `required_roles` por unit y el cierre los exige.
+- Un rol derivado se satisface **participando** —dejando evento en el historial de la unit—, no
+  declarandose en la delegacion.
+- La derivacion es deliberadamente delgada: `docs`, `low` y `medium` no obligan a nadie. Los gates
+  anteriores de este arnes se apagaron por friccion, y un gate apagado no protege nada. `high` y `critical`
+  exigen `auditor`; `l5` exige ademas `security-adversary`, que sigue fuera del desarrollo diario.
+- Cierra un agujero real: en una unit `l5` con fase `discovery` nada impedia que el trabajo lo hiciera
+  `developer` y lo certificara `auditor` sin que `security-adversary` la mirara nunca. Para `auditor` en
+  riesgo alto la maquina de estados ya garantizaba la participacion; ahi el gate es explicitud, no arreglo.
+
 ## 2.1.8
 
 - El workspace de iniciativas espeja el queue, pero `validateInitiativesWorkspace` solo se ejecutaba al

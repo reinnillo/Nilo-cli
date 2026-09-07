@@ -7,7 +7,9 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-06
 ```
 
-- Candidato actual: `v2.1.8` local; `v2.1.0` a `v2.1.7` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.1.9` local; `v2.1.0` a `v2.1.8` publicados con tag anotado y GitHub Release.
+- 2.1.9 retira `harness-maintainer` (matriz de 9) y deriva los roles obligatorios del riesgo y el write-set,
+  exigiendolos en el cierre. Evidencia: `node --test` 172/172 PASS; verificado por inyeccion de fallo.
 - 2.1.8 desbloquea el upgrade en los dos proyectos cuyo espejo de iniciativas llevaba desviado desde antes,
   y hace visible esa deriva en `workspace_drift`. Evidencia: `node --test` 168/168 PASS.
 - 2.1.7 reduce la matriz a 10 roles, anade `architect` y restringe `harness-maintainer` al repositorio del
