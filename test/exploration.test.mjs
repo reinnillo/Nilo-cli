@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -30,9 +31,12 @@ test("un proyecto en produccion sin pruebas ni CI declara sus huecos", async (t)
   assert.ok(gaps.includes("sin-ci"), gaps.join(", "));
   assert.ok(gaps.includes("sin-linter"), gaps.join(", "));
   assert.ok(gaps.includes("sin-readme"), gaps.join(", "));
-  // Un .env versionado es exactamente lo que hay que ver antes de adoptar.
-  assert.ok(gaps.includes("env-versionado"), gaps.join(", "));
-  assert.deepEqual(report.observed.committed_env_files, [".env"]);
+  // El fichero existe, pero el proyecto no es un repositorio: no se puede
+  // afirmar que este versionado, y no se afirma.
+  assert.deepEqual(report.observed.env_files, [".env"]);
+  assert.deepEqual(report.observed.tracked_env_files, []);
+  assert.equal(gaps.includes("env-versionado"), false, "sin git no se puede afirmar que este versionado");
+  assert.ok(gaps.includes("env-sin-control-de-versiones"), gaps.join(", "));
 
   assert.deepEqual(report.stack.languages, ["javascript"]);
   assert.deepEqual(report.stack.package_managers, ["npm"]);
@@ -60,7 +64,7 @@ test("lo que el proyecto sí tiene deja de reportarse como hueco", async (t) => 
   assert.equal(report.observed.ci_workflows, 1);
   assert.equal(report.observed.test_files, 1);
   // `.env.example` no es un secreto versionado.
-  assert.deepEqual(report.observed.committed_env_files, []);
+  assert.deepEqual(report.observed.env_files, []);
 });
 
 test("la exploracion observa y propone, nunca decide", async (t) => {
@@ -107,4 +111,32 @@ test("el recorrido ignora node_modules y no se sale del proyecto", async (t) => 
   }); t.after(data.cleanup);
   const report = await exploreProject(data.root);
   assert.equal(report.observed.test_files, 0, "una prueba de una dependencia no cuenta como prueba del proyecto");
+});
+
+test("un .env solo se denuncia si git lo sigue de verdad", async (t) => {
+  const data = await project({
+    "package.json": { name: "app" },
+    ".gitignore": ".env\n",
+    ".env": "SECRET=1",
+    "src/a.js": "1",
+  }); t.after(data.cleanup);
+  const git = (args) => execFileSync("git", args, { cwd: data.root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+
+  // Ignorado: es lo correcto y no debe alertar. Medido contra 5 proyectos
+  // reales, los 9 ficheros .env encontrados estaban asi, y la version anterior
+  // gritaba en los 5.
+  const ignorado = await exploreProject(data.root);
+  assert.deepEqual(ignorado.observed.env_files, [".env"]);
+  assert.deepEqual(ignorado.observed.tracked_env_files, []);
+  assert.equal(ignorado.gaps.some((entry) => entry.id.startsWith("env-")), false, JSON.stringify(ignorado.gaps));
+
+  // Forzado dentro de git: ahi si es un hallazgo.
+  git(["add", "-f", ".env"]); git(["commit", "-m", "env"]);
+  const seguido = await exploreProject(data.root);
+  assert.deepEqual(seguido.observed.tracked_env_files, [".env"]);
+  const gap = seguido.gaps.find((entry) => entry.id === "env-versionado");
+  assert.ok(gap, JSON.stringify(seguido.gaps));
+  assert.match(gap.detail, /git sigue 1 fichero\(s\) \.env/);
 });
