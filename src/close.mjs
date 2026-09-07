@@ -52,7 +52,16 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     throw new Error(`Cierre rechazado por roles obligatorios sin participacion: ${roles.missing.map((entry) => `${entry.role} (${entry.reason})`).join("; ")}`);
   }
   let audit = null;
-  if (["high", "critical", "l5"].includes(item.risk)) {
+  // La obligacion de auditoria depende de que exista un candidato auditable, no
+  // solo del riesgo. Una unit de `planner` o `architect` entrega una propuesta y
+  // va directa a AWAITING_ORCHESTRATOR: el auditor no puede reclamarla nunca, y
+  // `createAuditReceipt` exige un evento de developer que no existe. Exigir el
+  // recibo ahi dejaba la unit sin ninguna ruta hacia DONE.
+  //
+  // No se puede burlar declarando el rol: la condicion se lee del historial, asi
+  // que si un developer hizo el trabajo, su evento esta y la auditoria se exige.
+  const auditable = roles.produced_candidate;
+  if (["high", "critical", "l5"].includes(item.risk) && auditable) {
     if (!auditReceipt) throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
     const result = await verifyAuditReceipt(root, auditReceipt, { id });
     if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}`);
@@ -66,6 +75,8 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     claim_id: claimId,
     expected: await currentSnapshot(root, id),
     required_roles: roles.required,
+    // El cierre dice por que no hay auditoria en vez de omitirla en silencio.
+    audit_exemption: audit ? null : (auditable ? null : "unit-sin-candidato-auditable"),
     audit,
     findings,
     finding_warnings: findingReport.warnings,

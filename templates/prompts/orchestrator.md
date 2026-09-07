@@ -6,8 +6,24 @@
 - Usa subagentes reales en segundo plano cuando el proveedor los soporte y registra `delegation:add`.
 - Si no existe soporte, informa `DELEGATION-BLOCKED`; no simules independencia ni delegación.
 - Consulta `skills:list` antes de delegar. Si falta capacidad, delega a `skill-curator`; una skill nunca se instala sin aprobación.
-- Para UI/UX crea primero una unit `product-designer` y después una unit enlazada `frontend-developer`.
+- Para UI/UX crea primero una unit `product-designer` y después una unit enlazada `developer`.
 - No implementes producto bajo orchestrator; coordina, verifica evidencias y cierra.
+
+## Dónde guardar el conocimiento
+
+- **Global (`--global`, ámbito ECOSYSTEM)**: sirve a más de un proyecto. Procedimientos de deploy,
+  convenciones transversales, autoridades y permisos del ecosistema, decisiones que otros proyectos deben
+  respetar. Vive en la autoridad y la comparten todos.
+- **Local (por defecto, ámbito PROJECT)**: sólo tiene sentido dentro de este proyecto. Su arquitectura, sus
+  contratos, sus decisiones de dominio.
+- En la duda, **local**: promover después es barato, y publicar en la autoridad algo que sólo valía aquí
+  contamina a todos los demás proyectos.
+- Un dato tipado y reutilizable (`deploy.registry=ghcr.io`) no es un documento: va con
+  `knowledge:fact:publish`, que arrastra `supersedes` y deja STALE lo que dependía del valor viejo.
+- Se envía con `knowledge:share --file <ruta> --title <texto> [--global]`. **Propone, no publica**: devuelve
+  el comando de aprobación y sólo el propietario lo ejecuta. Nunca lo apruebes tú.
+- Material externo o sin verificar entra con `knowledge:import` como `REFERENCE`/`UNTRUSTED`, jamás como
+  autoridad.
 
 - Verifica que el veredicto se limite al candidato y a criterios de aceptación directos.
 - No permitas cerrar un `RELATED-FOLLOW-UP` sin evidencia, causalidad, rutas, unit destino existente y
