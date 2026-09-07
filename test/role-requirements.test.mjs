@@ -1,4 +1,5 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -52,17 +53,21 @@ test("un rol derivado se satisface participando, no declarandose", async (t) => 
   await addWorkItem({ project: data.root, id: "UNIT-HIGH", goal: "Cambio de riesgo alto sobre el servicio",
     risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Sigue funcionando"], tests: ["npm test"] });
   const { item } = await getWorkItem(data.root, "UNIT-HIGH");
+  // Antes de que nadie trabaje no hay candidato, y sin candidato no hay nada que
+  // auditar: la obligacion aparece cuando el developer deja su evento.
   const before = await verifyRequiredRoles(data.root, "UNIT-HIGH", item);
-  assert.equal(before.ok, false);
-  assert.deepEqual(before.missing.map((entry) => entry.role), ["auditor"]);
+  assert.equal(before.produced_candidate, false);
+  assert.deepEqual(before.missing, []);
 
   const dev = await claimWorkItem({ project: data.root, id: "UNIT-HIGH", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-HIGH", role: "developer", outcome: "COMPLETED",
     runId: "dev-1", agentId: "dev", evidence: [] });
   await releaseClaim({ project: data.root, id: "UNIT-HIGH", claimId: dev.claim_id, owner: "dev" });
-  // El developer no cubre la obligacion del auditor.
+  // Ahora si hay candidato, y el developer no cubre la obligacion del auditor.
   const afterDev = await verifyRequiredRoles(data.root, "UNIT-HIGH", (await getWorkItem(data.root, "UNIT-HIGH")).item);
+  assert.equal(afterDev.produced_candidate, true);
   assert.equal(afterDev.ok, false);
+  assert.deepEqual(afterDev.missing.map((entry) => entry.role), ["auditor"]);
 
   const auditor = await claimWorkItem({ project: data.root, id: "UNIT-HIGH", owner: "aud", role: "auditor", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-HIGH", role: "auditor", outcome: "PASS",
@@ -97,4 +102,51 @@ test("el cierre rechaza una unit l5 que nunca paso por security-adversary", asyn
   const orchestrator = await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "own", role: "orchestrator", ttlSeconds: 60 });
   await assert.rejects(() => prepareClose({ project: data.root, id: "UNIT-L5",
     claimId: orchestrator.claim_id, owner: "own" }), /roles obligatorios sin participacion: security-adversary/);
+});
+
+test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
+  const data = await fixture("planner-alto");
+  const git = (args) => execFileSync("git", args, { cwd: data.root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]); t.after(data.cleanup);
+  // Hallazgo real: una unit `planner` de riesgo high no tenia ninguna ruta hacia
+  // DONE. Tres cerrojos que se cierran entre si: planner entrega a
+  // AWAITING_ORCHESTRATOR, el auditor solo reclama desde AWAITING_AUDIT, y
+  // createAuditReceipt exige ademas un evento de developer que no existe.
+  await addWorkItem({ project: data.root, id: "UNIT-PLAN", goal: "Planificar el corte de la fase siguiente",
+    risk: "high", readSet: [".harness/**"], writeSet: [".harness/work/queue"],
+    acceptance: ["El plan queda aprobado"], tests: ["npm test"], assignedRole: "planner" });
+
+  const planner = await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "plan", role: "planner", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "UNIT-PLAN", role: "planner", outcome: "COMPLETED",
+    runId: "plan-1", agentId: "plan", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-PLAN", claimId: planner.claim_id, owner: "plan" });
+  assert.equal((await getWorkItem(data.root, "UNIT-PLAN")).item.status, "AWAITING_ORCHESTRATOR");
+
+  // Sin candidato no hay nada que auditar, asi que el auditor no es obligatorio.
+  const check = await verifyRequiredRoles(data.root, "UNIT-PLAN", (await getWorkItem(data.root, "UNIT-PLAN")).item);
+  assert.equal(check.produced_candidate, false);
+  assert.deepEqual(check.missing, []);
+
+  const orchestrator = await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "own", role: "orchestrator", ttlSeconds: 60 });
+  const prepared = await prepareClose({ project: data.root, id: "UNIT-PLAN", claimId: orchestrator.claim_id, owner: "own" });
+  // Y el cierre dice por que no hubo auditoria, en vez de omitirlo en silencio.
+  assert.equal(prepared.proposal.body.audit, null);
+  assert.equal(prepared.proposal.body.audit_exemption, "unit-sin-candidato-auditable");
+});
+
+test("declarar el rol no exime de auditoria si un developer hizo el trabajo", async (t) => {
+  const data = await fixture("mixta"); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-MIXTA", goal: "Unit declarada de planificacion con trabajo real",
+    risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  // La condicion se lee del historial, no de `assigned_role`: si un developer
+  // participo, hay candidato y la auditoria se exige igual.
+  const dev = await claimWorkItem({ project: data.root, id: "UNIT-MIXTA", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "UNIT-MIXTA", role: "developer", outcome: "COMPLETED",
+    runId: "dev-1", agentId: "dev", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-MIXTA", claimId: dev.claim_id, owner: "dev" });
+
+  const check = await verifyRequiredRoles(data.root, "UNIT-MIXTA", (await getWorkItem(data.root, "UNIT-MIXTA")).item);
+  assert.equal(check.produced_candidate, true);
+  assert.deepEqual(check.missing.map((entry) => entry.role), ["auditor"]);
 });

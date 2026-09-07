@@ -55,11 +55,28 @@ export function requiredRolesFor(item) {
  * historial de la unit. Declararlo en la delegacion no basta, igual que salir
  * con `exit_code: 0` no demuestra cobertura.
  */
+/**
+ * Roles que producen un candidato auditable. El auditor certifica un diff contra
+ * su Quality Plan; una propuesta o un plan no son eso.
+ */
+const CANDIDATE_ROLES = new Set(["developer", "product-designer", "frontend-developer"]);
+
+/** ¿Esta unit llego a producir un candidato que alguien pueda certificar? */
+export function producedCandidate(history) {
+  return (history?.events ?? []).some((event) => CANDIDATE_ROLES.has(event.role));
+}
+
 export async function verifyRequiredRoles(root, id, item) {
-  const required = requiredRolesFor(item);
-  if (!required.length) return { ok: true, required: [], missing: [] };
   const history = await readHistory(root, id);
+  const candidate = producedCandidate(history);
+  // Sin candidato no hay nada que auditar, y exigir al auditor bloquea la unit
+  // para siempre: `planner` y `architect` entregan a AWAITING_ORCHESTRATOR, el
+  // auditor solo puede reclamar desde AWAITING_AUDIT, y `createAuditReceipt`
+  // exige ademas un evento de developer que no existe. Tres cerrojos que se
+  // cierran entre si.
+  const required = requiredRolesFor(item).filter((entry) => entry.role !== "auditor" || candidate);
+  if (!required.length) return { ok: true, required: [], missing: [], produced_candidate: candidate };
   const participated = new Set((history?.events ?? []).map((event) => event.role));
   const missing = required.filter((entry) => !participated.has(entry.role));
-  return { ok: !missing.length, required, missing };
+  return { ok: !missing.length, required, missing, produced_candidate: candidate };
 }
