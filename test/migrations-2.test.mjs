@@ -1,4 +1,5 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,8 +11,9 @@ import { sha256 } from "../src/json.mjs";
 import { addWorkItem, getWorkItem, listWorkItems } from "../src/work-items.mjs";
 import { inspectInitiativesWorkspace, validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
 import { validateProject } from "../src/validate.mjs";
-import { exists } from "../src/paths.mjs";
+import { exists, isDerivedView } from "../src/paths.mjs";
 import { roleMatrixDoctor } from "../src/agents.mjs";
+import { createFinding, verifyFindings } from "../src/findings.mjs";
 
 async function installed(prefix, mode = "standalone") {
   const parent = await mkdtemp(join(tmpdir(), prefix));
@@ -385,4 +387,56 @@ test("la migracion actualiza paths.queue a la ubicacion nueva", async (t) => {
   // Un proyecto migrado no puede quedarse apuntando a un directorio que la
   // propia migracion elimina, mientras una instalacion nueva apunta bien.
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).paths.queue, ".harness/work/queue");
+});
+
+test("una vista derivada no puede fijarse como evidencia ni bloquear por deriva", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-derived-evidence-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "p"); await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Evidencia" }));
+  const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "h@example.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  await addWorkItem({ project: root, id: "UNIT-E", goal: "Unit con un finding de evidencia derivada",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  // Fijarla al crear se rechaza: se regenera sola, asi que no prueba nada.
+  await assert.rejects(() => createFinding({ project: root, id: "UNIT-E", findingId: "UNIT-E-DERIVED",
+    classification: "UNRELATED-EVIDENCE", summary: "Intento de fijar una vista derivada como evidencia",
+    evidence: [".harness/work/index.json"] }), /DERIVED-VIEW-NOT-EVIDENCE/);
+  assert.equal(isDerivedView(".harness/work/index.json"), true);
+  assert.equal(isDerivedView(".harness/work/snapshot.json"), true);
+  assert.equal(isDerivedView("src/app.ts"), false);
+
+  // Y una ya fijada por una version anterior deja de bloquear: es el caso real de
+  // products/audit, que quedo en FAIL permanente por una evidencia que el propio
+  // Harness regenera. Se sigue diciendo, pero como warning.
+  const directory = join(root, ".harness", "runtime", "findings", "UNIT-E");
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, "UNIT-E-LEGACY.json"), `${JSON.stringify({ body: {
+    schema_version: "1.0.0", finding_id: "UNIT-E-LEGACY", work_item_id: "UNIT-E", classification: "UNRELATED-EVIDENCE",
+    summary: "Finding heredado que fijo una vista derivada", causality: "", paths: [],
+    evidence: [{ path: ".harness/work/index.json", sha256: "0".repeat(64) }], created_at: "2026-01-01T00:00:00.000Z",
+  } }, null, 2)}
+`);
+  const report = await verifyFindings(root, "UNIT-E");
+  assert.equal(report.errors.some((entry) => String(entry).includes("index.json")), false, report.errors.join("; "));
+  assert.ok(report.warnings.some((entry) => String(entry).includes("no verificable por ser una vista derivada")), report.warnings.join("; "));
+});
+
+test("la migracion reapunta .harness/queue dentro del alcance de la unit", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-repoint-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "p"); await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Repoint" }));
+  const legacy = join(root, ".harness", "queue"); await mkdir(legacy, { recursive: true });
+  await writeFile(join(legacy, "UNIT-SCOPE.json"), `${JSON.stringify({ $schema: "../schema/work-item.schema.json",
+    schema_version: "1.3.0", id: "UNIT-SCOPE", goal: "Unit que declara el queue en su alcance", status: "READY",
+    risk: "low", read_set: [".harness/queue/**", "src/**"], write_set: [".harness/queue"],
+    acceptance: ["ok"], tests: ["npm test"], relations: [], depends_on: [], assigned_role: null, security: null,
+    human_gate: null, created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z" }, null, 2)}\n`);
+
+  await applyUpgrade({ project: root, apply: true });
+
+  // Un alcance declarado que apunta a un directorio inexistente no acota nada.
+  const { item } = await getWorkItem(root, "UNIT-SCOPE");
+  assert.deepEqual(item.read_set, [".harness/work/queue/**", "src/**"]);
+  assert.deepEqual(item.write_set, [".harness/work/queue"]);
 });

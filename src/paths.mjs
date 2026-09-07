@@ -57,6 +57,22 @@ export async function confinedPath(root, path) {
   return absolute;
 }
 
+/**
+ * Vistas derivadas: el Harness las regenera del arbol en cada upgrade.
+ *
+ * Fijar su sha256 —en el manifest o como evidencia de un finding— es un error de
+ * categoria: el fichero cambia legitimamente y nada lo reestampa, asi que la
+ * comprobacion queda rota para siempre. Medido en produccion: un finding de
+ * `products/audit` fijo `.harness/work/index.json` como evidencia y dejo el
+ * proyecto en FAIL permanente, con la evidencia ya desactualizada antes incluso
+ * de que ninguna migracion la tocara.
+ */
+export const DERIVED_VIEW_PATHS = Object.freeze([".harness/work/index.json", ".harness/work/snapshot.json"]);
+
+export function isDerivedView(relativePath) {
+  return DERIVED_VIEW_PATHS.includes(String(relativePath).replaceAll("\\", "/"));
+}
+
 export function harnessPaths(root) {
   const harness = join(root, ".harness");
   return {

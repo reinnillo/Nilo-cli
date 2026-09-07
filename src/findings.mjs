@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { blobAt, candidate, isAncestor, isClean } from "./git.mjs";
-import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
+import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { getWorkItem, updateWorkItem } from "./work-items.mjs";
 import { withLock } from "./lock.mjs";
 
@@ -63,6 +63,11 @@ export async function createFinding({
   assertString(summary, "summary", { min: 12 });
   const normalizedPaths = unique(paths.map((path) => safeRelativePath(path, "path")));
   const normalizedEvidence = unique(evidence.map((path) => safeRelativePath(path, "evidence")));
+  // Mismo motivo que en resolveFinding: una vista derivada se regenera sola, asi
+  // que fijarla como evidencia no prueba nada y deja un fallo irresoluble.
+  for (const path of normalizedEvidence) {
+    if (isDerivedView(path)) throw new Error(`DERIVED-VIEW-NOT-EVIDENCE: ${path} se regenera y no puede fijarse como evidencia`);
+  }
   validateClassification({ classification, targetId, causality, paths: normalizedPaths, evidence: normalizedEvidence });
 
   const root = await resolveProject(project);
@@ -161,6 +166,9 @@ async function evidenceState(root, evidence, commitSha) {
 
 async function exactFile(root, value, label) {
   const path = safeRelativePath(value, label);
+  // Una vista derivada se regenera sola: fijar su hash como evidencia produce un
+  // fallo permanente que nadie puede resolver, y ademas no prueba nada.
+  if (isDerivedView(path)) throw new Error(`DERIVED-VIEW-NOT-EVIDENCE: ${path} se regenera y no puede fijarse como ${label}`);
   const absolute = underRoot(root, path);
   if (!(await exists(absolute))) throw new Error(`No existe ${label}: ${path}`);
   return { path, absolute, sha256: sha256(await readFile(absolute)) };
@@ -334,6 +342,13 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         continue;
       }
       if (drifted) {
+        // Una vista derivada no puede quedar "intacta": el Harness la regenera.
+        // Bloquear por eso deja el proyecto en rojo para siempre y entrena a
+        // ignorar los FAIL, que es peor. Se reclasifica sin dejar de decirlo.
+        if (isDerivedView(evidence.path)) {
+          warnings.push(`${body.finding_id}: evidencia no verificable por ser una vista derivada ${evidence.path}`);
+          continue;
+        }
         const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}`;
         (body.classification === "UNRELATED-EVIDENCE"
           || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED") ? warnings : errors).push(message);
@@ -401,7 +416,9 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         for (const evidence of acceptance?.evidence ?? []) {
           try {
             const absolute = underRoot(root, evidence.path);
-            if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256) {
+            if (isDerivedView(evidence.path)) {
+              warnings.push(`${body.finding_id}: evidencia de aceptación no verificable por ser una vista derivada ${evidence.path}`);
+            } else if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256) {
               errors.push(`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}`);
             }
           } catch (error) { errors.push(`${body.finding_id}: evidencia de aceptación inválida ${error.message}`); }

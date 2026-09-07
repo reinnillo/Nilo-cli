@@ -45,11 +45,13 @@ async function reassignedUnits(root) {
   const changes = [];
   for (const location of (await unitLocations(root)).values()) {
     const replacement = RETIRED_ROLE_REPLACEMENT[location.item.assigned_role];
-    if (!replacement) continue;
-    const content = Buffer.from(`${JSON.stringify({ ...location.item, assigned_role: replacement }, null, 2)}
+    const repointed = repointQueuePaths(location.item);
+    if (!replacement && repointed === location.item) continue;
+    const next = replacement ? { ...repointed, assigned_role: replacement } : repointed;
+    const content = Buffer.from(`${JSON.stringify(next, null, 2)}
 `);
     targets.push(target(root, `.harness/work/${location.relative_path}`, content, "runtime-state"));
-    changes.push({ id: location.item.id, replacement, sha256: sha256(content) });
+    changes.push({ id: location.item.id, replacement: replacement ?? location.item.assigned_role, sha256: sha256(content) });
   }
   return { targets, changes };
 }
@@ -203,6 +205,22 @@ async function filesUnder(root, relativeDirectory) {
  * El nombre del fichero es literal pero resumido; la identidad sigue siendo el
  * campo `id` de dentro, asi que acortarlo no pierde nada.
  */
+/**
+ * `.harness/queue` desaparece en 2.2.0, pero puede seguir citado dentro de los
+ * datos de la unit: medido en produccion, varias units de `products/audit` lo
+ * llevaban en su `write_set`. Un alcance declarado que apunta a un directorio
+ * inexistente no acota nada. Se reapunta a la ubicacion nueva; nada mas de la
+ * unit se toca.
+ */
+function repointQueuePaths(item) {
+  const repoint = (values) => (values ?? []).map((value) => typeof value === "string"
+    ? value.replace(/^\.harness\/queue(?=\/|$)/, ".harness/work/queue") : value);
+  const read_set = repoint(item.read_set);
+  const write_set = repoint(item.write_set);
+  const changed = JSON.stringify([read_set, write_set]) !== JSON.stringify([item.read_set ?? [], item.write_set ?? []]);
+  return changed ? { ...item, read_set, write_set } : item;
+}
+
 async function unitStorageMigration(root) {
   const legacy = join(root, ".harness", "queue");
   if (!(await exists(legacy))) return { targets: [], retirements: [] };
@@ -223,7 +241,7 @@ async function unitStorageMigration(root) {
     // Un proyecto puede saltar de 2.1.8 a 2.2.0: el rol retirado se reasigna en
     // el mismo paso, o la unit no validaria en su ubicacion nueva.
     const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
-    const item = replacement ? { ...raw, assigned_role: replacement } : raw;
+    const item = repointQueuePaths(replacement ? { ...raw, assigned_role: replacement } : raw);
     const initiative_id = previous[item.id]?.initiative_id ?? "UNASSIGNED";
     const file = unitFileName(item.id, taken);
     taken.add(file.replace(/\.json$/, ""));
