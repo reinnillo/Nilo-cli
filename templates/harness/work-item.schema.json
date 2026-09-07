@@ -31,6 +31,24 @@
       }
     },
     "assigned_role": { "type": ["string", "null"], "enum": [null, "architect", "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator"] },
+    "risk_corrections": {
+      "type": "array",
+      "description": "Historial inmutable de correcciones del riesgo declarado. Conserva el valor anterior para que el registro no afirme que la unit siempre estuvo a su nivel actual.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "corrected_by", "reason", "corrected_at", "status_when_corrected"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "corrected_by": { "type": "string" },
+          "reason": { "type": "string" },
+          "corrected_at": { "type": "string" },
+          "status_when_corrected": { "type": "string" },
+          "derived_risk": { "type": ["string", "null"] }
+        }
+      }
+    },
     "depends_on": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" }, "uniqueItems": true },
     "security": {
       "oneOf": [
