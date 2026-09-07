@@ -1,0 +1,119 @@
+/**
+ * Revisión de la definición de una unit, antes de que exista.
+ *
+ * Medido sobre las 158 units del servidor antes de escribir esto:
+ * 120 (76%) tenían `acceptance` vacío y 121 `tests` vacío, y de las 37 units
+ * declaradas `high` o superior, 7 no tocaban ninguna superficie que lo
+ * justificara. Nada comprobaba ninguna de las dos cosas: el riesgo lo escribía
+ * quien creaba la unit y nadie lo cuestionaba, y `handoff` llegaba a renderizar
+ * "- Pendiente de definir" donde debía ir la aceptación.
+ *
+ * No es cosmético. `requiredQualityCategories` lee el texto de la aceptación
+ * para decidir qué categorías de validación son obligatorias, así que una
+ * aceptación vacía deja el Quality Plan decidiendo sólo por nombres de fichero.
+ * Y el riesgo declarado decide por sí solo si entra el auditor.
+ *
+ * La asimetría es deliberada:
+ *
+ *   - Declarar POR DEBAJO de lo que el alcance implica **bloquea**. Bajarse el
+ *     riesgo es como se esquiva al auditor, y eso no puede salir gratis. La
+ *     salida no es una excepción: es corregir el riesgo o acotar el alcance,
+ *     que además deja write-sets más estrechos.
+ *   - Declarar POR ENCIMA sólo **avisa**. A veces sabes algo que las rutas no
+ *     dicen, y bloquear ahí sería empujar a declarar bajo, justo lo contrario
+ *     de lo que se busca.
+ *
+ * Y escala con el riesgo, porque los gates de este arnés ya se apagaron una vez
+ * por fricción: `docs` y `low` no exigen nada.
+ */
+
+const ORDER = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"]);
+const LEVEL = Object.freeze(Object.fromEntries(ORDER.map((value, index) => [value, index])));
+
+/**
+ * Reglas del Quality Plan aplicadas al alcance, pero ordenadas por
+ * especificidad: gana la regla más concreta.
+ *
+ * El orden importa y se corrigió con datos. Poner el gobierno primero hacía que
+ * `.harness/docs/README.md` derivara `critical`: documentación es documentación
+ * viva donde viva, y esa regla habría forzado auditoría sobre units que sólo
+ * escriben texto. Lo mismo con `.harness/work/**`, que es estado de plan y no
+ * configuración del arnés.
+ */
+function scopeRisk(path) {
+  const value = String(path).toLowerCase();
+  if (/\.(md|mdx|txt)$/.test(value) || /^docs(\/|$)/.test(value) || /^\.harness\/docs(\/|$)/.test(value)) {
+    return { level: "docs", reason: "documentación" };
+  }
+  if (/^\.harness\/work(\/|$)/.test(value)) return { level: "medium", reason: "estado de plan del arnés" };
+  if (/^(migrations?|database|infra|deploy|\.github\/workflows|harness|\.harness)(\/|$)/.test(value)) {
+    return { level: "critical", reason: "datos, infraestructura o gobierno" };
+  }
+  if (/(auth|permission|security|secret|payment|billing|tenant)/.test(value)) {
+    return { level: "high", reason: "seguridad, autorización o dinero" };
+  }
+  if (/(api|schema|contract|integration|webhook)/.test(value)) return { level: "high", reason: "contrato o integración" };
+  if (/\.(css|scss|sass|less)$/.test(value)) return { level: "low", reason: "presentación localizada" };
+  // Código sin regla más específica no identifica ninguna superficie: es "no lo
+  // sé", y no saber no puede endurecer. Devolver `medium` aquí convertía el caso
+  // por defecto en un suelo y dejaba `low` inservible para cualquier cambio de
+  // código, que no es lo que se quiere exigir.
+  return null;
+}
+
+/**
+ * Riesgo que el alcance declarado justifica por sí solo. Se mira el write-set:
+ * el read-set no cambia nada, y contarlo inflaría cualquier unit que lea un
+ * fichero sensible para no tocarlo.
+ */
+export function deriveRiskFromScope(writeSet = []) {
+  const paths = (writeSet ?? []).filter((value) => typeof value === "string" && value.trim());
+  let level = null;
+  let reason = null;
+  for (const path of paths) {
+    const risk = scopeRisk(path);
+    // Sólo una regla que identifica positivamente una superficie fija suelo.
+    if (!risk) continue;
+    if (level === null || LEVEL[risk.level] > LEVEL[level]) { level = risk.level; reason = `${risk.reason} (${path})`; }
+  }
+  return { level, reason };
+}
+
+/**
+ * Revisa una unit y separa lo que impide crearla de lo que sólo se advierte.
+ * Nunca lanza: quien la use decide qué hacer con cada lista.
+ */
+export function reviewUnitDefinition(item) {
+  const declared = item?.risk ?? "medium";
+  const derived = deriveRiskFromScope(item?.write_set);
+  const blocking = [];
+  const advisory = [];
+
+  if (derived.level !== null && LEVEL[declared] < LEVEL[derived.level]) {
+    blocking.push(`riesgo declarado ${declared} por debajo de ${derived.level}, que exige el alcance: ${derived.reason}. `
+      + "Corrige el riesgo o acota el write-set.");
+  } else if (derived.level !== null && LEVEL[declared] > LEVEL[derived.level]) {
+    advisory.push(`riesgo declarado ${declared} por encima de ${derived.level}, que es lo que justifica el alcance: ${derived.reason}`);
+  }
+
+  // Una unit sin aceptación deja al Quality Plan decidiendo por nombres de
+  // fichero, y a nadie con criterio para certificarla.
+  const acceptance = (item?.acceptance ?? []).filter((value) => typeof value === "string" && value.trim());
+  const tests = (item?.tests ?? []).filter((value) => typeof value === "string" && value.trim());
+  const demanding = LEVEL[declared] >= LEVEL.high;
+  if (!acceptance.length) {
+    (demanding ? blocking : advisory).push(`sin criterios de aceptación${demanding ? `; riesgo ${declared} los exige` : ""}`);
+  }
+  if (!tests.length) {
+    (demanding ? blocking : advisory).push(`sin pruebas declaradas${demanding ? `; riesgo ${declared} las exige` : ""}`);
+  }
+
+  return {
+    ok: !blocking.length,
+    declared_risk: declared,
+    derived_risk: derived.level,
+    derived_reason: derived.reason,
+    blocking,
+    advisory,
+  };
+}

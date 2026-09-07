@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "./install.mjs";
 import { doctor } from "./doctor.mjs";
 import { validateProject } from "./validate.mjs";
-import { addWorkItem, listPendingUpgrades, listWorkItems } from "./work-items.mjs";
+import { addWorkItem, listPendingUpgrades, listWorkItems, reviewWorkItems } from "./work-items.mjs";
 import { requiredRolesFor } from "./role-requirements.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
@@ -50,6 +50,7 @@ Uso:
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   project-harness work:list [--project PATH]
+  project-harness work:review [--project PATH]
   project-harness work:plan [--project PATH]
   project-harness work:migrate [--project PATH]
   project-harness work:search --query TEXT [--project PATH]
@@ -372,6 +373,11 @@ export async function runCli(args) {
     // Los roles obligatorios se ven antes de empezar, no al chocar con el cierre.
     const withRoles = items.map((item) => ({ ...item, required_roles: requiredRolesFor(item) }));
     printJson({ work_items: withRoles, work_plan: await readWorkPlan(options.project), upgrades: await listPendingUpgrades(options.project) });
+    return;
+  }
+
+  if (command === "work:review") {
+    printJson(await reviewWorkItems(options.project));
     return;
   }
 
