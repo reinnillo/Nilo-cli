@@ -7,7 +7,7 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-06
 ```
 
-- Candidato actual: `v2.4.3` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.4.4` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y
   release correctos; queda anotado aqui en vez de reescribir historia ya publicada.
 - 2.3.0 revisa la definicion de la unit al crearla. Evidencia: `node --test` 182/182 PASS.

@@ -26,6 +26,19 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.4.4
+
+- **`tsconfig.json` es oficialmente JSONC** —admite comentarios y comas finales— y `JSON.parse` fallaba con
+  ellos. El fallo se tragaba en silencio, asi que el informe decia `typescript_configs: 0`, que se lee como
+  "no hay ninguno", cuando la verdad era "no pude leerlos". Un proyecto con `strict: true` entre comentarios
+  se reportaba como no estricto. Se detecto por contradiccion en un informe real: `languages` incluia
+  typescript y a la vez `typescript_configs: 0`.
+- `parseJsonc` recorre el texto caracter a caracter en vez de usar una expresion regular, porque un `//`
+  dentro de una cadena no es un comentario.
+- **Un manifiesto ilegible se declara, no se calla.** `observed.unreadable_manifests` y el hueco
+  `manifiestos-ilegibles` hacen visible lo que no se pudo interpretar: callarlo hacia que el resto del
+  informe pareciera mas completo de lo que era.
+
 ## 2.4.3
 
 Tres restos del mismo error que 2.4.2, encontrados al volver a explorar el monorepo real de 49 servicios.

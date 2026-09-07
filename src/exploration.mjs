@@ -54,8 +54,44 @@ async function walk(root) {
   return found;
 }
 
+/**
+ * `tsconfig.json` es oficialmente JSONC: admite comentarios y comas finales.
+ * Un `JSON.parse` a secas fallaba con ellos, y como el fallo se tragaba en
+ * silencio el informe decia `typescript_configs: 0` —que se lee como "no hay
+ * ninguno"— cuando la verdad era "no pude leerlos". Un proyecto con
+ * `strict: true` entre comentarios se reportaba como no estricto.
+ *
+ * Se recorre caracter a caracter en vez de usar una expresion regular porque un
+ * `//` dentro de una cadena no es un comentario.
+ */
+export function parseJsonc(source) {
+  let out = "";
+  let inString = false; let escaped = false; let comment = null;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]; const next = source[index + 1];
+    if (comment === "line") { if (char === String.fromCharCode(10)) { comment = null; out += char; } continue; }
+    if (comment === "block") { if (char === "*" && next === "/") { comment = null; index += 1; } continue; }
+    if (inString) {
+      out += char;
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') { inString = true; out += char; continue; }
+    if (char === "/" && next === "/") { comment = "line"; index += 1; continue; }
+    if (char === "/" && next === "*") { comment = "block"; index += 1; continue; }
+    out += char;
+  }
+  // Comas finales, tambien admitidas por JSONC.
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
+}
+
 async function readJsonSafe(root, relative_path) {
-  try { return JSON.parse(await readFile(join(root, relative_path), "utf8")); } catch { return null; }
+  let source;
+  try { source = await readFile(join(root, relative_path), "utf8"); } catch { return null; }
+  try { return JSON.parse(source); } catch { /* puede ser JSONC */ }
+  try { return parseJsonc(source); } catch { return null; }
 }
 
 const LANGUAGE_MARKERS = Object.freeze([
@@ -106,9 +142,11 @@ export async function exploreProject(project = ".") {
 
   const manifestPaths = files.filter((path) => base(path) === "package.json").slice(0, MAX_MANIFESTS);
   const manifests = [];
+  const unreadable = [];
   for (const path of manifestPaths) {
     const value = await readJsonSafe(root, path);
     if (value) manifests.push({ path, value });
+    else unreadable.push(path);
   }
   const dependencies = {};
   const scripts = {};
@@ -153,6 +191,7 @@ export async function exploreProject(project = ".") {
   for (const path of tsconfigPaths) {
     const value = await readJsonSafe(root, path);
     if (value) tsconfigs.push({ path, strict: value.compilerOptions?.strict === true });
+    else unreadable.push(path);
   }
   const strictCount = tsconfigs.filter((entry) => entry.strict).length;
 
@@ -187,6 +226,9 @@ export async function exploreProject(project = ".") {
   else if (!isRepository && envFiles.length) gap("env-sin-control-de-versiones", `hay ${envFiles.length} fichero(s) .env y el proyecto no es un repositorio git: no se puede comprobar si estan ignorados`);
   if (!some((path) => /^(readme|README)/.test(path))) gap("sin-readme", "no hay README en la raíz");
   if (!has("SECURITY.md") && !has(".github/SECURITY.md")) gap("sin-politica-seguridad", "no hay SECURITY.md");
+  // No poder leer un manifiesto no es lo mismo que no tenerlo, y callarlo hace
+  // que el resto del informe parezca mas completo de lo que es.
+  if (unreadable.length) gap("manifiestos-ilegibles", `${unreadable.length} manifiesto(s) no se pudieron interpretar: ${unreadable.slice(0, 5).join(", ")}`);
 
   // Propuestas, no hechos. Publicarlos exige `knowledge:fact:publish` con
   // aprobación del propietario: la exploración observa, no decide.
@@ -223,6 +265,7 @@ export async function exploreProject(project = ".") {
       test_files: testFiles.length,
       ci_workflows: workflows.length,
       scripts: Object.keys(scripts).sort(),
+      unreadable_manifests: unreadable,
       env_files: envFiles,
       tracked_env_files: trackedEnv,
       git_repository: isRepository,
