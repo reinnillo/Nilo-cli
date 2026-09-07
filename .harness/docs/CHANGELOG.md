@@ -26,6 +26,18 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.1.8
+
+- El workspace de iniciativas espeja el queue, pero `validateInitiativesWorkspace` solo se ejecutaba al
+  regenerarlo, asi que un espejo que se quedaba atras nunca se notaba. Medido en produccion: un proyecto
+  tenia el markdown de una unit en `READY` con la unit ya en `DONE`, y otro tenia **1 unit en el indice
+  contra 7 en el queue**. La reasignacion de roles de 2.1.7 disparaba esa validacion y dejaba a esos dos
+  proyectos sin poder actualizarse.
+- La validacion completa vuelve a exigirse solo cuando la migracion regenera el workspace. Una reasignacion
+  puntual no puede responder por deriva previa en units ajenas: eso es salud del espejo, no del candidato.
+- `inspectInitiativesWorkspace` informa esa deriva sin lanzar, y el recibo del upgrade la incluye en
+  `workspace_drift`. Deja de ser invisible sin volverse bloqueante.
+
 ## 2.1.7
 
 - La matriz pasa de 11 a 10 roles. Criterio: un rol existe por su **autoridad**, no por su tecnologia.
