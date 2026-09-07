@@ -21,7 +21,7 @@ async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
 
-test("catálogo, prompts, ownership y profiles cubren exactamente los 10 roles", async (t) => {
+test("catálogo, prompts, ownership y profiles cubren exactamente los 9 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const expected = [...ROLE_IDS].sort();
   const catalog = JSON.parse(await readFile(join(data.root, ".harness", "roles", "catalog.json"), "utf8"));
@@ -37,7 +37,7 @@ test("catálogo, prompts, ownership y profiles cubren exactamente los 10 roles",
     }
   }
   const report = await roleMatrixDoctor(data.root);
-  assert.equal(report.ok, true); assert.equal(report.roles, 10); assert.equal(report.profiles, 20);
+  assert.equal(report.ok, true); assert.equal(report.roles, 9); assert.equal(report.profiles, 18);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
@@ -137,9 +137,9 @@ test("la migración inyecta el contrato en prompts legacy sin bloque", async (t)
   assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
 });
 
-test("la matriz 2.1.7 tiene 10 roles, incluye architect y no conserva los retirados", async (t) => {
+test("la matriz tiene 9 roles, incluye architect y no conserva los retirados", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  assert.equal(ROLE_IDS.length, 10);
+  assert.equal(ROLE_IDS.length, 9);
   assert.ok(ROLE_IDS.includes("architect"));
   for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
   // Ni prompts ni profiles quedan de un rol retirado.
@@ -172,32 +172,29 @@ test("una delegación histórica a un rol retirado sigue siendo legible", async 
     skillDecision: { mode: "none", reason: "sin skill nueva para este cambio" } }), /Rol no delegable/);
 });
 
-test("harness-maintainer no está disponible en un proyecto consumidor", async (t) => {
+test("harness-maintainer esta retirado en todas partes, no solo en consumidores", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnés desde un consumidor",
+  // Restringirlo al repositorio del producto no bastaba: mientras existiera,
+  // seguia siendo un rol capaz de escribir `.harness/**` entero. Su uso medido
+  // estaba 17 de 17 veces en proyectos consumidores.
+  assert.equal(ROLE_IDS.includes("harness-maintainer"), false);
+  assert.ok(RETIRED_ROLE_IDS.includes("harness-maintainer"));
+  await addWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnes desde este proyecto",
     risk: "medium", readSet: [".harness/**"], writeSet: [".harness/**"], acceptance: ["ok"], tests: ["npm test"] });
-  // El Harness se modifica en su repositorio y llega por release; hacerlo aquí
-  // sería deriva en la instalación.
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
-    role: "harness-maintainer", ttlSeconds: 60 }), /ROLE-NOT-AVAILABLE-IN-CONSUMER-PROJECT/);
-  // Otro rol sí puede.
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev", role: "developer", ttlSeconds: 60 });
-  assert.ok(claim.claim_id);
-});
-
-test("harness-maintainer sí está disponible en el repositorio del producto", async (t) => {
-  const data = await fixture(); t.after(data.cleanup);
-  // El predicado exige el paquete completo, no un fichero suelto con ese nombre.
-  await mkdir(join(data.root, "test"), { recursive: true });
+    role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
+  // Ni siquiera en el repositorio del propio producto.
   await mkdir(join(data.root, "src"), { recursive: true });
-  await writeFile(join(data.root, "test", "install.test.mjs"), "// marcador\n");
-  await writeFile(join(data.root, "src", "version.mjs"), 'export const VERSION = "0.0.0";\n');
-  assert.equal(await isHarnessProductRepo(data.root), false, "sin package.json no es el producto");
+  await writeFile(join(data.root, "src", "version.mjs"), "export const VERSION = \"0.0.0\";");
+  await mkdir(join(data.root, "test"), { recursive: true });
+  await writeFile(join(data.root, "test", "install.test.mjs"), "// marcador");
   await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "portable-project-harness" }, null, 2));
   assert.equal(await isHarnessProductRepo(data.root), true);
-  await addWorkItem({ project: data.root, id: "UNIT-HM2", goal: "Cambiar el arnés en su propio repositorio",
-    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-HM2", owner: "dev", role: "harness-maintainer", ttlSeconds: 60 });
+  await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
+    role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
+  // El trabajo sobre el arnes en su propio repositorio lo cubre developer: alli
+  // el codigo del Harness es el producto, y el alcance lo declara la unit.
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev", role: "developer", ttlSeconds: 60 });
   assert.ok(claim.claim_id);
 });
 

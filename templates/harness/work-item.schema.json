@@ -30,7 +30,7 @@
         }
       }
     },
-    "assigned_role": { "type": ["string", "null"], "enum": [null, "architect", "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator", "harness-maintainer"] },
+    "assigned_role": { "type": ["string", "null"], "enum": [null, "architect", "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator"] },
     "depends_on": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" }, "uniqueItems": true },
     "security": {
       "oneOf": [

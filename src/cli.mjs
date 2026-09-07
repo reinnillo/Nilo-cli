@@ -2,6 +2,7 @@ import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "./install
 import { doctor } from "./doctor.mjs";
 import { validateProject } from "./validate.mjs";
 import { addWorkItem, listPendingUpgrades, listWorkItems } from "./work-items.mjs";
+import { requiredRolesFor } from "./role-requirements.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
 import { generateCurrent, readContext } from "./handoff.mjs";
@@ -367,7 +368,10 @@ export async function runCli(args) {
   }
 
   if (command === "work:list") {
-    printJson({ work_items: await listWorkItems(options.project), work_plan: await readWorkPlan(options.project), upgrades: await listPendingUpgrades(options.project) });
+    const items = await listWorkItems(options.project);
+    // Los roles obligatorios se ven antes de empezar, no al chocar con el cierre.
+    const withRoles = items.map((item) => ({ ...item, required_roles: requiredRolesFor(item) }));
+    printJson({ work_items: withRoles, work_plan: await readWorkPlan(options.project), upgrades: await listPendingUpgrades(options.project) });
     return;
   }
 
