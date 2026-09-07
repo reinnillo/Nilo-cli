@@ -1,6 +1,6 @@
 export const ROLE_CATALOG = Object.freeze({
   orchestrator: role("control-plane", "coordination-only", false,
-    [".harness/runtime/agents/**", ".harness/queue/**", ".harness/sessions/**"],
+    [".harness/runtime/agents/**", ".harness/work/queue/**", ".harness/sessions/**"],
     ["product implementation", "fake delegation", "self-audit"],
     "Inicia sesiones, coordina especialistas y aplica gates; no implementa producto."),
   architect: role("discovery", "proposal-only", true,
@@ -8,7 +8,7 @@ export const ROLE_CATALOG = Object.freeze({
     ["product implementation", "unit creation", "self-approval", "unapproved stack decision"],
     "Investiga y propone función, arquitectura y stack como decisión aprobable; no implementa ni crea units."),
   planner: role("planning", "planning-and-status-only", true,
-    [".harness/queue/**", ".harness/docs/**", ".harness/CURRENT.json", ".harness/HANDOFF.md"],
+    [".harness/work/queue/**", ".harness/docs/**", ".harness/CURRENT.json", ".harness/HANDOFF.md"],
     ["product implementation", "self-approval", "scope expansion", "acceptance invention", "silent reprioritization"],
     "Convierte decisiones aprobadas en units, dependencias, riesgos, write-sets y aceptación verificable, y mantiene plan y estado."),
   "product-designer": role("specialist", "design-contract-only", true,

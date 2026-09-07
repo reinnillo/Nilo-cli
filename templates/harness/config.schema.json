@@ -95,7 +95,7 @@
           "const": ".harness/HANDOFF.md"
         },
         "queue": {
-          "const": ".harness/queue"
+          "const": ".harness/work/queue"
         },
         "receipts": {
           "const": ".harness/sessions"

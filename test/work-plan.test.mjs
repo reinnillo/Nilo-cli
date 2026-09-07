@@ -17,13 +17,17 @@ async function fixture() {
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
-test("migración crea workspace de iniciativas sin borrar queue", async (t) => {
+test("el workspace se genera del arbol y no crea copias de la unit", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const result = await migrateWorkPlan({ project: data.root });
   assert.equal(result.plan.initiatives[0].id, "LEGACY-INITIATIVE");
   assert.equal(Object.keys(result.index.units).length, 2);
-  assert.ok(JSON.parse(await readFile(join(data.root, ".harness", "queue", "UNIT-ONE.json"), "utf8")));
-  assert.match(await readFile(join(data.root, ".harness", "work", "initiatives", "UNASSIGNED", "units", "UNIT-ONE.md"), "utf8"), /depends_on:/);
+  // El indice apunta al fichero que ES la unit; no hay markdown espejo.
+  const unit = result.index.units["UNIT-ONE"];
+  assert.match(unit.path, /^queue\/[A-Z-]+\/units\/unit-one\.json$/);
+  const stored = JSON.parse(await readFile(join(data.root, ".harness", "work", unit.path), "utf8"));
+  assert.equal(stored.id, "UNIT-ONE");
+  assert.deepEqual(stored.depends_on, []);
 });
 
 test("estado del padre se deriva de sus hijos y persiste sólo en la unit", async (t) => {

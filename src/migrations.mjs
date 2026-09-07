@@ -8,6 +8,7 @@ import { renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 import { buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
+import { unitFileName, unitLocations } from "./unit-storage.mjs";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, isHarnessProductRepo } from "./install.mjs";
 
 const TARGET_VERSION = "2.1.0";
@@ -34,52 +35,22 @@ async function retiredRoleFiles(root) {
 }
 
 /**
- * Una unit con `assigned_role` retirado dejaría de validar. Se reasigna al rol
- * que absorbió sus responsabilidades, que es exactamente lo que la fusión
- * significa; no se toca ningún otro campo.
- *
- * El workspace de iniciativas espeja el queue: el frontmatter de cada unit debe
- * coincidir campo a campo y el índice guarda el hash de ambos. Se editan sólo
- * las líneas afectadas en vez de regenerar el workspace, porque 2.0.8 decidió
- * conservar el workspace curado por el propietario y regenerarlo lo destruiría.
+ * Una unit con `assigned_role` retirado dejaria de validar. Se reasigna al rol
+ * que absorbio sus responsabilidades, reescribiendo el fichero donde ya vive.
+ * El indice se regenera del arbol despues, asi que aqui no hay espejo que
+ * mantener: ese era justo el problema que 2.2.0 elimina.
  */
-async function reassignedUnits(root, { patchWorkspace }) {
-  const queue = join(root, ".harness", "queue");
-  if (!(await exists(queue))) return { targets: [], changes: [] };
+async function reassignedUnits(root) {
+  const targets = [];
   const changes = [];
-  for (const name of (await readdir(queue)).filter((entry) => entry.endsWith(".json")).sort()) {
-    const item = JSON.parse(await readFile(join(queue, name), "utf8"));
-    const replacement = RETIRED_ROLE_REPLACEMENT[item.assigned_role];
+  for (const location of (await unitLocations(root)).values()) {
+    const replacement = RETIRED_ROLE_REPLACEMENT[location.item.assigned_role];
     if (!replacement) continue;
-    const content = Buffer.from(`${JSON.stringify({ ...item, assigned_role: replacement }, null, 2)}
+    const content = Buffer.from(`${JSON.stringify({ ...location.item, assigned_role: replacement }, null, 2)}
 `);
-    changes.push({ id: item.id, file: name, replacement, content, sha256: sha256(content) });
+    targets.push(target(root, `.harness/work/${location.relative_path}`, content, "runtime-state"));
+    changes.push({ id: location.item.id, replacement, sha256: sha256(content) });
   }
-  if (!changes.length) return { targets: [], changes };
-  const targets = changes.map((change) => target(root, `.harness/queue/${change.file}`, change.content, "runtime-state"));
-
-  // Si el workspace se va a regenerar desde el snapshot, ya sale correcto y
-  // tocarlo aquí produciría dos targets para el mismo índice.
-  const indexPath = join(root, ".harness", "work", "index.json");
-  if (!patchWorkspace || !(await exists(indexPath))) return { targets, changes };
-  const index = JSON.parse(await readFile(indexPath, "utf8"));
-  for (const change of changes) {
-    const unit = index.units?.[change.id];
-    if (!unit) continue;
-    const documentPath = join(root, ".harness", "work", unit.path);
-    if (!(await exists(documentPath))) continue;
-    const document = (await readFile(documentPath, "utf8"))
-      .replace(/^assigned_role: .*$/m, `assigned_role: ${JSON.stringify(change.replacement)}`)
-      .replace(/^source_sha256: .*$/m, `source_sha256: ${JSON.stringify(change.sha256)}`);
-    const documentContent = Buffer.from(document);
-    targets.push(target(root, `.harness/work/${unit.path}`, documentContent, "runtime-state"));
-    unit.sha256 = sha256(documentContent);
-    unit.source_sha256 = change.sha256;
-    const snapshotEntry = (index.snapshot ?? []).find((entry) => entry.id === change.id);
-    if (snapshotEntry) snapshotEntry.sha256 = change.sha256;
-  }
-  targets.push(target(root, ".harness/work/index.json", `${JSON.stringify(index, null, 2)}
-`, "runtime-state"));
   return { targets, changes };
 }
 async function storageConfig(path, scope) {
@@ -200,21 +171,79 @@ async function findingLifecycleTargets(root) {
   return targets;
 }
 
-async function curatedInitiativesWorkspaceExists(root) {
-  if (await exists(join(root, ".harness/work/initiatives"))) return true;
-  const indexPath = join(root, ".harness/work/index.json");
-  if (!(await exists(indexPath))) return false;
-  // Fresh installs carried an empty v1 scaffold.  It is safe to replace that
-  // scaffold; every populated or v2 index is treated as user-curated data.
-  try {
-    const index = await readJson(indexPath);
-    return index.schema_version !== "1.0.0"
-      || Object.keys(index.initiatives ?? {}).length > 0
-      || Object.keys(index.units ?? {}).length > 0;
-  } catch {
-    return true;
-  }
+/** Todos los ficheros bajo un directorio, para poder retirarlo entero. */
+async function filesUnder(root, relativeDirectory) {
+  const base = join(root, relativeDirectory);
+  if (!(await exists(base))) return [];
+  const found = [];
+  const walk = async (directory, prefix) => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const next = join(directory, entry.name);
+      const relative_path = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) await walk(next, relative_path);
+      else found.push({ label: "project", root, relative_path, path: next });
+    }
+  };
+  await walk(base, relativeDirectory);
+  return found.sort((left, right) => left.relative_path.localeCompare(right.relative_path));
 }
+
+/**
+ * 2.2.0: la unit deja de vivir en `.harness/queue/<ID>.json` y pasa a vivir
+ * dentro de la jerarquia, en `.harness/work/queue/<INICIATIVA>/units/<slug>.json`.
+ *
+ * Antes habia dos copias del mismo dato con una sola autoridad, y el espejo en
+ * Markdown se pudria en silencio. Ahora hay una sola copia y el indice vuelve a
+ * ser una vista. La agrupacion se toma del indice anterior para no perder la
+ * curacion del propietario; lo que el indice no cubra cae en UNASSIGNED.
+ *
+ * El nombre del fichero es literal pero resumido; la identidad sigue siendo el
+ * campo `id` de dentro, asi que acortarlo no pierde nada.
+ */
+async function unitStorageMigration(root) {
+  const legacy = join(root, ".harness", "queue");
+  if (!(await exists(legacy))) return { targets: [], retirements: [] };
+  const names = (await readdir(legacy)).filter((name) => name.endsWith(".json")).sort();
+  if (!names.length) return { targets: [], retirements: await filesUnder(root, ".harness/work/initiatives") };
+
+  let previous = {};
+  const indexPath = join(root, ".harness", "work", "index.json");
+  if (await exists(indexPath)) {
+    try { previous = (await readJson(indexPath)).units ?? {}; } catch { previous = {}; }
+  }
+
+  const taken = new Set();
+  const entries = [];
+  const targets = [];
+  for (const name of names) {
+    const raw = JSON.parse(await readFile(join(legacy, name), "utf8"));
+    // Un proyecto puede saltar de 2.1.8 a 2.2.0: el rol retirado se reasigna en
+    // el mismo paso, o la unit no validaria en su ubicacion nueva.
+    const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
+    const item = replacement ? { ...raw, assigned_role: replacement } : raw;
+    const initiative_id = previous[item.id]?.initiative_id ?? "UNASSIGNED";
+    const file = unitFileName(item.id, taken);
+    taken.add(file.replace(/\.json$/, ""));
+    const relative_path = `queue/${initiative_id}/units/${file}`;
+    const content = Buffer.from(`${JSON.stringify(item, null, 2)}
+`);
+    targets.push(target(root, `.harness/work/${relative_path}`, content, "runtime-state"));
+    entries.push({ id: item.id, file: relative_path, sha256: sha256(content), initiative_id, item });
+  }
+  entries.sort((left, right) => left.id.localeCompare(right.id));
+
+  // El indice y las iniciativas se calculan del conjunto planificado, no del
+  // disco: durante el preview el arbol nuevo todavia no existe.
+  const workspace = await buildInitiativesWorkspace(root, { schema_version: "2.0.0", source: ".harness/work/queue", entries });
+  for (const file of workspace.files) targets.push(target(root, `.harness/work/${file.path}`, file.content, "runtime-state"));
+
+  const retirements = [
+    ...names.map((name) => ({ label: "project", root, relative_path: `.harness/queue/${name}`, path: join(legacy, name) })),
+    ...await filesUnder(root, ".harness/work/initiatives"),
+  ];
+  return { targets, retirements };
+}
+
 
 async function buildTargets(discovery, config) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
@@ -255,8 +284,7 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
   if (!(await exists(join(discovery.project, ".harness/knowledge/facts.json")))) targets.push(target(discovery.project, ".harness/knowledge/facts.json", `${JSON.stringify({ schema_version: "2.1.0", generation: 0, facts: [] }, null, 2)}\n`));
-  const curatedWorkspaceExists = await curatedInitiativesWorkspaceExists(discovery.project);
-  if (!curatedWorkspaceExists && !(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
+  if (!(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
     targets.push(target(discovery.project, ".harness/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [] }, null, 2)}\n`));
   }
   targets.push(...await findingLifecycleTargets(discovery.project));
@@ -327,22 +355,23 @@ export async function planUpgrade({ project = "." } = {}) {
   // The queue is captured before any target is planned.  No control work-item is
   // created here: the exact captured set is what gets mirrored.
   const queueSnapshot = await snapshotQueue(discovery.project);
-  const curatedWorkspaceExists = await curatedInitiativesWorkspaceExists(discovery.project);
-  let workspaceRegenerated = false;
-  const reassigned = await reassignedUnits(discovery.project, { patchWorkspace: curatedWorkspaceExists });
-  targets.push(...reassigned.targets);
-  if (!curatedWorkspaceExists) {
-    // El workspace espeja el queue: se regenera desde el snapshot ya reasignado,
-    // no desde el de disco, o el frontmatter conservaría el rol retirado.
+  // La agrupacion en iniciativas vive ahora en el propio arbol de directorios,
+  // no en un fichero regenerable, asi que el indice puede reconstruirse siempre
+  // sin destruir curacion. Se acabo la rama "workspace curado".
+  const storage = await unitStorageMigration(discovery.project);
+  targets.push(...storage.targets);
+  if (!storage.targets.length) {
+    const reassigned = await reassignedUnits(discovery.project);
+    targets.push(...reassigned.targets);
     const patched = { ...queueSnapshot, entries: queueSnapshot.entries.map((entry) => {
       const change = reassigned.changes.find((candidate) => candidate.id === entry.id);
       return change ? { ...entry, sha256: change.sha256, item: { ...entry.item, assigned_role: change.replacement } } : entry;
     }) };
     const workspace = await buildInitiativesWorkspace(discovery.project, patched);
-    workspaceRegenerated = true;
-    for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "harness"));
+    for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "runtime-state"));
   }
-  const retirements = await retiredRoleFiles(discovery.project);
+  const workspaceRegenerated = true;
+  const retirements = [...await retiredRoleFiles(discovery.project), ...storage.retirements];
   const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".harness/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".harness", "manifest.json"))) {
@@ -498,6 +527,14 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     // Después de escribir: si algo falla antes, el rollback restaura y estos
     // ficheros no llegaron a desaparecer.
     for (const item of plan._retirements ?? []) await rm(item.path, { force: true });
+    // Borrar los ficheros deja el directorio vacío en pie, y "eliminar el queue"
+    // significa que deje de existir. Sólo se retira si ya no queda nada dentro.
+    for (const legacy of [".harness/queue", ".harness/work/initiatives"]) {
+      const directory = join(plan.project, legacy);
+      if (!(await exists(directory))) continue;
+      if ((await filesUnder(plan.project, legacy)).length) continue;
+      await rm(directory, { recursive: true, force: true });
+    }
     // El espejo completo se exige sólo cuando esta migración lo regeneró. Una
     // reasignación puntual no puede responder por deriva que ya existía en units
     // ajenas: eso es salud del espejo, y bloquear el upgrade por ella deja al

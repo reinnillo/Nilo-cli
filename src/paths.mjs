@@ -66,7 +66,10 @@ export function harnessPaths(root) {
     current: join(harness, "CURRENT.json"),
     handoff: join(harness, "HANDOFF.md"),
     manifest: join(harness, "manifest.json"),
-    queue: join(harness, "queue"),
+    // 2.2.0: la unit vive dentro de la jerarquia. `legacyQueue` sobrevive solo
+    // para que la migracion sepa de donde leerla, y desaparece al aplicarla.
+    queue: join(harness, "work", "queue"),
+    legacyQueue: join(harness, "queue"),
     work: join(harness, "work"),
     workPlan: join(harness, "work", "work-plan.json"),
     legacyWorkPlan: join(harness, "work-plan.json"),

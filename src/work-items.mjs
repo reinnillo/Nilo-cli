@@ -6,6 +6,10 @@ import { exists, harnessPaths, resolveProject, scopedRelativePath } from "./path
 import { withLock } from "./lock.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { ASSIGNABLE_ROLE_IDS } from "./roles.mjs";
+import { ensureInitiative, unitFileName, unitLocations } from "./unit-storage.mjs";
+
+/** Iniciativa por defecto de una unit creada sin agrupacion explicita. */
+export const DEFAULT_INITIATIVE = "UNASSIGNED";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
@@ -87,7 +91,7 @@ export function validateWorkItem(value) {
   return item;
 }
 
-export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null,
+export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [] }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -124,10 +128,13 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
     await getWorkItem(root, dependency);
   }
-  await mkdir(paths.queue, { recursive: true });
-  const path = join(paths.queue, `${item.id}.json`);
   return withLock(paths.locks, "control", async () => {
-    if (await exists(path)) throw new Error(`El work-item ya existe: ${item.id}`);
+    const locations = await unitLocations(root);
+    if (locations.has(item.id)) throw new Error(`El work-item ya existe: ${item.id}`);
+    const initiative = initiativeId ?? DEFAULT_INITIATIVE;
+    const directory = await ensureInitiative(root, initiative);
+    const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
+    const path = join(directory, unitFileName(item.id, taken));
     await writeJsonAtomic(path, item);
     return item;
   });
@@ -135,12 +142,11 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
 
 export async function listWorkItems(project = ".") {
   const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  if (!(await exists(paths.queue))) return [];
-  const names = (await readdir(paths.queue)).filter((name) => name.endsWith(".json")).sort();
   const items = [];
-  for (const name of names) items.push(await validatePathScope(root, validateWorkItem(JSON.parse(await readFile(join(paths.queue, name), "utf8")))));
-  return items;
+  for (const entry of (await unitLocations(root)).values()) {
+    items.push(await validatePathScope(root, validateWorkItem(entry.item)));
+  }
+  return items.sort((left, right) => left.id.localeCompare(right.id));
 }
 
 // COVERAGE.md is untrusted documentation.  This reader intentionally extracts only a
@@ -192,9 +198,12 @@ export async function listPendingUpgrades(project = ".") {
 
 export async function getWorkItem(root, id) {
   assertString(id, "id", { pattern: ID });
-  const path = join(harnessPaths(root).queue, `${id}.json`);
-  if (!(await exists(path))) throw new Error(`Work-item inexistente: ${id}`);
-  return { path, item: await validatePathScope(root, validateWorkItem(await readJson(path))) };
+  // La identidad es el campo `id` del fichero, no su nombre: renombrarlo no
+  // pierde la unit.
+  const location = (await unitLocations(root)).get(id);
+  if (!location) throw new Error(`Work-item inexistente: ${id}`);
+  return { path: location.path, initiative_id: location.initiative_id,
+    item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
 
 export async function updateWorkItem(root, id, update) {
