@@ -8,7 +8,7 @@ import { initializeKnowledge } from "../src/knowledge.mjs";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "../src/migrations.mjs";
 import { sha256 } from "../src/json.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
-import { validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
+import { inspectInitiativesWorkspace, validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
 import { validateProject } from "../src/validate.mjs";
 import { roleMatrixDoctor } from "../src/agents.mjs";
 
@@ -322,4 +322,35 @@ test("si el retiro falla a mitad, el rollback devuelve los ficheros del rol", as
   // Lo borrado quedó respaldado: el rollback tiene que poder devolverlo.
   await rollbackUpgrade({ project: root, backup: applied.backup, apply: true });
   assert.equal(await readFile(prompt, "utf8"), "# frontend-developer\n");
+});
+
+test("deriva previa del espejo se informa y no bloquea el upgrade", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-drift-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "p"); await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Drift" }));
+  await addWorkItem({ project: root, id: "UNIT-A", goal: "Implementar la primera parte del modulo",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  await applyUpgrade({ project: root, apply: true });
+  await validateInitiativesWorkspace(root);
+
+  // Deriva real observada en produccion: la unit avanza y el espejo se queda,
+  // y aparecen units nuevas que el indice nunca vio.
+  const path = join(root, ".harness", "queue", "UNIT-A.json");
+  const item = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, `${JSON.stringify({ ...item, status: "DONE", assigned_role: "frontend-developer" }, null, 2)}\n`);
+  await addWorkItem({ project: root, id: "UNIT-B", goal: "Implementar la segunda parte del modulo",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  const drifted = await inspectInitiativesWorkspace(root);
+  assert.equal(drifted.ok, false);
+  assert.ok(drifted.drift.some((entry) => entry.includes("UNIT-B") && entry.includes("ausente del índice")), drifted.drift.join("; "));
+  assert.ok(drifted.drift.some((entry) => entry.includes("UNIT-A.status")), drifted.drift.join("; "));
+
+  // El upgrade sigue adelante: la reasignacion no puede responder por deriva
+  // ajena, y bloquear dejaria al proyecto sin poder actualizarse nunca.
+  const applied = await applyUpgrade({ project: root, apply: true });
+  assert.equal(applied.applied, true);
+  assert.equal(JSON.parse(await readFile(path, "utf8")).assigned_role, "developer");
+  // Pero no se calla: la deriva queda en el recibo.
+  assert.ok(applied.workspace_drift.length > 0);
+  assert.deepEqual(applied.receipt.workspace_drift, applied.workspace_drift);
 });

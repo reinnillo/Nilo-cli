@@ -7,7 +7,7 @@ import { exists, resolveProject, safeRelativePath, underRoot } from "./paths.mjs
 import { renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
-import { buildInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
+import { buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, isHarnessProductRepo } from "./install.mjs";
 
 const TARGET_VERSION = "2.1.0";
@@ -328,6 +328,7 @@ export async function planUpgrade({ project = "." } = {}) {
   // created here: the exact captured set is what gets mirrored.
   const queueSnapshot = await snapshotQueue(discovery.project);
   const curatedWorkspaceExists = await curatedInitiativesWorkspaceExists(discovery.project);
+  let workspaceRegenerated = false;
   const reassigned = await reassignedUnits(discovery.project, { patchWorkspace: curatedWorkspaceExists });
   targets.push(...reassigned.targets);
   if (!curatedWorkspaceExists) {
@@ -338,6 +339,7 @@ export async function planUpgrade({ project = "." } = {}) {
       return change ? { ...entry, sha256: change.sha256, item: { ...entry.item, assigned_role: change.replacement } } : entry;
     }) };
     const workspace = await buildInitiativesWorkspace(discovery.project, patched);
+    workspaceRegenerated = true;
     for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "harness"));
   }
   const retirements = await retiredRoleFiles(discovery.project);
@@ -360,7 +362,7 @@ export async function planUpgrade({ project = "." } = {}) {
   }
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
-  return { ...planBody, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
+  return { ...planBody, workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -496,17 +498,21 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     // Después de escribir: si algo falla antes, el rollback restaura y estos
     // ficheros no llegaron a desaparecer.
     for (const item of plan._retirements ?? []) await rm(item.path, { force: true });
-    if (plan._targets.some((item) => item.relative_path === ".harness/work/index.json")) {
-      await validateInitiativesWorkspace(plan.project);
-    }
+    // El espejo completo se exige sólo cuando esta migración lo regeneró. Una
+    // reasignación puntual no puede responder por deriva que ya existía en units
+    // ajenas: eso es salud del espejo, y bloquear el upgrade por ella deja al
+    // proyecto sin poder actualizarse nunca. Se informa en el recibo.
+    if (plan.workspace_regenerated) await validateInitiativesWorkspace(plan.project);
   } catch (error) {
     await restoreBackup(backupRoot);
     throw new Error(`${error.message}; rollback automático verificado`);
   }
+  const workspace = await inspectInitiativesWorkspace(plan.project);
   const receipt = { schema_version: TARGET_VERSION, migration: plan.migration, plan_sha256: plan.plan_sha256,
-    backup: backupRoot, applied_at: new Date().toISOString(), actions: plan.actions.filter((entry) => entry.action !== "noop") };
+    backup: backupRoot, applied_at: new Date().toISOString(), workspace_drift: workspace.drift,
+    actions: plan.actions.filter((entry) => entry.action !== "noop") };
   await writeJsonAtomic(join(backupRoot, "apply-receipt.json"), receipt);
-  return { ...publicPlan, applied: true, idempotent: false, backup: backupRoot, receipt };
+  return { ...publicPlan, applied: true, idempotent: false, backup: backupRoot, workspace_drift: workspace.drift, receipt };
 }
 
 function resolveBackupRoot(project, backup) {
