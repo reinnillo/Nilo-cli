@@ -125,6 +125,42 @@ function parseFrontmatter(content) {
   return fields;
 }
 
+/**
+ * Deriva del espejo, sin lanzar.
+ *
+ * `validateInitiativesWorkspace` sólo se ejecutaba al regenerar el workspace, así
+ * que un espejo que se quedó atrás nunca se notaba: medido en producción, un
+ * proyecto tenía el `.md` de una unit en READY con la unit ya en DONE, y otro
+ * tenía 1 unit en el índice contra 7 en el queue. Esto lo hace visible en vez de
+ * hacerlo bloqueante: es salud del espejo, no del candidato que se migra.
+ */
+export async function inspectInitiativesWorkspace(project = ".") {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  if (!(await exists(paths.workIndex))) return { ok: true, checked: false, drift: [] };
+  const drift = [];
+  try {
+    const expected = await snapshotQueue(root);
+    const index = JSON.parse(await readFile(paths.workIndex, "utf8"));
+    const indexed = new Set(Object.keys(index.units ?? {}));
+    for (const entry of expected.entries) if (!indexed.has(entry.id)) drift.push(`${entry.id}: en queue y ausente del índice`);
+    for (const id of indexed) if (!expected.entries.some((entry) => entry.id === id)) drift.push(`${id}: en índice y ausente del queue`);
+    for (const entry of expected.entries) {
+      const unit = index.units?.[entry.id];
+      if (!unit) continue;
+      const documentPath = join(paths.work, unit.path);
+      if (!(await exists(documentPath))) { drift.push(`${entry.id}: markdown ausente`); continue; }
+      const content = await readFile(documentPath);
+      if (sha256(content) !== unit.sha256) drift.push(`${entry.id}: markdown modificado fuera del índice`);
+      const frontmatter = parseFrontmatter(content);
+      for (const [key, value] of Object.entries(entry.item)) {
+        if (canonicalJson(frontmatter[key]) !== canonicalJson(value)) drift.push(`${entry.id}.${key}: espejo desactualizado`);
+      }
+    }
+  } catch (error) { drift.push(`inspección incompleta: ${error.message}`); }
+  return { ok: drift.length === 0, checked: true, drift: [...new Set(drift)].sort() };
+}
+
 export async function validateInitiativesWorkspace(project = ".", snapshot = null) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const expected = snapshot ?? await snapshotQueue(root); const index = JSON.parse(await readFile(paths.workIndex, "utf8"));
   const source = new Set(expected.entries.map((entry) => entry.id)); const actual = new Set(Object.keys(index.units ?? {}));
