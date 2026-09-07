@@ -26,6 +26,28 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.3.0
+
+Unit bien definida desde el inicio. Medido sobre las 158 units del servidor antes de escribir esto:
+**120 (76%) tenian `acceptance` vacio y 121 `tests` vacio**, y de las 37 declaradas `high` o superior,
+**7 no tocaban ninguna superficie que lo justificara**. Nada comprobaba ninguna de las dos cosas.
+
+- `work:add` revisa la definicion antes de crear la unit y falla con `UNIT-DEFINITION-INCOMPLETE` si no se
+  sostiene. Sin unit no hay rastro: o esta bien definida o no existe.
+- **Riesgo contra alcance, con asimetria deliberada.** Declarar por DEBAJO de lo que el write-set implica
+  bloquea: bajarse el riesgo es como se esquiva al auditor y no puede salir gratis. La salida no es una
+  excepcion, es corregir el riesgo o acotar el write-set, que ademas deja alcances mas estrechos. Declarar
+  por ENCIMA solo avisa: a veces sabes algo que las rutas no dicen, y bloquear ahi empujaria a declarar bajo.
+- **Solo fija suelo una regla que identifica positivamente una superficie** —gobierno, seguridad, contrato,
+  datos—. Codigo sin regla especifica no opina: no saber no puede endurecer, y tratarlo como suelo dejaba
+  `low` inservible para cualquier cambio de codigo.
+- Manda la regla mas especifica. `.harness/docs/**` es documentacion, no gobierno; `.harness/work/**` es
+  estado de plan. Sin ese orden, una unit que solo escribe texto derivaba `critical` y arrastraba auditoria.
+- **Aceptacion y pruebas escalan con el riesgo.** `docs`, `low` y `medium` solo avisan; `high` y superiores
+  las exigen. Una aceptacion vacia deja a `requiredQualityCategories` decidiendo por nombres de fichero.
+- `work:review` inspecciona las units que ya existen sin tocarlas, para ver el estado real antes de decidir.
+  Las units anteriores no se rompen: la comprobacion corre al crear.
+
 ## 2.2.2
 
 Cierra los dos residuos que quedaron tras migrar los 9 proyectos.
