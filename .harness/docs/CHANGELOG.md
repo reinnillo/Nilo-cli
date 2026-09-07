@@ -26,6 +26,20 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.4.3
+
+Tres restos del mismo error que 2.4.2, encontrados al volver a explorar el monorepo real de 49 servicios.
+
+- **`tsconfig.json` seguia leyendose solo en la raiz.** Si el monorepo no tiene uno arriba, `strict` daba
+  `false` y se denunciaba `typescript-no-estricto` sin haber leido un solo tsconfig: ausencia de fichero raiz
+  no es ausencia de `strict`. Ahora se leen todos y el informe dice cuantos son estrictos de cuantos hay.
+  Sin ningun tsconfig, no se denuncia nada.
+- **`stack.package_manager` colapsaba varios gestores en uno**, eligiendo el primero por el orden de una
+  lista interna. Un monorepo con npm y bun a la vez recibia "el gestor es npm" como hecho: mas precision de
+  la que sostiene la evidencia. Pasa a ser `stack.package_managers`, en plural.
+- **`packages` contaba solo `package.json`.** En un repositorio poliglota con servicios en Python eso
+  infravalora el tamano real. Ahora cuenta todo manifiesto de paquete y publica `node_packages` aparte.
+
 ## 2.4.2
 
 `project:explore` miraba solo la raiz del proyecto, y una plataforma real casi nunca tiene ahi su unico

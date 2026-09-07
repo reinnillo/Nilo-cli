@@ -32,6 +32,8 @@ const SKIP = new Set([".git", "node_modules", ".next", "dist", "build", "coverag
 const MAX_ENTRIES = 4000;
 // Un monorepo grande puede tener decenas de manifiestos; se leen acotados.
 const MAX_MANIFESTS = 200;
+const PACKAGE_MANIFESTS = new Set(["package.json", "requirements.txt", "pyproject.toml", "go.mod",
+  "Cargo.toml", "composer.json", "Gemfile", "pom.xml", "build.gradle", "build.gradle.kts"]);
 
 /** Recorrido acotado: un proyecto en produccion puede ser enorme. */
 async function walk(root) {
@@ -142,12 +144,30 @@ export async function exploreProject(project = ".") {
     ? envFiles.filter((path) => git(root, ["ls-files", "--error-unmatch", "--", path], { optional: true }) !== null)
     : [];
 
+  // `tsconfig.json` seguia leyendose solo en la raiz. En un monorepo poliglota
+  // puede no haber ninguno arriba, y entonces `strict` daba false y se denunciaba
+  // "typescript no estricto" sin haber leido un solo tsconfig: ausencia de
+  // fichero raiz no es lo mismo que ausencia de strict.
+  const tsconfigPaths = files.filter((path) => base(path) === "tsconfig.json").slice(0, MAX_MANIFESTS);
+  const tsconfigs = [];
+  for (const path of tsconfigPaths) {
+    const value = await readJsonSafe(root, path);
+    if (value) tsconfigs.push({ path, strict: value.compilerOptions?.strict === true });
+  }
+  const strictCount = tsconfigs.filter((entry) => entry.strict).length;
+
   const stack = {
     languages, package_managers: packageManagers, frameworks, test_runners: testRunners, linters,
     workspaces: Array.isArray(manifest?.workspaces) ? manifest.workspaces : (manifest?.workspaces?.packages ?? []),
-    packages: manifests.length,
+    // Cuenta todo manifiesto de paquete, no solo los de node: un monorepo
+    // poliglota tenia 33 `package.json` y varios servicios en Python cuyo
+    // manifiesto es `requirements.txt` o `pyproject.toml`.
+    packages: files.filter((path) => PACKAGE_MANIFESTS.has(base(path))).length,
+    node_packages: manifests.length,
     containerized: some((path) => ["Dockerfile", "docker-compose.yml", "compose.yaml", "Containerfile"].includes(base(path))),
-    typescript_strict: (await readJsonSafe(root, "tsconfig.json"))?.compilerOptions?.strict === true,
+    typescript_configs: tsconfigs.length,
+    typescript_strict_configs: strictCount,
+    typescript_strict: tsconfigs.length > 0 && strictCount === tsconfigs.length,
   };
 
   // Lo que NO se encuentra es lo que hace útil esta exploración: un proyecto en
@@ -159,7 +179,9 @@ export async function exploreProject(project = ".") {
   else if (!testRunners.length && !scripts.test) gap("pruebas-sin-runner", `${testFiles.length} ficheros de prueba pero ningún runner declarado`);
   if (!workflows.length && !has(".gitlab-ci.yml") && !has("Jenkinsfile")) gap("sin-ci", "no hay workflows de integración continua");
   if (!linters.length) gap("sin-linter", "no hay linter declarado ni configurado");
-  if (languages.includes("typescript") && !stack.typescript_strict) gap("typescript-no-estricto", "tsconfig.json sin compilerOptions.strict");
+  if (tsconfigs.length && strictCount < tsconfigs.length) {
+    gap("typescript-no-estricto", `${tsconfigs.length - strictCount} de ${tsconfigs.length} tsconfig.json sin compilerOptions.strict`);
+  }
   if (!packageManagers.length && manifest) gap("sin-lockfile", "hay package.json pero ningún lockfile: las dependencias no están fijadas");
   if (trackedEnv.length) gap("env-versionado", `git sigue ${trackedEnv.length} fichero(s) .env: ${trackedEnv.join(", ")}. Revisa si contienen secretos`);
   else if (!isRepository && envFiles.length) gap("env-sin-control-de-versiones", `hay ${envFiles.length} fichero(s) .env y el proyecto no es un repositorio git: no se puede comprobar si estan ignorados`);
@@ -179,7 +201,10 @@ export async function exploreProject(project = ".") {
     proposed_facts.push({ key, value, evidence });
   };
   propose("stack.languages", languages, files.filter((path) => LANGUAGE_MARKERS.some(([marker]) => base(path) === marker)).slice(0, 8));
-  propose("stack.package_manager", packageManagers[0] ?? null, files.filter((path) => PACKAGE_MANAGERS.some(([marker]) => base(path) === marker)).slice(0, 8));
+  // Se proponia `packageManagers[0]`, que elegia uno arbitrariamente por el
+  // orden de la lista interna. Un monorepo con npm y bun a la vez recibia
+  // "el gestor es npm" como hecho: mas precision de la que sostiene la evidencia.
+  propose("stack.package_managers", packageManagers, files.filter((path) => PACKAGE_MANAGERS.some(([marker]) => base(path) === marker)).slice(0, 8));
   propose("stack.frameworks", frameworks, manifestPaths.slice(0, 8));
   propose("stack.test_runners", testRunners, manifestPaths.slice(0, 8));
   propose("stack.containerized", stack.containerized || null,

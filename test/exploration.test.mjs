@@ -59,6 +59,8 @@ test("lo que el proyecto sí tiene deja de reportarse como hueco", async (t) => 
   const report = await exploreProject(data.root);
   assert.deepEqual(report.gaps.map((entry) => entry.id), []);
   assert.equal(report.stack.typescript_strict, true);
+  assert.equal(report.stack.typescript_configs, 1);
+  assert.equal(report.stack.typescript_strict_configs, 1);
   assert.deepEqual(report.stack.test_runners, ["vitest"]);
   assert.deepEqual(report.stack.linters, ["eslint"]);
   assert.equal(report.observed.ci_workflows, 1);
@@ -82,7 +84,7 @@ test("la exploracion observa y propone, nunca decide", async (t) => {
   // Los hechos salen como propuesta: publicarlos exige knowledge:fact:publish
   // con aprobacion del propietario.
   const keys = report.proposed_facts.map((entry) => entry.key);
-  assert.ok(keys.includes("stack.package_manager"));
+  assert.ok(keys.includes("stack.package_managers"));
   assert.ok(keys.includes("stack.frameworks"));
   for (const fact of report.proposed_facts) assert.ok(Array.isArray(fact.evidence));
   assert.equal(report.stack.containerized, true);
@@ -182,4 +184,50 @@ test("una propuesta de hecho sin evidencia no se emite", async (t) => {
   assert.equal(report.stack.containerized, false);
   assert.equal(report.proposed_facts.some((entry) => entry.key === "stack.containerized"), false);
   for (const fact of report.proposed_facts) assert.ok(fact.evidence.length, `${fact.key} sin evidencia`);
+});
+
+test("un monorepo poliglota se cuenta y se describe sin inventar precision", async (t) => {
+  // Forma real observada: 33 package.json, servicios en Python con
+  // requirements.txt, npm y bun a la vez, y tsconfig por paquete.
+  const data = await project({
+    "package-lock.json": { lockfileVersion: 3 },
+    "web/package.json": { name: "web", dependencies: { react: "18.0.0" } },
+    "web/tsconfig.json": { compilerOptions: { strict: true } },
+    "web/bun.lock": "",
+    "api/package.json": { name: "api", dependencies: { express: "4.0.0" } },
+    "api/tsconfig.json": { compilerOptions: {} },
+    "auth-service/requirements.txt": "fastapi==0.1",
+    "audit-service/requirements.txt": "flask==3.0",
+    "src/a.js": "1",
+  }); t.after(data.cleanup);
+
+  const report = await exploreProject(data.root);
+  // `packages` cuenta todo manifiesto de paquete, no solo los de node.
+  assert.equal(report.stack.packages, 4);
+  assert.equal(report.stack.node_packages, 2);
+
+  // Con dos gestores, no se elige uno arbitrariamente y se llama "el gestor".
+  assert.deepEqual(report.stack.package_managers.sort(), ["bun", "npm"]);
+  const managers = report.proposed_facts.find((entry) => entry.key === "stack.package_managers");
+  assert.deepEqual(managers.value.sort(), ["bun", "npm"]);
+  assert.equal(report.proposed_facts.some((entry) => entry.key === "stack.package_manager"), false);
+
+  // Un tsconfig estricto y otro no: se dice cuantos, no se resume a un booleano ciego.
+  assert.equal(report.stack.typescript_configs, 2);
+  assert.equal(report.stack.typescript_strict_configs, 1);
+  assert.equal(report.stack.typescript_strict, false);
+  const gap = report.gaps.find((entry) => entry.id === "typescript-no-estricto");
+  assert.match(gap.detail, /1 de 2 tsconfig\.json/);
+});
+
+test("sin ningun tsconfig no se denuncia typescript no estricto", async (t) => {
+  // Antes se leia solo la raiz: si no habia tsconfig arriba, `strict` daba false
+  // y saltaba el hueco sin haber leido un solo fichero.
+  const data = await project({
+    "package.json": { name: "app", devDependencies: { typescript: "5.0.0" } },
+    "src/a.ts": "export const a = 1;",
+  }); t.after(data.cleanup);
+  const report = await exploreProject(data.root);
+  assert.equal(report.stack.typescript_configs, 0);
+  assert.equal(report.gaps.some((entry) => entry.id === "typescript-no-estricto"), false, JSON.stringify(report.gaps));
 });
