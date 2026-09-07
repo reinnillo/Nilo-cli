@@ -7,9 +7,10 @@ import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { initializeKnowledge } from "../src/knowledge.mjs";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "../src/migrations.mjs";
 import { sha256 } from "../src/json.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
+import { addWorkItem, getWorkItem, listWorkItems } from "../src/work-items.mjs";
 import { inspectInitiativesWorkspace, validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
 import { validateProject } from "../src/validate.mjs";
+import { exists } from "../src/paths.mjs";
 import { roleMatrixDoctor } from "../src/agents.mjs";
 
 async function installed(prefix, mode = "standalone") {
@@ -152,79 +153,83 @@ test("migración añade lifecycle OPEN firmado a findings runtime sin alterar bo
   assert.equal((await applyUpgrade({ project: data.root, apply: true })).idempotent, true);
 });
 
-test("upgrade genera initiatives desde un snapshot estable y conserva queue", async (t) => {
+test("upgrade mueve las units al arbol y elimina el queue legacy", async (t) => {
   const data = await installed("harness-migration-initiatives-"); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-MIGRATE-ONE", goal: "Migrar una unit al workspace de iniciativas", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Conserva contenido"], tests: ["node --test"] });
-  await addWorkItem({ project: data.root, id: "UNIT-MIGRATE-TWO", goal: "Migrar una segunda unit con dependencia", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Conserva relaciones"], tests: ["node --test"], dependsOn: ["UNIT-MIGRATE-ONE"] });
+  // Estado 2.1.x: la unit vivia en .harness/queue/<ID>.json.
+  const legacy = join(data.root, ".harness", "queue");
+  await mkdir(legacy, { recursive: true });
+  const item = (id, extra = {}) => ({ $schema: "../schema/work-item.schema.json", schema_version: "1.3.0", id,
+    goal: `Objetivo verificable de ${id}`, status: "READY", risk: "low", read_set: ["src/**"], write_set: ["src/**"],
+    acceptance: ["Conserva contenido"], tests: ["node --test"], relations: [], depends_on: [], assigned_role: null,
+    security: null, human_gate: null, created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z", ...extra });
+  await writeFile(join(legacy, "UNIT-MIGRATE-ONE.json"), `${JSON.stringify(item("UNIT-MIGRATE-ONE"), null, 2)}
+`);
+  await writeFile(join(legacy, "UNIT-MIGRATE-TWO.json"), `${JSON.stringify(item("UNIT-MIGRATE-TWO", { depends_on: ["UNIT-MIGRATE-ONE"] }), null, 2)}
+`);
+
   const preview = await applyUpgrade({ project: data.root });
-  assert.ok(preview.actions.some((entry) => entry.path.endsWith("initiatives/UNASSIGNED/units/UNIT-MIGRATE-ONE.md")));
+  assert.ok(preview.actions.some((entry) => entry.path === ".harness/work/queue/UNASSIGNED/units/unit-migrate-one.json"));
+  assert.ok(preview.actions.some((entry) => entry.path === ".harness/queue/UNIT-MIGRATE-ONE.json" && entry.action === "delete"));
+
   const applied = await applyUpgrade({ project: data.root, apply: true });
-  const markdown = await readFile(join(data.root, ".harness", "work", "initiatives", "UNASSIGNED", "units", "UNIT-MIGRATE-TWO.md"), "utf8");
-  assert.match(markdown, /depends_on: \["UNIT-MIGRATE-ONE"\]/);
-  assert.ok(JSON.parse(await readFile(join(data.root, ".harness", "queue", "UNIT-MIGRATE-ONE.json"), "utf8")));
+  // El queue legacy desaparece de verdad: no basta con vaciarlo.
+  await assert.rejects(readFile(join(data.root, ".harness", "queue", "UNIT-MIGRATE-ONE.json"), "utf8"), { code: "ENOENT" });
+  assert.equal(await exists(join(data.root, ".harness", "queue")), false);
+  // Y nada se pierde: la unit es ahora el fichero del arbol, en JSON.
+  const moved = JSON.parse(await readFile(join(data.root, ".harness", "work", "queue", "UNASSIGNED", "units", "unit-migrate-two.json"), "utf8"));
+  assert.deepEqual(moved.depends_on, ["UNIT-MIGRATE-ONE"]);
+  assert.equal(moved.id, "UNIT-MIGRATE-TWO");
+  assert.deepEqual((await listWorkItems(data.root)).map((entry) => entry.id).sort(), ["UNIT-MIGRATE-ONE", "UNIT-MIGRATE-TWO"]);
+
   const index = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
   assert.deepEqual(Object.keys(index.units).sort(), ["UNIT-MIGRATE-ONE", "UNIT-MIGRATE-TWO"]);
+  assert.equal(index.source, ".harness/work/queue");
   assert.equal((await verifyBackup(applied.backup)).ok, true);
   assert.equal((await applyUpgrade({ project: data.root, apply: true })).idempotent, true);
-  await writeWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "INIT-POST-UPGRADE", title: "Plan posterior al upgrade", status: "READY", phases: [{ id: "PHASE-POST-UPGRADE", title: "Fase posterior", status: "READY", sessions: [{ id: "SESSION-POST-UPGRADE", title: "Sesión posterior", status: "READY", blocks: [{ id: "BLOCK-POST-UPGRADE", title: "Bloque posterior", status: "READY", units: [{ id: "NODE-MIGRATE-ONE", title: "Primera unit", status: "READY", work_item_id: "UNIT-MIGRATE-ONE" }, { id: "NODE-MIGRATE-TWO", title: "Segunda unit", status: "READY", work_item_id: "UNIT-MIGRATE-TWO" }] }] }] }] }] } });
   assert.equal((await validateInitiativesWorkspace(data.root)).ok, true);
-  const rewritten = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
-  assert.equal(rewritten.schema_version, "2.0.0");
-  assert.ok(rewritten.blocks["BLOCK-POST-UPGRADE"]);
 });
 
-test("upgrade crea el índice v2 una sola vez si falta work/work-plan.json", async (t) => {
-  const data = await installed("harness-migration-missing-work-plan-"); t.after(data.cleanup);
-  await rm(join(data.root, ".harness", "work"), { recursive: true, force: true });
-  const preview = await applyUpgrade({ project: data.root });
-  assert.equal(preview.actions.filter((entry) => entry.path === ".harness/work/index.json").length, 1);
-  const applied = await applyUpgrade({ project: data.root, apply: true });
-  assert.equal(applied.applied, true);
-  const index = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
-  assert.equal(index.schema_version, "2.0.0");
-  assert.deepEqual(Object.keys(index).filter((key) => ["initiatives", "phases", "sessions", "blocks", "units"].includes(key)).sort(), ["blocks", "initiatives", "phases", "sessions", "units"]);
-});
-
-test("upgrade preserva byte a byte un workspace curado con index existente", async (t) => {
+test("la agrupacion en iniciativas sobrevive al movimiento", async (t) => {
   const data = await installed("harness-migration-preserve-curated-index-"); t.after(data.cleanup);
-  const initiative = join(data.root, ".harness", "work", "initiatives", "UNASSIGNED", "initiative.md");
-  await mkdir(join(initiative, ".."), { recursive: true });
-  const curated = "---\nid: \"UNASSIGNED\"\napproved_by: \"Alexander Reina P\"\n---\n\nDecisión curada.\n";
-  await writeFile(initiative, curated);
-  await writeFile(join(data.root, ".harness", "work", "index.json"), "{\"schema_version\":\"2.0.0\",\"curated\":true}\n");
-  const preview = await applyUpgrade({ project: data.root });
-  assert.equal(preview.actions.some((entry) => entry.path.startsWith(".harness/work/")), false);
+  // La curacion del propietario vivia en el indice; ahora vive en el arbol de
+  // directorios, y el movimiento tiene que respetarla.
+  const legacy = join(data.root, ".harness", "queue");
+  await mkdir(legacy, { recursive: true });
+  await writeFile(join(legacy, "UNIT-CURATED.json"), `${JSON.stringify({ $schema: "../schema/work-item.schema.json",
+    schema_version: "1.3.0", id: "UNIT-CURATED", goal: "Unit agrupada por el propietario", status: "READY", risk: "low",
+    read_set: ["src/**"], write_set: ["src/**"], acceptance: ["ok"], tests: ["node --test"], relations: [], depends_on: [],
+    assigned_role: null, security: null, human_gate: null, created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z" }, null, 2)}
+`);
+  await mkdir(join(data.root, ".harness", "work"), { recursive: true });
+  await writeFile(join(data.root, ".harness", "work", "index.json"),
+    `${JSON.stringify({ schema_version: "2.0.0", units: { "UNIT-CURATED": { id: "UNIT-CURATED", initiative_id: "PANEL" } } }, null, 2)}
+`);
+
   await applyUpgrade({ project: data.root, apply: true });
-  assert.equal(await readFile(initiative, "utf8"), curated);
+  assert.ok(await exists(join(data.root, ".harness", "work", "queue", "PANEL", "units", "unit-curated.json")));
+  const initiative = JSON.parse(await readFile(join(data.root, ".harness", "work", "queue", "PANEL", "initiative.json"), "utf8"));
+  assert.equal(initiative.id, "PANEL");
+  assert.equal((await getWorkItem(data.root, "UNIT-CURATED")).initiative_id, "PANEL");
 });
 
-test("upgrade preserva un workspace curado aunque todavía no tenga index", async (t) => {
-  const data = await installed("harness-migration-preserve-curated-directory-"); t.after(data.cleanup);
-  const initiative = join(data.root, ".harness", "work", "initiatives", "UNASSIGNED", "initiative.md");
-  await rm(join(data.root, ".harness", "work", "index.json"));
-  await mkdir(join(initiative, ".."), { recursive: true });
-  const curated = "---\nid: \"UNASSIGNED\"\n---\n\nWorkspace curado sin índice.\n";
-  await writeFile(initiative, curated);
-  const preview = await applyUpgrade({ project: data.root });
-  assert.equal(preview.actions.some((entry) => entry.path.startsWith(".harness/work/")), false);
-  await applyUpgrade({ project: data.root, apply: true });
-  assert.equal(await readFile(initiative, "utf8"), curated);
-  await assert.rejects(readFile(join(data.root, ".harness", "work", "index.json"), "utf8"), { code: "ENOENT" });
-});
-
-test("upgrade conserva la jerarquía work-plan legacy y rechaza frontmatter alterado", async (t) => {
+test("upgrade conserva la jerarquia work-plan legacy y detecta una unit alterada", async (t) => {
   const data = await installed("harness-migration-legacy-hierarchy-"); t.after(data.cleanup);
   await addWorkItem({ project: data.root, id: "UNIT-LEGACY-HIER", goal: "Conservar jerarquía legacy durante el upgrade", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Respeta fase"], tests: ["node --test"] });
   const legacy = { schema_version: "1.0.0", phases: [{ id: "PHASE-LEGACY", title: "Fase histórica", status: "READY", sessions: [{ id: "SESSION-LEGACY", title: "Sesión histórica", status: "READY", blocks: [{ id: "BLOCK-LEGACY", title: "Bloque histórico", status: "READY", units: [{ id: "NODE-LEGACY", title: "Unit histórica", status: "READY", work_item_id: "UNIT-LEGACY-HIER" }] }] }] }] };
-  await writeFile(join(data.root, ".harness", "work-plan.json"), `${JSON.stringify(legacy, null, 2)}\n`);
+  await writeFile(join(data.root, ".harness", "work-plan.json"), `${JSON.stringify(legacy, null, 2)}
+`);
   await applyUpgrade({ project: data.root, apply: true });
   const index = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
   assert.equal(index.units["UNIT-LEGACY-HIER"].phase_id, "PHASE-LEGACY");
   assert.deepEqual(index.initiatives["LEGACY-INITIATIVE"].phase_ids, ["PHASE-LEGACY"]);
-  const markdownPath = join(data.root, ".harness", "work", "initiatives", "LEGACY-INITIATIVE", "units", "UNIT-LEGACY-HIER.md");
-  const modified = (await readFile(markdownPath, "utf8")).replace('risk: "low"', 'risk: "high"'); await writeFile(markdownPath, modified);
-  index.units["UNIT-LEGACY-HIER"].sha256 = sha256(modified); await writeFile(join(data.root, ".harness", "work", "index.json"), `${JSON.stringify(index, null, 2)}\n`);
-  await assert.rejects(validateInitiativesWorkspace(data.root), /frontmatter no conserva/);
+
+  // Ya no hay espejo que alterar: lo verificable es que el indice apunte al
+  // fichero real y sin modificar.
+  const unitPath = join(data.root, ".harness", "work", index.units["UNIT-LEGACY-HIER"].path);
+  const modified = (await readFile(unitPath, "utf8")).replace('"risk": "low"', '"risk": "high"');
+  await writeFile(unitPath, modified);
+  await assert.rejects(validateInitiativesWorkspace(data.root), /modificada fuera del índice/);
 });
 
 test("migrar un config sin agent_runtime ni skills produce uno que validate acepta", async (t) => {
@@ -265,28 +270,24 @@ test("la migración conserva un agent_runtime ya elegido por el proyecto", async
   assert.equal(migrated.agent_runtime.skill_decision_required, true);
 });
 
-test("retirar un rol reasigna sus units sobre un workspace curado sin romper el espejo", async (t) => {
+test("retirar un rol reasigna sus units alli donde viven", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "harness-retire-")); t.after(() => rm(parent, { recursive: true, force: true }));
   const root = join(parent, "consumidor"); await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumidor" }));
   await addWorkItem({ project: root, id: "UNIT-UI", goal: "Implementar la pantalla de inventario",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La pantalla lista items"], tests: ["npm test"] });
-  await addWorkItem({ project: root, id: "UNIT-PLAN", goal: "Mantener el plan del trimestre",
-    risk: "low", readSet: [".harness/**"], writeSet: [".harness/**"], acceptance: ["Plan al dia"], tests: ["npm test"] });
-
-  // Primer upgrade: deja el workspace de iniciativas materializado, que es el
-  // estado real de los proyectos ya migrados.
   await applyUpgrade({ project: root, apply: true });
-  await validateInitiativesWorkspace(root);
 
-  // Estado 2.1.6: roles retirados en disco y units asignadas a ellos.
-  for (const [id, role] of [["UNIT-UI", "frontend-developer"], ["UNIT-PLAN", "plan-maintainer"]]) {
-    const path = join(root, ".harness", "queue", `${id}.json`);
-    const item = JSON.parse(await readFile(path, "utf8"));
-    await writeFile(path, `${JSON.stringify({ ...item, assigned_role: role }, null, 2)}\n`);
-    await writeFile(join(root, ".harness", "prompts", `${role}.md`), `# ${role}\n`);
+  // Estado 2.1.x: rol retirado en la unit y sus ficheros de rol en disco.
+  const location = await getWorkItem(root, "UNIT-UI");
+  await writeFile(location.path, `${JSON.stringify({ ...location.item, assigned_role: "frontend-developer" }, null, 2)}
+`);
+  for (const role of ["frontend-developer", "plan-maintainer"]) {
+    await writeFile(join(root, ".harness", "prompts", `${role}.md`), `# ${role}
+`);
     for (const provider of ["claude", "codex"]) {
-      await writeFile(join(root, ".harness", "profiles", provider, `${role}.md`), `# ${role}\n`);
+      await writeFile(join(root, ".harness", "profiles", provider, `${role}.md`), `# ${role}
+`);
     }
   }
 
@@ -299,11 +300,9 @@ test("retirar un rol reasigna sus units sobre un workspace curado sin romper el 
   ]);
 
   await applyUpgrade({ project: root, apply: true });
-  // El workspace espeja el queue campo a campo y guarda el hash de ambos: si la
-  // reasignación no tocara el frontmatter y el índice, esto fallaría.
-  await validateInitiativesWorkspace(root);
-  assert.equal(JSON.parse(await readFile(join(root, ".harness", "queue", "UNIT-UI.json"), "utf8")).assigned_role, "developer");
-  assert.equal(JSON.parse(await readFile(join(root, ".harness", "queue", "UNIT-PLAN.json"), "utf8")).assigned_role, "planner");
+  // La unit se reescribe donde ya vive: no hay segunda copia que mantener.
+  assert.equal((await getWorkItem(root, "UNIT-UI")).item.assigned_role, "developer");
+  assert.equal((await validateInitiativesWorkspace(root)).ok, true);
   assert.equal((await roleMatrixDoctor(root)).ok, true);
   assert.equal((await applyUpgrade({ project: root, apply: true })).idempotent, true);
 });
@@ -324,33 +323,25 @@ test("si el retiro falla a mitad, el rollback devuelve los ficheros del rol", as
   assert.equal(await readFile(prompt, "utf8"), "# frontend-developer\n");
 });
 
-test("deriva previa del espejo se informa y no bloquea el upgrade", async (t) => {
+test("el indice desalineado se informa y el upgrade lo reconstruye", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "harness-drift-")); t.after(() => rm(parent, { recursive: true, force: true }));
   const root = join(parent, "p"); await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Drift" }));
   await addWorkItem({ project: root, id: "UNIT-A", goal: "Implementar la primera parte del modulo",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   await applyUpgrade({ project: root, apply: true });
-  await validateInitiativesWorkspace(root);
+  assert.equal((await inspectInitiativesWorkspace(root)).ok, true);
 
-  // Deriva real observada en produccion: la unit avanza y el espejo se queda,
-  // y aparecen units nuevas que el indice nunca vio.
-  const path = join(root, ".harness", "queue", "UNIT-A.json");
-  const item = JSON.parse(await readFile(path, "utf8"));
-  await writeFile(path, `${JSON.stringify({ ...item, status: "DONE", assigned_role: "frontend-developer" }, null, 2)}\n`);
+  // Antes de 2.2.0 esto era deriva irreparable entre dos copias del dato. Ahora
+  // el indice es una vista: solo puede quedarse atras, y se reconstruye.
   await addWorkItem({ project: root, id: "UNIT-B", goal: "Implementar la segunda parte del modulo",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   const drifted = await inspectInitiativesWorkspace(root);
   assert.equal(drifted.ok, false);
-  assert.ok(drifted.drift.some((entry) => entry.includes("UNIT-B") && entry.includes("ausente del índice")), drifted.drift.join("; "));
-  assert.ok(drifted.drift.some((entry) => entry.includes("UNIT-A.status")), drifted.drift.join("; "));
+  assert.ok(drifted.drift.some((entry) => entry.includes("UNIT-B")), drifted.drift.join("; "));
 
-  // El upgrade sigue adelante: la reasignacion no puede responder por deriva
-  // ajena, y bloquear dejaria al proyecto sin poder actualizarse nunca.
   const applied = await applyUpgrade({ project: root, apply: true });
   assert.equal(applied.applied, true);
-  assert.equal(JSON.parse(await readFile(path, "utf8")).assigned_role, "developer");
-  // Pero no se calla: la deriva queda en el recibo.
-  assert.ok(applied.workspace_drift.length > 0);
-  assert.deepEqual(applied.receipt.workspace_drift, applied.workspace_drift);
+  assert.deepEqual(applied.workspace_drift, []);
+  assert.equal((await inspectInitiativesWorkspace(root)).ok, true);
 });

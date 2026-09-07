@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { listWorkItems, updateWorkItem } from "./work-items.mjs";
+import { unitLocations } from "./unit-storage.mjs";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
@@ -40,27 +41,38 @@ function legacyTree(items) {
   const block = { id: "LEGACY-BLOCK", title: "Units existentes", status: derive(units), units }; const session = { id: "LEGACY-SESSION", title: "Trabajo existente", status: derive([block]), blocks: [block] }; const phase = { id: "LEGACY-PHASE", title: "Trabajo sin migrar", status: derive([session]), sessions: [session] };
   return [{ id: "LEGACY-INITIATIVE", title: "Iniciativa migrada", status: derive([phase]), phases: [phase] }];
 }
-function frontmatter(fields, text) { return `---\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join("\n")}\n---\n\n${text}\n`; }
 
 // Queue is intentionally read as a snapshot.  This migration never creates a
 // work item, so the set being mirrored cannot grow because of its own bookkeeping.
 export async function snapshotQueue(project = ".") {
-  const root = await resolveProject(project); const paths = harnessPaths(root);
-  const names = (await exists(paths.queue)) ? (await readdir(paths.queue)).filter((name) => name.endsWith(".json")).sort() : [];
+  const root = await resolveProject(project);
   const entries = [];
-  for (const name of names) {
-    const content = await readFile(join(paths.queue, name));
-    const item = JSON.parse(content);
-    entries.push({ id: item.id, file: name, sha256: sha256(content), item });
+  for (const location of (await unitLocations(root)).values()) {
+    const content = await readFile(location.path);
+    entries.push({ id: location.item.id, file: location.relative_path, sha256: sha256(content),
+      initiative_id: location.initiative_id, item: location.item });
   }
-  if (new Set(entries.map((entry) => entry.id)).size !== entries.length) throw new Error("queue contiene ids duplicados");
-  return { schema_version: "1.0.0", source: ".harness/queue", entries };
+  entries.sort((left, right) => left.id.localeCompare(right.id));
+  if (new Set(entries.map((entry) => entry.id)).size !== entries.length) throw new Error("hay ids de unit duplicados");
+  return { schema_version: "2.0.0", source: ".harness/work/queue", entries };
 }
 
-function hierarchyFor(item, planRows) {
+/**
+ * Jerarquía de una unit. El plan curado manda cuando la contiene. Cuando no, la
+ * jerarquía se deriva del directorio donde el fichero vive de verdad, y la
+ * cadena entera se ancla a esa iniciativa: mezclar la iniciativa del árbol con
+ * fases de otra produce un índice cuyos padres no se corresponden.
+ */
+function hierarchyFor(item, planRows, initiativeId = "UNASSIGNED") {
   const row = planRows.get(item.id);
-  return row ? { initiative_id: row.initiative.id, initiative_title: row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title, session_id: row.session.id, session_title: row.session.title, block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title }
-    : { initiative_id: "UNASSIGNED", initiative_title: "Trabajo sin clasificación", phase_id: "UNASSIGNED", phase_title: "Sin fase asignada", session_id: "UNASSIGNED", session_title: "Sin sesión asignada", block_id: "UNASSIGNED", block_title: "Sin bloque asignado", unit_title: item.goal };
+  if (row) {
+    return { initiative_id: row.initiative.id, initiative_title: row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title,
+      session_id: row.session.id, session_title: row.session.title, block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title };
+  }
+  return { initiative_id: initiativeId, initiative_title: initiativeId === "UNASSIGNED" ? "Trabajo sin clasificación" : initiativeId,
+    phase_id: `${initiativeId}-PHASE`, phase_title: "Sin fase asignada",
+    session_id: `${initiativeId}-SESSION`, session_title: "Sin sesión asignada",
+    block_id: `${initiativeId}-BLOCK`, block_title: "Sin bloque asignado", unit_title: item.goal };
 }
 
 async function hierarchyRows(paths, items) {
@@ -87,22 +99,31 @@ function detectCycles(entries) {
   for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!ids.has(relation.work_item_id)) throw new Error(`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
 }
 
+/**
+ * Vista derivada del arbol de units: `initiative.json` por iniciativa mas el
+ * indice. Ya no se genera ninguna copia de la unit: la unit *es* el fichero del
+ * arbol, asi que no existe espejo que pueda desincronizarse.
+ */
 export async function buildInitiativesWorkspace(project = ".", snapshot = null) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
   detectCycles(queue.entries);
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item))).map((row) => [row.unit.work_item_id, row]));
-  const groups = new Map(); const files = [];
+  const groups = new Map(); const files = []; const units = [];
   for (const entry of queue.entries) {
-    const hierarchy = hierarchyFor(entry.item, planRows); const key = hierarchy.initiative_id;
-    if (!groups.has(key)) groups.set(key, hierarchy);
-    const relative = `initiatives/${key}/units/${entry.id}.md`;
-    // Use the source revision timestamp rather than wall-clock time so a second
-    // preview is byte-identical and can truthfully be idempotent.
-    const document = frontmatter({ ...entry.item, ...hierarchy, title: hierarchy.unit_title, source_schema: entry.item.schema_version, migrated_from: `.harness/queue/${entry.file}`, migrated_at: entry.item.updated_at, source_sha256: entry.sha256 }, "Generado por project-harness upgrade; no editar como fuente operativa.");
-    files.push({ path: relative, content: Buffer.from(document), id: entry.id, hierarchy, source_sha256: entry.sha256 });
+    // La iniciativa del arbol manda sobre la derivada del plan: es donde el
+    // fichero vive de verdad.
+    const hierarchy = hierarchyFor(entry.item, planRows, entry.initiative_id ?? "UNASSIGNED");
+    if (!groups.has(hierarchy.initiative_id)) groups.set(hierarchy.initiative_id, hierarchy);
+    units.push({ id: entry.id, title: hierarchy.unit_title, path: entry.file, sha256: entry.sha256,
+      status: entry.item.status, ...hierarchy });
   }
-  for (const [id, hierarchy] of groups) files.push({ path: `initiatives/${id}/initiative.md`, content: Buffer.from(frontmatter({ id, title: hierarchy.initiative_title, status: "READY", phase_id: hierarchy.phase_id, session_id: hierarchy.session_id, block_id: hierarchy.block_id }, "Iniciativa generada desde el snapshot de queue.")) });
-  const units = files.filter((file) => file.id).map((file) => ({ id: file.id, title: file.hierarchy.unit_title, path: file.path, sha256: sha256(file.content), status: file.hierarchy ? queue.entries.find((entry) => entry.id === file.id).item.status : null, ...file.hierarchy, source_sha256: file.source_sha256 }));
+  for (const [id, hierarchy] of groups) {
+    files.push({ path: `queue/${id}/initiative.json`, content: Buffer.from(`${JSON.stringify({
+      schema_version: "1.0.0", id, title: hierarchy.initiative_title, status: "READY",
+      phase_id: hierarchy.phase_id, session_id: hierarchy.session_id, block_id: hierarchy.block_id,
+    }, null, 2)}
+`) });
+  }
   const hierarchyMaps = { initiatives: {}, phases: {}, sessions: {}, blocks: {} };
   for (const unit of units) {
     const add = (map, id, value, childKey, child) => { if (!map[id]) map[id] = { id, ...value, [childKey]: [] }; if (!map[id][childKey].includes(child)) map[id][childKey].push(child); };
@@ -111,19 +132,17 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null) 
     add(hierarchyMaps.sessions, unit.session_id, { title: unit.session_title, phase_id: unit.phase_id }, "block_ids", unit.block_id);
     add(hierarchyMaps.blocks, unit.block_id, { title: unit.block_title, session_id: unit.session_id }, "unit_ids", unit.id);
   }
-  const index = { schema_version: "2.0.0", generated: true, source: ".harness/queue", snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])), edges: queue.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]) };
-  files.push({ path: "index.json", content: Buffer.from(`${JSON.stringify(index, null, 2)}\n`) });
-  files.push({ path: "snapshot.json", content: Buffer.from(`${JSON.stringify({ schema_version: "1.0.0", queue: index.snapshot }, null, 2)}\n`) });
+  const index = { schema_version: "2.1.0", generated: true, source: ".harness/work/queue",
+    snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })),
+    ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])),
+    edges: queue.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]) };
+  files.push({ path: "index.json", content: Buffer.from(`${JSON.stringify(index, null, 2)}
+`) });
+  files.push({ path: "snapshot.json", content: Buffer.from(`${JSON.stringify({ schema_version: "1.0.0", queue: index.snapshot }, null, 2)}
+`) });
   return { snapshot: queue, files, index };
 }
 
-function parseFrontmatter(content) {
-  const source = content.toString("utf8"); const match = /^---\n([\s\S]*?)\n---\n/.exec(source);
-  if (!match) throw new Error("unit markdown sin frontmatter");
-  const fields = {};
-  for (const line of match[1].split("\n")) { const at = line.indexOf(": "); if (at < 1) throw new Error("frontmatter inválido"); fields[line.slice(0, at)] = JSON.parse(line.slice(at + 2)); }
-  return fields;
-}
 
 /**
  * Deriva del espejo, sin lanzar.
@@ -149,13 +168,11 @@ export async function inspectInitiativesWorkspace(project = ".") {
       const unit = index.units?.[entry.id];
       if (!unit) continue;
       const documentPath = join(paths.work, unit.path);
-      if (!(await exists(documentPath))) { drift.push(`${entry.id}: markdown ausente`); continue; }
+      if (!(await exists(documentPath))) { drift.push(`${entry.id}: fichero ausente`); continue; }
       const content = await readFile(documentPath);
-      if (sha256(content) !== unit.sha256) drift.push(`${entry.id}: markdown modificado fuera del índice`);
-      const frontmatter = parseFrontmatter(content);
-      for (const [key, value] of Object.entries(entry.item)) {
-        if (canonicalJson(frontmatter[key]) !== canonicalJson(value)) drift.push(`${entry.id}.${key}: espejo desactualizado`);
-      }
+      if (sha256(content) !== unit.sha256) drift.push(`${entry.id}: modificada fuera del índice`);
+      if (unit.path !== entry.file) drift.push(`${entry.id}: ruta desactualizada en el índice`);
+      if (unit.status !== entry.item.status) drift.push(`${entry.id}: estado desactualizado en el índice`);
     }
   } catch (error) { drift.push(`inspección incompleta: ${error.message}`); }
   return { ok: drift.length === 0, checked: true, drift: [...new Set(drift)].sort() };
@@ -181,10 +198,14 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
   for (const [id, phase] of Object.entries(index.phases)) for (const child of phase.session_ids) if (!index.sessions[child] || index.sessions[child].phase_id !== id) throw new Error(`phase con session inválida: ${id}`);
   for (const [id, initiative] of Object.entries(index.initiatives)) for (const child of initiative.phase_ids) if (!index.phases[child] || index.phases[child].initiative_id !== id) throw new Error(`initiative con phase inválida: ${id}`);
   for (const entry of expected.entries) {
-    const unit = index.units[entry.id]; const content = await readFile(join(paths.work, unit.path)); if (sha256(content) !== unit.sha256) throw new Error(`unit markdown modificada: ${unit.id}`);
-    const frontmatter = parseFrontmatter(content); for (const [key, value] of Object.entries(entry.item)) if (canonicalJson(frontmatter[key]) !== canonicalJson(value)) throw new Error(`frontmatter no conserva ${entry.id}.${key}`);
-    if (frontmatter.source_sha256 !== entry.sha256 || frontmatter.migrated_from !== `.harness/queue/${entry.file}`) throw new Error(`provenance inválida: ${entry.id}`);
-    for (const key of ["initiative_id", "phase_id", "session_id", "block_id"]) if (frontmatter[key] !== unit[key]) throw new Error(`jerarquía inválida: ${entry.id}.${key}`);
+    const unit = index.units[entry.id];
+    // La unit ya no se espeja: el indice apunta al fichero que ES la unit, y lo
+    // unico verificable es que apunte al fichero correcto y sin modificar.
+    const content = await readFile(join(paths.work, unit.path));
+    if (sha256(content) !== unit.sha256) throw new Error(`unit modificada fuera del índice: ${unit.id}`);
+    if (unit.path !== entry.file) throw new Error(`ruta de unit desactualizada: ${unit.id}`);
+    if (JSON.parse(content.toString("utf8")).id !== entry.id) throw new Error(`el fichero no declara la unit ${entry.id}`);
+    if (unit.status !== entry.item.status) throw new Error(`estado desactualizado en el índice: ${entry.id}`);
   }
   return { ok: true, units: actual.size };
 }

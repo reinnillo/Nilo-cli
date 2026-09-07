@@ -81,7 +81,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seed
       docs: docsRoot,
       current: ".harness/CURRENT.json",
       handoff: ".harness/HANDOFF.md",
-      queue: ".harness/queue",
+      queue: ".harness/work/queue",
       receipts: ".harness/sessions",
       runtime: ".harness/runtime",
       storage: ".harness/storage",

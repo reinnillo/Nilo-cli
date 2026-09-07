@@ -26,4 +26,4 @@ canónica local para cada tema y declara cualquier extensión de un contrato glo
 
 `.harness/work-plan.json` organiza el trabajo como `phases → sessions → blocks → units`. Cada nodo tiene
 `id`, `title` y `status`; el estado de phase, session y block se deriva de sus hijos con prioridad
-`BLOCKED → ACTIVE → READY → DONE`. Las units siguen siendo los archivos compatibles de `.harness/queue/`.
+`BLOCKED → ACTIVE → READY → DONE`. Las units viven en `.harness/work/queue/<INICIATIVA>/units/<slug>.json`; el nombre del fichero es una etiqueta y la identidad es su campo `id`.

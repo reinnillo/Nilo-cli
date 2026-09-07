@@ -25,7 +25,7 @@ async function currentSnapshot(root, id) {
   return {
     candidate: candidate(root),
     current_sha256: sha256(await readFile(paths.current)),
-    work_item_sha256: sha256(await readFile(join(paths.queue, `${id}.json`))),
+    work_item_sha256: sha256(await readFile((await getWorkItem(root, id)).path)),
     status: item.status,
   };
 }
