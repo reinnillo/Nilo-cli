@@ -46,6 +46,18 @@ LAST-VERIFIED: 2026-09-06
 - El canal GitHub Release es el canal verificable inicial. La publicación en npm es independiente y exige
   autenticación del propietario; nunca se declara publicada si el registro no la confirma.
 
+**El release DEBE llevar el tarball adjunto como asset.** Publicar solo el tag y las notas deja
+`gh release download` sin nada que descargar, y con el `no assets to download` no se distingue de un release
+inexistente. Ocurrio de v2.1.9 a v2.4.1: se desplegaba por `npm pack` + `scp` al servidor conocido, asi que
+el hueco no aparecio hasta intentar instalar desde otra maquina. Los ocho se adjuntaron despues,
+verificando el `src/version.mjs` de dentro de cada tarball contra su tag.
+
+Paso obligatorio tras `gh release create`:
+
+```bash
+gh release upload vX.Y.Z portable-project-harness-X.Y.Z.tgz
+```
+
 Antes de publicar, `package.json`, CLI, manifest, schemas, tarball y tag deben coincidir. La matriz CI cubre
 Windows/Linux con Node 20/22/24. Si GitHub no inicia jobs por facturación, el release debe registrar el
 bloqueo y conservar la evidencia local; no se presenta como un PASS remoto.
