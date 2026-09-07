@@ -34,10 +34,6 @@ export const ROLE_CATALOG = Object.freeze({
     [".harness/capabilities/**", ".harness/runtime/capabilities/**"],
     ["product writes", "unapproved install", "overwrite provider skill", "authority outside harness"],
     "Inventaría, revisa, hashea y propone capacidades; instalar exige aprobación del propietario."),
-  "harness-maintainer": role("harness-governance", "declared-harness-write-set", true,
-    [".harness/**", "Harness source paths declared by the unit"],
-    ["consumer deployment", "product changes outside the unit", "self-publication", "self-audit"],
-    "Modifica Project Harness bajo una unit explícita y entrega migración, schemas, documentación y pruebas."),
 });
 
 function role(classification, defaultAccess, delegable, primary, forbidden, contract) {
@@ -56,16 +52,21 @@ export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
  * ya escritos con esos roles y `agentRuntimeDoctor` los leería como desconocidos.
  * Se aceptan al leer evidencia pasada; nunca para una delegación nueva.
  */
-export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer"]);
-export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner" });
+export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer"]);
+export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner", "harness-maintainer": "developer" });
 
 /**
- * `harness-maintainer` modifica el producto Harness. Eso pertenece al repositorio
- * del producto y llega a los consumidores por release, nunca editando el
- * `.harness` de un proyecto instalado: hacerlo produce deriva que el manifest
- * detecta pero que ya rompió la instalación.
+ * `harness-maintainer` se retira en 2.1.9. Restringirlo al repositorio del
+ * producto no bastaba: mientras el rol existiera, seguia siendo un rol capaz de
+ * escribir `.harness/**` completo, y su uso medido estaba 17 de 17 veces en
+ * proyectos consumidores.
+ *
+ * No orfana nada. En el repositorio del producto el codigo del Harness *es* el
+ * producto, asi que lo cubre `developer` con el write-set que declare la unit.
+ * En un consumidor, cada zona de `.harness/**` ya tiene un rol mas estrecho:
+ * queue y docs son de `planner`, capabilities de `skill-curator`, runtime de
+ * agentes del `orchestrator`, evidencia de `auditor` y `debugger`.
  */
-export const PRODUCT_ONLY_ROLE_IDS = Object.freeze(["harness-maintainer"]);
 export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);

@@ -13,6 +13,6 @@ Cada ID del catálogo debe existir simultáneamente en:
 sesión con matriz incompleta queda `READ_ONLY`. `orchestrator` es el rol inicial; los demás son delegables.
 
 Roles 2.1: orchestrator, architect, planner, product-designer, developer, auditor, debugger,
-security-adversary, skill-curator y harness-maintainer.
+security-adversary y skill-curator.
 
 `debugger` sólo diagnostica units bloqueadas, no implementa fixes y permite como máximo una escalación.

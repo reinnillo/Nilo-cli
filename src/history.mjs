@@ -53,7 +53,7 @@ function destination(item, role, outcome, counters) {
 }
 
 function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary" || role.endsWith("maintainer");
+  if (item.status === "IN_PROGRESS") return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary";
   if (item.status === "AWAITING_AUDIT") return role === "auditor";
   if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
@@ -97,7 +97,7 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
     const operationType = role === "auditor" ? "auditor_analysis"
       : role === "orchestrator" ? "orchestration"
         : role === "security-adversary" ? "security"
-          : role.endsWith("maintainer") ? "harness" : role;
+          : role;
     const event = {
       event_id: `${runId}:${role}:${outcome}`,
       run_id: runId,

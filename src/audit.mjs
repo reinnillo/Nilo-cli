@@ -21,7 +21,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   const { item } = await getWorkItem(root, id);
   if (item.status !== "AWAITING_AUDIT") throw new Error(`${id} no espera auditoria`);
   const history = await readHistory(root, id);
-  const developer = [...(history?.events ?? [])].reverse().find((event) => ["developer", "product-designer", ...RETIRED_ROLE_IDS].includes(event.role) || event.role.endsWith("maintainer"));
+  const developer = [...(history?.events ?? [])].reverse().find((event) => ["developer", "product-designer", ...RETIRED_ROLE_IDS].includes(event.role));
   if (!developer) throw new Error("No existe ejecución candidata de developer/maintainer");
   if (developer.agent_id === auditorAgent) throw new Error("El auditor debe ser independiente del ejecutor");
   const planPath = safeRelativePath(qualityPlan, "quality-plan");

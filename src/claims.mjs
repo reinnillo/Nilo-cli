@@ -6,8 +6,7 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
 import { getWorkItem, updateWorkItem } from "./work-items.mjs";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "./security.mjs";
-import { isHarnessProductRepo } from "./install.mjs";
-import { PRODUCT_ONLY_ROLE_IDS, ROLE_IDS } from "./roles.mjs";
+import { ROLE_IDS } from "./roles.mjs";
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
 
@@ -57,7 +56,7 @@ function allowedRole(item, role) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") {
     if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
-    return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role.endsWith("maintainer");
+    return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator";
   }
   if (status === "AWAITING_AUDIT") return role === "auditor";
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
@@ -72,11 +71,6 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   if (!KNOWN_ROLES.has(role)) throw new Error(`Rol desconocido: ${role}`);
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
   const root = await resolveProject(project);
-  // Modificar el Harness pertenece a su repositorio: en una instalación
-  // consumidora eso sería deriva, y el release deja de ser la única vía.
-  if (PRODUCT_ONLY_ROLE_IDS.includes(role) && !(await isHarnessProductRepo(root))) {
-    throw new Error(`ROLE-NOT-AVAILABLE-IN-CONSUMER-PROJECT: ${role}`);
-  }
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const active = await activeClaims(paths);

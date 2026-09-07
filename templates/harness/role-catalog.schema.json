@@ -10,13 +10,13 @@
     "roles": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["orchestrator", "architect", "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator", "harness-maintainer"],
+      "required": ["orchestrator", "architect", "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator"],
       "properties": {
         "orchestrator": { "$ref": "#/$defs/role" }, "architect": { "$ref": "#/$defs/role" },
         "planner": { "$ref": "#/$defs/role" }, "product-designer": { "$ref": "#/$defs/role" },
         "developer": { "$ref": "#/$defs/role" }, "auditor": { "$ref": "#/$defs/role" },
         "debugger": { "$ref": "#/$defs/role" }, "security-adversary": { "$ref": "#/$defs/role" },
-        "skill-curator": { "$ref": "#/$defs/role" }, "harness-maintainer": { "$ref": "#/$defs/role" }
+        "skill-curator": { "$ref": "#/$defs/role" }
       }
     }
   },

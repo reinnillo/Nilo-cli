@@ -6,10 +6,10 @@ import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { getWorkItem, listWorkItems } from "./work-items.mjs";
 import { listClaims } from "./claims.mjs";
-import { isHarnessProductRepo, readHarnessConfig } from "./install.mjs";
+import { readHarnessConfig } from "./install.mjs";
 import { executionDoctor } from "./execution.mjs";
 import { connectorDoctor } from "./connectors.mjs";
-import { assertProviderId, DELEGATE_ROLE_IDS, PRODUCT_ONLY_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, providerRoleProfile } from "./roles.mjs";
+import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, providerRoleProfile } from "./roles.mjs";
 import { resolveSkillDecision } from "./capabilities.mjs";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -100,11 +100,6 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
   if (!DELEGATE_ROLES.has(role)) throw new Error(`Rol no delegable: ${role}`);
   if (!new Set(["background", "sequential"]).has(mode)) throw new Error("mode debe ser background o sequential");
   const root = await resolveProject(project);
-  // Mismo motivo que en el claim: el Harness se modifica en su repositorio y
-  // llega a los consumidores por release.
-  if (PRODUCT_ONLY_ROLE_IDS.includes(role) && !(await isHarnessProductRepo(root))) {
-    throw new Error(`ROLE-NOT-AVAILABLE-IN-CONSUMER-PROJECT: ${role}`);
-  }
   const paths = agentPaths(root);
   const sessionPath = join(paths.sessions, `${sessionId}.json`);
   if (!(await exists(sessionPath))) throw new Error(`Sesión inexistente: ${sessionId}`);
