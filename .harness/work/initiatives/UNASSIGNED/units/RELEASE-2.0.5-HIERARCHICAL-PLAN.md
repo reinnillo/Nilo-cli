@@ -10,7 +10,7 @@ write_set: ["README.md","package.json","src/**"]
 acceptance: ["v2.0.5 distribuye work:plan y work:plan:status"]
 tests: ["npm test","npm pack --dry-run","git diff --check"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Publicar v2.0.5 con el plan de trabajo jerárquico"
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/RELEASE-2.0.5-HIERARCHICAL-PLAN.json"
 migrated_at: "2026-09-04T04:26:13.094Z"
-source_sha256: "8723dc9855891b9168519e4b4e485e6e4a614f9cd26844bac46648d48be88e0e"
+source_sha256: "9488ecc8e0fb45f2f549e3004fbe3adc7758e7ba14e5cbe64359ffd83052deda"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

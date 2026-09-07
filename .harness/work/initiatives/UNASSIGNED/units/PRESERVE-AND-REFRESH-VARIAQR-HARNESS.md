@@ -10,7 +10,7 @@ write_set: ["remote/ssh.reinnillo.com/home/alex/products/variaqr/.git/**","remot
 acceptance: ["Todos los commits y cambios existentes quedan preservados por una referencia de respaldo antes de actualizar","Harness queda actualizado, validado y publicado sin sobrescribir historial"]
 tests: ["git status --short --branch","project-harness upgrade --project . --apply","project-harness validate --project .","git diff --check"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Preservar íntegramente el trabajo existente de variaqr y actualizar com
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/PRESERVE-AND-REFRESH-VARIAQR-HARNESS.json"
 migrated_at: "2026-09-01T19:39:00.829Z"
-source_sha256: "dd7e762a831c12c78054def9c3e40777f8f1e06ffec9b8e92ee251c7bfd21d93"
+source_sha256: "a137e3797f5728a9375dedcda275320c53255b7f3196339fe30347dc8ca2ba26"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

@@ -10,7 +10,7 @@ write_set: ["remote/ssh.reinnillo.com/home/alex/products/VARIAQR/**","remote/ssh
 acceptance: ["Los cambios locales preexistentes de variaqr se preservan","El Harness de variaqr queda actualizado mediante preview, apply y verificación"]
 tests: ["git status --short --branch","project-harness validate --project ."]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Verificar cambios locales y actualizar Project Harness en variaqr sobre 
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/UPDATE-VARIAQR-HARNESS-SERVER.json"
 migrated_at: "2026-09-01T05:59:29.887Z"
-source_sha256: "2150ab30a0099e2da7f6916989f67f64c67b922631a7901da07ba9d4af668fa8"
+source_sha256: "7f11b7dad7df29a7b6924c551b4edf3db26fc8906ec4595def732528cb8275ee"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

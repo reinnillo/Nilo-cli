@@ -10,7 +10,7 @@ write_set: ["remote/ssh.reinnillo.com/home/alex/**/.harness/**"]
 acceptance: ["Se inventarían AGENTS.md, CLAUDE.md y archivos de instrucciones sin borrar durante descubrimiento","La eliminación posterior sólo afecta una lista exacta revisada"]
 tests: ["find /home/alex -type f"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Inventariar instrucciones externas en /home/alex, conservar conocimiento
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/CONSOLIDATE-REINNILLO-INSTRUCTIONS.json"
 migrated_at: "2026-09-01T20:03:10.414Z"
-source_sha256: "899126ec73c259f5efcc49ab3639b4b8404eb209fc91c043436296b40f0b1e14"
+source_sha256: "2a8d927a5cc5fe7963376ba084853dbebe2ac00198213e89aef44e8cb24f034e"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

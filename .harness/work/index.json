@@ -6,12 +6,12 @@
     {
       "id": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS",
       "file": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS.json",
-      "sha256": "bce0911d2fa9145fef9f10707f59882f88123a7d80af4d1bd862b1378d15242e"
+      "sha256": "e5354d5aacc4cbb46c803f60df823ac48c4f0d16c2ad165f74ce5b1a899eb8e7"
     },
     {
       "id": "CONSOLIDATE-REINNILLO-INSTRUCTIONS",
       "file": "CONSOLIDATE-REINNILLO-INSTRUCTIONS.json",
-      "sha256": "899126ec73c259f5efcc49ab3639b4b8404eb209fc91c043436296b40f0b1e14"
+      "sha256": "2a8d927a5cc5fe7963376ba084853dbebe2ac00198213e89aef44e8cb24f034e"
     },
     {
       "id": "DELETE-MERGED-PATCH-BRANCH",
@@ -26,12 +26,12 @@
     {
       "id": "DISCOVER-RRHH-ITRESOLVE",
       "file": "DISCOVER-RRHH-ITRESOLVE.json",
-      "sha256": "c74f8419f1656ea4b12523dcd8ec6acfba010842b09eff4570192e336cd6e1f0"
+      "sha256": "d2e66c0d47ab3d3c4b4fc207e26eb38f7e67d16273d7416ea1c3dc6078d7ec75"
     },
     {
       "id": "DOC-PRIVATE-ORG-UPDATES",
       "file": "DOC-PRIVATE-ORG-UPDATES.json",
-      "sha256": "e433893b9053150bcec5b7ad57c8d5c0bb0c8345b9a2ac0f85fa30491f0b5cd9"
+      "sha256": "b706aeb5cb6a61cd943db923bec6266c457fca1b7270b239f0f972ede0bb9c97"
     },
     {
       "id": "DOCUMENT-PRIVATE-RELEASE-UPDATES",
@@ -41,7 +41,7 @@
     {
       "id": "GLOBAL-INITIATIVES-MIGRATION",
       "file": "GLOBAL-INITIATIVES-MIGRATION.json",
-      "sha256": "35a1cfbdda5c6732166dbb430e39a393e63035d5451c0c9a3953f1933137058c"
+      "sha256": "e5110f4496d4e2de7eff3ad5076a9258d47a0badaeae788cd9f17e0fa2167949"
     },
     {
       "id": "HARNESS-PASSIVE-SECURITY-REVIEW",
@@ -71,7 +71,7 @@
     {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
       "file": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS.json",
-      "sha256": "dd7e762a831c12c78054def9c3e40777f8f1e06ffec9b8e92ee251c7bfd21d93"
+      "sha256": "a137e3797f5728a9375dedcda275320c53255b7f3196339fe30347dc8ca2ba26"
     },
     {
       "id": "PUBLISH-AUDIT-VARIAQR-HARNESS",
@@ -81,7 +81,7 @@
     {
       "id": "REFRESH-AUDIT-HARNESS-REINNILLO",
       "file": "REFRESH-AUDIT-HARNESS-REINNILLO.json",
-      "sha256": "dcb2d9807c5a4b60184279128c2636307cd740b42bdaf6caf4b461018d3d677a"
+      "sha256": "1cc07d30741cf7baefbff2e2768af2637b91f73cfaff2533f27f8d924dd9668c"
     },
     {
       "id": "REFRESH-REINNILLO-GLOBAL-HARNESS",
@@ -91,12 +91,12 @@
     {
       "id": "REGISTER-SSH-ITRESOLVE",
       "file": "REGISTER-SSH-ITRESOLVE.json",
-      "sha256": "3c22f80fedbbb1a3b8c8ae4888ac2b5e1614b687291d3f67f8d3b6d5d8848edd"
+      "sha256": "7a0399e382c47ced4155b4fd67a3ef8448e7dc23dd3dba7a99c6d6b86b84d27f"
     },
     {
       "id": "RELEASE-2.0.3",
       "file": "RELEASE-2.0.3.json",
-      "sha256": "3c3cdfaab5dcd05ac2a5e63f63f274a8db7ce1e681d82bf4f48f436512de01da"
+      "sha256": "9b7b08331532fb485cd6da72788dc659c7fc3d0cb0d37d986b04627bfd64d310"
     },
     {
       "id": "RELEASE-2.0.4-UPGRADE-VISIBILITY",
@@ -106,27 +106,27 @@
     {
       "id": "RELEASE-2.0.5-HIERARCHICAL-PLAN",
       "file": "RELEASE-2.0.5-HIERARCHICAL-PLAN.json",
-      "sha256": "8723dc9855891b9168519e4b4e485e6e4a614f9cd26844bac46648d48be88e0e"
+      "sha256": "9488ecc8e0fb45f2f549e3004fbe3adc7758e7ba14e5cbe64359ffd83052deda"
     },
     {
       "id": "RELEASE-2.0.6-INITIATIVES-MIGRATION",
       "file": "RELEASE-2.0.6-INITIATIVES-MIGRATION.json",
-      "sha256": "95aaf1bee6a815dbd9438edc8638fcb5f059dce1e1c60e1ed64625a9fcec2b17"
+      "sha256": "4076ade4355ac19767635cdb345c0e4908b41c455dc6086bd4c13f7517d29389"
     },
     {
       "id": "RELEASE-2.0.7-INITIATIVES-BACKUP-FIX",
       "file": "RELEASE-2.0.7-INITIATIVES-BACKUP-FIX.json",
-      "sha256": "3ffdb1c4d7a27161575772babccb6834da6753d8ac1cff091e046c7d0a92736b"
+      "sha256": "2b1f68198ea6c99d4874c8d3bee7cfc0ba7e32e4642cb168ea02410d5136b59c"
     },
     {
       "id": "RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES",
       "file": "RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES.json",
-      "sha256": "ce23763f20bb6752ef6669be21479af1acaa62dec52fbe0e2bec67e225f2090a"
+      "sha256": "962307895ad5f327d7b0b8d2417db966bf73112987e7ef118e67f352644dbe48"
     },
     {
       "id": "RELEASE-2.0.9-ACCEPTED-LIMITATIONS",
       "file": "RELEASE-2.0.9-ACCEPTED-LIMITATIONS.json",
-      "sha256": "5881ea02b6fa2c6c04faa3af2bfd2d4f2ef2c8d38b9eba5a1818708de89ae185"
+      "sha256": "817a1a8e45078275586b734ddbfdf3ff607c31c5da0e4c76cd2866b280a38f91"
     },
     {
       "id": "RELEASE-2.1.0-IMPLEMENTATION-PLAN",
@@ -136,7 +136,7 @@
     {
       "id": "RELEASE-2.1.0",
       "file": "RELEASE-2.1.0.json",
-      "sha256": "a62b0518a9c546661bc7c5e36f74656910f607653ab918877ad3c512cef95eb5"
+      "sha256": "e84fdbb9ed15aa3ccce22f459b1664d51980fa8828d47feee17729359a7958b5"
     },
     {
       "id": "REMOVE-CONNECTOR-EXPIRY-GATE",
@@ -156,7 +156,7 @@
     {
       "id": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER",
       "file": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER.json",
-      "sha256": "f2c7c3592969af5d66dcdb9e6264f11f3eeff56ec67c658a982b5aee6f604637"
+      "sha256": "7211e29d8edf2d84f58cec21b22835e7d5648d32743e5a51ddf0f19063cefbe4"
     },
     {
       "id": "UPDATE-AUDIT-PRODUCT-SERVER",
@@ -171,27 +171,27 @@
     {
       "id": "UPDATE-VARIAQR-HARNESS-SERVER",
       "file": "UPDATE-VARIAQR-HARNESS-SERVER.json",
-      "sha256": "2150ab30a0099e2da7f6916989f67f64c67b922631a7901da07ba9d4af668fa8"
+      "sha256": "7f11b7dad7df29a7b6924c551b4edf3db26fc8906ec4595def732528cb8275ee"
     },
     {
       "id": "UPGRADE-2.0.0",
       "file": "UPGRADE-2.0.0.json",
-      "sha256": "e0a59cef0522e4d2ff4b88aa3660da5a0740142b142aa58fb004c4ac7283f515"
+      "sha256": "07bf4be00905cf426c276b43601a6f4cd97e1cbfcdf838e4cadf7a763c01b304"
     },
     {
       "id": "V2.1-EXECUTION-QUALITY",
       "file": "V2.1-EXECUTION-QUALITY.json",
-      "sha256": "3d674c2bb85a4324aa3539901b8ae0c797382de8292c8ffe40b026f217527b76"
+      "sha256": "c207678f493d3b67a5fa0eb0ee902d5cafc6c82791c27e325921bda8b5b377f5"
     },
     {
       "id": "V2.1-MEMORY-ROLES",
       "file": "V2.1-MEMORY-ROLES.json",
-      "sha256": "7c7f96dd184ad7ab958e6872a734a589f892c418fad515c0330168a1f0c5993c"
+      "sha256": "97c738ab2ffb3d0895012f8d4ec4a2698065b4de7c1d973a4a722ef562f88de6"
     },
     {
       "id": "V2.1-OBSERVABILITY",
       "file": "V2.1-OBSERVABILITY.json",
-      "sha256": "297eb7caf1cbedfe3d15100b186c28bdc23e06038ad7cb0b972b8a40d98fc1ab"
+      "sha256": "c4397f6e5b294cb3e72d1cb1907d040d3bf798ff4e30edb71e5b2f7d541c1e9c"
     }
   ],
   "initiatives": {
@@ -275,7 +275,7 @@
       "id": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS",
       "title": "Instalar Harness donde falte, consolidar instrucciones activas de raíz y retirar sólo los archivos redundantes tras importación verificada",
       "path": "initiatives/UNASSIGNED/units/CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS.md",
-      "sha256": "cc1a173ba722c3b1528925d999e76e57e9c636d2773e0b6a5e23d9c543c8ac62",
+      "sha256": "2881ec2f0f8bd4a6f6dd1918c6de7577623534371c36cfb1fc403844f252cc86",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -286,13 +286,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Instalar Harness donde falte, consolidar instrucciones activas de raíz y retirar sólo los archivos redundantes tras importación verificada",
-      "source_sha256": "bce0911d2fa9145fef9f10707f59882f88123a7d80af4d1bd862b1378d15242e"
+      "source_sha256": "e5354d5aacc4cbb46c803f60df823ac48c4f0d16c2ad165f74ce5b1a899eb8e7"
     },
     "CONSOLIDATE-REINNILLO-INSTRUCTIONS": {
       "id": "CONSOLIDATE-REINNILLO-INSTRUCTIONS",
       "title": "Inventariar instrucciones externas en /home/alex, conservar conocimiento relevante en Harness y eliminar sólo archivos redundantes confirmados",
       "path": "initiatives/UNASSIGNED/units/CONSOLIDATE-REINNILLO-INSTRUCTIONS.md",
-      "sha256": "2406b2c35d00ca97b22314ccec1e951a9d831203f1acf6ff8996fb08c2390c3f",
+      "sha256": "fae649dcbc42465b54843de4244994a1cbaac1262fe531371058372be9e2aa4d",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -303,7 +303,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Inventariar instrucciones externas en /home/alex, conservar conocimiento relevante en Harness y eliminar sólo archivos redundantes confirmados",
-      "source_sha256": "899126ec73c259f5efcc49ab3639b4b8404eb209fc91c043436296b40f0b1e14"
+      "source_sha256": "2a8d927a5cc5fe7963376ba084853dbebe2ac00198213e89aef44e8cb24f034e"
     },
     "DELETE-MERGED-PATCH-BRANCH": {
       "id": "DELETE-MERGED-PATCH-BRANCH",
@@ -343,7 +343,7 @@
       "id": "DISCOVER-RRHH-ITRESOLVE",
       "title": "Localizar el checkout RRHH en itresolve y verificar su estado Git y versión de Project Harness sin modificar el servidor",
       "path": "initiatives/UNASSIGNED/units/DISCOVER-RRHH-ITRESOLVE.md",
-      "sha256": "cbe5e3598193d1f673d6c7c2f9712dd970e67e8a1f2a87f5746706b34b838705",
+      "sha256": "b340c392430787edfb0ac54b2517c07f6baec719bed1f9a5619d6ee048f52dbe",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -354,13 +354,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Localizar el checkout RRHH en itresolve y verificar su estado Git y versión de Project Harness sin modificar el servidor",
-      "source_sha256": "c74f8419f1656ea4b12523dcd8ec6acfba010842b09eff4570192e336cd6e1f0"
+      "source_sha256": "d2e66c0d47ab3d3c4b4fc207e26eb38f7e67d16273d7416ea1c3dc6078d7ec75"
     },
     "DOC-PRIVATE-ORG-UPDATES": {
       "id": "DOC-PRIVATE-ORG-UPDATES",
       "title": "Actualizar documentación canónica de instalación y actualización para organizaciones privadas de GitHub",
       "path": "initiatives/UNASSIGNED/units/DOC-PRIVATE-ORG-UPDATES.md",
-      "sha256": "c756138a3b2d43d19551253d4a064b56a42a8d8c7cb2895608bfa731d84ec009",
+      "sha256": "112cbfd32975ef1a2cf54bcb0f08fcf1e469d759fc004b7bca36a43aaf4b1b2d",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -371,7 +371,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Actualizar documentación canónica de instalación y actualización para organizaciones privadas de GitHub",
-      "source_sha256": "e433893b9053150bcec5b7ad57c8d5c0bb0c8345b9a2ac0f85fa30491f0b5cd9"
+      "source_sha256": "b706aeb5cb6a61cd943db923bec6266c457fca1b7270b239f0f972ede0bb9c97"
     },
     "DOCUMENT-PRIVATE-RELEASE-UPDATES": {
       "id": "DOCUMENT-PRIVATE-RELEASE-UPDATES",
@@ -394,7 +394,7 @@
       "id": "GLOBAL-INITIATIVES-MIGRATION",
       "title": "Convertir iniciativas en una migración global versionada e idempotente del Harness, no una operación local por proyecto",
       "path": "initiatives/UNASSIGNED/units/GLOBAL-INITIATIVES-MIGRATION.md",
-      "sha256": "fb36610f7487360c644d74b2887bde061be62762fe8c44031ba26b097f9ef2bc",
+      "sha256": "b24e389140fc2690b88b9252cd4383688eec5642c3e5f93bc2189e761585b930",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -405,7 +405,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Convertir iniciativas en una migración global versionada e idempotente del Harness, no una operación local por proyecto",
-      "source_sha256": "35a1cfbdda5c6732166dbb430e39a393e63035d5451c0c9a3953f1933137058c"
+      "source_sha256": "e5110f4496d4e2de7eff3ad5076a9258d47a0badaeae788cd9f17e0fa2167949"
     },
     "HARNESS-PASSIVE-SECURITY-REVIEW": {
       "id": "HARNESS-PASSIVE-SECURITY-REVIEW",
@@ -496,7 +496,7 @@
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
       "title": "Preservar íntegramente el trabajo existente de variaqr y actualizar completamente su Harness con el launcher actualizado",
       "path": "initiatives/UNASSIGNED/units/PRESERVE-AND-REFRESH-VARIAQR-HARNESS.md",
-      "sha256": "5beff1bbb060885275cdcf646a4697cd34bdac7c646672b0cd5740b994118724",
+      "sha256": "b8df3eceab3a35988c9e3878b551d4765da859636fe538657953f1c074ae98eb",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -507,7 +507,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Preservar íntegramente el trabajo existente de variaqr y actualizar completamente su Harness con el launcher actualizado",
-      "source_sha256": "dd7e762a831c12c78054def9c3e40777f8f1e06ffec9b8e92ee251c7bfd21d93"
+      "source_sha256": "a137e3797f5728a9375dedcda275320c53255b7f3196339fe30347dc8ca2ba26"
     },
     "PUBLISH-AUDIT-VARIAQR-HARNESS": {
       "id": "PUBLISH-AUDIT-VARIAQR-HARNESS",
@@ -530,7 +530,7 @@
       "id": "REFRESH-AUDIT-HARNESS-REINNILLO",
       "title": "Reaplicar la actualización de Harness en audit con el launcher global actualizado, validarla y publicar sólo los cambios de Harness",
       "path": "initiatives/UNASSIGNED/units/REFRESH-AUDIT-HARNESS-REINNILLO.md",
-      "sha256": "3d448e009eb39e28d416eeb36d775040aec4490041be4b2d1bcb3c8fbe70d6c9",
+      "sha256": "d3fe7a1cf7a4a37664257fb3c6d445bdcdea4b7efabd6e8a6d63922091a1ab8a",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -541,7 +541,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Reaplicar la actualización de Harness en audit con el launcher global actualizado, validarla y publicar sólo los cambios de Harness",
-      "source_sha256": "dcb2d9807c5a4b60184279128c2636307cd740b42bdaf6caf4b461018d3d677a"
+      "source_sha256": "1cc07d30741cf7baefbff2e2768af2637b91f73cfaff2533f27f8d924dd9668c"
     },
     "REFRESH-REINNILLO-GLOBAL-HARNESS": {
       "id": "REFRESH-REINNILLO-GLOBAL-HARNESS",
@@ -564,7 +564,7 @@
       "id": "REGISTER-SSH-ITRESOLVE",
       "title": "Registrar el conector SSH itresolve para el descubrimiento y actualización autorizados de RRHH",
       "path": "initiatives/UNASSIGNED/units/REGISTER-SSH-ITRESOLVE.md",
-      "sha256": "82310bd5b68bc50cef18a46584cd3bd5033a8e263ab68da2f40398073413bc78",
+      "sha256": "ae2bd2d05df61148254c8a38d90df248c26c18b7210f377e8f37a3cfcdce61e2",
       "status": "AWAITING_AUDIT",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -575,13 +575,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Registrar el conector SSH itresolve para el descubrimiento y actualización autorizados de RRHH",
-      "source_sha256": "3c22f80fedbbb1a3b8c8ae4888ac2b5e1614b687291d3f67f8d3b6d5d8848edd"
+      "source_sha256": "7a0399e382c47ced4155b4fd67a3ef8448e7dc23dd3dba7a99c6d6b86b84d27f"
     },
     "RELEASE-2.0.3": {
       "id": "RELEASE-2.0.3",
       "title": "Publicar Project Harness v2.0.3 que distribuye la ejecución sin gate de runner",
       "path": "initiatives/UNASSIGNED/units/RELEASE-2.0.3.md",
-      "sha256": "f9c4eb93ac497085e89438348f604677cbc4a2231769eb50df62d42d85e887af",
+      "sha256": "8599adf3ad9ee19cc851a397bb876060f33af0d6db8e181c0ac638812766a25c",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -592,7 +592,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Publicar Project Harness v2.0.3 que distribuye la ejecución sin gate de runner",
-      "source_sha256": "3c3cdfaab5dcd05ac2a5e63f63f274a8db7ce1e681d82bf4f48f436512de01da"
+      "source_sha256": "9b7b08331532fb485cd6da72788dc659c7fc3d0cb0d37d986b04627bfd64d310"
     },
     "RELEASE-2.0.4-UPGRADE-VISIBILITY": {
       "id": "RELEASE-2.0.4-UPGRADE-VISIBILITY",
@@ -615,7 +615,7 @@
       "id": "RELEASE-2.0.5-HIERARCHICAL-PLAN",
       "title": "Publicar v2.0.5 con el plan de trabajo jerárquico",
       "path": "initiatives/UNASSIGNED/units/RELEASE-2.0.5-HIERARCHICAL-PLAN.md",
-      "sha256": "753c0d9017497895560b97ba43154a794e5459e43500bef6cd00a2a3f8d22640",
+      "sha256": "a50026ec815e6c25c2b0a531f6d5c22f380258e55bd2c318a2ea69937d7db9e3",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -626,13 +626,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Publicar v2.0.5 con el plan de trabajo jerárquico",
-      "source_sha256": "8723dc9855891b9168519e4b4e485e6e4a614f9cd26844bac46648d48be88e0e"
+      "source_sha256": "9488ecc8e0fb45f2f549e3004fbe3adc7758e7ba14e5cbe64359ffd83052deda"
     },
     "RELEASE-2.0.6-INITIATIVES-MIGRATION": {
       "id": "RELEASE-2.0.6-INITIATIVES-MIGRATION",
       "title": "Publicar v2.0.6 con la migración global de iniciativas",
       "path": "initiatives/UNASSIGNED/units/RELEASE-2.0.6-INITIATIVES-MIGRATION.md",
-      "sha256": "05198a78ebce61f3dfabbd1933f400e214756ca42bab348ad0be3e03553eafb5",
+      "sha256": "c764d21566d0f314cb3f8d7e8b561cab37a1d8b75e274932e87e1df16266ad10",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -643,13 +643,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Publicar v2.0.6 con la migración global de iniciativas",
-      "source_sha256": "95aaf1bee6a815dbd9438edc8638fcb5f059dce1e1c60e1ed64625a9fcec2b17"
+      "source_sha256": "4076ade4355ac19767635cdb345c0e4908b41c455dc6086bd4c13f7517d29389"
     },
     "RELEASE-2.0.7-INITIATIVES-BACKUP-FIX": {
       "id": "RELEASE-2.0.7-INITIATIVES-BACKUP-FIX",
       "title": "Corregir el target duplicado de index.json en la migración de iniciativas y publicar v2.0.7",
       "path": "initiatives/UNASSIGNED/units/RELEASE-2.0.7-INITIATIVES-BACKUP-FIX.md",
-      "sha256": "f40357dcd69cf8ce3f09a178a8a13f03d5a7f9c6dd42e57d65c723b23b503251",
+      "sha256": "a79e45329ccef500dfcf4ca0c913d57045133fce619fc0e0ea29af02714f3305",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -660,13 +660,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Corregir el target duplicado de index.json en la migración de iniciativas y publicar v2.0.7",
-      "source_sha256": "3ffdb1c4d7a27161575772babccb6834da6753d8ac1cff091e046c7d0a92736b"
+      "source_sha256": "2b1f68198ea6c99d4874c8d3bee7cfc0ba7e32e4642cb168ea02410d5136b59c"
     },
     "RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES": {
       "id": "RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES",
       "title": "Impedir que upgrade sobrescriba un workspace de iniciativas existente y publicar v2.0.8",
       "path": "initiatives/UNASSIGNED/units/RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES.md",
-      "sha256": "dcc2acb96c22e1dd6b9c9ee8bfcdcb7001d6e4fc68d301972fc7b3906f43ac64",
+      "sha256": "591b21c3dab5f1b58ff55ae844d27507545dc59d3e7ac24ef73b5909eade29a9",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -677,13 +677,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Impedir que upgrade sobrescriba un workspace de iniciativas existente y publicar v2.0.8",
-      "source_sha256": "ce23763f20bb6752ef6669be21479af1acaa62dec52fbe0e2bec67e225f2090a"
+      "source_sha256": "962307895ad5f327d7b0b8d2417db966bf73112987e7ef118e67f352644dbe48"
     },
     "RELEASE-2.0.9-ACCEPTED-LIMITATIONS": {
       "id": "RELEASE-2.0.9-ACCEPTED-LIMITATIONS",
       "title": "Distinguir limitaciones aceptadas con evidencia de findings abiertos bloqueantes y publicar v2.0.9",
       "path": "initiatives/UNASSIGNED/units/RELEASE-2.0.9-ACCEPTED-LIMITATIONS.md",
-      "sha256": "71ebf8b1815c4158a5c18f8cf42546a23a4bf738c4f8988a5a1913d2fdb05b6e",
+      "sha256": "1fee5142e0c0b3cca157802a3dc662b49e3539d8b327f9c510b4c67b65db64e7",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -694,7 +694,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Distinguir limitaciones aceptadas con evidencia de findings abiertos bloqueantes y publicar v2.0.9",
-      "source_sha256": "5881ea02b6fa2c6c04faa3af2bfd2d4f2ef2c8d38b9eba5a1818708de89ae185"
+      "source_sha256": "817a1a8e45078275586b734ddbfdf3ff607c31c5da0e4c76cd2866b280a38f91"
     },
     "RELEASE-2.1.0-IMPLEMENTATION-PLAN": {
       "id": "RELEASE-2.1.0-IMPLEMENTATION-PLAN",
@@ -717,7 +717,7 @@
       "id": "RELEASE-2.1.0",
       "title": "Integrar verificar y publicar Project Harness 2.1.0 con funcionalidades y metricas aprobadas por el propietario",
       "path": "initiatives/UNASSIGNED/units/RELEASE-2.1.0.md",
-      "sha256": "392dbd00340e8b7d7d7fd5ead9ccfe1e77292086532c311b10aaee6f2feef253",
+      "sha256": "9d6da08d6a35df07cd38874299b4817500837d101d9e1773def95fe93185192f",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -728,7 +728,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Integrar verificar y publicar Project Harness 2.1.0 con funcionalidades y metricas aprobadas por el propietario",
-      "source_sha256": "a62b0518a9c546661bc7c5e36f74656910f607653ab918877ad3c512cef95eb5"
+      "source_sha256": "e84fdbb9ed15aa3ccce22f459b1664d51980fa8828d47feee17729359a7958b5"
     },
     "REMOVE-CONNECTOR-EXPIRY-GATE": {
       "id": "REMOVE-CONNECTOR-EXPIRY-GATE",
@@ -785,7 +785,7 @@
       "id": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER",
       "title": "Actualizar Project Harness de /home/alex/products/audit a 2.0.2 preservando commits y cambios locales",
       "path": "initiatives/UNASSIGNED/units/UPDATE-AUDIT-HARNESS-2.0.2-SERVER.md",
-      "sha256": "2afdf276c359eeaf551a7b47d776748dd49b798ff5d63173af960b347ad93f66",
+      "sha256": "ec5c85cc082000c1b3373de6b2c89528878eb8dec22b843f7652b8eabd95129a",
       "status": "AWAITING_AUDIT",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -796,7 +796,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Actualizar Project Harness de /home/alex/products/audit a 2.0.2 preservando commits y cambios locales",
-      "source_sha256": "f2c7c3592969af5d66dcdb9e6264f11f3eeff56ec67c658a982b5aee6f604637"
+      "source_sha256": "7211e29d8edf2d84f58cec21b22835e7d5648d32743e5a51ddf0f19063cefbe4"
     },
     "UPDATE-AUDIT-PRODUCT-SERVER": {
       "id": "UPDATE-AUDIT-PRODUCT-SERVER",
@@ -836,7 +836,7 @@
       "id": "UPDATE-VARIAQR-HARNESS-SERVER",
       "title": "Verificar cambios locales y actualizar Project Harness en variaqr sobre ssh.reinnillo.com sin perder trabajo",
       "path": "initiatives/UNASSIGNED/units/UPDATE-VARIAQR-HARNESS-SERVER.md",
-      "sha256": "1dd72d13ae6351f2484109861d4c01932b3cc00cd1e1bbd8d86a7eee0edd99ef",
+      "sha256": "be776b8bb6f686a571b12c161d96278c7f9e802716739e5871c2733584d00eac",
       "status": "AWAITING_AUDIT",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -847,13 +847,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Verificar cambios locales y actualizar Project Harness en variaqr sobre ssh.reinnillo.com sin perder trabajo",
-      "source_sha256": "2150ab30a0099e2da7f6916989f67f64c67b922631a7901da07ba9d4af668fa8"
+      "source_sha256": "7f11b7dad7df29a7b6924c551b4edf3db26fc8906ec4595def732528cb8275ee"
     },
     "UPGRADE-2.0.0": {
       "id": "UPGRADE-2.0.0",
       "title": "Implementar Project Harness 2.0 con aislamiento de datos no confiables, aprobación exacta de ejecuciones, red denegada por defecto, gobierno de conectores y migración transaccional",
       "path": "initiatives/UNASSIGNED/units/UPGRADE-2.0.0.md",
-      "sha256": "544363e07655df239eee66333b11dae626afef3755ecaa13a415535d91f20fae",
+      "sha256": "8b07fd731e994b1d5eee970c11907ee267fb68dc52234828f0080874172bbb56",
       "status": "BLOCKED",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -864,13 +864,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Implementar Project Harness 2.0 con aislamiento de datos no confiables, aprobación exacta de ejecuciones, red denegada por defecto, gobierno de conectores y migración transaccional",
-      "source_sha256": "e0a59cef0522e4d2ff4b88aa3660da5a0740142b142aa58fb004c4ac7283f515"
+      "source_sha256": "07bf4be00905cf426c276b43601a6f4cd97e1cbfcdf838e4cadf7a763c01b304"
     },
     "V2.1-EXECUTION-QUALITY": {
       "id": "V2.1-EXECUTION-QUALITY",
       "title": "Implementar controles de ejecucion sin friccion y calidad ligada al candidato exacto",
       "path": "initiatives/UNASSIGNED/units/V2.1-EXECUTION-QUALITY.md",
-      "sha256": "4c8ffdd5b4ff019494c240793f447296fcc425c8565a2307de34ce60855c2104",
+      "sha256": "e751f787f9e38d80ba4cc341fe8bea94de5f01b02151bee80159331db7fd5f9a",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -881,13 +881,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Implementar controles de ejecucion sin friccion y calidad ligada al candidato exacto",
-      "source_sha256": "3d674c2bb85a4324aa3539901b8ae0c797382de8292c8ffe40b026f217527b76"
+      "source_sha256": "c207678f493d3b67a5fa0eb0ee902d5cafc6c82791c27e325921bda8b5b377f5"
     },
     "V2.1-MEMORY-ROLES": {
       "id": "V2.1-MEMORY-ROLES",
       "title": "Implementar memoria vigente contexto acotado y skills explicitas por delegacion agnostica de proveedor",
       "path": "initiatives/UNASSIGNED/units/V2.1-MEMORY-ROLES.md",
-      "sha256": "c88d7703f1a3f67516644d6d0cf23f3422f4e3c8c2e50cecdb47aec24cbba294",
+      "sha256": "4746f8348360d5201db65869bb612cbde7fb17ac887509944d544acc632d448f",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -898,13 +898,13 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Implementar memoria vigente contexto acotado y skills explicitas por delegacion agnostica de proveedor",
-      "source_sha256": "7c7f96dd184ad7ab958e6872a734a589f892c418fad515c0330168a1f0c5993c"
+      "source_sha256": "97c738ab2ffb3d0895012f8d4ec4a2698065b4de7c1d973a4a722ef562f88de6"
     },
     "V2.1-OBSERVABILITY": {
       "id": "V2.1-OBSERVABILITY",
       "title": "Medir tiempos por trabajo y agente, tokens de proveedores extensibles y recolectar logs acotados",
       "path": "initiatives/UNASSIGNED/units/V2.1-OBSERVABILITY.md",
-      "sha256": "84ec2cec68cbad1c2ee0ac532761a668af73afffc71c65e8f460ab473e28a0e8",
+      "sha256": "2a1ba89d0ffd0b1794d1f9c47659b06be890110f4d6896ec1544682fd1fb022a",
       "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
@@ -915,7 +915,7 @@
       "block_id": "UNASSIGNED",
       "block_title": "Sin bloque asignado",
       "unit_title": "Medir tiempos por trabajo y agente, tokens de proveedores extensibles y recolectar logs acotados",
-      "source_sha256": "297eb7caf1cbedfe3d15100b186c28bdc23e06038ad7cb0b972b8a40d98fc1ab"
+      "source_sha256": "c4397f6e5b294cb3e72d1cb1907d040d3bf798ff4e30edb71e5b2f7d541c1e9c"
     }
   },
   "edges": []

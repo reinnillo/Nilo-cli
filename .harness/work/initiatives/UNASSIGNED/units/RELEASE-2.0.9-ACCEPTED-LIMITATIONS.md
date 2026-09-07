@@ -10,7 +10,7 @@ write_set: ["package.json","src/cli.mjs","src/findings.mjs","src/validate.mjs","
 acceptance: []
 tests: []
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Distinguir limitaciones aceptadas con evidencia de findings abiertos blo
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/RELEASE-2.0.9-ACCEPTED-LIMITATIONS.json"
 migrated_at: "2026-09-05T01:13:59.025Z"
-source_sha256: "5881ea02b6fa2c6c04faa3af2bfd2d4f2ef2c8d38b9eba5a1818708de89ae185"
+source_sha256: "817a1a8e45078275586b734ddbfdf3ff607c31c5da0e4c76cd2866b280a38f91"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

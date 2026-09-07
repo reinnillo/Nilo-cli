@@ -10,7 +10,7 @@ write_set: ["package.json","src/migrations.mjs","src/version.mjs","test/migratio
 acceptance: ["Si existe .harness/work/initiatives/index.json, upgrade --apply no genera, modifica ni sobrescribe ningun archivo bajo .harness/work/initiatives/.","Si existe cualquier iniciativa previa bajo .harness/work/initiatives/ aunque falte index.json, upgrade --apply no genera, modifica ni sobrescribe ningun archivo de ese workspace.","Un .harness/work/initiatives/UNASSIGNED/initiative.md existente con metadatos curados se preserva byte-a-byte despues de upgrade --apply.","En una primera migracion, sin .harness/work/initiatives/index.json ni iniciativas existentes, upgrade --apply sigue generando el workspace de iniciativas y su index.json."]
 tests: ["Agregar prueba de upgrade sobre workspace existente con index.json que compare byte-a-byte todos los archivos de .harness/work/initiatives/ antes y despues, incluyendo UNASSIGNED/initiative.md con metadatos curados.","Agregar prueba de upgrade sobre workspace existente con directorio de iniciativa pero sin index.json que verifique que no se escribe ni sobrescribe ningun archivo bajo .harness/work/initiatives/.","Mantener o agregar prueba de primera migracion sin workspace previo que verifique la creacion de .harness/work/initiatives/index.json y los archivos de iniciativas."]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Impedir que upgrade sobrescriba un workspace de iniciativas existente y 
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/RELEASE-2.0.8-PRESERVE-CURATED-INITIATIVES.json"
 migrated_at: "2026-09-05T00:23:08.583Z"
-source_sha256: "ce23763f20bb6752ef6669be21479af1acaa62dec52fbe0e2bec67e225f2090a"
+source_sha256: "962307895ad5f327d7b0b8d2417db966bf73112987e7ef118e67f352644dbe48"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

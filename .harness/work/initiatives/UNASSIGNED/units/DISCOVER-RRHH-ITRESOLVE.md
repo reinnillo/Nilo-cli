@@ -10,7 +10,7 @@ write_set: []
 acceptance: ["Se identifica la ruta absoluta del checkout RRHH","Se reportan rama, HEAD, remoto y estado Git sin modificar archivos","Se reporta la versión global y la versión disponible en el proyecto, sin aplicar upgrade"]
 tests: ["git status --short --branch","git rev-parse HEAD","project-harness --version"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Localizar el checkout RRHH en itresolve y verificar su estado Git y vers
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/DISCOVER-RRHH-ITRESOLVE.json"
 migrated_at: "2026-09-01T06:44:10.806Z"
-source_sha256: "c74f8419f1656ea4b12523dcd8ec6acfba010842b09eff4570192e336cd6e1f0"
+source_sha256: "d2e66c0d47ab3d3c4b4fc207e26eb38f7e67d16273d7416ea1c3dc6078d7ec75"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

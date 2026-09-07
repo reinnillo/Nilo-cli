@@ -10,7 +10,7 @@ write_set: ["remote/ssh.reinnillo.com/home/alex/products/audit/.harness/**"]
 acceptance: ["Cambios previos se preservan y sólo .harness se confirma/pushea","Upgrade y validate pasan en audit"]
 tests: ["project-harness upgrade --project . --apply","project-harness validate --project .","git diff --check"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Reaplicar la actualización de Harness en audit con el launcher global a
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/REFRESH-AUDIT-HARNESS-REINNILLO.json"
 migrated_at: "2026-09-01T19:31:42.212Z"
-source_sha256: "dcb2d9807c5a4b60184279128c2636307cd740b42bdaf6caf4b461018d3d677a"
+source_sha256: "1cc07d30741cf7baefbff2e2768af2637b91f73cfaff2533f27f8d924dd9668c"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

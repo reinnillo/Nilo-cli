@@ -10,7 +10,7 @@ write_set: ["README.md","package.json","src/**","test/**"]
 acceptance: ["La versión distribuible es 2.0.3 y contiene el commit 2b196cb","Tag y release se publican sin sobrescribir versiones existentes"]
 tests: ["npm test","npm pack --dry-run","git diff --check"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Publicar Project Harness v2.0.3 que distribuye la ejecución sin gate de
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/RELEASE-2.0.3.json"
 migrated_at: "2026-09-02T16:10:13.485Z"
-source_sha256: "3c3cdfaab5dcd05ac2a5e63f63f274a8db7ce1e681d82bf4f48f436512de01da"
+source_sha256: "9b7b08331532fb485cd6da72788dc659c7fc3d0cb0d37d986b04627bfd64d310"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

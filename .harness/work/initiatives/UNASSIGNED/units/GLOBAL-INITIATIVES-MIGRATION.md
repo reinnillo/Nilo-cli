@@ -10,7 +10,7 @@ write_set: [".harness/schema/**","README.md","src/**","templates/**","test/**"]
 acceptance: ["upgrade --apply genera workspace de iniciativas desde snapshot estable sin crear units de control","La migración es verificable, idempotente y reversible"]
 tests: ["npm test","git diff --check"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Convertir iniciativas en una migración global versionada e idempotente 
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/GLOBAL-INITIATIVES-MIGRATION.json"
 migrated_at: "2026-09-04T22:55:59.061Z"
-source_sha256: "35a1cfbdda5c6732166dbb430e39a393e63035d5451c0c9a3953f1933137058c"
+source_sha256: "e5110f4496d4e2de7eff3ad5076a9258d47a0badaeae788cd9f17e0fa2167949"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

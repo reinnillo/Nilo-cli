@@ -18,7 +18,7 @@
     "project-harness connectors:doctor"
   ],
   "relations": [],
-  "assigned_role": "harness-maintainer",
+  "assigned_role": "developer",
   "depends_on": [],
   "security": null,
   "human_gate": null,

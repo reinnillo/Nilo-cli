@@ -2,7 +2,7 @@
   "schema_version": "2.0.0",
   "product": {
     "name": "portable-project-harness",
-    "version": "2.1.4"
+    "version": "2.1.9"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
   "docs_root": ".harness/docs",
@@ -244,7 +244,12 @@
     },
     {
       "path": ".harness/ownership.json",
-      "sha256": "6a4a520622de8251390380ed03ea2417c083372ce43d92ef122930c9d3a5391b",
+      "sha256": "9a6879914caa9883dc6393e9423c8b5b53a480416f0cd7350a837bb528c9f2dd",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/profiles/claude/architect.md",
+      "sha256": "189f008d2c22f5033387ef0d359de03a6c38c03b2dc370be0b79875bddf7857f",
       "kind": "harness"
     },
     {
@@ -263,23 +268,8 @@
       "kind": "harness"
     },
     {
-      "path": ".harness/profiles/claude/frontend-developer.md",
-      "sha256": "c8fd8e2d2baacdfb82adf9e30105b52d3f32ae43d60ac6ac9dcc2e92c2b8b11c",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/profiles/claude/harness-maintainer.md",
-      "sha256": "4ba060b79261ae2af3e74bff4161c18fd2ca1ade3ba4a6167b4e094a9018b48c",
-      "kind": "harness"
-    },
-    {
       "path": ".harness/profiles/claude/orchestrator.md",
       "sha256": "8d81be01409fce5e17439dff9fff95aea0c4be358969e856954035b40e93066c",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/profiles/claude/plan-maintainer.md",
-      "sha256": "6abf46f908f0b4a71328d85017ae62c64d9c7808f1801e055b356d6f83884ec6",
       "kind": "harness"
     },
     {
@@ -303,6 +293,11 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/profiles/codex/architect.md",
+      "sha256": "312ffba7efd4bfd7969bf9545667aae3fe85f275f954d379d04e0a004e1e7a42",
+      "kind": "harness"
+    },
+    {
       "path": ".harness/profiles/codex/auditor.md",
       "sha256": "a7751489ea8e679fa633c60cece7043cf2aea772861f6bf7864c57e537e4ef73",
       "kind": "harness"
@@ -318,23 +313,8 @@
       "kind": "harness"
     },
     {
-      "path": ".harness/profiles/codex/frontend-developer.md",
-      "sha256": "4905c41a8c8bca10d04896828728bc541ead3e5eab3fb68c14943f41760c30b0",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/profiles/codex/harness-maintainer.md",
-      "sha256": "c6303e31967e115ec2eb34e6de53df630a8b26c40a7f87ef704639899b0e24d6",
-      "kind": "harness"
-    },
-    {
       "path": ".harness/profiles/codex/orchestrator.md",
       "sha256": "08dd0a99deef269a1c0bda9f1c9fcb7662cd34bcc384a42f11b5e81a88db77ca",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/profiles/codex/plan-maintainer.md",
-      "sha256": "07f1064169141d0ddadd351ca6b6be7b2deaeea092ae53fcad16d47548e20e08",
       "kind": "harness"
     },
     {
@@ -358,6 +338,11 @@
       "kind": "harness"
     },
     {
+      "path": ".harness/prompts/architect.md",
+      "sha256": "708802f670d1f76915c439f76b4e033df37844aafa825f34c2bce0f0bf46b771",
+      "kind": "harness"
+    },
+    {
       "path": ".harness/prompts/auditor.md",
       "sha256": "efe14ae625c8a0f194dd3c285673a47bb71f8549e5732516659dc0bd394b4354",
       "kind": "harness"
@@ -369,17 +354,7 @@
     },
     {
       "path": ".harness/prompts/developer.md",
-      "sha256": "29b3c670b1c3d54d3fef39785288a592d179cb3c0f363047fb2b70ead61f4e49",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/prompts/frontend-developer.md",
-      "sha256": "1ba5ae3c8252758e2382454e1c55c03d103556532ccb89355be6fa20fc949ea6",
-      "kind": "harness"
-    },
-    {
-      "path": ".harness/prompts/harness-maintainer.md",
-      "sha256": "6fc307b933a794cd66b8abb425f4b1199436f008a041c847fbe6de570376d966",
+      "sha256": "474faf8d2fc9b4ebd39495342066161378a1b4a2f4ced00f8dc329df554d6301",
       "kind": "harness"
     },
     {
@@ -388,18 +363,13 @@
       "kind": "harness"
     },
     {
-      "path": ".harness/prompts/plan-maintainer.md",
-      "sha256": "5fa72d6c40743ad14fed39dc46683a9480c4a7312ae622915821a970eea176e9",
-      "kind": "harness"
-    },
-    {
       "path": ".harness/prompts/planner.md",
-      "sha256": "a1a0b769522dc511946ab938683d8bf0951436c2c26848110819236e064a28bc",
+      "sha256": "155672c805f9c76103a9f2837c291f34b1f9d231a03eb0efb70858341599fc71",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/product-designer.md",
-      "sha256": "40dba4eb2534336f30dfcc4845d68a0d50dd8ae4036f0001e11735edb7eb7734",
+      "sha256": "4e2339b4ff84b55c8bcad64e8bfa31f57bcf909a1e736e1abc610b40e28a4847",
       "kind": "harness"
     },
     {
@@ -414,12 +384,12 @@
     },
     {
       "path": ".harness/ROLES.md",
-      "sha256": "dfe47326b3cee03148cc38f4ba3792a04c55e108fa1b097bdfbbb30c50c38bf8",
+      "sha256": "73518928a36ce5950fa83605c61acb2149e655a404959bf83ab2f456c2436876",
       "kind": "harness"
     },
     {
       "path": ".harness/roles/catalog.json",
-      "sha256": "4908bf39267ed3e2f034e504bb826a8886f66b92f63827873a3d672224bde330",
+      "sha256": "ef3c3d2ab4ab52e26827e073bd06c9ea79ee95daa5d277a744dbc263f5eaac9a",
       "kind": "harness"
     },
     {
@@ -449,7 +419,7 @@
     },
     {
       "path": ".harness/schema/delegation.schema.json",
-      "sha256": "e812bdfd029e00fb5d1be750dba5a195f96774f2f47564ac2dc24de0d3058a58",
+      "sha256": "5777025e3173529d2e371cac242ecc28ae5cf4c81a6b2b549dfe1eb1153f5962",
       "kind": "harness"
     },
     {
@@ -494,7 +464,7 @@
     },
     {
       "path": ".harness/schema/role-catalog.schema.json",
-      "sha256": "659b40655b28ad92baa85f22bf48044769cb52a353feca1eed4a08b78c1c5daf",
+      "sha256": "cb85e66a1f3ea971aeb548458e8ae5d5f2533847ba1e29e738f55dc127ff419e",
       "kind": "harness"
     },
     {
@@ -534,7 +504,7 @@
     },
     {
       "path": ".harness/schema/work-item.schema.json",
-      "sha256": "097793fd8c07199a93849ff525774cf3235b86a2632bcc5d358fc01c95c94ad5",
+      "sha256": "76c3c48382659e6ed4d911cb25a06397541652ea837c1714142d46ae1e928cd6",
       "kind": "harness"
     },
     {
@@ -774,7 +744,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "e589f9b45499a5908607eeb930c32ec980daeddfb94cff778134e714a6b8f238",
+      "sha256": "cafa2a9a15f27ebdd348a8865f8fbfb317a6ed52feb1de0f8a73400bfd907f62",
       "kind": "integration"
     },
     {

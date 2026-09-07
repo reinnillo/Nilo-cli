@@ -10,7 +10,7 @@ write_set: ["remote/ssh.reinnillo.com/home/alex/products/audit/**"]
 acceptance: ["Los commits y cambios locales preexistentes de audit se preservan","El Harness de audit queda actualizado mediante preview, apply y verificación"]
 tests: ["git status --short --branch","project-harness validate --project ."]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Actualizar Project Harness de /home/alex/products/audit a 2.0.2 preserva
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/UPDATE-AUDIT-HARNESS-2.0.2-SERVER.json"
 migrated_at: "2026-09-01T06:14:56.579Z"
-source_sha256: "f2c7c3592969af5d66dcdb9e6264f11f3eeff56ec67c658a982b5aee6f604637"
+source_sha256: "7211e29d8edf2d84f58cec21b22835e7d5648d32743e5a51ddf0f19063cefbe4"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

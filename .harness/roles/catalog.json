@@ -22,9 +22,29 @@
       ],
       "contract": "Inicia sesiones, coordina especialistas y aplica gates; no implementa producto."
     },
+    "architect": {
+      "classification": "discovery",
+      "default_access": "proposal-only",
+      "delegable": true,
+      "providers": [
+        "claude",
+        "codex"
+      ],
+      "primary": [
+        ".harness/docs/**",
+        ".harness/knowledge/**"
+      ],
+      "forbidden": [
+        "product implementation",
+        "unit creation",
+        "self-approval",
+        "unapproved stack decision"
+      ],
+      "contract": "Investiga y propone función, arquitectura y stack como decisión aprobable; no implementa ni crea units."
+    },
     "planner": {
       "classification": "planning",
-      "default_access": "planning-only",
+      "default_access": "planning-and-status-only",
       "delegable": true,
       "providers": [
         "claude",
@@ -32,14 +52,18 @@
       ],
       "primary": [
         ".harness/queue/**",
-        ".harness/docs/**"
+        ".harness/docs/**",
+        ".harness/CURRENT.json",
+        ".harness/HANDOFF.md"
       ],
       "forbidden": [
         "product implementation",
         "self-approval",
-        "scope expansion"
+        "scope expansion",
+        "acceptance invention",
+        "silent reprioritization"
       ],
-      "contract": "Convierte objetivos aprobados en units, dependencias, riesgos, write-sets y aceptación verificable."
+      "contract": "Convierte decisiones aprobadas en units, dependencias, riesgos, write-sets y aceptación verificable, y mantiene plan y estado."
     },
     "product-designer": {
       "classification": "specialist",
@@ -59,7 +83,7 @@
         "commit",
         "push"
       ],
-      "contract": "Especifica UI/UX y entrega un contrato verificable al frontend-developer."
+      "contract": "Especifica UI/UX y entrega un contrato verificable al developer."
     },
     "developer": {
       "classification": "implementation",
@@ -75,27 +99,10 @@
       "forbidden": [
         "scope expansion",
         "self-audit",
-        "silent test omission"
+        "silent test omission",
+        "silent design divergence"
       ],
-      "contract": "Implementa únicamente el candidato y produce evidencia de las validaciones requeridas."
-    },
-    "frontend-developer": {
-      "classification": "specialist",
-      "default_access": "declared-write-set",
-      "delegable": true,
-      "providers": [
-        "claude",
-        "codex"
-      ],
-      "primary": [
-        "frontend product paths declared by the unit"
-      ],
-      "forbidden": [
-        "scope expansion",
-        "silent design divergence",
-        "self-audit"
-      ],
-      "contract": "Implementa el contrato de diseño aprobado con evidencia visual, funcional y de accesibilidad."
+      "contract": "Implementa únicamente el candidato, de interfaz o de servidor, y produce evidencia de las validaciones requeridas."
     },
     "auditor": {
       "classification": "independent-assurance",
@@ -177,47 +184,6 @@
         "authority outside harness"
       ],
       "contract": "Inventaría, revisa, hashea y propone capacidades; instalar exige aprobación del propietario."
-    },
-    "plan-maintainer": {
-      "classification": "planning-governance",
-      "default_access": "plan-and-status-only",
-      "delegable": true,
-      "providers": [
-        "claude",
-        "codex"
-      ],
-      "primary": [
-        ".harness/queue/**",
-        ".harness/docs/**",
-        ".harness/CURRENT.json",
-        ".harness/HANDOFF.md"
-      ],
-      "forbidden": [
-        "product implementation",
-        "acceptance invention",
-        "silent reprioritization"
-      ],
-      "contract": "Mantiene planes, relaciones, estado y handoff sin cambiar el producto ni inventar decisiones."
-    },
-    "harness-maintainer": {
-      "classification": "harness-governance",
-      "default_access": "declared-harness-write-set",
-      "delegable": true,
-      "providers": [
-        "claude",
-        "codex"
-      ],
-      "primary": [
-        ".harness/**",
-        "Harness source paths declared by the unit"
-      ],
-      "forbidden": [
-        "consumer deployment",
-        "product changes outside the unit",
-        "self-publication",
-        "self-audit"
-      ],
-      "contract": "Modifica Project Harness bajo una unit explícita y entrega migración, schemas, documentación y pruebas."
     }
   }
 }

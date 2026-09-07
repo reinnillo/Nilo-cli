@@ -10,7 +10,7 @@ write_set: ["remote/ssh.reinnillo.com/home/alex/**/.harness/**","remote/ssh.rein
 acceptance: ["Cada proyecto activo tiene Harness instalado antes de consolidar","Cada archivo eliminado cuenta con copia/importación verificable en Harness"]
 tests: ["project-harness doctor --project ."]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Instalar Harness donde falte, consolidar instrucciones activas de raíz 
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS.json"
 migrated_at: "2026-09-01T20:27:21.866Z"
-source_sha256: "bce0911d2fa9145fef9f10707f59882f88123a7d80af4d1bd862b1378d15242e"
+source_sha256: "e5354d5aacc4cbb46c803f60df823ac48c4f0d16c2ad165f74ce5b1a899eb8e7"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

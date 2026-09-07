@@ -10,7 +10,7 @@ write_set: ["README.md","package.json","src/**"]
 acceptance: ["v2.0.6 distribuye upgrade global de initiatives"]
 tests: ["npm test","npm pack --dry-run","git diff --check"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Publicar v2.0.6 con la migración global de iniciativas"
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/RELEASE-2.0.6-INITIATIVES-MIGRATION.json"
 migrated_at: "2026-09-04T23:18:51.333Z"
-source_sha256: "95aaf1bee6a815dbd9438edc8638fcb5f059dce1e1c60e1ed64625a9fcec2b17"
+source_sha256: "4076ade4355ac19767635cdb345c0e4908b41c455dc6086bd4c13f7517d29389"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

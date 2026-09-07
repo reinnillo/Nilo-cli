@@ -10,7 +10,7 @@ write_set: [".harness/connectors/**"]
 acceptance: ["El descriptor identifica itresolve:22 y limita las operaciones a descubrimiento y actualización aprobados"]
 tests: ["project-harness connectors:doctor"]
 relations: []
-assigned_role: "harness-maintainer"
+assigned_role: "developer"
 depends_on: []
 security: null
 human_gate: null
@@ -29,7 +29,7 @@ title: "Registrar el conector SSH itresolve para el descubrimiento y actualizaci
 source_schema: "1.3.0"
 migrated_from: ".harness/queue/REGISTER-SSH-ITRESOLVE.json"
 migrated_at: "2026-09-01T06:45:48.798Z"
-source_sha256: "3c22f80fedbbb1a3b8c8ae4888ac2b5e1614b687291d3f67f8d3b6d5d8848edd"
+source_sha256: "7a0399e382c47ced4155b4fd67a3ef8448e7dc23dd3dba7a99c6d6b86b84d27f"
 ---
 
 Generado por project-harness upgrade; no editar como fuente operativa.

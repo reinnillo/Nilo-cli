@@ -30,7 +30,7 @@
     "Mantener o agregar prueba de primera migracion sin workspace previo que verifique la creacion de .harness/work/initiatives/index.json y los archivos de iniciativas."
   ],
   "relations": [],
-  "assigned_role": "harness-maintainer",
+  "assigned_role": "developer",
   "depends_on": [],
   "security": null,
   "human_gate": null,

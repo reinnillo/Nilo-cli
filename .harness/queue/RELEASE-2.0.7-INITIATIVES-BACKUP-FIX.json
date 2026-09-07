@@ -37,7 +37,7 @@
     "Ejecutar el conjunto de pruebas de migración afectado, git diff --check y npm pack --dry-run antes de etiquetar/publicar v2.0.7."
   ],
   "relations": [],
-  "assigned_role": "harness-maintainer",
+  "assigned_role": "developer",
   "depends_on": [],
   "security": null,
   "human_gate": null,

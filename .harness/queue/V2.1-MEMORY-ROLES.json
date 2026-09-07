@@ -29,7 +29,7 @@
     "node --test test/knowledge.test.mjs test/knowledge-facts.test.mjs test/agents-skills.test.mjs"
   ],
   "relations": [],
-  "assigned_role": "harness-maintainer",
+  "assigned_role": "developer",
   "depends_on": [],
   "security": null,
   "human_gate": null,

@@ -34,7 +34,7 @@
     "node --test test/security-boundary.test.mjs test/execution-policy.test.mjs test/quality-v2.test.mjs test/runtime.test.mjs"
   ],
   "relations": [],
-  "assigned_role": "harness-maintainer",
+  "assigned_role": "developer",
   "depends_on": [],
   "security": null,
   "human_gate": null,

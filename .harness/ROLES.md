@@ -12,7 +12,7 @@ Cada ID del catálogo debe existir simultáneamente en:
 `roles:doctor` exige igualdad exacta de conjuntos y comprueba que cada profile referencia su prompt. Una
 sesión con matriz incompleta queda `READ_ONLY`. `orchestrator` es el rol inicial; los demás son delegables.
 
-Roles 2.0: orchestrator, planner, product-designer, developer, frontend-developer, auditor, debugger,
-security-adversary, skill-curator, plan-maintainer y harness-maintainer.
+Roles 2.1: orchestrator, architect, planner, product-designer, developer, auditor, debugger,
+security-adversary y skill-curator.
 
 `debugger` sólo diagnostica units bloqueadas, no implementa fixes y permite como máximo una escalación.
