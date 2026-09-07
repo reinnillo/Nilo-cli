@@ -1,2 +1,2 @@
 export const PRODUCT_NAME = "portable-project-harness";
-export const VERSION = "2.4.0";
+export const VERSION = "2.4.1";

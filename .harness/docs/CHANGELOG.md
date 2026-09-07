@@ -26,6 +26,16 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.4.1
+
+- El hueco `env-versionado` solo se declara si **git sigue el fichero de verdad**. La version anterior
+  miraba si existia en disco, y al estrenar `project:explore` contra los 5 proyectos reales del servidor
+  encontro 9 ficheros `.env` y **los 9 estaban correctamente ignorados**: la alerta salto en los 5 sin
+  motivo. Una alerta de seguridad que grita sin razon enseña a ignorarla, que es peor que no tenerla.
+- Si el proyecto no es un repositorio git, no se afirma que este versionado: se declara
+  `env-sin-control-de-versiones`, que dice lo que realmente se sabe.
+- El informe distingue ahora `env_files` de `tracked_env_files`.
+
 ## 2.4.0
 
 Modo exploracion al adoptar un proyecto que ya esta en produccion.
