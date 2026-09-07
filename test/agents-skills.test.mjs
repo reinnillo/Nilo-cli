@@ -73,7 +73,8 @@ test("product-designer y developer son roles gobernados", async (t) => {
 
 test("skills exige inventario, revisión, aprobación, instalación sin overwrite y detecta drift", async (t) => {
   const data = await fixture("skills"); t.after(data.cleanup);
-  await work(data.root, "SKILL-001", [".harness/capabilities/**"], "medium");
+  // `.harness/capabilities/**` es gobierno: la unit tiene que declararlo.
+  await work(data.root, "SKILL-001", [".harness/capabilities/**"], "critical");
   const request = await requestSkill({ project: data.root, id: "ui-review", need: "Auditar accesibilidad y consistencia visual",
     provider: "codex", workItemId: "SKILL-001" });
   assert.equal(request.status, "MISSING_CAPABILITY");

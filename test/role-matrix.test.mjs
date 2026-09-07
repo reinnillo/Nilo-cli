@@ -180,7 +180,7 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
   assert.equal(ROLE_IDS.includes("harness-maintainer"), false);
   assert.ok(RETIRED_ROLE_IDS.includes("harness-maintainer"));
   await addWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnes desde este proyecto",
-    risk: "medium", readSet: [".harness/**"], writeSet: [".harness/**"], acceptance: ["ok"], tests: ["npm test"] });
+    risk: "critical", readSet: [".harness/**"], writeSet: [".harness/**"], acceptance: ["ok"], tests: ["npm test"] });
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
     role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
   // Ni siquiera en el repositorio del propio producto.

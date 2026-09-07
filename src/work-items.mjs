@@ -7,6 +7,7 @@ import { withLock } from "./lock.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { ASSIGNABLE_ROLE_IDS } from "./roles.mjs";
 import { ensureInitiative, unitFileName, unitLocations } from "./unit-storage.mjs";
+import { reviewUnitDefinition } from "./unit-definition.mjs";
 
 /** Iniciativa por defecto de una unit creada sin agrupacion explicita. */
 export const DEFAULT_INITIATIVE = "UNASSIGNED";
@@ -124,6 +125,10 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     updated_at: now(),
   });
   await validatePathScope(root, item);
+  // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
+  // Quality Plan lee su aceptacion y el gate de auditoria lee su riesgo.
+  const definition = reviewUnitDefinition(item);
+  if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
     await getWorkItem(root, dependency);
@@ -136,7 +141,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
     const path = join(directory, unitFileName(item.id, taken));
     await writeJsonAtomic(path, item);
-    return item;
+    return { ...item, definition_review: definition };
   });
 }
 
@@ -211,6 +216,25 @@ export async function updateWorkItem(root, id, update) {
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
   await writeJsonAtomic(path, next);
   return next;
+}
+
+/**
+ * Revisa la definicion de las units que YA existen, sin tocarlas. Sirve para ver
+ * el estado real antes de decidir si un gate merece la pena, y para encontrar
+ * las que se declararon mal en su dia.
+ */
+export async function reviewWorkItems(project = ".") {
+  const root = await resolveProject(project);
+  const items = await listWorkItems(root);
+  const reviewed = items.map((item) => ({ id: item.id, status: item.status, ...reviewUnitDefinition(item) }));
+  return {
+    schema_version: "1.0.0",
+    units: reviewed.length,
+    blocking: reviewed.filter((entry) => !entry.ok).length,
+    advisory_only: reviewed.filter((entry) => entry.ok && entry.advisory.length).length,
+    clean: reviewed.filter((entry) => entry.ok && !entry.advisory.length).length,
+    reviews: reviewed.sort((left, right) => left.id.localeCompare(right.id)),
+  };
 }
 
 export const workItemConstants = Object.freeze({ risks: [...RISKS], statuses: [...STATUSES] });
