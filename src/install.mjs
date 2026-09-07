@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { documentsForProfile } from "./catalog.mjs";
@@ -7,6 +7,7 @@ import { renderDocumentation, renderRolePrompt, renderTemplate } from "./templat
 import { sha256 } from "./json.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
 import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
+import { exploreProject } from "./exploration.mjs";
 
 // Auto-test del propio repositorio del Harness. Categoría `harness`, no `e2e`:
 // una categoría es una obligación de cobertura del Quality Plan, y declararla
@@ -416,7 +417,16 @@ export async function buildInstallPlan({
       action: (await exists(manifestPath)) ? "preserve" : "create",
     });
   }
-  return { root, projectName, docsProfile, actions };
+  // El Harness se instala muchas veces sobre codigo que ya lleva tiempo vivo. Si
+  // el proyecto no esta vacio, la instalacion trae ademas lo que se puede
+  // afirmar leyendo sus ficheros: stack observado y, sobre todo, lo que falta.
+  // Sin esto la adopcion es a ciegas y el primer Quality Plan decide
+  // obligaciones a partir de nombres de fichero.
+  const exploration = await exists(join(root, "package.json")) || (await readdir(root).catch(() => []))
+    .some((entry) => !entry.startsWith(".") && entry !== "node_modules")
+    ? await exploreProject(root)
+    : null;
+  return { root, projectName, docsProfile, actions, exploration };
 }
 
 export async function applyInstallPlan(plan, { dryRun = false } = {}) {

@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { buildInstallPlan } from "../src/install.mjs";
+import { exploreProject } from "../src/exploration.mjs";
+
+async function project(files) {
+  const parent = await mkdtemp(join(tmpdir(), "harness-exploration-"));
+  const root = join(parent, "app"); await mkdir(root);
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content, null, 2));
+  }
+  return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+test("un proyecto en produccion sin pruebas ni CI declara sus huecos", async (t) => {
+  const data = await project({
+    "package.json": { name: "tienda", dependencies: { express: "4.0.0", react: "18.0.0" } },
+    "package-lock.json": { lockfileVersion: 3 },
+    "src/server.js": "const express = require('express');",
+    ".env": "DATABASE_URL=postgres://user:pass@host/db",
+  }); t.after(data.cleanup);
+
+  const report = await exploreProject(data.root);
+  const gaps = report.gaps.map((entry) => entry.id);
+  assert.ok(gaps.includes("sin-pruebas"), gaps.join(", "));
+  assert.ok(gaps.includes("sin-ci"), gaps.join(", "));
+  assert.ok(gaps.includes("sin-linter"), gaps.join(", "));
+  assert.ok(gaps.includes("sin-readme"), gaps.join(", "));
+  // Un .env versionado es exactamente lo que hay que ver antes de adoptar.
+  assert.ok(gaps.includes("env-versionado"), gaps.join(", "));
+  assert.deepEqual(report.observed.committed_env_files, [".env"]);
+
+  assert.deepEqual(report.stack.languages, ["javascript"]);
+  assert.deepEqual(report.stack.package_managers, ["npm"]);
+  assert.deepEqual(report.stack.frameworks.sort(), ["express", "react"]);
+});
+
+test("lo que el proyecto sí tiene deja de reportarse como hueco", async (t) => {
+  const data = await project({
+    "package.json": { name: "app", devDependencies: { vitest: "1.0.0", eslint: "9.0.0" }, scripts: { test: "vitest" } },
+    "pnpm-lock.yaml": "lockfileVersion: 9",
+    "tsconfig.json": { compilerOptions: { strict: true } },
+    "README.md": "# app",
+    "SECURITY.md": "# seguridad",
+    "src/index.ts": "export const x = 1;",
+    "src/index.test.ts": "import { x } from './index';",
+    ".github/workflows/ci.yml": "name: ci",
+    ".env.example": "DATABASE_URL=",
+  }); t.after(data.cleanup);
+
+  const report = await exploreProject(data.root);
+  assert.deepEqual(report.gaps.map((entry) => entry.id), []);
+  assert.equal(report.stack.typescript_strict, true);
+  assert.deepEqual(report.stack.test_runners, ["vitest"]);
+  assert.deepEqual(report.stack.linters, ["eslint"]);
+  assert.equal(report.observed.ci_workflows, 1);
+  assert.equal(report.observed.test_files, 1);
+  // `.env.example` no es un secreto versionado.
+  assert.deepEqual(report.observed.committed_env_files, []);
+});
+
+test("la exploracion observa y propone, nunca decide", async (t) => {
+  const data = await project({
+    "package.json": { name: "app", dependencies: { next: "14.0.0" } },
+    "yarn.lock": "# yarn",
+    "Dockerfile": "FROM node:20",
+  }); t.after(data.cleanup);
+
+  const report = await exploreProject(data.root);
+  // El metodo se declara en el propio informe para que nadie lo lea como
+  // analisis: el Harness es un CLI y no interpreta.
+  assert.equal(report.method, "deterministic-file-reads-only");
+  assert.equal(report.interpretation, "architect");
+  // Los hechos salen como propuesta: publicarlos exige knowledge:fact:publish
+  // con aprobacion del propietario.
+  const keys = report.proposed_facts.map((entry) => entry.key);
+  assert.ok(keys.includes("stack.package_manager"));
+  assert.ok(keys.includes("stack.frameworks"));
+  for (const fact of report.proposed_facts) assert.ok(Array.isArray(fact.evidence));
+  assert.equal(report.stack.containerized, true);
+});
+
+test("instalar sobre un proyecto existente trae su exploracion; sobre uno vacio no", async (t) => {
+  const conCodigo = await project({
+    "package.json": { name: "legacy" },
+    "src/app.js": "module.exports = {};",
+  }); t.after(conCodigo.cleanup);
+  const plan = await buildInstallPlan({ project: conCodigo.root, name: "Legacy" });
+  assert.ok(plan.exploration, "un proyecto con codigo debe explorarse al instalar");
+  assert.ok(plan.exploration.gaps.some((entry) => entry.id === "sin-pruebas"));
+
+  const vacio = await mkdtemp(join(tmpdir(), "harness-exploration-vacio-"));
+  t.after(() => rm(vacio, { recursive: true, force: true }));
+  const limpio = await buildInstallPlan({ project: vacio, name: "Nuevo" });
+  assert.equal(limpio.exploration, null, "un proyecto vacio no tiene nada que explorar");
+});
+
+test("el recorrido ignora node_modules y no se sale del proyecto", async (t) => {
+  const data = await project({
+    "package.json": { name: "app" },
+    "node_modules/left-pad/index.test.js": "// no es una prueba del proyecto",
+    "src/a.js": "1",
+  }); t.after(data.cleanup);
+  const report = await exploreProject(data.root);
+  assert.equal(report.observed.test_files, 0, "una prueba de una dependencia no cuenta como prueba del proyecto");
+});
