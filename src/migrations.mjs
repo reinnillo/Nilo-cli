@@ -100,7 +100,10 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
       ...(config.quality?.validations ?? []).filter((entry) => !HARNESS_SELF_TEST_IDS.includes(entry?.id)),
       ...(seedHarnessSelfTest ? [HARNESS_SELF_TEST] : []),
     ] },
-    paths: { ...config.paths, storage: ".harness/storage", connectors: ".harness/connectors", roles: ".harness/roles" },
+    // `queue` apuntaba a `.harness/queue`, que 2.2.0 elimina. Sin esto un
+    // proyecto migrado conserva un puntero a un directorio inexistente mientras
+    // una instalacion nueva apunta bien: el mismo config diciendo dos cosas.
+    paths: { ...config.paths, queue: ".harness/work/queue", storage: ".harness/storage", connectors: ".harness/connectors", roles: ".harness/roles" },
     signal_storage: { authority: "harness-only", local_path: ".harness/storage", automatic_processing: "scheduled-one-shot",
       automatic_investigation: "preliminary-read-only", executable_work_requires_approval: true },
     execution: { mode: "approval-required", automatic_actions: "internal-read-only", external_processes: "exact-human-approval",
@@ -335,7 +338,14 @@ async function buildManifest(root, targets, retirements = []) {
   manifest.schema_version = "2.0.0";
   manifest.product = { name: PRODUCT_NAME, version: VERSION };
   const retired = new Set(retirements.filter((entry) => entry.root === root).map((entry) => entry.relative_path));
-  manifest.managed = (manifest.managed ?? []).filter((entry) => !entry.path.startsWith(".harness/runtime/findings/") && !retired.has(entry.path));
+  // Una vista derivada deja de estar gestionada. `index.json` y `snapshot.json`
+  // se regeneran del arbol, asi que fijar su sha256 en el manifest garantiza un
+  // `WARN managed modified` permanente: el fichero cambia legitimamente sin que
+  // haya un upgrade que reestampe. Se sueltan del manifest en vez de mentir
+  // sobre ellos.
+  const derived = new Set(targets.filter((candidate) => candidate.root === root && candidate.kind === "runtime-state").map((candidate) => candidate.relative_path));
+  manifest.managed = (manifest.managed ?? []).filter((entry) => !entry.path.startsWith(".harness/runtime/findings/")
+    && !retired.has(entry.path) && !derived.has(entry.path));
   for (const item of targets.filter((candidate) => candidate.root === root && candidate.kind !== "runtime-state")) {
     const digest = sha256(item.content);
     const entry = manifest.managed.find((candidate) => candidate.path === item.relative_path);

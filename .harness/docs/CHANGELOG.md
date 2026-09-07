@@ -26,6 +26,18 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.2.1
+
+Dos defectos que 2.2.0 introdujo y que detectaron los verificadores tras desplegarlo en los 9 proyectos.
+
+- `.harness/work/index.json` y `snapshot.json` seguian gestionados en el manifest con un sha256 fijado,
+  pero 2.2.0 los emite como estado derivado que se regenera del arbol en cada upgrade. Resultado:
+  `WARN managed modified` permanente en todos los proyectos, sin forma de resolverlo. Ahora el manifest los
+  suelta: una vista derivada no se puede pinear por hash sin mentir sobre ella.
+- La migracion no actualizaba `paths.queue`, asi que un proyecto migrado se quedaba apuntando a
+  `.harness/queue`, el directorio que la propia migracion elimina, mientras una instalacion nueva apuntaba
+  bien. El mismo campo diciendo dos cosas segun como hubieras llegado a el.
+
 ## 2.2.0
 
 Cambio de almacenamiento. La unit deja de vivir en `.harness/queue/<ID>.json` y pasa a vivir dentro de la
