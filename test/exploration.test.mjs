@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan } from "../src/install.mjs";
-import { exploreProject } from "../src/exploration.mjs";
+import { exploreProject, parseJsonc } from "../src/exploration.mjs";
 
 async function project(files) {
   const parent = await mkdtemp(join(tmpdir(), "harness-exploration-"));
@@ -230,4 +230,44 @@ test("sin ningun tsconfig no se denuncia typescript no estricto", async (t) => {
   const report = await exploreProject(data.root);
   assert.equal(report.stack.typescript_configs, 0);
   assert.equal(report.gaps.some((entry) => entry.id === "typescript-no-estricto"), false, JSON.stringify(report.gaps));
+});
+
+test("un tsconfig con comentarios se lee: es JSONC, no JSON", async (t) => {
+  // Observado en una plataforma real: `languages` incluia typescript y a la vez
+  // `typescript_configs: 0`. Contradictorio. La causa era que tsconfig.json es
+  // oficialmente JSONC y `JSON.parse` fallaba, y el fallo se tragaba en
+  // silencio: el informe decia "no hay ninguno" cuando la verdad era "no pude
+  // leerlos", y un `strict: true` entre comentarios se reportaba como no estricto.
+  const data = await project({
+    "package.json": { name: "app" },
+    "web/tsconfig.json": '{\n  // opciones\n  "compilerOptions": {\n    "strict": true, /* estricto */\n  }\n}',
+  }); t.after(data.cleanup);
+
+  const report = await exploreProject(data.root);
+  assert.ok(report.stack.languages.includes("typescript"));
+  assert.equal(report.stack.typescript_configs, 1);
+  assert.equal(report.stack.typescript_strict, true);
+  assert.deepEqual(report.observed.unreadable_manifests, []);
+  assert.equal(report.gaps.some((entry) => entry.id === "typescript-no-estricto"), false);
+});
+
+test("un // dentro de una cadena no es un comentario", () => {
+  const parsed = parseJsonc('{ "url": "https://ejemplo.test/api", /* nota */ "path": "a//b" }');
+  assert.equal(parsed.url, "https://ejemplo.test/api");
+  assert.equal(parsed.path, "a//b");
+});
+
+test("un manifiesto ilegible se declara, no se calla", async (t) => {
+  const data = await project({
+    "package.json": { name: "app" },
+    "roto/package.json": "{ esto no es json ni jsonc",
+    "src/a.js": "1",
+  }); t.after(data.cleanup);
+  const report = await exploreProject(data.root);
+  // No poder leerlo no es no tenerlo, y callarlo hace que el resto del informe
+  // parezca mas completo de lo que es.
+  assert.deepEqual(report.observed.unreadable_manifests, ["roto/package.json"]);
+  const gap = report.gaps.find((entry) => entry.id === "manifiestos-ilegibles");
+  assert.ok(gap, JSON.stringify(report.gaps));
+  assert.match(gap.detail, /roto\/package\.json/);
 });
