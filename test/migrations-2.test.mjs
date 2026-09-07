@@ -345,3 +345,44 @@ test("el indice desalineado se informa y el upgrade lo reconstruye", async (t) =
   assert.deepEqual(applied.workspace_drift, []);
   assert.equal((await inspectInitiativesWorkspace(root)).ok, true);
 });
+
+test("las vistas derivadas dejan de estar gestionadas por el manifest", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-derived-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "p"); await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Derived" }));
+  // Estado que dejo 2.1.0: index y snapshot gestionados con su sha256 fijado.
+  const manifestPath = join(root, ".harness", "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.managed.push({ path: ".harness/work/index.json", sha256: "0".repeat(64), kind: "harness" });
+  manifest.managed.push({ path: ".harness/work/snapshot.json", sha256: "0".repeat(64), kind: "harness" });
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  await addWorkItem({ project: root, id: "UNIT-DERIVED", goal: "Una unit cualquiera medible",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+
+  await applyUpgrade({ project: root, apply: true });
+
+  // Se regeneran del arbol en cada upgrade: fijar su hash garantizaba un
+  // `WARN managed modified` permanente que nadie podia resolver.
+  const after = JSON.parse(await readFile(manifestPath, "utf8"));
+  const managed = after.managed.map((entry) => entry.path);
+  assert.equal(managed.includes(".harness/work/index.json"), false);
+  assert.equal(managed.includes(".harness/work/snapshot.json"), false);
+  const report = await validateProject(root);
+  assert.deepEqual((report.warnings ?? []).filter((warning) => String(warning).includes("managed modified")), []);
+});
+
+test("la migracion actualiza paths.queue a la ubicacion nueva", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "harness-paths-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "p"); await mkdir(root);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Paths" }));
+  const configPath = join(root, ".harness", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.paths.queue = ".harness/queue";
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+
+  await applyUpgrade({ project: root, apply: true });
+
+  // Un proyecto migrado no puede quedarse apuntando a un directorio que la
+  // propia migracion elimina, mientras una instalacion nueva apunta bien.
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).paths.queue, ".harness/work/queue");
+});
