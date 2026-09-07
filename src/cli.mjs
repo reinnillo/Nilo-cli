@@ -3,6 +3,7 @@ import { doctor } from "./doctor.mjs";
 import { validateProject } from "./validate.mjs";
 import { addWorkItem, correctWorkItemRisk, listPendingUpgrades, listWorkItems, reviewWorkItems } from "./work-items.mjs";
 import { requiredRolesFor } from "./role-requirements.mjs";
+import { exploreProject } from "./exploration.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
 import { generateCurrent, readContext } from "./handoff.mjs";
@@ -51,6 +52,7 @@ Uso:
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   project-harness work:list [--project PATH]
   project-harness work:review [--project PATH]
+  project-harness project:explore [--project PATH] [--record]
   project-harness work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT [--project PATH]
   project-harness work:plan [--project PATH]
   project-harness work:migrate [--project PATH]
@@ -228,6 +230,7 @@ function parseArgs(args) {
     else if (arg === "--run-id") options.runId = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
     else if (arg === "--corrected-by") options.correctedBy = args[++index];
+    else if (arg === "--record") options.record = true;
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--base") options.base = args[++index];
     else if (arg === "--head") options.head = args[++index];
@@ -375,6 +378,33 @@ export async function runCli(args) {
     // Los roles obligatorios se ven antes de empezar, no al chocar con el cierre.
     const withRoles = items.map((item) => ({ ...item, required_roles: requiredRolesFor(item) }));
     printJson({ work_items: withRoles, work_plan: await readWorkPlan(options.project), upgrades: await listPendingUpgrades(options.project) });
+    return;
+  }
+
+  if (command === "project:explore") {
+    const report = await exploreProject(options.project);
+    if (options.record) {
+      const summary = [
+        `EXPLORACION DEL PROYECTO — ${report.project}`,
+        "",
+        "Metodo: sólo lecturas de fichero. No se ejecuto ningun comando ni hubo red.",
+        "La interpretacion corresponde al rol architect; esto es observacion, no analisis.",
+        "",
+        `Stack observado: ${JSON.stringify(report.stack)}`,
+        `Ficheros de prueba: ${report.observed.test_files}. Workflows CI: ${report.observed.ci_workflows}.`,
+        "",
+        `HUECOS (${report.gaps.length}):`,
+        ...report.gaps.map((entry) => `- ${entry.id}: ${entry.detail}`),
+        "",
+        `HECHOS PROPUESTOS (${report.proposed_facts.length}), pendientes de knowledge:fact:publish con aprobacion:`,
+        ...report.proposed_facts.map((entry) => `- ${entry.key} = ${JSON.stringify(entry.value)}`),
+      ].join(String.fromCharCode(10));
+      const { submitSignal } = await import("./storage.mjs");
+      const queued = await submitSignal({ project: options.project, type: "observation", sourceKind: "project-exploration", summary });
+      printJson({ ...report, recorded: queued.id });
+      return;
+    }
+    printJson(report);
     return;
   }
 

@@ -26,6 +26,28 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.4.0
+
+Modo exploracion al adoptar un proyecto que ya esta en produccion.
+
+- `project:explore` describe lo que se puede afirmar leyendo el arbol: lenguajes, gestor de paquetes,
+  frameworks, runner de pruebas, linter, workspaces, contenedores y `tsconfig.strict`. Y sobre todo, los
+  **huecos**: sin pruebas, sin CI, sin linter, sin lockfile, TypeScript no estricto, `.env` versionado, sin
+  README, sin politica de seguridad.
+- `buildInstallPlan` lo incluye cuando el proyecto no esta vacio. Hasta ahora la instalacion adoptaba a
+  ciegas y el primer Quality Plan decidia obligaciones a partir de nombres de fichero.
+- **Dos restricciones mandan el diseno y se declaran en el propio informe.** El Harness es un CLI y no puede
+  llamar a una IA, asi que aqui no se interpreta nada: `method: deterministic-file-reads-only` e
+  `interpretation: architect`. Y no se ejecuta nada —ni `npm ls`, ni red—, porque una exploracion que
+  corriera comandos de un proyecto desconocido seria justo el agujero que el broker de ejecucion tapa.
+- Los hechos salen como **propuesta**, no publicados: `stack.languages`, `stack.package_manager`,
+  `stack.frameworks`, `stack.test_runners`, `stack.containerized`. Publicarlos exige
+  `knowledge:fact:publish` con aprobacion del propietario, que es donde ya vive esa decision, y desde ahi
+  heredan el supersede que deja STALE lo dependiente cuando el stack cambia.
+- `project:explore --record` deja el informe en storage como evidencia UNTRUSTED.
+- El recorrido esta acotado a 4000 entradas e ignora `node_modules`, `dist`, `.venv` y demas: una prueba de
+  una dependencia no es una prueba del proyecto.
+
 ## 2.3.1
 
 - `work:risk` corrige el riesgo declarado de una unit **dejando constancia**. Medido en `products/audit`:
