@@ -26,6 +26,38 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.5.0
+
+**Una unit de `planner` o `architect` en riesgo alto no tenia ninguna ruta hacia DONE.** Hallazgo de un
+agente, confirmado leyendo el codigo: eran tres cerrojos que se cerraban entre si.
+
+1. `history.mjs`: `planner` y `architect` entregan a `AWAITING_ORCHESTRATOR`, nunca a `AWAITING_AUDIT`.
+2. `claims.mjs`: el auditor solo puede reclamar desde `AWAITING_AUDIT`.
+3. `audit.mjs`: `createAuditReceipt` exige ademas un evento de `developer` en el historial, que una unit de
+   planificacion no tiene.
+
+Y `close` exigia recibo de auditoria para todo riesgo `high` o superior. Recibo imposible de obtener.
+
+- La obligacion de auditoria pasa a depender de **que exista un candidato auditable**, no solo del riesgo.
+  El auditor certifica un diff contra su Quality Plan; una propuesta o un plan no son eso, y el propio
+  codigo ya lo decia en un comentario desde 2.1.7.
+- **No se puede burlar declarando el rol**: la condicion se lee del historial. Si un `developer` hizo el
+  trabajo, su evento esta y la auditoria se exige igual.
+- El cierre publica `audit_exemption: "unit-sin-candidato-auditable"` en vez de omitir la auditoria en
+  silencio.
+
+**`knowledge:share` envia conocimiento al catalogo compartido o al local en un paso.** `knowledge:propose`
+ya existia pero pedia recordar tres cosas a la vez —ruta absoluta, `--scope` correcto y no aprobar—, y en la
+practica el conocimiento acababa como un fichero suelto en `.harness/docs` que nadie promovia nunca.
+
+- `knowledge:share --file <ruta> --title <texto> [--global]`. Sigue sin publicar: devuelve el comando exacto
+  de aprobacion y sólo el propietario lo ejecuta.
+- Un proyecto standalone que intente publicar en el ecosistema recibe `KNOWLEDGE-SCOPE-UNAVAILABLE` con la
+  salida nombrada, en vez de "scope ECOSYSTEM requiere mode ecosystem", que no dice que hacer.
+- El prompt del orchestrator gana la regla de enrutado: global es lo que sirve a mas de un proyecto, local
+  lo demas, y **en la duda local**, porque promover despues es barato y contaminar la autoridad no.
+- De paso, ese prompt seguia nombrando `frontend-developer`, retirado en 2.1.7.
+
 ## 2.4.4
 
 - **`tsconfig.json` es oficialmente JSONC** —admite comentarios y comas finales— y `JSON.parse` fallaba con
