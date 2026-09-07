@@ -19,7 +19,7 @@ import { createSecurityAuthorization, verifySecurityAuthorization } from "./secu
 import { uninstallGenerated } from "./uninstall.mjs";
 import { VERSION } from "./version.mjs";
 import { qualityDoctor } from "./quality-doctor.mjs";
-import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "./knowledge.mjs";
+import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "./knowledge.mjs";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession } from "./agents.mjs";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "./capabilities.mjs";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "./storage.mjs";
@@ -75,6 +75,7 @@ Uso:
   project-harness quality:doctor [--project PATH]
   project-harness knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
   project-harness knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
+  project-harness knowledge:share --file PATH --title TEXT [--global] [--kind KIND] [--project PATH]
   project-harness knowledge:propose --project PATH --source ABSOLUTE --scope ECOSYSTEM|PROJECT [--kind KIND] [--title TEXT]
   project-harness knowledge:approve --project PATH --proposal PATH --apply
   project-harness knowledge:search --project PATH --query TEXT
@@ -231,6 +232,8 @@ function parseArgs(args) {
     else if (arg === "--reason") options.reason = args[++index];
     else if (arg === "--corrected-by") options.correctedBy = args[++index];
     else if (arg === "--record") options.record = true;
+    else if (arg === "--global") options.global = true;
+    else if (arg === "--file") options.file = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--base") options.base = args[++index];
     else if (arg === "--head") options.head = args[++index];
@@ -512,6 +515,12 @@ export async function runCli(args) {
 
   if (command === "knowledge:import") {
     printJson(await importKnowledge({ ...options, source: options.sourcePaths[0] }));
+    return;
+  }
+
+  if (command === "knowledge:share") {
+    printJson(await shareKnowledge({ project: options.project, file: options.file ?? options.sourcePaths[0],
+      scope: options.global ? "ECOSYSTEM" : (options.scope ?? "PROJECT"), kind: options.kind, title: options.title }));
     return;
   }
 

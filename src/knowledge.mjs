@@ -427,6 +427,37 @@ async function retrieveTaskContext(discovery, entries, workItemId) {
   return { item, references: references.slice(0, 8), evidence };
 }
 
+/**
+ * Envia conocimiento al catalogo compartido o al local en un solo paso, y
+ * devuelve el comando exacto que lo aprobaria.
+ *
+ * `knowledge:propose` ya existia, pero pedia recordar tres cosas a la vez —ruta
+ * absoluta, `--scope` correcto y no aprobar— y en la practica el conocimiento
+ * acababa como un fichero suelto en `.harness/docs` que nadie promovia nunca.
+ *
+ * Sigue sin publicar nada: un agente propone y sólo una aprobacion humana
+ * convierte un documento en autoridad. Lo unico que se simplifica es acertar el
+ * destino y no olvidar el paso que falta.
+ */
+export async function shareKnowledge({ project = ".", file, scope = "PROJECT", kind = "LEARNED", title } = {}) {
+  const target = String(scope).toUpperCase();
+  const discovery = await discoverKnowledge(project);
+  if (target === "ECOSYSTEM" && discovery.config.mode !== "ecosystem") {
+    throw new Error("KNOWLEDGE-SCOPE-UNAVAILABLE: este proyecto es standalone y no tiene autoridad de ecosistema. "
+      + "Usa --scope PROJECT, o conectalo con knowledge:init --mode ecosystem.");
+  }
+  const source = isAbsolute(file ?? "") ? file : resolve(discovery.project, file ?? "");
+  const proposal = await proposeKnowledge({ project, source, scope: target, kind, title });
+  return {
+    ...proposal,
+    scope: target,
+    destination: target === "ECOSYSTEM" ? discovery.authority : discovery.project,
+    status: "PROPOSED",
+    approve_command: `project-harness knowledge:approve --project ${discovery.project} --proposal ${proposal.path} --apply`,
+    note: "Propuesto, no publicado. Sólo la aprobación del propietario lo convierte en autoridad.",
+  };
+}
+
 export async function proposeKnowledge({ project = ".", source, scope = "PROJECT", kind = "LEARNED", title } = {}) {
   if (!source || !isAbsolute(source)) throw new Error("knowledge:propose requiere --source absoluto");
   scope = scope.toUpperCase();
