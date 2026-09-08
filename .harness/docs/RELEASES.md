@@ -7,9 +7,16 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-07
 ```
 
-- Candidato actual: `v2.7.0` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.7.1` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y
   release correctos; queda anotado aqui en vez de reescribir historia ya publicada.
+- 2.7.1 arregla `context:build`, roto desde 2.2.0. `currentWorkItem` seguia construyendo la ruta plana
+  `.harness/queue/<ID>.json` que esa migracion elimino, asi que abortaba con "unit de contexto inexistente"
+  en cuanto habia una unit activa; no solo en proyectos migrados, tambien en instalaciones nuevas, porque esa
+  ruta ya no la crea nadie. Como `context:build` es parte del preflight obligatorio, bloqueaba el arranque
+  gobernado entero. La prueba que lo cubria escribia la unit a mano en la ruta legacy y por eso seguia verde;
+  ahora usa `addWorkItem`. Reportado desde produccion con `harness:feedback` sobre variaqr y reproducido en
+  una instalacion limpia. Evidencia: `node --test` 217/217 PASS; verificado por inyeccion de fallo (5 fallos).
 - 2.7.0 abre el carril `record-only` de ejecucion local que el config ya declaraba y el codigo no
   implementaba. `authorizeOperation` solo tenia dos salidas —runner docker con las tres capacidades, o grant
   firmado, y la CLI no expone ninguna forma de aportar uno—, asi que en un servidor sin docker toda ejecucion
