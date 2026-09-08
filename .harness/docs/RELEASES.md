@@ -7,9 +7,19 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-07
 ```
 
-- Candidato actual: `v2.6.0` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.7.0` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y
   release correctos; queda anotado aqui en vez de reescribir historia ya publicada.
+- 2.7.0 abre el carril `record-only` de ejecucion local que el config ya declaraba y el codigo no
+  implementaba. `authorizeOperation` solo tenia dos salidas —runner docker con las tres capacidades, o grant
+  firmado, y la CLI no expone ninguna forma de aportar uno—, asi que en un servidor sin docker toda ejecucion
+  moria en `EXTERNAL-AUTHORITY-REQUIRED` y con ella `quality:run`, `audit:create` y `close` del proyecto
+  entero. Reportado desde produccion con `harness:feedback` (issue #24) y reproducido.
+  La concesion la da el propietario en la aprobacion (`--allow-unisolated-local`), nunca la configuracion del
+  proyecto, que es escribible; queda acotada a clase `local` con red restringida y sin heredar entorno; y el
+  informe publica `authorization_modes` e `isolation_verified` para que el auditor distinga un PASS aislado
+  de uno que no lo estuvo. Evidencia: `node --test` 216/216 PASS; verificado por inyeccion de fallo (carril
+  sin aprobacion: 2 fallos; aprobacion ignorada: 5 fallos).
 - 2.6.0 alinea `work:list` con el cierre sobre los roles obligatorios y anade `harness:feedback`.
   `work:list` usaba `requiredRolesFor` (solo riesgo) mientras la exencion por candidato auditable vivia en
   el cierre, asi que anunciaba un auditor que el cierre no iba a exigir: tres units `high` de
