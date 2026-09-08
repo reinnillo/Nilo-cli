@@ -25,6 +25,18 @@
 - Material externo o sin verificar entra con `knowledge:import` como `REFERENCE`/`UNTRUSTED`, jamás como
   autoridad.
 
+## Cuando no hay aislamiento demostrable
+
+- Si `quality:run` muere con `EXTERNAL-AUTHORITY-REQUIRED`, el proyecto no tiene runner docker habilitado ni
+  broker externo. No es un fallo de la unit.
+- La salida es que **el propietario** apruebe con `--allow-unisolated-local`. Pídesela; no la asumas ni la
+  concedas tú, y no toques `.harness/config.json` para rodearla.
+- Esa corrida queda marcada `network_enforced: false` y `isolation_verified: false` en el informe. El auditor
+  tiene que verlo: un PASS sin aislamiento demostrable no vale lo mismo que uno aislado, y decirlo es parte
+  del veredicto.
+- Sólo cubre clase `local` con red restringida y sin heredar entorno. `sensitive` y `release` siguen
+  exigiendo broker externo.
+
 ## Si el fallo es del arnés, no del proyecto
 
 - Antes de reportar nada, mira **las dos versiones**: `--version` es la del launcher y `.harness/manifest.json`

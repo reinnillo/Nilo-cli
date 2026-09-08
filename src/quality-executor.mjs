@@ -273,7 +273,10 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const report = { schema_version: "1.4.0", candidate: plan.head, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
     agent_id: executionContext.approval.owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
-    enforcement: { requested_runner: executionRunnerName, receipts: results.filter((entry) => entry.enforcement).map((entry) => ({ validation_id: entry.id, ...entry.enforcement })) },
+    // El auditor tiene que poder distinguir un PASS aislado de uno que no lo
+    // estuvo. Sin esto habria que deducirlo recibo a recibo.
+    enforcement: { requested_runner: executionRunnerName, authorization_modes: executionContext.authorization_modes ?? [],
+      isolation_verified: (executionContext.authorization_modes ?? []).every((mode) => mode === "unit-local-isolated"), receipts: results.filter((entry) => entry.enforcement).map((entry) => ({ validation_id: entry.id, ...entry.enforcement })) },
     reused_count: results.filter((entry) => entry.reused).length, duplicated_validation_count: results.filter((entry) => entry.reused).length,
     budget: { ...plan.validation_budget, estimated_cost_units: estimatedUnits, default_cost_units: Number.isFinite(defaultUnits) ? defaultUnits : null, exceeded: estimatedUnits > defaultUnits, justification: budgetJustification } };
   const runPath = join(paths.runtime, "quality", "runs", plan.work_item_id, `${runId}.json`);
