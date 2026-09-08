@@ -4,6 +4,8 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
+import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
+import { generateCurrent } from "../src/handoff.mjs";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "../src/knowledge.mjs";
 
 async function fixture(prefix) {
@@ -154,11 +156,13 @@ test("contexto de unit recupera referencias y evidencia global relevante automá
   await applyInstallPlan(await buildInstallPlan({ project, name: "Service A", mode: "ecosystem", docsProfile: "minimal" }));
   await importKnowledge({ project, source, label: "legacy-permissions", scope: "ECOSYSTEM" });
   await importKnowledge({ project, source: genericSource, label: "large-general-history", scope: "ECOSYSTEM" });
-  await mkdir(join(project, ".harness", "queue"), { recursive: true });
-  await writeFile(join(project, ".harness", "queue", "SERVICE-PERMISSION.json"), JSON.stringify({ id: "SERVICE-PERMISSION", goal: "Agregar un permiso de dominio y asignarlo a un role específico", read_set: [], write_set: [], acceptance: [], tests: [] }));
-  const current = JSON.parse(await readFile(join(project, ".harness", "CURRENT.json"), "utf8"));
-  current.work_item_id = "SERVICE-PERMISSION";
-  await writeFile(join(project, ".harness", "CURRENT.json"), JSON.stringify(current));
+  // La unit se crea con la API real, no escribiendo su fichero a mano: esta
+  // prueba la fabricaba en `.harness/queue/<ID>.json`, la ruta que 2.2.0
+  // elimino, y por eso seguia verde mientras `context:build` fallaba en
+  // cualquier proyecto de verdad.
+  await addWorkItem({ project, id: "SERVICE-PERMISSION", goal: "Agregar un permiso de dominio y asignarlo a un role específico",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["El permiso queda asignado"], tests: ["npm test"] });
+  await generateCurrent(project);
   const context = await buildKnowledgeContext({ project });
   const text = await readFile(context.path, "utf8");
   assert.ok(context.retrieved_references >= 1);
@@ -196,4 +200,33 @@ test("aprobación contractual exige herencia y rechaza contradicción global", a
   await writeFile(localDraft, '<!-- HARNESS-CONTRACT\n{"scope":"PROJECT","inherits":["ECOSYSTEM"],"claims":{"identity_permissions.authority":"domain-service"}}\n-->\nLocal\n');
   const localProposal = await proposeKnowledge({ project, source: localDraft, scope: "PROJECT", kind: "PERMISSIONS", title: "Local auth" });
   await assert.rejects(approveKnowledge({ project, proposal: localProposal.path, apply: true }), /contradice autoridad ECOSYSTEM/);
+});
+
+test("context:build resuelve la unit activa donde vive desde 2.2.0", async (t) => {
+  const data = await fixture("harness-context-unit-"); t.after(data.cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Contexto" }));
+  // Reportado desde produccion: `currentWorkItem` seguia construyendo la ruta
+  // plana `.harness/queue/<ID>.json` que 2.2.0 elimino, asi que `context:build`
+  // abortaba con "unit de contexto inexistente" en cuanto habia una unit activa.
+  // La suite no lo veia porque su unica llamada corria sobre un proyecto vacio,
+  // donde `currentWorkItem` devuelve null antes de tocar ninguna ruta.
+  await addWorkItem({ project: data.root, id: "UNIT-CONTEXTO", goal: "Unit activa durante el preflight",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  await generateCurrent(data.root);
+
+  const context = await buildKnowledgeContext({ project: data.root, workItemId: "UNIT-CONTEXTO" });
+  assert.ok(context.path.endsWith("CONTEXT.md"), context.path);
+
+  // Y sigue resolviendola tras moverla de iniciativa: la identidad es el campo
+  // `id` de dentro del fichero, no su ruta.
+  const { path } = await getWorkItem(data.root, "UNIT-CONTEXTO");
+  const moved = join(data.root, ".harness", "work", "queue", "PLATAFORMA", "units");
+  await mkdir(moved, { recursive: true });
+  await writeFile(join(moved, "otro-nombre.json"), await readFile(path, "utf8"));
+  await rm(path);
+  assert.ok((await buildKnowledgeContext({ project: data.root, workItemId: "UNIT-CONTEXTO" })).path);
+
+  // Una unit que no existe sigue siendo un error, no un contexto vacio.
+  await assert.rejects(() => buildKnowledgeContext({ project: data.root, workItemId: "UNIT-FANTASMA" }),
+    /unit de contexto inexistente/);
 });

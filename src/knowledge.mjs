@@ -6,6 +6,9 @@ import { readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, resolveProject } from "./paths.mjs";
 import { VERSION } from "./version.mjs";
 import { ROLE_IDS } from "./roles.mjs";
+// `unit-storage` solo depende de rutas y JSON. No se puede usar `work-items`
+// aqui: ese modulo importa este, y el ciclo romperia la carga.
+import { unitLocations } from "./unit-storage.mjs";
 
 const MODES = new Set(["standalone", "ecosystem"]);
 const FORBIDDEN_BASENAMES = new Set(["/", ".", "..", "home", "alexander", ".claude", "projects"]);
@@ -164,9 +167,20 @@ async function currentWorkItem(project, workItemId) {
   const id = workItemId ?? current?.work_item_id;
   if (!id) return null;
   if (typeof id !== "string" || !/^[A-Z0-9][A-Z0-9._-]{2,79}$/.test(id)) throw new Error("workItemId inválido");
-  const itemPath = join(project, ".harness", "queue", `${id}.json`);
-  if (!(await exists(itemPath))) throw new Error(`unit de contexto inexistente: ${id}`);
-  const item = await readJson(itemPath);
+  // 2.2.0 movio la unit a `.harness/work/queue/<INICIATIVA>/units/<slug>.json` y
+  // borro la ruta plana `.harness/queue/<ID>.json`. Esta funcion se quedo
+  // construyendo la ruta vieja, asi que `context:build` abortaba con "unit de
+  // contexto inexistente" en cuanto habia una unit activa —en proyectos migrados
+  // y tambien en instalaciones nuevas, porque la ruta plana ya no la crea nadie—.
+  // Como `context:build` es parte del preflight obligatorio, bloqueaba el arranque
+  // gobernado entero.
+  //
+  // No se deja fallback a la ruta legacy a proposito: `listWorkItems` tampoco la
+  // lee, y resolver aqui una unit que `work:list` no ve seria peor que no
+  // resolverla.
+  const location = (await unitLocations(project)).get(id);
+  if (!location) throw new Error(`unit de contexto inexistente: ${id}`);
+  const item = location.item;
   if (item.id !== id || item.status === "DONE") throw new Error("unit de contexto inconsistente o cerrada");
   return item;
 }
