@@ -70,6 +70,13 @@ export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "d
 export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
+// Los perfiles describen la configuración recomendada para quien inicie el
+// subagente. No son una orden al runtime ni una garantía de que el proveedor
+// pueda seleccionar ese modelo.
+export const CODEX_SOL_RESEARCH_ROLES = Object.freeze([
+  "orchestrator", "architect", "planner", "product-designer", "auditor",
+  "debugger", "security-adversary", "skill-curator",
+]);
 
 // Bundled profiles are presets, not an allow-list of supported providers.
 export function assertProviderId(provider) {
@@ -82,8 +89,14 @@ export function assertProviderId(provider) {
 export function providerRoleProfile(provider, roleId) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
-  return { provider, role: roleId, profile_mode: PROVIDER_IDS.includes(provider) ? "bundled" : "canonical-generic",
+  const profile = { provider, role: roleId, profile_mode: PROVIDER_IDS.includes(provider) ? "bundled" : "canonical-generic",
     canonical_prompt: `.harness/prompts/${roleId}.md`, capability_assumptions: [] };
+  if (provider === "codex" && CODEX_SOL_RESEARCH_ROLES.includes(roleId)) {
+    profile.recommended_model = "gpt-5.6-sol";
+    profile.recommended_thinking = "high";
+    profile.model_policy = "recommendation-only";
+  }
+  return profile;
 }
 
 export function roleCatalogDocument() {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "../src/install.mjs";
 import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
-import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleContractBlock } from "../src/roles.mjs";
+import { ASSIGNABLE_ROLE_IDS, CODEX_SOL_RESEARCH_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleContractBlock } from "../src/roles.mjs";
 import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
 import { recordHistory } from "../src/history.mjs";
@@ -49,6 +49,30 @@ test("schemas y runtime comparten los mismos roles asignables y delegables", asy
   // con ellos y el historial no puede volverse inválido por una fusión.
   assert.deepEqual(delegationSchema.properties.to_role.enum.sort(), [...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS].sort());
   for (const retired of RETIRED_ROLE_IDS) assert.equal(workSchema.properties.assigned_role.enum.includes(retired), false, retired);
+});
+
+test("perfiles Codex recomiendan sol/high sólo para roles no-code", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles recomendados de Codex",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
+  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", supportsSubagents: true, workItemId: "PROFILE-001" });
+  assert.equal(session.role_profile.recommended_model, "gpt-5.6-sol");
+  assert.equal(session.role_profile.recommended_thinking, "high");
+  assert.equal(session.role_profile.model_policy, "recommendation-only");
+  for (const role of CODEX_SOL_RESEARCH_ROLES.filter((role) => role !== "orchestrator")) {
+    const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
+      role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar perfil recomendado de investigación.",
+      skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+    assert.equal(delegation.role_profile.recommended_model, "gpt-5.6-sol", role);
+    assert.equal(delegation.role_profile.recommended_thinking, "high", role);
+    assert.equal(delegation.role_profile.model_policy, "recommendation-only", role);
+  }
+  const developer = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
+    role: "developer", agentId: "profile-developer", mode: "sequential", objective: "Verificar que código no recibe override de modelo.",
+    skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+  assert.equal(Object.hasOwn(developer.role_profile, "recommended_model"), false);
+  assert.equal(Object.hasOwn(developer.role_profile, "recommended_thinking"), false);
+  assert.equal(Object.hasOwn(developer.role_profile, "model_policy"), false);
 });
 
 test("profile faltante bloquea la sesión en READ_ONLY y nunca usa fallback silencioso", async (t) => {
