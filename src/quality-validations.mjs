@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { parseCommand } from "./execution.mjs";
 import { assertString, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath } from "./paths.mjs";
 import { coverageDeclaration } from "./quality-coverage.mjs";
@@ -16,8 +17,18 @@ const CATEGORIES = Object.freeze([
 ]);
 const COST_CLASSES = Object.freeze(["low", "medium", "high"]);
 
-/** Entrypoint del CLI del Harness, invocado como binario o como script de node. */
-const HARNESS_ENTRY = /(^|[\/])project-harness(\.(mjs|cjs|js))?$/;
+/**
+ * Entrypoint del CLI del Harness, invocado como binario o como script de node.
+ *
+ * La clase de separador acepta `/` y `\`: en Windows -la plataforma de este
+ * proyecto- `node .\bin\project-harness.mjs validate` es la escritura nativa y
+ * ejecuta exactamente la misma salud global. Reconocer sólo `/` dejaba pasar
+ * esa forma como validación vinculante, que es la dirección peligrosa del
+ * fallo. La comparación es insensible a mayúsculas porque el sistema de
+ * ficheros de Windows también lo es; en un sistema sensible eso sólo puede
+ * rechazar de más, nunca de menos.
+ */
+const HARNESS_ENTRY = /(^|[/\\])project-harness(\.(mjs|cjs|js))?$/i;
 
 /** argv en tokens, respetando comillas simples y dobles. */
 function tokenize(command) {
@@ -26,6 +37,24 @@ function tokenize(command) {
   let match;
   while ((match = pattern.exec(String(command ?? "")))) tokens.push(match[1] ?? match[2] ?? match[3]);
   return tokens;
+}
+
+/**
+ * Tokeniza como lo hace quien ejecuta la validación.
+ *
+ * El Quality Run llega a `spawn` con `shell: false` a través de `parseCommand`,
+ * así que ése -y no un tokenizador paralelo- es el argv real del comando. Si
+ * `parseCommand` lo rechaza, el comando no puede ejecutarse por el carril
+ * gobernado; se cae al tokenizador permisivo para seguir juzgando la cadena en
+ * vez de aceptarla en silencio.
+ */
+function commandArgv(command) {
+  try {
+    const parsed = parseCommand(command);
+    return [parsed.executable, ...parsed.args];
+  } catch {
+    return tokenize(command);
+  }
 }
 
 /**
@@ -41,18 +70,27 @@ function tokenize(command) {
  * subcadena "validate" aparece en comandos legítimos que no son salud global
  * (`node --test test/validate.test.mjs`). Punto único de verdad para el rechazo
  * en `quality:validation:add` y para el filtro del Quality Plan.
+ *
+ * Regla de diseño: el predicado interpreta el comando igual que quien lo
+ * ejecuta. Por eso el subcomando es `argv[0]` -que es de donde `parseArgs` lo
+ * toma, posicionalmente- y `--scope` se resuelve con la misma semántica
+ * última-gana de `parseArgs`, que reasigna `options.scope` en cada ocurrencia.
+ * Cualquier divergencia con `parseCommand`/`parseArgs` es un fail-open: permite
+ * declarar vinculante justo el comando que esto existe para prohibir.
+ *
+ * No existe `--scope=valor`: la CLI sólo compara `arg === "--scope"` y aborta
+ * con `Argumento desconocido` ante la forma pegada. Modelarla aquí describía un
+ * sistema que no existe, así que se trata como scope no declarado -es decir,
+ * salud global- y se rechaza.
  */
 export function isGlobalHealthCommand(command) {
-  const tokens = tokenize(command);
-  const entry = tokens.findIndex((token) => !token.startsWith("-") && HARNESS_ENTRY.test(token));
+  const argvFull = commandArgv(command);
+  const entry = argvFull.findIndex((token) => !token.startsWith("-") && HARNESS_ENTRY.test(token));
   if (entry === -1) return false;
-  const argv = tokens.slice(entry + 1);
-  const subcommand = argv.findIndex((token, index) => token === "validate"
-    && (index === 0 || !argv[index - 1].startsWith("-")));
-  if (subcommand === -1) return false;
-  const inline = argv.find((token) => token.startsWith("--scope="));
-  const flag = argv.indexOf("--scope");
-  const scope = inline ? inline.slice("--scope=".length) : (flag === -1 ? "global-health" : argv[flag + 1]);
+  const argv = argvFull.slice(entry + 1);
+  if (argv[0] !== "validate") return false;
+  const flag = argv.lastIndexOf("--scope");
+  const scope = flag === -1 ? "global-health" : argv[flag + 1];
   return scope !== "integrity";
 }
 
