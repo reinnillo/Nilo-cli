@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addQualityValidation, listQualityValidations, removeQualityValidation } from "../src/quality-validations.mjs";
+import { addQualityValidation, isGlobalHealthCommand, listQualityValidations, removeQualityValidation } from "../src/quality-validations.mjs";
 import { validateProject } from "../src/validate.mjs";
 import { readJson } from "../src/json.mjs";
 
@@ -95,4 +95,37 @@ test("depends_on debe existir y protege contra quitar una dependencia en uso", a
   assert.equal(remaining.includes("build-web"), false);
   assert.equal(remaining.includes("visual-web"), false);
   assert.deepEqual(configDrift(await validateProject(root)), []);
+});
+
+test("una validacion no puede declarar la salud global del arnes como gate vinculante", async (t) => {
+  const { root, cleanup } = await fixture("global-health");
+  t.after(cleanup);
+  // El candado circular: `project-harness validate` falla por el propio finding
+  // que la unit quiere resolver, así que exigirlo en PASS hace irresoluble la
+  // resolución. Se rechaza al declararlo, no al ejecutarlo.
+  await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
+    scope: ".", command: "node ./bin/project-harness.mjs validate --project .", apply: true }),
+  /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
+
+  const added = await addQualityValidation({ project: root, id: "harness-validate", category: "integration",
+    scope: ".", command: "node ./bin/project-harness.mjs validate --project . --scope integrity", apply: true });
+  assert.equal(added.added.command, "node ./bin/project-harness.mjs validate --project . --scope integrity");
+
+  // Caso negativo: la detección es sobre argv, no sobre subcadenas. Una suite
+  // que se llama `validate.test.mjs` no es salud global y no puede rechazarse.
+  const suite = await addQualityValidation({ project: root, id: "validate-suite", category: "unit",
+    scope: ".", command: "node --test test/validate.test.mjs", apply: true });
+  assert.equal(suite.added.id, "validate-suite");
+  assert.deepEqual(configDrift(await validateProject(root)), []);
+});
+
+test("el predicado de salud global distingue el subcomando del nombre de un fichero", () => {
+  assert.equal(isGlobalHealthCommand("node ./bin/project-harness.mjs validate --project ."), true);
+  assert.equal(isGlobalHealthCommand("project-harness validate"), true);
+  assert.equal(isGlobalHealthCommand("npx project-harness validate --project ."), true);
+  assert.equal(isGlobalHealthCommand("node ./bin/project-harness.mjs validate --project . --scope integrity"), false);
+  assert.equal(isGlobalHealthCommand("node ./bin/project-harness.mjs validate --scope=integrity"), false);
+  assert.equal(isGlobalHealthCommand("node --test test/validate.test.mjs"), false);
+  assert.equal(isGlobalHealthCommand("node ./bin/project-harness.mjs roles:doctor --project ."), false);
+  assert.equal(isGlobalHealthCommand("npm test"), false);
 });

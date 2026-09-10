@@ -31,7 +31,20 @@ function allowedKeys(value, required, allowed, label, errors) {
   for (const key of actual) check(allowed.includes(key), label, `campo desconocido ${key}`, errors);
 }
 
-export async function validateProject(project = ".") {
+/**
+ * Frontera normativa entre los dos alcances de `validate`.
+ *
+ * Un error pertenece a `integrity` si un commit del candidato puede causarlo o
+ * repararlo: esquema del config, work-items malformados, handoff desincronizado,
+ * doctores, firmas y evidencia de los findings. Un error que es propiedad de la
+ * cola y no del diff -cuantas units estan activas a la vez, un DIRECT-CANDIDATE
+ * que todavia nadie ha resuelto- es salud global: ningun commit lo arregla, asi
+ * que usarlo como gate del candidato produce un candado circular. En `integrity`
+ * ese dato no desaparece, se degrada a warning.
+ */
+export async function validateProject(project = ".", { scope = "global-health" } = {}) {
+  if (scope !== "global-health" && scope !== "integrity") throw new Error("validate --scope acepta global-health o integrity");
+  const integrity = scope === "integrity";
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   const errors = [];
@@ -39,7 +52,7 @@ export async function validateProject(project = ".") {
   for (const [id, path] of Object.entries({ config: paths.config, current: paths.current, handoff: paths.handoff, manifest: paths.manifest })) {
     check(await exists(path), id, `falta ${path}`, errors);
   }
-  if (errors.length) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
+  if (errors.length) return { root, scope: integrity ? "CANDIDATE_INTEGRITY" : "GLOBAL_HEALTH", candidate_effect: integrity ? "blocking" : "none", ok: false, errors, warnings, counts: {} };
 
   let config;
   let current;
@@ -47,7 +60,7 @@ export async function validateProject(project = ".") {
   try { config = JSON.parse(await readFile(paths.config, "utf8")); } catch (error) { errors.push(`config-json: ${error.message}`); }
   try { current = JSON.parse(await readFile(paths.current, "utf8")); } catch (error) { errors.push(`current-json: ${error.message}`); }
   try { manifest = JSON.parse(await readFile(paths.manifest, "utf8")); } catch (error) { errors.push(`manifest-json: ${error.message}`); }
-  if (!config || !current || !manifest) return { root, scope: "GLOBAL_HEALTH", candidate_effect: "none", ok: false, errors, warnings, counts: {} };
+  if (!config || !current || !manifest) return { root, scope: integrity ? "CANDIDATE_INTEGRITY" : "GLOBAL_HEALTH", candidate_effect: integrity ? "blocking" : "none", ok: false, errors, warnings, counts: {} };
 
   const baseConfigFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "quality"];
   allowedKeys(config, baseConfigFields, [...baseConfigFields, "validation", "security_adversary", "knowledge", "agent_runtime", "skills", "signal_storage", "execution", "connectors", "observability"], "config-fields", errors);
@@ -98,13 +111,14 @@ export async function validateProject(project = ".") {
   for (const item of items) {
     try { validateWorkItem(item); } catch (error) { errors.push(`${item.id ?? "work-item"}: ${error.message}`); }
     try {
-      const findings = await verifyFindings(root, item.id);
+      const findings = await verifyFindings(root, item.id, { allowOpenDirect: integrity });
       errors.push(...findings.errors.map((error) => `${item.id}: ${error}`));
       warnings.push(...findings.warnings.map((warning) => `${item.id}: finding warning: ${warning}`));
     } catch (error) { errors.push(`${item.id}: findings: ${error.message}`); }
   }
   const active = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"].includes(item.status));
-  check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
+  if (!integrity) check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
+  else check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, warnings);
   const selected = selectCurrent(items);
   check(current.work_item_id === (selected?.id ?? null), "current-work-item", `${current.work_item_id} != ${selected?.id ?? null}`, errors);
   if (selected) {
@@ -169,8 +183,8 @@ export async function validateProject(project = ".") {
   }
   return {
     root,
-    scope: "GLOBAL_HEALTH",
-    candidate_effect: "none",
+    scope: integrity ? "CANDIDATE_INTEGRITY" : "GLOBAL_HEALTH",
+    candidate_effect: integrity ? "blocking" : "none",
     ok: errors.length === 0,
     errors,
     warnings,

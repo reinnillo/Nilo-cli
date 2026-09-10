@@ -7,6 +7,7 @@ import { getWorkItem } from "./work-items.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { readTelemetry } from "./telemetry.mjs";
 import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath, resolveScopePackage } from "./workspace-graph.mjs";
+import { isGlobalHealthCommand } from "./quality-validations.mjs";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
 const COST = Object.freeze({ lint: "low", typecheck: "low", unit: "low", harness: "low", build: "medium",
@@ -60,13 +61,27 @@ function maxRisk(values) {
   return values.reduce((best, value) => LEVEL[value] > LEVEL[best] ? value : best, "docs");
 }
 
+/**
+ * Devuelve las validaciones declaradas menos la salud global del Harness.
+ *
+ * El filtro es silencioso y no muta el config: una configuración preexistente
+ * que declaró `project-harness validate` como validación se auto-cura en vez de
+ * romper el plan, y lo excluido queda anotado en `global_health` para que la
+ * omisión sea auditable en vez de invisible.
+ */
 function validationDefinitions(config, risk) {
   const rich = config.quality?.validations ?? [];
-  if (rich.length) return rich.map((entry) => ({ ...entry, category: categoryFor(entry.command, entry.category) }));
-  return (config.quality?.commands?.[risk] ?? []).map((command, index) => {
-    const category = categoryFor(command);
-    return { id: `${category}-${index + 1}-${sha256(command).slice(0, 8)}`, category, command };
-  });
+  const declared = rich.length
+    ? rich.map((entry) => ({ ...entry, category: categoryFor(entry.command, entry.category) }))
+    : (config.quality?.commands?.[risk] ?? []).map((command, index) => {
+      const category = categoryFor(command);
+      return { id: `${category}-${index + 1}-${sha256(command).slice(0, 8)}`, category, command };
+    });
+  const global = declared.filter((entry) => isGlobalHealthCommand(entry.command));
+  return {
+    definitions: declared.filter((entry) => !isGlobalHealthCommand(entry.command)),
+    excluded: global.map((entry) => entry.id).sort(),
+  };
 }
 
 /**
@@ -219,7 +234,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const validationSurface = [...new Set(classified.flatMap((change) => change.surfaces))].sort();
   const affectedWorkspaces = affectedWorkspaceNames(workspaceGraph, changes.map((change) => change.path));
   const affectedPackages = [...new Set(classified.map((change) => change.package))].sort();
-  const definitions = validationDefinitions(config, effectiveRisk);
+  const { definitions, excluded: excludedGlobalHealth } = validationDefinitions(config, effectiveRisk);
   const candidateHead = candidate(root, head);
   const environmentAllowlist = [...new Set(config.quality?.evidence?.environment_allowlist ?? [])].sort();
   const environmentFingerprint = Object.fromEntries(environmentAllowlist.map((name) => [name, process.env[name] === undefined ? null : sha256(process.env[name])]));
@@ -285,7 +300,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
     validation_scope: "candidate-diff-and-direct-acceptance-only", acceptance: item.acceptance,
-    global_health: { command: "project-harness validate", candidate_effect: "none" },
+    global_health: { command: "project-harness validate", candidate_effect: "none", excluded_validations: excludedGlobalHealth },
     base_sha: candidate(root, base).commit_sha, head: candidateHead, risk: effectiveRisk,
     declared_risk: item.risk, derived_risk: derivedRisk, effective_risk: effectiveRisk,
     changed_files: classified.map(({ status, path }) => ({ status, path })),

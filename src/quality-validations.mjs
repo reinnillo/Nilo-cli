@@ -16,6 +16,46 @@ const CATEGORIES = Object.freeze([
 ]);
 const COST_CLASSES = Object.freeze(["low", "medium", "high"]);
 
+/** Entrypoint del CLI del Harness, invocado como binario o como script de node. */
+const HARNESS_ENTRY = /(^|[\/])project-harness(\.(mjs|cjs|js))?$/;
+
+/** argv en tokens, respetando comillas simples y dobles. */
+function tokenize(command) {
+  const tokens = [];
+  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match;
+  while ((match = pattern.exec(String(command ?? "")))) tokens.push(match[1] ?? match[2] ?? match[3]);
+  return tokens;
+}
+
+/**
+ * ¿Este comando ejecuta la salud global del Harness?
+ *
+ * `project-harness validate` mide salud global: su propio informe declara
+ * `candidate_effect: none` y falla por estado de la cola que ningún commit del
+ * candidato puede reparar. Declararlo como validación de un Quality Run cierra
+ * un candado circular: el finding que la unit quiere resolver hace fallar la
+ * validación que la resolución exige en PASS.
+ *
+ * La detección es sobre argv tokenizado y no sobre `String.includes`, porque la
+ * subcadena "validate" aparece en comandos legítimos que no son salud global
+ * (`node --test test/validate.test.mjs`). Punto único de verdad para el rechazo
+ * en `quality:validation:add` y para el filtro del Quality Plan.
+ */
+export function isGlobalHealthCommand(command) {
+  const tokens = tokenize(command);
+  const entry = tokens.findIndex((token) => !token.startsWith("-") && HARNESS_ENTRY.test(token));
+  if (entry === -1) return false;
+  const argv = tokens.slice(entry + 1);
+  const subcommand = argv.findIndex((token, index) => token === "validate"
+    && (index === 0 || !argv[index - 1].startsWith("-")));
+  if (subcommand === -1) return false;
+  const inline = argv.find((token) => token.startsWith("--scope="));
+  const flag = argv.indexOf("--scope");
+  const scope = inline ? inline.slice("--scope=".length) : (flag === -1 ? "global-health" : argv[flag + 1]);
+  return scope !== "integrity";
+}
+
 /**
  * `.harness/config.json` is a managed file: the manifest carries its sha256 and
  * `validate` reports drift when the bytes stop matching. Editing it by hand is
@@ -74,6 +114,12 @@ export async function addQualityValidation({
   assertString(scope, "scope");
   assertString(command, "command");
   if (!CATEGORIES.includes(category)) throw new Error(`Categoria desconocida: ${category} (usa una de ${CATEGORIES.join(", ")})`);
+  if (isGlobalHealthCommand(command)) {
+    throw new Error(`QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING: ${command} ejecuta la salud global del Harness `
+      + "(project-harness validate declara candidate_effect=none y falla por estado de la cola ajeno al diff), "
+      + "asi que no puede ser una validacion vinculante de un Quality Run. La forma vinculante es "
+      + "validate --scope integrity.");
+  }
   if (costClass !== null && !COST_CLASSES.includes(costClass)) {
     throw new Error(`estimated_cost_class desconocido: ${costClass} (low, medium o high)`);
   }

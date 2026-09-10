@@ -46,7 +46,7 @@ Uso:
   project-harness mount [mismas opciones que init]
   project-harness docs:ensure [--project PATH] [--dry-run]
   project-harness doctor [--project PATH]
-  project-harness validate [--project PATH]
+  project-harness validate [--project PATH] [--scope global-health|integrity]
   project-harness status [--project PATH]
   project-harness context [--project PATH]
   project-harness generate [--project PATH]
@@ -374,14 +374,16 @@ export async function runCli(args) {
   }
 
   if (command === "validate") {
-    const report = await validateProject(options.project);
+    const report = await validateProject(options.project, { scope: options.scope ?? "global-health" });
     for (const error of report.errors) console.log(`FAIL ${error}`);
     for (const warning of report.warnings) console.log(`WARN ${warning}`);
-    if (report.ok) console.log(`PASS GLOBAL_HEALTH candidate_effect=none: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
+    if (report.ok) console.log(`PASS ${report.scope} candidate_effect=${report.candidate_effect}: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
     else process.exitCode = 1;
     return;
   }
 
+  // `status` es deliberadamente salud global: informa del estado del proyecto,
+  // no certifica un candidato.
   if (command === "status") {
     const report = await validateProject(options.project);
     const items = await listWorkItems(options.project);

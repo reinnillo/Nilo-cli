@@ -102,6 +102,24 @@
   "quality": {
     "validations": [
       {
+        "id": "diff-check",
+        "category": "harness",
+        "scope": ".",
+        "command": "git diff --check"
+      },
+      {
+        "id": "harness-install",
+        "category": "harness",
+        "scope": "harness-install",
+        "command": "node --test test/install.test.mjs"
+      },
+      {
+        "id": "harness-validate",
+        "category": "integration",
+        "scope": ".",
+        "command": "node ./bin/project-harness.mjs validate --project . --scope integrity"
+      },
+      {
         "id": "npm-test",
         "category": "unit",
         "scope": ".",
@@ -114,34 +132,16 @@
         "command": "npm pack --dry-run"
       },
       {
-        "id": "diff-check",
-        "category": "harness",
-        "scope": ".",
-        "command": "git diff --check"
-      },
-      {
-        "id": "security-boundary",
-        "category": "security",
-        "scope": ".",
-        "command": "node --test test/security-boundary.test.mjs"
-      },
-      {
-        "id": "harness-validate",
-        "category": "integration",
-        "scope": ".",
-        "command": "node ./bin/project-harness.mjs validate --project ."
-      },
-      {
         "id": "roles-doctor",
         "category": "harness",
         "scope": ".",
         "command": "node ./bin/project-harness.mjs roles:doctor --project ."
       },
       {
-        "id": "harness-install",
-        "category": "harness",
-        "scope": "harness-install",
-        "command": "node --test test/install.test.mjs"
+        "id": "security-boundary",
+        "category": "security",
+        "scope": ".",
+        "command": "node --test test/security-boundary.test.mjs"
       }
     ],
     "scheduler": {

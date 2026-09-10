@@ -147,7 +147,7 @@ test("Project Harness declara gates de release y bloquea un riesgo auth sin e2e"
     ["package-dry-run", "npm pack --dry-run"],
     ["diff-check", "git diff --check"],
     ["security-boundary", "node --test test/security-boundary.test.mjs"],
-    ["harness-validate", "node ./bin/project-harness.mjs validate --project ."],
+    ["harness-validate", "node ./bin/project-harness.mjs validate --project . --scope integrity"],
     ["roles-doctor", "node ./bin/project-harness.mjs roles:doctor --project ."],
     ["harness-install", "node --test test/install.test.mjs"],
   ]);
@@ -167,6 +167,39 @@ test("Project Harness declara gates de release y bloquea un riesgo auth sin e2e"
   assert.deepEqual(plan.missing_required_categories, ["e2e"]);
   assert.deepEqual(plan.required.map((entry) => entry.id).sort(), [...expected.keys()].sort());
   assert.deepEqual(plan.commands.sort(), [...expected.values()].sort());
+  // El hueco de `integration` no se tapa con humo: sigue cubierto por una
+  // validación real, y la que lo cubre es la forma vinculante del gate, no la
+  // salud global que el propio plan declara `candidate_effect: none`.
+  const integration = plan.required.filter((entry) => entry.category === "integration");
+  assert.deepEqual(integration.map((entry) => entry.command),
+    ["node ./bin/project-harness.mjs validate --project . --scope integrity"]);
+  assert.equal(plan.missing_required_categories.includes("integration"), false);
+  assert.deepEqual(plan.global_health.excluded_validations, []);
+});
+
+test("una validacion de salud global preexistente se auto-cura en vez de romper el plan", async (t) => {
+  // Configuraciones que ya declararon `project-harness validate` como validación
+  // no pueden quedar rotas por el cambio: el plan la excluye en silencio, no
+  // muta el config del propietario, y deja la omisión anotada para auditarla.
+  const data = await candidateFixture("global-health-legacy", {
+    risk: "critical",
+    validations: [
+      { id: "unit", category: "unit", scope: ".", command: PASS },
+      { id: "harness-validate", category: "integration", scope: ".", command: "node ./bin/project-harness.mjs validate --project ." },
+      { id: "integration-real", category: "integration", scope: ".", command: "node --test test/validate.test.mjs" },
+    ],
+  });
+  t.after(data.cleanup);
+  const plan = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base })).plan;
+  assert.deepEqual(plan.global_health.excluded_validations, ["harness-validate"]);
+  assert.equal(plan.required.some((entry) => entry.id === "harness-validate"), false);
+  assert.equal(plan.recommended.some((entry) => entry.id === "harness-validate"), false);
+  assert.equal(plan.commands.includes("node ./bin/project-harness.mjs validate --project ."), false);
+  // `node --test test/validate.test.mjs` no es salud global aunque su nombre lo
+  // parezca: sigue seleccionado y sigue cubriendo `integration`.
+  assert.equal(plan.required.some((entry) => entry.id === "integration-real"), true);
+  const config = JSON.parse(await readFile(join(data.root, ".harness", "config.json"), "utf8"));
+  assert.equal(config.quality.validations.some((entry) => entry.id === "harness-validate"), true);
 });
 
 test("cambio CSS no dispara E2E general", async (t) => {

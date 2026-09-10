@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem } from "../src/claims.mjs";
+import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
+import { recordHistory } from "../src/history.mjs";
+import { prepareClose } from "../src/close.mjs";
+import { validateProject } from "../src/validate.mjs";
 import { generateCurrent } from "../src/handoff.mjs";
 import { createFinding, verifyFindings } from "../src/findings.mjs";
 import { git } from "../src/git.mjs";
@@ -174,4 +177,109 @@ test("la evidencia de resolucion perdida sigue bloqueando", async (t) => {
   const report = await verifyFindings(root, "WORK-001");
   assert.equal(report.ok, false);
   assert.match(report.errors.join("\n"), /evidencia de resoluci.n ausente/);
+});
+
+test("--scope integrity sigue bloqueando por integridad rota del propio candidato", async (t) => {
+  const { root, cleanup } = await fixture("integrity-blocks");
+  t.after(cleanup);
+  await seed(root);
+  await generateCurrent(root);
+  await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
+  const evidencePath = join(root, ".harness", "runtime", "evidence", "retest.txt");
+  await writeFile(evidencePath, "retest exacto PASS\n", "utf8");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  await createFinding({
+    project: root, id: "WORK-001", findingId: "DIRECT-001", classification: "DIRECT-CANDIDATE",
+    summary: "El comportamiento observado no cumple la aceptacion",
+    causality: "La ruta afectada no valida la entrada antes de usarla",
+    paths: ["src/feature.js"], evidence: [".harness/runtime/evidence/retest.txt"],
+  });
+  assert.equal((await validateProject(root, { scope: "integrity" })).ok, true);
+
+  // `integrity` sólo deja de bloquear por lo que ningún commit puede reparar.
+  // Una firma que no cuadra sí es reparable desde el candidato, así que sigue
+  // siendo error: relajar el alcance no es relajar la integridad.
+  const path = join(root, ".harness", "runtime", "findings", "WORK-001", "DIRECT-001.json");
+  const finding = await readJson(path);
+  await writeJsonAtomic(path, { ...finding, body_sha256: sha256({ ...finding.body, summary: "otro resumen" }) });
+  const tampered = await validateProject(root, { scope: "integrity" });
+  assert.equal(tampered.ok, false);
+  assert.equal(tampered.scope, "CANDIDATE_INTEGRITY");
+  assert.equal(tampered.candidate_effect, "blocking");
+  assert.match(tampered.errors.join("\n"), /DIRECT-001: body_sha256 no coincide/);
+
+  // Y la evidencia del propio finding tampoco: si deriva, el hallazgo deja de
+  // estar demostrado y eso sí es integridad del candidato.
+  await writeJsonAtomic(path, finding);
+  assert.equal((await validateProject(root, { scope: "integrity" })).ok, true);
+  await writeFile(evidencePath, "retest reescrito\n", "utf8");
+  const drifted = await validateProject(root, { scope: "integrity" });
+  assert.equal(drifted.ok, false);
+  assert.match(drifted.errors.join("\n"), /DIRECT-001: evidencia ausente o modificada/);
+});
+
+test("un DIRECT-CANDIDATE OPEN de la propia unit sigue rechazando el cierre", async (t) => {
+  const { root, cleanup } = await fixture("close-blocks");
+  t.after(cleanup);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "src", "feature.js"), "export const broken = true;\n", "utf8");
+  await addWorkItem({ project: root, id: "WORK-001", goal: "Planificar el corte de la fase siguiente", risk: "medium",
+    readSet: [".harness/**"], writeSet: [".harness/work/queue"], acceptance: ["El plan queda aprobado"],
+    tests: ["npm test"], assignedRole: "planner" });
+  await generateCurrent(root);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+
+  const planner = await claimWorkItem({ project: root, id: "WORK-001", owner: "plan", role: "planner", ttlSeconds: 60 });
+  await recordHistory({ project: root, id: "WORK-001", role: "planner", outcome: "COMPLETED", runId: "plan-1", agentId: "plan", evidence: [] });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: planner.claim_id, owner: "plan" });
+  await openDirectFinding(root);
+
+  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "own", role: "orchestrator", ttlSeconds: 60 });
+  await assert.rejects(() => prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "own" }),
+    /Cierre rechazado por findings: .*DIRECT-CANDIDATE permanece OPEN/);
+});
+
+test("la cardinalidad y un DIRECT-CANDIDATE ajeno dejan de bloquear al candidato", async (t) => {
+  const { root, cleanup } = await fixture("circularity");
+  t.after(cleanup);
+  await seed(root);
+  // WORK-001 queda AWAITING_AUDIT y WORK-002 IN_PROGRESS: dos units activas.
+  const first = await readJson(join(root, ".harness", "runtime", "claims", "WORK-001.json"));
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-1", agentId: "dev", evidence: [] });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: first.claim_id, owner: "dev" });
+  await addWorkItem({ project: root, id: "WORK-002", goal: "Segunda unit activa en paralelo a la primera", risk: "medium",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["El comportamiento queda cubierto"], tests: ["npm test"] });
+  await claimWorkItem({ project: root, id: "WORK-002", owner: "dev2", role: "developer", ttlSeconds: 60 });
+  await generateCurrent(root);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  await openDirectFinding(root);
+
+  // Salud global: dos units activas y un DIRECT-CANDIDATE abierto de otra unit
+  // hacen fallar la validación completa del arnés.
+  const global = await validateProject(root);
+  assert.equal(global.ok, false);
+  assert.equal(global.scope, "GLOBAL_HEALTH");
+  assert.equal(global.candidate_effect, "none");
+  assert.match(global.errors.join("\n"), /current-cardinality: hay 2 work-items activos/);
+  assert.match(global.errors.join("\n"), /DIRECT-CANDIDATE permanece OPEN/);
+
+  // Integridad del candidato: ninguno de esos dos hechos es propiedad del diff,
+  // así que el gate deja de ser circular sin perder el dato.
+  const integrity = await validateProject(root, { scope: "integrity" });
+  assert.equal(integrity.ok, true, integrity.errors.join("\n"));
+  assert.equal(integrity.scope, "CANDIDATE_INTEGRITY");
+  assert.equal(integrity.candidate_effect, "blocking");
+  assert.match(integrity.warnings.join("\n"), /current-cardinality: hay 2 work-items activos/);
+  assert.equal(integrity.errors.join("\n").includes("DIRECT-CANDIDATE permanece OPEN"), false);
+});
+
+test("--scope solo admite global-health o integrity", async (t) => {
+  const { root, cleanup } = await fixture("scope-values");
+  t.after(cleanup);
+  await assert.rejects(() => validateProject(root, { scope: "candidate" }),
+    /validate --scope acepta global-health o integrity/);
+  assert.equal((await validateProject(root, { scope: "global-health" })).scope, "GLOBAL_HEALTH");
 });
