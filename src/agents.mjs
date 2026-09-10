@@ -198,6 +198,14 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
   if (!(await exists(path))) throw new Error(`Delegación inexistente: ${delegationId}`);
   const current = await readJson(path);
   if (current.status !== "DISPATCHED") throw new Error("La delegación ya fue completada");
+  // Una delegación obsoleta se marca INVALIDATED antes de lanzar: si sólo
+  // lanzáramos, el registro seguiría DISPATCHED y createDelegation la
+  // encontraría "vigente" para siempre, dejando la unit sin poder avanzar
+  // (STALE-DELEGATION-DISPATCHED-DEADLOCK). Persistir primero deja que la
+  // siguiente createDelegation reemplace limpiamente.
+  const invalidate = async (reason) => {
+    await writeJsonAtomic(path, { ...current, status: "STALE", invalidated_at: new Date().toISOString(), invalidated_reason: reason });
+  };
   const { item } = await getWorkItem(root, current.work_item_id);
   const history = await readHistory(root, current.work_item_id);
   const phase = current.phase;
@@ -217,6 +225,7 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
     && new Set(["READY", "BLOCKED", "AWAITING_SECURITY_RETEST"]).has(phase?.status);
   if ((!sameCursor && !completedByHistory)
     || (sameCursor && item.status !== phase?.status && !enteredProgress)) {
+    await invalidate("phase-claim-or-history-drift");
     throw new Error(`La delegación ${delegationId} quedó obsoleta por cambio de fase o historial`);
   }
   const activeClaim = (await listClaims(root)).find((claim) => claim.work_item_id === current.work_item_id);
@@ -224,18 +233,25 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
     ? { ...item, status: activeClaim.previous_status }
     : item;
   if (!completedByHistory && !roleAllowedForPhase(activePhaseItem, current.to_role)) {
+    await invalidate("phase-claim-or-history-drift");
     throw new Error(`La delegación ${delegationId} quedó obsoleta: ${current.to_role} no puede completar desde ${activePhaseItem.status}`);
   }
   if (!completedByHistory && current.to_role === "debugger" && !debuggerEscalationEnabled(history)) {
+    await invalidate("phase-claim-or-history-drift");
     throw new Error(`La delegación ${delegationId} de debugger no está habilitada`);
   }
-  if (!activeClaim && !completedByHistory) throw new Error(`La delegación ${delegationId} no tiene claim vigente ni resultado ligado`);
+  if (!activeClaim && !completedByHistory) {
+    await invalidate("claim-abandoned-without-result");
+    throw new Error(`La delegación ${delegationId} no tiene claim vigente ni resultado ligado`);
+  }
   if (activeClaim && (activeClaim.owner !== current.agent_id || activeClaim.role !== current.to_role)) {
+    await invalidate("phase-claim-or-history-drift");
     throw new Error(`La delegación ${delegationId} no coincide con el claim vigente`);
   }
   const effectiveClaim = activeClaim ?? completionEvent?.claim;
   if (current.claim_binding && (effectiveClaim?.claim_id !== current.claim_binding.claim_id
     || effectiveClaim?.generation !== current.claim_binding.generation)) {
+    await invalidate("phase-claim-or-history-drift");
     throw new Error(`La delegación ${delegationId} quedó obsoleta por cambio de claim o generación`);
   }
   const next = { ...current, status: outcome, evidence, completed_at: new Date().toISOString() };

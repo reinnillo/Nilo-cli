@@ -106,6 +106,32 @@ test("delegaciones obsoletas no reviven y las ligadas invalidan cambios de claim
     role: "developer", generation: renewed.generation });
 });
 
+test("una delegación abandonada sin historial no genera deadlock", async (t) => {
+  const abandoned = await fixture("abandoned-delegation"); t.after(abandoned.cleanup);
+  await startAgentSession({ project: abandoned.root, provider: "codex", sessionId: "session-abandoned",
+    supportsSubagents: true, workItemId: "LOOP-001" });
+  const delegation = await createDelegation({ project: abandoned.root, sessionId: "session-abandoned", id: "LOOP-001",
+    role: "developer", agentId: "dev-abandoned", objective: "Implementar el candidato antes de desconectarse", skillDecision: noSkill });
+  const claim = await claimWorkItem({ project: abandoned.root, id: "LOOP-001", owner: "dev-abandoned", role: "developer", ttlSeconds: 60 });
+  // El agente se cae sin registrar historial: el claim se libera (o expira) pero
+  // nunca hay un evento que mueva el cursor de fase, así que la delegación sigue
+  // "vigente" a ojos de createDelegation salvo que completeDelegation la invalide.
+  await releaseClaim({ project: abandoned.root, id: "LOOP-001", claimId: claim.claim_id, owner: "dev-abandoned",
+    role: "developer", generation: claim.generation });
+  await assert.rejects(() => createDelegation({ project: abandoned.root, sessionId: "session-abandoned", id: "LOOP-001",
+    role: "developer", agentId: "dev-replacement", objective: "Reemplazar antes de intentar completar la anterior", skillDecision: noSkill }),
+  /ya tiene una delegación DISPATCHED/);
+  await assert.rejects(() => completeDelegation({ project: abandoned.root, delegationId: delegation.delegation_id,
+    outcome: "COMPLETED" }), /no tiene claim vigente ni resultado ligado/);
+  const invalidated = JSON.parse(await readFile(join(abandoned.root, ".harness", "runtime", "agents", "delegations",
+    `${delegation.delegation_id}.json`), "utf8"));
+  assert.equal(invalidated.status, "STALE");
+  assert.equal(invalidated.invalidated_reason, "claim-abandoned-without-result");
+  const replacement = await createDelegation({ project: abandoned.root, sessionId: "session-abandoned", id: "LOOP-001",
+    role: "developer", agentId: "dev-replacement", objective: "Reemplazar la delegación abandonada", skillDecision: noSkill });
+  assert.equal(replacement.status, "DISPATCHED");
+});
+
 test("claims rechazan identidad, rol, expiración y generación obsoleta", async (t) => {
   const data = await fixture("claim-guards"); t.after(data.cleanup);
   const claim = await claimWorkItem({ project: data.root, id: "LOOP-001", owner: "dev-guard", role: "developer", ttlSeconds: 60 });

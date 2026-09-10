@@ -228,7 +228,8 @@ test("architect entrega una propuesta al orchestrator, nunca a auditoría", asyn
     risk: "high", readSet: [".harness/docs/**"], writeSet: [".harness/docs/**"], acceptance: ["Propuesta con alternativas"], tests: ["npm test"] });
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-ARCH", owner: "arch", role: "architect", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-ARCH", role: "architect", outcome: "COMPLETED",
-    runId: "arch-1", agentId: "arch", reason: "propuesta entregada", evidence: [] });
+    runId: "arch-1", agentId: "arch", claimId: claim.claim_id, claimGeneration: claim.generation,
+    reason: "propuesta entregada", evidence: [] });
   const { item } = await getWorkItem(data.root, "UNIT-ARCH");
   // Riesgo high mandaría un candidato a AWAITING_AUDIT; una propuesta no es un
   // candidato, así que vuelve al propietario.

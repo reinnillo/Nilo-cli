@@ -4,20 +4,20 @@
   "authority_root": ".",
   "knowledge_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "entries": 0,
-  "work_item_id": "DEPLOY-2.0.2-SERVER",
+  "work_item_id": "WORKFLOW-ROLE-LOOP-GUARD",
   "retrieved_references": [],
   "role": "orchestrator",
   "max_bytes": 65536,
-  "context_bytes": 2490,
+  "context_bytes": 2495,
   "included_active": [],
   "omitted_active": [],
   "included_facts": [],
   "facts_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-  "context_sha256": "facd2640dbf28cf0fae86b167da68f4795ace97627838f9c13232e1b67ee579d",
+  "context_sha256": "044f47795434bb4ab372d16209f08d897adbedfbb8d0081bf2e38d4db7372a33",
   "evidence_candidates": [],
   "authority_conflicts": [],
   "storage_open_records": [
     "SIG-20260905-9cb5dbd2"
   ],
-  "generated_at": "2026-09-06T12:16:52.023Z"
+  "generated_at": "2026-09-10T01:12:28.810Z"
 }

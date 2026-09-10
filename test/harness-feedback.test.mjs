@@ -103,8 +103,8 @@ test("la unit viaja con el estado real de sus roles obligatorios", async (t) => 
     risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   const dev = await claimWorkItem({ project: data.root, id: "UNIT-HIGH", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-HIGH", role: "developer", outcome: "COMPLETED",
-    runId: "dev-1", agentId: "dev", evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-HIGH", claimId: dev.claim_id, owner: "dev" });
+    runId: "dev-1", agentId: "dev", claimId: dev.claim_id, claimGeneration: dev.generation, evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-HIGH", claimId: dev.claim_id, owner: "dev", generation: dev.generation });
 
   const result = await draftFeedback({ project: data.root, title: "Duda de auditoria", detail: "No se si toca auditor.", unit: "UNIT-HIGH" });
   const record = JSON.parse(await read(result.record));
