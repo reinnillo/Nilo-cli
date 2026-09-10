@@ -1,3 +1,4 @@
 runtime/
 *.next
 *.tmp
+sessions/
