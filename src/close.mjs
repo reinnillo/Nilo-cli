@@ -4,7 +4,7 @@ import { candidate, dirtyPaths } from "./git.mjs";
 import { readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { getWorkItem } from "./work-items.mjs";
-import { listClaims, releaseClaim, requireExecutionClaim } from "./claims.mjs";
+import { listClaims, releaseClaim } from "./claims.mjs";
 import { verifyAuditReceipt } from "./audit.mjs";
 import { recordHistory } from "./history.mjs";
 import { generateCurrent } from "./handoff.mjs";
@@ -30,14 +30,13 @@ async function currentSnapshot(root, id) {
   };
 }
 
-export async function prepareClose({ project = ".", id, claimId, claimGeneration, owner, auditReceipt = null }) {
+export async function prepareClose({ project = ".", id, claimId, owner, auditReceipt = null }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   const { item } = await getWorkItem(root, id);
   if (item.status !== "AWAITING_ORCHESTRATOR") throw new Error(`${id} no esta AWAITING_ORCHESTRATOR`);
-  const { claim } = await requireExecutionClaim(root, id, {
-    claimId, owner, role: "orchestrator", generation: claimGeneration,
-  });
+  const claim = (await listClaims(root)).find((entry) => entry.work_item_id === id);
+  if (!claim || claim.claim_id !== claimId || claim.owner !== owner) throw new Error("Close requiere claim activo del orquestador");
   if (item.human_gate) throw new Error(`Human gate pendiente: ${item.human_gate}`);
   const findingReport = await verifyFindings(root, id);
   if (!findingReport.ok) throw new Error(`Cierre rechazado por findings: ${findingReport.errors.join("; ")}`);
@@ -74,7 +73,6 @@ export async function prepareClose({ project = ".", id, claimId, claimGeneration
     work_item_id: id,
     owner,
     claim_id: claimId,
-    claim_generation: claim.generation,
     expected: await currentSnapshot(root, id),
     required_roles: roles.required,
     // El cierre dice por que no hay auditoria en vez de omitirla en silencio.
@@ -107,8 +105,7 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   const snapshot = await currentSnapshot(root, body.work_item_id);
   if (JSON.stringify(snapshot) !== JSON.stringify(body.expected)) errors.push("CAS fallo: current, work-item o candidato Git cambio");
   const claim = (await listClaims(root)).find((entry) => entry.work_item_id === body.work_item_id);
-  if (!claim || claim.claim_id !== body.claim_id || claim.generation !== body.claim_generation
-    || claim.owner !== body.owner || claim.role !== "orchestrator") errors.push("claim ausente, obsoleto o con ownership/rol distinto");
+  if (!claim || claim.claim_id !== body.claim_id || claim.owner !== body.owner) errors.push("claim ausente o con ownership distinto");
   if (body.audit) {
     const audit = await verifyAuditReceipt(root, body.audit.path, { id: body.work_item_id });
     if (!audit.ok || audit.receipt.body_sha256 !== body.audit.body_sha256 || audit.receipt.body.verdict !== "PASS") errors.push("audit receipt dejo de ser valido");
@@ -126,9 +123,8 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   if (errors.length || !apply) return { applied: false, valid: errors.length === 0, errors, warnings, proposal: safe };
 
   const runId = `close-${Date.now().toString(36)}`;
-  await recordHistory({ project: root, id: body.work_item_id, role: "orchestrator", outcome: "PASS", runId, agentId: body.owner,
-    claimId: body.claim_id, claimGeneration: body.claim_generation, evidence: [safe, ...(body.audit ? [body.audit.path] : [])] });
-  await releaseClaim({ project: root, id: body.work_item_id, claimId: body.claim_id, owner: body.owner, generation: body.claim_generation });
+  await recordHistory({ project: root, id: body.work_item_id, role: "orchestrator", outcome: "PASS", runId, agentId: body.owner, evidence: [safe, ...(body.audit ? [body.audit.path] : [])] });
+  await releaseClaim({ project: root, id: body.work_item_id, claimId: body.claim_id, owner: body.owner });
   await generateCurrent(root);
   const receiptBody = {
     schema_version: "1.1.0",

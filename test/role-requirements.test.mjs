@@ -61,8 +61,8 @@ test("un rol derivado se satisface participando, no declarandose", async (t) => 
 
   const dev = await claimWorkItem({ project: data.root, id: "UNIT-HIGH", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-HIGH", role: "developer", outcome: "COMPLETED",
-    runId: "dev-1", agentId: "dev", claimId: dev.claim_id, claimGeneration: dev.generation, evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-HIGH", claimId: dev.claim_id, owner: "dev", generation: dev.generation });
+    runId: "dev-1", agentId: "dev", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-HIGH", claimId: dev.claim_id, owner: "dev" });
   // Ahora si hay candidato, y el developer no cubre la obligacion del auditor.
   const afterDev = await verifyRequiredRoles(data.root, "UNIT-HIGH", (await getWorkItem(data.root, "UNIT-HIGH")).item);
   assert.equal(afterDev.produced_candidate, true);
@@ -71,8 +71,8 @@ test("un rol derivado se satisface participando, no declarandose", async (t) => 
 
   const auditor = await claimWorkItem({ project: data.root, id: "UNIT-HIGH", owner: "aud", role: "auditor", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-HIGH", role: "auditor", outcome: "PASS",
-    runId: "aud-1", agentId: "aud", claimId: auditor.claim_id, claimGeneration: auditor.generation, evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-HIGH", claimId: auditor.claim_id, owner: "aud", generation: auditor.generation });
+    runId: "aud-1", agentId: "aud", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-HIGH", claimId: auditor.claim_id, owner: "aud" });
   const afterAuditor = await verifyRequiredRoles(data.root, "UNIT-HIGH", (await getWorkItem(data.root, "UNIT-HIGH")).item);
   assert.equal(afterAuditor.ok, true);
 });
@@ -90,18 +90,18 @@ test("el cierre rechaza una unit l5 que nunca paso por security-adversary", asyn
 
   const dev = await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-L5", role: "developer", outcome: "COMPLETED",
-    runId: "dev-1", agentId: "dev", claimId: dev.claim_id, claimGeneration: dev.generation, evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-L5", claimId: dev.claim_id, owner: "dev", generation: dev.generation });
+    runId: "dev-1", agentId: "dev", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-L5", claimId: dev.claim_id, owner: "dev" });
 
   const auditor = await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "aud", role: "auditor", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-L5", role: "auditor", outcome: "PASS",
-    runId: "aud-1", agentId: "aud", claimId: auditor.claim_id, claimGeneration: auditor.generation, evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-L5", claimId: auditor.claim_id, owner: "aud", generation: auditor.generation });
+    runId: "aud-1", agentId: "aud", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-L5", claimId: auditor.claim_id, owner: "aud" });
   assert.equal((await getWorkItem(data.root, "UNIT-L5")).item.status, "AWAITING_ORCHESTRATOR");
 
   const orchestrator = await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "own", role: "orchestrator", ttlSeconds: 60 });
   await assert.rejects(() => prepareClose({ project: data.root, id: "UNIT-L5",
-    claimId: orchestrator.claim_id, claimGeneration: orchestrator.generation, owner: "own" }), /roles obligatorios sin participacion: security-adversary/);
+    claimId: orchestrator.claim_id, owner: "own" }), /roles obligatorios sin participacion: security-adversary/);
 });
 
 test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
@@ -119,8 +119,8 @@ test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
 
   const planner = await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "plan", role: "planner", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-PLAN", role: "planner", outcome: "COMPLETED",
-    runId: "plan-1", agentId: "plan", claimId: planner.claim_id, claimGeneration: planner.generation, evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-PLAN", claimId: planner.claim_id, owner: "plan", generation: planner.generation });
+    runId: "plan-1", agentId: "plan", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-PLAN", claimId: planner.claim_id, owner: "plan" });
   assert.equal((await getWorkItem(data.root, "UNIT-PLAN")).item.status, "AWAITING_ORCHESTRATOR");
 
   // Sin candidato no hay nada que auditar, asi que el auditor no es obligatorio.
@@ -129,8 +129,7 @@ test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
   assert.deepEqual(check.missing, []);
 
   const orchestrator = await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "own", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({ project: data.root, id: "UNIT-PLAN", claimId: orchestrator.claim_id,
-    claimGeneration: orchestrator.generation, owner: "own" });
+  const prepared = await prepareClose({ project: data.root, id: "UNIT-PLAN", claimId: orchestrator.claim_id, owner: "own" });
   // Y el cierre dice por que no hubo auditoria, en vez de omitirlo en silencio.
   assert.equal(prepared.proposal.body.audit, null);
   assert.equal(prepared.proposal.body.audit_exemption, "unit-sin-candidato-auditable");
@@ -144,8 +143,8 @@ test("declarar el rol no exime de auditoria si un developer hizo el trabajo", as
   // participo, hay candidato y la auditoria se exige igual.
   const dev = await claimWorkItem({ project: data.root, id: "UNIT-MIXTA", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-MIXTA", role: "developer", outcome: "COMPLETED",
-    runId: "dev-1", agentId: "dev", claimId: dev.claim_id, claimGeneration: dev.generation, evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-MIXTA", claimId: dev.claim_id, owner: "dev", generation: dev.generation });
+    runId: "dev-1", agentId: "dev", evidence: [] });
+  await releaseClaim({ project: data.root, id: "UNIT-MIXTA", claimId: dev.claim_id, owner: "dev" });
 
   const check = await verifyRequiredRoles(data.root, "UNIT-MIXTA", (await getWorkItem(data.root, "UNIT-MIXTA")).item);
   assert.equal(check.produced_candidate, true);

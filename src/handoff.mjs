@@ -5,6 +5,10 @@ import { writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { listWorkItems } from "./work-items.mjs";
 
+function bullets(values, empty = "- Ninguno") {
+  return values.length ? values.map((value) => `- \`${value}\``).join("\n") : empty;
+}
+
 export function selectCurrent(items) {
   return items.find((item) => item.status === "IN_PROGRESS")
     ?? items.find((item) => item.status === "AWAITING_AUDIT")
@@ -17,18 +21,14 @@ export function selectCurrent(items) {
 
 export function renderHandoff(projectName, docsRoot, item) {
   if (!item) return `# ${projectName} — handoff operativo\n\nNo hay work-items abiertos.\n`;
-  const workflow = item.workflow ?? {
-    cycles: 0,
-    resolved: item.status === "DONE",
-    next_role: item.status === "AWAITING_AUDIT" ? "auditor"
-      : item.status === "AWAITING_SECURITY_RETEST" ? "security-adversary"
-      : item.status === "AWAITING_ORCHESTRATOR" ? "orchestrator"
-        : item.status === "BLOCKED" ? "orchestrator" : item.assigned_role ?? "developer",
-    debugger_enabled: false,
-  };
   return `# ${projectName} — handoff operativo\n\n` +
-    `WORK-ITEM: ${item.id}\n\n` +
-    `RESOLVED: ${workflow.resolved}\nNEXT_ROLE: ${workflow.next_role ?? "none"}\nCYCLES: ${workflow.cycles}\n`;
+    `WORK-ITEM: ${item.id}\nSTATUS: ${item.status}\nRISK: ${item.risk}\nHUMAN-GATE: ${item.human_gate ?? "none"}\n\n` +
+    `## Objetivo\n\n${item.goal}\n\n` +
+    `## Read-set\n\n${bullets(item.read_set)}\n\n` +
+    `## Write-set\n\n${bullets(item.write_set)}\n\n` +
+    `## Aceptación\n\n${bullets(item.acceptance, "- Pendiente de definir")}\n\n` +
+    `## Pruebas\n\n${bullets(item.tests, "- Pendiente de definir")}\n\n` +
+    `## Documentación mínima\n\n- \`${docsRoot}/STATUS.md\`\n- \`${docsRoot}/DEVELOPMENT_RULES.md\`\n`;
 }
 
 export async function generateCurrent(project = ".") {

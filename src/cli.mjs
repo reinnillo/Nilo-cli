@@ -60,14 +60,14 @@ Uso:
   project-harness work:search --query TEXT [--project PATH]
   project-harness work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
   project-harness claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
-  project-harness heartbeat --id ID --claim-id UUID --generation N --owner OWNER [--ttl SECONDS]
-  project-harness release --id ID --claim-id UUID --generation N --owner OWNER
+  project-harness heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
+  project-harness release --id ID --claim-id UUID --owner OWNER
   project-harness claims [--project PATH]
-  project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID --claim-id UUID --claim-generation N [--run-id ID]
+  project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   project-harness history --id ID [--project PATH]
   project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   project-harness quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
-  project-harness quality:approve --quality-plan PATH --approved-by OWNER --claim-id UUID --claim-generation N --owner OWNER [--allow-unrestricted-network]
+  project-harness quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network]
     [--allow-unisolated-local] --apply
   project-harness quality:validation:list [--project PATH]
   project-harness quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
@@ -118,7 +118,7 @@ Uso:
   project-harness storage:doctor [--project PATH]
   project-harness harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--repo OWNER/NAME] [--project PATH]
-  project-harness execution:plan --work-item-id ID --claim-id UUID --claim-generation N --owner OWNER --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
+  project-harness execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
     [--execution-class local|operational|sensitive|release]
   project-harness execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
     [--allow-unisolated-local] --apply
@@ -148,9 +148,9 @@ Uso:
   project-harness finding:accept-limitation --id ID --finding-id ID --approved-by OWNER --reason TEXT --evidence PATH --apply
   project-harness security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
   project-harness security:verify --security-authorization PATH [--id ID]
-  project-harness audit:create --id ID --auditor-agent ID --claim-id UUID --claim-generation N --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
+  project-harness audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
   project-harness audit:verify --audit-receipt PATH [--id ID] [--head SHA]
-  project-harness close:prepare --id ID --claim-id UUID --claim-generation N --owner OWNER [--audit-receipt PATH]
+  project-harness close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
   project-harness close --proposal PATH [--apply]
   project-harness uninstall --project PATH [--apply]
 
@@ -229,8 +229,6 @@ function parseArgs(args) {
     else if (arg === "--human-gate") options.humanGate = args[++index];
     else if (arg === "--owner") options.owner = args[++index];
     else if (arg === "--claim-id") options.claimId = args[++index];
-    else if (arg === "--generation") options.generation = Number(args[++index]);
-    else if (arg === "--claim-generation") options.claimGeneration = Number(args[++index]);
     else if (arg === "--ttl") options.ttlSeconds = Number(args[++index]);
     else if (arg === "--role") options.role = args[++index];
     else if (arg === "--outcome") options.outcome = args[++index];

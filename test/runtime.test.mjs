@@ -39,11 +39,10 @@ function trustedFixtureRunner() {
   };
 }
 
-async function governedQualityRun({ claimId, claimGeneration, owner, ...options }) {
+async function governedQualityRun({ claimId, owner, ...options }) {
   const approval = await approveQualityExecution({ project: options.project, qualityPlan: options.qualityPlan,
-    approvedBy: "human-test-owner", allowUnrestrictedNetwork: true, apply: true, claimId, claimGeneration, owner });
-  return executeQualityPlan({ executionRunner: trustedFixtureRunner(), ...options, executionApproval: approval.path,
-    claimId, claimGeneration, owner });
+    approvedBy: "human-test-owner", allowUnrestrictedNetwork: true, apply: true, claimId, owner });
+  return executeQualityPlan({ executionRunner: trustedFixtureRunner(), ...options, executionApproval: approval.path });
 }
 
 const FAILED_RUNNER = { enforces_network: true, isolates_credentials: true, confines_workspace: true,
@@ -93,10 +92,7 @@ test("work-item actualiza current y handoff de forma determinista", async (t) =>
   const handoff = await readFile(join(root, ".harness", "HANDOFF.md"), "utf8");
   assert.equal(current.work_item_id, "WORK-001");
   assert.match(handoff, /WORK-ITEM: WORK-001/);
-  assert.match(handoff, /RESOLVED: false/);
-  assert.match(handoff, /NEXT_ROLE: developer/);
-  assert.match(handoff, /CYCLES: 0/);
-  assert.doesNotMatch(handoff, /src\/feature|Write-set|Objetivo|Pruebas/);
+  assert.match(handoff, /`src\/feature\/\*\*`/);
   const report = await validateProject(root);
   assert.equal(report.ok, true, report.errors.join("\n"));
 });
@@ -149,16 +145,12 @@ test("heartbeat y release exigen ownership exacto", async (t) => {
   await add(root, "WORK-001", ["src/**"]);
   const claim = await claimWorkItem({ project: root, id: "WORK-001", owner: "developer", role: "developer", ttlSeconds: 60 });
   await assert.rejects(
-    heartbeatClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "intruder", generation: claim.generation, ttlSeconds: 60 }),
+    heartbeatClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "intruder", ttlSeconds: 60 }),
     /no pertenece/,
   );
-  const next = await heartbeatClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "developer", generation: claim.generation, ttlSeconds: 60 });
+  const next = await heartbeatClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "developer", ttlSeconds: 60 });
   assert.equal(next.generation, 2);
-  await assert.rejects(
-    heartbeatClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "developer", generation: claim.generation, ttlSeconds: 60 }),
-    /CLAIM-GENERATION-STALE/,
-  );
-  await releaseClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "developer", generation: next.generation });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "developer" });
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "READY");
 });
 
@@ -183,18 +175,15 @@ test("workflow high risk exige auditor y orquestador", async (t) => {
   t.after(cleanup);
   await add(root, "WORK-001", ["src/**"], "high");
   const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev",
-    claimId: developer.claim_id, claimGeneration: developer.generation, evidence: ["npm test PASS"] });
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev", evidence: ["npm test PASS"] });
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "AWAITING_AUDIT");
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev", generation: developer.generation });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await recordHistory({ project: root, id: "WORK-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit",
-    claimId: auditor.claim_id, claimGeneration: auditor.generation, evidence: ["regression PASS"] });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: auditor.claim_id, owner: "audit", generation: auditor.generation });
+  await recordHistory({ project: root, id: "WORK-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit", evidence: ["regression PASS"] });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: auditor.claim_id, owner: "audit" });
   const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  await recordHistory({ project: root, id: "WORK-001", role: "orchestrator", outcome: "PASS", runId: "run-close", agentId: "owner",
-    claimId: orchestrator.claim_id, claimGeneration: orchestrator.generation, evidence: ["audit receipt verified"] });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner", generation: orchestrator.generation });
+  await recordHistory({ project: root, id: "WORK-001", role: "orchestrator", outcome: "PASS", runId: "run-close", agentId: "owner", evidence: ["audit receipt verified"] });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
   await generateCurrent(root);
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
   assert.equal((await validateProject(root)).ok, true);
@@ -205,13 +194,11 @@ test("assigned_role restringe implementación pero no auditoría ni cierre", asy
   await addWorkItem({ project: root, id: "ROLE-001", goal: "Probar fases con rol asignado", risk: "high",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Las fases quedan accesibles"], tests: ["npm test"], assignedRole: "developer" });
   const developer = await claimWorkItem({ project: root, id: "ROLE-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  await recordHistory({ project: root, id: "ROLE-001", role: "developer", outcome: "COMPLETED", runId: "role-dev", agentId: "dev",
-    claimId: developer.claim_id, claimGeneration: developer.generation });
-  await releaseClaim({ project: root, id: "ROLE-001", claimId: developer.claim_id, owner: "dev", generation: developer.generation });
+  await recordHistory({ project: root, id: "ROLE-001", role: "developer", outcome: "COMPLETED", runId: "role-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "ROLE-001", claimId: developer.claim_id, owner: "dev" });
   const auditor = await claimWorkItem({ project: root, id: "ROLE-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await recordHistory({ project: root, id: "ROLE-001", role: "auditor", outcome: "PASS", runId: "role-audit", agentId: "audit",
-    claimId: auditor.claim_id, claimGeneration: auditor.generation });
-  await releaseClaim({ project: root, id: "ROLE-001", claimId: auditor.claim_id, owner: "audit", generation: auditor.generation });
+  await recordHistory({ project: root, id: "ROLE-001", role: "auditor", outcome: "PASS", runId: "role-audit", agentId: "audit" });
+  await releaseClaim({ project: root, id: "ROLE-001", claimId: auditor.claim_id, owner: "audit" });
   const orchestrator = await claimWorkItem({ project: root, id: "ROLE-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
   assert.equal(orchestrator.role, "orchestrator");
 });
@@ -229,12 +216,10 @@ test("planner puede reclamar una tarea y entregarla al orquestador", async (t) =
     outcome: "COMPLETED",
     runId: "run-plan",
     agentId: "planner-01",
-    claimId: planner.claim_id,
-    claimGeneration: planner.generation,
     evidence: ["Plan maestro y criterios de aceptación documentados"],
   });
   assert.equal((await getWorkItem(root, "PLAN-001")).item.status, "AWAITING_ORCHESTRATOR");
-  await releaseClaim({ project: root, id: "PLAN-001", claimId: planner.claim_id, owner: "planner-01", generation: planner.generation });
+  await releaseClaim({ project: root, id: "PLAN-001", claimId: planner.claim_id, owner: "planner-01" });
 });
 
 test("validate detecta handoff manipulado", async (t) => {
@@ -270,17 +255,15 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
   await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
   git(root, ["add", "src/feature.js"]);
   git(root, ["commit", "-m", "feat: candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev",
-    claimId: developer.claim_id, claimGeneration: developer.generation, evidence: ["node --test PASS"] });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev", generation: developer.generation });
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev", evidence: ["node --test PASS"] });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
 
   const quality = await buildQualityPlan({ project: root, id: "WORK-001", base, environment: "test" });
   assert.equal(quality.plan.status, "READY");
   assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
   assert.equal(quality.plan.global_health.candidate_effect, "none");
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit",
-    claimId: auditor.claim_id, claimGeneration: auditor.generation, owner: "audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
   const evidencePath = join(root, ".harness", "runtime", "evidence", "audit.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   await writeFile(evidencePath, "node --test: PASS\n", "utf8");
@@ -288,20 +271,17 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
     project: root,
     id: "WORK-001",
     auditorAgent: "audit",
-    claimId: auditor.claim_id,
-    claimGeneration: auditor.generation,
     verdict: "PASS",
     runId: "run-audit",
     qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
     evidence: [".harness/runtime/evidence/audit.txt"],
   });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: auditor.claim_id, owner: "audit", generation: auditor.generation });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: auditor.claim_id, owner: "audit" });
   const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
   const prepared = await prepareClose({
     project: root,
     id: "WORK-001",
     claimId: orchestrator.claim_id,
-    claimGeneration: orchestrator.generation,
     owner: "owner",
     auditReceipt: ".harness/runtime/audits/WORK-001/run-audit.json",
   });
@@ -413,13 +393,11 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
   await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
   git(root, ["add", "src/feature.js"]);
   git(root, ["commit", "-m", "candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev",
-    claimId: developer.claim_id, claimGeneration: developer.generation });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev", generation: developer.generation });
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   const failingAuditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit",
-    executionRunner: FAILED_RUNNER, claimId: failingAuditor.claim_id, claimGeneration: failingAuditor.generation, owner: "audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", executionRunner: FAILED_RUNNER, claimId: failingAuditor.claim_id, owner: "audit" });
   const unrelatedEvidence = join(root, ".harness", "runtime", "evidence", "unrelated.txt");
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   await writeFile(unrelatedEvidence, "salud global inicial\n", "utf8");
@@ -430,8 +408,6 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
     project: root,
     id: "WORK-001",
     auditorAgent: "audit",
-    claimId: failingAuditor.claim_id,
-    claimGeneration: failingAuditor.generation,
     verdict: "FAIL",
     runId: "run-audit",
     qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
@@ -453,8 +429,6 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
     project: root,
     id: "WORK-001",
     auditorAgent: "audit",
-    claimId: failingAuditor.claim_id,
-    claimGeneration: failingAuditor.generation,
     verdict: "FAIL",
     runId: "run-audit",
     qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
@@ -482,14 +456,12 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   await add(root, "WORK-001", ["src/**"], "high");
   const developerA = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev-a", role: "developer", ttlSeconds: 60 });
   await mkdir(join(root, "src")); await writeFile(join(root, "src", "feature.js"), "export const safe = false;\n");
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-a", agentId: "dev-a",
-    claimId: developerA.claim_id, claimGeneration: developerA.generation });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developerA.claim_id, owner: "dev-a", generation: developerA.generation });
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-a", agentId: "dev-a" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developerA.claim_id, owner: "dev-a" });
   git(root, ["add", "."]); git(root, ["commit", "-m", "candidate vulnerable"]);
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   const auditorA = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit-a", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-a",
-    executionRunner: FAILED_RUNNER, claimId: auditorA.claim_id, claimGeneration: auditorA.generation, owner: "audit-a" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-a", executionRunner: FAILED_RUNNER, claimId: auditorA.claim_id, owner: "audit-a" });
   await mkdir(join(root, ".harness", "runtime", "evidence"), { recursive: true });
   const historicalPath = join(root, ".harness", "runtime", "evidence", "reproduction.txt");
   await writeFile(historicalPath, "reproducción directa\n");
@@ -499,22 +471,20 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
     evidence: [".harness/runtime/evidence/reproduction.txt"] });
   const originalBodyHash = created.finding.body_sha256;
   assert.equal((await verifyFindings(root, "WORK-001")).ok, false);
-  const failed = await createAuditReceipt({ project: root, id: "WORK-001", auditorAgent: "audit-a",
-    claimId: auditorA.claim_id, claimGeneration: auditorA.generation, verdict: "FAIL",
+  const failed = await createAuditReceipt({ project: root, id: "WORK-001", auditorAgent: "audit-a", verdict: "FAIL",
     runId: "audit-a", qualityPlan: ".harness/runtime/quality/plans/WORK-001.json" });
   assert.equal(failed.receipt.body.verdict, "FAIL");
-  await releaseClaim({ project: root, id: "WORK-001", claimId: auditorA.claim_id, owner: "audit-a", generation: auditorA.generation });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: auditorA.claim_id, owner: "audit-a" });
 
   const developerB = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev-b", role: "developer", ttlSeconds: 60 });
   await writeFile(join(root, "src", "feature.js"), "export const safe = true;\n");
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-b", agentId: "dev-b",
-    claimId: developerB.claim_id, claimGeneration: developerB.generation });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developerB.claim_id, owner: "dev-b", generation: developerB.generation });
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-b", agentId: "dev-b" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developerB.claim_id, owner: "dev-b" });
   git(root, ["add", "."]); git(root, ["commit", "-m", "fix direct finding"]);
   await buildQualityPlan({ project: root, id: "WORK-001", base });
   const auditorB = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit-b", role: "auditor", ttlSeconds: 60 });
   const run = await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
-    role: "auditor", runId: "audit-b", claimId: auditorB.claim_id, claimGeneration: auditorB.generation, owner: "audit-b" });
+    role: "auditor", runId: "audit-b", claimId: auditorB.claim_id, owner: "audit-b" });
   const resolutionPath = join(root, ".harness", "runtime", "evidence", "retest.txt");
   await writeFile(resolutionPath, "retest exacto PASS\n");
   const resolved = await resolveFinding({ project: root, id: "WORK-001", findingId: "DIRECT-001",
@@ -529,13 +499,11 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   const verified = await verifyFindings(root, "WORK-001");
   assert.equal(verified.ok, true, verified.errors.join("\n"));
   assert.match(verified.warnings.join("\n"), /evidencia ausente o modificada/);
-  const passed = await createAuditReceipt({ project: root, id: "WORK-001", auditorAgent: "audit-b",
-    claimId: auditorB.claim_id, claimGeneration: auditorB.generation, verdict: "PASS",
+  const passed = await createAuditReceipt({ project: root, id: "WORK-001", auditorAgent: "audit-b", verdict: "PASS",
     runId: "audit-b", qualityPlan: ".harness/runtime/quality/plans/WORK-001.json" });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: auditorB.claim_id, owner: "audit-b", generation: auditorB.generation });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: auditorB.claim_id, owner: "audit-b" });
   const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id,
-    claimGeneration: orchestrator.generation, owner: "owner",
+  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner",
     auditReceipt: passed.path.slice(root.length + 1).replaceAll("\\", "/") });
   assert.equal(prepared.proposal.body.finding_warnings.length > 0, true);
   await writeFile(resolutionPath, "retest alterado\n");
@@ -584,17 +552,15 @@ test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => 
   await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
   git(root, ["add", "src/feature.js"]);
   git(root, ["commit", "-m", "candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev",
-    claimId: developer.claim_id, claimGeneration: developer.generation });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev", generation: developer.generation });
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   await writeFile(join(root, ".harness", "HANDOFF.md"), "salud global rota\n", "utf8");
   const health = await validateProject(root);
   assert.equal(health.ok, false);
   assert.equal(health.scope, "GLOBAL_HEALTH");
   assert.equal(health.candidate_effect, "none");
   const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id,
-    claimGeneration: orchestrator.generation, owner: "owner" });
+  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
   const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
   const result = await closeProject({ project: root, proposal, apply: true });
   assert.equal(result.applied, true, result.errors.join("\n"));
@@ -632,8 +598,7 @@ test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (
   const claim = await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60 });
   assert.equal(claim.security.mode, "passive");
   assert.deepEqual(claim.write_set, []);
-  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01",
-    claimId: claim.claim_id, claimGeneration: claim.generation });
+  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_AUDIT");
 });
 
@@ -764,22 +729,20 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await writeFile(join(root, "src", "auth", "tenant.js"), "export const isolated = true;\n", "utf8");
   git(root, ["add", "src/auth/tenant.js"]);
   git(root, ["commit", "-m", "fix: tenant isolation"]);
-  await recordHistory({ project: root, id: "SEC-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev", claimId: developer.claim_id, claimGeneration: developer.generation });
-  await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev", generation: developer.generation });
+  await recordHistory({ project: root, id: "SEC-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "SEC-001", base });
   const auditor = await claimWorkItem({ project: root, id: "SEC-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, claimGeneration: auditor.generation, owner: "audit" });
+  await governedQualityRun({ project: root, qualityPlan: ".harness/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
   await createAuditReceipt({
     project: root,
     id: "SEC-001",
     auditorAgent: "audit",
-    claimId: auditor.claim_id,
-    claimGeneration: auditor.generation,
     verdict: "PASS",
     runId: "run-audit",
     qualityPlan: ".harness/runtime/quality/plans/SEC-001.json",
   });
-  await releaseClaim({ project: root, id: "SEC-001", claimId: auditor.claim_id, owner: "audit", generation: auditor.generation });
+  await releaseClaim({ project: root, id: "SEC-001", claimId: auditor.claim_id, owner: "audit" });
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_SECURITY_RETEST");
   const authorization = await createSecurityAuthorization({
     project: root,
@@ -800,6 +763,6 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
     securityAuthorization: authorization.path,
   });
   assert.equal(red.security.safe_test, "node --test");
-  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01", claimId: red.claim_id, claimGeneration: red.generation });
+  await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_ORCHESTRATOR");
 });
