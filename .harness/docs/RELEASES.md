@@ -7,7 +7,32 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-07
 ```
 
-- Candidato actual: `v2.7.1` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.7.3` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
+- 2.7.3 arregla `STALE-DELEGATION-DISPATCHED-DEADLOCK`: `completeDelegation` lanzaba al detectar una
+  delegacion obsoleta (fase/claim/historial desincronizado) sin persistir la invalidacion, asi que el
+  registro seguia `DISPATCHED` para siempre y `createDelegation` la veia "vigente", bloqueando cualquier
+  reemplazo. Reproducido en vivo: un claim de developer abandonado sin evento de historial dejaba la unit sin
+  poder avanzar ni con una delegacion nueva ni completando la vieja. Ahora `completeDelegation` persiste
+  `status: "STALE"` con motivo antes de lanzar, en cada rama de obsolescencia. Un auditor independiente
+  (sesion sin memoria del developer) confirmo por separado que `CLAIM-BINDING-OPTIONAL-BYPASS` y
+  `DEBUGGER-DECISION-SEQUENCE-REPLAY` —los otros dos findings del mismo ciclo— ya estaban corregidos por
+  2.7.3-en-progreso (generation de claim obligatoria; adyacencia estricta de la escalacion a debugger), y que
+  el candidato inicial regresaba 12 pruebas (`claimGeneration` faltante en varios call sites de test, y un
+  test de `role-matrix` que encadenaba 7 delegaciones sobre una misma unit READY, invalido desde que solo se
+  admite una delegacion `DISPATCHED` a la vez). Corregido y re-verificado por una segunda auditoria
+  independiente. Evidencia: `node --test` 224/224 PASS.
+  **Nota de proceso, sin precedente limpio:** el propio mecanismo de auditoria del Harness no pudo cerrar
+  formalmente esta unit (`finding:resolve`/`audit:create`) en esta maquina: `verifyFindings` trata la deriva
+  de evidencia de un finding `DIRECT-CANDIDATE` como error duro salvo que quede `RESOLVED` (ni siquiera
+  `ACCEPTED_LIMITATION` lo evita), y `RESOLVED` exige un Quality Run real; ese Quality Run no pudo ejecutarse
+  porque (a) `npm test`/`npm pack --dry-run` invocan `npm.cmd` y `spawn(...,{shell:false})` —deliberado por
+  seguridad en `execution.mjs`— no puede ejecutar `.cmd` en Windows, y (b) el runner Docker esta declarado
+  pero `enabled:false, image:null` (Docker Desktop si corre en esta maquina, pero el runner nunca se
+  configuro). Se decidio publicar igual, sin fabricar evidencia ni tocar la politica de seguridad de
+  ejecucion, en base a dos revisiones adversariales independientes mas la suite completa en verde. Los 3
+  findings originales y el nuevo `CANDIDATE-REGRESSES-NPM-TEST-SUITE` quedan `OPEN` en el Harness a proposito
+  (no se fabrico un override); `status`/`validate` los seguira reportando hasta que exista un runner aislado
+  real (`REPAIR-DOCKER-WSL-RUNTIME` mas la imagen del runner) para correr el retest legitimo.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y
   release correctos; queda anotado aqui en vez de reescribir historia ya publicada.
 - 2.7.1 arregla `context:build`, roto desde 2.2.0. `currentWorkItem` seguia construyendo la ruta plana
