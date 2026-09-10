@@ -57,6 +57,34 @@ async function resolveExecutable(executable, environment = process.env) {
   throw new Error(`ejecutable no resuelto: ${executable}`);
 }
 
+function isWindowsNpmShim(requested, executable) {
+  return process.platform === "win32"
+    && /^npm(?:\.cmd)?$/i.test(basename(requested))
+    && /^npm\.cmd$/i.test(basename(executable));
+}
+
+async function executableBinding(requested, executable, environment) {
+  if (!isWindowsNpmShim(requested, executable)) {
+    const bytes = await readFile(executable).catch(() => null);
+    return { executable, executable_sha256: bytes ? sha256(bytes) : null };
+  }
+  // Un .cmd requiere cmd.exe para interpretarse. Para npm no abrimos ese shell:
+  // reproducimos únicamente el launcher conocido y ligamos sus dos ejecutables
+  // reales a la aprobación. Cualquier otro .cmd conserva el comportamiento
+  // anterior y nunca se interpreta implícitamente.
+  const npmCli = join(dirname(executable), "node_modules", "npm", "bin", "npm-cli.js");
+  const siblingNode = join(dirname(executable), "node.exe");
+  let nodeExecutable;
+  try { await access(siblingNode, constants.F_OK); nodeExecutable = siblingNode; }
+  catch { nodeExecutable = await resolveExecutable("node", environment); }
+  const [nodeBytes, npmCliBytes] = await Promise.all([readFile(nodeExecutable), readFile(npmCli)]);
+  return {
+    executable: nodeExecutable,
+    executable_sha256: sha256(nodeBytes),
+    npm_cli: { path: npmCli, sha256: sha256(npmCliBytes), shim: executable },
+  };
+}
+
 function sanitizedEnvironment(allowlist = []) {
   const allowed = new Set([...MINIMUM_ENVIRONMENT, ...allowlist]);
   const allowedFolded = new Set([...allowed].map((key) => process.platform === "win32" ? key.toLowerCase() : key));
@@ -72,8 +100,8 @@ function sanitizedEnvironment(allowlist = []) {
 async function operationFromCommand(root, id, command, options = {}) {
   const parsed = parseCommand(command);
   const environment = sanitizedEnvironment(options.environment_allowlist ?? []);
-  const executable = await resolveExecutable(parsed.executable, environment);
-  const executableBytes = await readFile(executable).catch(() => null);
+  const resolvedExecutable = await resolveExecutable(parsed.executable, environment);
+  const binding = await executableBinding(parsed.executable, resolvedExecutable, environment);
   const cwd = safeRelativePath(options.cwd ?? ".", "cwd") || ".";
   await confinedPath(root, cwd);
   const networkPolicy = options.network_policy ?? "deny";
@@ -81,8 +109,7 @@ async function operationFromCommand(root, id, command, options = {}) {
   return {
     id,
     requested_executable: parsed.executable,
-    executable,
-    executable_sha256: executableBytes ? sha256(executableBytes) : null,
+    ...binding,
     args: parsed.args,
     cwd,
     environment_allowlist: [...new Set(options.environment_allowlist ?? [])].sort(),
@@ -364,20 +391,42 @@ async function verifyExecutable(operation) {
   if (!operation.executable_sha256) return;
   const digest = sha256(await readFile(operation.executable));
   if (digest !== operation.executable_sha256) throw new Error(`ejecutable cambió: ${operation.executable}`);
+  if (operation.npm_cli) {
+    if (!isWindowsNpmShim(operation.requested_executable, operation.npm_cli.shim)
+      || resolve(operation.npm_cli.path) !== resolve(join(dirname(operation.npm_cli.shim), "node_modules", "npm", "bin", "npm-cli.js"))
+      || basename(operation.executable).toLowerCase() !== "node.exe"
+      || typeof operation.npm_cli.sha256 !== "string") throw new Error("EXECUTION-NPM-BINDING-INVALID");
+    const npmCliDigest = sha256(await readFile(operation.npm_cli.path));
+    if (npmCliDigest !== operation.npm_cli.sha256) throw new Error(`npm-cli.js cambió: ${operation.npm_cli.path}`);
+  }
+}
+
+function localInvocation(operation) {
+  if (!operation.npm_cli) return { executable: operation.executable, args: operation.args };
+  if (!isWindowsNpmShim(operation.requested_executable, operation.npm_cli.shim)) {
+    throw new Error("EXECUTION-NPM-BINDING-INVALID");
+  }
+  return { executable: operation.executable, args: [operation.npm_cli.path, ...operation.args] };
+}
+
+function operationForRunner(operation, runner) {
+  if (runner?.name === "docker") return operation;
+  return { ...operation, ...localInvocation(operation) };
 }
 
 function spawnCaptured(operation, root, { networkOverride, runner } = {}) {
   if (operation.network_policy === "unrestricted" && networkOverride !== "unrestricted") {
     throw new Error("network unrestricted no fue aprobada");
   }
-  if (runner?.enforces_network) return runner.run(operation, root);
+  if (runner?.enforces_network) return runner.run(operationForRunner(operation, runner), root);
   const enforcement = operation.network_policy === "unrestricted" || networkOverride === "unrestricted"
     ? { network_enforced: false, network_policy: "unrestricted", status: "NOT-REQUESTED" }
     : { network_enforced: false, network_policy: operation.network_policy, status: "UNVERIFIED",
       warning: "network enforcement was not verified; local process was allowed by explicit owner policy" };
   return new Promise((resolvePromise) => {
     const startedAt = new Date().toISOString();
-    const child = spawn(operation.executable, operation.args, { cwd: underRoot(root, operation.cwd), shell: false,
+    const invocation = localInvocation(operation);
+    const child = spawn(invocation.executable, invocation.args, { cwd: underRoot(root, operation.cwd), shell: false,
       windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist) });
     let stdout = "";
     let stderr = "";
@@ -389,10 +438,11 @@ function spawnCaptured(operation, root, { networkOverride, runner } = {}) {
 }
 
 function spawnChild(operation, root, { networkOverride, runner } = {}) {
-  if (runner?.enforces_network && runner.spawn) return runner.spawn(operation, root);
+  if (runner?.enforces_network && runner.spawn) return runner.spawn(operationForRunner(operation, runner), root);
   if (runner?.enforces_network) throw new Error("RUNNER-SERVICE-UNSUPPORTED");
   if (operation.network_policy === "unrestricted" && networkOverride !== "unrestricted") throw new Error("network unrestricted no fue aprobada");
-  return spawn(operation.executable, operation.args, { cwd: underRoot(root, operation.cwd), shell: false,
+  const invocation = localInvocation(operation);
+  return spawn(invocation.executable, invocation.args, { cwd: underRoot(root, operation.cwd), shell: false,
     windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist), stdio: "ignore" });
 }
 

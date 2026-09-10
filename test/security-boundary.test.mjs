@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext } from "../src/knowledge.mjs";
@@ -58,6 +58,34 @@ test("ejecución local exige unit, claim y runner que aísle red, credenciales y
   assert.equal(invoked, false);
   const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: isolatedRunner() });
   assert.equal(run.authorization.mode, "unit-local-isolated"); assert.equal(run.result.exit_code, 0);
+});
+
+test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip: process.platform !== "win32" }, async (t) => {
+  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-WINDOWS-NPM");
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-WINDOWS-NPM",
+    command: "npm --version", ...identity });
+  assert.equal(proposal.operation.requested_executable, "npm");
+  assert.equal(basename(proposal.operation.executable).toLowerCase(), "node.exe");
+  assert.equal(basename(proposal.operation.npm_cli.path), "npm-cli.js");
+  assert.match(proposal.operation.executable_sha256, /^[a-f0-9]{64}$/);
+  assert.match(proposal.operation.npm_cli.sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(proposal.operation.args, ["--version"], "los argumentos aprobados no se reescriben");
+  assert.equal(proposal.operation.shell, false);
+
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
+    approvedBy: "owner", allowUnisolatedLocal: true, apply: true });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path,
+    approval: approval.path, apply: true });
+  assert.equal(run.result.exit_code, 0, run.result.stderr);
+  assert.doesNotMatch(run.result.stderr, /EINVAL/);
+
+  const arbitraryCmd = join(data.root, "arbitrary.cmd");
+  await writeFile(arbitraryCmd, "@echo off\r\nexit /b 0\r\n");
+  const arbitrary = await createExecutionProposal({ project: data.root, workItemId: "SEC-WINDOWS-NPM",
+    command: `"${arbitraryCmd}"`, ...identity });
+  assert.equal(arbitrary.operation.executable, arbitraryCmd);
+  assert.equal(arbitrary.operation.npm_cli, undefined, "un .cmd arbitrario no obtiene el launcher especial");
+  assert.equal(arbitrary.operation.shell, false);
 });
 
 test("el runner docker incluido alcanza el carril aislado sin autoridad externa", async (t) => {
