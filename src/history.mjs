@@ -6,6 +6,8 @@ import { withLock } from "./lock.mjs";
 import { getWorkItem, newRunId, updateWorkItem } from "./work-items.mjs";
 import { runtimeTiming } from "./telemetry.mjs";
 import { ROLE_IDS } from "./roles.mjs";
+import { debuggerEscalationEnabled, roleAllowedForPhase } from "./claims.mjs";
+import { generateCurrent } from "./handoff.mjs";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -32,7 +34,7 @@ function destination(item, role, outcome, counters) {
     if (outcome === "PASS") return item.risk === "l5" && item.security?.phase === "mitigation-retest"
       ? "AWAITING_SECURITY_RETEST" : "AWAITING_ORCHESTRATOR";
     if (outcome === "BLOCKED") return "BLOCKED";
-    if (outcome === "FAIL") return counters.cycles >= 2 ? "BLOCKED" : "READY";
+    if (outcome === "FAIL") return counters.cycles >= 3 ? "AWAITING_ORCHESTRATOR" : "READY";
     throw new Error("auditor solo puede devolver PASS, FAIL o BLOCKED");
   }
   if (role === "debugger") {
@@ -52,20 +54,40 @@ function destination(item, role, outcome, counters) {
   return outcome === "BLOCKED" ? "BLOCKED" : "AWAITING_AUDIT";
 }
 
-function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary";
-  if (item.status === "AWAITING_AUDIT") return role === "auditor";
-  if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
-  if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
-  if (item.status === "BLOCKED") return role === "debugger" || role === "orchestrator";
-  return false;
+function legalRole(item, claim, role, history) {
+  const phase = { ...item, status: claim.previous_status };
+  if (!roleAllowedForPhase(phase, role)) return false;
+  if (role === "debugger") return debuggerEscalationEnabled(history);
+  return true;
 }
 
-export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, reason = "", evidence = [], tokens = null, cost = null }) {
+export function workflowSummary(item, history, status = item.status) {
+  const events = history?.events ?? [];
+  const last = events.at(-1);
+  const cycles = history?.counters?.cycles ?? 0;
+  const debuggerEnabled = status === "BLOCKED" && debuggerEscalationEnabled(history);
+  let nextRole = null;
+  if (status === "READY" || status === "IN_PROGRESS") nextRole = item.assigned_role ?? "developer";
+  else if (status === "AWAITING_AUDIT") nextRole = "auditor";
+  else if (status === "AWAITING_SECURITY_RETEST") nextRole = "security-adversary";
+  else if (status === "AWAITING_ORCHESTRATOR") nextRole = "orchestrator";
+  else if (debuggerEnabled) nextRole = "debugger";
+  else if (status === "BLOCKED") nextRole = "orchestrator";
+  return {
+    cycles,
+    resolved: status === "DONE" || last?.outcome === "PASS",
+    next_role: nextRole,
+    debugger_enabled: debuggerEnabled,
+  };
+}
+
+export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, claimId, claimGeneration, reason = "", evidence = [], tokens = null, cost = null }) {
   assertString(role, "role");
   assertString(outcome, "outcome");
   assertString(runId, "run-id");
   assertString(agentId, "agent-id");
+  assertString(claimId, "claim-id");
+  if (!Number.isInteger(claimGeneration) || claimGeneration < 1) throw new Error("HISTORY-CLAIM-GENERATION-REQUIRED");
   if (!ROLES.has(role)) throw new Error(`Rol desconocido: ${role}`);
   if (!OUTCOMES.has(outcome)) throw new Error(`Outcome desconocido: ${outcome}`);
   if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw new Error("evidence debe ser una lista de textos");
@@ -78,13 +100,24 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
       schema_version: "1.0.0", work_item_id: id, events: [], counters: { cycles: 0, escalations: 0 },
     };
     const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
-    if (duplicate) return { duplicate: true, event: duplicate, history };
-    if (!legalRole(item, role)) throw new Error(`${role} no puede reportar desde ${item.status}`);
+    if (duplicate) {
+      if (duplicate.agent_id !== agentId) throw new Error("HISTORY-DUPLICATE-IDENTITY-MISMATCH");
+      if (duplicate.claim?.claim_id !== claimId) throw new Error("HISTORY-DUPLICATE-CLAIM-MISMATCH");
+      if (duplicate.claim?.generation !== claimGeneration) throw new Error("HISTORY-DUPLICATE-GENERATION-MISMATCH");
+      return { duplicate: true, event: duplicate, history };
+    }
     const claimPath = join(paths.claims, `${id}.json`);
     if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
     const claim = await readJson(claimPath);
     if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
-    if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro antes de registrar el resultado");
+    if (claim.claim_id !== claimId) throw new Error("HISTORY-CLAIM-IDENTITY-MISMATCH");
+    if (claim.generation !== claimGeneration) throw new Error("HISTORY-CLAIM-GENERATION-STALE");
+    const expiresAt = Date.parse(claim.expires_at);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new Error("El claim expiro antes de registrar el resultado");
+    const expectedCurrentStatus = new Set(["READY", "BLOCKED", "AWAITING_SECURITY_RETEST"]).has(claim.previous_status)
+      ? "IN_PROGRESS" : claim.previous_status;
+    if (item.status !== expectedCurrentStatus) throw new Error("HISTORY-CLAIM-PHASE-STALE");
+    if (!legalRole(item, claim, role, history)) throw new Error(`${role} no puede reportar desde ${claim.previous_status}`);
     await mkdir(paths.history, { recursive: true });
     const counters = { ...history.counters };
     if (role === "auditor" && outcome === "FAIL") counters.cycles += 1;
@@ -110,6 +143,7 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
       evidence,
       ...timing,
       work_item_id: id,
+      claim: { claim_id: claim.claim_id, generation: claim.generation, role: claim.role },
       cycle: Math.max(1, counters.cycles + (role === "auditor" && outcome === "FAIL" ? 0 : 1)),
       operation_type: operationType,
       ...(Number.isFinite(tokens) ? { tokens } : {}),
@@ -117,9 +151,11 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
       recorded_at: new Date().toISOString(),
     };
     const next = { ...history, counters, events: [...history.events, event] };
+    const workflow = workflowSummary(item, next, to);
     await writeJsonAtomic(historyPath, next);
-    await updateWorkItem(root, id, { status: to });
-    return { duplicate: false, event, history: next };
+    await updateWorkItem(root, id, { status: to, workflow });
+    await generateCurrent(root);
+    return { duplicate: false, event, history: next, workflow };
   });
 }
 

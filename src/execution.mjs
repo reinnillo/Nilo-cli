@@ -263,11 +263,11 @@ export async function configuredQualityRunner(project, name, options = {}) {
 }
 
 export async function createExecutionProposal({ project = ".", workItemId, command, cwd = ".", networkPolicy = "deny",
-  networkAllowlist = [], environmentAllowlist = [], expiresInSeconds = 900, claimId, owner,
+  networkAllowlist = [], environmentAllowlist = [], expiresInSeconds = 900, claimId, claimGeneration, owner,
   executionClass = "local", connectorId, operationId, target } = {}) {
   const root = await resolveProject(project);
   if (!workItemId?.trim()) throw new Error("execution:plan requiere --work-item-id");
-  await requireExecutionClaim(root, workItemId, { claimId, owner });
+  await requireExecutionClaim(root, workItemId, { claimId, owner, generation: claimGeneration });
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > 86400) throw new Error("expires-in debe estar entre 60 y 86400");
   const operation = await operationFromCommand(root, "command", command, { cwd, network_policy: networkPolicy,
     network_allowlist: networkAllowlist, environment_allowlist: environmentAllowlist,
@@ -276,7 +276,7 @@ export async function createExecutionProposal({ project = ".", workItemId, comma
   if (executionClass === "release") operation.release_binding = releaseBinding(root, operation, candidateBinding);
   const createdAt = new Date();
   const body = { schema_version: "2.0.0", proposal_id: randomUUID(), project: root, work_item_id: workItemId,
-    candidate: candidateBinding, claim_id: claimId, owner, operation, created_at: createdAt.toISOString(),
+    candidate: candidateBinding, claim_id: claimId, claim_generation: claimGeneration, owner, operation, created_at: createdAt.toISOString(),
     expires_at: new Date(createdAt.getTime() + expiresInSeconds * 1000).toISOString(), status: "PROPOSED" };
   const proposal = { ...body, proposal_sha256: sha256(body) };
   const paths = executionPaths(root);
@@ -298,6 +298,9 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
   const proposalPath = underRoot(root, safeRelativePath(proposal, "proposal"));
   const value = await readJson(proposalPath);
   verifyProposalHash(value);
+  await requireExecutionClaim(root, value.work_item_id, {
+    claimId: value.claim_id, owner: value.owner, generation: value.claim_generation,
+  });
   if (Date.parse(value.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
   if (value.operation.network_policy === "unrestricted" && !allowUnrestrictedNetwork) {
     throw new Error("network unrestricted requiere --allow-unrestricted-network");
@@ -410,7 +413,8 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
     ? ownerPolicyFrom(await readJson(underRoot(root, safeRelativePath(approval, "approval"))))
     : null;
   const authorization = await authorizeOperation({ root, workItemId: proposalValue.work_item_id, claimId: proposalValue.claim_id,
-    owner: proposalValue.owner, operation: proposalValue.operation, runner, envelope: grant, authority, candidate: proposalValue.candidate, ownerPolicy });
+    claimGeneration: proposalValue.claim_generation, owner: proposalValue.owner, operation: proposalValue.operation,
+    runner, envelope: grant, authority, candidate: proposalValue.candidate, ownerPolicy });
   if (!approval) {
     if (["sensitive", "release"].includes(proposalValue.operation.execution_class)) throw new Error("EXECUTION-SINGLE-USE-APPROVAL-REQUIRED");
     await verifyExecutable(proposalValue.operation);
@@ -538,14 +542,14 @@ async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: decla
 }
 
 export async function approveQualityExecution({ project = ".", qualityPlan, approvedBy, apply = false,
-  expiresInSeconds = 900, allowUnrestrictedNetwork = false, allowUnisolatedLocal = false, claimId, owner } = {}) {
+  expiresInSeconds = 900, allowUnrestrictedNetwork = false, allowUnisolatedLocal = false, claimId, claimGeneration, owner } = {}) {
   if (!qualityPlan) throw new Error("quality:approve requiere --quality-plan");
   if (!approvedBy?.trim()) throw new Error("quality:approve requiere --approved-by");
   const root = await resolveProject(project);
   const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
   const planBytes = await readFile(planPath);
   const plan = JSON.parse(planBytes.toString("utf8"));
-  await requireExecutionClaim(root, plan.work_item_id, { claimId, owner });
+  await requireExecutionClaim(root, plan.work_item_id, { claimId, owner, generation: claimGeneration });
   if (plan.status !== "READY") throw new Error("QUALITY-CONFIGURATION-REQUIRED");
   if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error("QUALITY-HEAD-MISMATCH");
   const operations = [];
@@ -571,7 +575,7 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const approvedAt = new Date();
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), kind: "QUALITY-PLAN", work_item_id: plan.work_item_id,
     quality_plan: relative(root, planPath).replaceAll("\\", "/"), quality_plan_sha256: sha256(planBytes), candidate: gitBinding(root),
-    claim_id: claimId, owner, operations, approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
+    claim_id: claimId, claim_generation: claimGeneration, owner, operations, approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
     expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString(),
     network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
     unisolated_local: allowUnisolatedLocal === true, single_use: true, status: "APPROVED", used_at: null, run_id: null };
@@ -582,16 +586,16 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   return { applied: true, ...approval, path: relative(root, path).replaceAll("\\", "/") };
 }
 
-export async function loadQualityExecutionApproval({ project = ".", qualityPlan, executionApproval, runId, runner, grant, authority, claimId, owner } = {}) {
+export async function loadQualityExecutionApproval({ project = ".", qualityPlan, executionApproval, runId, runner, grant, authority, claimId, claimGeneration, owner } = {}) {
   const root = await resolveProject(project);
   if (!executionApproval) {
-    const { approval } = await approveQualityExecution({ project: root, qualityPlan, approvedBy: "unit-policy", claimId, owner });
+    const { approval } = await approveQualityExecution({ project: root, qualityPlan, approvedBy: "unit-policy", claimId, claimGeneration, owner });
     // Sin aprobacion persistida no hay concesion del propietario que leer, asi
     // que este carril nunca obtiene la ejecucion sin aislamiento.
     const modes = [];
     for (const operation of approval.operations) {
       modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id,
-        claimId, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
+        claimId, claimGeneration, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
     }
     return { root, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
       operations: new Map(approval.operations.map((entry) => [entry.id, entry])) };
@@ -601,7 +605,9 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
   const lock = await acquireApprovalLock(approvalPath);
   try {
     const approval = await readJson(approvalPath);
-    await requireExecutionClaim(root, approval.work_item_id, { claimId: approval.claim_id, owner: approval.owner });
+    await requireExecutionClaim(root, approval.work_item_id, {
+      claimId: approval.claim_id, owner: approval.owner, generation: approval.claim_generation,
+    });
     verifyApprovalHash(approval);
     if (approval.kind !== "QUALITY-PLAN") throw new Error("approval no corresponde a Quality Plan");
     if (approval.status !== "APPROVED" || approval.used_at) await rejectOrReconcileApproval(approvalPath, approval, "quality execution approval");
@@ -613,7 +619,7 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     for (const operation of approval.operations) {
       await verifyExecutable(operation);
       modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
-        operation, runner, envelope: grant, authority, candidate: approval.candidate, ownerPolicy })).mode);
+        claimGeneration: approval.claim_generation, operation, runner, envelope: grant, authority, candidate: approval.candidate, ownerPolicy })).mode);
     }
     const reserved = await transitionApproval(approvalPath, approval, "RESERVED", {
       run_id: runId, reserved_at: new Date().toISOString(), used_at: new Date().toISOString(),

@@ -49,9 +49,11 @@ async function governedQualityRun(options) {
     allowUnrestrictedNetwork: true,
     apply: true,
     claimId: claim.claim_id,
+    claimGeneration: claim.generation,
     owner: claim.owner,
   });
-  return executeQualityPlan({ ...options, executionApproval: approval.path, executionRunner: isolatedRunner, claimId: claim.claim_id, owner: claim.owner });
+  return executeQualityPlan({ ...options, executionApproval: approval.path, executionRunner: isolatedRunner,
+    claimId: claim.claim_id, claimGeneration: claim.generation, owner: claim.owner });
 }
 
 async function fixture(name, validations = []) {
@@ -98,7 +100,8 @@ async function freePort() {
 
 test("runtime rellena timestamps y duración sin intervención del agente", async (t) => {
   const data = await candidateFixture("timing"); t.after(data.cleanup);
-  const history = await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  const history = await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED",
+    runId: "run-dev", agentId: "dev", claimId: data.claim.claim_id, claimGeneration: data.claim.generation });
   const event = history.event;
   assert.match(event.started_at, /^\d{4}-/);
   assert.match(event.finished_at, /^\d{4}-/);
@@ -252,8 +255,9 @@ test("Auditor no reutiliza evidencia producida sólo por Developer", async (t) =
   const data = await candidateFixture("independent-evidence", { risk: "high", validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }, { id: "integration", category: "integration", scope: ".", command: PASS }] }); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
   await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "developer", runId: "developer-run" });
-  await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "developer-complete", agentId: "dev" });
-  await releaseClaim({ project: data.root, id: "WORK-001", claimId: data.claim.claim_id, owner: data.claim.owner });
+  await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "developer-complete", agentId: "dev",
+    claimId: data.claim.claim_id, claimGeneration: data.claim.generation });
+  await releaseClaim({ project: data.root, id: "WORK-001", claimId: data.claim.claim_id, owner: data.claim.owner, generation: data.claim.generation });
   const auditorClaim = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
   const audit = await governedQualityRun({ project: data.root, qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "auditor-run", claim: auditorClaim });
   assert.equal(audit.results[0].reused, false);
@@ -282,22 +286,36 @@ test("receipt no conforme produce error de schema legible", async (t) => {
 
 test("Debugger conserva máximo de una escalación", async (t) => {
   const data = await fixture("debugger"); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Diagnosticar bloqueo persistente", risk: "medium", readSet: ["src/**"], writeSet: [], acceptance: [], tests: [] });
-  const dev = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "BLOCKED", runId: "dev-block", agentId: "dev" });
-  await releaseClaim({ project: data.root, id: "WORK-001", claimId: dev.claim_id, owner: "dev" });
+  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Diagnosticar bloqueo persistente", risk: "high",
+    readSet: ["src/**"], writeSet: [], acceptance: ["El diagnóstico queda gobernado"], tests: ["node --test"] });
+  for (let cycle = 1; cycle <= 3; cycle += 1) {
+    const dev = await claimWorkItem({ project: data.root, id: "WORK-001", owner: `dev-${cycle}`, role: "developer", ttlSeconds: 60 });
+    await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: `dev-${cycle}`,
+      agentId: `dev-${cycle}`, claimId: dev.claim_id, claimGeneration: dev.generation });
+    await releaseClaim({ project: data.root, id: "WORK-001", claimId: dev.claim_id, owner: `dev-${cycle}`, generation: dev.generation });
+    const auditor = await claimWorkItem({ project: data.root, id: "WORK-001", owner: `aud-${cycle}`, role: "auditor", ttlSeconds: 60 });
+    await recordHistory({ project: data.root, id: "WORK-001", role: "auditor", outcome: "FAIL", runId: `aud-${cycle}`,
+      agentId: `aud-${cycle}`, claimId: auditor.claim_id, claimGeneration: auditor.generation });
+    await releaseClaim({ project: data.root, id: "WORK-001", claimId: auditor.claim_id, owner: `aud-${cycle}`, generation: auditor.generation });
+  }
+  const orchestrator = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "WORK-001", role: "orchestrator", outcome: "BLOCKED", runId: "owner-block",
+    agentId: "owner", claimId: orchestrator.claim_id, claimGeneration: orchestrator.generation });
+  await releaseClaim({ project: data.root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner", generation: orchestrator.generation });
   const first = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "debug", role: "debugger", ttlSeconds: 60 });
-  await recordHistory({ project: data.root, id: "WORK-001", role: "debugger", outcome: "BLOCKED", runId: "debug-1", agentId: "debug" });
-  await releaseClaim({ project: data.root, id: "WORK-001", claimId: first.claim_id, owner: "debug" });
-  await claimWorkItem({ project: data.root, id: "WORK-001", owner: "debug", role: "debugger", ttlSeconds: 60 });
-  await assert.rejects(recordHistory({ project: data.root, id: "WORK-001", role: "debugger", outcome: "BLOCKED", runId: "debug-2", agentId: "debug" }), /una escalación/);
+  await recordHistory({ project: data.root, id: "WORK-001", role: "debugger", outcome: "BLOCKED", runId: "debug-1", agentId: "debug",
+    claimId: first.claim_id, claimGeneration: first.generation });
+  await releaseClaim({ project: data.root, id: "WORK-001", claimId: first.claim_id, owner: "debug", generation: first.generation });
+  await assert.rejects(claimWorkItem({ project: data.root, id: "WORK-001", owner: "debug", role: "debugger", ttlSeconds: 60 }),
+    /no habilita debugger/);
 });
 
 test("eventos históricos nuevos siguen siendo idempotentes", async (t) => {
   const data = await fixture("idempotent-history"); t.after(data.cleanup);
   await addWorkItem({ project: data.root, id: "WORK-001", goal: "Verificar evento idempotente", risk: "medium", readSet: [], writeSet: [], acceptance: [], tests: [] });
-  await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  const args = { project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "same-run", agentId: "dev" };
+  const claim = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  const args = { project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "same-run", agentId: "dev",
+    claimId: claim.claim_id, claimGeneration: claim.generation };
   assert.equal((await recordHistory(args)).duplicate, false);
   assert.equal((await recordHistory(args)).duplicate, true);
 });

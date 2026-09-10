@@ -39,7 +39,8 @@ async function activeClaims(paths, at = Date.now()) {
   for (const name of (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"))) {
     const path = join(paths.claims, name);
     const claim = await readJson(path);
-    if (Date.parse(claim.expires_at) <= at) {
+    const expiresAt = Date.parse(claim.expires_at);
+    if (!Number.isFinite(expiresAt) || expiresAt <= at) {
       await rename(path, join(paths.recovery, `${Date.now()}-${name}`));
       const { item } = await getWorkItem(paths.root, claim.work_item_id);
       if (item.status === "IN_PROGRESS") {
@@ -52,9 +53,10 @@ async function activeClaims(paths, at = Date.now()) {
   return claims;
 }
 
-function allowedRole(item, role) {
+export function roleAllowedForPhase(item, role) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") {
+    if (item.assigned_role) return role === item.assigned_role;
     if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
     return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator";
   }
@@ -63,6 +65,27 @@ function allowedRole(item, role) {
   if (status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
+}
+
+export function debuggerEscalationEnabled(history) {
+  const events = history?.events ?? [];
+  const last = events.at(-1);
+  const thirdFailure = events.at(-2);
+  return (history?.counters?.cycles ?? 0) === 3
+    && (history?.counters?.escalations ?? 0) === 0
+    && thirdFailure?.role === "auditor"
+    && thirdFailure?.outcome === "FAIL"
+    && thirdFailure?.cycle === 3
+    && thirdFailure?.to === "AWAITING_ORCHESTRATOR"
+    && last?.role === "orchestrator"
+    && last?.outcome === "BLOCKED"
+    && last?.from === "AWAITING_ORCHESTRATOR"
+    && last?.to === "BLOCKED";
+}
+
+async function historyFor(root, id) {
+  const path = join(harnessPaths(root).history, `${id}.json`);
+  return (await exists(path)) ? readJson(path) : null;
 }
 
 export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900, securityAuthorization = null }) {
@@ -83,7 +106,10 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
       const prerequisite = (await getWorkItem(root, dependency)).item;
       if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
     }
-    if (!allowedRole(item, role)) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
+    if (!roleAllowedForPhase(item, role)) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
+    if (role === "debugger" && !debuggerEscalationEnabled(await historyFor(root, id))) {
+      throw new Error(`${id} no habilita debugger: requiere 3 FAIL de auditor y decisión BLOCKED del orchestrator`);
+    }
     let security = null;
     if (role === "security-adversary") {
       if (item.security.phase === "discovery" && item.write_set.length) {
@@ -127,7 +153,13 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   });
 }
 
-async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
+function assertClaimGeneration(claim, generation) {
+  if (generation === undefined || generation === null) throw new Error("CLAIM-GENERATION-REQUIRED");
+  if (!Number.isInteger(generation) || generation < 1) throw new Error("CLAIM-GENERATION-INVALID");
+  if (claim.generation !== generation) throw new Error("CLAIM-GENERATION-STALE");
+}
+
+async function mutateOwnedClaim({ project, id, claimId, owner, role, generation }, operation) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
@@ -135,13 +167,23 @@ async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
     if (!(await exists(claimPath))) throw new Error(`No hay claim activo para ${id}`);
     const claim = await readJson(claimPath);
     if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error("El claim no pertenece al solicitante");
-    if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro y requiere recovery");
+    if (role !== undefined && claim.role !== role) throw new Error("CLAIM-ROLE-MISMATCH");
+    const expiresAt = Date.parse(claim.expires_at);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new Error("El claim expiro y requiere recovery");
+    assertClaimGeneration(claim, generation);
     return operation({ root, paths, claimPath, claim });
   });
 }
 
-export async function heartbeatClaim({ project = ".", id, claimId, owner, ttlSeconds = 900 }) {
-  return mutateOwnedClaim({ project, id, claimId, owner }, async ({ claimPath, claim }) => {
+export async function heartbeatClaim({ project = ".", id, claimId, owner, role, generation, ttlSeconds = 900 }) {
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
+  return mutateOwnedClaim({ project, id, claimId, owner, role, generation }, async ({ root, claimPath, claim }) => {
+    const { item } = await getWorkItem(root, id);
+    const phaseItem = { ...item, status: claim.previous_status };
+    if (!roleAllowedForPhase(phaseItem, claim.role)) throw new Error("CLAIM-ROLE-INVALID");
+    if (claim.role === "debugger" && !debuggerEscalationEnabled(await historyFor(root, id))) {
+      throw new Error("CLAIM-DEBUGGER-NOT-ENABLED");
+    }
     const at = new Date();
     const next = { ...claim, heartbeat_at: at.toISOString(), expires_at: new Date(at.getTime() + ttlSeconds * 1000).toISOString(), generation: claim.generation + 1 };
     await writeJsonAtomic(claimPath, next);
@@ -149,8 +191,8 @@ export async function heartbeatClaim({ project = ".", id, claimId, owner, ttlSec
   });
 }
 
-export async function releaseClaim({ project = ".", id, claimId, owner }) {
-  return mutateOwnedClaim({ project, id, claimId, owner }, async ({ paths, claimPath, claim }) => {
+export async function releaseClaim({ project = ".", id, claimId, owner, role, generation }) {
+  return mutateOwnedClaim({ project, id, claimId, owner, role, generation }, async ({ paths, claimPath, claim }) => {
     await mkdir(paths.recovery, { recursive: true });
     const releasedPath = join(paths.recovery, `${Date.now()}-${id}-released.json`);
     await rename(claimPath, releasedPath);
@@ -165,13 +207,16 @@ export async function listClaims(project = ".") {
   return withLock(harnessPaths(root).locks, "control", () => activeClaims(harnessPaths(root)));
 }
 
-export async function requireExecutionClaim(project, id, { claimId, owner, role } = {}) {
+export async function requireExecutionClaim(project, id, { claimId, owner, role, generation } = {}) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
   const claim = await readJson(join(harnessPaths(root).claims, `${item.id}.json`)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) throw new Error("EXECUTION-CLAIM-REQUIRED");
   if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
-  if (claim.work_item_id !== item.id || !allowedRole(item, claim.role)) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
+  try { assertClaimGeneration(claim, generation); } catch (error) { throw new Error(`EXECUTION-${error.message}`); }
+  const phaseItem = item.status === "IN_PROGRESS" ? { ...item, status: claim.previous_status } : item;
+  if (claim.work_item_id !== item.id || !roleAllowedForPhase(phaseItem, claim.role)) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
+  if (claim.role === "debugger" && !debuggerEscalationEnabled(await historyFor(root, id))) throw new Error("EXECUTION-CLAIM-DEBUGGER-NOT-ENABLED");
   if (JSON.stringify(claim.write_set) !== JSON.stringify(item.write_set) && claim.write_set.length) throw new Error("EXECUTION-WRITE-SET-DRIFT");
   return { item, claim };
 }

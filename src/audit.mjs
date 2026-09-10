@@ -8,18 +8,22 @@ import { RETIRED_ROLE_IDS } from "./roles.mjs";
 import { getWorkItem } from "./work-items.mjs";
 import { generateCurrent } from "./handoff.mjs";
 import { verifyFindings } from "./findings.mjs";
+import { requireExecutionClaim } from "./claims.mjs";
 
 function qualityRunPassed(run) {
   return run.ok === true && Array.isArray(run.results) && run.results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status) && entry.exit_code === 0);
 }
 
-export async function createAuditReceipt({ project = ".", id, auditorAgent, verdict, runId, qualityPlan, evidence = [], head = "HEAD", reason = "" }) {
+export async function createAuditReceipt({ project = ".", id, auditorAgent, claimId, claimGeneration, verdict, runId, qualityPlan, evidence = [], head = "HEAD", reason = "" }) {
   assertString(auditorAgent, "auditor-agent");
   assertString(runId, "run-id");
   if (!new Set(["PASS", "FAIL", "BLOCKED"]).has(verdict)) throw new Error("verdict debe ser PASS, FAIL o BLOCKED");
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
   if (item.status !== "AWAITING_AUDIT") throw new Error(`${id} no espera auditoria`);
+  const { claim } = await requireExecutionClaim(root, id, {
+    claimId, owner: auditorAgent, role: "auditor", generation: claimGeneration,
+  });
   const history = await readHistory(root, id);
   const developer = [...(history?.events ?? [])].reverse().find((event) => ["developer", "product-designer", ...RETIRED_ROLE_IDS].includes(event.role));
   if (!developer) throw new Error("No existe ejecución candidata de developer/maintainer");
@@ -40,6 +44,8 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     const currentCandidate = candidate(root, head);
     if (sha256(plan.head) !== sha256(currentCandidate) || sha256(run.candidate) !== sha256(currentCandidate)) throw new Error("AUDIT-PLAN-RUN-CANDIDATE-MISMATCH");
     if (run.binding_unchanged !== true || run.agent_id !== auditorAgent) throw new Error("AUDIT-RUN-IDENTITY-OR-BINDING-MISMATCH");
+    if (run.claim?.claim_id !== claim.claim_id || run.claim?.generation !== claim.generation
+      || run.claim?.owner !== claim.owner || run.claim?.role !== "auditor") throw new Error("AUDIT-RUN-CLAIM-BINDING-MISMATCH");
     if (run.role !== "auditor" || run.work_item_id !== id || run.quality_plan_sha256 !== sha256(await readFile(planAbsolute))) {
       throw new Error("Ejecución de quality plan no pertenece a este auditor/candidato");
     }
@@ -78,7 +84,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     run_id: runId,
     candidate: auditedCandidate,
     developer: { agent_id: developer.agent_id, run_id: developer.run_id },
-    auditor: { agent_id: auditorAgent },
+    auditor: { agent_id: auditorAgent, claim_id: claim.claim_id, claim_generation: claim.generation },
     verdict,
     quality_plan: { path: planPath, sha256: sha256(await readFile(planAbsolute)) },
     quality_run: qualityRun,
@@ -96,7 +102,8 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   const path = join(directory, `${runId}.json`);
   if (await exists(path)) throw new Error(`Audit receipt ya existe: ${path}`);
   await writeJsonAtomic(path, receipt);
-  await recordHistory({ project: root, id, role: "auditor", outcome: verdict, runId, agentId: auditorAgent, reason, evidence: [planPath, ...evidence] });
+  await recordHistory({ project: root, id, role: "auditor", outcome: verdict, runId, agentId: auditorAgent,
+    claimId: claim.claim_id, claimGeneration: claim.generation, reason, evidence: [planPath, ...evidence] });
   await generateCurrent(root);
   return { path, receipt };
 }
@@ -119,6 +126,10 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
     else {
       const value = await readJson(run);
       if (sha256(value.candidate) !== sha256(actual) || value.agent_id !== receipt.body.auditor.agent_id || value.binding_unchanged !== true) errors.push("quality run candidato/identidad/binding no coincide");
+      if (value.claim?.claim_id !== receipt.body.auditor.claim_id
+        || value.claim?.generation !== receipt.body.auditor.claim_generation
+        || value.claim?.owner !== receipt.body.auditor.agent_id
+        || value.claim?.role !== "auditor") errors.push("quality run claim binding no coincide");
       const passed = qualityRunPassed(value);
       if (receipt.body.verdict === "PASS" && !passed) errors.push("PASS no corresponde a Quality Run exitoso");
       if (receipt.body.verdict !== "PASS" && passed) errors.push(`${receipt.body.verdict} no corresponde a Quality Run fallido o bloqueado`);

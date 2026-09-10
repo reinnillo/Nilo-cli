@@ -25,7 +25,11 @@ async function fixture() {
 async function executionIdentity(root, id) {
   await addWorkItem({ project: root, id, goal: `Verificar frontera de ejecución ${id}`, risk: "low", acceptance: ["fail closed"], tests: ["node --test"] });
   const claim = await claimWorkItem({ project: root, id, owner: "security-fixture", role: "developer" });
-  return { claimId: claim.claim_id, owner: claim.owner };
+  return {
+    claimId: claim.claim_id,
+    claimGeneration: claim.generation,
+    owner: claim.owner
+  };
 }
 
 function isolatedRunner(result = {}) {

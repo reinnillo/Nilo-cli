@@ -158,7 +158,7 @@ function expandSelection(plan, additional) {
 }
 
 export async function executeQualityPlan({ project = ".", qualityPlan, role = "developer", runId, additionalJustifications = [], budgetJustification = null,
-  executionApproval, executionRunner, executionRunnerName = null, claimId, owner, grant, authority }) {
+  executionApproval, executionRunner, executionRunnerName = null, claimId, claimGeneration, owner, grant, authority }) {
   if (!new Set(["developer", "auditor"]).has(role)) throw new Error("quality:run role debe ser developer o auditor");
   const root = await resolveProject(project);
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
@@ -179,10 +179,11 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const config = await readHarnessConfig(root);
   const effectiveRunner = executionRunner ?? await configuredQualityRunner(root, executionRunnerName);
   const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId,
-    runner: effectiveRunner, claimId, owner, grant, authority });
+    runner: effectiveRunner, claimId, claimGeneration, owner, grant, authority });
   const expectedRole = role === "auditor" ? "auditor" : null;
   const { requireExecutionClaim } = await import("./claims.mjs");
-  await requireExecutionClaim(root, plan.work_item_id, { claimId: executionContext.approval.claim_id, owner: executionContext.approval.owner, role: expectedRole });
+  await requireExecutionClaim(root, plan.work_item_id, { claimId: executionContext.approval.claim_id,
+    owner: executionContext.approval.owner, role: expectedRole, generation: executionContext.approval.claim_generation });
   const runPlan = { ...plan, evidence_context: { ...plan.evidence_context, execution_binding: observedBinding,
     runner_fingerprint: sha256({ name: effectiveRunner?.name ?? "unisolated", config: config.execution ?? {},
       operations: [...executionContext.operations.values()] }) } };
@@ -271,7 +272,10 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   }
   const bindingUnchanged = canonicalJson(observedBinding) === canonicalJson(gitBinding(root));
   const report = { schema_version: "1.4.0", candidate: plan.head, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
-    agent_id: executionContext.approval.owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
+    agent_id: executionContext.approval.owner,
+    claim: { claim_id: executionContext.approval.claim_id, generation: executionContext.approval.claim_generation,
+      owner: executionContext.approval.owner, role },
+    ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
     // El auditor tiene que poder distinguir un PASS aislado de uno que no lo
     // estuvo. Sin esto habria que deducirlo recibo a recibo.

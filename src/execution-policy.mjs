@@ -56,14 +56,14 @@ export function validateReleaseOperation(root, operation, candidate) {
   return { tag: binding.tag, commit_sha: binding.commit_sha, kind: binding.kind, remote: binding.remote ?? null };
 }
 
-export async function authorizeOperation({ root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate, ownerPolicy = null }) {
-  const { claim } = await requireExecutionClaim(root, workItemId, { claimId, owner });
+export async function authorizeOperation({ root, workItemId, claimId, claimGeneration, owner, operation, runner, envelope, authority, candidate, ownerPolicy = null }) {
+  const { claim } = await requireExecutionClaim(root, workItemId, { claimId, owner, generation: claimGeneration });
   await confinedPath(root, operation.cwd);
   const kind = operation.execution_class ?? "sensitive";
   if (!["local", "operational", "sensitive", "release"].includes(kind)) throw new Error("EXECUTION-CLASS-INVALID");
   if (kind === "release") {
     const release = validateReleaseOperation(root, operation, candidate);
-    return { mode: "release-owner-approval-required", claim_id: claim.claim_id, human_authenticated: false, release };
+    return { mode: "release-owner-approval-required", claim_id: claim.claim_id, claim_generation: claim.generation, human_authenticated: false, release };
   }
   let connector = null;
   if (kind !== "local") {
@@ -75,7 +75,7 @@ export async function authorizeOperation({ root, workItemId, claimId, owner, ope
   // Only a host-owned runner can make these claims trustworthy. The ordinary
   // in-process CLI explicitly does not provide an adversarial trust boundary.
   if (kind === "local" && runner?.enforces_network === true && runner?.isolates_credentials === true && runner?.confines_workspace === true && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist.length) {
-    return { mode: "unit-local-isolated", claim_id: claim.claim_id, human_authenticated: false,
+    return { mode: "unit-local-isolated", claim_id: claim.claim_id, claim_generation: claim.generation, human_authenticated: false,
       network_enforced: true, enforcement_verified: true };
   }
   // Carril `record-only`: proceso local aprobado, con el aislamiento registrado
@@ -95,7 +95,7 @@ export async function authorizeOperation({ root, workItemId, claimId, owner, ope
   // al aislamiento: solo clase `local`, red restringida y sin heredar entorno.
   if (kind === "local" && ownerPolicy?.unisolated_local === true
     && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist.length) {
-    return { mode: "local-owner-approved-unisolated", claim_id: claim.claim_id, human_authenticated: false,
+    return { mode: "local-owner-approved-unisolated", claim_id: claim.claim_id, claim_generation: claim.generation, human_authenticated: false,
       network_enforced: false, enforcement_verified: false,
       warning: "network enforcement was not verified; local process was allowed by explicit owner approval" };
   }
@@ -104,6 +104,7 @@ export async function authorizeOperation({ root, workItemId, claimId, owner, ope
   if (!Array.isArray(grant.operation_hashes) || !grant.operation_hashes.includes(sha256(operationScope(operation)))) throw new Error("GRANT-OPERATION-MISMATCH");
   if (kind === "sensitive" && (grant.single_use !== true || grant.candidate_sha256 !== sha256(candidate) || runner?.external_authority !== true || typeof authority?.consumeGrant !== "function")) throw new Error("SENSITIVE-EXTERNAL-BROKER-REQUIRED");
   if (!runner?.enforces_network && !(kind === "local" && grant.allow_unisolated_local === true)) throw new Error("NETWORK-ISOLATION-REQUIRED");
-  return { mode: kind === "local" ? "local-explicit-unisolated" : kind, grant_id: grant.id, connector: connector?.receipt ?? null,
+  return { mode: kind === "local" ? "local-explicit-unisolated" : kind, claim_id: claim.claim_id, claim_generation: claim.generation,
+    grant_id: grant.id, connector: connector?.receipt ?? null,
     human_authenticated: false, authority: "host-supplied-key; same-user-key-is-not-human-authentication" };
 }

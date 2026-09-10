@@ -5,7 +5,8 @@ import { assertString, canonicalJson, readJson, writeJsonAtomic } from "./json.m
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { discoverKnowledge } from "./knowledge.mjs";
 import { getWorkItem, listWorkItems } from "./work-items.mjs";
-import { listClaims } from "./claims.mjs";
+import { listClaims, debuggerEscalationEnabled, roleAllowedForPhase } from "./claims.mjs";
+import { readHistory } from "./history.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { executionDoctor } from "./execution.mjs";
 import { connectorDoctor } from "./connectors.mjs";
@@ -34,6 +35,23 @@ async function readDirectory(path) {
     values.push(await readJson(join(path, name)));
   }
   return values;
+}
+
+function delegationMatchesCurrentPhase(delegation, item, history, activeClaim) {
+  const phase = delegation.phase;
+  if (!phase) return false;
+  if (phase.history_events !== (history?.events?.length ?? 0)
+    || phase.last_event_id !== (history?.events?.at(-1)?.event_id ?? null)
+    || phase.cycles !== (history?.counters?.cycles ?? 0)) return false;
+  const status = activeClaim && item.status === "IN_PROGRESS" ? activeClaim.previous_status : item.status;
+  const phaseItem = { ...item, status };
+  if (phase.status !== status || !roleAllowedForPhase(phaseItem, delegation.to_role)) return false;
+  if (delegation.to_role === "debugger" && !debuggerEscalationEnabled(history)) return false;
+  if (activeClaim && (activeClaim.owner !== delegation.agent_id || activeClaim.role !== delegation.to_role)) return false;
+  if (delegation.claim_binding && (!activeClaim
+    || activeClaim.claim_id !== delegation.claim_binding.claim_id
+    || activeClaim.generation !== delegation.claim_binding.generation)) return false;
+  return true;
 }
 
 export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents = false, workItemId } = {}) {
@@ -105,11 +123,35 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
   if (!(await exists(sessionPath))) throw new Error(`Sesión inexistente: ${sessionId}`);
   const session = await readJson(sessionPath);
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
-  if (mode === "background" && !session.supports_subagents) {
+  if (!session.supports_subagents) {
     throw new Error(`DELEGATION-BLOCKED provider=${session.provider} capability=subagents`);
   }
   const { item } = await getWorkItem(root, id);
   if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
+  const activeClaim = (await listClaims(root)).find((claim) => claim.work_item_id === id) ?? null;
+  const phaseItem = activeClaim && item.status === "IN_PROGRESS"
+    ? { ...item, status: activeClaim.previous_status }
+    : item;
+  if (!roleAllowedForPhase(phaseItem, role)) throw new Error(`Rol ${role} no puede delegarse desde ${phaseItem.status}`);
+  const history = await readHistory(root, id);
+  if (role === "debugger" && !debuggerEscalationEnabled(history)) {
+    throw new Error(`${id} no habilita debugger: requiere 3 FAIL de auditor y decisión BLOCKED del orchestrator`);
+  }
+  const existing = await readDirectory(paths.delegations);
+  for (const entry of existing.filter((delegation) => delegation.work_item_id === id && delegation.status === "DISPATCHED")) {
+    if (delegationMatchesCurrentPhase(entry, item, history, activeClaim)) {
+      throw new Error(`${id} ya tiene una delegación DISPATCHED; no se puede revivir ni duplicar`);
+    }
+    await writeJsonAtomic(join(paths.delegations, `${entry.delegation_id}.json`), {
+      ...entry,
+      status: "STALE",
+      invalidated_at: new Date().toISOString(),
+      invalidated_reason: "phase-claim-or-history-drift",
+    });
+  }
+  if (activeClaim && (activeClaim.owner !== agentId || activeClaim.role !== role)) {
+    throw new Error(`${id} tiene claim vigente de ${activeClaim.owner}/${activeClaim.role}; la delegación sería inconsistente`);
+  }
   // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.
   const skill = await resolveSkillDecision({ project: root, decision: skillDecision, provider: session.provider, permissions });
   const delegation = {
@@ -127,6 +169,18 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
     permissions: [...new Set(permissions)].sort(),
     skill_decision: skill,
     role_profile: providerRoleProfile(session.provider, role),
+    phase: {
+      status: phaseItem.status,
+      history_events: history?.events?.length ?? 0,
+      last_event_id: history?.events?.at(-1)?.event_id ?? null,
+      cycles: history?.counters?.cycles ?? 0,
+    },
+    claim_binding: activeClaim ? {
+      claim_id: activeClaim.claim_id,
+      generation: activeClaim.generation,
+      owner: activeClaim.owner,
+      role: activeClaim.role,
+    } : null,
     status: skill.mode === "request" ? "BLOCKED" : "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };
@@ -144,6 +198,46 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
   if (!(await exists(path))) throw new Error(`Delegación inexistente: ${delegationId}`);
   const current = await readJson(path);
   if (current.status !== "DISPATCHED") throw new Error("La delegación ya fue completada");
+  const { item } = await getWorkItem(root, current.work_item_id);
+  const history = await readHistory(root, current.work_item_id);
+  const phase = current.phase;
+  const sameCursor = phase
+    && phase.history_events === (history?.events?.length ?? 0)
+    && phase.last_event_id === (history?.events?.at(-1)?.event_id ?? null)
+    && phase.cycles === (history?.counters?.cycles ?? 0);
+  const eventsSinceDispatch = (history?.events ?? []).slice(phase?.history_events ?? 0);
+  const completionEvent = eventsSinceDispatch.at(-1);
+  const completedByHistory = eventsSinceDispatch.length === 1
+    && completionEvent.role === current.to_role
+    && completionEvent.agent_id === current.agent_id
+    && completionEvent.work_item_id === current.work_item_id
+    && completionEvent.to === item.status
+    && completionEvent.claim?.claim_id;
+  const enteredProgress = item.status === "IN_PROGRESS"
+    && new Set(["READY", "BLOCKED", "AWAITING_SECURITY_RETEST"]).has(phase?.status);
+  if ((!sameCursor && !completedByHistory)
+    || (sameCursor && item.status !== phase?.status && !enteredProgress)) {
+    throw new Error(`La delegación ${delegationId} quedó obsoleta por cambio de fase o historial`);
+  }
+  const activeClaim = (await listClaims(root)).find((claim) => claim.work_item_id === current.work_item_id);
+  const activePhaseItem = activeClaim && item.status === "IN_PROGRESS"
+    ? { ...item, status: activeClaim.previous_status }
+    : item;
+  if (!completedByHistory && !roleAllowedForPhase(activePhaseItem, current.to_role)) {
+    throw new Error(`La delegación ${delegationId} quedó obsoleta: ${current.to_role} no puede completar desde ${activePhaseItem.status}`);
+  }
+  if (!completedByHistory && current.to_role === "debugger" && !debuggerEscalationEnabled(history)) {
+    throw new Error(`La delegación ${delegationId} de debugger no está habilitada`);
+  }
+  if (!activeClaim && !completedByHistory) throw new Error(`La delegación ${delegationId} no tiene claim vigente ni resultado ligado`);
+  if (activeClaim && (activeClaim.owner !== current.agent_id || activeClaim.role !== current.to_role)) {
+    throw new Error(`La delegación ${delegationId} no coincide con el claim vigente`);
+  }
+  const effectiveClaim = activeClaim ?? completionEvent?.claim;
+  if (current.claim_binding && (effectiveClaim?.claim_id !== current.claim_binding.claim_id
+    || effectiveClaim?.generation !== current.claim_binding.generation)) {
+    throw new Error(`La delegación ${delegationId} quedó obsoleta por cambio de claim o generación`);
+  }
   const next = { ...current, status: outcome, evidence, completed_at: new Date().toISOString() };
   await writeJsonAtomic(path, next);
   return next;
