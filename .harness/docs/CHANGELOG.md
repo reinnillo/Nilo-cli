@@ -26,24 +26,6 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
-## 2.7.3
-
-- **`completeDelegation` dejaba delegaciones obsoletas `DISPATCHED` para siempre.** Lanzaba al detectar
-  fase/claim/historial desincronizado sin persistir la invalidacion primero, asi que `createDelegation` la
-  veia "vigente" y bloqueaba cualquier reemplazo — un claim abandonado sin evento de historial dejaba la unit
-  sin salida (`STALE-DELEGATION-DISPATCHED-DEADLOCK`). Ahora persiste `status: "STALE"` con motivo antes de
-  lanzar, en cada rama de obsolescencia.
-- Confirmado por auditoria independiente que `CLAIM-BINDING-OPTIONAL-BYPASS` (generation de claim opcional en
-  rutas productivas) y `DEBUGGER-DECISION-SEQUENCE-REPLAY` (rehabilitar debugger con un BLOCKED tardio no
-  ligado al tercer FAIL) ya estaban cerrados por el trabajo previo de 2.7.3; se corrigieron ademas 12 pruebas
-  regresadas (`claimGeneration` faltante, y un test de perfiles Codex que asumia 7 delegaciones simultaneas
-  sobre una unit READY, invalido desde el guard de una sola delegacion `DISPATCHED`).
-- **Nota de proceso:** esta unit no pudo cerrarse por el flujo normal de auditoria del Harness en esta
-  maquina — el retest automatizado que exige `finding:resolve` no pudo correr (`npm.cmd` no es invocable con
-  `shell:false` en Windows; el runner Docker existe pero no esta configurado). Se publico con evidencia de
-  dos revisiones adversariales independientes y `node --test` 224/224, dejando los findings `OPEN` en vez de
-  fabricar una resolucion. Ver RELEASES.md para el detalle.
-
 ## 2.5.0
 
 **Una unit de `planner` o `architect` en riesgo alto no tenia ninguna ruta hacia DONE.** Hallazgo de un
