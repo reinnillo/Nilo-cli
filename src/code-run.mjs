@@ -89,10 +89,11 @@ const JSON_SECRET_KEYS = `${SECRET_KEYS}|authorization`;
  * la evidencia útil. El separador usa `[ \t]` y no `\s` para que un
  * `Authorization:` sin valor no se coma la línea siguiente.
  *
- * Límite conocido: en un `Digest` con parámetros
- * (`Digest username="u", response="h"`) sólo se consume hasta la primera
- * comilla; el resto son pares `clave=valor` que esta red no cubre.
+ * Digest necesita una pasada previa: sus parámetros contienen comillas que no
+ * delimitan la cabecera. El patrón consume la lista RFC de auth-param completa
+ * y deja fuera la comilla del argumento shell que pueda envolverla.
  */
+const DIGEST_AUTHORIZATION_VALUE = /\b(authorization)([ \t]*[:=][ \t]*)digest[ \t]+[!#$%&'*+\-.^_`|~0-9A-Za-z]+[ \t]*=[ \t]*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:[ \t]*,[ \t]*[!#$%&'*+\-.^_`|~0-9A-Za-z]+[ \t]*=[ \t]*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[!#$%&'*+\-.^_`|~0-9A-Za-z]+))*/gi;
 const AUTHORIZATION_VALUE = /\b(authorization)([ \t]*[:=][ \t]*)[^\r\n"']*/gi;
 
 /**
@@ -107,6 +108,7 @@ export function redactSecrets(text) {
   // `:`), así que la función sigue siendo idempotente.
   return text
     .replace(new RegExp(`("(?:${JSON_SECRET_KEYS})"\\s*:\\s*")[^"]*(")`, "gi"), "$1[REDACTADO]$2")
+    .replace(DIGEST_AUTHORIZATION_VALUE, "$1$2[REDACTADO]")
     .replace(AUTHORIZATION_VALUE, "$1$2[REDACTADO]")
     .replace(new RegExp(`\\b(${SECRET_KEYS})(\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;]+)`, "gi"), "$1$2[REDACTADO]");
 }

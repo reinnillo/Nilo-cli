@@ -509,6 +509,9 @@ test("la redaccion no filtra la credencial de ningun esquema de Authorization", 
     ["ApiKey", "k-9f8e7d6c5b4a3210"],
     ["Digest", "ZGlnZXN0LWNyZWRlbmNpYWw"],
   ];
+  const digestParametrizado = 'Authorization: Digest username="digest-user-7", realm="internal-realm-9", '
+    + 'nonce="nonce-secret-17", uri="/private/report-29", response="response-secret-31"';
+  const secretosDigest = ["digest-user-7", "internal-realm-9", "nonce-secret-17", "/private/report-29", "response-secret-31"];
   // Aserciones de NO-FUGA. `Authorization: [REDACTADO] dXNlcjpwYXNz` lleva la
   // marca y filtra igual, asi que buscar [REDACTADO] no prueba nada; es peor
   // que no redactar, porque la marca afirma una redaccion que no ocurrio.
@@ -519,12 +522,17 @@ test("la redaccion no filtra la credencial de ningun esquema de Authorization", 
     // La firma no cambia y la funcion se aplica en varios puntos: idempotente.
     assert.equal(redactSecrets(salida), salida);
   }
+  const digestRedactado = redactSecrets(digestParametrizado);
+  assert.equal(digestRedactado, "Authorization: [REDACTADO]");
+  for (const secreto of secretosDigest) assert.doesNotMatch(digestRedactado, literal(secreto));
 
   // El valor termina en la comilla que lo cierra, no al final de la linea: el
   // resto (URL, codigo HTTP) es evidencia util y sobrevive.
   assert.equal(redactSecrets('{"authorization": "Basic dXNlcjpwYXNz"}'), '{"authorization": "[REDACTADO]"}');
   assert.equal(redactSecrets('curl -H "Authorization: Basic dXNlcjpwYXNz" https://api.example.com'),
     'curl -H "Authorization: [REDACTADO]" https://api.example.com');
+  assert.equal(redactSecrets(`curl -H '${digestParametrizado}' https://api.example.com`),
+    "curl -H 'Authorization: [REDACTADO]' https://api.example.com");
   // Un `Authorization:` sin valor no se come la linea siguiente.
   assert.equal(redactSecrets("Authorization: Basic dXNlcjpwYXNz\nHost: api.example.com"),
     "Authorization: [REDACTADO]\nHost: api.example.com");
@@ -544,11 +552,14 @@ test("la redaccion no filtra la credencial de ningun esquema de Authorization", 
     checkResults: [{ check: CHECK, status: "PASS" }],
     runCommand: ejecutorFalso({ exitCode: 1,
       stdout: 'curl -H "Authorization: ApiKey k-9f8e7d6c5b4a3210" https://api.example.com',
-      stderr: `Authorization: Token sk-live-AbCdEf0123456789XYZ\n${traza}` }) });
+      stderr: `${digestParametrizado}\nAuthorization: Token sk-live-AbCdEf0123456789XYZ\n${traza}` }) });
 
   const persistido = JSON.stringify(await readCodeRun(data.root, inicial.unit_id));
   for (const [esquema, credencial] of credenciales) {
     assert.doesNotMatch(persistido, literal(credencial), `${esquema} sobrevive en el run persistido`);
+  }
+  for (const secreto of secretosDigest) {
+    assert.doesNotMatch(persistido, literal(secreto), `Digest parametrizado sobrevive en el run persistido: ${secreto}`);
   }
   const comando = fallado.rounds[0].audit.commands[0];
   assert.match(comando.stdout, /api\.example\.com/, "la URL sigue siendo legible");
