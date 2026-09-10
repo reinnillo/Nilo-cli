@@ -4,7 +4,7 @@
 DOC-ID: DOC-CHANGELOG
 STATUS: ACTIVE
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-09-06
+LAST-VERIFIED: 2026-09-10
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
 
@@ -25,6 +25,49 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 ## Proposito
 
 Cambios observables por version.
+
+## 2.8.0
+
+**El developer recibia una unit en prosa y habia que confiar en que respetara su alcance.** El work-item
+declara riesgo, write-set y aceptacion como texto: sirve para gobernar, no para implementar. Un agente que
+tiene que inferir el contrato falla justo donde un modelo pequenio falla mas.
+
+Se anade una capa aditiva `code:*` que no toca work-items, history, claims, quality ni execution:
+
+- `src/code-unit.mjs`: la Unit de codigo declara `objective`, `scope` (`read_paths`, `write_paths`,
+  `forbidden_paths`, `max_files_changed`), `contract` (entradas, salidas, invariantes, casos borde),
+  `implementation_guidance` y `acceptance` (`checks` + `test_command`). `validateCodeUnit` acumula todos
+  los errores y rechaza lo ambiguo con `CODE-UNIT-INVALID`.
+- `src/code-run.mjs`: maquina de estados persistida en `.harness/runtime/code-runs/<UNIT>.json`:
+  `PENDING -> DEVELOPING -> AUDITING -> COMPLETED | DEVELOPING | ESCALATED -> DEBUGGING -> AUDITING | FAILED | COMPLETED`.
+  Cada ronda guarda prompt, respuesta, diff, reporte del auditor, comandos con salida y exit code,
+  timestamp y modelo.
+- El diff se verifica **programaticamente** contra el alcance. Una infraccion llega a `AUDITING` como FAIL
+  con diagnostico preciso y **sin gastar** el `test_command`: medir una suite sobre un diff que ya incumple
+  el contrato da un veredicto ambiguo si pasa.
+- El reporte FAIL del auditor exige check, esperado, observado, evidencia, restriccion y recomendacion.
+  `"arregla los tests"` esta rechazado por codigo.
+- El brief de una ronda posterior lleva la unit, el diff previo y el ultimo reporte estructurado. Nunca la
+  transcripcion anterior: reenviar la conversacion hace que el implementador defienda su intento en vez de
+  leer el diagnostico, y no cabe en una ventana pequenia.
+- Maximo de rondas como **parametro** (`--max-rounds`, por defecto 3), no como configuracion:
+  `validate` tiene una allow-list cerrada de claves de `config.json` y el schema es
+  `additionalProperties: false`, asi que anadir una clave rompia `validate` en todo proyecto instalado.
+- Nueve comandos `code:unit:validate` y `code:run:start|show|brief|develop|audit|debug:open|debug|log`.
+
+Evidencia: `npm test` 253/253 (linea base 218). Dos auditorias independientes sobre la capa; la primera
+devolvio FAIL con cuatro hallazgos `DIRECT-CANDIDATE` sobre 236 pruebas en verde, y todos se corrigieron:
+la redaccion de `Authorization: Bearer` era inalcanzable por orden de reglas y el token sobrevivia;
+`src/**/*.mjs` no casaba con `src/index.mjs` y marcaba violacion de alcance sobre un cambio legitimo;
+`code:run:start` sobrescribia la evidencia del run anterior; y la redaccion no cubria `assumptions` ni los
+campos del reporte. Una segunda auditoria encontro ademas que el veredicto de una ronda podia estamparse
+sobre otra y cerrar el run sin auditar la ultima entrega (`CODE-RUN-ROUND-MOVED`), y que la fuga de
+credencial seguia abierta para todo esquema distinto de `Bearer`.
+
+Un corpus de 22 formas reales de `write_paths` (Node/ESM, monorepo, Next.js con parentesis y corchetes
+literales, dotfiles, Windows) revelo tres falsos positivos mas —`a/**/**/b`, patron terminado en `/`, y
+`*/**` que evadia la guarda de repositorio entero— y dejo la expansion de llaves (`{ts,tsx}`) como rechazo
+explicito con la alternativa en el mensaje, en vez de un patron que no casa con nada y bloquea en silencio.
 
 ## 2.5.0
 

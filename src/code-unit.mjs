@@ -1,0 +1,373 @@
+import { scopedRelativePath } from "./paths.mjs";
+
+/**
+ * Unit de código: el contrato que recibe un implementador antes de tocar nada.
+ *
+ * La unit de trabajo (`work-items`) declara riesgo, write-set y aceptación en
+ * prosa; sirve para gobernar, no para implementar. Lo que falta cuando se
+ * delega la implementación a un agente es lo que aquí se exige: qué entra, qué
+ * sale, qué invariantes no pueden romperse y qué comprobación decide si está
+ * hecho. Sin eso el auditor no tiene contra qué comparar y el reporte degenera
+ * en "no funciona".
+ *
+ * Por eso la validación acumula todos los errores en vez de fallar en el
+ * primero: quien escribe la unit la corrige de una pasada, y una unit a medias
+ * no llega nunca al implementador.
+ */
+
+export const CODE_UNIT_SCHEMA_VERSION = "1.0.0";
+
+const UNIT_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+
+/**
+ * `parseCommand` vive en `execution.mjs` junto al carril gobernado entero
+ * (claims, políticas de red, resolución de ejecutable, spawn). Importarlo sólo
+ * para tokenizar arrastraría esa cadena a la validación de la unit, que debe
+ * poder correr sin proyecto ni IO. Aquí se rechaza la sintaxis de shell por
+ * patrón; la tokenización real la sigue haciendo el ejecutor.
+ */
+const SHELL_SYNTAX = /[|&;<>$`\n\r\0]/;
+
+/**
+ * Un write-set que abarca el repositorio entero no acota nada: no es alcance.
+ *
+ * La comparación se hace sobre la forma normalizada (`normalizeGlob`), porque
+ * si no bastaba con escribir el mismo alcance de otra manera para esquivar la
+ * guarda: `**\/**` y `**` nombran lo mismo, y `*\/**` nombra todo lo que vive
+ * dentro de cualquier directorio, que en un repositorio real es el repositorio.
+ * Un corpus de formas reales encontró justo esa evasión.
+ */
+const WHOLE_REPOSITORY = new Set([".", "./", "*", "**", "**/*", "./**", "./*", "./**/*", "*/**", "*/**/*"]);
+
+/**
+ * La expansión de llaves (`src/**\/*.{ts,tsx}`) no está soportada, y no puede
+ * fallar en silencio. Escapada como literal, un patrón así no nombra ningún
+ * fichero real: la unit parece válida, pasa la revisión y luego bloquea todo
+ * cambio como "fuera del write-set". Se rechaza en la revisión, nombrando la
+ * alternativa: una entrada por alternativa.
+ */
+const BRACE_SYNTAX = /[{}]/;
+
+function braceAlternatives(pattern) {
+  const parts = /^([^{}]*)\{([^{}]+)\}([^{}]*)$/.exec(pattern);
+  if (!parts) return [];
+  return parts[2].split(",").map((option) => `${parts[1]}${option.trim()}${parts[3]}`).filter((entry) => entry.trim());
+}
+
+const SHAPE = Object.freeze({
+  "": ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"],
+  objective: ["outcome", "non_goals"],
+  scope: ["read_paths", "write_paths", "forbidden_paths", "max_files_changed"],
+  contract: ["inputs", "outputs", "invariants", "edge_cases"],
+  implementation_guidance: ["required", "forbidden", "references"],
+  acceptance: ["checks", "test_command"],
+});
+
+function objectAt(value, label, errors) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    errors.push(`${label || "la unit"} debe ser un objeto`);
+    return null;
+  }
+  const allowed = SHAPE[label] ?? [];
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) errors.push(`${label ? `${label}.` : ""}${key} es una clave desconocida`);
+  }
+  return value;
+}
+
+function textAt(value, label, minimum, errors) {
+  if (typeof value !== "string" || value.trim().length < minimum) {
+    errors.push(`${label} debe ser texto de al menos ${minimum} caracteres útiles`);
+    return null;
+  }
+  return value.trim();
+}
+
+function repeated(list) {
+  const seen = new Set();
+  const twice = new Set();
+  for (const value of list) {
+    if (seen.has(value)) twice.add(value);
+    else seen.add(value);
+  }
+  return [...twice];
+}
+
+function textListAt(value, label, minimum, errors) {
+  if (!Array.isArray(value)) {
+    errors.push(`${label} debe ser una lista de textos no vacíos`);
+    return [];
+  }
+  const list = [];
+  value.forEach((entry, index) => {
+    if (typeof entry !== "string" || !entry.trim()) errors.push(`${label}[${index}] debe ser texto no vacío`);
+    else list.push(entry.trim());
+  });
+  if (list.length < minimum) errors.push(`${label} exige al menos ${minimum} entrada${minimum === 1 ? "" : "s"}`);
+  for (const duplicate of repeated(list)) errors.push(`${label} repite la entrada: ${duplicate}`);
+  return list;
+}
+
+function pathListAt(value, label, minimum, errors) {
+  if (!Array.isArray(value)) {
+    errors.push(`${label} debe ser una lista de rutas relativas al proyecto`);
+    return [];
+  }
+  const list = [];
+  value.forEach((entry, index) => {
+    try {
+      const path = scopedRelativePath(entry, `${label}[${index}]`);
+      if (BRACE_SYNTAX.test(path)) {
+        const alternatives = braceAlternatives(path);
+        errors.push(`${label}[${index}] usa expansión de llaves, sintaxis no soportada por el alcance: ${path}`
+          + `; declara una entrada por alternativa`
+          + (alternatives.length ? ` (${alternatives.join(" y ")})` : ""));
+      }
+      list.push(path);
+    } catch (error) {
+      errors.push(error.message);
+    }
+  });
+  if (list.length < minimum) errors.push(`${label} exige al menos ${minimum} ruta${minimum === 1 ? "" : "s"}`);
+  for (const duplicate of repeated(list)) errors.push(`${label} repite la ruta: ${duplicate}`);
+  return list;
+}
+
+/**
+ * Forma canónica de un patrón antes de traducirlo.
+ *
+ * Dos escrituras distintas del mismo alcance tienen que decidir igual, y las
+ * dos que un corpus de formas reales encontró rotas son las que aquí se
+ * arreglan:
+ *
+ * - Barra final (`src/**\/`). El escritor la pone para decir "el directorio";
+ *   sin normalizar exige un nombre vacío detrás y no nombra NADA, así que todo
+ *   cambio dentro del write-set se reporta como violación. La rama sin comodín
+ *   ya la recortaba, de modo que esto sólo extiende una regla existente.
+ * - `**` repetido (`a/**\/**\/b`). Cada `**` absorbe cero o más segmentos, así
+ *   que la repetición es redundante; sin colapsarla cada `/**\/` aportaba una
+ *   barra obligatoria y `a/b` dejaba de casar.
+ *
+ * Colapsar y recortar nunca amplía el conjunto de rutas más allá de lo que la
+ * forma equivalente ya autorizaba: `a/**\/**\/b` pasa a decidir como `a/**\/b`.
+ */
+function normalizeGlob(glob) {
+  const trimmed = glob.replace(/\/+$/, "");
+  if (!trimmed.includes("**")) return trimmed;
+  return trimmed
+    .split("/")
+    .filter((segment, index, all) => !(segment === "**" && all[index - 1] === "**"))
+    .join("/");
+}
+
+/**
+ * Coincidencia de una ruta contra un patrón de alcance.
+ *
+ * Un patrón sin comodines nombra un fichero o un directorio; el segundo caso es
+ * el habitual en un write-set (`src`), así que un prefijo de directorio cuenta
+ * como coincidencia y `src2/x` no se cuela por comparación de cadenas.
+ */
+export function pathMatchesPattern(path, pattern) {
+  const value = String(path ?? "").replaceAll("\\", "/");
+  const glob = normalizeGlob(String(pattern ?? "").replaceAll("\\", "/"));
+  if (!value || !glob) return false;
+  if (value === glob) return true;
+  if (!/[*?]/.test(glob)) return value.startsWith(`${glob.replace(/\/+$/, "")}/`);
+  // `**` entre barras absorbe CERO o mas segmentos: `src/**/*.mjs` nombra
+  // tambien `src/index.mjs`, que es lo que produce cualquier glob estandar.
+  // Traducirlo como `.*` deja la barra intermedia literal y exige al menos un
+  // directorio, asi que `/**/` y un `**/` inicial llevan sentinel propio,
+  // distinto del de `**` suelto, y se marcan antes de escapar. El `**` suelto
+  // (`src/**`, `**`) conserva su traduccion.
+  const expression = glob
+    .replace(/^\*\*\//, "\u0002")
+    .replaceAll("/**/", "\u0001")
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replaceAll("**", "\u0000")
+    .replaceAll("*", "[^/]*")
+    .replaceAll("?", "[^/]")
+    .replaceAll("\u0000", ".*")
+    .replaceAll("\u0001", "(?:/.*)?/")
+    .replaceAll("\u0002", "(?:.*/)?");
+  return new RegExp(`^${expression}$`).test(value);
+}
+
+/**
+ * Prefijo estático de un patrón: la parte de directorio anterior al primer
+ * comodín. Sirve para preguntar "¿dónde vive lo que este write autoriza?" sin
+ * montar un motor de subsunción de globs.
+ */
+function staticPrefix(pattern) {
+  const wildcard = pattern.search(/[*?]/);
+  if (wildcard === -1) return pattern;
+  const head = pattern.slice(0, wildcard);
+  const cut = head.lastIndexOf("/");
+  return cut === -1 ? "" : head.slice(0, cut);
+}
+
+/**
+ * Un forbidden que recorta un write no es ambigüedad sino la forma normal de
+ * acotar: `src/**` menos `src/migrations/**` dice exactamente lo que el autor
+ * quiere y prohibirlo dejaba `forbidden_paths` sin uso posible. La precedencia
+ * no está en duda —`verifyDiffScope` da siempre la palabra al forbidden—, así
+ * que sólo queda contradicción cuando el write nace muerto: el mismo patrón en
+ * ambas listas, o un forbidden que se traga todo lo que el write autorizaba.
+ *
+ * La comprobación es por prefijo estático, no exhaustiva. Un solapamiento total
+ * que no detecte no abre un hueco: en verificación el forbidden vuelve a ganar
+ * ruta a ruta, y lo peor que ocurre es que la unit muera en la auditoría en vez
+ * de en la revisión.
+ */
+function forbiddenCancelsWrite(write, forbidden) {
+  if (write === forbidden) return true;
+  const prefix = staticPrefix(write);
+  return Boolean(prefix) && pathMatchesPattern(prefix, forbidden);
+}
+
+function reviewScope(scope, errors) {
+  const value = objectAt(scope, "scope", errors) ?? {};
+  const readPaths = pathListAt(value.read_paths, "scope.read_paths", 1, errors);
+  const writePaths = pathListAt(value.write_paths, "scope.write_paths", 1, errors);
+  const forbiddenPaths = pathListAt(value.forbidden_paths, "scope.forbidden_paths", 0, errors);
+  const maximum = value.max_files_changed;
+  if (!Number.isInteger(maximum) || maximum < 1 || maximum > 200) {
+    errors.push("scope.max_files_changed debe ser un entero entre 1 y 200");
+  }
+  for (const write of writePaths) {
+    if (WHOLE_REPOSITORY.has(normalizeGlob(write))) {
+      errors.push(`scope.write_paths abarca todo el repositorio: ${write}`);
+    }
+    for (const forbidden of forbiddenPaths) {
+      if (forbiddenCancelsWrite(write, forbidden)) {
+        errors.push(`scope.forbidden_paths ${forbidden} anula por completo scope.write_paths ${write}`);
+      }
+    }
+  }
+  return { read_paths: readPaths, write_paths: writePaths, forbidden_paths: forbiddenPaths, max_files_changed: maximum };
+}
+
+function reviewGuidance(guidance, errors) {
+  const value = objectAt(guidance, "implementation_guidance", errors) ?? {};
+  const required = textListAt(value.required, "implementation_guidance.required", 0, errors);
+  const forbidden = textListAt(value.forbidden, "implementation_guidance.forbidden", 0, errors);
+  const references = textListAt(value.references, "implementation_guidance.references", 0, errors);
+  for (const entry of required) {
+    if (forbidden.includes(entry)) {
+      errors.push(`implementation_guidance exige y prohíbe lo mismo: ${entry}`);
+    }
+  }
+  return { required, forbidden, references };
+}
+
+function reviewAcceptance(acceptance, errors) {
+  const value = objectAt(acceptance, "acceptance", errors) ?? {};
+  const checks = textListAt(value.checks, "acceptance.checks", 1, errors);
+  const command = textAt(value.test_command, "acceptance.test_command", 1, errors);
+  if (command && SHELL_SYNTAX.test(command)) errors.push("acceptance.test_command no puede usar shell");
+  return { checks, test_command: command };
+}
+
+/**
+ * Revisa una unit de código sin lanzar. Devuelve la unit normalizada sólo
+ * cuando no queda ningún error: media unit normalizada es peor que ninguna.
+ */
+export function reviewCodeUnit(value) {
+  const errors = [];
+  const root = objectAt(value, "", errors);
+  if (!root) return { ok: false, errors, unit: null };
+
+  const id = typeof root.id === "string" && UNIT_ID.test(root.id.trim()) ? root.id.trim() : null;
+  if (!id) errors.push("id debe seguir el formato de unit: mayúsculas, dígitos, punto, guion o guion bajo (3-80)");
+  const title = textAt(root.title, "title", 8, errors);
+
+  const objective = objectAt(root.objective, "objective", errors) ?? {};
+  const outcome = textAt(objective.outcome, "objective.outcome", 12, errors);
+  const nonGoals = textListAt(objective.non_goals, "objective.non_goals", 0, errors);
+
+  const scope = reviewScope(root.scope, errors);
+
+  const contractValue = objectAt(root.contract, "contract", errors) ?? {};
+  const contract = {
+    inputs: textListAt(contractValue.inputs, "contract.inputs", 0, errors),
+    outputs: textListAt(contractValue.outputs, "contract.outputs", 1, errors),
+    invariants: textListAt(contractValue.invariants, "contract.invariants", 1, errors),
+    edge_cases: textListAt(contractValue.edge_cases, "contract.edge_cases", 0, errors),
+  };
+
+  const guidance = reviewGuidance(root.implementation_guidance, errors);
+  const acceptance = reviewAcceptance(root.acceptance, errors);
+
+  if (errors.length) return { ok: false, errors, unit: null };
+  return {
+    ok: true,
+    errors,
+    unit: {
+      id,
+      title,
+      objective: { outcome, non_goals: nonGoals },
+      scope,
+      contract,
+      implementation_guidance: guidance,
+      acceptance,
+    },
+  };
+}
+
+export function validateCodeUnit(value) {
+  const review = reviewCodeUnit(value);
+  if (!review.ok) throw new Error(`CODE-UNIT-INVALID: ${review.errors.join("; ")}`);
+  return review.unit;
+}
+
+function changedPathOf(entry) {
+  if (typeof entry === "string") return entry.replaceAll("\\", "/");
+  if (entry && typeof entry.path === "string") return entry.path.replaceAll("\\", "/");
+  return null;
+}
+
+/**
+ * Comprueba un diff contra el alcance declarado. Función pura: recibe rutas ya
+ * observadas y devuelve violaciones con `expected` y `observed` concretos,
+ * porque el auditor las emite tal cual y "fuera de alcance" sin ruta no es un
+ * diagnóstico.
+ */
+export function verifyDiffScope(changedPaths, scope) {
+  const paths = [...new Set((changedPaths ?? []).map(changedPathOf).filter(Boolean))];
+  const writePaths = scope?.write_paths ?? [];
+  const forbiddenPaths = scope?.forbidden_paths ?? [];
+  const maximum = scope?.max_files_changed;
+  const violations = [];
+  for (const path of paths) {
+    const forbidden = forbiddenPaths.find((pattern) => pathMatchesPattern(path, pattern));
+    // Gana la restricción más grave: una ruta prohibida no se reporta además
+    // como "fuera del write-set", que suena a descuido y no a violación.
+    if (forbidden) {
+      violations.push({
+        kind: "forbidden-path",
+        path,
+        expected: `ninguna ruta dentro de forbidden_paths: ${forbiddenPaths.join(", ")}`,
+        observed: path,
+        detail: `${path} cae en el patrón prohibido ${forbidden}`,
+      });
+      continue;
+    }
+    if (!writePaths.some((pattern) => pathMatchesPattern(path, pattern))) {
+      violations.push({
+        kind: "outside-write-paths",
+        path,
+        expected: `sólo rutas dentro de write_paths: ${writePaths.join(", ")}`,
+        observed: path,
+        detail: `${path} no coincide con ningún patrón de write_paths`,
+      });
+    }
+  }
+  if (Number.isInteger(maximum) && paths.length > maximum) {
+    violations.push({
+      kind: "max-files-changed",
+      expected: `como máximo ${maximum} archivos modificados`,
+      observed: `${paths.length} archivos modificados`,
+      detail: `rutas observadas: ${paths.join(", ")}`,
+    });
+  }
+  return { ok: violations.length === 0, changed_count: paths.length, violations };
+}

@@ -4,10 +4,52 @@
 DOC-ID: DOC-STATUS
 STATUS: RELEASED
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-09-05
+LAST-VERIFIED: 2026-09-10
 ```
 
 ## CURRENT
+
+- Candidato de integración vigente: capa `code:*`, unit `CODE-UNIT-DEV-AUDIT-DEBUG`, riesgo critical,
+  auditada PASS. Ejecuta trabajo de código mediante units restringidas y un flujo persistido
+  developer → auditor → debugger. Es aditiva: no altera work-items, history, claims, quality ni execution.
+- Alcance real del candidato:
+  - `src/code-unit.mjs`: modelo de Unit de código (`objective`, `scope`, `contract`,
+    `implementation_guidance`, `acceptance`); `validateCodeUnit` acumula todos los errores y rechaza
+    units ambiguas con `CODE-UNIT-INVALID`; `pathMatchesPattern` y `verifyDiffScope`.
+  - `src/code-run.mjs`: máquina de estados persistida en `.harness/runtime/code-runs/<UNIT>.json`
+    con estados `PENDING`, `DEVELOPING`, `AUDITING`, `ESCALATED`, `DEBUGGING`, `COMPLETED` y `FAILED`
+    (`PENDING → DEVELOPING → AUDITING`; desde `AUDITING`: `COMPLETED`, vuelta a `DEVELOPING` o
+    `ESCALATED → DEBUGGING → AUDITING`; salidas terminales `FAILED` y `COMPLETED`).
+    Cada ronda persiste prompt, respuesta, diff, reporte del auditor, comandos con
+    salida y exit code, timestamp y modelo. Log estructurado en
+    `.harness/runtime/code-runs/logs/<UNIT>.jsonl` limitado a los campos `ts`, `unit_id`, `run_id`,
+    `round`, `state`, `agent`, `agent_id`, `model`, `event` y `result`: sin prompts ni salidas.
+  - `src/cli.mjs`: nueve comandos `code:unit:validate`, `code:run:start|show|brief|develop|audit|debug:open|debug|log`.
+  - `src/paths.mjs`: `codeRuns`.
+- Máximo de rondas: parámetro `--max-rounds`, por defecto 3. No es configuración: `src/validate.mjs`
+  mantiene una allow-list cerrada de claves de `config.json` y `templates/harness/config.schema.json` es
+  `additionalProperties: false`, de modo que añadir una clave rompería `validate` en todos los proyectos
+  instalados.
+- El comando de aceptación se ejecuta por el carril gobernado existente (`execution:plan` →
+  `execution:approve --allow-unisolated-local --apply` → recibo), con runner inyectable para pruebas.
+- Unit de seguimiento `CODE-RUN-AUDIT-INTEGRITY`, riesgo high: cerró dos hallazgos derivados de la
+  auditoría. (1) Ventana de concurrencia de `auditRound`: el veredicto de una ronda podía estamparse sobre
+  otra y cerrar el run sin auditar la última entrega; ahora se captura la identidad de la entrega auditada y
+  se re-verifica dentro del lock, rechazando con `CODE-RUN-ROUND-MOVED` sin escribir nada. (2) Fuga de
+  credencial en `Authorization` con esquema distinto de `Bearer`.
+- Nada de este trabajo está commiteado: el árbol de trabajo está sucio a propósito y no hay tag ni publicación.
+- Limitación conocida — endurecimiento pendiente en `src/code-unit.mjs`, derivado de la segunda auditoría y
+  **sin unit responsable todavía**: `a/**/**/b` no casa, un patrón terminado en `/` no nombra nada y
+  `WHOLE_REPOSITORY` es evadible con `*/**`. Los tres fallan cerrados —deniegan de más, nunca de menos—,
+  por eso no bloquean.
+- Limitación conocida — la redacción de secretos es por patrón, no exhaustiva. No cubre `Cookie: session=...`,
+  credenciales en URL (`https://user:pass@host`) ni los parámetros entrecomillados de `Authorization: Digest`.
+- Limitación conocida — los ficheros JSON de entrada de la CLI (`--unit`, `--response`, `--check-results`,
+  `--diagnosis`) se resuelven relativos al proyecto y entran en el diff del árbol de trabajo, por lo que
+  pueden producir un FAIL de alcance espurio si no se commitean antes. **Sin unit responsable todavía.**
+- Limitación global (sin cambios): `project-harness validate` sigue fallando por findings históricos y
+  cardinalidad de units activas. Es salud global con `candidate_effect: none` y no prueba un fallo de este
+  candidato.
 
 - Candidato de integración: `RELEASE-2.1.0`, versión local `2.1.0`; sin commit, tag, tarball ni publicación.
 - `execution:plan --execution-class release` documenta bindings exactos para tag o GitHub Release y exige
@@ -80,6 +122,16 @@ LAST-VERIFIED: 2026-09-05
   ningún Quality Run/Plan falso para simular una auditoría que no ocurrió.
 - CI en GitHub Actions del PR `#2` reporta `FAILURE` en los 6 jobs de la matriz, cada uno con `steps: []`
   (0 a 8 segundos) — firma del bloqueo de facturación/spending limit de la cuenta, no un fallo de pruebas.
+
+- **Capa `code:*` (`CODE-UNIT-DEV-AUDIT-DEBUG` y `CODE-RUN-AUDIT-INTEGRITY`), verificado 2026-09-10:**
+- `npm test`: PASS, 243/243 (línea base antes de este trabajo: 218).
+- `node --test test/code-unit.test.mjs`: PASS 10/10. `node --test test/code-run.test.mjs`: PASS 15/15.
+- `roles:doctor`: `ok: true`, 9 roles / 9 prompts / 18 profiles.
+- `git diff --check`: PASS.
+- Dos auditorías independientes sobre `CODE-UNIT-DEV-AUDIT-DEBUG`: la primera FAIL con 4 hallazgos
+  `DIRECT-CANDIDATE`, la segunda PASS tras la corrección. Ambas ejercieron la CLI end-to-end, incluido el
+  carril de ejecución gobernado real.
+- Sin dependencias nuevas; `package.json`, `.harness/config.json` y `.harness/manifest.json` intactos.
 
 ## DECISIONES APROBADAS
 

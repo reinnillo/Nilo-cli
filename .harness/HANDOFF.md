@@ -1,33 +1,34 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: DEPLOY-2.0.2-SERVER
+WORK-ITEM: CODE-RUN-AUDIT-INTEGRITY
 STATUS: AWAITING_AUDIT
 RISK: high
 HUMAN-GATE: none
 
 ## Objetivo
 
-Actualizar el launcher Project Harness del usuario alex en ssh.reinnillo.com desde el checkout 8dbf01b
+Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer
 
 ## Read-set
 
-- `remote/ssh.reinnillo.com/home/alex/.local/lib/node_modules/portable-project-harness/**`
-- `remote/ssh.reinnillo.com/home/alex/HARNESS/**`
+- `src/**`
+- `test/**`
 
 ## Write-set
 
-- `remote/ssh.reinnillo.com/home/alex/.local/bin/project-harness`
-- `remote/ssh.reinnillo.com/home/alex/.local/lib/node_modules/portable-project-harness/**`
+- `src/code-run.mjs`
+- `test/code-run.test.mjs`
 
 ## Aceptación
 
-- `El launcher /home/alex/.local/bin/project-harness reporta Project Harness 2.0.2`
-- `La ayuda del launcher corresponde a Project Harness 2.0.2`
+- `auditRound rechaza con CODE-RUN-ROUND-MOVED si la ronda resuelta dentro del lock no es la misma sobre la que se calculo el veredicto`
+- `redactSecrets no deja pasar la credencial en Authorization con esquema Basic, Token, ApiKey o Digest`
+- `npm test pasa sin regresion sobre la linea base de 241`
 
 ## Pruebas
 
-- `/home/alex/.local/bin/project-harness --version`
-- `/home/alex/.local/bin/project-harness --help`
+- `node --test test/code-run.test.mjs`
+- `npm test`
 
 ## Documentación mínima
 

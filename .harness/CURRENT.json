@@ -1,13 +1,13 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-09-05T22:45:44.870Z",
+  "updated_at": "2026-09-10T18:15:03.054Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
   "status": "AWAITING_AUDIT",
-  "goal": "Actualizar el launcher Project Harness del usuario alex en ssh.reinnillo.com desde el checkout 8dbf01b",
+  "goal": "Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer",
   "human_gate": null,
-  "work_item_id": "DEPLOY-2.0.2-SERVER"
+  "work_item_id": "CODE-RUN-AUDIT-INTEGRITY"
 }

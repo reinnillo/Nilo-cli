@@ -1,0 +1,617 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
+import { resolveProject } from "../src/paths.mjs";
+import {
+  DEFAULT_MAX_ROUNDS, auditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
+  recordDebuggerRound, recordDeveloperRound, redactSecrets, startCodeRun,
+} from "../src/code-run.mjs";
+
+async function fixture(name) {
+  const parent = await mkdtemp(join(tmpdir(), "harness-code-run-"));
+  const created = join(parent, name);
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Code" }));
+  await mkdir(join(created, "src"));
+  await writeFile(join(created, "src", "base.mjs"), "export const base = 1;\n", "utf8");
+  const git = (args) => execFileSync("git", args, { cwd: created, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  return { root: await resolveProject(created), cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+const unidad = (overrides = {}) => ({
+  id: "CODE-UNIT-DEMO",
+  title: "Anadir el helper de rutas",
+  objective: { outcome: "El helper normaliza las rutas del proyecto", non_goals: ["Tocar el CLI"] },
+  scope: { read_paths: ["src/**"], write_paths: ["src/**"], forbidden_paths: ["src/prohibido.mjs"], max_files_changed: 5 },
+  contract: { inputs: ["Una ruta como texto"], outputs: ["Una funcion normalizar exportada"],
+    invariants: ["No cambia la firma publica del modulo"], edge_cases: ["Ruta vacia"] },
+  implementation_guidance: { required: ["Reutilizar scopedRelativePath"], forbidden: ["Anadir dependencias"], references: ["src/paths.mjs"] },
+  acceptance: { checks: ["La suite del helper termina en verde"], test_command: "node --version" },
+  ...overrides,
+});
+
+const CHECK = "La suite del helper termina en verde";
+
+function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "" } = {}) {
+  const calls = [];
+  const run = async ({ root, command, argv }) => {
+    calls.push({ root, command, argv });
+    return { exit_code: exitCode, stdout, stderr, started_at: new Date(Date.now() - 5).toISOString(),
+      finished_at: new Date().toISOString(), enforcement: null };
+  };
+  run.calls = calls;
+  return run;
+}
+
+const fallo = (check = CHECK) => ({
+  check,
+  status: "FAIL",
+  expected: "el modulo exporta normalizar() y devuelve rutas con separador /",
+  observed: "el modulo no exporta normalizar(): la importacion devuelve undefined",
+  evidence: "node --test test/helper.test.mjs linea 12: TypeError normalizar is not a function",
+  constraint: "contract.outputs exige una funcion normalizar exportada",
+  recommendation: "exporta normalizar() desde src/feature.mjs y cubre el caso de ruta vacia",
+});
+
+const respuesta = (files) => ({
+  summary: `Implementado el helper en ${files.join(", ")} sin tocar nada mas`,
+  files_changed: files,
+  assumptions: ["La ruta siempre llega como texto"],
+});
+
+async function entregar(root, id, files, { agentId = "dev-1", model = "modelo-x" } = {}) {
+  for (const file of files) await writeFile(join(root, file), `export const x = "${file}";\n`, "utf8");
+  return recordDeveloperRound({ project: root, id, agentId, model, response: respuesta(files) });
+}
+
+/** Lleva un run hasta ESCALATED consumiendo todo el presupuesto con FAIL reales. */
+async function escalar(root, { maxRounds = 3 } = {}) {
+  const documento = await startCodeRun({ project: root, unit: unidad(), maxRounds });
+  const ejecutor = ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" });
+  for (let ronda = 1; ronda <= maxRounds; ronda += 1) {
+    await entregar(root, documento.unit_id, [`src/feature${ronda}.mjs`]);
+    await auditRound({ project: root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
+      checkResults: [fallo()], runCommand: ejecutor });
+  }
+  return { id: documento.unit_id, ejecutor };
+}
+
+test("la maquina de estados solo acepta las transiciones legales", () => {
+  assert.equal(nextState("PENDING", "start", { round: 0, maxRounds: 3 }), "DEVELOPING");
+  assert.equal(nextState("DEVELOPING", "develop", { round: 1, maxRounds: 3 }), "AUDITING");
+  assert.equal(nextState("AUDITING", "audit-pass", { round: 1, maxRounds: 3 }), "COMPLETED");
+  assert.equal(nextState("AUDITING", "audit-fail", { round: 1, maxRounds: 3 }), "DEVELOPING");
+  assert.equal(nextState("AUDITING", "audit-fail", { round: 3, maxRounds: 3 }), "ESCALATED");
+  assert.equal(nextState("ESCALATED", "open-debug", { round: 3, maxRounds: 3 }), "DEBUGGING");
+  assert.equal(nextState("DEBUGGING", "debug-retry", { round: 3, maxRounds: 3 }), "AUDITING");
+  assert.equal(nextState("DEBUGGING", "debug-fail", { round: 3, maxRounds: 3 }), "FAILED");
+  assert.equal(nextState("DEBUGGING", "debug-complete", { round: 3, maxRounds: 3 }), "COMPLETED");
+
+  assert.throws(() => nextState("PENDING", "develop", { round: 1, maxRounds: 3 }),
+    /CODE-RUN-ILLEGAL-TRANSITION: PENDING -> AUDITING/);
+  assert.throws(() => nextState("COMPLETED", "audit-fail", { round: 1, maxRounds: 3 }),
+    /CODE-RUN-ILLEGAL-TRANSITION: COMPLETED -> DEVELOPING/);
+  assert.throws(() => nextState("FAILED", "start", { round: 1, maxRounds: 3 }),
+    /CODE-RUN-ILLEGAL-TRANSITION: FAILED -> DEVELOPING/);
+  assert.throws(() => nextState("DEVELOPING", "audit-pass", { round: 1, maxRounds: 3 }),
+    /CODE-RUN-ILLEGAL-TRANSITION: DEVELOPING -> COMPLETED/);
+});
+
+test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", async (t) => {
+  const data = await fixture("exito"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  assert.equal(inicial.state, "DEVELOPING");
+  assert.equal(inicial.round, 1);
+  assert.equal(inicial.max_rounds, DEFAULT_MAX_ROUNDS);
+
+  const brief = await developerBrief({ project: data.root, id: inicial.unit_id });
+  assert.equal(brief.context.previous, null);
+  assert.ok(brief.context.allowed_read_files.includes("src/base.mjs"));
+  // Las prohibiciones del contrato van literalmente en el prompt.
+  assert.match(brief.prompt, /No modificar archivos fuera de write_paths\./);
+  assert.match(brief.prompt, /No cambiar dependencias, configuración, esquema ni contratos públicos\./);
+  assert.match(brief.prompt, /No ampliar el alcance\./);
+  assert.match(brief.prompt, /No declarar éxito sin entregar resumen, archivos modificados y supuestos\./);
+
+  const tras = await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  assert.equal(tras.state, "AUDITING");
+
+  const ejecutor = ejecutorFalso({ exitCode: 0, stdout: "todo verde" });
+  const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutor });
+  assert.equal(cerrado.state, "COMPLETED");
+
+  const persistido = await readCodeRun(data.root, inicial.unit_id);
+  const ronda = persistido.rounds[0];
+  assert.ok(ronda.developer.prompt.length > 100);
+  assert.equal(ronda.developer.model, "modelo-x");
+  assert.deepEqual(ronda.developer.response.files_changed, ["src/feature.mjs"]);
+  assert.deepEqual(ronda.developer.diff.changed_paths, ["src/feature.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+  assert.ok(Date.parse(ronda.developer.recorded_at) > 0);
+  assert.ok(Number.isInteger(ronda.developer.duration_ms));
+  assert.equal(ronda.audit.result, "PASS");
+  assert.equal(ronda.audit.model, "modelo-y");
+  assert.equal(ronda.audit.commands[0].exit_code, 0);
+  assert.deepEqual(ronda.audit.commands[0].argv, ["node", "--version"]);
+  assert.ok(Date.parse(ronda.audit.recorded_at) > 0);
+  assert.equal(ejecutor.calls.length, 1);
+});
+
+test("un FAIL devuelve la ronda al implementador con diff y reporte, sin la transcripcion anterior", async (t) => {
+  const data = await fixture("reintento"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const primera = await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const resumenRonda1 = primera.rounds[0].developer.response.summary;
+
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }) });
+  assert.equal(fallado.state, "DEVELOPING");
+  assert.equal(fallado.round, 2);
+
+  const brief = await developerBrief({ project: data.root, id: inicial.unit_id });
+  assert.equal(brief.context.unit.id, inicial.unit_id);
+  assert.equal(brief.context.previous.round, 1);
+  assert.deepEqual(brief.context.previous.diff.changed_paths, ["src/feature.mjs"]);
+  assert.equal(brief.context.previous.audit_report.failures[0].check, CHECK);
+  // Aislamiento de contexto: viaja el reporte, no la conversacion.
+  assert.deepEqual(Object.keys(brief.context.previous).sort(), ["audit_report", "diff", "round"]);
+  assert.equal(JSON.stringify(brief.context).includes(resumenRonda1), false);
+  assert.equal(brief.prompt.includes(resumenRonda1), false);
+  assert.equal(JSON.stringify(brief.context).includes(primera.rounds[0].developer.prompt), false);
+
+  await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+  const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
+    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso() });
+  assert.equal(cerrado.state, "COMPLETED");
+  assert.equal(cerrado.rounds.length, 2);
+});
+
+test("una violacion de alcance falla sin llegar a ejecutar el comando de aceptacion", async (t) => {
+  const data = await fixture("alcance"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  await mkdir(join(data.root, "docs"), { recursive: true });
+  const tras = await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "docs/NOTAS.md"]);
+  assert.equal(tras.state, "AUDITING", "una infraccion va igualmente a auditoria, como fallo");
+  assert.equal(tras.rounds[0].developer.scope_verification.ok, false);
+
+  const ejecutor = ejecutorFalso();
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutor });
+  assert.equal(ejecutor.calls.length, 0, "gastar la suite sobre un diff fuera de contrato mide otra cosa");
+  const auditoria = fallado.rounds[0].audit;
+  assert.equal(auditoria.result, "FAIL");
+  assert.deepEqual(auditoria.commands, []);
+  const violacion = auditoria.failures.find((entry) => entry.observed === "docs/NOTAS.md");
+  assert.equal(violacion.expected, "sólo rutas dentro de write_paths: src/**");
+  assert.match(violacion.recommendation, /revierte docs\/NOTAS\.md/);
+  assert.match(violacion.constraint, /write_paths: src\/\*\*/);
+  assert.match(violacion.evidence, /docs\/NOTAS\.md/);
+});
+
+test("agotar el presupuesto escala con dossier y abre la tarea de depuracion", async (t) => {
+  const data = await fixture("escalado"); t.after(data.cleanup);
+  const { id } = await escalar(data.root, { maxRounds: 3 });
+  const escalado = await readCodeRun(data.root, id);
+  assert.equal(escalado.state, "ESCALATED");
+  assert.equal(escalado.round, 3);
+  assert.equal(escalado.escalation.audit_reports.length, 3);
+  assert.equal(escalado.escalation.diffs.length, 3);
+  assert.ok(escalado.escalation.hypotheses.length > 0);
+  // Las hipotesis se derivan de la evidencia registrada, no se inventan.
+  assert.match(escalado.escalation.hypotheses[0].statement, new RegExp(CHECK));
+  assert.deepEqual(escalado.escalation.hypotheses[0].derived_from, ["round-1", "round-2", "round-3"]);
+  assert.ok(escalado.escalation.hypotheses.some((entry) => /exit code 1/.test(entry.statement)));
+  assert.ok(escalado.escalation.constraints.includes("write_paths: src/**"));
+  assert.ok(escalado.escalation.constraints.includes("invariante: No cambia la firma publica del modulo"));
+  assert.equal(escalado.escalation.scope_authorization, null);
+
+  const abierto = await openDebuggingTask({ project: data.root, id });
+  assert.equal(abierto.state, "DEBUGGING");
+  assert.equal(abierto.dossier.audit_reports.length, 3);
+
+  const terminado = await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "FAILED",
+    diagnosis: { cause: "El contrato de la unit es irrealizable con el write-set declarado",
+      minimal_reproduction: "node --test test/helper.test.mjs sobre el arbol actual",
+      proposed_change: "Redefinir la unit ampliando el write-set a test/**" } });
+  assert.equal(terminado.state, "FAILED");
+  assert.equal(terminado.debug_rounds[0].outcome, "FAILED");
+});
+
+test("el debugger sigue sujeto al alcance salvo autorizacion explicita", async (t) => {
+  const data = await fixture("depuracion"); t.after(data.cleanup);
+  const { id } = await escalar(data.root, { maxRounds: 2 });
+  await openDebuggingTask({ project: data.root, id });
+  await mkdir(join(data.root, "docs"), { recursive: true });
+  await writeFile(join(data.root, "docs", "NOTAS.md"), "# notas\n", "utf8");
+  const diagnosis = {
+    cause: "El helper falla porque la ruta vacia no se normaliza antes de comparar",
+    minimal_reproduction: "node -e importar el helper y llamar normalizar('')",
+    proposed_change: "Normalizar la ruta vacia a '.' antes de comparar prefijos",
+  };
+
+  await assert.rejects(() => recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis }),
+    /CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: docs\/NOTAS\.md/);
+  assert.equal((await readCodeRun(data.root, id)).state, "DEBUGGING", "un rechazo no mueve el estado");
+
+  const autorizado = await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis,
+    scopeAuthorization: { authorized_by: "orchestrator", reason: "La causa esta documentada fuera del write-set", paths: ["docs/**"] } });
+  assert.equal(autorizado.state, "AUDITING");
+  const ronda = autorizado.debug_rounds.at(-1);
+  assert.equal(ronda.scope_authorization.authorized_by, "orchestrator");
+  assert.deepEqual(ronda.scope_authorization.paths, ["docs/**"]);
+  assert.equal(autorizado.escalation.scope_authorization.authorized_by, "orchestrator");
+  // La vuelta del debugger no consume presupuesto de rondas.
+  assert.equal(autorizado.round, 2);
+
+  await assert.rejects(() => recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "FAILED",
+    diagnosis: { cause: "corta", minimal_reproduction: "x", proposed_change: "y" } }),
+  /CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta cause/);
+});
+
+test("el auditor rechaza un reporte vago o incompleto", async (t) => {
+  const data = await fixture("reporte"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const base = { project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutorFalso({ exitCode: 1 }) };
+
+  const sinEvidencia = { ...fallo() };
+  delete sinEvidencia.evidence;
+  await assert.rejects(() => auditRound({ ...base, checkResults: [sinEvidencia] }),
+    new RegExp(`CODE-AUDIT-REPORT-VAGUE: ${CHECK}: falta evidence`));
+
+  await assert.rejects(() => auditRound({ ...base, checkResults: [{ ...fallo(), recommendation: "arregla los tests" }] }),
+    /CODE-AUDIT-REPORT-VAGUE: .*recommendation no dice qué cambiar/);
+  await assert.rejects(() => auditRound({ ...base, checkResults: [{ ...fallo(), recommendation: "Revisar el codigo." }] }),
+    /CODE-AUDIT-REPORT-VAGUE/);
+
+  await assert.rejects(() => auditRound({ ...base, checkResults: [] }),
+    new RegExp(`CODE-AUDIT-CHECKS-INCOMPLETE: falta ${CHECK}`));
+  await assert.rejects(() => auditRound({ ...base, checkResults: [{ check: CHECK, status: "PASS" }, { check: "Otro check inventado", status: "PASS" }] }),
+    /CODE-AUDIT-CHECKS-INCOMPLETE: sobra Otro check inventado/);
+  await assert.rejects(() => auditRound({ ...base, checkResults: [{ check: CHECK, status: "PASS" }, { check: CHECK, status: "PASS" }] }),
+    new RegExp(`CODE-AUDIT-CHECKS-INCOMPLETE: sobra ${CHECK}`));
+
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING", "ningun rechazo persiste una auditoria");
+
+  // Un comando en rojo sin check en FAIL produce igualmente un fallo con evidencia real.
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
+    checkResults: [{ check: CHECK, status: "PASS" }],
+    runCommand: ejecutorFalso({ exitCode: 2, stdout: "", stderr: "AssertionError: esperado 1 y recibido 0" }) });
+  const sintetico = fallado.rounds[0].audit.failures[0];
+  assert.match(sintetico.observed, /exit code 2/);
+  assert.match(sintetico.evidence, /AssertionError: esperado 1 y recibido 0/);
+  assert.match(sintetico.recommendation, /node --version/);
+});
+
+test("el maximo de rondas es un parametro y por defecto son tres", async (t) => {
+  const data = await fixture("presupuesto"); t.after(data.cleanup);
+  assert.equal(DEFAULT_MAX_ROUNDS, 3);
+  const { id } = await escalar(data.root, { maxRounds: 2 });
+  const escalado = await readCodeRun(data.root, id);
+  assert.equal(escalado.max_rounds, 2);
+  assert.equal(escalado.state, "ESCALATED");
+  assert.equal(escalado.rounds.length, 2, "con dos rondas el segundo FAIL ya escala");
+
+  const otro = await fixture("presupuesto-defecto"); t.after(otro.cleanup);
+  assert.equal((await startCodeRun({ project: otro.root, unit: unidad() })).max_rounds, 3);
+  await assert.rejects(() => startCodeRun({ project: otro.root, unit: unidad(), maxRounds: 11 }),
+    /CODE-RUN-MAX-ROUNDS-INVALID/);
+  await assert.rejects(() => startCodeRun({ project: otro.root, unit: unidad() }), /CODE-RUN-ALREADY-ACTIVE/);
+});
+
+test("el log estructurado registra cada transicion y nunca lleva secretos", async (t) => {
+  const data = await fixture("logs"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [{ check: CHECK, status: "PASS" }],
+    runCommand: ejecutorFalso({ exitCode: 0, stdout: "conectado con api_key=SECRETO123 y token: SECRETO456" }) });
+
+  const eventos = await readCodeRunLog(data.root, inicial.unit_id);
+  assert.deepEqual(eventos.map((entry) => entry.event), ["create", "start", "developer-round", "audit-round"]);
+  for (const evento of eventos) {
+    assert.deepEqual(Object.keys(evento).sort(),
+      ["agent", "agent_id", "event", "model", "result", "round", "run_id", "state", "ts", "unit_id"]);
+    assert.equal(evento.unit_id, inicial.unit_id);
+  }
+  assert.equal(eventos.at(-1).agent, "auditor");
+  assert.equal(eventos.at(-1).result, "PASS");
+  assert.equal(eventos.at(-1).state, "COMPLETED");
+  assert.equal(eventos[2].agent, "developer");
+  assert.equal(eventos[2].round, 1);
+
+  const persistido = await readCodeRun(data.root, inicial.unit_id);
+  const salida = persistido.rounds[0].audit.commands[0].stdout;
+  assert.match(salida, /api_key=\[REDACTADO\]/);
+  assert.match(salida, /token: \[REDACTADO\]/);
+  assert.equal(salida.includes("SECRETO123"), false);
+  assert.equal(JSON.stringify(eventos).includes("SECRETO"), false, "el log no lleva salidas de comando");
+});
+
+const BINARIO = fileURLToPath(new URL("../bin/project-harness.mjs", import.meta.url));
+
+const literal = (value) => new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
+test("la redaccion no deja pasar el token detras de Authorization: Bearer", async (t) => {
+  const jwt = "eyJhbGciOiJIUzI1NiJ9.PAYLOAD.SIG";
+  const cabecera = `Authorization: Bearer ${jwt}`;
+  const curl = 'curl -H "Authorization: Bearer sk_live_ABCDEF" https://api.example.com';
+  const cuerpo = '{"authorization": "Bearer sk_live_ABCDEF"}';
+
+  // La asercion es de NO-FUGA: buscar solo [REDACTADO] es lo que dejo pasar el
+  // defecto, porque `Authorization: [REDACTADO] <token>` lleva la marca y
+  // filtra el secreto igual.
+  for (const [entrada, secreto] of [[cabecera, jwt], [curl, "sk_live_ABCDEF"], [cuerpo, "sk_live_ABCDEF"]]) {
+    const salida = redactSecrets(entrada);
+    assert.doesNotMatch(salida, literal(secreto), `el secreto sobrevive: ${salida}`);
+    assert.match(salida, /\[REDACTADO\]/);
+  }
+
+  // Las dos formas clave-valor que la suite ya cubria siguen redactadas.
+  assert.equal(redactSecrets("conectado con api_key=SECRETO123 y token: SECRETO456"),
+    "conectado con api_key=[REDACTADO] y token: [REDACTADO]");
+
+  // Y el no-fuga se comprueba tambien sobre lo persistido, no solo sobre la funcion.
+  const data = await fixture("bearer"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
+    checkResults: [{ check: CHECK, status: "PASS" }],
+    runCommand: ejecutorFalso({ exitCode: 0, stdout: `${curl}\n${cabecera}`, stderr: cuerpo }) });
+
+  const persistido = JSON.stringify(await readCodeRun(data.root, inicial.unit_id));
+  assert.doesNotMatch(persistido, literal("sk_live_ABCDEF"));
+  assert.doesNotMatch(persistido, literal("eyJhbGciOiJIUzI1NiJ9"));
+  // La evidencia util del fallo no desaparece: tailOf(stderr) sigue con texto.
+  const comando = (await readCodeRun(data.root, inicial.unit_id)).rounds[0].audit.commands[0];
+  assert.match(comando.stdout, /api\.example\.com/);
+  assert.match(comando.stderr, /\[REDACTADO\]/);
+});
+
+test("la redaccion cubre los supuestos y los cinco campos de detalle del auditor", async (t) => {
+  const data = await fixture("redaccion-detalle"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  await writeFile(join(data.root, "src", "feature.mjs"), "export const x = 1;\n", "utf8");
+  await recordDeveloperRound({ project: data.root, id: inicial.unit_id, agentId: "dev-1",
+    response: {
+      summary: "Implementado el helper leyendo la credencial del entorno",
+      files_changed: ["src/feature.mjs"],
+      assumptions: ["El entorno trae api_key=SECRETO123 y la cabecera Authorization: Bearer sk_live_ABCDEF"],
+    } });
+
+  const detalle = {
+    check: CHECK,
+    status: "FAIL",
+    expected: "responde 200 con la cabecera Authorization: Bearer sk_live_ABCDEF",
+    observed: "responde 401 y devuelve token: SECRETO456 en el cuerpo",
+    evidence: 'salida de curl -H "Authorization: Bearer sk_live_ABCDEF": HTTP/1.1 401',
+    constraint: "contract.invariants prohibe filtrar el valor api_key=SECRETO123",
+    recommendation: "sustituye api_key=SECRETO123 por una lectura del entorno y deja de registrarla",
+  };
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
+    checkResults: [detalle], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }) });
+
+  const registrado = fallado.rounds[0].audit.checks[0];
+  for (const campo of ["expected", "observed", "evidence", "constraint", "recommendation"]) {
+    assert.match(registrado[campo], /\[REDACTADO\]/, `${campo} sin redactar`);
+  }
+  // `check` y `files_changed` se comparan literalmente contra la unit y el diff:
+  // redactarlos romperia la cobertura y la verificacion de alcance.
+  assert.equal(registrado.check, CHECK);
+  assert.deepEqual(fallado.rounds[0].developer.response.files_changed, ["src/feature.mjs"]);
+  assert.match(fallado.rounds[0].developer.response.assumptions[0], /\[REDACTADO\]/);
+
+  const persistido = JSON.stringify(await readCodeRun(data.root, inicial.unit_id));
+  for (const secreto of ["SECRETO123", "SECRETO456", "sk_live_ABCDEF"]) {
+    assert.doesNotMatch(persistido, literal(secreto), `${secreto} sobrevive en el run persistido`);
+  }
+  // El brief de la ronda siguiente reenvia esos campos: tampoco ahi.
+  const brief = await developerBrief({ project: data.root, id: inicial.unit_id });
+  for (const secreto of ["SECRETO123", "SECRETO456", "sk_live_ABCDEF"]) {
+    assert.doesNotMatch(brief.prompt, literal(secreto));
+  }
+});
+
+test("reiniciar un run terminal archiva la evidencia anterior en vez de sobrescribirla", async (t) => {
+  const data = await fixture("archivo"); t.after(data.cleanup);
+  const { id } = await escalar(data.root, { maxRounds: 2 });
+  await openDebuggingTask({ project: data.root, id });
+  await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "FAILED",
+    diagnosis: { cause: "El contrato de la unit es irrealizable con el write-set declarado",
+      minimal_reproduction: "node --test test/helper.test.mjs sobre el arbol actual",
+      proposed_change: "Redefinir la unit ampliando el write-set a test/**" } });
+  const anterior = await readCodeRun(data.root, id);
+  assert.equal(anterior.state, "FAILED");
+  assert.equal(anterior.rounds.length, 2);
+
+  const reiniciado = await startCodeRun({ project: data.root, unit: unidad() });
+  assert.equal(reiniciado.unit_id, id, "el documento sigue direccionado por unit_id");
+  assert.notEqual(reiniciado.run_id, anterior.run_id);
+  assert.equal(reiniciado.rounds.length, 0);
+  assert.equal(reiniciado.debug_rounds.length, 0);
+  assert.equal(reiniciado.state, "DEVELOPING");
+
+  const archivado = join(data.root, ".harness", "runtime", "code-runs", "archive",
+    `${id}.${anterior.run_id}.json`);
+  const guardado = JSON.parse(await readFile(archivado, "utf8"));
+  assert.equal(guardado.run_id, anterior.run_id);
+  assert.equal(guardado.state, "FAILED");
+  assert.equal(guardado.rounds.length, 2, "las rondas del run anterior sobreviven");
+  assert.equal(guardado.debug_rounds.length, 1);
+  assert.equal(guardado.escalation.audit_reports.length, 2);
+  assert.equal(guardado.escalation.diffs.length, 2);
+  assert.ok(guardado.escalation.hypotheses.length > 0, "el dossier sobrevive");
+  assert.match(reiniciado.transitions[0].reason, literal(`archive/${id}.${anterior.run_id}.json`));
+
+  // Un run vivo sigue sin poder reiniciarse: archivar no relaja la guarda.
+  await assert.rejects(() => startCodeRun({ project: data.root, unit: unidad() }), /CODE-RUN-ALREADY-ACTIVE/);
+});
+
+test("code:run:debug expone en la CLI la autorizacion de alcance del orquestador", async (t) => {
+  const data = await fixture("cli-autorizacion"); t.after(data.cleanup);
+  const { id } = await escalar(data.root, { maxRounds: 2 });
+  await openDebuggingTask({ project: data.root, id });
+  await mkdir(join(data.root, "docs"), { recursive: true });
+  await writeFile(join(data.root, "docs", "NOTAS.md"), "# notas\n", "utf8");
+  await writeFile(join(data.root, "diagnostico.json"), JSON.stringify({
+    cause: "El helper falla porque la ruta vacia no se normaliza antes de comparar",
+    minimal_reproduction: "node -e importar el helper y llamar normalizar de vacio",
+    proposed_change: "Normalizar la ruta vacia antes de comparar prefijos",
+  }), "utf8");
+  await writeFile(join(data.root, "autorizacion.json"), JSON.stringify({
+    authorized_by: "orchestrator",
+    reason: "La causa esta documentada fuera del write-set declarado",
+    // Los propios ficheros de entrada de la CLI entran en el diff del arbol de
+    // trabajo, asi que van tambien en la autorizacion.
+    paths: ["docs/**", "diagnostico.json", "autorizacion.json"],
+  }), "utf8");
+
+  const cli = (args) => spawnSync(process.execPath, [BINARIO, ...args], { cwd: data.root, encoding: "utf8" });
+
+  const ayuda = cli(["--help"]);
+  assert.equal(ayuda.status, 0);
+  assert.match(ayuda.stdout, /code:run:debug .*--scope-authorization PATH/);
+
+  const sin = cli(["code:run:debug", "--project", data.root, "--id", id, "--agent-id", "dbg-1",
+    "--outcome", "AUDITING", "--diagnosis", "diagnostico.json"]);
+  assert.notEqual(sin.status, 0, "sin autorizacion el debugger sigue sujeto al alcance");
+  assert.match(`${sin.stdout}${sin.stderr}`, /CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED/);
+  assert.equal((await readCodeRun(data.root, id)).state, "DEBUGGING", "un rechazo no mueve el estado");
+
+  const con = cli(["code:run:debug", "--project", data.root, "--id", id, "--agent-id", "dbg-1",
+    "--outcome", "AUDITING", "--diagnosis", "diagnostico.json",
+    "--scope-authorization", "autorizacion.json"]);
+  assert.equal(con.status, 0, `${con.stdout}${con.stderr}`);
+
+  const documento = await readCodeRun(data.root, id);
+  assert.equal(documento.state, "AUDITING");
+  const ronda = documento.debug_rounds.at(-1);
+  assert.equal(ronda.outcome, "AUDITING");
+  assert.equal(ronda.scope_authorization.authorized_by, "orchestrator");
+  assert.deepEqual(ronda.scope_authorization.paths, ["docs/**", "diagnostico.json", "autorizacion.json"]);
+  assert.ok(Date.parse(ronda.scope_authorization.granted_at) > 0);
+  assert.ok(ronda.diff.changed_paths.includes("docs/NOTAS.md"), "toco una ruta fuera del write-set");
+  assert.ok(ronda.scope_used.write_paths.includes("docs/**"));
+  assert.equal(documento.escalation.scope_authorization.authorized_by, "orchestrator");
+});
+
+test("la redaccion no filtra la credencial de ningun esquema de Authorization", async (t) => {
+  const credenciales = [
+    ["Basic", "dXNlcjpwYXNz"],
+    ["Token", "sk-live-AbCdEf0123456789XYZ"],
+    ["ApiKey", "k-9f8e7d6c5b4a3210"],
+    ["Digest", "ZGlnZXN0LWNyZWRlbmNpYWw"],
+  ];
+  // Aserciones de NO-FUGA. `Authorization: [REDACTADO] dXNlcjpwYXNz` lleva la
+  // marca y filtra igual, asi que buscar [REDACTADO] no prueba nada; es peor
+  // que no redactar, porque la marca afirma una redaccion que no ocurrio.
+  for (const [esquema, credencial] of credenciales) {
+    const salida = redactSecrets(`Authorization: ${esquema} ${credencial}`);
+    assert.doesNotMatch(salida, literal(credencial), `${esquema} deja pasar la credencial: ${salida}`);
+    assert.equal(salida, "Authorization: [REDACTADO]");
+    // La firma no cambia y la funcion se aplica en varios puntos: idempotente.
+    assert.equal(redactSecrets(salida), salida);
+  }
+
+  // El valor termina en la comilla que lo cierra, no al final de la linea: el
+  // resto (URL, codigo HTTP) es evidencia util y sobrevive.
+  assert.equal(redactSecrets('{"authorization": "Basic dXNlcjpwYXNz"}'), '{"authorization": "[REDACTADO]"}');
+  assert.equal(redactSecrets('curl -H "Authorization: Basic dXNlcjpwYXNz" https://api.example.com'),
+    'curl -H "Authorization: [REDACTADO]" https://api.example.com');
+  // Un `Authorization:` sin valor no se come la linea siguiente.
+  assert.equal(redactSecrets("Authorization: Basic dXNlcjpwYXNz\nHost: api.example.com"),
+    "Authorization: [REDACTADO]\nHost: api.example.com");
+  // Efecto colateral resuelto: la palabra del esquema en prosa ya no se come la siguiente.
+  assert.equal(redactSecrets("bearer of the bad news"), "bearer of the bad news");
+
+  // `commandFailure` vive de `tailOf(stderr)`: la traza tiene que salir intacta.
+  const traza = ["AssertionError [ERR_ASSERTION]: esperado 1 y recibido 0",
+    "    at fichero:12:3", "tests 5 | pass 4 | fail 1"].join("\n");
+  assert.equal(redactSecrets(traza), traza, "la redaccion no puede destruir la evidencia del fallo");
+
+  // Y el no-fuga se comprueba tambien sobre lo persistido y sobre el fallo sintetico.
+  const data = await fixture("esquemas"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
+    checkResults: [{ check: CHECK, status: "PASS" }],
+    runCommand: ejecutorFalso({ exitCode: 1,
+      stdout: 'curl -H "Authorization: ApiKey k-9f8e7d6c5b4a3210" https://api.example.com',
+      stderr: `Authorization: Token sk-live-AbCdEf0123456789XYZ\n${traza}` }) });
+
+  const persistido = JSON.stringify(await readCodeRun(data.root, inicial.unit_id));
+  for (const [esquema, credencial] of credenciales) {
+    assert.doesNotMatch(persistido, literal(credencial), `${esquema} sobrevive en el run persistido`);
+  }
+  const comando = fallado.rounds[0].audit.commands[0];
+  assert.match(comando.stdout, /api\.example\.com/, "la URL sigue siendo legible");
+  const sintetico = fallado.rounds[0].audit.failures[0];
+  assert.match(sintetico.evidence, /AssertionError \[ERR_ASSERTION\]: esperado 1 y recibido 0/);
+  assert.match(sintetico.evidence, /at fichero:12:3/);
+  assert.match(sintetico.evidence, /tests 5 \| pass 4 \| fail 1/);
+});
+
+test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito", async (t) => {
+  const data = await fixture("carrera"); t.after(data.cleanup);
+  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+
+  // El hueco real: `auditRound` lee el documento y ejecuta el comando de
+  // aceptacion FUERA del lock, porque una suite de minutos dentro del lock
+  // bloquearia toda operacion sobre la unit. Aqui la auditoria de la ronda 1
+  // se queda dentro del comando mientras el run avanza a la ronda 2.
+  let soltar;
+  let entro;
+  const puerta = new Promise((resolve) => { soltar = resolve; });
+  const dentro = new Promise((resolve) => { entro = resolve; });
+  const lento = async () => {
+    entro();
+    await puerta;
+    return { exit_code: 0, stdout: "todo verde", stderr: "" };
+  };
+
+  const lenta = auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-LENTO",
+    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: lento });
+  await dentro;
+
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-RAPIDO",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }) });
+  assert.equal(fallado.state, "DEVELOPING");
+  assert.equal(fallado.round, 2);
+  await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
+
+  soltar();
+  await assert.rejects(lenta, (error) => {
+    assert.match(error.message, /^CODE-RUN-ROUND-MOVED: /);
+    // El mensaje dice que ronda se audito y cual esta activa.
+    assert.match(error.message, /se calculó sobre run [^,]+, ronda 1 del implementador/);
+    assert.match(error.message, /la entrega activa ahora es run [^,]+, ronda 2 del implementador/);
+    return true;
+  });
+
+  const persistido = await readCodeRun(data.root, inicial.unit_id);
+  assert.equal(persistido.state, "AUDITING", "el veredicto viejo no cierra el run");
+  assert.equal(persistido.round, 2);
+  assert.equal(persistido.rounds[1].audit, null, "la ronda 2 no se queda con la auditoria de la ronda 1");
+  assert.equal(persistido.rounds[0].audit.agent_id, "aud-RAPIDO", "la ronda 1 conserva su propio veredicto");
+  assert.equal(persistido.rounds[0].audit.result, "FAIL");
+  assert.equal(persistido.transitions.some((entry) => entry.to === "COMPLETED"), false);
+  // Ni auditoria parcial ni transicion: el rechazo tampoco deja evento en el log.
+  const eventos = await readCodeRunLog(data.root, inicial.unit_id);
+  assert.equal(eventos.filter((entry) => entry.event === "audit-round").length, 1);
+
+  // El auditor relee y audita la entrega que ahora esta activa; nada queda bloqueado.
+  const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-LENTO",
+    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso() });
+  assert.equal(cerrado.state, "COMPLETED");
+  assert.equal(cerrado.rounds[1].audit.agent_id, "aud-LENTO");
+  assert.equal(cerrado.rounds[1].audit.result, "PASS");
+});

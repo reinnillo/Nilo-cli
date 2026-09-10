@@ -31,8 +31,11 @@ import { filesystemDoctor } from "./filesystem-doctor.mjs";
 import { discoverLogs, buildLogRequest } from "./logs.mjs";
 import { importUsage, usageReport } from "./usage.mjs";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "./knowledge-facts.mjs";
+import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "./code-run.mjs";
+import { validateCodeUnit } from "./code-unit.mjs";
 import { readFile } from "node:fs/promises";
-import { sha256 } from "./json.mjs";
+import { readJson, sha256 } from "./json.mjs";
+import { resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
@@ -152,6 +155,15 @@ Uso:
   project-harness audit:verify --audit-receipt PATH [--id ID] [--head SHA]
   project-harness close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
   project-harness close --proposal PATH [--apply]
+  project-harness code:unit:validate --unit PATH [--project PATH]
+  project-harness code:run:start --unit PATH [--max-rounds N] [--project PATH]
+  project-harness code:run:show --id ID [--project PATH]
+  project-harness code:run:brief --id ID [--project PATH]
+  project-harness code:run:develop --id ID --agent-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
+  project-harness code:run:audit --id ID --agent-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
+  project-harness code:run:debug:open --id ID [--project PATH]
+  project-harness code:run:debug --id ID --agent-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
+  project-harness code:run:log --id ID [--project PATH]
   project-harness uninstall --project PATH [--apply]
 
 Reglas de instalacion:
@@ -205,6 +217,11 @@ function parseArgs(args) {
     else if (arg === "--label") options.label = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
+    else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
+    else if (arg === "--response") options.response = args[++index];
+    else if (arg === "--check-results") options.checkResults = args[++index];
+    else if (arg === "--diagnosis") options.diagnosis = args[++index];
+    else if (arg === "--scope-authorization") options.scopeAuthorization = args[++index];
     else if (arg === "--target") { const value = args[++index]; options.target = value; options.targets.push(value); }
     else if (arg === "--activate") options.activate = true;
     else if (arg === "--dynamic") options.dynamic = true;
@@ -294,6 +311,13 @@ function parseArgs(args) {
 
 function printJson(value) {
   console.log(JSON.stringify(value, null, 2));
+}
+
+// Las entradas de la capa de código son ficheros JSON del propio proyecto: se
+// resuelven con las mismas reglas que el resto de rutas de la CLI.
+async function readProjectJson(project, path, label) {
+  const root = await resolveProject(project ?? ".");
+  return readJson(underRoot(root, safeRelativePath(path, label)));
 }
 
 function printInstall(plan, result) {
@@ -714,6 +738,60 @@ export async function runCli(args) {
     const result = await closeProject(options);
     printJson(result);
     if (!result.valid) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "code:unit:validate") {
+    printJson(validateCodeUnit(await readProjectJson(options.project, options.unit, "unit")));
+    return;
+  }
+
+  if (command === "code:run:start") {
+    printJson(await startCodeRun({ project: options.project, unitPath: options.unit, maxRounds: options.maxRounds }));
+    return;
+  }
+
+  if (command === "code:run:show") {
+    printJson(await readCodeRun(options.project, options.id));
+    return;
+  }
+
+  if (command === "code:run:brief") {
+    printJson(await developerBrief({ project: options.project, id: options.id }));
+    return;
+  }
+
+  if (command === "code:run:develop") {
+    printJson(await recordDeveloperRound({ project: options.project, id: options.id, agentId: options.agentId,
+      model: options.model, response: await readProjectJson(options.project, options.response, "response"),
+      base: options.base, head: options.head }));
+    return;
+  }
+
+  if (command === "code:run:audit") {
+    printJson(await auditRound({ project: options.project, id: options.id, agentId: options.agentId,
+      model: options.model, checkResults: await readProjectJson(options.project, options.checkResults, "check-results"),
+      proposal: options.proposal, approval: options.executionApproval }));
+    return;
+  }
+
+  if (command === "code:run:debug:open") {
+    printJson(await openDebuggingTask({ project: options.project, id: options.id }));
+    return;
+  }
+
+  if (command === "code:run:debug") {
+    printJson(await recordDebuggerRound({ project: options.project, id: options.id, agentId: options.agentId,
+      model: options.model, diagnosis: await readProjectJson(options.project, options.diagnosis, "diagnosis"),
+      scopeAuthorization: options.scopeAuthorization
+        ? await readProjectJson(options.project, options.scopeAuthorization, "scope-authorization")
+        : null,
+      outcome: options.outcome, base: options.base, head: options.head }));
+    return;
+  }
+
+  if (command === "code:run:log") {
+    printJson(await readCodeRunLog(options.project, options.id));
     return;
   }
 
