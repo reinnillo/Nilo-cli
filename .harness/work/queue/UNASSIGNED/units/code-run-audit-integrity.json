@@ -22,11 +22,18 @@
     "node --test test/code-run.test.mjs",
     "npm test"
   ],
-  "relations": [],
+  "relations": [
+    {
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "outbound",
+      "work_item_id": "CODE-WINDOWS-CMD-EXECUTION",
+      "finding_id": "WINDOWS-NPM-CMD-SPAWN-EINVAL"
+    }
+  ],
   "assigned_role": "developer",
   "depends_on": [],
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-10T16:52:35.949Z",
-  "updated_at": "2026-09-10T17:05:28.193Z"
+  "updated_at": "2026-09-10T21:14:55.677Z"
 }

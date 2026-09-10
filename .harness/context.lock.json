@@ -4,20 +4,20 @@
   "authority_root": ".",
   "knowledge_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "entries": 0,
-  "work_item_id": "CODE-RUN-AUDIT-INTEGRITY",
+  "work_item_id": "CODE-WINDOWS-CMD-EXECUTION",
   "retrieved_references": [],
   "role": "orchestrator",
   "max_bytes": 65536,
-  "context_bytes": 2495,
+  "context_bytes": 2497,
   "included_active": [],
   "omitted_active": [],
   "included_facts": [],
   "facts_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-  "context_sha256": "9dd650084c601b189a10b0493f1ee0daf12874a371b72b46d0d3182e22e37564",
+  "context_sha256": "633950ed7fcd006abd4d65055c97b47cb2acd272533931c3f58130815846239a",
   "evidence_candidates": [],
   "authority_conflicts": [],
   "storage_open_records": [
     "SIG-20260905-9cb5dbd2"
   ],
-  "generated_at": "2026-09-10T18:15:03.233Z"
+  "generated_at": "2026-09-10T21:40:12.481Z"
 }

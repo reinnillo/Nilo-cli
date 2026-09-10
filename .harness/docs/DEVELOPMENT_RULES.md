@@ -4,7 +4,7 @@
 DOC-ID: DOC-DEVELOPMENT-RULES
 STATUS: DRAFT
 OWNER: TODO
-LAST-VERIFIED: 2026-08-30
+LAST-VERIFIED: 2026-09-10
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
 
@@ -61,6 +61,9 @@ ejecutar `project-harness knowledge:reconcile` y resolverla antes de implementar
   un claim activo puede resolverlo con `finding:resolve`, sobre un candidato nuevo y limpio, Quality
   Plan READY, Quality Run auditor PASS y evidencia nueva, todos ligados por hash. El body histórico no
   se reescribe: su drift tras una resolución válida es warning; cualquier drift del retest o resolución bloquea.
+- Todo campo de la operacion que altere que binario se ejecuta o con que argumentos debe entrar en
+  `operationScope()`. El hash de la propuesta es local y reescribible; solo el hash del grant esta
+  autenticado. Validar el campo en ejecucion no sustituye a ligarlo en el alcance firmado.
 - Registrar decisiones transversales en un ADR.
 
 ## Cierre

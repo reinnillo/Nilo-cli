@@ -8,6 +8,8 @@ import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { buildKnowledgeContext } from "../src/knowledge.mjs";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "../src/storage.mjs";
 import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
+import { operationScope } from "../src/execution-policy.mjs";
+import { sha256 } from "../src/json.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
 import { addWorkItem } from "../src/work-items.mjs";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "../src/connectors.mjs";
@@ -86,6 +88,25 @@ test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip:
   assert.equal(arbitrary.operation.executable, arbitraryCmd);
   assert.equal(arbitrary.operation.npm_cli, undefined, "un .cmd arbitrario no obtiene el launcher especial");
   assert.equal(arbitrary.operation.shell, false);
+});
+
+test("el hash del grant liga requested_executable y el binding npm_cli completo", () => {
+  const operation = {
+    requested_executable: "npm", executable: "C:\\Node\\node.exe", executable_sha256: "node-sha",
+    npm_cli: { path: "C:\\Node\\node_modules\\npm\\bin\\npm-cli.js", sha256: "npm-cli-sha", shim: "C:\\Node\\npm.cmd" },
+    args: ["test"], cwd: ".", environment_sha256: "env-sha", network_policy: "deny", network_allowlist: [],
+    execution_class: "local", connector_id: null, operation_id: null, target: null,
+  };
+  const authorizedHash = sha256(operationScope(operation));
+  const drifts = [
+    ["requested_executable", { ...operation, requested_executable: "node" }],
+    ["npm_cli.path", { ...operation, npm_cli: { ...operation.npm_cli, path: "C:\\otro\\npm-cli.js" } }],
+    ["npm_cli.sha256", { ...operation, npm_cli: { ...operation.npm_cli, sha256: "otro-sha" } }],
+    ["npm_cli.shim", { ...operation, npm_cli: { ...operation.npm_cli, shim: "C:\\otro\\npm.cmd" } }],
+  ];
+  for (const [field, drifted] of drifts) {
+    assert.notEqual(sha256(operationScope(drifted)), authorizedHash, `${field} queda fuera del hash autorizado`);
+  }
 });
 
 test("el runner docker incluido alcanza el carril aislado sin autoridad externa", async (t) => {

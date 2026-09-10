@@ -133,6 +133,27 @@ LAST-VERIFIED: 2026-09-10
   carril de ejecución gobernado real.
 - Sin dependencias nuevas; `package.json`, `.harness/config.json` y `.harness/manifest.json` intactos.
 
+- **`CODE-WINDOWS-CMD-EXECUTION`, verificado 2026-09-10:**
+- Candidato: lanzar `npm` en Windows sin `shell: true`. El shim `npm.cmd` se resuelve al par real
+  `node.exe` + `node_modules/npm/bin/npm-cli.js`, y la operacion liga ambos (`executable`,
+  `executable_sha256`, `npm_cli.path`, `npm_cli.sha256`, `npm_cli.shim`); ningun otro `.cmd` se
+  interpreta implicitamente y nunca se abre `cmd.exe`.
+- Finding del auditor `NPM-CLI-OMITTED-FROM-OPERATION-SCOPE` (`DIRECT-CANDIDATE`): ese binding se
+  verificaba en `verifyExecutable` pero quedaba fuera de `operationScope()` en `src/execution-policy.mjs`,
+  que es el alcance cuyo hash firma el grant externo. Sustituir el `npm-cli.js` ligado no cambiaba el hash
+  autorizado.
+- Correccion verificada en el arbol: `operationScope()` incluye ahora `requested_executable` y
+  `npm_cli.{path,sha256,shim}`, con prueba de deriva en `test/security-boundary.test.mjs` que exige que
+  cada uno de esos cuatro campos altere el hash autorizado.
+- Enumeracion campo a campo de lo que `src/execution.mjs` consume en ejecucion (`verifyExecutable`,
+  `localInvocation`, `spawnCaptured`, `spawnChild`, `operationForRunner`, `buildDockerInvocation`): todo
+  campo que altera que binario se ejecuta o con que argumentos esta cubierto por el hash, directa o
+  indirectamente. `environment_allowlist` va via `environment_sha256`; `id` y `shell` quedan fuera pero no
+  se leen en ejecucion (`shell: false` esta fijado en las llamadas a `spawn`). No se hallo otra omision.
+- Resultados reales: `node --test test/security-boundary.test.mjs` PASS 9/9 (fail 0, 11889.5527 ms);
+  `node --test test/runtime.test.mjs` PASS 21/21 (fail 0, 37537.1316 ms); `node --test` completo PASS
+  255/255 (fail 0, 97418.2695 ms).
+
 ## DECISIONES APROBADAS
 
 - Upgrade mayor 2.0.0.

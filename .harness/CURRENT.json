@@ -1,13 +1,13 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-09-10T18:15:03.054Z",
+  "updated_at": "2026-09-10T21:46:49.538Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
-  "status": "AWAITING_AUDIT",
-  "goal": "Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer",
+  "status": "IN_PROGRESS",
+  "goal": "Permitir que la ejecucion gobernada lance npm en Windows sin shell y sin spawn EINVAL",
   "human_gate": null,
-  "work_item_id": "CODE-RUN-AUDIT-INTEGRITY"
+  "work_item_id": "CODE-WINDOWS-CMD-EXECUTION"
 }

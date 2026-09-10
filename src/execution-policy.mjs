@@ -7,7 +7,10 @@ import { basename } from "node:path";
 import { git } from "./git.mjs";
 
 export function operationScope(operation) {
-  return { executable: operation.executable, executable_sha256: operation.executable_sha256,
+  return { requested_executable: operation.requested_executable ?? null,
+    executable: operation.executable, executable_sha256: operation.executable_sha256,
+    npm_cli: operation.npm_cli ? { path: operation.npm_cli.path, sha256: operation.npm_cli.sha256,
+      shim: operation.npm_cli.shim } : null,
     args: operation.args, cwd: operation.cwd, environment_sha256: operation.environment_sha256,
     network_policy: operation.network_policy, network_allowlist: operation.network_allowlist,
     execution_class: operation.execution_class, connector_id: operation.connector_id ?? null,
