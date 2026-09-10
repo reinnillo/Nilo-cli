@@ -40,7 +40,7 @@ test("sin aprobacion del propietario la ejecucion local sigue cerrada", async (t
   // Este era el estado de produccion: sin runner docker y sin grant firmado —y la
   // CLI no expone ninguna forma de aportar uno— toda ejecucion moria aqui, lo que
   // se llevaba por delante quality:run, audit:create y close del proyecto entero.
-  const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
+  const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, claimGeneration: data.claim.generation, owner: "dev",
     operation: localOperation(), runner: null, envelope: undefined, authority: undefined, candidate: {} };
   await assert.rejects(() => authorizeOperation(args), /EXTERNAL-AUTHORITY-REQUIRED/);
   // Y no se abre solo por pedirlo: la politica tiene que venir de la aprobacion.
@@ -50,7 +50,7 @@ test("sin aprobacion del propietario la ejecucion local sigue cerrada", async (t
 test("la concesion del propietario abre el carril y lo marca no verificado", async (t) => {
   const data = await fixture("concedido"); t.after(data.cleanup);
   const authorization = await authorizeOperation({ root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id,
-    owner: "dev", operation: localOperation(), runner: null, candidate: {}, ownerPolicy: { unisolated_local: true } });
+    claimGeneration: data.claim.generation, owner: "dev", operation: localOperation(), runner: null, candidate: {}, ownerPolicy: { unisolated_local: true } });
   assert.equal(authorization.mode, "local-owner-approved-unisolated");
   assert.equal(authorization.network_enforced, false);
   assert.equal(authorization.enforcement_verified, false);
@@ -59,7 +59,7 @@ test("la concesion del propietario abre el carril y lo marca no verificado", asy
 
 test("el carril no sustituye al aislamiento fuera de lo que puede cubrir", async (t) => {
   const data = await fixture("limites"); t.after(data.cleanup);
-  const base = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
+  const base = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, claimGeneration: data.claim.generation, owner: "dev",
     runner: null, candidate: {}, ownerPolicy: { unisolated_local: true } };
   // Red abierta: el propietario acepto no poder demostrar el aislamiento, no
   // renunciar a la restriccion de red.
@@ -77,7 +77,7 @@ test("el carril no sustituye al aislamiento fuera de lo que puede cubrir", async
 test("execution:approve rechaza conceder el carril fuera de la clase local", async (t) => {
   const data = await fixture("clase"); t.after(data.cleanup);
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
-    command: "node --version", claimId: data.claim.claim_id, owner: "dev", executionClass: "operational",
+    command: "node --version", claimId: data.claim.claim_id, claimGeneration: data.claim.generation, owner: "dev", executionClass: "operational",
     connectorId: "conector", operationId: "leer", target: "https://ejemplo.invalid" });
   await assert.rejects(() => approveExecutionProposal({ project: data.root, proposal: proposal.path,
     approvedBy: "propietario", allowUnisolatedLocal: true, apply: true }), /UNISOLATED-LOCAL-ONLY-FOR-LOCAL-CLASS/);
@@ -86,7 +86,7 @@ test("execution:approve rechaza conceder el carril fuera de la clase local", asy
 test("de extremo a extremo: el recibo dice que el aislamiento no se verifico", async (t) => {
   const data = await fixture("extremo"); t.after(data.cleanup);
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
-    command: "node --version", claimId: data.claim.claim_id, owner: "dev", executionClass: "local" });
+    command: "node --version", claimId: data.claim.claim_id, claimGeneration: data.claim.generation, owner: "dev", executionClass: "local" });
 
   // Sin la concesion, la misma proposal aprobada de la forma normal sigue cerrada.
   const estricta = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "propietario", apply: true });
@@ -135,10 +135,10 @@ test("quality:run sin runner corre y el informe dice que no hubo aislamiento", a
   const plan = await buildQualityPlan({ project: root, id: "WORK-LOCAL", base });
   const planPath = relative(root, plan.path).replaceAll("\\", "/");
   const approval = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
-    allowUnisolatedLocal: true, apply: true, claimId: claim.claim_id, owner: claim.owner });
+    allowUnisolatedLocal: true, apply: true, claimId: claim.claim_id, claimGeneration: claim.generation, owner: claim.owner });
 
   const report = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "developer", runId: "run-sin-aislamiento",
-    executionApproval: approval.path, claimId: claim.claim_id, owner: claim.owner });
+    executionApproval: approval.path, claimId: claim.claim_id, claimGeneration: claim.generation, owner: claim.owner });
 
   assert.equal(report.ok, true);
   assert.deepEqual(report.enforcement.authorization_modes, ["local-owner-approved-unisolated"]);

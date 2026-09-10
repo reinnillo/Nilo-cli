@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "../src/install.mjs";
-import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
-import { ASSIGNABLE_ROLE_IDS, CODEX_SOL_RESEARCH_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleContractBlock } from "../src/roles.mjs";
+import { agentRuntimeDoctor, completeDelegation, createDelegation, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
+import { ASSIGNABLE_ROLE_IDS, CODEX_SOL_RESEARCH_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, providerRoleProfile, roleContractBlock } from "../src/roles.mjs";
 import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
 import { recordHistory } from "../src/history.mjs";
@@ -59,14 +59,27 @@ test("perfiles Codex recomiendan sol/high sólo para roles no-code", async (t) =
   assert.equal(session.role_profile.recommended_model, "gpt-5.6-sol");
   assert.equal(session.role_profile.recommended_thinking, "high");
   assert.equal(session.role_profile.model_policy, "recommendation-only");
+  // providerRoleProfile es la fuente de verdad del perfil: probarla directo para
+  // cada rol de investigación evita depender de que todos sean legalmente
+  // delegables desde el mismo estado READY (auditor/debugger no lo son, y
+  // createDelegation ahora sólo admite una delegación DISPATCHED a la vez por
+  // unit, así que encadenar las 7 aquí ya no es representativo del ciclo real).
   for (const role of CODEX_SOL_RESEARCH_ROLES.filter((role) => role !== "orchestrator")) {
-    const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
-      role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar perfil recomendado de investigación.",
-      skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
-    assert.equal(delegation.role_profile.recommended_model, "gpt-5.6-sol", role);
-    assert.equal(delegation.role_profile.recommended_thinking, "high", role);
-    assert.equal(delegation.role_profile.model_policy, "recommendation-only", role);
+    const profile = providerRoleProfile("codex", role);
+    assert.equal(profile.recommended_model, "gpt-5.6-sol", role);
+    assert.equal(profile.recommended_thinking, "high", role);
+    assert.equal(profile.model_policy, "recommendation-only", role);
   }
+  // Y de punta a punta con una delegación real, para un rol que sí es legal
+  // desde READY.
+  const planner = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
+    role: "planner", agentId: "profile-planner", mode: "sequential", objective: "Verificar perfil recomendado de investigación.",
+    skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+  assert.equal(planner.role_profile.recommended_model, "gpt-5.6-sol");
+  assert.equal(planner.role_profile.recommended_thinking, "high");
+  assert.equal(planner.role_profile.model_policy, "recommendation-only");
+  await assert.rejects(() => completeDelegation({ project: data.root, delegationId: planner.delegation_id, outcome: "FAILED" }),
+    /no tiene claim vigente ni resultado ligado/);
   const developer = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
     role: "developer", agentId: "profile-developer", mode: "sequential", objective: "Verificar que código no recibe override de modelo.",
     skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
