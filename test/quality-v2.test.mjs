@@ -124,12 +124,12 @@ test("Quality reserva antes del runner, registra fallo cerrado y no permite repe
   const plan = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
   const planPath = relative(data.root, plan.path).replaceAll("\\", "/");
   const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true, claimId: data.claim.claim_id, claimGeneration: data.claim.generation, owner: data.claim.owner });
+    allowUnrestrictedNetwork: true, apply: true, claimId: data.claim.claim_id, owner: data.claim.owner });
   let attempts = 0;
   const runner = { enforces_network: true, isolates_credentials: true, confines_workspace: true,
     run: async () => { attempts += 1; throw new Error("quality runner disconnected"); } };
   const failed = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-1",
-    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, claimGeneration: data.claim.generation, owner: data.claim.owner });
+    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner });
   assert.equal(failed.ok, false);
   assert.equal(failed.results[0].result_status, "INFRA-FAIL");
   assert.equal(failed.results[0].enforcement.status, "FAILED-CLOSED");
@@ -138,7 +138,7 @@ test("Quality reserva antes del runner, registra fallo cerrado y no permite repe
   assert.ok(durable.reserved_at);
   assert.ok(durable.execution_started_at);
   await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-2",
-    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, claimGeneration: data.claim.generation, owner: data.claim.owner }), /reservada|consumida/);
+    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner }), /reservada|consumida/);
   assert.equal(attempts, 1);
 });
 
@@ -359,8 +359,7 @@ test("retry explícito clasifica una recuperación como FLAKY-SUSPECTED", async 
 async function approvalCwds(root) {
   const claim = JSON.parse(await readFile(join(root, ".harness", "runtime", "claims", "WORK-001.json"), "utf8"));
   const { approval } = await approveQualityExecution({ project: root,
-    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", approvedBy: "human-test-owner",
-    claimId: claim.claim_id, claimGeneration: claim.generation, owner: claim.owner });
+    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json", approvedBy: "human-test-owner", claimId: claim.claim_id, owner: claim.owner });
   return Object.fromEntries(approval.operations.map((entry) => [entry.id, entry.cwd]));
 }
 
