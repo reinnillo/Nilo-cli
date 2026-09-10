@@ -13,7 +13,7 @@
     "agent_id": { "type": "string", "minLength": 1 },
     "mode": { "enum": ["background", "sequential"] },
     "objective": { "type": "string", "minLength": 12 },
-    "status": { "enum": ["DISPATCHED", "COMPLETED", "BLOCKED", "FAILED", "STALE"] },
+    "status": { "enum": ["DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"] },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },
     "completed_at": { "type": "string", "format": "date-time" }
