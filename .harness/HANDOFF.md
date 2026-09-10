@@ -1,13 +1,13 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: CODE-WINDOWS-CMD-EXECUTION
-STATUS: IN_PROGRESS
+WORK-ITEM: CODE-RUN-AUDIT-INTEGRITY
+STATUS: AWAITING_AUDIT
 RISK: high
 HUMAN-GATE: none
 
 ## Objetivo
 
-Permitir que la ejecucion gobernada lance npm en Windows sin shell y sin spawn EINVAL
+Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer
 
 ## Read-set
 
@@ -16,23 +16,19 @@ Permitir que la ejecucion gobernada lance npm en Windows sin shell y sin spawn E
 
 ## Write-set
 
-- `src/execution.mjs`
-- `src/execution-policy.mjs`
-- `test/runtime.test.mjs`
-- `test/security-boundary.test.mjs`
+- `src/code-run.mjs`
+- `test/code-run.test.mjs`
 
 ## Aceptación
 
-- `npm test se ejecuta por el carril gobernado en Windows sin shell y sin spawn EINVAL`
-- `El binding firma el ejecutable Node y el npm-cli.js exactos; no interpreta cmd arbitrario`
-- `Linux y los ejecutables nativos conservan su comportamiento`
-- `node --test pasa sin regresion`
+- `auditRound rechaza con CODE-RUN-ROUND-MOVED si la ronda resuelta dentro del lock no es la misma sobre la que se calculo el veredicto`
+- `redactSecrets no deja pasar la credencial en Authorization con esquema Basic, Token, ApiKey o Digest`
+- `npm test pasa sin regresion sobre la linea base de 241`
 
 ## Pruebas
 
-- `node --test test/security-boundary.test.mjs`
-- `node --test test/runtime.test.mjs`
-- `node --test`
+- `node --test test/code-run.test.mjs`
+- `npm test`
 
 ## Documentación mínima
 

@@ -9,6 +9,11 @@ LAST-VERIFIED: 2026-09-10
 
 ## CURRENT
 
+- `CODE-WINDOWS-CMD-EXECUTION` quedó en `BLOCKED` el 2026-09-10 tras auditoría independiente. El candidato
+  `0eebbb6` es correcto y así lo sostiene el auditor; el veredicto registrado es `BLOCKED` y no `PASS`
+  porque `harness-validate` —validación `required` del Quality Plan— no puede devolver 0 mientras existan
+  findings `DIRECT-CANDIDATE` abiertos y más de un work-item activo. Detalle en `## BLOCKED`.
+
 - Candidato de integración vigente: capa `code:*`, unit `CODE-UNIT-DEV-AUDIT-DEBUG`, riesgo critical,
   auditada PASS. Ejecuta trabajo de código mediante units restringidas y un flujo persistido
   developer → auditor → debugger. Es aditiva: no altera work-items, history, claims, quality ni execution.
@@ -150,6 +155,18 @@ LAST-VERIFIED: 2026-09-10
   campo que altera que binario se ejecuta o con que argumentos esta cubierto por el hash, directa o
   indirectamente. `environment_allowlist` va via `environment_sha256`; `id` y `shell` quedan fuera pero no
   se leen en ejecucion (`shell: false` esta fijado en las llamadas a `spawn`). No se hallo otra omision.
+- Auditoría independiente (agente `claude-auditor-npmcli-scope`, distinto del ejecutor): veredicto
+  sustantivo PASS. Verificó que la prueba de deriva no es tautológica reproduciendo el `operationScope`
+  de la base `673a1cd` y comprobando que la prueba falla contra él y pasa contra el candidato. Registró
+  tres hallazgos `RELATED-FOLLOW-UP`, ninguno bloqueante del candidato:
+  `NPM-BINDING-SKIPPED-ON-NULL-EXECUTABLE-DIGEST` → `CODE-NPM-BINDING-VERIFY-ORDER`;
+  `LOCAL-LANES-SKIP-GRANT-OPERATION-HASH` → `CODE-GRANT-SCOPE-LOCAL-LANES`;
+  `VALIDATE-GATE-BLOCKS-ITS-OWN-RESOLUTION` → `QUALITY-GATE-VALIDATE-CIRCULARITY`.
+- Quality Run `QR-CODE-WINDOWS-CMD-EXECUTION-2`, carril local aprobado por el propietario
+  (`network_enforced=false`, `UNVERIFIED`; Docker no funciona en esta máquina): PASS en `diff-check`,
+  `harness-install`, `npm-test`, `package-dry-run` y `roles-doctor`; falla `harness-validate` por salud
+  global. `npm test` corrió por el carril gobernado en Windows con `exit_code 0` y 255/255: es la prueba
+  end-to-end del objetivo de la unit.
 - Resultados reales: `node --test test/security-boundary.test.mjs` PASS 9/9 (fail 0, 11889.5527 ms);
   `node --test test/runtime.test.mjs` PASS 21/21 (fail 0, 37537.1316 ms); `node --test` completo PASS
   255/255 (fail 0, 97418.2695 ms).
@@ -166,6 +183,16 @@ LAST-VERIFIED: 2026-09-10
 - Migración universal verificable e idempotente.
 
 ## BLOCKED
+
+- **Circularidad del gate `harness-validate` (`QUALITY-GATE-VALIDATE-CIRCULARITY`), medido 2026-09-10.**
+  `finding:resolve` y `audit:create --verdict PASS` exigen que *todas* las validaciones del Quality Run
+  sean `PASS`. Una de ellas, `harness-validate`, ejecuta `project-harness validate`, que falla mientras
+  exista cualquier `DIRECT-CANDIDATE` `OPEN` —incluido el que se pretende cerrar— y mientras haya más de
+  un work-item activo (hoy 9). Un candidato correcto no puede alcanzar `PASS` por razones ajenas a su
+  diff, en contradicción con la regla de `DEVELOPMENT_RULES.md` que declara la validación completa del
+  arnés salud global no vinculante. Evidencia:
+  `.harness/runtime/quality/evidence/fe2a570c71d776c0a01b572587b68a5b1943bbf98bf379a1a1fdd21172bb33cb.json`.
+  Ningún cierre de unit es posible hasta que el propietario decida cómo romperla.
 
 - Auditoría independiente no disponible en esta sesión (`DELEGATION-BLOCKED`); los 9 findings resueltos
   manualmente y el Quality Run de `PATCH-2.0.2` siguen necesitando una auditoría real antes de publicar.
