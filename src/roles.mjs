@@ -70,13 +70,52 @@ export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "d
 export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
-// Los perfiles describen la configuración recomendada para quien inicie el
-// subagente. No son una orden al runtime ni una garantía de que el proveedor
-// pueda seleccionar ese modelo.
-export const CODEX_SOL_RESEARCH_ROLES = Object.freeze([
-  "orchestrator", "architect", "planner", "product-designer", "auditor",
-  "debugger", "security-adversary", "skill-curator",
-]);
+
+/**
+ * El perfil del rol *declara* qué modelo y qué nivel de razonamiento le
+ * corresponde; `delegation:add` rechaza una delegación que lo contradiga. Hasta
+ * 2.8.3 esto era una recomendación (`CODEX_SOL_RESEARCH_ROLES`) que sólo
+ * existía para codex y daba `gpt-5.6-sol` + `high` de forma indiferenciada a
+ * ocho roles, mientras claude elegía modelo libremente. Esa constante se
+ * reexpresa aquí: la exigencia del rol es el *tier* de razonamiento, y cada
+ * proveedor declara qué modelo suyo sirve ese tier.
+ *
+ * Dos tablas, no una matriz de 9x2: el rol declara su tier una sola vez y
+ * añadir un proveedor es añadir cuatro filas, no repetir los nueve roles.
+ */
+export const ROLE_REASONING_TIER = Object.freeze({
+  developer: "execution",
+  orchestrator: "control",
+  auditor: "control",
+  debugger: "control",
+  "skill-curator": "control",
+  planner: "research",
+  architect: "research",
+  "product-designer": "deep-research",
+  "security-adversary": "deep-research",
+});
+
+export const REASONING_TIERS = Object.freeze(["execution", "control", "research", "deep-research"]);
+
+/**
+ * El tier es agnóstico del proveedor; el ID de modelo no lo es. Un proveedor sin
+ * entrada aquí no recibe un modelo inventado: recibe el tier declarado y
+ * `model_policy: "no-provider-mapping"`.
+ */
+export const PROVIDER_MODEL_TIERS = Object.freeze({
+  claude: Object.freeze({
+    execution: Object.freeze({ model: "haiku", thinking: "medium" }),
+    control: Object.freeze({ model: "sonnet", thinking: "high" }),
+    research: Object.freeze({ model: "opus", thinking: "medium" }),
+    "deep-research": Object.freeze({ model: "opus", thinking: "high" }),
+  }),
+  codex: Object.freeze({
+    execution: Object.freeze({ model: "gpt-5.6-luna", thinking: "medium" }),
+    control: Object.freeze({ model: "gpt-5.6-terra", thinking: "max" }),
+    research: Object.freeze({ model: "gpt-5.6-sol", thinking: "high" }),
+    "deep-research": Object.freeze({ model: "gpt-5.6-sol", thinking: "max" }),
+  }),
+});
 
 // Bundled profiles are presets, not an allow-list of supported providers.
 export function assertProviderId(provider) {
@@ -86,17 +125,58 @@ export function assertProviderId(provider) {
   return provider;
 }
 
+function tierMapping(provider, tier) {
+  // `assertProviderId` acepta cualquier identificador seguro, así que el acceso
+  // se hace por propiedad propia: `constructor` o `toString` no pueden pasar
+  // por un mapeo de proveedor.
+  if (!Object.hasOwn(PROVIDER_MODEL_TIERS, provider)) return null;
+  const byTier = PROVIDER_MODEL_TIERS[provider];
+  return Object.hasOwn(byTier, tier) ? byTier[tier] : null;
+}
+
 export function providerRoleProfile(provider, roleId) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
-  const profile = { provider, role: roleId, profile_mode: PROVIDER_IDS.includes(provider) ? "bundled" : "canonical-generic",
-    canonical_prompt: `.harness/prompts/${roleId}.md`, capability_assumptions: [] };
-  if (provider === "codex" && CODEX_SOL_RESEARCH_ROLES.includes(roleId)) {
-    profile.recommended_model = "gpt-5.6-sol";
-    profile.recommended_thinking = "high";
-    profile.model_policy = "recommendation-only";
+  const reasoningTier = ROLE_REASONING_TIER[roleId];
+  const mapping = tierMapping(provider, reasoningTier);
+  return {
+    provider,
+    role: roleId,
+    profile_mode: PROVIDER_IDS.includes(provider) ? "bundled" : "canonical-generic",
+    canonical_prompt: `.harness/prompts/${roleId}.md`,
+    capability_assumptions: [],
+    reasoning_tier: reasoningTier,
+    model: mapping ? mapping.model : null,
+    thinking: mapping ? mapping.thinking : null,
+    model_policy: mapping ? "profile-binding" : "no-provider-mapping",
+  };
+}
+
+/**
+ * Matriz rol x proveedor que publica `roles:doctor`. `profileFor` existe como
+ * costura para que la prueba del doctor pueda demostrar que un mapeo ausente
+ * falla; en producción siempre es `providerRoleProfile`.
+ */
+export function roleModelMatrix(profileFor = providerRoleProfile) {
+  const errors = [];
+  const roles = {};
+  for (const roleId of ROLE_IDS) {
+    const entry = {};
+    for (const provider of PROVIDER_IDS) {
+      const profile = profileFor(provider, roleId);
+      entry[provider] = {
+        model: profile.model ?? null,
+        thinking: profile.thinking ?? null,
+        reasoning_tier: profile.reasoning_tier ?? ROLE_REASONING_TIER[roleId],
+        model_policy: profile.model_policy ?? "no-provider-mapping",
+      };
+      if (!entry[provider].model || !entry[provider].thinking) {
+        errors.push(`model matrix ${provider}/${roleId}: el perfil no declara modelo y nivel de razonamiento`);
+      }
+    }
+    roles[roleId] = entry;
   }
-  return profile;
+  return { providers: PROVIDER_IDS, tiers: REASONING_TIERS, roles, errors };
 }
 
 export function roleCatalogDocument() {

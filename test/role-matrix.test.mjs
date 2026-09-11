@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "../src/install.mjs";
 import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
-import { ASSIGNABLE_ROLE_IDS, CODEX_SOL_RESEARCH_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleContractBlock } from "../src/roles.mjs";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, providerRoleProfile, roleContractBlock, roleModelMatrix } from "../src/roles.mjs";
 import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
 import { claimWorkItem } from "../src/claims.mjs";
 import { recordHistory } from "../src/history.mjs";
@@ -51,28 +51,96 @@ test("schemas y runtime comparten los mismos roles asignables y delegables", asy
   for (const retired of RETIRED_ROLE_IDS) assert.equal(workSchema.properties.assigned_role.enum.includes(retired), false, retired);
 });
 
-test("perfiles Codex recomiendan sol/high sólo para roles no-code", async (t) => {
+// Matriz aprobada por el propietario. Es la fuente de la prueba, no un resumen
+// de `src/roles.mjs`: si la tabla del código cambia, esta prueba falla.
+const APPROVED_MODEL_MATRIX = {
+  developer: { claude: ["haiku", "medium"], codex: ["gpt-5.6-luna", "medium"] },
+  orchestrator: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
+  auditor: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
+  debugger: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
+  "skill-curator": { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
+  planner: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "high"] },
+  architect: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "high"] },
+  "product-designer": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
+  "security-adversary": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
+};
+
+test("el perfil declara modelo y razonamiento para los 9 roles en claude y codex", async () => {
+  assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
+  for (const role of ROLE_IDS) {
+    for (const provider of PROVIDER_IDS) {
+      const [model, thinking] = APPROVED_MODEL_MATRIX[role][provider];
+      const profile = providerRoleProfile(provider, role);
+      assert.equal(profile.model, model, `${provider}/${role} model`);
+      assert.equal(profile.thinking, thinking, `${provider}/${role} thinking`);
+      assert.equal(profile.model_policy, "profile-binding", `${provider}/${role} policy`);
+      assert.equal(profile.profile_mode, "bundled", `${provider}/${role} mode`);
+      // Ningún rol puede quedarse sin declarar en ningún proveedor con mapeo.
+      assert.ok(profile.reasoning_tier, `${provider}/${role} tier`);
+    }
+  }
+  const matrix = roleModelMatrix();
+  assert.deepEqual(matrix.errors, []);
+  assert.deepEqual(Object.keys(matrix.roles).sort(), [...ROLE_IDS].sort());
+});
+
+test("un proveedor sin mapeo recibe el nivel declarado y ningún modelo inventado", async () => {
+  for (const role of ROLE_IDS) {
+    const profile = providerRoleProfile("generic", role);
+    assert.equal(profile.profile_mode, "canonical-generic", role);
+    assert.equal(profile.model, null, role);
+    assert.equal(profile.thinking, null, role);
+    assert.equal(profile.model_policy, "no-provider-mapping", role);
+    // El nivel sí es agnóstico del proveedor y se sigue declarando.
+    assert.equal(profile.reasoning_tier, providerRoleProfile("claude", role).reasoning_tier, role);
+  }
+  // El contrato previo se mantiene: un provider id inseguro sigue rechazándose.
+  assert.throws(() => providerRoleProfile("Bad Provider", "developer"), /identificador seguro/);
+  assert.throws(() => providerRoleProfile("claude", "ghost-role"), /Rol desconocido/);
+});
+
+test("la sesión y la delegación transportan el modelo y el nivel del perfil", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles recomendados de Codex",
+  await addWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles declarados por rol",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
   const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", supportsSubagents: true, workItemId: "PROFILE-001" });
-  assert.equal(session.role_profile.recommended_model, "gpt-5.6-sol");
-  assert.equal(session.role_profile.recommended_thinking, "high");
-  assert.equal(session.role_profile.model_policy, "recommendation-only");
-  for (const role of CODEX_SOL_RESEARCH_ROLES.filter((role) => role !== "orchestrator")) {
+  assert.equal(session.role_profile.model, "gpt-5.6-terra");
+  assert.equal(session.role_profile.thinking, "max");
+  assert.equal(session.role_profile.model_policy, "profile-binding");
+  for (const role of DELEGATE_ROLE_IDS) {
+    const [model, thinking] = APPROVED_MODEL_MATRIX[role].codex;
     const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
-      role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar perfil recomendado de investigación.",
+      role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar el perfil declarado del rol.",
       skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
-    assert.equal(delegation.role_profile.recommended_model, "gpt-5.6-sol", role);
-    assert.equal(delegation.role_profile.recommended_thinking, "high", role);
-    assert.equal(delegation.role_profile.model_policy, "recommendation-only", role);
+    assert.equal(delegation.role_profile.model, model, role);
+    assert.equal(delegation.role_profile.thinking, thinking, role);
+    assert.equal(delegation.model, model, role);
+    assert.equal(delegation.thinking, thinking, role);
   }
-  const developer = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
-    role: "developer", agentId: "profile-developer", mode: "sequential", objective: "Verificar que código no recibe override de modelo.",
-    skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
-  assert.equal(Object.hasOwn(developer.role_profile, "recommended_model"), false);
-  assert.equal(Object.hasOwn(developer.role_profile, "recommended_thinking"), false);
-  assert.equal(Object.hasOwn(developer.role_profile, "model_policy"), false);
+});
+
+test("roles:doctor informa la matriz y falla si un rol se queda sin modelo", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const healthy = await roleMatrixDoctor(data.root);
+  assert.equal(healthy.ok, true, healthy.errors.join("\n"));
+  for (const role of ROLE_IDS) {
+    for (const provider of PROVIDER_IDS) {
+      const [model, thinking] = APPROVED_MODEL_MATRIX[role][provider];
+      assert.equal(healthy.model_matrix[role][provider].model, model, `${provider}/${role}`);
+      assert.equal(healthy.model_matrix[role][provider].thinking, thinking, `${provider}/${role}`);
+    }
+  }
+  // Un mapeo ausente para un proveedor declarado es un error del doctor, no un
+  // hueco silencioso: el profile existiría y referenciaría su prompt igual.
+  const broken = await roleMatrixDoctor(data.root, {
+    profileFor: (provider, role) => {
+      const profile = providerRoleProfile(provider, role);
+      if (provider === "claude" && role === "debugger") return { ...profile, model: null, thinking: null, model_policy: "no-provider-mapping" };
+      return profile;
+    },
+  });
+  assert.equal(broken.ok, false);
+  assert.deepEqual(broken.errors, ["model matrix claude/debugger: el perfil no declara modelo y nivel de razonamiento"]);
 });
 
 test("profile faltante bloquea la sesión en READ_ONLY y nunca usa fallback silencioso", async (t) => {

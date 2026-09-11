@@ -92,7 +92,9 @@ Uso:
   project-harness session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents]
   project-harness session:list [--project PATH]
   project-harness delegation:add --session-id ID --id WORK --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
-    --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME]
+    --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
+    --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
+    si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
   project-harness delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   project-harness delegation:list [--project PATH]
   project-harness agents:doctor [--project PATH]

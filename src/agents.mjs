@@ -9,7 +9,7 @@ import { listClaims } from "./claims.mjs";
 import { readHarnessConfig } from "./install.mjs";
 import { executionDoctor } from "./execution.mjs";
 import { connectorDoctor } from "./connectors.mjs";
-import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, providerRoleProfile } from "./roles.mjs";
+import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, roleModelMatrix, providerRoleProfile } from "./roles.mjs";
 import { resolveSkillDecision } from "./capabilities.mjs";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -91,7 +91,27 @@ export async function listAgentSessions(project = ".") {
   return readDirectory(agentPaths(root).sessions);
 }
 
-export async function createDelegation({ project = ".", sessionId, id, role, agentId, mode = "background", objective = "", skillDecision, permissions = [] } = {}) {
+/**
+ * El perfil del rol declara modelo y nivel de razonamiento. `model` es opcional
+ * porque el caso normal es que el orchestrator no lo repita; si lo pasa, no
+ * puede contradecir el perfil. Un proveedor sin mapeo no tiene modelo declarado
+ * contra el que comprobar, así que tampoco puede aceptarse uno arbitrario: se
+ * rechaza igual, con el motivo explícito, en vez de registrar un modelo que el
+ * perfil no respalda.
+ */
+function assertDelegationModel(profile, requested) {
+  if (requested === undefined || requested === null || requested === "") return profile.model;
+  assertString(requested, "model");
+  if (profile.model === null) {
+    throw new Error(`DELEGATION-MODEL-MISMATCH provider=${profile.provider} role=${profile.role} requested=${requested} profile=none reason=no-provider-mapping`);
+  }
+  if (requested !== profile.model) {
+    throw new Error(`DELEGATION-MODEL-MISMATCH provider=${profile.provider} role=${profile.role} requested=${requested} profile=${profile.model}`);
+  }
+  return profile.model;
+}
+
+export async function createDelegation({ project = ".", sessionId, id, role, agentId, mode = "background", objective = "", skillDecision, permissions = [], model } = {}) {
   assertString(sessionId, "session-id");
   assertString(id, "id");
   assertString(role, "role");
@@ -110,6 +130,8 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
   }
   const { item } = await getWorkItem(root, id);
   if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
+  const roleProfile = providerRoleProfile(session.provider, role);
+  const resolvedModel = assertDelegationModel(roleProfile, model);
   // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.
   const skill = await resolveSkillDecision({ project: root, decision: skillDecision, provider: session.provider, permissions });
   const delegation = {
@@ -126,7 +148,9 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
     write_set: item.write_set,
     permissions: [...new Set(permissions)].sort(),
     skill_decision: skill,
-    role_profile: providerRoleProfile(session.provider, role),
+    role_profile: roleProfile,
+    model: resolvedModel,
+    thinking: roleProfile.thinking,
     status: skill.mode === "request" ? "BLOCKED" : "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };
@@ -164,7 +188,7 @@ function compareIds(actual, expected, label, errors) {
   if (canonicalJson(left) !== canonicalJson(right)) errors.push(`${label}: esperado=${right.join(",")} actual=${left.join(",")}`);
 }
 
-export async function roleMatrixDoctor(project = ".") {
+export async function roleMatrixDoctor(project = ".", { profileFor = providerRoleProfile } = {}) {
   const root = await resolveProject(project);
   const errors = [];
   const catalogPath = join(root, ".harness", "roles", "catalog.json");
@@ -201,8 +225,14 @@ export async function roleMatrixDoctor(project = ".") {
       if (!content.includes(`.harness/prompts/${role}.md`)) errors.push(`${provider}/${role}: no referencia su prompt canónico`);
     }
   }
+  // Un profile que existe y referencia su prompt seguía sin decir con qué
+  // modelo se lanza el subagente. La matriz se informa siempre y un rol sin
+  // modelo declarado para un proveedor con mapeo es un error, no un aviso.
+  const models = roleModelMatrix(profileFor);
+  errors.push(...models.errors);
   return { ok: errors.length === 0, roles: ROLE_IDS.length, prompts: promptFiles.length,
-    profiles: PROVIDER_IDS.length * ROLE_IDS.length, providers: PROVIDER_IDS, errors };
+    profiles: PROVIDER_IDS.length * ROLE_IDS.length, providers: PROVIDER_IDS,
+    reasoning_tiers: models.tiers, model_matrix: models.roles, errors };
 }
 
 export async function agentRuntimeDoctor(project = ".") {

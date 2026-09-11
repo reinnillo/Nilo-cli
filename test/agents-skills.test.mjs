@@ -50,6 +50,45 @@ test("orchestrator registra una delegación real y su resultado", async (t) => {
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
+test("delegation:add registra el modelo del perfil y rechaza el que lo contradice", async (t) => {
+  const data = await fixture("delegation-model"); t.after(data.cleanup);
+  await work(data.root, "WORK-002");
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-003", supportsSubagents: true });
+  const base = { project: data.root, sessionId: "chat-003", id: "WORK-002", role: "developer",
+    objective: "Implementar el candidato declarado por la unit",
+    skillDecision: { mode: "none", reason: "El candidato no necesita una capability adicional." } };
+
+  // Sin --model se registra el del perfil, no el que elija el proveedor.
+  const implicit = await createDelegation({ ...base, agentId: "dev-implicit" });
+  assert.equal(implicit.model, "haiku");
+  assert.equal(implicit.thinking, "medium");
+  assert.equal(implicit.role_profile.model, "haiku");
+  assert.equal(implicit.role_profile.thinking, "medium");
+  assert.equal(implicit.role_profile.model_policy, "profile-binding");
+
+  // Repetir el del perfil es coherente y se acepta.
+  const explicit = await createDelegation({ ...base, agentId: "dev-explicit", model: "haiku" });
+  assert.equal(explicit.model, "haiku");
+
+  // Contradecirlo se rechaza con un código estable, aunque el modelo exista
+  // para otro rol de la misma matriz.
+  await assert.rejects(createDelegation({ ...base, agentId: "dev-opus", model: "opus" }),
+    /DELEGATION-MODEL-MISMATCH provider=claude role=developer requested=opus profile=haiku/);
+  await assert.rejects(createDelegation({ ...base, agentId: "dev-foreign", model: "gpt-5.6-luna" }),
+    /DELEGATION-MODEL-MISMATCH provider=claude role=developer requested=gpt-5\.6-luna profile=haiku/);
+
+  // Un proveedor sin mapeo no tiene modelo declarado contra el que comprobar:
+  // tampoco puede aceptarse uno arbitrario.
+  await startAgentSession({ project: data.root, provider: "generic", sessionId: "chat-004", supportsSubagents: true });
+  const generic = await createDelegation({ ...base, sessionId: "chat-004", agentId: "dev-generic" });
+  assert.equal(generic.model, null);
+  assert.equal(generic.role_profile.model_policy, "no-provider-mapping");
+  assert.equal(generic.role_profile.reasoning_tier, "execution");
+  await assert.rejects(createDelegation({ ...base, sessionId: "chat-004", agentId: "dev-generic-model", model: "haiku" }),
+    /DELEGATION-MODEL-MISMATCH provider=generic role=developer requested=haiku profile=none reason=no-provider-mapping/);
+  assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
+});
+
 test("product-designer y developer son roles gobernados", async (t) => {
   const data = await fixture("design-roles"); t.after(data.cleanup);
   await work(data.root, "DESIGN-001", [".harness/docs/**"], "docs", "product-designer");
