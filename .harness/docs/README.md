@@ -18,26 +18,20 @@ La verdad operativa y documental reside en `.harness`; los adapters de distribuc
 
 ## Instalación desde el último release publicado
 
-`v2.8.3` está publicado en `reinnillo-labs/HARNESS` con el tarball
-`portable-project-harness-2.8.3.tgz` (234724 bytes) y SHA-256
-`f31be34a75e1a814f96a3d19b00b249c826fc3fb7159cf9faf0b86ebb3881e4e`.
+`v2.9.0` está publicado en `reinnillo-labs/HARNESS` con el tarball
+`portable-project-harness-2.9.0.tgz` (238585 bytes) y SHA-256
+`d2094c251bae11301a1254e390a62b31fb1ead06b517d69fe3dc14a69cd9aa8c`.
 
 ```bash
 gh auth login
-gh release download v2.8.3 --repo reinnillo-labs/HARNESS \
-  --pattern 'portable-project-harness-2.8.3.tgz' --dir /tmp
-npm install -g /tmp/portable-project-harness-2.8.3.tgz --prefix ~/.local
+gh release download v2.9.0 --repo reinnillo-labs/HARNESS \
+  --pattern 'portable-project-harness-2.9.0.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.9.0.tgz --prefix ~/.local
 ~/.local/bin/project-harness --version
 ```
 
 Cada persona usa su propia credencial de GitHub con acceso de lectura al repositorio privado. No compartas
 tokens ni los incluyas en scripts, tickets o repositorios.
-
-## Candidato documental actual
-
-El árbol prepara `v2.9.0` para enlazar el modelo y el nivel de razonamiento al rol. No está publicado
-todavía: hasta crear su tag, GitHub Release y assets, `v2.8.3` sigue siendo el último release instalable y
-verificable. Esta distinción evita que la documentación convierta un candidato local en un hecho remoto.
 
 ## Preflight y ejecución
 

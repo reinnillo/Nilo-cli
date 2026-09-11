@@ -9,30 +9,20 @@ LAST-VERIFIED: 2026-09-11
 
 ## Estado publicado
 
-- El último release publicado es `v2.8.3`, con tag y GitHub Release sobre
-  `028e4269f5d2dfd4f002e9bd31d453339c659934`; `origin/main` apunta al mismo commit.
-- El release adjunta `portable-project-harness-2.8.3.tgz` (234724 bytes) y
-  `portable-project-harness-2.8.3.tgz.sha256` (101 bytes). SHA-256 del tarball:
-  `f31be34a75e1a814f96a3d19b00b249c826fc3fb7159cf9faf0b86ebb3881e4e`, idéntico en el tarball local, en
+- El último release publicado es `v2.9.0`, con tag y GitHub Release sobre
+  `3adfa6ca9e7023dfb51cf6132ec10a15afd7c3a6`; `origin/main` apunta al mismo commit.
+- El release adjunta `portable-project-harness-2.9.0.tgz` (238585 bytes) y
+  `portable-project-harness-2.9.0.tgz.sha256` (101 bytes). SHA-256 del tarball:
+  `d2094c251bae11301a1254e390a62b31fb1ead06b517d69fe3dc14a69cd9aa8c`, idéntico en el tarball local, en
   el descargado del release y en el `.sha256` publicado.
-- Publicado el `2026-09-11T17:38:30Z` por `reinnillo`; no es draft ni prerelease. Evidencia verificada en
-  `.harness/runtime/release-verification/v2.8.3.json`.
-- La versión `2.8.3` coincide en `package.json`, ambas entradas de `package-lock.json` y
+- Publicado el `2026-09-11T22:34:32Z` por `reinnillo`; no es draft ni prerelease. Evidencia verificada en
+  `.harness/runtime/release-verification/v2.9.0.json`.
+- La versión `2.9.0` coincide en `package.json`, ambas entradas de `package-lock.json` y
   `src/version.mjs`.
-- El push del tag se ejecutó por carril gobernado, con recibo
-  `.harness/runtime/execution/runs/762ccfc7-b859-4cc2-aeb2-8427c5629d7d.json`. El push de `main` y el
-  GitHub Release los ejecutó el propietario con su CLI autenticada, fuera del carril gobernado.
-- `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
-
-## Candidato actual no publicado
-
-- `v2.9.0` enlaza el modelo y el nivel de razonamiento al rol: cada rol declara su *tier* agnóstico del
-  proveedor, cada proveedor mapea sus modelos a esos tiers, y `delegation:add` exige coherencia con
-  `DELEGATION-MODEL-MISMATCH` si no la hay. Actualiza la versión local en `package.json`, ambas entradas
-  de `package-lock.json` y `src/version.mjs`. Cambia `model_policy` de `recommendation-only` a
-  `profile-binding` y retira `CODEX_SOL_RESEARCH_ROLES`.
-- El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta completar
-  esas tres verificaciones sobre el commit exacto que se envíe a `main`.
+- El push del tag se ejecutó por carril gobernado. El push de `main` y el GitHub Release los ejecutó el
+  propietario con su CLI autenticada, fuera del carril gobernado (issue [#27](https://github.com/reinnillo-labs/HARNESS/issues/27)
+  y [#28](https://github.com/reinnillo-labs/HARNESS/issues/28)).
+- `v2.8.3`, `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
 
 ## Contratos vigentes
 

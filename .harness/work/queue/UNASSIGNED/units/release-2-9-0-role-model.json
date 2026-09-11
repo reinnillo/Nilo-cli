@@ -1,0 +1,62 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "RELEASE-2.9.0-ROLE-MODEL",
+  "goal": "Publicar Project Harness 2.9.0 con el enlace de modelo y nivel de razonamiento al rol, sin reescribir releases historicos",
+  "status": "DONE",
+  "risk": "critical",
+  "read_set": [
+    ".harness/docs/CHANGELOG.md",
+    ".harness/docs/README.md",
+    ".harness/docs/RELEASES.md",
+    ".harness/docs/STATUS.md",
+    "README.md",
+    "package-lock.json",
+    "package.json",
+    "src/version.mjs"
+  ],
+  "write_set": [
+    ".harness/docs/CHANGELOG.md",
+    ".harness/docs/README.md",
+    ".harness/docs/RELEASES.md",
+    ".harness/docs/STATUS.md",
+    "README.md",
+    "package-lock.json",
+    "package.json",
+    "src/version.mjs",
+    "portable-project-harness-2.9.0.tgz",
+    "portable-project-harness-2.9.0.tgz.sha256"
+  ],
+  "acceptance": [
+    "La version 2.9.0 coincide exactamente en package.json, ambas entradas de package-lock.json y src/version.mjs, y la CLI la reporta",
+    "CHANGELOG registra 2.9.0 con el enlace modelo-rol y preserva 2.8.3 y anteriores como historicos inmutables",
+    "STATUS y RELEASES declaran 2.9.0 como el release publicado y mueven 2.8.3 a historico, sin afirmar publicacion antes de que exista",
+    "README raiz y .harness/docs/README.md describen la version vigente y el contrato de modelo por rol sin versiones ni rutas obsoletas",
+    "El tag, GitHub Release, assets y origin/main de v2.9.0 quedan ligados al commit auditado exacto"
+  ],
+  "tests": [
+    "node --test test/cli-version.test.mjs",
+    "node --test test/role-matrix.test.mjs",
+    "npm test",
+    "npm pack --pack-destination . --force",
+    "git diff --check"
+  ],
+  "relations": [],
+  "assigned_role": "developer",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-11T22:24:25.639Z",
+  "updated_at": "2026-09-11T22:35:27.284Z",
+  "risk_corrections": [
+    {
+      "from": "low",
+      "to": "critical",
+      "corrected_by": "reinnillo",
+      "reason": "release publicado: mueve la version del producto y genera los assets distribuidos",
+      "corrected_at": "2026-09-11T22:24:38.493Z",
+      "status_when_corrected": "READY",
+      "derived_risk": "docs"
+    }
+  ]
+}

@@ -7,27 +7,27 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-11
 ```
 
-- Candidato actual no publicado: `v2.9.0` enlaza el modelo y el nivel de razonamiento al rol. La versión
-  local en `package.json`, ambas entradas de `package-lock.json` y `src/version.mjs` se han actualizado a
-  `2.9.0`. El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta
-  completar esas tres verificaciones sobre el commit exacto que se envíe a `main`.
-- Último release publicado: `v2.8.3`, tag y GitHub Release sobre
-  `028e4269f5d2dfd4f002e9bd31d453339c659934`; `origin/main` apunta al mismo commit. Publicado el
-  `2026-09-11T17:38:30Z` por `reinnillo`, sin draft ni prerelease.
-- Assets verificados: `portable-project-harness-2.8.3.tgz` (234724 bytes) y
-  `portable-project-harness-2.8.3.tgz.sha256` (101 bytes); SHA-256
-  `f31be34a75e1a814f96a3d19b00b249c826fc3fb7159cf9faf0b86ebb3881e4e`, idéntico en el tarball local, en el
+- Último release publicado: `v2.9.0`, tag y GitHub Release sobre
+  `3adfa6ca9e7023dfb51cf6132ec10a15afd7c3a6`; `origin/main` apunta al mismo commit. Publicado el
+  `2026-09-11T22:34:32Z` por `reinnillo`, sin draft ni prerelease.
+- Assets verificados: `portable-project-harness-2.9.0.tgz` (238585 bytes) y
+  `portable-project-harness-2.9.0.tgz.sha256` (101 bytes); SHA-256
+  `d2094c251bae11301a1254e390a62b31fb1ead06b517d69fe3dc14a69cd9aa8c`, idéntico en el tarball local, en el
   descargado del release y en el `.sha256` publicado. Evidencia:
-  `.harness/runtime/release-verification/v2.8.3.json`.
-- Canal de publicación de `v2.8.3`: el push del tag se ejecutó por carril gobernado, con recibo
-  `.harness/runtime/execution/runs/762ccfc7-b859-4cc2-aeb2-8427c5629d7d.json`. El push de `main` y el
+  `.harness/runtime/release-verification/v2.9.0.json`.
+- Canal de publicación de `v2.9.0`: el push del tag se ejecutó por carril gobernado. El push de `main` y el
   GitHub Release los ejecutó el propietario con su CLI autenticada, fuera del carril gobernado: ninguna
-  clase de ejecución modela el push de rama (feedback `FB-20260911-d0b2698f`) y `gh` no puede autenticarse
-  bajo el entorno saneado de la clase `release` (feedback `FB-20260911-db437fea`, recibo del fallo
-  `.harness/runtime/execution/runs/55d717e6-e677-4b3b-a34e-265676766321.json`).
-- Contenido de `v2.8.3`: alinea el README de distribución y los documentos canónicos con el estado
-  verificable del release, y sincroniza `package.json`, ambas entradas de `package-lock.json` y
-  `src/version.mjs` en `2.8.3`.
+  clase de ejecución modela el push de rama (issue [#27](https://github.com/reinnillo-labs/HARNESS/issues/27))
+  y `gh` no puede autenticarse bajo el entorno saneado de la clase `release` (issue
+  [#28](https://github.com/reinnillo-labs/HARNESS/issues/28)).
+- Contenido de `v2.9.0`: enlaza el modelo y el nivel de razonamiento al rol; cada rol declara su *tier*
+  agnóstico del proveedor, cada proveedor mapea sus modelos a esos tiers, y `delegation:add` exige
+  coherencia con `DELEGATION-MODEL-MISMATCH` si no la hay. Cambia `model_policy` de `recommendation-only` a
+  `profile-binding` y retira `CODEX_SOL_RESEARCH_ROLES`. Sincroniza `package.json`, ambas entradas de
+  `package-lock.json` y `src/version.mjs` en `2.9.0`.
+- `v2.8.3` es un release histórico inmutable: tag y GitHub Release sobre
+  `028e4269f5d2dfd4f002e9bd31d453339c659934`, con `portable-project-harness-2.8.3.tgz` (234724 bytes) y
+  su `.sha256`; SHA-256 `f31be34a75e1a814f96a3d19b00b249c826fc3fb7159cf9faf0b86ebb3881e4e`.
 - `v2.8.2` es un release histórico inmutable: tag y GitHub Release sobre
   `6430b67e7e316545cf2b766caa7c73687a191654`, con `portable-project-harness-2.8.2.tgz` (242471 bytes) y
   su `.sha256`; SHA-256 `38ef1c85385a84d55a715232736a53b82da3b5ef361125a4a0178c801a652089`.

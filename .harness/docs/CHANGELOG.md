@@ -47,7 +47,15 @@ en el log del evento.
 
 Evidencia: `npm test` 267/267 PASS; verificado por inyección de fallo; audit PASS del auditor independiente.
 
-Estado del corte: **candidato local pendiente de tag, GitHub Release y assets**. No declarado publicado.
+Estado del corte: publicado. `v2.9.0` tiene tag, GitHub Release y assets sobre
+`3adfa6ca9e7023dfb51cf6132ec10a15afd7c3a6`, el mismo commit al que apunta `origin/main`. El release
+adjunta `portable-project-harness-2.9.0.tgz` (238585 bytes) y `portable-project-harness-2.9.0.tgz.sha256`
+(101 bytes), con SHA-256 `d2094c251bae11301a1254e390a62b31fb1ead06b517d69fe3dc14a69cd9aa8c` idéntico en
+el tarball local, en el descargado y en el checksum publicado. El push del tag se ejecutó por carril
+gobernado; el push de `main` y el GitHub Release los ejecutó el propietario con su CLI autenticada, fuera
+del carril gobernado (issue [#27](https://github.com/reinnillo-labs/HARNESS/issues/27) e
+[#28](https://github.com/reinnillo-labs/HARNESS/issues/28)). `v2.8.3`, `v2.8.2` y `v2.8.1` quedan como
+históricos inmutables; no hay publicación al registro npm.
 
 ## 2.8.3
 
