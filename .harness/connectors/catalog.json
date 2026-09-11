@@ -68,8 +68,8 @@
       "status": "ACTIVE",
       "registered_at": "2026-09-01T06:45:42.956Z",
       "approved_by": "reinnillo",
-      "approved_at": "2026-09-01T06:45:43.055Z",
-      "review_expires_at": "2026-09-02T06:45:43.055Z",
+      "approved_at": "2026-09-11T18:33:52.134Z",
+      "review_expires_at": "2026-12-10T18:33:52.134Z",
       "trust": "REVIEWED"
     },
     {
@@ -100,8 +100,8 @@
       "status": "ACTIVE",
       "registered_at": "2026-08-31T20:14:42.330Z",
       "approved_by": "reinnillo",
-      "approved_at": "2026-08-31T20:14:42.445Z",
-      "review_expires_at": "2026-09-01T20:14:42.445Z",
+      "approved_at": "2026-09-11T18:33:52.281Z",
+      "review_expires_at": "2026-12-10T18:33:52.281Z",
       "trust": "REVIEWED"
     }
   ]

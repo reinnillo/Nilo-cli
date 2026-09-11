@@ -29,10 +29,10 @@ Cambios observables por version.
 ## 2.8.3
 
 **La documentación de distribución no puede presentar versiones históricas como si fueran el producto
-actual.** Este corte alinea el README raíz, el índice canónico, el estado y el registro de releases con el
-último release verificable `v2.8.2`, su commit, assets y checksum; a la vez distingue explícitamente el
-candidato local `v2.8.3` de un release de GitHub publicado. También sincroniza `package.json`, ambas
-entradas de `package-lock.json` y `src/version.mjs` en `2.8.3`.
+actual.** Este corte alineó el README raíz y el índice canónico con el estado real del producto, retirando
+las referencias obsoletas a `2.0.5`/`2.0.6` y a la ruta `reinnillo/HARNESS`; alineó también el estado y el
+registro de releases con el release verificable, su commit, assets y checksum. Además sincronizó
+`package.json`, ambas entradas de `package-lock.json` y `src/version.mjs` en `2.8.3`.
 
 Estado del corte: publicado. `v2.8.3` tiene tag, GitHub Release y assets sobre
 `028e4269f5d2dfd4f002e9bd31d453339c659934`, el mismo commit al que apunta `origin/main`. El release
