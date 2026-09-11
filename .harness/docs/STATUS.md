@@ -9,22 +9,20 @@ LAST-VERIFIED: 2026-09-11
 
 ## Estado publicado
 
-- El último release publicado es `v2.8.2`, con tag y GitHub Release sobre
-  `6430b67e7e316545cf2b766caa7c73687a191654`; `main` apunta al mismo commit.
-- El release adjunta `portable-project-harness-2.8.2.tgz` (242471 bytes) y
-  `portable-project-harness-2.8.2.tgz.sha256`. SHA-256 del tarball:
-  `38ef1c85385a84d55a715232736a53b82da3b5ef361125a4a0178c801a652089`.
-- La versión `2.8.2` coincide en `package.json`, ambas entradas de `package-lock.json` y
+- El último release publicado es `v2.8.3`, con tag y GitHub Release sobre
+  `028e4269f5d2dfd4f002e9bd31d453339c659934`; `origin/main` apunta al mismo commit.
+- El release adjunta `portable-project-harness-2.8.3.tgz` (234724 bytes) y
+  `portable-project-harness-2.8.3.tgz.sha256` (101 bytes). SHA-256 del tarball:
+  `f31be34a75e1a814f96a3d19b00b249c826fc3fb7159cf9faf0b86ebb3881e4e`, idéntico en el tarball local, en
+  el descargado del release y en el `.sha256` publicado.
+- Publicado el `2026-09-11T17:38:30Z` por `reinnillo`; no es draft ni prerelease. Evidencia verificada en
+  `.harness/runtime/release-verification/v2.8.3.json`.
+- La versión `2.8.3` coincide en `package.json`, ambas entradas de `package-lock.json` y
   `src/version.mjs`.
-- `v2.8.1` es histórico e inmutable. Esta documentación no modifica ese tag ni sus assets.
-
-## Candidato actual no publicado
-
-- `v2.8.3` alinea el README de distribución y la documentación canónica con el estado verificable de
-  `v2.8.2`; actualiza la versión local en `package.json`, ambas entradas de `package-lock.json` y
-  `src/version.mjs`.
-- El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta completar
-  esas tres verificaciones sobre el commit exacto que se envíe a `main`.
+- El push del tag se ejecutó por carril gobernado, con recibo
+  `.harness/runtime/execution/runs/762ccfc7-b859-4cc2-aeb2-8427c5629d7d.json`. El push de `main` y el
+  GitHub Release los ejecutó el propietario con su CLI autenticada, fuera del carril gobernado.
+- `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
 
 ## Contratos vigentes
 
@@ -42,6 +40,11 @@ LAST-VERIFIED: 2026-09-11
 ## Límites conocidos
 
 - La publicación en npm está fuera de alcance; un GitHub Release no equivale a publicación en npm.
+- El carril gobernado no cubre hoy el release completo. Ninguna clase de ejecución modela el push de rama
+  (feedback `FB-20260911-d0b2698f`) y `gh` no puede autenticarse bajo el entorno saneado de la clase
+  `release` (feedback `FB-20260911-db437fea`, recibo del fallo
+  `.harness/runtime/execution/runs/55d717e6-e677-4b3b-a34e-265676766321.json`). Esos dos pasos los
+  ejecuta el propietario; no se describen como ejecución gobernada.
 - La salud global puede reflejar deuda histórica ajena al candidato. Debe registrarse como tal, sin
   presentarla como fallo directo de un release.
 

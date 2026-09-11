@@ -34,9 +34,14 @@ actual.** Este corte alinea el README raíz, el índice canónico, el estado y e
 candidato local `v2.8.3` de un release de GitHub publicado. También sincroniza `package.json`, ambas
 entradas de `package-lock.json` y `src/version.mjs` en `2.8.3`.
 
-Estado del corte: candidato local pendiente de tag, GitHub Release y assets. `v2.8.2` permanece como el
-último release publicado hasta que esas verificaciones remotas se completen para el commit exacto de
-`v2.8.3`; no hay publicación al registro npm.
+Estado del corte: publicado. `v2.8.3` tiene tag, GitHub Release y assets sobre
+`028e4269f5d2dfd4f002e9bd31d453339c659934`, el mismo commit al que apunta `origin/main`. El release
+adjunta `portable-project-harness-2.8.3.tgz` (234724 bytes) y `portable-project-harness-2.8.3.tgz.sha256`
+(101 bytes), con SHA-256 `f31be34a75e1a814f96a3d19b00b249c826fc3fb7159cf9faf0b86ebb3881e4e` idéntico en
+el tarball local, en el descargado y en el checksum publicado. El push del tag se ejecutó por carril
+gobernado; el push de `main` y el GitHub Release los ejecutó el propietario con su CLI autenticada, fuera
+del carril gobernado (feedback `FB-20260911-d0b2698f` y `FB-20260911-db437fea`). `v2.8.2` y `v2.8.1`
+quedan como históricos inmutables; no hay publicación al registro npm.
 
 ## 2.8.2
 

@@ -1,0 +1,43 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "DOC-2.8.2-CURRENT-ALIGNMENT",
+  "goal": "Alinear la documentación vigente y el adaptador distribuido con el release publicado v2.8.2 sin reescribir registros históricos",
+  "status": "AWAITING_ORCHESTRATOR",
+  "risk": "docs",
+  "read_set": [
+    ".harness/docs/CHANGELOG.md",
+    ".harness/docs/README.md",
+    ".harness/docs/RELEASES.md",
+    ".harness/docs/STATUS.md",
+    "README.md",
+    "package-lock.json",
+    "package.json",
+    "src/version.mjs"
+  ],
+  "write_set": [
+    ".harness/docs/CHANGELOG.md",
+    ".harness/docs/README.md",
+    ".harness/docs/RELEASES.md",
+    ".harness/docs/STATUS.md",
+    "README.md"
+  ],
+  "acceptance": [
+    "README.md y .harness/docs/README.md identifican v2.8.2 y usan reinnillo-labs/HARNESS en sus ejemplos de distribución",
+    "STATUS.md y RELEASES.md registran v2.8.2 como release publicado desde 6430b67 con sus dos assets y no como prepublicación",
+    "CHANGELOG.md conserva el hecho histórico de v2.8.1 y registra v2.8.2 como publicado, sin borrar entradas históricas",
+    "La documentación vigente explica validate --scope integrity, el carril --allow-unisolated-local y la capa code:* sin prometer aislamiento inexistente"
+  ],
+  "tests": [
+    "node --test test/cli-version.test.mjs",
+    "git diff --check",
+    "rg -n \"v2.8.2.*prepublic|no existe tag|no tiene tag\" README.md .harness/docs"
+  ],
+  "relations": [],
+  "assigned_role": null,
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-11T16:44:17.681Z",
+  "updated_at": "2026-09-11T16:48:23.401Z"
+}
