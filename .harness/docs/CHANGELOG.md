@@ -26,6 +26,29 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.8.1
+
+**La salud global del Harness no puede ser un gate vinculante del mismo candidato que intenta repararla.**
+`validate` separa ahora dos contratos: `--scope global-health` conserva el diagnostico completo con
+`candidate_effect: none`, mientras `--scope integrity` comprueba la integridad atribuible al candidato y
+devuelve `candidate_effect: blocking`. El Quality Plan excluye validaciones legacy que ejecuten la salud
+global y `quality:validation:add` impide volver a registrarlas como vinculantes; la validacion gestionada
+`harness-validate` usa explicitamente `--scope integrity`.
+
+- La deteccion del comando de salud global comparte el tokenizador del ejecutor, respeta la semantica
+  ultima-gana de flags repetidos, reconoce separadores Windows y compara el entrypoint sin distinguir
+  mayusculas en esa plataforma. Las formas que la CLI no acepta tampoco reciben una interpretacion
+  especial del filtro.
+- La ejecucion gobernada de npm en Windows resuelve `npm.cmd` al par exacto `node.exe` + `npm-cli.js` sin
+  `shell: true`; `requested_executable` y `npm_cli.{path,sha256,shim}` forman parte del alcance firmado.
+- La redaccion de `Authorization` cubre esquemas distintos de Bearer, incluido Digest parametrizado, y
+  `auditRound` rechaza con `CODE-RUN-ROUND-MOVED` si la entrega cambia antes de persistir el veredicto.
+- Los recibos efimeros de `.harness/sessions` quedan fuera del control de versiones para que no contaminen
+  el diff candidato ni activen superficies de calidad por el nombre de la ruta.
+
+Estado del corte: version declarada `2.8.1`; commit final, pruebas del candidato versionado, tarball,
+checksum, tag anotado, push y GitHub Release pendientes. No se publica al registro npm.
+
 ## 2.8.0
 
 **El developer recibia una unit en prosa y habia que confiar en que respetara su alcance.** El work-item

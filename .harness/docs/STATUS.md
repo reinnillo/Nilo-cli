@@ -2,12 +2,28 @@
 
 ```text
 DOC-ID: DOC-STATUS
-STATUS: RELEASED
+STATUS: ACTIVE
 OWNER: harness-maintainer
 LAST-VERIFIED: 2026-09-10
 ```
 
 ## CURRENT
+
+- Release en preparacion: `RELEASE-2.8.1-VALIDATE-INTEGRITY`, riesgo critical, version local `2.8.1`.
+- Base funcional: `c70e448`; el commit final del release esta pendiente porque el bump y la documentacion
+  del corte aun no se han commiteado.
+- Version alineada en `package.json`, las dos entradas de `package-lock.json` y `src/version.mjs`; la CLI
+  lee la version desde `src/version.mjs`.
+- El corte incorpora `validate --scope integrity` como gate vinculante y conserva
+  `validate --scope global-health` como diagnostico no atribuible al candidato. Tambien incluye el parser
+  endurecido que impide colar el comando global como validacion vinculante, el binding firmado de npm en
+  Windows sin shell, la redaccion ampliada de `Authorization` y el rechazo de veredictos sobre una ronda
+  desplazada.
+- Pendiente: pruebas especificas, `npm test`, `npm pack --dry-run`, `validate --scope integrity` y
+  `git diff --check` sobre el candidato versionado; generacion y verificacion del tarball y SHA-256;
+  auditoria independiente; commit final; tag anotado `v2.8.1`; push a `origin/main`; GitHub Release con
+  ambos assets; descarga y reverificacion remota.
+- Canal npm fuera de alcance: no se publicara sin autorizacion humana separada y confirmacion posterior.
 
 - `CODE-WINDOWS-CMD-EXECUTION` quedó en `BLOCKED` el 2026-09-10 tras auditoría independiente. El candidato
   `0eebbb6` es correcto y así lo sostiene el auditor; el veredicto registrado es `BLOCKED` y no `PASS`

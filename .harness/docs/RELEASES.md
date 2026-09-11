@@ -4,10 +4,25 @@
 DOC-ID: DOC-RELEASES
 STATUS: ACTIVE
 OWNER: Project Harness
-LAST-VERIFIED: 2026-09-07
+LAST-VERIFIED: 2026-09-10
 ```
 
-- Candidato actual: `v2.7.1` local; `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release.
+- Candidato actual: `v2.8.1` local. La version ya esta alineada en `package.json`, las dos entradas de
+  `package-lock.json` y `src/version.mjs`; la salida CLI la deriva de este ultimo archivo.
+- Base funcional del candidato: `c70e448`. El commit final de release todavia no existe porque el bump y
+  estas notas siguen sin commitear.
+- Contenido del corte: `validate --scope integrity` como gate atribuible al candidato, salud global
+  separada con `candidate_effect: none`, rechazo de validaciones vinculantes que ejecuten salud global,
+  deteccion endurecida de esos comandos, ejecucion de npm en Windows sin shell con binding firmado,
+  redaccion ampliada de `Authorization` y proteccion de `auditRound` ante cambio de ronda.
+- Evidencia del release `v2.8.1`: pruebas especificas, `npm test`, `npm pack --dry-run`,
+  `validate --scope integrity` y `git diff --check` pendientes de ejecucion gobernada sobre el candidato
+  versionado.
+- Artefactos y publicacion `v2.8.1`: tarball `portable-project-harness-2.8.1.tgz`, checksum SHA-256, tag
+  anotado, push a `origin/main`, GitHub Release, descarga y reverificacion pendientes. No se publica al
+  registro npm.
+- Releases confirmados anteriores: `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release;
+  `v2.8.0` es el tag base del candidato actual.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y
   release correctos; queda anotado aqui en vez de reescribir historia ya publicada.
 - 2.7.1 arregla `context:build`, roto desde 2.2.0. `currentWorkItem` seguia construyendo la ruta plana

@@ -1,45 +1,34 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: QUALITY-VALIDATE-SCOPE-INTEGRITY
-STATUS: IN_PROGRESS
-RISK: critical
+WORK-ITEM: CODE-RUN-AUDIT-INTEGRITY
+STATUS: AWAITING_AUDIT
+RISK: high
 HUMAN-GATE: none
 
 ## Objetivo
 
-Implementar validate --scope integrity vinculante al candidato y prohibir el comando de salud global como validacion vinculante
+Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer
 
 ## Read-set
 
-- `.harness/**`
 - `src/**`
 - `test/**`
 
 ## Write-set
 
-- `.harness/config.json`
-- `src/cli.mjs`
-- `src/quality-validations.mjs`
-- `src/quality.mjs`
-- `src/validate.mjs`
-- `test/findings-durability.test.mjs`
-- `test/quality-v2.test.mjs`
-- `test/quality-validations.test.mjs`
+- `src/code-run.mjs`
+- `test/code-run.test.mjs`
 
 ## Aceptación
 
-- `validate --scope integrity devuelve ok true sobre un arbol con cardinalidad excedida y findings OPEN de otras units, y ok false ante drift de hashes, lifecycle o evidencia de la propia unit`
-- `El comando de salud global sin --scope integrity es rechazado por quality:validation:add y filtrado del plan hacia global_health.excluded_validations, sin romper configuraciones existentes`
-- `El plan conserva integration en required y missing_required_categories no crece`
-- `close sigue rechazando un DIRECT-CANDIDATE OPEN de la propia unit`
-- `node --test pasa sin regresion`
+- `auditRound rechaza con CODE-RUN-ROUND-MOVED si la ronda resuelta dentro del lock no es la misma sobre la que se calculo el veredicto`
+- `redactSecrets no deja pasar la credencial en Authorization con esquema Basic, Token, ApiKey o Digest`
+- `npm test pasa sin regresion sobre la linea base de 241`
 
 ## Pruebas
 
-- `node --test test/quality-v2.test.mjs`
-- `node --test test/quality-validations.test.mjs`
-- `node --test test/findings-durability.test.mjs`
-- `node --test`
+- `node --test test/code-run.test.mjs`
+- `npm test`
 
 ## Documentación mínima
 
