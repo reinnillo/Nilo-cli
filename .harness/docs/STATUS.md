@@ -9,11 +9,20 @@ LAST-VERIFIED: 2026-09-11
 
 ## CURRENT
 
-- Release en preparacion: `RELEASE-2.8.1-VALIDATE-INTEGRITY`, riesgo critical, version local `2.8.1`.
-- Base de codigo del candidato: `c9637d372fe075f088386b98dcc4c01413229f78`. El bump y la documentacion
-  inicial quedaron en `f68543d`; `c9637d3` anade la correccion del bypass de salud global mediante wrappers
-  npm. El SHA exacto del candidato final sera el HEAD que incorpore estas notas y quedara ligado por el
-  Quality Plan y el audit receipt, sin escribirse autorreferencialmente dentro del commit.
+- Unit activa: `RELEASE-2.8.2-FEEDBACK-ALIGNMENT`, riesgo critical, versión local `2.8.2`.
+- Este patch incorpora documentalmente el feedback GitHub [#24](https://github.com/reinnillo-labs/HARNESS/issues/24):
+  el PR [#25](https://github.com/reinnillo-labs/HARNESS/pull/25), merge `765bec7`, permite el carril local
+  aprobado `--allow-unisolated-local` para `quality:run` sin Docker ni broker y deja recibo explícito
+  `network_enforced: false` / `UNVERIFIED`. Las operaciones sensibles y de release siguen requiriendo
+  autoridad externa.
+- `v2.8.1` permanece inmutable: ya tiene tag anotado y GitHub Release, con assets
+  `portable-project-harness-2.8.1.tgz` y `portable-project-harness-2.8.1.tgz.sha256` comprobados
+  (SHA-256 `f76abb392d5907cf73a044cde368a09c93ee432f8e0728e5877c9e91f11fd07c`).
+- Estado de prepublicación de `v2.8.2`: no existe tag ni GitHub Release. El tarball
+  `portable-project-harness-2.8.2.tgz` y su checksum
+  `38ef1c85385a84d55a715232736a53b82da3b5ef361125a4a0178c801a652089` ya se prepararon localmente. Tras
+  la auditoría PASS del commit exacto se publicarán esos artefactos y se alineará `origin/main` con ese
+  mismo commit, sin recrear ni modificar `v2.8.1`.
 - Version alineada en `package.json`, las dos entradas de `package-lock.json` y `src/version.mjs`; la CLI
   lee la version desde `src/version.mjs`.
 - El corte incorpora `validate --scope integrity` como gate vinculante y conserva
@@ -24,12 +33,9 @@ LAST-VERIFIED: 2026-09-11
 - Evidencia local anterior: `QR-RELEASE-2.8.1-1` sobre `f68543d` termino PASS en las seis validaciones
   gobernadas, incluido `npm test` 263/263. La auditoria encontro despues
   `GLOBAL-HEALTH-NPM-WRAPPER-BYPASS`, asi que ese run quedo superado y no certifica el candidato actual.
-- Estado prepublicacion: correccion presente en la base `c9637d3`; la nueva ejecucion gobernada y la
-  auditoria independiente deben usar el HEAD final que incorpora estas notas. No existe tag ni GitHub
-  Release `v2.8.1`.
-- Tras auditoria PASS del commit exacto, quedan pendientes el tag anotado, su publicacion remota y GitHub
-  Release con tarball y checksum; recibos runtime y descarga remota deben verificar ambos assets antes del
-  cierre. La clase release no exige ni autoriza push de la rama.
+- La clase release no exige ni autoriza por sí sola el push de la rama. El tag y GitHub Release de `v2.8.2`
+  no deben crearse hasta que exista auditoría PASS sobre el commit exacto; su tarball y checksum deberán
+  verificarse por runtime y descarga antes del cierre.
 - Canal npm fuera de alcance: no se publicara sin autorizacion humana separada y confirmacion posterior.
 
 - `CODE-WINDOWS-CMD-EXECUTION` quedó en `BLOCKED` el 2026-09-10 tras auditoría independiente. El candidato

@@ -7,13 +7,22 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-11
 ```
 
-- Candidato actual: `v2.8.1` local. La version ya esta alineada en `package.json`, las dos entradas de
+- Candidato actual: `v2.8.2` local. La versión está alineada en `package.json`, las dos entradas de
   `package-lock.json` y `src/version.mjs`; la salida CLI la deriva de este ultimo archivo.
-- Base de codigo del candidato: `c9637d372fe075f088386b98dcc4c01413229f78`. `f68543d` preparo la version
-  y la documentacion inicial del corte; `c9637d3` corrigio el bypass hallado por el auditor en wrappers
-  npm. El SHA exacto del candidato final sera el HEAD que incorpore estas notas y quedara ligado por el
-  Quality Plan y el audit receipt, no escrito autorreferencialmente dentro del commit. No existe tag
-  `v2.8.1` ni publicacion de este corte.
+- Este patch incorpora documentalmente el feedback GitHub [#24](https://github.com/reinnillo-labs/HARNESS/issues/24):
+  el PR [#25](https://github.com/reinnillo-labs/HARNESS/pull/25), merge `765bec7`, habilitó el carril
+  local aprobado `--allow-unisolated-local` para `quality:run` sin Docker ni broker y registra
+  `network_enforced: false` / `UNVERIFIED`. No habilita operaciones sensibles ni de release, que conservan
+  su requisito de autoridad externa.
+- `v2.8.1` es un release histórico inmutable: ya tiene tag anotado y GitHub Release. El release publica y verifica como assets
+  `portable-project-harness-2.8.1.tgz` y
+  `portable-project-harness-2.8.1.tgz.sha256`; el checksum comprobado es
+  `f76abb392d5907cf73a044cde368a09c93ee432f8e0728e5877c9e91f11fd07c`.
+- `v2.8.2` permanece en prepublicación: no tiene tag ni GitHub Release. El tarball
+  `portable-project-harness-2.8.2.tgz` y su checksum
+  `38ef1c85385a84d55a715232736a53b82da3b5ef361125a4a0178c801a652089` se prepararon localmente. Tras
+  auditoría PASS del commit exacto se publicarán sin recrear `v2.8.1`; el push de ese mismo commit deberá
+  alinear `origin/main`.
 - Contenido del corte: `validate --scope integrity` como gate atribuible al candidato, salud global
   separada con `candidate_effect: none`, rechazo de validaciones vinculantes que ejecuten salud global,
   deteccion endurecida de esos comandos —incluidos los wrappers soportados `npm exec` y `npx` con
@@ -25,11 +34,8 @@ LAST-VERIFIED: 2026-09-11
   `GLOBAL-HEALTH-NPM-WRAPPER-BYPASS`; por eso ese run no certifica el candidato final. El fix esta en la
   base `c9637d3`; la nueva ejecucion gobernada y auditoria independiente deben ligarse al HEAD que
   incorpore estas notas.
-- Este documento forma parte del candidato que debe auditarse y por eso registra estado prepublicacion.
-  Solo despues de auditoria PASS se autorizan el tag anotado y GitHub Release. Los recibos runtime y la
-  verificacion por descarga deben probar remotamente el tag, el tarball
-  `portable-project-harness-2.8.1.tgz` y su checksum antes del cierre; no se exige push de ninguna rama.
-  No se publica al registro npm.
+- La verificación de `v2.8.2` por runtime y descarga queda pendiente del tag, el tarball
+  `portable-project-harness-2.8.2.tgz` y su checksum. No se publica al registro npm.
 - Releases confirmados anteriores: `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release;
   `v2.8.0` es el tag base del candidato actual.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y

@@ -26,6 +26,19 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.8.2
+
+**El feedback no se incorpora reescribiendo un release publicado.** Este patch documenta como trazabilidad
+de `v2.8.2` la resolución del feedback GitHub [#24](https://github.com/reinnillo-labs/HARNESS/issues/24)
+por el PR [#25](https://github.com/reinnillo-labs/HARNESS/pull/25), merge `765bec7`: el carril local
+aprobado `--allow-unisolated-local` permite ejecutar `quality:run` sin Docker ni broker y conserva evidencia
+explícita `network_enforced: false` / `UNVERIFIED`. Los flujos sensibles y de release siguen exigiendo su
+autoridad externa correspondiente.
+
+Estado del corte: versión declarada `2.8.2`; el tarball y su checksum se prepararon localmente. Tag anotado,
+GitHub Release y push de `origin/main` siguen pendientes del commit exacto auditado. `v2.8.1` no se recrea
+ni se modifica; no se publica al registro npm.
+
 ## 2.8.1
 
 **La salud global del Harness no puede ser un gate vinculante del mismo candidato que intenta repararla.**
@@ -47,9 +60,6 @@ global y `quality:validation:add` impide volver a registrarlas como vinculantes;
   `auditRound` rechaza con `CODE-RUN-ROUND-MOVED` si la entrega cambia antes de persistir el veredicto.
 - Los recibos efimeros de `.harness/sessions` quedan fuera del control de versiones para que no contaminen
   el diff candidato ni activen superficies de calidad por el nombre de la ruta.
-
-Estado del corte: version declarada `2.8.1`; commit final, pruebas del candidato versionado, tarball,
-checksum, tag anotado, push y GitHub Release pendientes. No se publica al registro npm.
 
 ## 2.8.0
 
