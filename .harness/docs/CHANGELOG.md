@@ -4,7 +4,7 @@
 DOC-ID: DOC-CHANGELOG
 STATUS: ACTIVE
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-09-10
+LAST-VERIFIED: 2026-09-11
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
 
@@ -26,6 +26,18 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.8.3
+
+**La documentación de distribución no puede presentar versiones históricas como si fueran el producto
+actual.** Este corte alinea el README raíz, el índice canónico, el estado y el registro de releases con el
+último release verificable `v2.8.2`, su commit, assets y checksum; a la vez distingue explícitamente el
+candidato local `v2.8.3` de un release de GitHub publicado. También sincroniza `package.json`, ambas
+entradas de `package-lock.json` y `src/version.mjs` en `2.8.3`.
+
+Estado del corte: candidato local pendiente de tag, GitHub Release y assets. `v2.8.2` permanece como el
+último release publicado hasta que esas verificaciones remotas se completen para el commit exacto de
+`v2.8.3`; no hay publicación al registro npm.
+
 ## 2.8.2
 
 **El feedback no se incorpora reescribiendo un release publicado.** Este patch documenta como trazabilidad
@@ -35,9 +47,11 @@ aprobado `--allow-unisolated-local` permite ejecutar `quality:run` sin Docker ni
 explícita `network_enforced: false` / `UNVERIFIED`. Los flujos sensibles y de release siguen exigiendo su
 autoridad externa correspondiente.
 
-Estado del corte: versión declarada `2.8.2`; el tarball y su checksum se prepararon localmente. Tag anotado,
-GitHub Release y push de `origin/main` siguen pendientes del commit exacto auditado. `v2.8.1` no se recrea
-ni se modifica; no se publica al registro npm.
+Estado del corte: `v2.8.2` fue publicado con tag y GitHub Release sobre
+`6430b67e7e316545cf2b766caa7c73687a191654`; `main` apunta al mismo commit. El release adjunta
+`portable-project-harness-2.8.2.tgz` (242471 bytes) y su checksum SHA-256
+`38ef1c85385a84d55a715232736a53b82da3b5ef361125a4a0178c801a652089`. `v2.8.1` no se recrea ni se
+modifica; no se publica al registro npm.
 
 ## 2.8.1
 

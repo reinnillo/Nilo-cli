@@ -1,57 +1,45 @@
-# Project Harness 2.0.5
+# Project Harness 2.8.3
 
-Project Harness es un arnés portable y agnóstico para gobernar proyectos `standalone` y `ecosystem`.
-La única verdad documental y operativa vive en `.harness`; adapters y documentos distribuidos son
-artefactos generados.
+Project Harness gobierna proyectos `standalone` y `ecosystem` sin depender de un proveedor de modelos.
+La verdad operativa y documental reside en `.harness`; los adapters de distribución se derivan de ella.
 
-## Garantías principales
+## Capacidades actuales
 
-- Node.js puro, sin dependencia central de Docker, cloud, tickets ni proveedores de modelos.
-- Work-items, claims, write-sets, auditoría, CAS, receipts y rollback.
-- Conocimiento PROJECT/ECOSYSTEM con aprobación explícita y sin memorias privadas del proveedor.
-- Storage universal con límites, redacción, deduplicación y automatización determinista de sólo lectura.
-- Datos externos marcados `UNTRUSTED` y excluidos del contexto efectivo.
-- Procesos externos sin shell, con entorno mínimo y aprobación humana exacta de un solo uso.
-- Red denegada por defecto cuando existe enforcement verificable; ejecuciones autorizadas sin runner se
-  registran como `UNVERIFIED` en vez de bloquear el trabajo.
-- Conectores opcionales inventariados, revisados, hasheados y con permisos expiran.
-- Matriz completa de roles con contratos canónicos, profiles Claude/Codex y fallo visible ante drift.
-- Migraciones con preview, backup verificable, `--apply`, manifest, idempotencia y rollback.
+- Units con objetivo, write-set, aceptación, claims, historial y auditoría independiente.
+- Quality Plans que atan las validaciones y la evidencia al candidato exacto.
+- `validate --scope integrity` para la integridad atribuible al candidato; `--scope global-health` informa
+  salud global, pero no certifica ni invalida por sí solo un release.
+- Ejecución con comando, entorno y aprobación exactos. Un runner verificable puede aplicar aislamiento;
+  sin él, `--allow-unisolated-local` sólo permite el carril local aprobado y produce un recibo
+  `network_enforced: false` / `UNVERIFIED`.
+- `code:*` para validar una unit de código y persistir el recorrido developer → auditor → debugger.
+- Storage de señales no confiables, conocimiento PROJECT/ECOSYSTEM aprobado y conectores inventariados.
 
-## Distribución privada mediante organización de GitHub
+## Instalación desde el último release publicado
 
-Para distribuir Harness sin publicar el repositorio, transfiere `HARNESS` a una organización de GitHub.
-El owner crea la organización, transfiere el repositorio desde **Settings > General > Danger Zone > Transfer**
-y agrega a cada persona como miembro con acceso **Read** al repositorio. Cada persona debe aceptar la
-invitación: no compartas cuentas, tokens ni credenciales.
-
-Cada persona crea su propio token fine-grained en
-`https://github.com/settings/personal-access-tokens/new`, seleccionando la organización, **Only select
-repositories** > `HARNESS`, y el permiso **Contents: Read-only**. El token pertenece a la persona y a una
-sola máquina; no se pega en chats, tickets, scripts ni repositorios.
-
-## Instalación o actualización global desde un release privado
+`v2.8.2` está publicado en `reinnillo-labs/HARNESS` con el tarball
+`portable-project-harness-2.8.2.tgz` (242471 bytes) y SHA-256
+`38ef1c85385a84d55a715232736a53b82da3b5ef361125a4a0178c801a652089`.
 
 ```bash
-# Ejecutar de forma interactiva; pega el token sólo cuando gh lo solicite.
 gh auth login
-
-gh release download v2.0.5 --repo <organizacion>/HARNESS \
-  --pattern 'portable-project-harness-2.0.5.tgz' --dir /tmp
-npm install -g /tmp/portable-project-harness-2.0.5.tgz --prefix ~/.local
+gh release download v2.8.2 --repo reinnillo-labs/HARNESS \
+  --pattern 'portable-project-harness-2.8.2.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.8.2.tgz --prefix ~/.local
 ~/.local/bin/project-harness --version
 ```
 
-No se requiere acceso de escritura al repositorio de Harness. Para crear un proyecto nuevo:
+Cada persona usa su propia credencial de GitHub con acceso de lectura al repositorio privado. No compartas
+tokens ni los incluyas en scripts, tickets o repositorios.
 
-```text
-project-harness init --project /path/to/project --name Example --dry-run
-project-harness init --project /path/to/project --name Example
-project-harness doctor --project /path/to/project
-project-harness validate --project /path/to/project
-```
+## Candidato documental actual
 
-## Preflight de agentes
+El árbol prepara `v2.8.3` para publicar la alineación entre README, estado, releases y changelog. No está
+publicado todavía: hasta crear su tag, GitHub Release y assets, `v2.8.2` sigue siendo el último release
+instalable y verificable. Esta distinción evita que la documentación convierta un candidato local en un
+hecho remoto.
+
+## Preflight y ejecución
 
 ```text
 project-harness storage:run --project /path/to/project
@@ -61,21 +49,10 @@ project-harness execution:doctor --project /path/to/project
 project-harness connectors:doctor --project /path/to/project
 project-harness roles:doctor --project /path/to/project
 project-harness session:start --project /path/to/project --provider generic
+project-harness validate --project /path/to/project --scope integrity
 ```
 
-## Señales no confiables
-
-```text
-project-harness storage:submit --project /path/to/project --kind log --risk L3 --summary "blocked request"
-project-harness storage:run --project /path/to/project
-project-harness storage:list --project /path/to/project --status NEW
-project-harness storage:inspect --project /path/to/project --id SIG-ID
-project-harness storage:review --project /path/to/project --id SIG-ID --reviewed-by owner --apply
-```
-
-`storage:inspect` no concede red, comandos ni herramientas. Revisar una señal tampoco crea trabajo.
-
-## Ejecución gobernada
+Una ejecución externa se planifica, aprueba y ejecuta con los bindings exactos:
 
 ```text
 project-harness execution:plan --project /path/to/project --work-item-id WORK-001 --command "node --test"
@@ -83,42 +60,19 @@ project-harness execution:approve --project /path/to/project --proposal .harness
 project-harness execution:run --project /path/to/project --proposal .harness/runtime/execution/proposals/ID.json --approval .harness/runtime/execution/approvals/ID.json --apply
 ```
 
-Los modos `deny`, `loopback` y `allowlist` usan un runner externo verificable cuando está disponible. Sin
-runner, una ejecución aprobada continúa con un recibo `UNVERIFIED`; un override `unrestricted` sigue siendo
-excepcional, visible y requiere aprobación explícita.
+Un recibo `UNVERIFIED` nunca significa aislamiento: registra que no pudo demostrarse. Las operaciones
+sensibles y de release conservan su autoridad externa y aprobación explícita.
 
-## Actualización de cada proyecto
-
-```bash
-cd /path/to/project
-git status --short
-project-harness upgrade --project /path/to/project
-project-harness upgrade --project /path/to/project --apply
-project-harness validate --project /path/to/project
-git diff --check
-```
-
-Si el upgrade sólo cambia `.harness`, confírmalo en un commit separado. No uses `git reset --hard`,
-`git checkout --` ni comandos que descarten cambios locales.
+## Trabajo de código
 
 ```text
-project-harness upgrade:verify --backup /absolute/backup/path
-project-harness upgrade:rollback --project /path/to/project --backup /absolute/backup/path
-project-harness upgrade:rollback --project /path/to/project --backup /absolute/backup/path --apply
+project-harness code:unit:validate --unit unit.json
+project-harness code:run:start --unit unit.json
+project-harness code:run:brief --id UNIT-ID
 ```
 
-Documentos normativos: `ARCHITECTURE.md`, `SECURITY.md`, `OPERATIONS.md`, `TESTING.md` y
-`UPGRADE-2.0.0-TRUST-AND-EXECUTION.md` y `UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md` dentro de esta carpeta.
+La unit de código declara alcance, contrato y pruebas; el estado persistido conserva las rondas y evita que
+un auditor certifique una entrega distinta de la que revisó.
 
-## Plan jerárquico de trabajo
-
-`.harness/work-plan.json` organiza el trabajo como `phases → sessions → blocks → units`. Cada nodo tiene
-`id`, `title` y `status`; el estado de phase, session y block se deriva de sus hijos con prioridad
-`BLOCKED → ACTIVE → READY → DONE`. Las units siguen siendo los archivos compatibles de `.harness/queue/`.
-
-```text
-project-harness work:plan --project /path/to/project
-project-harness work:plan:status --project /path/to/project --id UNIT-1 --status ACTIVE
-```
-
-Las units heredadas sin jerarquía se muestran bajo `LEGACY-PHASE` sin cambiar ni perder sus JSON existentes.
+Consulta [STATUS.md](STATUS.md), [RELEASES.md](RELEASES.md) y [CHANGELOG.md](CHANGELOG.md) para el estado,
+los artefactos publicados y el historial.
