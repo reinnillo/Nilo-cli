@@ -16,9 +16,9 @@ LAST-VERIFIED: 2026-09-10
   lee la version desde `src/version.mjs`.
 - El corte incorpora `validate --scope integrity` como gate vinculante y conserva
   `validate --scope global-health` como diagnostico no atribuible al candidato. Tambien incluye el parser
-  endurecido que impide colar el comando global como validacion vinculante, el binding firmado de npm en
-  Windows sin shell, la redaccion ampliada de `Authorization` y el rechazo de veredictos sobre una ronda
-  desplazada.
+  endurecido que impide colar el comando global como validacion vinculante —tambien mediante los wrappers
+  soportados `npm exec` y `npx` con `--package`—, el binding firmado de npm en Windows sin shell, la
+  redaccion ampliada de `Authorization` y el rechazo de veredictos sobre una ronda desplazada.
 - Pendiente: pruebas especificas, `npm test`, `npm pack --dry-run`, `validate --scope integrity` y
   `git diff --check` sobre el candidato versionado; generacion y verificacion del tarball y SHA-256;
   auditoria independiente; commit final; tag anotado `v2.8.1`; push a `origin/main`; GitHub Release con

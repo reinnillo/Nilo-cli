@@ -107,6 +107,16 @@ test("una validacion no puede declarar la salud global del arnes como gate vincu
     scope: ".", command: "node ./bin/project-harness.mjs validate --project .", apply: true }),
   /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
 
+  // Los wrappers instalan/seleccionan el paquete antes del comando. El primer
+  // `project-harness` puede ser sólo el valor de `--package`; el segundo es el
+  // entrypoint que debe juzgar el predicado.
+  await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
+    scope: ".", command: "npm exec --package project-harness -- project-harness validate", apply: true }),
+  /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
+  await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
+    scope: ".", command: "npx --package project-harness project-harness validate", apply: true }),
+  /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
+
   const added = await addQualityValidation({ project: root, id: "harness-validate", category: "integration",
     scope: ".", command: "node ./bin/project-harness.mjs validate --project . --scope integrity", apply: true });
   assert.equal(added.added.command, "node ./bin/project-harness.mjs validate --project . --scope integrity");
@@ -157,6 +167,10 @@ test("el predicado de salud global interpreta el comando como quien lo ejecuta",
     ["node ./bin/project-harness.mjs validate --project .", true],
     ["project-harness validate", true],
     ["npx project-harness validate --project .", true],
+    ["npm exec --package project-harness -- project-harness validate", true],
+    ["npx --package project-harness project-harness validate", true],
+    ["npm exec --package project-harness -- project-harness validate --scope integrity", false],
+    ["npx --package project-harness project-harness validate --scope integrity", false],
     // Separador nativo de Windows y ruta absoluta: la misma salud global.
     ["node .\\bin\\project-harness.mjs validate --project .", true],
     ["node C:\\repo\\bin\\project-harness.mjs validate", true],
@@ -175,6 +189,8 @@ test("el predicado de salud global interpreta el comando como quien lo ejecuta",
     ["node --test test/validate.test.mjs", false],
     ["node ./bin/project-harness.mjs roles:doctor --project .", false],
     ["npm test", false],
+    ["npm exec --package project-harness -- node --test test/validate.test.mjs", false],
+    ["npx --package project-harness node --test test/validate.test.mjs", false],
     // `parseArgs` toma el subcomando de argv[0]; en estas formas la CLI aborta
     // antes de ejecutar nada, así que fallan al correrlas, no al declararlas.
     ["node ./bin/project-harness.mjs work:list validate", false],

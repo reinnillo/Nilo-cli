@@ -37,8 +37,10 @@ global y `quality:validation:add` impide volver a registrarlas como vinculantes;
 
 - La deteccion del comando de salud global comparte el tokenizador del ejecutor, respeta la semantica
   ultima-gana de flags repetidos, reconoce separadores Windows y compara el entrypoint sin distinguir
-  mayusculas en esa plataforma. Las formas que la CLI no acepta tampoco reciben una interpretacion
-  especial del filtro.
+  mayusculas en esa plataforma. Tambien extrae el comando real de las formas soportadas
+  `npm exec --package ... -- project-harness validate` y
+  `npx --package ... project-harness validate`, sin confundir el valor de `--package` con el entrypoint.
+  Las formas que la CLI no acepta tampoco reciben una interpretacion especial del filtro.
 - La ejecucion gobernada de npm en Windows resuelve `npm.cmd` al par exacto `node.exe` + `npm-cli.js` sin
   `shell: true`; `requested_executable` y `npm_cli.{path,sha256,shim}` forman parte del alcance firmado.
 - La redaccion de `Authorization` cubre esquemas distintos de Bearer, incluido Digest parametrizado, y

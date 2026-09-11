@@ -13,7 +13,8 @@ LAST-VERIFIED: 2026-09-10
   estas notas siguen sin commitear.
 - Contenido del corte: `validate --scope integrity` como gate atribuible al candidato, salud global
   separada con `candidate_effect: none`, rechazo de validaciones vinculantes que ejecuten salud global,
-  deteccion endurecida de esos comandos, ejecucion de npm en Windows sin shell con binding firmado,
+  deteccion endurecida de esos comandos —incluidos los wrappers soportados `npm exec` y `npx` con
+  `--package`—, ejecucion de npm en Windows sin shell con binding firmado,
   redaccion ampliada de `Authorization` y proteccion de `auditRound` ante cambio de ronda.
 - Evidencia del release `v2.8.1`: pruebas especificas, `npm test`, `npm pack --dry-run`,
   `validate --scope integrity` y `git diff --check` pendientes de ejecucion gobernada sobre el candidato

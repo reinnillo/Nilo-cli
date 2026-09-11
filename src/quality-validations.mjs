@@ -29,6 +29,9 @@ const COST_CLASSES = Object.freeze(["low", "medium", "high"]);
  * rechazar de más, nunca de menos.
  */
 const HARNESS_ENTRY = /(^|[/\\])project-harness(\.(mjs|cjs|js))?$/i;
+const NODE_ENTRY = /(^|[/\\])node(\.exe)?$/i;
+const NPM_ENTRY = /(^|[/\\])npm(\.(cmd|exe))?$/i;
+const NPX_ENTRY = /(^|[/\\])npx(\.(cmd|exe))?$/i;
 
 /** argv en tokens, respetando comillas simples y dobles. */
 function tokenize(command) {
@@ -55,6 +58,37 @@ function commandArgv(command) {
   } catch {
     return tokenize(command);
   }
+}
+
+function npxCommandArgv(argv) {
+  let index = 1;
+  while (argv[index] === "--package") index += 2;
+  if (argv[index] === "--") index += 1;
+  return HARNESS_ENTRY.test(argv[index] ?? "") ? argv.slice(index + 1) : null;
+}
+
+function npmExecCommandArgv(argv) {
+  if (argv[1] !== "exec") return null;
+  const separator = argv.indexOf("--", 2);
+  if (separator === -1 || !HARNESS_ENTRY.test(argv[separator + 1] ?? "")) return null;
+  return argv.slice(separator + 2);
+}
+
+/**
+ * Extrae únicamente las formas de invocación que el carril ejecuta sin shell.
+ *
+ * No se busca `project-harness` en cualquier posición: en wrappers npm el
+ * valor de `--package project-harness` no es el entrypoint. El comando real
+ * está después de `--` en `npm exec`, y después de las declaraciones
+ * `--package` en `npx`. Mantener esas gramáticas explícitas evita inventar
+ * semántica de shell o aceptar por error una salud global envuelta.
+ */
+function harnessCommandArgv(argv) {
+  if (HARNESS_ENTRY.test(argv[0] ?? "")) return argv.slice(1);
+  if (NODE_ENTRY.test(argv[0] ?? "") && HARNESS_ENTRY.test(argv[1] ?? "")) return argv.slice(2);
+  if (NPX_ENTRY.test(argv[0] ?? "")) return npxCommandArgv(argv);
+  if (NPM_ENTRY.test(argv[0] ?? "")) return npmExecCommandArgv(argv);
+  return null;
 }
 
 /**
@@ -85,9 +119,8 @@ function commandArgv(command) {
  */
 export function isGlobalHealthCommand(command) {
   const argvFull = commandArgv(command);
-  const entry = argvFull.findIndex((token) => !token.startsWith("-") && HARNESS_ENTRY.test(token));
-  if (entry === -1) return false;
-  const argv = argvFull.slice(entry + 1);
+  const argv = harnessCommandArgv(argvFull);
+  if (!argv) return false;
   if (argv[0] !== "validate") return false;
   const flag = argv.lastIndexOf("--scope");
   const scope = flag === -1 ? "global-health" : argv[flag + 1];
