@@ -24,6 +24,16 @@ LAST-VERIFIED: 2026-09-11
   GitHub Release los ejecutó el propietario con su CLI autenticada, fuera del carril gobernado.
 - `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
 
+## Candidato actual no publicado
+
+- `v2.9.0` enlaza el modelo y el nivel de razonamiento al rol: cada rol declara su *tier* agnóstico del
+  proveedor, cada proveedor mapea sus modelos a esos tiers, y `delegation:add` exige coherencia con
+  `DELEGATION-MODEL-MISMATCH` si no la hay. Actualiza la versión local en `package.json`, ambas entradas
+  de `package-lock.json` y `src/version.mjs`. Cambia `model_policy` de `recommendation-only` a
+  `profile-binding` y retira `CODEX_SOL_RESEARCH_ROLES`.
+- El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta completar
+  esas tres verificaciones sobre el commit exacto que se envíe a `main`.
+
 ## Contratos vigentes
 
 - El feedback [#24](https://github.com/reinnillo-labs/HARNESS/issues/24) quedó incorporado por el PR

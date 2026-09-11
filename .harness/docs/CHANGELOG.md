@@ -26,6 +26,29 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.9.0
+
+**El modelo del subagente no era responsabilidad de nadie.** El proveedor lo elegía libremente y
+`providerRoleProfile` solo declaraba `gpt-5.6-sol` para codex en 8 roles, indiferenciado. Ahora cada rol
+declara su *tier* de razonamiento una vez, agnóstico del proveedor, y cada proveedor mapea sus modelos a esos
+tiers. `delegation:add` acepta `--model`, registra el del perfil si no se pasa, y rechaza con
+`DELEGATION-MODEL-MISMATCH` el que lo contradiga. `role_profile` expone `model` y `thinking`. `CODEX_SOL_RESEARCH_ROLES`
+desaparece: colapsaba cuatro exigencias distintas en una. `model_policy` pasa de `recommendation-only` a
+`profile-binding`. Un proveedor sin mapeo no recibe un ID inventado: devuelve el tier y `no-provider-mapping`.
+`roles:doctor` informa la matriz rol/proveedor/modelo y falla si falta una celda.
+
+Matriz de modelos: developer `haiku`/medium y `gpt-5.6-luna`/medium; orchestrator, auditor, debugger y
+skill-curator `sonnet`/high y `gpt-5.6-terra`/max; planner y architect `opus`/medium y `gpt-5.6-sol`/high;
+product-designer y security-adversary `opus`/high y `gpt-5.6-sol`/max.
+
+**Límite honesto que el Harness reconoce:** el gate está en la declaración, no en la ejecución. El arnés no
+puede verificar qué modelo corrió de verdad; lo auditable a posteriori es el `model` que `code:run:*` registra
+en el log del evento.
+
+Evidencia: `npm test` 267/267 PASS; verificado por inyección de fallo; audit PASS del auditor independiente.
+
+Estado del corte: **candidato local pendiente de tag, GitHub Release y assets**. No declarado publicado.
+
 ## 2.8.3
 
 **La documentación de distribución no puede presentar versiones históricas como si fueran el producto

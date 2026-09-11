@@ -7,6 +7,10 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-11
 ```
 
+- Candidato actual no publicado: `v2.9.0` enlaza el modelo y el nivel de razonamiento al rol. La versión
+  local en `package.json`, ambas entradas de `package-lock.json` y `src/version.mjs` se han actualizado a
+  `2.9.0`. El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta
+  completar esas tres verificaciones sobre el commit exacto que se envíe a `main`.
 - Último release publicado: `v2.8.3`, tag y GitHub Release sobre
   `028e4269f5d2dfd4f002e9bd31d453339c659934`; `origin/main` apunta al mismo commit. Publicado el
   `2026-09-11T17:38:30Z` por `reinnillo`, sin draft ni prerelease.
