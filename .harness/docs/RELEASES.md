@@ -4,24 +4,32 @@
 DOC-ID: DOC-RELEASES
 STATUS: ACTIVE
 OWNER: Project Harness
-LAST-VERIFIED: 2026-09-10
+LAST-VERIFIED: 2026-09-11
 ```
 
 - Candidato actual: `v2.8.1` local. La version ya esta alineada en `package.json`, las dos entradas de
   `package-lock.json` y `src/version.mjs`; la salida CLI la deriva de este ultimo archivo.
-- Base funcional del candidato: `c70e448`. El commit final de release todavia no existe porque el bump y
-  estas notas siguen sin commitear.
+- Base de codigo del candidato: `c9637d372fe075f088386b98dcc4c01413229f78`. `f68543d` preparo la version
+  y la documentacion inicial del corte; `c9637d3` corrigio el bypass hallado por el auditor en wrappers
+  npm. El SHA exacto del candidato final sera el HEAD que incorpore estas notas y quedara ligado por el
+  Quality Plan y el audit receipt, no escrito autorreferencialmente dentro del commit. No existe tag
+  `v2.8.1` ni publicacion de este corte.
 - Contenido del corte: `validate --scope integrity` como gate atribuible al candidato, salud global
   separada con `candidate_effect: none`, rechazo de validaciones vinculantes que ejecuten salud global,
   deteccion endurecida de esos comandos —incluidos los wrappers soportados `npm exec` y `npx` con
   `--package`—, ejecucion de npm en Windows sin shell con binding firmado,
   redaccion ampliada de `Authorization` y proteccion de `auditRound` ante cambio de ronda.
-- Evidencia del release `v2.8.1`: pruebas especificas, `npm test`, `npm pack --dry-run`,
-  `validate --scope integrity` y `git diff --check` pendientes de ejecucion gobernada sobre el candidato
-  versionado.
-- Artefactos y publicacion `v2.8.1`: tarball `portable-project-harness-2.8.1.tgz`, checksum SHA-256, tag
-  anotado, push a `origin/main`, GitHub Release, descarga y reverificacion pendientes. No se publica al
-  registro npm.
+- Evidencia local previa: el Quality Run gobernado `QR-RELEASE-2.8.1-1`, ligado a `f68543d`, termino PASS
+  en `git diff --check`, instalación, `validate --scope integrity`, `npm test` (263/263),
+  `npm pack --dry-run` y `roles:doctor`. La auditoria posterior encontro
+  `GLOBAL-HEALTH-NPM-WRAPPER-BYPASS`; por eso ese run no certifica el candidato final. El fix esta en la
+  base `c9637d3`; la nueva ejecucion gobernada y auditoria independiente deben ligarse al HEAD que
+  incorpore estas notas.
+- Este documento forma parte del candidato que debe auditarse y por eso registra estado prepublicacion.
+  Solo despues de auditoria PASS se autorizan el tag anotado y GitHub Release. Los recibos runtime y la
+  verificacion por descarga deben probar remotamente el tag, el tarball
+  `portable-project-harness-2.8.1.tgz` y su checksum antes del cierre; no se exige push de ninguna rama.
+  No se publica al registro npm.
 - Releases confirmados anteriores: `v2.1.0` a `v2.2.2` publicados con tag anotado y GitHub Release;
   `v2.8.0` es el tag base del candidato actual.
 - **`v2.2.2` se publico sin PR**: se commiteo directamente en `main` por error de proceso. Tag anotado y

@@ -4,14 +4,16 @@
 DOC-ID: DOC-STATUS
 STATUS: ACTIVE
 OWNER: harness-maintainer
-LAST-VERIFIED: 2026-09-10
+LAST-VERIFIED: 2026-09-11
 ```
 
 ## CURRENT
 
 - Release en preparacion: `RELEASE-2.8.1-VALIDATE-INTEGRITY`, riesgo critical, version local `2.8.1`.
-- Base funcional: `c70e448`; el commit final del release esta pendiente porque el bump y la documentacion
-  del corte aun no se han commiteado.
+- Base de codigo del candidato: `c9637d372fe075f088386b98dcc4c01413229f78`. El bump y la documentacion
+  inicial quedaron en `f68543d`; `c9637d3` anade la correccion del bypass de salud global mediante wrappers
+  npm. El SHA exacto del candidato final sera el HEAD que incorpore estas notas y quedara ligado por el
+  Quality Plan y el audit receipt, sin escribirse autorreferencialmente dentro del commit.
 - Version alineada en `package.json`, las dos entradas de `package-lock.json` y `src/version.mjs`; la CLI
   lee la version desde `src/version.mjs`.
 - El corte incorpora `validate --scope integrity` como gate vinculante y conserva
@@ -19,10 +21,15 @@ LAST-VERIFIED: 2026-09-10
   endurecido que impide colar el comando global como validacion vinculante —tambien mediante los wrappers
   soportados `npm exec` y `npx` con `--package`—, el binding firmado de npm en Windows sin shell, la
   redaccion ampliada de `Authorization` y el rechazo de veredictos sobre una ronda desplazada.
-- Pendiente: pruebas especificas, `npm test`, `npm pack --dry-run`, `validate --scope integrity` y
-  `git diff --check` sobre el candidato versionado; generacion y verificacion del tarball y SHA-256;
-  auditoria independiente; commit final; tag anotado `v2.8.1`; push a `origin/main`; GitHub Release con
-  ambos assets; descarga y reverificacion remota.
+- Evidencia local anterior: `QR-RELEASE-2.8.1-1` sobre `f68543d` termino PASS en las seis validaciones
+  gobernadas, incluido `npm test` 263/263. La auditoria encontro despues
+  `GLOBAL-HEALTH-NPM-WRAPPER-BYPASS`, asi que ese run quedo superado y no certifica el candidato actual.
+- Estado prepublicacion: correccion presente en la base `c9637d3`; la nueva ejecucion gobernada y la
+  auditoria independiente deben usar el HEAD final que incorpora estas notas. No existe tag ni GitHub
+  Release `v2.8.1`.
+- Tras auditoria PASS del commit exacto, quedan pendientes el tag anotado, su publicacion remota y GitHub
+  Release con tarball y checksum; recibos runtime y descarga remota deben verificar ambos assets antes del
+  cierre. La clase release no exige ni autoriza push de la rama.
 - Canal npm fuera de alcance: no se publicara sin autorizacion humana separada y confirmacion posterior.
 
 - `CODE-WINDOWS-CMD-EXECUTION` quedó en `BLOCKED` el 2026-09-10 tras auditoría independiente. El candidato

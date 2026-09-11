@@ -34,12 +34,12 @@
   ],
   "acceptance": [
     "package.json, las dos entradas de version de package-lock.json, src/version.mjs y la salida CLI declaran exactamente 2.8.1; el tarball contiene package/package.json y package/src/version.mjs coherentes con 2.8.1",
-    "CHANGELOG.md resume de forma fiel los cambios de v2.8.0 al candidato; RELEASES.md y STATUS.md registran version, commit, pruebas, tarball, checksum, tag y publicacion reales sin conservar estados historicos como si fueran vigentes",
+    "El candidato auditado incluye CHANGELOG.md, RELEASES.md y STATUS.md con el estado prepublicacion fiel: version, base de codigo c9637d3, evidencia local realmente obtenida, auditoria todavia pendiente y tag, GitHub Release, tarball remoto y checksum remoto todavia no publicados; el SHA exacto del candidato final se prueba mediante Quality Plan y audit receipt ligados al HEAD que incorpora esas notas, nunca mediante un SHA autorreferencial dentro del commit, y no se exige ni afirma publicacion de ninguna rama",
     "npm test termina PASS y documenta el conteo real; las pruebas especificas de version, instalacion, migracion y validaciones de calidad terminan PASS",
     "Las validaciones vinculantes rechazan los wrappers de salud global npm exec --package project-harness -- project-harness validate y npx --package project-harness project-harness validate con QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING",
     "npm pack --dry-run termina PASS y npm pack produce portable-project-harness-2.8.1.tgz desde el candidato auditado; portable-project-harness-2.8.1.tgz.sha256 coincide con el SHA-256 recalculado",
-    "Antes de crear o publicar el tag, el candidato exacto completa las pruebas y obtiene auditoria independiente PASS ligada al mismo commit",
-    "Despues de la auditoria PASS, el tag anotado v2.8.1 apunta al commit auditado; el tag y GitHub Release v2.8.1 quedan publicados remotamente con portable-project-harness-2.8.1.tgz y portable-project-harness-2.8.1.tgz.sha256 como assets descargables, sus bytes y hash se verifican despues de descargar y solo entonces se cierra la unit",
+    "Antes de crear o publicar el tag, el candidato exacto completa las pruebas y obtiene auditoria independiente PASS ligada al mismo commit; los documentos versionados no se reescriben para fingir evidencia posterior",
+    "Despues de la auditoria PASS, recibos runtime ligados al candidato prueban la creacion y publicacion remota del tag anotado v2.8.1 y de GitHub Release v2.8.1 con portable-project-harness-2.8.1.tgz y portable-project-harness-2.8.1.tgz.sha256 como assets; la descarga remota, los bytes y el SHA-256 se verifican y registran antes de cerrar la unit, sin exigir push de ninguna rama",
     "No se publica al registro npm: ese canal permanece fuera de alcance salvo autorizacion humana separada y confirmacion posterior con npm view"
   ],
   "tests": [
