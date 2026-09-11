@@ -221,6 +221,42 @@ function repointQueuePaths(item) {
   return changed ? { ...item, read_set, write_set } : item;
 }
 
+/**
+ * Migra las units abiertas al schema_version vigente (1.3.0).
+ * Normaliza campos ausentes (arrays vacíos que el esquema actual espera).
+ * Units en DONE no se tocan. Idempotente.
+ */
+async function migrateOpenUnits(root) {
+  const locations = await unitLocations(root);
+  const targets = [];
+  const changes = [];
+
+  for (const location of locations.values()) {
+    const item = location.item;
+    // No migrar units en DONE
+    if (item.status === "DONE") continue;
+    // Solo migrar si el schema es anterior a 1.3.0
+    if (item.schema_version === "1.3.0") continue;
+
+    // Normalizar campos ausentes
+    const normalized = {
+      ...item,
+      schema_version: "1.3.0",
+      relations: item.relations ?? [],
+      depends_on: item.depends_on ?? [],
+      security: item.security ?? null,
+      human_gate: item.human_gate ?? null,
+      risk_corrections: item.risk_corrections ?? [],
+    };
+
+    const content = Buffer.from(`${JSON.stringify(normalized, null, 2)}\n`);
+    targets.push(target(root, `.harness/work/${location.relative_path}`, content, "runtime-state"));
+    changes.push({ id: location.item.id, sha256: sha256(content) });
+  }
+
+  return { targets, changes };
+}
+
 async function unitStorageMigration(root) {
   const legacy = join(root, ".harness", "queue");
   if (!(await exists(legacy))) return { targets: [], retirements: [] };
@@ -391,9 +427,20 @@ export async function planUpgrade({ project = "." } = {}) {
   if (!storage.targets.length) {
     const reassigned = await reassignedUnits(discovery.project);
     targets.push(...reassigned.targets);
+    const schemaUpgrade = await migrateOpenUnits(discovery.project);
+    targets.push(...schemaUpgrade.targets);
     const patched = { ...queueSnapshot, entries: queueSnapshot.entries.map((entry) => {
-      const change = reassigned.changes.find((candidate) => candidate.id === entry.id);
-      return change ? { ...entry, sha256: change.sha256, item: { ...entry.item, assigned_role: change.replacement } } : entry;
+      const reassignChange = reassigned.changes.find((candidate) => candidate.id === entry.id);
+      const schemaChange = schemaUpgrade.changes.find((candidate) => candidate.id === entry.id);
+      const changes = { ...entry };
+      if (reassignChange) {
+        changes.sha256 = reassignChange.sha256;
+        changes.item = { ...entry.item, assigned_role: reassignChange.replacement };
+      }
+      if (schemaChange) {
+        changes.sha256 = schemaChange.sha256;
+      }
+      return changes;
     }) };
     const workspace = await buildInitiativesWorkspace(discovery.project, patched);
     for (const file of workspace.files) targets.push(target(discovery.project, `.harness/work/${file.path}`, file.content, "runtime-state"));

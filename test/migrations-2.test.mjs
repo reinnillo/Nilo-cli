@@ -440,3 +440,107 @@ test("la migracion reapunta .harness/queue dentro del alcance de la unit", async
   assert.deepEqual(item.read_set, [".harness/work/queue/**", "src/**"]);
   assert.deepEqual(item.write_set, [".harness/work/queue"]);
 });
+
+test("upgrade migra units abiertas de schema anterior a 1.3.0 y normaliza campos faltantes", async (t) => {
+  const data = await installed("harness-migration-open-units-"); t.after(data.cleanup);
+  // Crear dos units: una abierta en 1.0.0 y otra en DONE (no debe migrar)
+  const unitsDir = join(data.root, ".harness", "work", "queue", "UNASSIGNED", "units");
+  await mkdir(unitsDir, { recursive: true });
+
+  const openUnitV1 = {
+    $schema: "../schema/work-item.schema.json",
+    schema_version: "1.0.0",
+    id: "UNIT-OPEN-V1",
+    goal: "Una unit abierta en schema 1.0.0",
+    status: "READY",
+    risk: "low",
+    read_set: ["src/**"],
+    write_set: ["src/**"],
+    acceptance: ["Debe migrar correctamente"],
+    tests: ["npm test"],
+    assigned_role: "developer",
+    security: null,
+    human_gate: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+  };
+
+  const doneUnitV1 = {
+    $schema: "../schema/work-item.schema.json",
+    schema_version: "1.0.0",
+    id: "UNIT-DONE-V1",
+    goal: "Una unit DONE que no debe migrar",
+    status: "DONE",
+    risk: "medium",
+    read_set: ["src/**"],
+    write_set: ["src/**"],
+    acceptance: ["No debe cambiar"],
+    tests: ["npm test"],
+    relations: [],
+    depends_on: [],
+    assigned_role: "auditor",
+    security: null,
+    human_gate: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+  };
+
+  const openContent = `${JSON.stringify(openUnitV1, null, 2)}\n`;
+  const doneContent = `${JSON.stringify(doneUnitV1, null, 2)}\n`;
+
+  await writeFile(join(unitsDir, "unit-open-v1.json"), openContent);
+  await writeFile(join(unitsDir, "unit-done-v1.json"), doneContent);
+
+  // Crear índice que reconozca las units creadas
+  const indexPath = join(data.root, ".harness", "work", "index.json");
+  const index = {
+    schema_version: "2.1.0",
+    generated: true,
+    source: ".harness/work/queue",
+    snapshot: [
+      { id: "UNIT-OPEN-V1", file: "queue/UNASSIGNED/units/unit-open-v1.json", sha256: sha256(openContent) },
+      { id: "UNIT-DONE-V1", file: "queue/UNASSIGNED/units/unit-done-v1.json", sha256: sha256(doneContent) },
+    ],
+    units: {
+      "UNIT-OPEN-V1": { id: "UNIT-OPEN-V1", initiative_id: "UNASSIGNED", path: "queue/UNASSIGNED/units/unit-open-v1.json" },
+      "UNIT-DONE-V1": { id: "UNIT-DONE-V1", initiative_id: "UNASSIGNED", path: "queue/UNASSIGNED/units/unit-done-v1.json" },
+    },
+    initiatives: { UNASSIGNED: { id: "UNASSIGNED", phase_ids: [] } },
+  };
+  await writeFile(indexPath, `${JSON.stringify(index, null, 2)}\n`);
+
+  // Preview: no modifica el árbol
+  const preview = await applyUpgrade({ project: data.root });
+  assert.equal(preview.applied, false);
+  const previewContent = JSON.parse(await readFile(join(unitsDir, "unit-open-v1.json"), "utf8"));
+  assert.equal(previewContent.schema_version, "1.0.0");
+
+  // Apply: migra la unit abierta, normaliza campos, deja la DONE intacta
+  await applyUpgrade({ project: data.root, apply: true });
+
+  const migratedOpen = JSON.parse(await readFile(join(unitsDir, "unit-open-v1.json"), "utf8"));
+  assert.equal(migratedOpen.schema_version, "1.3.0");
+  assert.deepEqual(migratedOpen.relations, []);
+  assert.deepEqual(migratedOpen.depends_on, []);
+  assert.deepEqual(migratedOpen.risk_corrections, []);
+  // Campos protegidos deben ser idénticos
+  assert.equal(migratedOpen.acceptance[0], openUnitV1.acceptance[0]);
+  assert.deepEqual(migratedOpen.tests, openUnitV1.tests);
+  assert.deepEqual(migratedOpen.read_set, openUnitV1.read_set);
+  assert.deepEqual(migratedOpen.write_set, openUnitV1.write_set);
+  assert.equal(migratedOpen.goal, openUnitV1.goal);
+  assert.equal(migratedOpen.risk, openUnitV1.risk);
+  assert.equal(migratedOpen.status, openUnitV1.status);
+
+  // La unit DONE no debe cambiar byte a byte
+  const notMigratedDone = JSON.parse(await readFile(join(unitsDir, "unit-done-v1.json"), "utf8"));
+  assert.equal(notMigratedDone.schema_version, "1.0.0");
+  assert.deepEqual(notMigratedDone, doneUnitV1);
+
+  // Idempotencia: segunda pasada sin cambios
+  const secondPass = await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(secondPass.idempotent, true);
+
+  // Validar que el índice se regeneró correctamente
+  assert.equal((await validateInitiativesWorkspace(data.root)).ok, true);
+});
