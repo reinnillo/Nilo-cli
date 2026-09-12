@@ -1,39 +1,34 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: DOC-2.10.0-PUBLISHED
-STATUS: IN_PROGRESS
-RISK: docs
+WORK-ITEM: CODE-RUN-AUDIT-INTEGRITY
+STATUS: AWAITING_AUDIT
+RISK: high
 HUMAN-GATE: none
 
 ## Objetivo
 
-Registrar v2.10.0 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion como candidato local
+Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer
 
 ## Read-set
 
-- `.harness/docs/CHANGELOG.md`
-- `.harness/docs/RELEASES.md`
-- `.harness/docs/STATUS.md`
-- `.harness/runtime/release-verification/v2.10.0.json`
+- `src/**`
+- `test/**`
 
 ## Write-set
 
-- `.harness/docs/CHANGELOG.md`
-- `.harness/docs/README.md`
-- `.harness/docs/RELEASES.md`
-- `.harness/docs/STATUS.md`
-- `README.md`
+- `src/code-run.mjs`
+- `test/code-run.test.mjs`
 
 ## Aceptación
 
-- `STATUS, RELEASES y CHANGELOG declaran v2.10.0 publicado sobre f8aef2a con sus dos assets y checksum verificado, y mueven v2.9.0 a historico inmutable`
-- `Los README ofrecen v2.10.0 como la version instalable publicada`
-- `La documentacion registra que el push de rama y el GitHub Release se ejecutaron fuera del carril gobernado, citando los issues 27 y 28`
+- `auditRound rechaza con CODE-RUN-ROUND-MOVED si la ronda resuelta dentro del lock no es la misma sobre la que se calculo el veredicto`
+- `redactSecrets no deja pasar la credencial en Authorization con esquema Basic, Token, ApiKey o Digest`
+- `npm test pasa sin regresion sobre la linea base de 241`
 
 ## Pruebas
 
-- `git diff --check`
-- `node ./bin/project-harness.mjs validate --project . --scope integrity`
+- `node --test test/code-run.test.mjs`
+- `npm test`
 
 ## Documentación mínima
 
