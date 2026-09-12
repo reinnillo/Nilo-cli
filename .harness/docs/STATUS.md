@@ -24,6 +24,16 @@ LAST-VERIFIED: 2026-09-11
   y [#28](https://github.com/reinnillo-labs/HARNESS/issues/28)).
 - `v2.8.3`, `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
 
+## Candidato actual no publicado
+
+- `v2.10.0` migra el `schema_version` de las units abiertas en `upgrade`, expone `work:definition-report` para
+  clasificar la conformidad de cada unit sin modificarlas, y añade señales de sobredimensión en `work:add` que
+  avisan de write-set desproporcionado o aceptaciones multi-entregable (advisory, nunca blocking). Actualiza la
+  versión local en `package.json`, ambas entradas de `package-lock.json` y `src/version.mjs`. Los tests crecen
+  a 278/278 PASS.
+- El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta completar
+  esas tres verificaciones sobre el commit exacto que se envíe a `main`.
+
 ## Contratos vigentes
 
 - El feedback [#24](https://github.com/reinnillo-labs/HARNESS/issues/24) quedó incorporado por el PR

@@ -26,6 +26,37 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.10.0
+
+**La migración en `upgrade` ahora sube el `schema_version` de las units abiertas.** `validateWorkItem` aceptaba
+`schema_version` de `1.0.0` a `1.3.0` sin migrar ninguna, y `work:migrate` solo reorganizaba el layout del plan:
+una unit vieja se quedaba vieja para siempre en los harness ya instalados. `migrateOpenUnits` sube el
+`schema_version` de las units abiertas y normaliza solo campos ausentes: `acceptance`, `tests`, `write_set`,
+`read_set`, `status`, `risk` y `goal` quedan intactos — reescribirlos cambiaría la definición de "hecho" sobre
+trabajo en vuelo y dejaría huérfanos los bindings de `work_item_sha256` y `plan_sha256`. Las units en `DONE`
+no se tocan. Entra por el mismo flujo de targets, manifest y backup, así que es reversible con `rollbackUpgrade`
+e idempotente.
+
+**`work:definition-report` clasifica la conformidad de cada unit abierta.** Recorre las units abiertas y clasifica
+cada una como conforme o no conforme con la razón concreta, reutilizando `reviewUnitDefinition`. No modifica
+ninguna unit ni bloquea ningún gate. Expone directamente los defectos conocidos del orkquestrador para que cada
+rol sepa qué rectificar.
+
+**Señales de sobredimensión en `work:add`.** La exigencia de que una unit sea pequeña vivía solo en el prompt del
+`planner`; el del `orchestrator` decía "crea la unit" sin barra de calidad. `addOversizeSignals` mueve la barra
+del rol al artefacto: avisa de write-set desproporcionado para el riesgo y de aceptaciones que declaran más de un
+entregable, sea quien sea que cree la unit. Son **advisory, nunca blocking**: `work:add` sigue creando la unit
+y el veredicto de conformidad no cambia.
+
+**Límite honesto:** el guard de idempotencia compara igualdad exacta de `schema_version`; hoy es correcto porque
+`validateWorkItem` no admite versiones como `1.10.0`, pero sería frágil si se extiende ese rango. Queda
+registrado como follow-up.
+
+Evidencia: `npm test` 278/278 PASS. La migración fue certificada por un auditor independiente que la ejecutó
+end-to-end sobre un proyecto desechable (preview, `--apply` dos veces con 62/62 acciones `noop`, y `rollback`).
+
+Estado del corte: **candidato local pendiente de tag, GitHub Release y assets**. No declarado publicado.
+
 ## 2.9.0
 
 **El modelo del subagente no era responsabilidad de nadie.** El proveedor lo elegía libremente y

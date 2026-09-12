@@ -7,6 +7,12 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-11
 ```
 
+- Candidato actual no publicado: `v2.10.0` migra el `schema_version` de las units abiertas en `upgrade`,
+  expone `work:definition-report` para clasificar conformidad sin modificar, y añade señales de sobredimensión
+  en `work:add` (advisory). La versión local en `package.json`, ambas entradas de `package-lock.json` y
+  `src/version.mjs` se han actualizado a `2.10.0`. El candidato aún no tiene tag, GitHub Release ni assets
+  remotos. No se declara publicado hasta completar esas tres verificaciones sobre el commit exacto que se
+  envíe a `main`.
 - Último release publicado: `v2.9.0`, tag y GitHub Release sobre
   `3adfa6ca9e7023dfb51cf6132ec10a15afd7c3a6`; `origin/main` apunta al mismo commit. Publicado el
   `2026-09-11T22:34:32Z` por `reinnillo`, sin draft ni prerelease.
