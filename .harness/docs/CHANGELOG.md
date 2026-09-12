@@ -55,7 +55,15 @@ registrado como follow-up.
 Evidencia: `npm test` 278/278 PASS. La migración fue certificada por un auditor independiente que la ejecutó
 end-to-end sobre un proyecto desechable (preview, `--apply` dos veces con 62/62 acciones `noop`, y `rollback`).
 
-Estado del corte: **candidato local pendiente de tag, GitHub Release y assets**. No declarado publicado.
+Estado del corte: publicado. `v2.10.0` tiene tag, GitHub Release y assets sobre
+`f8aef2a2999426fd521f390fdb9eaef4ae948f52`, donde `origin/main` está un commit por delante por cierre de la
+unit (es ancestro contenedor). El release adjunta `portable-project-harness-2.10.0.tgz` (241341 bytes) y
+`portable-project-harness-2.10.0.tgz.sha256` (102 bytes), con SHA-256
+`ad6698405482be27a85098bd306d417d2385daf54b79cf183d97969ef0a41192` idéntico en el tarball local, en el
+descargado y en el checksum publicado. El push del tag se ejecutó por carril gobernado; el push de `main` y
+el GitHub Release los ejecutó el propietario con su CLI autenticada, fuera del carril gobernado (issue
+[#27](https://github.com/reinnillo-labs/HARNESS/issues/27) e [#28](https://github.com/reinnillo-labs/HARNESS/issues/28)).
+`v2.9.0`, `v2.8.3`, `v2.8.2` y `v2.8.1` quedan como históricos inmutables; no hay publicación al registro npm.
 
 ## 2.9.0
 

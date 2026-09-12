@@ -4,35 +4,26 @@
 DOC-ID: DOC-STATUS
 STATUS: CURRENT
 OWNER: Project Harness
-LAST-VERIFIED: 2026-09-11
+LAST-VERIFIED: 2026-09-12
 ```
 
 ## Estado publicado
 
-- El último release publicado es `v2.9.0`, con tag y GitHub Release sobre
-  `3adfa6ca9e7023dfb51cf6132ec10a15afd7c3a6`; `origin/main` apunta al mismo commit.
-- El release adjunta `portable-project-harness-2.9.0.tgz` (238585 bytes) y
-  `portable-project-harness-2.9.0.tgz.sha256` (101 bytes). SHA-256 del tarball:
-  `d2094c251bae11301a1254e390a62b31fb1ead06b517d69fe3dc14a69cd9aa8c`, idéntico en el tarball local, en
+- El último release publicado es `v2.10.0`, con tag y GitHub Release sobre
+  `f8aef2a2999426fd521f390fdb9eaef4ae948f52`; `origin/main` está un commit por delante
+  (`2d1208e08657435668d420bc321c90f7120a4112`, cierre de la unit). El tag y el GitHub Release apuntan al commit auditado exacto.
+- El release adjunta `portable-project-harness-2.10.0.tgz` (241341 bytes) y
+  `portable-project-harness-2.10.0.tgz.sha256` (102 bytes). SHA-256 del tarball:
+  `ad6698405482be27a85098bd306d417d2385daf54b79cf183d97969ef0a41192`, idéntico en el tarball local, en
   el descargado del release y en el `.sha256` publicado.
-- Publicado el `2026-09-11T22:34:32Z` por `reinnillo`; no es draft ni prerelease. Evidencia verificada en
-  `.harness/runtime/release-verification/v2.9.0.json`.
-- La versión `2.9.0` coincide en `package.json`, ambas entradas de `package-lock.json` y
+- Publicado el `2026-09-12T03:54:33Z` por `reinnillo`; no es draft ni prerelease. Evidencia verificada en
+  `.harness/runtime/release-verification/v2.10.0.json`.
+- La versión `2.10.0` coincide en `package.json`, ambas entradas de `package-lock.json` y
   `src/version.mjs`.
 - El push del tag se ejecutó por carril gobernado. El push de `main` y el GitHub Release los ejecutó el
   propietario con su CLI autenticada, fuera del carril gobernado (issue [#27](https://github.com/reinnillo-labs/HARNESS/issues/27)
   y [#28](https://github.com/reinnillo-labs/HARNESS/issues/28)).
-- `v2.8.3`, `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
-
-## Candidato actual no publicado
-
-- `v2.10.0` migra el `schema_version` de las units abiertas en `upgrade`, expone `work:definition-report` para
-  clasificar la conformidad de cada unit sin modificarlas, y añade señales de sobredimensión en `work:add` que
-  avisan de write-set desproporcionado o aceptaciones multi-entregable (advisory, nunca blocking). Actualiza la
-  versión local en `package.json`, ambas entradas de `package-lock.json` y `src/version.mjs`. Los tests crecen
-  a 278/278 PASS.
-- El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta completar
-  esas tres verificaciones sobre el commit exacto que se envíe a `main`.
+- `v2.9.0`, `v2.8.3`, `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
 
 ## Contratos vigentes
 

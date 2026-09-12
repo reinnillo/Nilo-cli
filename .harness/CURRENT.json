@@ -1,13 +1,13 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-09-12T03:44:36.978Z",
+  "updated_at": "2026-09-12T03:59:00.097Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
-  "status": "AWAITING_AUDIT",
-  "goal": "Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer",
+  "status": "IN_PROGRESS",
+  "goal": "Registrar v2.10.0 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion como candidato local",
   "human_gate": null,
-  "work_item_id": "CODE-RUN-AUDIT-INTEGRITY"
+  "work_item_id": "DOC-2.10.0-PUBLISHED"
 }
