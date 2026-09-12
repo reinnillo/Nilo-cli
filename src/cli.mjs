@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "./install.mjs";
 import { doctor } from "./doctor.mjs";
 import { validateProject } from "./validate.mjs";
-import { addWorkItem, correctWorkItemRisk, listPendingUpgrades, listWorkItems, reviewWorkItems } from "./work-items.mjs";
+import { addWorkItem, correctWorkItemRisk, listPendingUpgrades, listWorkItems, reportWorkDefinition, reviewWorkItems } from "./work-items.mjs";
 import { requiredRoleStatus } from "./role-requirements.mjs";
 import { draftFeedback } from "./harness-feedback.mjs";
 import { exploreProject } from "./exploration.mjs";
@@ -56,6 +56,7 @@ Uso:
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   project-harness work:list [--project PATH]
   project-harness work:review [--project PATH]
+  project-harness work:definition-report [--project PATH]
   project-harness project:explore [--project PATH] [--record]
   project-harness work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT [--project PATH]
   project-harness work:plan [--project PATH]
@@ -463,6 +464,11 @@ export async function runCli(args) {
 
   if (command === "work:review") {
     printJson(await reviewWorkItems(options.project));
+    return;
+  }
+
+  if (command === "work:definition-report") {
+    printJson(await reportWorkDefinition(options.project));
     return;
   }
 

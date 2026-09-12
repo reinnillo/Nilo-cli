@@ -242,6 +242,31 @@ export async function reviewWorkItems(project = ".") {
 }
 
 /**
+ * Reporta qué units abiertas no alcanzan el estándar de definición vigente.
+ * No modifica nada: es lectura pura e informe.
+ * Reutiliza la lógica de reviewUnitDefinition (lo que ya valida work:add).
+ */
+export async function reportWorkDefinition(project = ".") {
+  const root = await resolveProject(project);
+  const items = await listWorkItems(root);
+  // Filtrar solo units abiertas (no DONE)
+  const openItems = items.filter((item) => item.status !== "DONE");
+  const reviewed = openItems.map((item) => ({ id: item.id, status: item.status, ...reviewUnitDefinition(item) }));
+  return {
+    schema_version: "1.0.0",
+    units: reviewed.length,
+    conform: reviewed.filter((entry) => entry.ok).length,
+    non_conform: reviewed.filter((entry) => !entry.ok).length,
+    definitions: reviewed.sort((left, right) => left.id.localeCompare(right.id)).map((entry) => ({
+      id: entry.id,
+      status: entry.status,
+      conform: entry.ok,
+      reasons: entry.blocking.length ? entry.blocking : [],
+    })),
+  };
+}
+
+/**
  * Corrige el riesgo declarado de una unit **dejando constancia**.
  *
  * Medido en `products/audit`: 30 units cerradas se declararon por debajo de lo
