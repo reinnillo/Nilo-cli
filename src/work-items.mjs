@@ -9,6 +9,60 @@ import { ASSIGNABLE_ROLE_IDS } from "./roles.mjs";
 import { ensureInitiative, unitFileName, unitLocations } from "./unit-storage.mjs";
 import { reviewUnitDefinition } from "./unit-definition.mjs";
 
+/**
+ * Detecta y agrega señales de sobredimensión a la revisión de una unit.
+ * Las señales alertan cuando la unit podría tener múltiples entregables o
+ * un alcance desproporcionado para su riesgo declarado.
+ *
+ * Thresholds (todos advisory, nunca blocking):
+ * - write_set > 2 archivos para risk "low": sospechoso, la mayoría de cambios
+ *   pequeños toca 1-2 archivos; 3+ sugiere múltiples cambios
+ * - write_set > 3 archivos para risk "medium": cambios medianos suelen tocar
+ *   1-3 archivos; 4+ sugiere acoplamiento o múltiples features
+ * - write_set > 5 archivos para risk "high": cambios de alto riesgo pueden ser
+ *   complejos, pero 6+ es excepcional incluso para refactoring
+ * - acceptance >= 5: múltiples aceptaciones pueden indicar múltiples entregables
+ *   en la misma unit; 4 es normal (4 criterios sobre el MISMO cambio)
+ */
+function addOversizeSignals(baseReview, item) {
+  const signals = [];
+  const declared = item?.risk ?? "medium";
+  const writeSet = (item?.write_set ?? []).filter((v) => typeof v === "string" && v.trim());
+  const acceptance = (item?.acceptance ?? []).filter((v) => typeof v === "string" && v.trim());
+
+  // Detectar write-set desproporcionado para el riesgo
+  const limits = {
+    docs: 999,    // documentación puede tocar muchos archivos
+    low: 2,       // cambios pequeños: 1-2 archivos es normal
+    medium: 3,    // cambios medianos: 1-3 archivos es normal
+    high: 5,      // cambios grandes: hasta 5 es aceptable
+    critical: 999, // cambios críticos pueden ser muy complejos
+    l5: 999,      // cambios L5 son excepcionales y pueden ser grandes
+  };
+
+  const limit = limits[declared] ?? 999;
+  if (writeSet.length > limit) {
+    signals.push(
+      `write-set de ${writeSet.length} archivos excede lo típico para riesgo ${declared} ` +
+      `(esperado <= ${limit}): revisa si hay múltiples entregables o si la unit podría dividirse`
+    );
+  }
+
+  // Detectar múltiples aceptaciones que podrían indicar múltiples entregables
+  // Nota: 4 aceptaciones es normal (4 criterios sobre 1 feature). 5+ es sospechoso.
+  if (acceptance.length >= 5) {
+    signals.push(
+      `${acceptance.length} criterios de aceptación: verifica que todos hablen del MISMO entregable ` +
+      `en lugar de múltiples features independientes`
+    );
+  }
+
+  return {
+    ...baseReview,
+    advisory: [...baseReview.advisory, ...signals],
+  };
+}
+
 /** Iniciativa por defecto de una unit creada sin agrupacion explicita. */
 export const DEFAULT_INITIATIVE = "UNASSIGNED";
 
@@ -131,7 +185,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   await validatePathScope(root, item);
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
   // Quality Plan lee su aceptacion y el gate de auditoria lee su riesgo.
-  const definition = reviewUnitDefinition(item);
+  const definition = addOversizeSignals(reviewUnitDefinition(item), item);
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
@@ -230,7 +284,7 @@ export async function updateWorkItem(root, id, update) {
 export async function reviewWorkItems(project = ".") {
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
-  const reviewed = items.map((item) => ({ id: item.id, status: item.status, ...reviewUnitDefinition(item) }));
+  const reviewed = items.map((item) => ({ id: item.id, status: item.status, ...addOversizeSignals(reviewUnitDefinition(item), item) }));
   return {
     schema_version: "1.0.0",
     units: reviewed.length,
@@ -251,7 +305,7 @@ export async function reportWorkDefinition(project = ".") {
   const items = await listWorkItems(root);
   // Filtrar solo units abiertas (no DONE)
   const openItems = items.filter((item) => item.status !== "DONE");
-  const reviewed = openItems.map((item) => ({ id: item.id, status: item.status, ...reviewUnitDefinition(item) }));
+  const reviewed = openItems.map((item) => ({ id: item.id, status: item.status, ...addOversizeSignals(reviewUnitDefinition(item), item) }));
   return {
     schema_version: "1.0.0",
     units: reviewed.length,
@@ -262,6 +316,7 @@ export async function reportWorkDefinition(project = ".") {
       status: entry.status,
       conform: entry.ok,
       reasons: entry.blocking.length ? entry.blocking : [],
+      warnings: entry.advisory.length ? entry.advisory : [],
     })),
   };
 }

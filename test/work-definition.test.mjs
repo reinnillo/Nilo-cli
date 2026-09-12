@@ -180,3 +180,123 @@ test("unit con riesgo por debajo del que el alcance exige se reporta no conforme
   assert.equal(report.definitions[0].conform, false);
   assert.match(report.definitions[0].reasons[0], /por debajo/);
 });
+
+test("unit con write-set desproporcionado emite advisory pero se crea y es conforme", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  // Crear una unit "low risk" que toca 4 archivos (desproporcionado: límite es 2)
+  const created = await addWorkItem({
+    project: data.root,
+    id: "OVERSIZE-WRITESET",
+    goal: "Unit low risk tocando muchos archivos",
+    risk: "low",
+    readSet: ["src/**"],
+    writeSet: ["src/a.mjs", "src/b.mjs", "src/c.mjs", "src/d.mjs"],
+    acceptance: ["Funciona"],
+    tests: ["npm test"],
+  });
+  // Verificar que se creó (no fue bloqueado)
+  assert.equal(created.id, "OVERSIZE-WRITESET");
+  // Verificar que está conforme (advisory no bloquea)
+  assert.equal(created.definition_review.ok, true);
+  // Verificar que tiene advisory sobre write-set
+  assert.equal(created.definition_review.advisory.length > 0, true);
+  assert.match(created.definition_review.advisory[0], /write-set.*excede/);
+
+  // Verificar que aparece conforme en el reporte
+  const report = await reportWorkDefinition(data.root);
+  assert.equal(report.conform, 1);
+  assert.equal(report.non_conform, 0);
+  assert.equal(report.definitions[0].conform, true);
+});
+
+test("unit con muchas aceptaciones emite advisory pero se crea y es conforme", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  // Crear una unit con 5 aceptaciones (>= 5 genera advisory)
+  const created = await addWorkItem({
+    project: data.root,
+    id: "MANY-ACCEPTANCE",
+    goal: "Unit con muchos criterios de aceptación",
+    risk: "high",
+    readSet: ["src/**"],
+    writeSet: ["src/feature.mjs"],
+    acceptance: [
+      "Criterio uno funciona",
+      "Criterio dos funciona",
+      "Criterio tres funciona",
+      "Criterio cuatro funciona",
+      "Criterio cinco funciona",
+    ],
+    tests: ["npm test"],
+  });
+  // Verificar que se creó (no fue bloqueado)
+  assert.equal(created.id, "MANY-ACCEPTANCE");
+  // Verificar que está conforme (advisory no bloquea)
+  assert.equal(created.definition_review.ok, true);
+  // Verificar que tiene advisory sobre aceptaciones
+  assert.equal(created.definition_review.advisory.length > 0, true);
+  assert.match(created.definition_review.advisory[0], /criterios de aceptación.*verifica/);
+
+  // Verificar que aparece conforme en el reporte
+  const report = await reportWorkDefinition(data.root);
+  assert.equal(report.conform, 1);
+  assert.equal(report.non_conform, 0);
+  assert.equal(report.definitions[0].conform, true);
+});
+
+test("unit pequeña bien dimensionada no emite advisory de sobredimensión", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  // Crear una unit bien dimensionada: low risk, 1 archivo, 1 aceptación
+  const created = await addWorkItem({
+    project: data.root,
+    id: "WELL-SIZED",
+    goal: "Unit bien dimensionada",
+    risk: "low",
+    readSet: ["src/**"],
+    writeSet: ["src/small.mjs"],
+    acceptance: ["Funciona"],
+    tests: ["npm test"],
+  });
+  // Verificar que se creó
+  assert.equal(created.id, "WELL-SIZED");
+  // Verificar que NO tiene advisory sobre sobredimensión
+  const oversizeAdvisories = created.definition_review.advisory.filter(
+    (msg) => msg.includes("write-set") || msg.includes("criterios de aceptación")
+  );
+  assert.equal(oversizeAdvisories.length, 0);
+
+  // Verificar que aparece conforme en el reporte
+  const report = await reportWorkDefinition(data.root);
+  assert.equal(report.conform, 1);
+  assert.equal(report.non_conform, 0);
+});
+
+test("advertencias de sobredimensión aparecen en el informe de definicion", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  // Crear una unit sobredimensionada (low risk, 4 archivos)
+  await addWorkItem({
+    project: data.root,
+    id: "REPORT-WARNINGS-TEST",
+    goal: "Unit para verificar warnings en informe",
+    risk: "low",
+    readSet: ["src/**"],
+    writeSet: ["src/a.mjs", "src/b.mjs", "src/c.mjs", "src/d.mjs"],
+    acceptance: ["Funciona"],
+    tests: ["npm test"],
+  });
+
+  // Ejecutar el informe
+  const report = await reportWorkDefinition(data.root);
+
+  // Verificar que la unit aparece en el informe
+  assert.equal(report.units, 1);
+  assert.equal(report.conform, 1);
+  assert.equal(report.non_conform, 0);
+
+  // Verificar que aparece en definitions con warnings
+  const unit = report.definitions.find((d) => d.id === "REPORT-WARNINGS-TEST");
+  assert.ok(unit, "Unit debe aparecer en el informe");
+  assert.equal(unit.conform, true, "Debe ser conforme (advisory no bloquea)");
+  assert.equal(unit.reasons.length, 0, "No debe tener razones de no conformidad");
+  assert.equal(unit.warnings.length > 0, true, "Debe tener warnings");
+  assert.match(unit.warnings[0], /write-set.*excede/, "Warning debe ser sobre write-set desproporcionado");
+});
