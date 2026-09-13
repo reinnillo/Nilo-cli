@@ -572,3 +572,57 @@ test("un cambio que cae en el paquete raíz nunca degrada a un subpaquete", asyn
   const all = [...plan.required, ...plan.recommended, ...plan.prohibited_unless_justified];
   assert.deepEqual(all.filter((entry) => entry.trigger === "scope-not-affected"), []);
 });
+
+test("dos validaciones con el mismo comando pero distinta categoría se ejecutan una sola vez", async (t) => {
+  // Dos validaciones con igual operación aprobada, pero categorías distintas,
+  // deben resultar en una sola ejecución, no dos.
+  const counterFile = "test-execution-counter.txt";
+  const sharedCommand = `node -e "const fs = require('fs'); const file = '${counterFile}'; const count = fs.existsSync(file) ? parseInt(fs.readFileSync(file, 'utf8')) + 1 : 1; fs.writeFileSync(file, String(count)); process.exit(0)"`;
+
+  const data = await candidateFixture("dedup", {
+    risk: "high",
+    validations: [
+      { id: "unit-shared", category: "unit", scope: ".", command: sharedCommand },
+      { id: "integration-shared", category: "integration", scope: ".", command: sharedCommand },
+    ]
+  });
+  t.after(data.cleanup);
+
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const result = await governedQualityRun({
+    project: data.root,
+    qualityPlan: ".harness/runtime/quality/plans/WORK-001.json",
+    role: "developer",
+    runId: "run-dedup-test",
+  });
+
+  // Verify both validations are in the results
+  assert.equal(result.results.length, 2, "Debe haber 2 resultados de validación");
+  const unitResult = result.results.find((r) => r.id === "unit-shared");
+  const integrationResult = result.results.find((r) => r.id === "integration-shared");
+  assert(unitResult, "unit-shared debe estar en resultados");
+  assert(integrationResult, "integration-shared debe estar en resultados");
+
+  // Verify both have successful result status (one executed, one cached/reused)
+  // One should be PASS (canonical execution), the other CACHED (deduped execution)
+  const statuses = new Set([unitResult.result_status, integrationResult.result_status]);
+  assert(statuses.has("PASS"), "Al menos una validación debe ser PASS");
+  assert(statuses.has("CACHED"), "Al menos una validación debe ser CACHED (reutilizada)");
+  assert.equal(statuses.size, 2, "Debe haber un PASS y un CACHED, no ambos iguales");
+
+  // Check execution counter: should be 1 if deduplication works, 2 if broken
+  const counterPath = join(data.root, counterFile);
+  let count = 0;
+  try {
+    count = parseInt(await readFile(counterPath, "utf8"));
+  } catch (e) {
+    count = 0;
+  }
+
+  // Verify at least one is marked as reused/cached within the run
+  const anyReused = result.results.some((r) => r.reused);
+  assert(anyReused, "Al menos una validación debe estar marcada como reutilizada (CACHED/deduplicada)");
+
+  // The command should execute exactly 1 time if deduplication works, 2 if broken
+  assert.equal(count, 1, `El comando debe ejecutarse exactamente 1 vez (encontrado: ${count}). Si es 2, la deduplicación no funciona.`);
+});

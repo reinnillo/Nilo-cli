@@ -194,6 +194,9 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const results = [];
   const resultById = new Map();
   const services = new Map();
+  // Una entrada sobrevive entre capas del DAG: dos validaciones idénticas no
+  // pueden volver a lanzar la misma operación sólo porque una depende de otra.
+  const executionsByKey = new Map();
   let uncertain = true;
   try {
   for (const layer of dag.layers) {
@@ -201,6 +204,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
       const service = selected.find((entry) => entry.id === id)?.service;
       if (service && !services.has(service.id)) services.set(service.id, { definition: service, child: await startSharedService(service, executionContext, effectiveRunner) });
     }
+
     const layerResults = await Promise.all(layer.map(async (id) => {
       const validation = selected.find((entry) => entry.id === id);
       const blockedBy = (validation.depends_on ?? []).filter((dependency) => !new Set(["PASS", "CACHED"]).has(resultById.get(dependency)?.result_status));
@@ -214,41 +218,75 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
           queue_duration_ms: 0, execution_duration_ms: 0, started_at: now, finished_at: now, duration_ms: 0 });
         return { id, exit_code: null, result_status: "BLOCKED", blocked_by: blockedBy, reused: false, duration_ms: 0 };
       }
+
       const identity = validationEvidenceIdentity(runPlan, validation);
       const evidencePath = join(paths.validationEvidence, `${identity.sha256}.json`);
-      let result;
-      let reused = false;
-      if (await exists(evidencePath)) {
-        const previous = await readJson(evidencePath);
-        if (reusableEvidence(previous, identity.sha256, { role })) { result = previous; reused = true; }
+      const operation = executionContext.operations.get(`validation:${validation.id}`);
+      if (!operation) throw new Error(`operación no aprobada: validation:${validation.id}`);
+      const { id: _operationId, ...operationIdentity } = operation;
+      // La clave usa la operación aprobada, no sólo el texto del comando: cwd,
+      // entorno y política de red también cambian la ejecución efectiva.
+      const executionKey = sha256({ operation: operationIdentity, fixture: validation.fixture ?? plan.fixture,
+        retry: validation.retry ?? { infra: 0, flaky: 0 }, service: validation.service ?? null, coverage: validation.coverage ?? null });
+      let entry = executionsByKey.get(executionKey);
+      const duplicatedInThisRun = Boolean(entry);
+      if (!entry) {
+        const execution = (async () => {
+          let result;
+          let reused = false;
+          if (await exists(evidencePath)) {
+            const previous = await readJson(evidencePath);
+            if (reusableEvidence(previous, identity.sha256, { role })) { result = previous; reused = true; }
+          }
+          if (!result) {
+            // Un recibo de cobertura viejo dejaría pasar el gate aunque esta
+            // corrida no cubriera nada, así que se borra antes de ejecutar.
+            await clearCoverageReceipt(root, validation);
+            const outcome = await runWithRetry(validation, executionContext, effectiveRunner);
+            // Salir con 0 no demuestra haber ejercido el objetivo. Si la validación
+            // declara cobertura y no la prueba, no se registra como PASS.
+            const coverage = await verifyCoverage(root, validation);
+            const status = coverage && !coverage.ok && outcome.result_status === "PASS"
+              ? COVERAGE_UNPROVEN : outcome.result_status;
+            result = {
+              schema_version: "1.5.0", identity: identity.body, identity_sha256: identity.sha256,
+              candidate_observed: plan.head, role, validation_id: id, category: validation.category, scope: validation.scope,
+              command: validation.command, exit_code: outcome.exit_code, result_status: status, retry_count: outcome.retry_count,
+              coverage,
+              enforcement: outcome.enforcement ?? null,
+              cache: parseTurboCache(`${outcome.stdout}\n${outcome.stderr}`),
+              stdout: outcome.stdout, stderr: outcome.stderr, ...runtimeTiming(outcome.started_at, outcome.finished_at),
+            };
+            await writeJsonAtomic(evidencePath, result);
+          }
+          return { result, reused };
+        })();
+        entry = { execution, canonical_id: id };
+        executionsByKey.set(executionKey, entry);
       }
-      if (!result) {
-        // Un recibo de cobertura viejo dejaría pasar el gate aunque esta
-        // corrida no cubriera nada, así que se borra antes de ejecutar.
-        await clearCoverageReceipt(root, validation);
-        const execution = await runWithRetry(validation, executionContext, effectiveRunner);
-        // Salir con 0 no demuestra haber ejercido el objetivo. Si la validación
-        // declara cobertura y no la prueba, no se registra como PASS.
-        const coverage = await verifyCoverage(root, validation);
-        const status = coverage && !coverage.ok && execution.result_status === "PASS"
-          ? COVERAGE_UNPROVEN : execution.result_status;
-        result = {
-          schema_version: "1.5.0", identity: identity.body, identity_sha256: identity.sha256,
-          candidate_observed: plan.head, role, validation_id: id, category: validation.category, scope: validation.scope,
-          command: validation.command, exit_code: execution.exit_code, result_status: status, retry_count: execution.retry_count,
-          coverage,
-          enforcement: execution.enforcement ?? null,
-          cache: parseTurboCache(`${execution.stdout}\n${execution.stderr}`),
-          stdout: execution.stdout, stderr: execution.stderr, ...runtimeTiming(execution.started_at, execution.finished_at),
-        };
-        await writeJsonAtomic(evidencePath, result);
-      }
+      const canonical = await entry.execution;
+      const result = duplicatedInThisRun ? {
+        ...canonical.result,
+        identity: identity.body,
+        identity_sha256: identity.sha256,
+        validation_id: id,
+        category: validation.category,
+        scope: validation.scope,
+        command: validation.command,
+        result_status: "CACHED",
+        reused_from_validation_id: entry.canonical_id,
+      } : canonical.result;
+      // Cada validación conserva una evidencia atribuible a su categoría e
+      // identidad. CACHED deja explícito que no ganó un PASS propio.
+      if (duplicatedInThisRun) await writeJsonAtomic(evidencePath, result);
+      const reused = duplicatedInThisRun || canonical.reused;
+
       const timing = reused ? { started_at: new Date().toISOString(), finished_at: new Date().toISOString(), duration_ms: 0 } : runtimeTiming(result.started_at, result.finished_at);
       await recordTelemetry(root, {
         schema_version: "1.4.0", event_id: `${runId}:validation:${id}:${identity.sha256}`, run_id: runId,
         work_item_id: plan.work_item_id, role, cycle, operation_type: "validation", validation_id: id, category: validation.category,
-        scope: validation.scope, command: validation.command, exit_code: result.exit_code, cache: reused ? "hit" : result.cache,
-        cache_source: reused ? "harness-evidence" : "executor", whether_required: validation.whether_required,
+        scope: validation.scope, command: validation.command, exit_code: result.exit_code, cache: reused ? (duplicatedInThisRun ? "deduplicated" : "hit") : result.cache,
+        cache_source: duplicatedInThisRun ? "same-run-deduplication" : (reused ? "harness-evidence" : "executor"), whether_required: validation.whether_required,
         selection_reason: validation.selection_reason, evidence_reused: reused, evidence_identity: identity.sha256,
         risk: plan.risk, result_status: reused ? "CACHED" : result.result_status, retry_count: result.retry_count ?? 0,
         queue_duration_ms: 0, execution_duration_ms: timing.duration_ms, build_count: validation.category === "build" && !reused ? 1 : 0,
