@@ -8,7 +8,7 @@ import { discoverKnowledge } from "./knowledge.mjs";
 import { ASSIGNABLE_ROLE_IDS } from "./roles.mjs";
 import { ensureInitiative, unitFileName, unitLocations } from "./unit-storage.mjs";
 import { reviewUnitDefinition } from "./unit-definition.mjs";
-import { validateCodeUnit } from "./code-unit.mjs";
+import { pathMatchesPattern, validateCodeUnit } from "./code-unit.mjs";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -80,7 +80,42 @@ const UNIT_KINDS = new Set(["general", "code"]);
 // planner can still create a general unit for planning/status work, but it
 // cannot label a product change as general to avoid the implementation brief.
 function hasProductWriteSet(writeSet = []) {
-  return writeSet.some((path) => /^(?:src|app|lib|server|client|packages|services|test|tests)\/?(?:\*\*|\*)?(?:\/|$)/.test(path));
+  // Una unit "general" es para coordinación o documentación. Permitirle
+  // scripts, configuración, schemas o tests la convertía en un atajo para
+  // evitar el contrato de código simplemente cambiando el prefijo de la ruta.
+  return writeSet.some((path) => !/^(?:\.harness\/(?:docs|work|runtime|storage|knowledge|sessions|capabilities)(?:\/|$)|docs(?:\/|$)|[^/]+\.md$)/.test(path));
+}
+
+function scopeRepresentative(pattern) {
+  const wildcard = pattern.search(/[?*]/);
+  if (wildcard === -1) return pattern;
+  const prefix = pattern.slice(0, wildcard).replace(/\/+$/, "");
+  return prefix ? `${prefix}/__scope_probe__` : "__whole_project__";
+}
+
+function scopeFitsWorkSet(workSet, codePaths) {
+  return codePaths.every((path) => {
+    const representative = scopeRepresentative(path);
+    return representative !== "__whole_project__" && workSet.some((workPath) => pathMatchesPattern(representative, workPath));
+  });
+}
+
+function assertCodeUnitAlignment(item, codeUnit) {
+  // El work-item puede conservar un patrón más amplio por compatibilidad de
+  // planificación, pero el contrato que ejecuta el flujo nunca puede leer o
+  // escribir fuera de ese envolvente persistido.
+  if (!scopeFitsWorkSet(item.read_set, codeUnit.scope.read_paths)) {
+    throw new Error("CODE-UNIT-SCOPE-MISMATCH: code_unit.scope.read_paths sale de work-item.read_set");
+  }
+  if (!scopeFitsWorkSet(item.write_set, codeUnit.scope.write_paths)) {
+    throw new Error("CODE-UNIT-SCOPE-MISMATCH: code_unit.scope.write_paths sale de work-item.write_set");
+  }
+  if (!(item.tests ?? []).includes(codeUnit.acceptance.test_command)) {
+    throw new Error("CODE-UNIT-TEST-MISMATCH: work-item.tests debe incluir code_unit.acceptance.test_command");
+  }
+  if (item.assigned_role !== "developer") {
+    throw new Error("CODE-UNIT-ROLE-MISMATCH: kind=code debe asignarse a developer");
+  }
 }
 
 function normalizeKindAndCodeUnit(item, { legacy = false } = {}) {
@@ -94,6 +129,7 @@ function normalizeKindAndCodeUnit(item, { legacy = false } = {}) {
     if (item.code_unit === undefined || item.code_unit === null) throw new Error("CODE-UNIT-REQUIRED: kind=code exige code_unit");
     const codeUnit = validateCodeUnit(item.code_unit);
     if (codeUnit.id !== item.id) throw new Error(`CODE-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${item.id})`);
+    assertCodeUnitAlignment(item, codeUnit);
     return { kind, code_unit: codeUnit };
   }
   if (item.code_unit !== undefined && item.code_unit !== null) throw new Error("CODE-UNIT-KIND-MISMATCH: code_unit solo se admite con kind=code");

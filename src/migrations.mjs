@@ -324,6 +324,7 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/schema/role-catalog.schema.json", await renderTemplate("harness/role-catalog.schema.json", context)),
     target(discovery.project, ".harness/schema/agent-session.schema.json", await renderTemplate("harness/agent-session.schema.json", context)),
     target(discovery.project, ".harness/schema/delegation.schema.json", await renderTemplate("harness/delegation.schema.json", context)),
+    target(discovery.project, ".harness/schema/code-unit.schema.json", await renderTemplate("harness/code-unit.schema.json", context)),
     target(discovery.project, ".harness/schema/work-item.schema.json", await renderTemplate("harness/work-item.schema.json", context)),
     target(discovery.project, ".harness/schema/work-plan.schema.json", await renderTemplate("harness/work-plan.schema.json", context)),
     target(discovery.project, ".harness/schema/finding.schema.json", await renderTemplate("harness/finding.schema.json", context)),

@@ -10,3 +10,7 @@
 - Entrega el plan al orchestrator para aprobación y asignación; un plan no autoriza ejecución.
 - Mantienes también plan, relaciones, estado y handoff (`CURRENT.json`, `HANDOFF.md`) sin cambiar producto.
 - No inventes aceptación ni repriorices en silencio: ambas cosas se deciden fuera de ti.
+
+## Units de código persistidas
+
+Cuando una unit modifica producto, declara `kind: "code"`, asigna `developer` y persiste un `code_unit` completo: `id`, `title`, `objective: { outcome, non_goals[] }`, `scope: { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract: { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance: { required[], forbidden[], references[] }` y `acceptance: { checks[], test_command }`. El `code_unit` no puede ampliar los sets persistidos y su comando debe figurar en `tests`. No declares `general` para código, scripts, configuración o schemas; corrige cualquier error de validación antes de persistir. El flujo inicia únicamente con `code:run:start --id WORK-ITEM-ID`.

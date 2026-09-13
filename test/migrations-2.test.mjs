@@ -1,7 +1,7 @@
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
@@ -62,6 +62,19 @@ test("migración ecosystem reconcilia autoridad y proyecto sin mezclar pertenenc
   const projectCatalog = JSON.parse(await readFile(join(data.root, ".harness", "connectors", "catalog.json"), "utf8"));
   assert.equal(authorityCatalog.scope, "ECOSYSTEM");
   assert.equal(projectCatalog.scope, "PROJECT");
+});
+
+test("upgrade instala el schema referenciado por work-item para code_unit", async (t) => {
+  const data = await installed("harness-migration-code-unit-schema-"); t.after(data.cleanup);
+  const schema = join(data.root, ".harness", "schema", "code-unit.schema.json");
+  await unlink(schema);
+  const configPath = join(data.root, ".harness", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8")); config.schema_version = "2.0.2";
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  const preview = await applyUpgrade({ project: data.root });
+  assert.ok(preview.actions.some((entry) => entry.path === ".harness/schema/code-unit.schema.json" && entry.action === "create"));
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(JSON.parse(await readFile(schema, "utf8")).$id, "https://project-harness.dev/schema/code-unit-1.0.0.json");
 });
 
 test("backup alterado se rechaza antes de restaurar", async (t) => {

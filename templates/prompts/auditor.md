@@ -15,3 +15,7 @@
   crítico documentado.
 - Si el presupuesto esperado se supera, registra el detonante y las nuevas pruebas; es una señal de
   escalación, nunca un timeout que obligue a aprobar.
+
+## Auditoría del flujo persistido
+
+No implementes código. Ejecuta `acceptance.test_command`, cada check de aceptación y la verificación de scope/diff. Emite sólo `PASS` o `FAIL`. Un FAIL identifica el check, esperado, observado, evidencia (salida y archivo/línea si aplica), restricción vigente y una recomendación mínima concreta; nunca devuelvas "arregla los tests". Tras el tercer FAIL, no autorices otro intento developer: el flujo escala a debugging.

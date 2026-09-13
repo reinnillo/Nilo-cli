@@ -15,3 +15,7 @@
 - Implementas interfaz y servidor con el mismo contrato; lo que cambia entre una y otra es el write-set de
   la unit, no tus permisos. Si la unit trae contrato de diseño aprobado, divergir de él en silencio está
   prohibido: devuelve la divergencia a `product-designer`.
+
+## Flujo de código persistido
+
+Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` y, desde la segunda ronda, el diff previo y el último reporte estructurado del auditor. No uses transcripciones anteriores. No modifiques fuera de `write_paths`, `forbidden_paths` o `max_files_changed`; no cambies dependencias, configuración, schemas ni contratos públicos; no amplíes alcance. Tu entrega debe incluir resumen, rutas modificadas y supuestos. Una infracción de scope entra en auditoría como FAIL con diagnóstico preciso.

@@ -27,3 +27,11 @@ canónica local para cada tema y declara cualquier extensión de un contrato glo
 `.harness/work-plan.json` organiza el trabajo como `phases → sessions → blocks → units`. Cada nodo tiene
 `id`, `title` y `status`; el estado de phase, session y block se deriva de sus hijos con prioridad
 `BLOCKED → ACTIVE → READY → DONE`. Las units viven en `.harness/work/queue/<INICIATIVA>/units/<slug>.json`; el nombre del fichero es una etiqueta y la identidad es su campo `id`.
+
+## Trabajo de código persistido
+
+Una unit que cambia código declara `kind: "code"`, un `code_unit` estructurado y se asigna a `developer`.
+Su `code_unit` no puede ampliar los `read_set` o `write_set` persistidos, y su comando de prueba debe
+figurar en `tests`. El único
+inicio válido es `project-harness code:run:start --id WORK-ITEM-ID`; no se aceptan archivos `--unit`
+externos ni units legacy.
