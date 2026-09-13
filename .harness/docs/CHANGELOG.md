@@ -26,6 +26,23 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.10.2 — candidato de release
+
+**El flujo de código deja de aceptar contratos externos o actores sin atribución.** Una unit que cambia
+producto debe ser `kind: "code"`, conservar una `code_unit` estructurada dentro de sus sets persistidos,
+asignarse a `developer` e incluir su comando de aceptación en `tests`. Las unidades `general` ya no pueden
+camuflar scripts, configuración, schemas o tests. `code:run:start` acepta únicamente `--id` de esa unit
+persistida y rechaza los JSON externos y las units legacy.
+
+Cada ronda `developer`, `auditor` o `debugger` exige `claim_id` y `delegation_id`: el claim debe seguir
+activo y pertenecer al mismo work item, owner y rol; la delegación debe estar `DISPATCHED` para ese mismo
+work item, agente y rol. El auditor valida otra vez antes de persistir, de modo que una identidad que expire
+durante el comando de aceptación no puede cerrar una ronda. Los IDs quedan como evidencia en la ronda.
+
+Los prompts distribuidos especifican el mismo contrato para planner, developer, auditor y debugger; `upgrade`
+instala el schema `code-unit` requerido por los work items. El tarball y checksum se preparan localmente antes
+de publicación. Este texto describe un candidato: no afirma tag, GitHub Release ni asset remoto.
+
 ## 2.10.1
 
 **`quality:run` ya no ejecuta dos veces una operación idéntica reclamada por categorías distintas.** Antes,

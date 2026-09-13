@@ -9,6 +9,11 @@ LAST-VERIFIED: 2026-09-12
 
 ## Estado publicado
 
+- `v2.10.2` está preparado localmente como candidato de patch, sin tag, GitHub Release ni assets remotos.
+  Incluye units de código persistidas obligatorias, rechazo de entrada legacy/externa y atribución de cada
+  ronda a claim y delegación `DISPATCHED` del rol correspondiente. Hasta publicar ese corte, `v2.10.1` sigue
+  siendo el último release verificable para consumidores.
+
 - El último release publicado es `v2.10.1`, con tag y GitHub Release sobre
   `bd034935ce8ac0c5f0183923f1c5fa5d8b599d45`; no es draft ni prerelease.
 - El release adjunta `portable-project-harness-2.10.1.tgz` (242730 bytes) y
@@ -44,7 +49,8 @@ LAST-VERIFIED: 2026-09-12
 - `validate --scope integrity` es la comprobación atribuible a un candidato. `--scope global-health`
   conserva el diagnóstico global y no reemplaza la evidencia de integridad.
 - La capa `code:*` persiste un flujo developer → auditor → debugger con unit de código, alcance,
-  contrato, rondas y evidencia estructurada.
+  contrato, rondas y evidencia estructurada. El candidato `v2.10.2` inicia sólo desde la Unit persistida y
+  exige claim/delegación activa antes de cada transición.
 
 ## Límites conocidos
 

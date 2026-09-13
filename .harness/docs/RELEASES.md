@@ -4,9 +4,13 @@
 DOC-ID: DOC-RELEASES
 STATUS: ACTIVE
 OWNER: Project Harness
-LAST-VERIFIED: 2026-09-12
+LAST-VERIFIED: 2026-09-13
 ```
 
+- Candidato local pendiente: `v2.10.2`. Aún no tiene tag, GitHub Release, tarball remoto ni checksum
+  publicado. Introduce `code_unit` persistida y obligatoria para cambios de código, rechazo de `--unit`
+  externo/legacy, scopes alineados con el work item y trazabilidad de cada ronda mediante claim activo y
+  delegación `DISPATCHED` del mismo rol. `v2.10.1` continúa siendo el último release publicado.
 - Último release publicado: `v2.10.1`, tag y GitHub Release sobre
   `bd034935ce8ac0c5f0183923f1c5fa5d8b599d45`, sin draft ni prerelease.
 - Assets verificados: `portable-project-harness-2.10.1.tgz` (242730 bytes) y

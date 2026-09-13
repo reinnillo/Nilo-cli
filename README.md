@@ -1,11 +1,12 @@
 <!-- GENERATED-FROM: .harness/docs/README.md -->
 
-# Project Harness 2.10.1
+# Project Harness 2.10.2
 
 Gobernanza portable y agnóstica de proveedor para proyectos `standalone` y raíces `ecosystem`.
 Migra el `schema_version` de las units abiertas en `upgrade`, expone `work:definition-report` para clasificar
 conformidad, y añade señales de sobredimensión en `work:add`.
-Corrige la deduplicación de operaciones idénticas dentro de una corrida de `quality:run`.
+Corrige la deduplicación de operaciones idénticas dentro de una corrida de `quality:run` y exige que el
+flujo de código arranque desde una unit persistida, con rondas vinculadas a claims y delegaciones activas.
 Cada rol declara su tier de razonamiento agnóstico del proveedor; cada proveedor mapea sus modelos a esos tiers.
 La autoridad documental y operativa vive en [`.harness/docs`](.harness/docs/README.md); este README es
 el adaptador de distribución.
@@ -52,5 +53,6 @@ individuales con acceso de lectura al repositorio. No compartas tokens ni los gu
 Consulta [la documentación canónica](.harness/docs/README.md), el [estado actual](.harness/docs/STATUS.md)
 y el [registro de releases](.harness/docs/RELEASES.md) antes de operar o publicar.
 
-`v2.10.1` es el release publicado y verificado. Descárgalo con el comando anterior.
+`v2.10.2` es un candidato local de release: no tiene tag ni GitHub Release todavía. `v2.10.1` sigue siendo
+el último release publicado y verificado; descárgalo con el comando anterior hasta que se publique el patch.
 Anterior: `v2.10.0` queda como histórico inmutable.
