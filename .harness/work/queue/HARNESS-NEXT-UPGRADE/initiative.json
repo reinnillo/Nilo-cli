@@ -3,7 +3,7 @@
   "id": "HARNESS-NEXT-UPGRADE",
   "title": "Evolución guiada, observable y con marca propia",
   "status": "READY",
-  "phase_id": "HUPGRADE-PHASE-BRAND",
-  "session_id": "HUPGRADE-SESSION-BRAND",
-  "block_id": "HUPGRADE-BLOCK-BRAND"
+  "phase_id": "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY",
+  "session_id": "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY",
+  "block_id": "HUPGRADE-BLOCK-DISTRIBUTION-BOUNDARY"
 }

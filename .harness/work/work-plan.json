@@ -8,6 +8,15 @@
       "status": "READY",
       "phases": [
         {
+          "id": "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY",
+          "title": "Parche urgente de frontera productor-consumidor",
+          "status": "READY",
+          "sessions": [{"id": "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY", "title": "Distribución unidireccional verificable", "status": "READY", "blocks": [{"id": "HUPGRADE-BLOCK-DISTRIBUTION-BOUNDARY", "title": "Artefacto sin vínculo de escritura al upstream", "status": "READY", "units": [
+            {"id": "HUPGRADE-UNIT-DISTRIBUTION-BOUNDARY-PATCH", "title": "Aislar distribución del upstream", "status": "READY", "work_item_id": "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH"},
+            {"id": "HUPGRADE-UNIT-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3", "title": "Preparar candidato local 2.10.3", "status": "BLOCKED", "work_item_id": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3"}
+          ]}]}]
+        },
+        {
           "id": "HUPGRADE-PHASE-ISSUES",
           "title": "Verificación de issues y preparación de parches",
           "status": "READY",

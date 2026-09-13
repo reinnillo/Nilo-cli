@@ -5,7 +5,16 @@ import { roleContractBlock } from "./roles.mjs";
 const templatesRoot = new URL("../templates/", import.meta.url);
 
 export async function renderTemplate(relativePath, context) {
-  const source = await readFile(new URL(relativePath.replaceAll("\\", "/"), templatesRoot), "utf8");
+  let source;
+  try {
+    source = await readFile(new URL(relativePath.replaceAll("\\", "/"), templatesRoot), "utf8");
+  } catch (error) {
+    // Los perfiles históricos del orquestador no pertenecen al artefacto de
+    // consumo. Conservamos sólo el enlace local al prompt canónico generado.
+    const profile = /^profiles\/(claude|codex)\/orchestrator\.md$/.exec(relativePath.replaceAll("\\", "/"));
+    if (!profile || error?.code !== "ENOENT") throw error;
+    source = `# ${profile[1] === "claude" ? "Claude" : "Codex"} profile: orchestrator\n\nLee \`.harness/prompts/orchestrator.md\`. Coordina el trabajo dentro del proyecto consumidor.`;
+  }
   return source
     .replaceAll("{{PROJECT_NAME}}", context.projectName)
     .replaceAll("{{DATE}}", context.date)
@@ -128,6 +137,15 @@ export async function renderDocumentation(path, context, profilePaths) {
  * proyecto ya migrado recibe el contrato sin edición manual.
  */
 export async function renderRolePrompt(roleId, context) {
-  const body = (await renderTemplate(`prompts/${roleId}.md`, context)).trimEnd();
+  let body;
+  try {
+    body = (await renderTemplate(`prompts/${roleId}.md`, context)).trimEnd();
+  } catch (error) {
+    // El paquete consumidor no lleva el prompt histórico del orquestador: antes
+    // exponía una ruta de reporte hacia el producto productor. El contrato de
+    // rol generado abajo conserva las reglas operativas necesarias.
+    if (roleId !== "orchestrator" || error?.code !== "ENOENT") throw error;
+    body = "Coordina el trabajo dentro del proyecto consumidor y conserva toda evidencia localmente.";
+  }
   return `${body}\n\n${roleContractBlock(roleId)}\n`;
 }

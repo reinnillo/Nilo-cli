@@ -29,10 +29,11 @@ test("el informe captura las dos versiones y no envia nada", async (t) => {
     command: "project-harness quality:run --role developer",
   });
 
-  // Redacta, no publica: igual que knowledge:share, el envio es del propietario.
+  // Redacta localmente: no propone un canal ni un comando de publicación.
   assert.equal(result.status, "DRAFTED");
-  assert.match(result.publish_command, /^gh issue create --repo reinnillo-labs\/HARNESS /);
-  assert.match(result.note, /no usa la red/);
+  assert.equal(Object.hasOwn(result, "publish_command"), false);
+  assert.match(result.note, /no usa red/i);
+  assert.doesNotMatch(result.note, /publica.*hacia|upstream/i);
 
   const record = JSON.parse(await read(result.record));
   assert.equal(record.environment.launcher_version, VERSION);

@@ -1,13 +1,12 @@
 /**
- * Feedback del arnés hacia arriba: del proyecto que lo ejecuta a quien lo
- * mantiene.
+ * Feedback local del arnés: del proyecto que lo ejecuta a su propio registro
+ * de evidencia.
  *
  * Hasta ahora no existía ningún canal. Todo lo que un agente puede producir
  * —`finding:add`, `storage:submit`, `knowledge:share`— se queda dentro del
- * `.harness` de su proyecto o, como mucho, en el `_governance` de su ecosistema,
- * que es la autoridad de *ese* ecosistema y no el repositorio del producto. El
- * resultado medido: los informes llegaban por copiar y pegar, sin versión, sin
- * salida literal y sin forma de saber contra qué código se escribieron.
+ * `.harness` de su proyecto o, como mucho, en el `_governance` de su ecosistema.
+ * Este comando conserva el mismo límite: un informe local, versionado y con
+ * salida literal, sin canal incorporado hacia el producto productor.
  *
  * El caso que motivó esto es exacto. Un agente redactó un informe correcto sobre
  * un punto muerto de `planner`/`architect` y lo tituló "Project Harness 2.5.0",
@@ -17,9 +16,9 @@
  *
  * Dos límites deliberados:
  *
- *   - **No hay red.** El comando escribe ficheros e imprime el `gh issue create`
- *     ya montado. Publicar es decisión del propietario, igual que en
- *     `knowledge:share`. Un agente en producción no abre issues por su cuenta.
+ *   - **No hay red ni publicación.** El comando sólo escribe ficheros locales.
+ *     No configura autenticación, remotos ni una orden para enviar el informe
+ *     fuera del proyecto consumidor.
  *   - **El contenido es no confiable.** Lo redacta un agente y arrastra salida de
  *     una máquina ajena. El informe lo dice en su cabecera y encierra toda la
  *     salida capturada en bloques de código, para que nadie que lo lea después
@@ -38,7 +37,6 @@ import { requiredRoleStatus } from "./role-requirements.mjs";
 import { VERSION } from "./version.mjs";
 
 const KINDS = new Set(["bug", "regression", "proposal", "question"]);
-const DEFAULT_REPO = "reinnillo-labs/HARNESS";
 /** Suficiente para un stack trace o una salida de `validate`; no para un log entero. */
 const MAX_CAPTURE_CHARS = 20_000;
 const MAX_TITLE_CHARS = 160;
@@ -199,7 +197,6 @@ export async function draftFeedback({
   command = null,
   outputFile = null,
   unit = null,
-  repo = DEFAULT_REPO,
 } = {}) {
   if (!KINDS.has(kind)) throw new Error(`tipo inválido: ${kind}. Usa uno de ${[...KINDS].join(", ")}`);
   const root = await resolveProject(project);
@@ -247,8 +244,6 @@ export async function draftFeedback({
     record: recordPath,
     body: bodyPath,
     version_mismatch: report.environment.version_mismatch,
-    // No se publica nada: el comando queda listo y el propietario decide.
-    publish_command: `gh issue create --repo ${repo} --title ${JSON.stringify(report.title)} --body-file ${JSON.stringify(bodyPath)}`,
-    note: "Redactado, no enviado. harness:feedback no usa la red: revisa el cuerpo y publica tú el issue.",
+    note: "Redactado localmente. harness:feedback no usa red, credenciales, remotos ni publica el informe.",
   };
 }
