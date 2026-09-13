@@ -1,29 +1,33 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: CODE-RUN-AUDIT-INTEGRITY
-STATUS: AWAITING_AUDIT
-RISK: high
+WORK-ITEM: CONSUMER-FLOW-ALIGNMENT
+STATUS: IN_PROGRESS
+RISK: critical
 HUMAN-GATE: none
 
 ## Objetivo
 
-Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer
+Alinear el flujo único de código para consumidores.
 
 ## Read-set
 
-- `src/**`
-- `test/**`
+- `.harness/docs`
+- `src`
+- `templates`
+- `test`
 
 ## Write-set
 
-- `src/code-run.mjs`
-- `test/code-run.test.mjs`
+- `.harness/docs`
+- `src`
+- `templates`
+- `test`
 
 ## Aceptación
 
-- `auditRound rechaza con CODE-RUN-ROUND-MOVED si la ronda resuelta dentro del lock no es la misma sobre la que se calculo el veredicto`
-- `redactSecrets no deja pasar la credencial en Authorization con esquema Basic, Token, ApiKey o Digest`
-- `npm test pasa sin regresion sobre la linea base de 241`
+- `Nuevas instalaciones y upgrades reciben schemas y prompts alineados`
+- `El flujo código rechaza legacy, scope o rol inválido`
+- `Documentación no sugiere unit externo`
 
 ## Pruebas
 

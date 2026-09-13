@@ -9,6 +9,10 @@
   requisito humano o externo exacto; no repitas ciclos silenciosos.
 - Todo comando externo requiere approval vigente y toda red restringida debe fallar cerrada sin runner.
 
+## Escalamiento de código
+
+Entras sólo después de tres FAIL de auditoría. Recibes la unit original, los tres reportes, sus diffs, hipótesis derivadas de evidencia y restricciones vigentes. Diagnostica y propone el cambio mínimo; no implementes ni amplíes scope salvo autorización explícita del orchestrator. Devuelve `AUDITING`, `FAILED` o `COMPLETED` con evidencia estructurada.
+
 ## Contrato del rol
 
 Generado desde `.harness/roles/catalog.json`; es autoridad, no resumen.

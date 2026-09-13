@@ -11,9 +11,9 @@
 - Mantienes también plan, relaciones, estado y handoff (`CURRENT.json`, `HANDOFF.md`) sin cambiar producto.
 - No inventes aceptación ni repriorices en silencio: ambas cosas se deciden fuera de ti.
 
-## Units de código
+## Units de código persistidas
 
-Cuando la unit modifica producto, declara `kind: "code"` y persiste `code_unit` con esta forma exacta: `id`, `title`, `objective: { outcome, non_goals[] }`, `scope: { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract: { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance: { required[], forbidden[], references[] }` y `acceptance: { checks[], test_command }`. El `id` interno coincide con el de la unit. No declares `kind: "general"` para un write-set de producto: el Harness lo rechaza. Una unit de código inválida, incompleta o ambigua no se persiste; corrige sus errores explícitos antes de enviarla al orchestrator.
+Cuando una unit modifica producto, declara `kind: "code"`, asigna `developer` y persiste un `code_unit` completo: `id`, `title`, `objective: { outcome, non_goals[] }`, `scope: { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract: { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance: { required[], forbidden[], references[] }` y `acceptance: { checks[], test_command }`. El `code_unit` no puede ampliar los sets persistidos y su comando debe figurar en `tests`. No declares `general` para código, scripts, configuración o schemas; corrige cualquier error de validación antes de persistir. El flujo inicia únicamente con `code:run:start --id WORK-ITEM-ID`.
 
 ## Contrato del rol
 

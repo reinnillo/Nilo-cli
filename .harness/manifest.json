@@ -2,7 +2,7 @@
   "schema_version": "2.0.0",
   "product": {
     "name": "portable-project-harness",
-    "version": "2.4.1"
+    "version": "2.10.2"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
   "docs_root": ".harness/docs",
@@ -24,12 +24,12 @@
     },
     {
       "path": ".harness/config.json",
-      "sha256": "cf6492c817490de9e463dd00d4f3d70ba852b273963037cd99dc47e57d06ff74",
+      "sha256": "af165215b70c119c92c307dfdca96afd6d4707481ed17b65950d2d3d431bb448",
       "kind": "harness"
     },
     {
       "path": ".harness/connectors/catalog.json",
-      "sha256": "f574d8fee12c9755973063277ad354e562bdb118344e433ed58d5f2bd58def16",
+      "sha256": "b072a02b511a7c60ab7957ea9db2704906c84f6a667ec20f7e40aee8a0c174a7",
       "kind": "harness"
     },
     {
@@ -344,27 +344,27 @@
     },
     {
       "path": ".harness/prompts/auditor.md",
-      "sha256": "efe14ae625c8a0f194dd3c285673a47bb71f8549e5732516659dc0bd394b4354",
+      "sha256": "b28d0da6776340cf0a2fd471be996f69ff76d4478eb265bb617e87ed2f158997",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/debugger.md",
-      "sha256": "74bf776363e6f4c53961d22504169c7535d51ec27c6e594d5d2b5629b3e057f0",
+      "sha256": "eb9b20c400adda3f7e668e48882d24380d6d91fce8e33744a6798e0d8db3af5d",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/developer.md",
-      "sha256": "474faf8d2fc9b4ebd39495342066161378a1b4a2f4ced00f8dc329df554d6301",
+      "sha256": "3b1923ede1cdd3d7966969318af39096b7b6ff0cbd4e6373c4b4e5cd367eac6e",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/orchestrator.md",
-      "sha256": "b4d2d63a5b89ca3eca9a09b9dad773d17e847e775133e4c317e39a87cfb4c2c3",
+      "sha256": "53a518e98b22d0a34d354ce4d6ca3304c5ef4d62e69e74088050c5a2c1d9d60c",
       "kind": "harness"
     },
     {
       "path": ".harness/prompts/planner.md",
-      "sha256": "6646e951c09256b2b90e712f51e418f3d8692b16d1c83d7e8e35f1c84bd1bbea",
+      "sha256": "7a07aa9255ac2fe46478fe15e08430c77fbc58efa60f6ad75ddfcb440d732a0f",
       "kind": "harness"
     },
     {
@@ -400,6 +400,11 @@
     {
       "path": ".harness/schema/backup-manifest.schema.json",
       "sha256": "2943c74e9b9e98467570bb98b718242b3468a7c101e13c3ad46b4cb8bfe11cc1",
+      "kind": "harness"
+    },
+    {
+      "path": ".harness/schema/code-unit.schema.json",
+      "sha256": "bec62b5ccbfbff58c6d08c88dcc34bbcaeb6b3eb32b0f0d3e2e88247b886e7f7",
       "kind": "harness"
     },
     {
@@ -504,7 +509,7 @@
     },
     {
       "path": ".harness/schema/work-item.schema.json",
-      "sha256": "c7e1acc3aa3a7296fd540712115ab688076a9f4865765e98d44690b7834abbfb",
+      "sha256": "c57671d49fd636a4b33b6bf21a49901e393adc987aa871f77e7589ac5f492900",
       "kind": "harness"
     },
     {
@@ -524,7 +529,7 @@
     },
     {
       "path": ".harness/storage/index/records.json",
-      "sha256": "7d2cf975564814b13413b2aa5a5b0d7e23e6092adddfc110a529582703a25231",
+      "sha256": "0f2b43c68820a399c4984e5bace53c88a954f4ca45f4de0d0c4a4e0f71897473",
       "kind": "harness"
     },
     {
