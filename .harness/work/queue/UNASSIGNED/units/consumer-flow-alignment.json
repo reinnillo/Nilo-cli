@@ -1,0 +1,105 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "CONSUMER-FLOW-ALIGNMENT",
+  "goal": "Alinear el flujo único de código para consumidores.",
+  "kind": "code",
+  "code_unit": {
+    "id": "CONSUMER-FLOW-ALIGNMENT",
+    "title": "Alinear el flujo único de código para consumidores",
+    "objective": {
+      "outcome": "Instalaciones nuevas y upgrades aplican el mismo flujo persistido, con roles y scopes exigibles.",
+      "non_goals": [
+        "Actualizar consumidores existentes."
+      ]
+    },
+    "scope": {
+      "read_paths": [
+        "src/**",
+        "templates/**",
+        ".harness/docs/**",
+        "test/**"
+      ],
+      "write_paths": [
+        "src/**",
+        "templates/**",
+        ".harness/docs/**",
+        "test/**"
+      ],
+      "forbidden_paths": [
+        "package.json"
+      ],
+      "max_files_changed": 14
+    },
+    "contract": {
+      "inputs": [
+        "Auditoría de alineación"
+      ],
+      "outputs": [
+        "Flujo único distribuible"
+      ],
+      "invariants": [
+        "Sin ruta legacy ejecutable",
+        "Todo upgrade resuelve schemas",
+        "Rondas ligadas a rol y scope"
+      ],
+      "edge_cases": [
+        "Unit legacy",
+        "Upgrade existente",
+        "Claim faltante"
+      ]
+    },
+    "implementation_guidance": {
+      "required": [
+        "Corregir cada hallazgo de auditoría",
+        "Añadir regresiones"
+      ],
+      "forbidden": [
+        "Fallback legacy silencioso",
+        "Exponer secretos"
+      ],
+      "references": [
+        "src/code-run.mjs",
+        "src/migrations.mjs"
+      ]
+    },
+    "acceptance": {
+      "checks": [
+        "Nuevas instalaciones y upgrades reciben schemas y prompts alineados",
+        "El flujo código rechaza legacy, scope o rol inválido",
+        "Documentación no sugiere --unit externo"
+      ],
+      "test_command": "node --test test/code-run.test.mjs"
+    }
+  },
+  "status": "IN_PROGRESS",
+  "risk": "critical",
+  "read_set": [
+    ".harness/docs",
+    "src",
+    "templates",
+    "test"
+  ],
+  "write_set": [
+    ".harness/docs",
+    "src",
+    "templates",
+    "test"
+  ],
+  "acceptance": [
+    "Nuevas instalaciones y upgrades reciben schemas y prompts alineados",
+    "El flujo código rechaza legacy, scope o rol inválido",
+    "Documentación no sugiere unit externo"
+  ],
+  "tests": [
+    "node --test test/code-run.test.mjs",
+    "npm test"
+  ],
+  "relations": [],
+  "assigned_role": "developer",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-13T15:31:21.699Z",
+  "updated_at": "2026-09-13T15:35:27.307Z"
+}

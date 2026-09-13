@@ -1,0 +1,36 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "HUPGRADE-ISSUE-VERIFY",
+  "goal": "Verificar los reportes de issues del Harness, reproducirlos de manera no mutante y clasificar su alcance antes de planear parches; #27 y #28 se registran como limitaciones aceptadas porque consumidores nunca reciben autoridad para push, cambios o releases del Harness original.",
+  "kind": "general",
+  "status": "READY",
+  "risk": "high",
+  "read_set": [
+    ".harness/storage/**",
+    ".harness/work/**",
+    "src/**",
+    "test/**"
+  ],
+  "write_set": [
+    ".harness/docs/**"
+  ],
+  "acceptance": [
+    "Cada reporte queda ligado a evidencia, severidad y reproducibilidad.",
+    "Los reportes no verificables se distinguen de bugs confirmados.",
+    "#27 y #28 quedan documentados como limitaciones aceptadas, no como backlog ni units de implementación.",
+    "Los consumidores no reciben autoridad para push, commits, cambios ni releases del Harness original.",
+    "No se modifica producto ni se publica."
+  ],
+  "tests": [
+    "node --test test"
+  ],
+  "relations": [],
+  "assigned_role": "architect",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-13T22:04:37.134Z",
+  "updated_at": "2026-09-13T22:04:37.135Z",
+  "code_unit": null
+}

@@ -1,0 +1,98 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION",
+  "goal": "Distribuir el contrato de units de código.",
+  "kind": "code",
+  "code_unit": {
+    "id": "CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION",
+    "title": "Distribuir el contrato de units de código",
+    "objective": {
+      "outcome": "Las instalaciones nuevas y actualizadas reciben el schema que valida code_unit.",
+      "non_goals": [
+        "No cambiar la semántica del validador de code_unit."
+      ]
+    },
+    "scope": {
+      "read_paths": [
+        "templates/harness/work-item.schema.json",
+        ".harness/schema/work-item.schema.json",
+        "src/install.mjs",
+        "src/migrations.mjs",
+        "test/**"
+      ],
+      "write_paths": [
+        "templates/harness/work-item.schema.json",
+        "test/**"
+      ],
+      "forbidden_paths": [
+        "src/code-unit.mjs"
+      ],
+      "max_files_changed": 2
+    },
+    "contract": {
+      "inputs": [
+        "Schema local validado"
+      ],
+      "outputs": [
+        "Plantilla de schema equivalente"
+      ],
+      "invariants": [
+        "Una instalación nueva recibe kind y code_unit",
+        "No se reduce la compatibilidad de units legacy."
+      ],
+      "edge_cases": [
+        "Instalación sobre un proyecto sin schema previo"
+      ]
+    },
+    "implementation_guidance": {
+      "required": [
+        "Mantener la plantilla semánticamente alineada con el schema instalado",
+        "Añadir prueba de instalación"
+      ],
+      "forbidden": [
+        "Cambiar el validador de code_unit",
+        "Modificar units ajenas"
+      ],
+      "references": [
+        "src/install.mjs",
+        "src/migrations.mjs"
+      ]
+    },
+    "acceptance": {
+      "checks": [
+        "Una instalación nueva recibe el schema con kind y code_unit estructurado",
+        "La migración o upgrade no elimina la validación instalada"
+      ],
+      "test_command": "node --test test/install.test.mjs"
+    }
+  },
+  "status": "READY",
+  "risk": "critical",
+  "read_set": [
+    ".harness/schema/work-item.schema.json",
+    "src/install.mjs",
+    "src/migrations.mjs",
+    "templates/harness/work-item.schema.json",
+    "test"
+  ],
+  "write_set": [
+    "templates/harness/work-item.schema.json",
+    "test"
+  ],
+  "acceptance": [
+    "Una instalación nueva recibe el schema con kind y code_unit estructurado",
+    "La migración o upgrade no elimina la validación de code_unit del schema instalado"
+  ],
+  "tests": [
+    "node --test test/install.test.mjs",
+    "npm test"
+  ],
+  "relations": [],
+  "assigned_role": "developer",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-13T15:18:08.220Z",
+  "updated_at": "2026-09-13T15:20:01.356Z"
+}

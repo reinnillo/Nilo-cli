@@ -4,6 +4,71 @@
   "source": ".harness/work/queue",
   "snapshot": [
     {
+      "id": "CODE-CLI-INPUT-ISOLATION",
+      "file": "queue/UNASSIGNED/units/code-cli-input-isolation.json",
+      "sha256": "73de9ad7c1d3ef672d67beac0591d4b7e87e65a201f2091c13a75685e2286c82"
+    },
+    {
+      "id": "CODE-GRANT-SCOPE-LOCAL-LANES",
+      "file": "queue/UNASSIGNED/units/code-grant-scope-local-lanes.json",
+      "sha256": "26b4a0db4e016aa85d8cb0aa08d86102f2e115ef13ef2a7ff12436fbc7b7e7f2"
+    },
+    {
+      "id": "CODE-NPM-BINDING-VERIFY-ORDER",
+      "file": "queue/UNASSIGNED/units/code-npm-binding-verify-order.json",
+      "sha256": "d6d57685d5116c5df9b03472fc1c0cf729206d2080b9e795da585bd07a179a32"
+    },
+    {
+      "id": "CODE-RUN-ACTOR-BINDING",
+      "file": "queue/UNASSIGNED/units/code-run-actor-binding.json",
+      "sha256": "0c5c7e3d3de42f8f05e39e0ded3858f57532fde4348ab24e51531489b9800f53"
+    },
+    {
+      "id": "CODE-RUN-AUDIT-INTEGRITY",
+      "file": "queue/UNASSIGNED/units/code-run-audit-integrity.json",
+      "sha256": "5c79e05689d3f50c683cc44ef9e4cfbaf6693625d692ae8e571505fba3873563"
+    },
+    {
+      "id": "CODE-RUN-PERSISTED-UNIT-ONLY",
+      "file": "queue/UNASSIGNED/units/code-run-persisted-unit-only.json",
+      "sha256": "e3f1e1e4fc2c514c723fe0a7857d538861498eb764539f54b680945e534b7727"
+    },
+    {
+      "id": "CODE-UNIT-DEV-AUDIT-DEBUG",
+      "file": "queue/UNASSIGNED/units/code-unit-dev-audit-debug.json",
+      "sha256": "f06416b1784ad38bb0c08ad9f6c45035e5f994b80b3fc1bfd7fa131b9bdd3219"
+    },
+    {
+      "id": "CODE-UNIT-GLOB-HARDENING",
+      "file": "queue/UNASSIGNED/units/code-unit-glob-hardening.json",
+      "sha256": "95c0915f4ae24b05db40ed615f996d40917dd9eb750c91cc92cfcbe57862e092"
+    },
+    {
+      "id": "CODE-UNIT-PLANNER-CONTRACT",
+      "file": "queue/UNASSIGNED/units/code-unit-planner-contract.json",
+      "sha256": "be972a6d722d043e48099b320dcaf0718cf321205af0f8ea32aa296c1d485a7d"
+    },
+    {
+      "id": "CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION",
+      "file": "queue/UNASSIGNED/units/code-unit-planner-contract-distribution.json",
+      "sha256": "0456e8981d26e5f72ae6e4ba932564f38e97487d35a228b478fc063a68516b84"
+    },
+    {
+      "id": "CODE-UNIT-SCHEMA-DISTRIBUTION",
+      "file": "queue/UNASSIGNED/units/code-unit-schema-distribution.json",
+      "sha256": "5ee28bdd00e8a8e19483e1e857574068eaef5e1a4982a8f26bab95e3ae6c935d"
+    },
+    {
+      "id": "CODE-UNIT-SHAPE-CORPUS",
+      "file": "queue/UNASSIGNED/units/code-unit-shape-corpus.json",
+      "sha256": "4abd4f21fbdf198249e7549274f607455e63dbf58da346514cd08b3c82585112"
+    },
+    {
+      "id": "CODE-WINDOWS-CMD-EXECUTION",
+      "file": "queue/UNASSIGNED/units/code-windows-cmd-execution.json",
+      "sha256": "2e400f3936553240935ee406e03b87358b4710e343193023ebd0c5a4a041ec33"
+    },
+    {
       "id": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS",
       "file": "queue/UNASSIGNED/units/consolidate-active-reinnillo-00cf96.json",
       "sha256": "e5354d5aacc4cbb46c803f60df823ac48c4f0d16c2ad165f74ce5b1a899eb8e7"
@@ -12,6 +77,11 @@
       "id": "CONSOLIDATE-REINNILLO-INSTRUCTIONS",
       "file": "queue/UNASSIGNED/units/consolidate-reinnillo-instructions.json",
       "sha256": "2a8d927a5cc5fe7963376ba084853dbebe2ac00198213e89aef44e8cb24f034e"
+    },
+    {
+      "id": "CONSUMER-FLOW-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/consumer-flow-alignment.json",
+      "sha256": "34608f0b9ee2aa03f4e47eb201eb272a3819ef5a40e8846b497062538ccb1251"
     },
     {
       "id": "DELETE-MERGED-PATCH-BRANCH",
@@ -29,6 +99,36 @@
       "sha256": "d2e66c0d47ab3d3c4b4fc207e26eb38f7e67d16273d7416ea1c3dc6078d7ec75"
     },
     {
+      "id": "DOC-2.10.0-PUBLISHED",
+      "file": "queue/UNASSIGNED/units/doc-2-10-0-published.json",
+      "sha256": "d7f819b2288d3b2a1e7d7f077fdadf619d98c4900743b52a81ace4a39869e9f4"
+    },
+    {
+      "id": "DOC-2.8.2-CURRENT-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/doc-2-8-2-current-alignment.json",
+      "sha256": "e984f26cea765317f58aab084afa0767b484d4a906d64ec247c9f074838894d5"
+    },
+    {
+      "id": "DOC-2.8.3-CHANGELOG-NARRATIVE",
+      "file": "queue/UNASSIGNED/units/doc-2-8-3-changelog-narrative.json",
+      "sha256": "e478165b6ee38413a48ec224b64c15f7900e21c150bcf2b200978f5be2ffdb45"
+    },
+    {
+      "id": "DOC-2.8.3-PUBLISHED-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/doc-2-8-3-published-alignment.json",
+      "sha256": "b126a2da43e8c8b29ed61f90a4c09cda99d50b77ebb47d117c1a3d0cd8e2a6ed"
+    },
+    {
+      "id": "DOC-2.9.0-PUBLISHED",
+      "file": "queue/UNASSIGNED/units/doc-2-9-0-published.json",
+      "sha256": "279748f1997f5b6b28cc7161a3d09d80ba039725dfad17c7060734dc40e96b84"
+    },
+    {
+      "id": "DOC-CODE-FLOW-STATUS",
+      "file": "queue/UNASSIGNED/units/doc-code-flow-status.json",
+      "sha256": "655582f78bf34f26b37657fa43af5f57bedf5ef58a647a34f012c6cc5e55f90f"
+    },
+    {
       "id": "DOC-PRIVATE-ORG-UPDATES",
       "file": "queue/UNASSIGNED/units/doc-private-org-updates.json",
       "sha256": "b706aeb5cb6a61cd943db923bec6266c457fca1b7270b239f0f972ede0bb9c97"
@@ -37,6 +137,11 @@
       "id": "DOCUMENT-PRIVATE-RELEASE-UPDATES",
       "file": "queue/UNASSIGNED/units/document-private-release-updates.json",
       "sha256": "0fb1e09a0271901ffeb1601ef9e6236ccc53ccb685954ffbac7d90415b19697f"
+    },
+    {
+      "id": "GH-FEEDBACK-TRIAGE",
+      "file": "queue/UNASSIGNED/units/gh-feedback-triage.json",
+      "sha256": "442fd20ff68e8f99d23161780beddd62493746d810953435d54198b3bb55f427"
     },
     {
       "id": "GLOBAL-INITIATIVES-MIGRATION",
@@ -54,6 +159,76 @@
       "sha256": "0cb4a8ada8718c57c765072a5bf44b602ced361d87aacaec4f65ce153db70529"
     },
     {
+      "id": "HUPGRADE-BRAND-DISCOVERY",
+      "file": "queue/UNASSIGNED/units/hupgrade-brand-discovery.json",
+      "sha256": "0199aa537544ab78b93d7baecaefc42d389d37e17fb28a470b73c32ed092e8e2"
+    },
+    {
+      "id": "HUPGRADE-BRAND-MIGRATION",
+      "file": "queue/UNASSIGNED/units/hupgrade-brand-migration.json",
+      "sha256": "5cf4eee89e7986b56f2f8aa7f35520d1728f10bd848a734b1d78d6ccb9c4423b"
+    },
+    {
+      "id": "HUPGRADE-BRAND-SYSTEM",
+      "file": "queue/UNASSIGNED/units/hupgrade-brand-system.json",
+      "sha256": "545580cd1471b804ecddb1ca3dd05b21dfdb3ca73215fd9362ace5732598748a"
+    },
+    {
+      "id": "HUPGRADE-DASHBOARD-FRONTEND",
+      "file": "queue/UNASSIGNED/units/hupgrade-dashboard-frontend.json",
+      "sha256": "e80308ebcf16ca310092be5991da45604655c3bb5143b0633c47babf93498cd9"
+    },
+    {
+      "id": "HUPGRADE-DASHBOARD-LAUNCHER",
+      "file": "queue/UNASSIGNED/units/hupgrade-dashboard-launcher.json",
+      "sha256": "c624a42f7cba1853cfaaf98982cf6447bc4a184fe59c82bbfe6e0f7b674fa465"
+    },
+    {
+      "id": "HUPGRADE-DASHBOARD-UX",
+      "file": "queue/UNASSIGNED/units/hupgrade-dashboard-ux.json",
+      "sha256": "08007f1fb45478e7ae398a61bba92c6f1b0c3c101dcb803c5e5cc3e4cbb42cbc"
+    },
+    {
+      "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
+      "file": "queue/UNASSIGNED/units/hupgrade-installer-architecture.json",
+      "sha256": "462b5b59ac132bf984a34ffe4d2dcbd1574bcae9e52c33ae00a76edc3a3b652a"
+    },
+    {
+      "id": "HUPGRADE-INSTALLER-IMPLEMENTATION",
+      "file": "queue/UNASSIGNED/units/hupgrade-installer-implementation.json",
+      "sha256": "7409539d6c97c3dee668b5ddbcfe95ee1a9f60e9e44803d328e3cef20eed79e6"
+    },
+    {
+      "id": "HUPGRADE-INSTALLER-UX",
+      "file": "queue/UNASSIGNED/units/hupgrade-installer-ux.json",
+      "sha256": "07c57f6fde285b5e5ef14e63100652e234bd454eae489ecede63bae4cf5ca41e"
+    },
+    {
+      "id": "HUPGRADE-ISSUE-29-VERIFY-CLOSE",
+      "file": "queue/UNASSIGNED/units/hupgrade-issue-29-verify-close.json",
+      "sha256": "c1189e2e5bfd740d64fe5b85f6f8f71319dc692178c02c5bfc151b6519d7d40c"
+    },
+    {
+      "id": "HUPGRADE-ISSUE-PATCH-PLAN",
+      "file": "queue/UNASSIGNED/units/hupgrade-issue-patch-plan.json",
+      "sha256": "ac0e0365d0635afb15a0d94e3cd6cf3f622999c7e92232331b274120fa96d685"
+    },
+    {
+      "id": "HUPGRADE-ISSUE-VERIFY",
+      "file": "queue/UNASSIGNED/units/hupgrade-issue-verify.json",
+      "sha256": "33d9e11f8f41c2be1e25a0b10a2d910012789486cabbc3fdf998a2d2620732a6"
+    },
+    {
+      "id": "HUPGRADE-STATUS-API",
+      "file": "queue/UNASSIGNED/units/hupgrade-status-api.json",
+      "sha256": "e4d73dcf320c8ac6bba036c42e6c2efcc4139d1c61cd20a8379e10f510fce5fa"
+    },
+    {
+      "id": "HUPGRADE-STATUS-CONTRACT",
+      "file": "queue/UNASSIGNED/units/hupgrade-status-contract.json",
+      "sha256": "4ba93a78ba23d0ecef46274a7248873f12ce75fa909b00e780e723a1fd445d74"
+    },
+    {
       "id": "INITIATIVE-WORKSPACE-STRUCTURE",
       "file": "queue/UNASSIGNED/units/initiative-workspace-structure.json",
       "sha256": "7863f8af53f906951104f52790f684cf51239b2f4352944ae29baf8e373331a1"
@@ -69,6 +244,11 @@
       "sha256": "1def382863ca8637b926944d5be1c241ead1a12be0cb35907e566f8bbe0952ea"
     },
     {
+      "id": "PLAN-NEXT-HARNESS-UPGRADE",
+      "file": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
+      "sha256": "8aaf9327af97a58fee9aa8d4627bff2cefa4cc1e02f37fcaaa3ade6736fb9db5"
+    },
+    {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
       "file": "queue/UNASSIGNED/units/preserve-and-refresh-variaqr-harness.json",
       "sha256": "a137e3797f5728a9375dedcda275320c53255b7f3196339fe30347dc8ca2ba26"
@@ -77,6 +257,21 @@
       "id": "PUBLISH-AUDIT-VARIAQR-HARNESS",
       "file": "queue/UNASSIGNED/units/publish-audit-variaqr-harness.json",
       "sha256": "d1f8075acc289dc5e17487a3b44d67ef96785bb247c4efee72f5bdef1f122786"
+    },
+    {
+      "id": "QUALITY-GATE-VALIDATE-CIRCULARITY",
+      "file": "queue/UNASSIGNED/units/quality-gate-validate-circularity.json",
+      "sha256": "462a694d7d12565169433bd4efb1d89519006f27b4432a815cf50f3bcce7d24b"
+    },
+    {
+      "id": "QUALITY-RUN-DEDUP",
+      "file": "queue/UNASSIGNED/units/quality-run-dedup.json",
+      "sha256": "547c69593246a4d5eba7d0799d133193b82c79cd79b63a2682a1e6917a55cf04"
+    },
+    {
+      "id": "QUALITY-VALIDATE-SCOPE-INTEGRITY",
+      "file": "queue/UNASSIGNED/units/quality-validate-scope-integrity.json",
+      "sha256": "024b5270ac01857075eb3cd72c77da3c9acfbe40e01290d3948735ac4ca32cda"
     },
     {
       "id": "REFRESH-AUDIT-HARNESS-REINNILLO",
@@ -139,6 +334,36 @@
       "sha256": "ee8a75c18559eb0786dbd81c0a0f3bddfb3b1c44f115a09fad0f1a9201393eab"
     },
     {
+      "id": "RELEASE-2.10.0-UNIT-QUALITY",
+      "file": "queue/UNASSIGNED/units/release-2-10-0-unit-quality.json",
+      "sha256": "fc62e79260523dc19d3ecef6733b1f63a3b8b1b91ba9b071e58c79848f83f6dc"
+    },
+    {
+      "id": "RELEASE-2.8.1-FEEDBACK-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/release-2-8-1-feedback-alignment.json",
+      "sha256": "c6aa6083bf465e00f4568fa6e809dec64932daf63754ffe1876ae89d30a02a49"
+    },
+    {
+      "id": "RELEASE-2.8.1-VALIDATE-INTEGRITY",
+      "file": "queue/UNASSIGNED/units/release-2-8-1-validate-integrity.json",
+      "sha256": "c57983e9712f170e97c8c305b40bf8f1440ca0561509c98bc3b7e960df55b01b"
+    },
+    {
+      "id": "RELEASE-2.8.2-FEEDBACK-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/release-2-8-2-feedback-alignment.json",
+      "sha256": "f1ef7fa03bdd45a48d47942b291fd118ffb2bab49e7d3109c18e279f4ae44c49"
+    },
+    {
+      "id": "RELEASE-2.8.3-DOC-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/release-2-8-3-doc-alignment.json",
+      "sha256": "2f064d9d22ca3b69d9c955ad120e679ecf2b4702d50630d92bf04dc94649bf89"
+    },
+    {
+      "id": "RELEASE-2.9.0-ROLE-MODEL",
+      "file": "queue/UNASSIGNED/units/release-2-9-0-role-model.json",
+      "sha256": "30ff849eca65e430bc1f88890957b227b528a9dd43d95fe5baa5139d41b59823"
+    },
+    {
       "id": "REMOVE-CONNECTOR-EXPIRY-GATE",
       "file": "queue/UNASSIGNED/units/remove-connector-expiry-gate.json",
       "sha256": "6a35c60cee2286ab7b0dc95c738ccc0e0523fd6d39527d28c38158f2da863d0f"
@@ -152,6 +377,21 @@
       "id": "REPAIR-DOCKER-WSL-RUNTIME",
       "file": "queue/UNASSIGNED/units/repair-docker-wsl-runtime.json",
       "sha256": "34dda8d263b4ac91fa320205d3e0a3c81f25f45953f442684172cfc9c67a5bd9"
+    },
+    {
+      "id": "ROLE-MODEL-BINDING",
+      "file": "queue/UNASSIGNED/units/role-model-binding.json",
+      "sha256": "6999997e15e3e7fdb62fdaf7abcde082d6dc6e624693499d38411c15c35f4030"
+    },
+    {
+      "id": "UNIT-OVERSIZE-SIGNALS",
+      "file": "queue/UNASSIGNED/units/unit-oversize-signals.json",
+      "sha256": "5f33486254769d205a48725fbc99e2cacf250a46cb0ab810b1bf5f442de3a6c7"
+    },
+    {
+      "id": "UNIT-UPGRADE-MIGRATION",
+      "file": "queue/UNASSIGNED/units/unit-upgrade-migration.json",
+      "sha256": "e190e95e4887cc5b16f371b7704a93fb28828f6c4fd80abb6148215dcf450bea"
     },
     {
       "id": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER",
@@ -192,6 +432,11 @@
       "id": "V2.1-OBSERVABILITY",
       "file": "queue/UNASSIGNED/units/v2-1-observability.json",
       "sha256": "c4397f6e5b294cb3e72d1cb1907d040d3bf798ff4e30edb71e5b2f7d541c1e9c"
+    },
+    {
+      "id": "WORK-DEFINITION-REPORT",
+      "file": "queue/UNASSIGNED/units/work-definition-report.json",
+      "sha256": "2f74936727055dcea1bcb2eb42d25ea26fbe1ac40820a672308edfb7c719d4c7"
     }
   ],
   "initiatives": {
@@ -200,6 +445,17 @@
       "title": "Trabajo sin clasificación",
       "phase_ids": [
         "UNASSIGNED-PHASE"
+      ]
+    },
+    "HARNESS-NEXT-UPGRADE": {
+      "id": "HARNESS-NEXT-UPGRADE",
+      "title": "Evolución guiada, observable y con marca propia",
+      "phase_ids": [
+        "HUPGRADE-PHASE-BRAND",
+        "HUPGRADE-PHASE-DASHBOARD",
+        "HUPGRADE-PHASE-INSTALLER",
+        "HUPGRADE-PHASE-ISSUES",
+        "HUPGRADE-PHASE-STATUS"
       ]
     }
   },
@@ -211,6 +467,46 @@
       "session_ids": [
         "UNASSIGNED-SESSION"
       ]
+    },
+    "HUPGRADE-PHASE-BRAND": {
+      "id": "HUPGRADE-PHASE-BRAND",
+      "title": "Decisión y migración de marca",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "session_ids": [
+        "HUPGRADE-SESSION-BRAND"
+      ]
+    },
+    "HUPGRADE-PHASE-DASHBOARD": {
+      "id": "HUPGRADE-PHASE-DASHBOARD",
+      "title": "Dashboard localhost y launcher",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "session_ids": [
+        "HUPGRADE-SESSION-DASHBOARD"
+      ]
+    },
+    "HUPGRADE-PHASE-INSTALLER": {
+      "id": "HUPGRADE-PHASE-INSTALLER",
+      "title": "Instalación interactiva y segura",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "session_ids": [
+        "HUPGRADE-SESSION-INSTALLER"
+      ]
+    },
+    "HUPGRADE-PHASE-ISSUES": {
+      "id": "HUPGRADE-PHASE-ISSUES",
+      "title": "Verificación de issues y preparación de parches",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "session_ids": [
+        "HUPGRADE-SESSION-ISSUES"
+      ]
+    },
+    "HUPGRADE-PHASE-STATUS": {
+      "id": "HUPGRADE-PHASE-STATUS",
+      "title": "Modelo de estado para consumidores",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "session_ids": [
+        "HUPGRADE-SESSION-STATUS"
+      ]
     }
   },
   "sessions": {
@@ -221,6 +517,46 @@
       "block_ids": [
         "UNASSIGNED-BLOCK"
       ]
+    },
+    "HUPGRADE-SESSION-BRAND": {
+      "id": "HUPGRADE-SESSION-BRAND",
+      "title": "Marca aprobada antes de migrar",
+      "phase_id": "HUPGRADE-PHASE-BRAND",
+      "block_ids": [
+        "HUPGRADE-BLOCK-BRAND"
+      ]
+    },
+    "HUPGRADE-SESSION-DASHBOARD": {
+      "id": "HUPGRADE-SESSION-DASHBOARD",
+      "title": "Experiencia local gobernada",
+      "phase_id": "HUPGRADE-PHASE-DASHBOARD",
+      "block_ids": [
+        "HUPGRADE-BLOCK-DASHBOARD"
+      ]
+    },
+    "HUPGRADE-SESSION-INSTALLER": {
+      "id": "HUPGRADE-SESSION-INSTALLER",
+      "title": "Diseñar antes de ejecutar",
+      "phase_id": "HUPGRADE-PHASE-INSTALLER",
+      "block_ids": [
+        "HUPGRADE-BLOCK-INSTALLER"
+      ]
+    },
+    "HUPGRADE-SESSION-ISSUES": {
+      "id": "HUPGRADE-SESSION-ISSUES",
+      "title": "Triage basado en evidencia",
+      "phase_id": "HUPGRADE-PHASE-ISSUES",
+      "block_ids": [
+        "HUPGRADE-BLOCK-ISSUES"
+      ]
+    },
+    "HUPGRADE-SESSION-STATUS": {
+      "id": "HUPGRADE-SESSION-STATUS",
+      "title": "Contrato antes de interfaz",
+      "phase_id": "HUPGRADE-PHASE-STATUS",
+      "block_ids": [
+        "HUPGRADE-BLOCK-STATUS"
+      ]
     }
   },
   "blocks": {
@@ -229,21 +565,46 @@
       "title": "Sin bloque asignado",
       "session_id": "UNASSIGNED-SESSION",
       "unit_ids": [
+        "CODE-CLI-INPUT-ISOLATION",
+        "CODE-GRANT-SCOPE-LOCAL-LANES",
+        "CODE-NPM-BINDING-VERIFY-ORDER",
+        "CODE-RUN-ACTOR-BINDING",
+        "CODE-RUN-AUDIT-INTEGRITY",
+        "CODE-RUN-PERSISTED-UNIT-ONLY",
+        "CODE-UNIT-DEV-AUDIT-DEBUG",
+        "CODE-UNIT-GLOB-HARDENING",
+        "CODE-UNIT-PLANNER-CONTRACT",
+        "CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION",
+        "CODE-UNIT-SCHEMA-DISTRIBUTION",
+        "CODE-UNIT-SHAPE-CORPUS",
+        "CODE-WINDOWS-CMD-EXECUTION",
         "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS",
         "CONSOLIDATE-REINNILLO-INSTRUCTIONS",
+        "CONSUMER-FLOW-ALIGNMENT",
         "DELETE-MERGED-PATCH-BRANCH",
         "DEPLOY-2.0.2-SERVER",
         "DISCOVER-RRHH-ITRESOLVE",
+        "DOC-2.10.0-PUBLISHED",
+        "DOC-2.8.2-CURRENT-ALIGNMENT",
+        "DOC-2.8.3-CHANGELOG-NARRATIVE",
+        "DOC-2.8.3-PUBLISHED-ALIGNMENT",
+        "DOC-2.9.0-PUBLISHED",
+        "DOC-CODE-FLOW-STATUS",
         "DOC-PRIVATE-ORG-UPDATES",
         "DOCUMENT-PRIVATE-RELEASE-UPDATES",
+        "GH-FEEDBACK-TRIAGE",
         "GLOBAL-INITIATIVES-MIGRATION",
         "HARNESS-PASSIVE-SECURITY-REVIEW",
         "HIERARCHICAL-WORK-PLAN",
         "INITIATIVE-WORKSPACE-STRUCTURE",
         "PATCH-2.0.1",
         "PATCH-2.0.2",
+        "PLAN-NEXT-HARNESS-UPGRADE",
         "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
         "PUBLISH-AUDIT-VARIAQR-HARNESS",
+        "QUALITY-GATE-VALIDATE-CIRCULARITY",
+        "QUALITY-RUN-DEDUP",
+        "QUALITY-VALIDATE-SCOPE-INTEGRITY",
         "REFRESH-AUDIT-HARNESS-REINNILLO",
         "REFRESH-REINNILLO-GLOBAL-HARNESS",
         "REGISTER-SSH-ITRESOLVE",
@@ -256,9 +617,18 @@
         "RELEASE-2.0.9-ACCEPTED-LIMITATIONS",
         "RELEASE-2.1.0",
         "RELEASE-2.1.0-IMPLEMENTATION-PLAN",
+        "RELEASE-2.10.0-UNIT-QUALITY",
+        "RELEASE-2.8.1-FEEDBACK-ALIGNMENT",
+        "RELEASE-2.8.1-VALIDATE-INTEGRITY",
+        "RELEASE-2.8.2-FEEDBACK-ALIGNMENT",
+        "RELEASE-2.8.3-DOC-ALIGNMENT",
+        "RELEASE-2.9.0-ROLE-MODEL",
         "REMOVE-CONNECTOR-EXPIRY-GATE",
         "REMOVE-NETWORK-RUNNER-GATE",
         "REPAIR-DOCKER-WSL-RUNTIME",
+        "ROLE-MODEL-BINDING",
+        "UNIT-OVERSIZE-SIGNALS",
+        "UNIT-UPGRADE-MIGRATION",
         "UPDATE-AUDIT-HARNESS-2.0.2-SERVER",
         "UPDATE-AUDIT-PRODUCT-SERVER",
         "UPDATE-AUDIT-SERVER",
@@ -266,11 +636,269 @@
         "UPGRADE-2.0.0",
         "V2.1-EXECUTION-QUALITY",
         "V2.1-MEMORY-ROLES",
-        "V2.1-OBSERVABILITY"
+        "V2.1-OBSERVABILITY",
+        "WORK-DEFINITION-REPORT"
+      ]
+    },
+    "HUPGRADE-BLOCK-BRAND": {
+      "id": "HUPGRADE-BLOCK-BRAND",
+      "title": "Identidad y compatibilidad",
+      "session_id": "HUPGRADE-SESSION-BRAND",
+      "unit_ids": [
+        "HUPGRADE-BRAND-DISCOVERY",
+        "HUPGRADE-BRAND-MIGRATION",
+        "HUPGRADE-BRAND-SYSTEM"
+      ]
+    },
+    "HUPGRADE-BLOCK-DASHBOARD": {
+      "id": "HUPGRADE-BLOCK-DASHBOARD",
+      "title": "Consulta visual y acceso explícito",
+      "session_id": "HUPGRADE-SESSION-DASHBOARD",
+      "unit_ids": [
+        "HUPGRADE-DASHBOARD-FRONTEND",
+        "HUPGRADE-DASHBOARD-LAUNCHER",
+        "HUPGRADE-DASHBOARD-UX"
+      ]
+    },
+    "HUPGRADE-BLOCK-INSTALLER": {
+      "id": "HUPGRADE-BLOCK-INSTALLER",
+      "title": "Consentimiento y dependencias",
+      "session_id": "HUPGRADE-SESSION-INSTALLER",
+      "unit_ids": [
+        "HUPGRADE-INSTALLER-ARCHITECTURE",
+        "HUPGRADE-INSTALLER-IMPLEMENTATION",
+        "HUPGRADE-INSTALLER-UX"
+      ]
+    },
+    "HUPGRADE-BLOCK-ISSUES": {
+      "id": "HUPGRADE-BLOCK-ISSUES",
+      "title": "Clasificar antes de corregir",
+      "session_id": "HUPGRADE-SESSION-ISSUES",
+      "unit_ids": [
+        "HUPGRADE-ISSUE-29-VERIFY-CLOSE",
+        "HUPGRADE-ISSUE-PATCH-PLAN",
+        "HUPGRADE-ISSUE-VERIFY"
+      ]
+    },
+    "HUPGRADE-BLOCK-STATUS": {
+      "id": "HUPGRADE-BLOCK-STATUS",
+      "title": "Estado derivado local",
+      "session_id": "HUPGRADE-SESSION-STATUS",
+      "unit_ids": [
+        "HUPGRADE-STATUS-API",
+        "HUPGRADE-STATUS-CONTRACT"
       ]
     }
   },
   "units": {
+    "CODE-CLI-INPUT-ISOLATION": {
+      "id": "CODE-CLI-INPUT-ISOLATION",
+      "title": "Evitar que los ficheros JSON de entrada de la CLI code contaminen el diff y produzcan un FAIL de alcance espurio",
+      "path": "queue/UNASSIGNED/units/code-cli-input-isolation.json",
+      "sha256": "73de9ad7c1d3ef672d67beac0591d4b7e87e65a201f2091c13a75685e2286c82",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Evitar que los ficheros JSON de entrada de la CLI code contaminen el diff y produzcan un FAIL de alcance espurio"
+    },
+    "CODE-GRANT-SCOPE-LOCAL-LANES": {
+      "id": "CODE-GRANT-SCOPE-LOCAL-LANES",
+      "title": "Ligar la operacion ejecutada al alcance firmado tambien en los carriles locales que hoy retornan antes de comprobar el hash del grant",
+      "path": "queue/UNASSIGNED/units/code-grant-scope-local-lanes.json",
+      "sha256": "26b4a0db4e016aa85d8cb0aa08d86102f2e115ef13ef2a7ff12436fbc7b7e7f2",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Ligar la operacion ejecutada al alcance firmado tambien en los carriles locales que hoy retornan antes de comprobar el hash del grant"
+    },
+    "CODE-NPM-BINDING-VERIFY-ORDER": {
+      "id": "CODE-NPM-BINDING-VERIFY-ORDER",
+      "title": "Verificar el binding npm_cli antes del retorno temprano por executable_sha256 nulo en verifyExecutable",
+      "path": "queue/UNASSIGNED/units/code-npm-binding-verify-order.json",
+      "sha256": "d6d57685d5116c5df9b03472fc1c0cf729206d2080b9e795da585bd07a179a32",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Verificar el binding npm_cli antes del retorno temprano por executable_sha256 nulo en verifyExecutable"
+    },
+    "CODE-RUN-ACTOR-BINDING": {
+      "id": "CODE-RUN-ACTOR-BINDING",
+      "title": "Vincular rondas de código a claims y delegaciones.",
+      "path": "queue/UNASSIGNED/units/code-run-actor-binding.json",
+      "sha256": "0c5c7e3d3de42f8f05e39e0ded3858f57532fde4348ab24e51531489b9800f53",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Vincular rondas de código a claims y delegaciones."
+    },
+    "CODE-RUN-AUDIT-INTEGRITY": {
+      "id": "CODE-RUN-AUDIT-INTEGRITY",
+      "title": "Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer",
+      "path": "queue/UNASSIGNED/units/code-run-audit-integrity.json",
+      "sha256": "5c79e05689d3f50c683cc44ef9e4cfbaf6693625d692ae8e571505fba3873563",
+      "status": "AWAITING_AUDIT",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Cerrar la ventana de concurrencia de auditRound y la fuga de credenciales en Authorization con esquema distinto de Bearer"
+    },
+    "CODE-RUN-PERSISTED-UNIT-ONLY": {
+      "id": "CODE-RUN-PERSISTED-UNIT-ONLY",
+      "title": "Forzar code run desde units persistidas.",
+      "path": "queue/UNASSIGNED/units/code-run-persisted-unit-only.json",
+      "sha256": "e3f1e1e4fc2c514c723fe0a7857d538861498eb764539f54b680945e534b7727",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Forzar code run desde units persistidas."
+    },
+    "CODE-UNIT-DEV-AUDIT-DEBUG": {
+      "id": "CODE-UNIT-DEV-AUDIT-DEBUG",
+      "title": "Ejecutar trabajo de codigo mediante units restringidas y un flujo persistido developer -> auditor -> debugger sobre el harness existente",
+      "path": "queue/UNASSIGNED/units/code-unit-dev-audit-debug.json",
+      "sha256": "f06416b1784ad38bb0c08ad9f6c45035e5f994b80b3fc1bfd7fa131b9bdd3219",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Ejecutar trabajo de codigo mediante units restringidas y un flujo persistido developer -> auditor -> debugger sobre el harness existente"
+    },
+    "CODE-UNIT-GLOB-HARDENING": {
+      "id": "CODE-UNIT-GLOB-HARDENING",
+      "title": "Endurecer pathMatchesPattern y la guarda WHOLE_REPOSITORY para los bordes que hoy fallan cerrados",
+      "path": "queue/UNASSIGNED/units/code-unit-glob-hardening.json",
+      "sha256": "95c0915f4ae24b05db40ed615f996d40917dd9eb750c91cc92cfcbe57862e092",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Endurecer pathMatchesPattern y la guarda WHOLE_REPOSITORY para los bordes que hoy fallan cerrados"
+    },
+    "CODE-UNIT-PLANNER-CONTRACT": {
+      "id": "CODE-UNIT-PLANNER-CONTRACT",
+      "title": "Exigir que el planner cree y persista units de código con contrato estructurado completo, y rechazar antes de persistir cualquier unit de código inválida o ambigua.",
+      "path": "queue/UNASSIGNED/units/code-unit-planner-contract.json",
+      "sha256": "be972a6d722d043e48099b320dcaf0718cf321205af0f8ea32aa296c1d485a7d",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Exigir que el planner cree y persista units de código con contrato estructurado completo, y rechazar antes de persistir cualquier unit de código inválida o ambigua."
+    },
+    "CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION": {
+      "id": "CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION",
+      "title": "Distribuir el contrato de units de código.",
+      "path": "queue/UNASSIGNED/units/code-unit-planner-contract-distribution.json",
+      "sha256": "0456e8981d26e5f72ae6e4ba932564f38e97487d35a228b478fc063a68516b84",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Distribuir el contrato de units de código."
+    },
+    "CODE-UNIT-SCHEMA-DISTRIBUTION": {
+      "id": "CODE-UNIT-SCHEMA-DISTRIBUTION",
+      "title": "Distribuir el schema referenciado de code units.",
+      "path": "queue/UNASSIGNED/units/code-unit-schema-distribution.json",
+      "sha256": "5ee28bdd00e8a8e19483e1e857574068eaef5e1a4982a8f26bab95e3ae6c935d",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Distribuir el schema referenciado de code units."
+    },
+    "CODE-UNIT-SHAPE-CORPUS": {
+      "id": "CODE-UNIT-SHAPE-CORPUS",
+      "title": "Corpus de formas reales de Unit que detecte falsos positivos de validateCodeUnit y verifyDiffScope, y corregir los que aparezcan",
+      "path": "queue/UNASSIGNED/units/code-unit-shape-corpus.json",
+      "sha256": "4abd4f21fbdf198249e7549274f607455e63dbf58da346514cd08b3c82585112",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Corpus de formas reales de Unit que detecte falsos positivos de validateCodeUnit y verifyDiffScope, y corregir los que aparezcan"
+    },
+    "CODE-WINDOWS-CMD-EXECUTION": {
+      "id": "CODE-WINDOWS-CMD-EXECUTION",
+      "title": "Permitir que la ejecucion gobernada lance npm en Windows sin shell y sin spawn EINVAL",
+      "path": "queue/UNASSIGNED/units/code-windows-cmd-execution.json",
+      "sha256": "2e400f3936553240935ee406e03b87358b4710e343193023ebd0c5a4a041ec33",
+      "status": "BLOCKED",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Permitir que la ejecucion gobernada lance npm en Windows sin shell y sin spawn EINVAL"
+    },
     "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS": {
       "id": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS",
       "title": "Instalar Harness donde falte, consolidar instrucciones activas de raíz y retirar sólo los archivos redundantes tras importación verificada",
@@ -302,6 +930,22 @@
       "block_id": "UNASSIGNED-BLOCK",
       "block_title": "Sin bloque asignado",
       "unit_title": "Inventariar instrucciones externas en /home/alex, conservar conocimiento relevante en Harness y eliminar sólo archivos redundantes confirmados"
+    },
+    "CONSUMER-FLOW-ALIGNMENT": {
+      "id": "CONSUMER-FLOW-ALIGNMENT",
+      "title": "Alinear el flujo único de código para consumidores.",
+      "path": "queue/UNASSIGNED/units/consumer-flow-alignment.json",
+      "sha256": "34608f0b9ee2aa03f4e47eb201eb272a3819ef5a40e8846b497062538ccb1251",
+      "status": "IN_PROGRESS",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Alinear el flujo único de código para consumidores."
     },
     "DELETE-MERGED-PATCH-BRANCH": {
       "id": "DELETE-MERGED-PATCH-BRANCH",
@@ -351,6 +995,102 @@
       "block_title": "Sin bloque asignado",
       "unit_title": "Localizar el checkout RRHH en itresolve y verificar su estado Git y versión de Project Harness sin modificar el servidor"
     },
+    "DOC-2.10.0-PUBLISHED": {
+      "id": "DOC-2.10.0-PUBLISHED",
+      "title": "Registrar v2.10.0 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion como candidato local",
+      "path": "queue/UNASSIGNED/units/doc-2-10-0-published.json",
+      "sha256": "d7f819b2288d3b2a1e7d7f077fdadf619d98c4900743b52a81ace4a39869e9f4",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Registrar v2.10.0 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion como candidato local"
+    },
+    "DOC-2.8.2-CURRENT-ALIGNMENT": {
+      "id": "DOC-2.8.2-CURRENT-ALIGNMENT",
+      "title": "Alinear la documentación vigente y el adaptador distribuido con el release publicado v2.8.2 sin reescribir registros históricos",
+      "path": "queue/UNASSIGNED/units/doc-2-8-2-current-alignment.json",
+      "sha256": "e984f26cea765317f58aab084afa0767b484d4a906d64ec247c9f074838894d5",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Alinear la documentación vigente y el adaptador distribuido con el release publicado v2.8.2 sin reescribir registros históricos"
+    },
+    "DOC-2.8.3-CHANGELOG-NARRATIVE": {
+      "id": "DOC-2.8.3-CHANGELOG-NARRATIVE",
+      "title": "Corregir la frase narrativa del corte 2.8.3 que aun describe v2.8.3 como candidato local frente a un release publicado",
+      "path": "queue/UNASSIGNED/units/doc-2-8-3-changelog-narrative.json",
+      "sha256": "e478165b6ee38413a48ec224b64c15f7900e21c150bcf2b200978f5be2ffdb45",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Corregir la frase narrativa del corte 2.8.3 que aun describe v2.8.3 como candidato local frente a un release publicado"
+    },
+    "DOC-2.8.3-PUBLISHED-ALIGNMENT": {
+      "id": "DOC-2.8.3-PUBLISHED-ALIGNMENT",
+      "title": "Registrar v2.8.3 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion actual como candidato local sin tag ni release",
+      "path": "queue/UNASSIGNED/units/doc-2-8-3-published-alignment.json",
+      "sha256": "b126a2da43e8c8b29ed61f90a4c09cda99d50b77ebb47d117c1a3d0cd8e2a6ed",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Registrar v2.8.3 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion actual como candidato local sin tag ni release"
+    },
+    "DOC-2.9.0-PUBLISHED": {
+      "id": "DOC-2.9.0-PUBLISHED",
+      "title": "Registrar v2.9.0 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion como candidato local",
+      "path": "queue/UNASSIGNED/units/doc-2-9-0-published.json",
+      "sha256": "279748f1997f5b6b28cc7161a3d09d80ba039725dfad17c7060734dc40e96b84",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Registrar v2.9.0 como el release publicado vigente en la documentacion canonica, sustituyendo su descripcion como candidato local"
+    },
+    "DOC-CODE-FLOW-STATUS": {
+      "id": "DOC-CODE-FLOW-STATUS",
+      "title": "Documentar en STATUS.md la capa de units de codigo y el flujo developer auditor debugger con su evidencia real",
+      "path": "queue/UNASSIGNED/units/doc-code-flow-status.json",
+      "sha256": "655582f78bf34f26b37657fa43af5f57bedf5ef58a647a34f012c6cc5e55f90f",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Documentar en STATUS.md la capa de units de codigo y el flujo developer auditor debugger con su evidencia real"
+    },
     "DOC-PRIVATE-ORG-UPDATES": {
       "id": "DOC-PRIVATE-ORG-UPDATES",
       "title": "Actualizar documentación canónica de instalación y actualización para organizaciones privadas de GitHub",
@@ -382,6 +1122,22 @@
       "block_id": "UNASSIGNED-BLOCK",
       "block_title": "Sin bloque asignado",
       "unit_title": "Documentar en README el proceso de punta a punta para instalar y actualizar Harness privado con token de solo lectura"
+    },
+    "GH-FEEDBACK-TRIAGE": {
+      "id": "GH-FEEDBACK-TRIAGE",
+      "title": "Inventariar y clasificar el feedback abierto de GitHub en reinnillo-labs/HARNESS; vincular cada item a una unit existente o proponer una nueva sin implementar producto.",
+      "path": "queue/UNASSIGNED/units/gh-feedback-triage.json",
+      "sha256": "442fd20ff68e8f99d23161780beddd62493746d810953435d54198b3bb55f427",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Inventariar y clasificar el feedback abierto de GitHub en reinnillo-labs/HARNESS; vincular cada item a una unit existente o proponer una nueva sin implementar producto."
     },
     "GLOBAL-INITIATIVES-MIGRATION": {
       "id": "GLOBAL-INITIATIVES-MIGRATION",
@@ -431,6 +1187,230 @@
       "block_title": "Sin bloque asignado",
       "unit_title": "Añadir plan de trabajo JSON jerárquico con fases, sesiones, bloques y units; cada nivel con título y estado derivado"
     },
+    "HUPGRADE-BRAND-DISCOVERY": {
+      "id": "HUPGRADE-BRAND-DISCOVERY",
+      "title": "Explorar nombre y transición",
+      "path": "queue/UNASSIGNED/units/hupgrade-brand-discovery.json",
+      "sha256": "0199aa537544ab78b93d7baecaefc42d389d37e17fb28a470b73c32ed092e8e2",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-BRAND",
+      "phase_title": "Decisión y migración de marca",
+      "session_id": "HUPGRADE-SESSION-BRAND",
+      "session_title": "Marca aprobada antes de migrar",
+      "block_id": "HUPGRADE-BLOCK-BRAND",
+      "block_title": "Identidad y compatibilidad",
+      "unit_title": "Explorar nombre y transición"
+    },
+    "HUPGRADE-BRAND-MIGRATION": {
+      "id": "HUPGRADE-BRAND-MIGRATION",
+      "title": "Migrar marca aprobada",
+      "path": "queue/UNASSIGNED/units/hupgrade-brand-migration.json",
+      "sha256": "5cf4eee89e7986b56f2f8aa7f35520d1728f10bd848a734b1d78d6ccb9c4423b",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-BRAND",
+      "phase_title": "Decisión y migración de marca",
+      "session_id": "HUPGRADE-SESSION-BRAND",
+      "session_title": "Marca aprobada antes de migrar",
+      "block_id": "HUPGRADE-BLOCK-BRAND",
+      "block_title": "Identidad y compatibilidad",
+      "unit_title": "Migrar marca aprobada"
+    },
+    "HUPGRADE-BRAND-SYSTEM": {
+      "id": "HUPGRADE-BRAND-SYSTEM",
+      "title": "Definir sistema de marca",
+      "path": "queue/UNASSIGNED/units/hupgrade-brand-system.json",
+      "sha256": "545580cd1471b804ecddb1ca3dd05b21dfdb3ca73215fd9362ace5732598748a",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-BRAND",
+      "phase_title": "Decisión y migración de marca",
+      "session_id": "HUPGRADE-SESSION-BRAND",
+      "session_title": "Marca aprobada antes de migrar",
+      "block_id": "HUPGRADE-BLOCK-BRAND",
+      "block_title": "Identidad y compatibilidad",
+      "unit_title": "Definir sistema de marca"
+    },
+    "HUPGRADE-DASHBOARD-FRONTEND": {
+      "id": "HUPGRADE-DASHBOARD-FRONTEND",
+      "title": "Construir dashboard",
+      "path": "queue/UNASSIGNED/units/hupgrade-dashboard-frontend.json",
+      "sha256": "e80308ebcf16ca310092be5991da45604655c3bb5143b0633c47babf93498cd9",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-DASHBOARD",
+      "phase_title": "Dashboard localhost y launcher",
+      "session_id": "HUPGRADE-SESSION-DASHBOARD",
+      "session_title": "Experiencia local gobernada",
+      "block_id": "HUPGRADE-BLOCK-DASHBOARD",
+      "block_title": "Consulta visual y acceso explícito",
+      "unit_title": "Construir dashboard"
+    },
+    "HUPGRADE-DASHBOARD-LAUNCHER": {
+      "id": "HUPGRADE-DASHBOARD-LAUNCHER",
+      "title": "Integrar launcher",
+      "path": "queue/UNASSIGNED/units/hupgrade-dashboard-launcher.json",
+      "sha256": "c624a42f7cba1853cfaaf98982cf6447bc4a184fe59c82bbfe6e0f7b674fa465",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-DASHBOARD",
+      "phase_title": "Dashboard localhost y launcher",
+      "session_id": "HUPGRADE-SESSION-DASHBOARD",
+      "session_title": "Experiencia local gobernada",
+      "block_id": "HUPGRADE-BLOCK-DASHBOARD",
+      "block_title": "Consulta visual y acceso explícito",
+      "unit_title": "Integrar launcher"
+    },
+    "HUPGRADE-DASHBOARD-UX": {
+      "id": "HUPGRADE-DASHBOARD-UX",
+      "title": "Diseñar dashboard",
+      "path": "queue/UNASSIGNED/units/hupgrade-dashboard-ux.json",
+      "sha256": "08007f1fb45478e7ae398a61bba92c6f1b0c3c101dcb803c5e5cc3e4cbb42cbc",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-DASHBOARD",
+      "phase_title": "Dashboard localhost y launcher",
+      "session_id": "HUPGRADE-SESSION-DASHBOARD",
+      "session_title": "Experiencia local gobernada",
+      "block_id": "HUPGRADE-BLOCK-DASHBOARD",
+      "block_title": "Consulta visual y acceso explícito",
+      "unit_title": "Diseñar dashboard"
+    },
+    "HUPGRADE-INSTALLER-ARCHITECTURE": {
+      "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
+      "title": "Arquitectura instalador",
+      "path": "queue/UNASSIGNED/units/hupgrade-installer-architecture.json",
+      "sha256": "462b5b59ac132bf984a34ffe4d2dcbd1574bcae9e52c33ae00a76edc3a3b652a",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-INSTALLER",
+      "phase_title": "Instalación interactiva y segura",
+      "session_id": "HUPGRADE-SESSION-INSTALLER",
+      "session_title": "Diseñar antes de ejecutar",
+      "block_id": "HUPGRADE-BLOCK-INSTALLER",
+      "block_title": "Consentimiento y dependencias",
+      "unit_title": "Arquitectura instalador"
+    },
+    "HUPGRADE-INSTALLER-IMPLEMENTATION": {
+      "id": "HUPGRADE-INSTALLER-IMPLEMENTATION",
+      "title": "Implementar instalador",
+      "path": "queue/UNASSIGNED/units/hupgrade-installer-implementation.json",
+      "sha256": "7409539d6c97c3dee668b5ddbcfe95ee1a9f60e9e44803d328e3cef20eed79e6",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-INSTALLER",
+      "phase_title": "Instalación interactiva y segura",
+      "session_id": "HUPGRADE-SESSION-INSTALLER",
+      "session_title": "Diseñar antes de ejecutar",
+      "block_id": "HUPGRADE-BLOCK-INSTALLER",
+      "block_title": "Consentimiento y dependencias",
+      "unit_title": "Implementar instalador"
+    },
+    "HUPGRADE-INSTALLER-UX": {
+      "id": "HUPGRADE-INSTALLER-UX",
+      "title": "UX de instalación",
+      "path": "queue/UNASSIGNED/units/hupgrade-installer-ux.json",
+      "sha256": "07c57f6fde285b5e5ef14e63100652e234bd454eae489ecede63bae4cf5ca41e",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-INSTALLER",
+      "phase_title": "Instalación interactiva y segura",
+      "session_id": "HUPGRADE-SESSION-INSTALLER",
+      "session_title": "Diseñar antes de ejecutar",
+      "block_id": "HUPGRADE-BLOCK-INSTALLER",
+      "block_title": "Consentimiento y dependencias",
+      "unit_title": "UX de instalación"
+    },
+    "HUPGRADE-ISSUE-29-VERIFY-CLOSE": {
+      "id": "HUPGRADE-ISSUE-29-VERIFY-CLOSE",
+      "title": "Verificar cierre #29",
+      "path": "queue/UNASSIGNED/units/hupgrade-issue-29-verify-close.json",
+      "sha256": "c1189e2e5bfd740d64fe5b85f6f8f71319dc692178c02c5bfc151b6519d7d40c",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-ISSUES",
+      "phase_title": "Verificación de issues y preparación de parches",
+      "session_id": "HUPGRADE-SESSION-ISSUES",
+      "session_title": "Triage basado en evidencia",
+      "block_id": "HUPGRADE-BLOCK-ISSUES",
+      "block_title": "Clasificar antes de corregir",
+      "unit_title": "Verificar cierre #29"
+    },
+    "HUPGRADE-ISSUE-PATCH-PLAN": {
+      "id": "HUPGRADE-ISSUE-PATCH-PLAN",
+      "title": "Planear parches condicionados",
+      "path": "queue/UNASSIGNED/units/hupgrade-issue-patch-plan.json",
+      "sha256": "ac0e0365d0635afb15a0d94e3cd6cf3f622999c7e92232331b274120fa96d685",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-ISSUES",
+      "phase_title": "Verificación de issues y preparación de parches",
+      "session_id": "HUPGRADE-SESSION-ISSUES",
+      "session_title": "Triage basado en evidencia",
+      "block_id": "HUPGRADE-BLOCK-ISSUES",
+      "block_title": "Clasificar antes de corregir",
+      "unit_title": "Planear parches condicionados"
+    },
+    "HUPGRADE-ISSUE-VERIFY": {
+      "id": "HUPGRADE-ISSUE-VERIFY",
+      "title": "Verificar reportes",
+      "path": "queue/UNASSIGNED/units/hupgrade-issue-verify.json",
+      "sha256": "33d9e11f8f41c2be1e25a0b10a2d910012789486cabbc3fdf998a2d2620732a6",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-ISSUES",
+      "phase_title": "Verificación de issues y preparación de parches",
+      "session_id": "HUPGRADE-SESSION-ISSUES",
+      "session_title": "Triage basado en evidencia",
+      "block_id": "HUPGRADE-BLOCK-ISSUES",
+      "block_title": "Clasificar antes de corregir",
+      "unit_title": "Verificar reportes"
+    },
+    "HUPGRADE-STATUS-API": {
+      "id": "HUPGRADE-STATUS-API",
+      "title": "Exponer estado estructurado",
+      "path": "queue/UNASSIGNED/units/hupgrade-status-api.json",
+      "sha256": "e4d73dcf320c8ac6bba036c42e6c2efcc4139d1c61cd20a8379e10f510fce5fa",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-STATUS",
+      "phase_title": "Modelo de estado para consumidores",
+      "session_id": "HUPGRADE-SESSION-STATUS",
+      "session_title": "Contrato antes de interfaz",
+      "block_id": "HUPGRADE-BLOCK-STATUS",
+      "block_title": "Estado derivado local",
+      "unit_title": "Exponer estado estructurado"
+    },
+    "HUPGRADE-STATUS-CONTRACT": {
+      "id": "HUPGRADE-STATUS-CONTRACT",
+      "title": "Definir contrato de estado",
+      "path": "queue/UNASSIGNED/units/hupgrade-status-contract.json",
+      "sha256": "4ba93a78ba23d0ecef46274a7248873f12ce75fa909b00e780e723a1fd445d74",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-STATUS",
+      "phase_title": "Modelo de estado para consumidores",
+      "session_id": "HUPGRADE-SESSION-STATUS",
+      "session_title": "Contrato antes de interfaz",
+      "block_id": "HUPGRADE-BLOCK-STATUS",
+      "block_title": "Estado derivado local",
+      "unit_title": "Definir contrato de estado"
+    },
     "INITIATIVE-WORKSPACE-STRUCTURE": {
       "id": "INITIATIVE-WORKSPACE-STRUCTURE",
       "title": "Reemplazar el índice jerárquico plano por workspace de iniciativas con Markdown estructurado, índice JSON y relaciones entre units",
@@ -479,6 +1459,22 @@
       "block_title": "Sin bloque asignado",
       "unit_title": "Certificar ejecuciones de calidad con runner Docker opcional que demuestre red denegada y corregir el binding claim/aprobación y receipts audit FAIL"
     },
+    "PLAN-NEXT-HARNESS-UPGRADE": {
+      "id": "PLAN-NEXT-HARNESS-UPGRADE",
+      "title": "Definir las units y fases para la evolución de marca, instalación asistida, observabilidad web y consola local del Harness; sin implementar ni publicar producto.",
+      "path": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
+      "sha256": "8aaf9327af97a58fee9aa8d4627bff2cefa4cc1e02f37fcaaa3ade6736fb9db5",
+      "status": "IN_PROGRESS",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Definir las units y fases para la evolución de marca, instalación asistida, observabilidad web y consola local del Harness; sin implementar ni publicar producto."
+    },
     "PRESERVE-AND-REFRESH-VARIAQR-HARNESS": {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
       "title": "Preservar íntegramente el trabajo existente de variaqr y actualizar completamente su Harness con el launcher actualizado",
@@ -510,6 +1506,54 @@
       "block_id": "UNASSIGNED-BLOCK",
       "block_title": "Sin bloque asignado",
       "unit_title": "Comitear y pushear las actualizaciones verificadas de Project Harness en audit y variaqr"
+    },
+    "QUALITY-GATE-VALIDATE-CIRCULARITY": {
+      "id": "QUALITY-GATE-VALIDATE-CIRCULARITY",
+      "title": "Romper la circularidad por la que harness-validate como validacion required impide cerrar el propio finding que la hace fallar",
+      "path": "queue/UNASSIGNED/units/quality-gate-validate-circularity.json",
+      "sha256": "462a694d7d12565169433bd4efb1d89519006f27b4432a815cf50f3bcce7d24b",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Romper la circularidad por la que harness-validate como validacion required impide cerrar el propio finding que la hace fallar"
+    },
+    "QUALITY-RUN-DEDUP": {
+      "id": "QUALITY-RUN-DEDUP",
+      "title": "Ejecutar una sola vez cada operacion identica dentro de una misma corrida de quality-run, en vez de repetirla por cada categoria que la reclama",
+      "path": "queue/UNASSIGNED/units/quality-run-dedup.json",
+      "sha256": "547c69593246a4d5eba7d0799d133193b82c79cd79b63a2682a1e6917a55cf04",
+      "status": "READY",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Ejecutar una sola vez cada operacion identica dentro de una misma corrida de quality-run, en vez de repetirla por cada categoria que la reclama"
+    },
+    "QUALITY-VALIDATE-SCOPE-INTEGRITY": {
+      "id": "QUALITY-VALIDATE-SCOPE-INTEGRITY",
+      "title": "Implementar validate --scope integrity vinculante al candidato y prohibir el comando de salud global como validacion vinculante",
+      "path": "queue/UNASSIGNED/units/quality-validate-scope-integrity.json",
+      "sha256": "024b5270ac01857075eb3cd72c77da3c9acfbe40e01290d3948735ac4ca32cda",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Implementar validate --scope integrity vinculante al candidato y prohibir el comando de salud global como validacion vinculante"
     },
     "REFRESH-AUDIT-HARNESS-REINNILLO": {
       "id": "REFRESH-AUDIT-HARNESS-REINNILLO",
@@ -703,6 +1747,102 @@
       "block_title": "Sin bloque asignado",
       "unit_title": "Documentar implementacion aprobada de seguridad sin friccion, memoria vigente, skills, logs y tiempos/tokens antes del release 2.1.0"
     },
+    "RELEASE-2.10.0-UNIT-QUALITY": {
+      "id": "RELEASE-2.10.0-UNIT-QUALITY",
+      "title": "Publicar Project Harness 2.10.0 con la migracion de units en upgrade y el informe de definicion, sin reescribir releases historicos",
+      "path": "queue/UNASSIGNED/units/release-2-10-0-unit-quality.json",
+      "sha256": "fc62e79260523dc19d3ecef6733b1f63a3b8b1b91ba9b071e58c79848f83f6dc",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Publicar Project Harness 2.10.0 con la migracion de units en upgrade y el informe de definicion, sin reescribir releases historicos"
+    },
+    "RELEASE-2.8.1-FEEDBACK-ALIGNMENT": {
+      "id": "RELEASE-2.8.1-FEEDBACK-ALIGNMENT",
+      "title": "Incorporar la resolución verificable del feedback GitHub #24 en la documentación de v2.8.1 y alinear origin/main con el tag y GitHub Release ya publicados, sin recrear artefactos ni release.",
+      "path": "queue/UNASSIGNED/units/release-2-8-1-feedback-alignment.json",
+      "sha256": "c6aa6083bf465e00f4568fa6e809dec64932daf63754ffe1876ae89d30a02a49",
+      "status": "AWAITING_AUDIT",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Incorporar la resolución verificable del feedback GitHub #24 en la documentación de v2.8.1 y alinear origin/main con el tag y GitHub Release ya publicados, sin recrear artefactos ni release."
+    },
+    "RELEASE-2.8.1-VALIDATE-INTEGRITY": {
+      "id": "RELEASE-2.8.1-VALIDATE-INTEGRITY",
+      "title": "Preparar y publicar Project Harness 2.8.1 con validate --scope integrity como gate vinculante del candidato y la salud global separada",
+      "path": "queue/UNASSIGNED/units/release-2-8-1-validate-integrity.json",
+      "sha256": "c57983e9712f170e97c8c305b40bf8f1440ca0561509c98bc3b7e960df55b01b",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Preparar y publicar Project Harness 2.8.1 con validate --scope integrity como gate vinculante del candidato y la salud global separada"
+    },
+    "RELEASE-2.8.2-FEEDBACK-ALIGNMENT": {
+      "id": "RELEASE-2.8.2-FEEDBACK-ALIGNMENT",
+      "title": "Publicar un patch 2.8.2 que incorpore documentalmente el feedback #24, mantenga v2.8.1 inmutable y alinee la rama principal con una versión verificable.",
+      "path": "queue/UNASSIGNED/units/release-2-8-2-feedback-alignment.json",
+      "sha256": "f1ef7fa03bdd45a48d47942b291fd118ffb2bab49e7d3109c18e279f4ae44c49",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Publicar un patch 2.8.2 que incorpore documentalmente el feedback #24, mantenga v2.8.1 inmutable y alinee la rama principal con una versión verificable."
+    },
+    "RELEASE-2.8.3-DOC-ALIGNMENT": {
+      "id": "RELEASE-2.8.3-DOC-ALIGNMENT",
+      "title": "Publicar Project Harness 2.8.3 con la documentación vigente alineada al estado del producto y release anterior, sin reescribir v2.8.2.",
+      "path": "queue/UNASSIGNED/units/release-2-8-3-doc-alignment.json",
+      "sha256": "2f064d9d22ca3b69d9c955ad120e679ecf2b4702d50630d92bf04dc94649bf89",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Publicar Project Harness 2.8.3 con la documentación vigente alineada al estado del producto y release anterior, sin reescribir v2.8.2."
+    },
+    "RELEASE-2.9.0-ROLE-MODEL": {
+      "id": "RELEASE-2.9.0-ROLE-MODEL",
+      "title": "Publicar Project Harness 2.9.0 con el enlace de modelo y nivel de razonamiento al rol, sin reescribir releases historicos",
+      "path": "queue/UNASSIGNED/units/release-2-9-0-role-model.json",
+      "sha256": "30ff849eca65e430bc1f88890957b227b528a9dd43d95fe5baa5139d41b59823",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Publicar Project Harness 2.9.0 con el enlace de modelo y nivel de razonamiento al rol, sin reescribir releases historicos"
+    },
     "REMOVE-CONNECTOR-EXPIRY-GATE": {
       "id": "REMOVE-CONNECTOR-EXPIRY-GATE",
       "title": "Eliminar el bloqueo por expiración de conector para ejecuciones autorizadas y conservarlo como advertencia registrada",
@@ -750,6 +1890,54 @@
       "block_id": "UNASSIGNED-BLOCK",
       "block_title": "Sin bloque asignado",
       "unit_title": "Restaurar el runtime Docker/WSL necesario para ejecuciones aisladas de Project Harness sin borrar datos de Docker"
+    },
+    "ROLE-MODEL-BINDING": {
+      "id": "ROLE-MODEL-BINDING",
+      "title": "Declarar modelo y nivel de razonamiento por rol y proveedor, y validarlo en delegation:add para que la delegacion no pueda contradecir el perfil del rol",
+      "path": "queue/UNASSIGNED/units/role-model-binding.json",
+      "sha256": "6999997e15e3e7fdb62fdaf7abcde082d6dc6e624693499d38411c15c35f4030",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Declarar modelo y nivel de razonamiento por rol y proveedor, y validarlo en delegation:add para que la delegacion no pueda contradecir el perfil del rol"
+    },
+    "UNIT-OVERSIZE-SIGNALS": {
+      "id": "UNIT-OVERSIZE-SIGNALS",
+      "title": "Avisar sin bloquear cuando una unit declara mas de un entregable o un write-set desproporcionado, para que el estandar de tamanio deje de depender de quien la crea",
+      "path": "queue/UNASSIGNED/units/unit-oversize-signals.json",
+      "sha256": "5f33486254769d205a48725fbc99e2cacf250a46cb0ab810b1bf5f442de3a6c7",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Avisar sin bloquear cuando una unit declara mas de un entregable o un write-set desproporcionado, para que el estandar de tamanio deje de depender de quien la crea"
+    },
+    "UNIT-UPGRADE-MIGRATION": {
+      "id": "UNIT-UPGRADE-MIGRATION",
+      "title": "Migrar mecanicamente las units abiertas al schema_version vigente durante upgrade, sin tocar su definicion",
+      "path": "queue/UNASSIGNED/units/unit-upgrade-migration.json",
+      "sha256": "e190e95e4887cc5b16f371b7704a93fb28828f6c4fd80abb6148215dcf450bea",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Migrar mecanicamente las units abiertas al schema_version vigente durante upgrade, sin tocar su definicion"
     },
     "UPDATE-AUDIT-HARNESS-2.0.2-SERVER": {
       "id": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER",
@@ -878,7 +2066,150 @@
       "block_id": "UNASSIGNED-BLOCK",
       "block_title": "Sin bloque asignado",
       "unit_title": "Medir tiempos por trabajo y agente, tokens de proveedores extensibles y recolectar logs acotados"
+    },
+    "WORK-DEFINITION-REPORT": {
+      "id": "WORK-DEFINITION-REPORT",
+      "title": "Informar que units abiertas no alcanzan el estandar de definicion vigente, sin modificar ninguna ni bloquear el upgrade",
+      "path": "queue/UNASSIGNED/units/work-definition-report.json",
+      "sha256": "2f74936727055dcea1bcb2eb42d25ea26fbe1ac40820a672308edfb7c719d4c7",
+      "status": "DONE",
+      "initiative_id": "UNASSIGNED",
+      "initiative_title": "Trabajo sin clasificación",
+      "phase_id": "UNASSIGNED-PHASE",
+      "phase_title": "Sin fase asignada",
+      "session_id": "UNASSIGNED-SESSION",
+      "session_title": "Sin sesión asignada",
+      "block_id": "UNASSIGNED-BLOCK",
+      "block_title": "Sin bloque asignado",
+      "unit_title": "Informar que units abiertas no alcanzan el estandar de definicion vigente, sin modificar ninguna ni bloquear el upgrade"
     }
   },
-  "edges": []
+  "edges": [
+    {
+      "from": "CODE-GRANT-SCOPE-LOCAL-LANES",
+      "to": "CODE-WINDOWS-CMD-EXECUTION",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "inbound",
+      "finding_id": "LOCAL-LANES-SKIP-GRANT-OPERATION-HASH"
+    },
+    {
+      "from": "CODE-NPM-BINDING-VERIFY-ORDER",
+      "to": "CODE-WINDOWS-CMD-EXECUTION",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "inbound",
+      "finding_id": "NPM-BINDING-SKIPPED-ON-NULL-EXECUTABLE-DIGEST"
+    },
+    {
+      "from": "CODE-RUN-AUDIT-INTEGRITY",
+      "to": "CODE-WINDOWS-CMD-EXECUTION",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "outbound",
+      "finding_id": "WINDOWS-NPM-CMD-SPAWN-EINVAL"
+    },
+    {
+      "from": "CODE-WINDOWS-CMD-EXECUTION",
+      "to": "CODE-RUN-AUDIT-INTEGRITY",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "inbound",
+      "finding_id": "WINDOWS-NPM-CMD-SPAWN-EINVAL"
+    },
+    {
+      "from": "CODE-WINDOWS-CMD-EXECUTION",
+      "to": "CODE-GRANT-SCOPE-LOCAL-LANES",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "outbound",
+      "finding_id": "LOCAL-LANES-SKIP-GRANT-OPERATION-HASH"
+    },
+    {
+      "from": "CODE-WINDOWS-CMD-EXECUTION",
+      "to": "CODE-NPM-BINDING-VERIFY-ORDER",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "outbound",
+      "finding_id": "NPM-BINDING-SKIPPED-ON-NULL-EXECUTABLE-DIGEST"
+    },
+    {
+      "from": "CODE-WINDOWS-CMD-EXECUTION",
+      "to": "QUALITY-GATE-VALIDATE-CIRCULARITY",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "outbound",
+      "finding_id": "VALIDATE-GATE-BLOCKS-ITS-OWN-RESOLUTION"
+    },
+    {
+      "from": "HUPGRADE-BRAND-MIGRATION",
+      "to": "HUPGRADE-BRAND-SYSTEM",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-BRAND-SYSTEM",
+      "to": "HUPGRADE-BRAND-DISCOVERY",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-DASHBOARD-FRONTEND",
+      "to": "HUPGRADE-DASHBOARD-UX",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-DASHBOARD-FRONTEND",
+      "to": "HUPGRADE-STATUS-API",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-DASHBOARD-LAUNCHER",
+      "to": "HUPGRADE-DASHBOARD-FRONTEND",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-DASHBOARD-LAUNCHER",
+      "to": "HUPGRADE-INSTALLER-IMPLEMENTATION",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-DASHBOARD-UX",
+      "to": "HUPGRADE-STATUS-CONTRACT",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-INSTALLER-IMPLEMENTATION",
+      "to": "HUPGRADE-INSTALLER-ARCHITECTURE",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-INSTALLER-IMPLEMENTATION",
+      "to": "HUPGRADE-INSTALLER-UX",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-INSTALLER-UX",
+      "to": "HUPGRADE-INSTALLER-ARCHITECTURE",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-ISSUE-29-VERIFY-CLOSE",
+      "to": "QUALITY-RUN-DEDUP",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-ISSUE-PATCH-PLAN",
+      "to": "HUPGRADE-ISSUE-VERIFY",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-STATUS-API",
+      "to": "HUPGRADE-STATUS-CONTRACT",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "QUALITY-GATE-VALIDATE-CIRCULARITY",
+      "to": "CODE-WINDOWS-CMD-EXECUTION",
+      "type": "RELATED-FOLLOW-UP",
+      "direction": "inbound",
+      "finding_id": "VALIDATE-GATE-BLOCKS-ITS-OWN-RESOLUTION"
+    },
+    {
+      "from": "QUALITY-VALIDATE-SCOPE-INTEGRITY",
+      "to": "QUALITY-GATE-VALIDATE-CIRCULARITY",
+      "type": "DEPENDS_ON"
+    }
+  ]
 }

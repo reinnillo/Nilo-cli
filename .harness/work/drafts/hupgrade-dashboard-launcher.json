@@ -1,0 +1,9 @@
+{
+  "id": "HUPGRADE-DASHBOARD-LAUNCHER",
+  "title": "Lanzar dashboard tras instalación aprobada",
+  "objective": {"outcome": "Ofrecer al finalizar la instalación el enlace local y un comando explícito para abrir o gestionar el dashboard.", "non_goals": ["Abrir navegadores sin confirmación", "Desplegar un servidor remoto", "Instalar dependencias sin consentimiento"]},
+  "scope": {"read_paths": ["bin/**", "src/**", "test/**"], "write_paths": ["bin/**", "src/**", "test/**"], "forbidden_paths": [".harness/**", "README.md", "package.json"], "max_files_changed": 15},
+  "contract": {"inputs": ["Instalación finalizada", "Disponibilidad del dashboard", "Opción explícita del usuario"], "outputs": ["URL loopback y comando de relanzamiento"], "invariants": ["No abre navegador automáticamente sin opción", "No escucha fuera de loopback", "Un fallo del dashboard no invalida la instalación base"], "edge_cases": ["Puerto ocupado", "Dashboard no instalado", "Terminal no interactiva"]},
+  "implementation_guidance": {"required": ["Integrar con instalador y dashboard aprobados", "Mostrar recuperación clara"], "forbidden": ["Forzar apertura de navegador", "Ocultar fallos de inicio"], "references": ["HUPGRADE-INSTALLER-IMPLEMENTATION", "HUPGRADE-DASHBOARD-FRONTEND"]},
+  "acceptance": {"checks": ["El final de instalación informa la URL y comando", "Se puede declinar abrir navegador", "Los errores preservan el resultado de instalación"], "test_command": "node --test test/install.test.mjs"}
+}

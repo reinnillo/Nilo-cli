@@ -1,0 +1,9 @@
+{
+  "id": "HUPGRADE-DASHBOARD-FRONTEND",
+  "title": "Construir interfaz local de progreso",
+  "objective": {"outcome": "Presentar en localhost el estado agregado y las units para consulta y gestión autorizada.", "non_goals": ["Servicio público", "Sustituir las aprobaciones Harness", "Inventar estado"]},
+  "scope": {"read_paths": ["src/**", "test/**", "package.json"], "write_paths": ["src/**", "test/**", "package.json", "package-lock.json"], "forbidden_paths": [".harness/**", "bin/**", "README.md"], "max_files_changed": 30},
+  "contract": {"inputs": ["Contrato de estado versionado", "Especificación UX aprobada"], "outputs": ["Vista local con resumen, fases, units, dependencias y bloqueos"], "invariants": ["Sólo escucha en loopback", "Distingue dato ausente de estado bloqueado", "No salta gates de Harness"], "edge_cases": ["Sin units", "Estado corrupto", "Puerto ocupado", "Navegador no disponible"]},
+  "implementation_guidance": {"required": ["Seguir diseño aprobado", "Consumir sólo el contrato de estado"], "forbidden": ["Exponer red", "Escribir unidades fuera de acciones autorizadas"], "references": ["HUPGRADE-DASHBOARD-UX", "HUPGRADE-STATUS-API"]},
+  "acceptance": {"checks": ["El usuario ve progreso y unidades pendientes sin consultar IA", "El servidor se limita a localhost", "La interfaz trata estados vacíos y errores"], "test_command": "npm test"}
+}

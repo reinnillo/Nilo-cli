@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0.0",
+  "id": "HARNESS-NEXT-UPGRADE",
+  "title": "Evolución guiada, observable y con marca propia",
+  "status": "READY",
+  "phase_id": "HUPGRADE-PHASE-BRAND",
+  "session_id": "HUPGRADE-SESSION-BRAND",
+  "block_id": "HUPGRADE-BLOCK-BRAND"
+}

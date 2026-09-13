@@ -1,0 +1,35 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
+  "goal": "Diseñar la arquitectura del instalador guiado, sus plataformas soportadas y sus límites de seguridad antes de implementarlo.",
+  "kind": "general",
+  "status": "READY",
+  "risk": "high",
+  "read_set": [
+    "bin/**",
+    "package.json",
+    "src/**",
+    "templates/**",
+    "test/**"
+  ],
+  "write_set": [
+    ".harness/docs/**"
+  ],
+  "acceptance": [
+    "Separa detección, consentimiento y ejecución.",
+    "Define local versus global y los requisitos GitHub, Node y Docker.",
+    "No presupone instaladores de sistema ni permisos elevados."
+  ],
+  "tests": [
+    "node ./bin/project-harness.mjs validate --project . --scope integrity"
+  ],
+  "relations": [],
+  "assigned_role": "architect",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-13T22:04:38.520Z",
+  "updated_at": "2026-09-13T22:04:38.521Z",
+  "code_unit": null
+}

@@ -2,6 +2,71 @@
   "schema_version": "1.0.0",
   "queue": [
     {
+      "id": "CODE-CLI-INPUT-ISOLATION",
+      "file": "queue/UNASSIGNED/units/code-cli-input-isolation.json",
+      "sha256": "73de9ad7c1d3ef672d67beac0591d4b7e87e65a201f2091c13a75685e2286c82"
+    },
+    {
+      "id": "CODE-GRANT-SCOPE-LOCAL-LANES",
+      "file": "queue/UNASSIGNED/units/code-grant-scope-local-lanes.json",
+      "sha256": "26b4a0db4e016aa85d8cb0aa08d86102f2e115ef13ef2a7ff12436fbc7b7e7f2"
+    },
+    {
+      "id": "CODE-NPM-BINDING-VERIFY-ORDER",
+      "file": "queue/UNASSIGNED/units/code-npm-binding-verify-order.json",
+      "sha256": "d6d57685d5116c5df9b03472fc1c0cf729206d2080b9e795da585bd07a179a32"
+    },
+    {
+      "id": "CODE-RUN-ACTOR-BINDING",
+      "file": "queue/UNASSIGNED/units/code-run-actor-binding.json",
+      "sha256": "0c5c7e3d3de42f8f05e39e0ded3858f57532fde4348ab24e51531489b9800f53"
+    },
+    {
+      "id": "CODE-RUN-AUDIT-INTEGRITY",
+      "file": "queue/UNASSIGNED/units/code-run-audit-integrity.json",
+      "sha256": "5c79e05689d3f50c683cc44ef9e4cfbaf6693625d692ae8e571505fba3873563"
+    },
+    {
+      "id": "CODE-RUN-PERSISTED-UNIT-ONLY",
+      "file": "queue/UNASSIGNED/units/code-run-persisted-unit-only.json",
+      "sha256": "e3f1e1e4fc2c514c723fe0a7857d538861498eb764539f54b680945e534b7727"
+    },
+    {
+      "id": "CODE-UNIT-DEV-AUDIT-DEBUG",
+      "file": "queue/UNASSIGNED/units/code-unit-dev-audit-debug.json",
+      "sha256": "f06416b1784ad38bb0c08ad9f6c45035e5f994b80b3fc1bfd7fa131b9bdd3219"
+    },
+    {
+      "id": "CODE-UNIT-GLOB-HARDENING",
+      "file": "queue/UNASSIGNED/units/code-unit-glob-hardening.json",
+      "sha256": "95c0915f4ae24b05db40ed615f996d40917dd9eb750c91cc92cfcbe57862e092"
+    },
+    {
+      "id": "CODE-UNIT-PLANNER-CONTRACT",
+      "file": "queue/UNASSIGNED/units/code-unit-planner-contract.json",
+      "sha256": "be972a6d722d043e48099b320dcaf0718cf321205af0f8ea32aa296c1d485a7d"
+    },
+    {
+      "id": "CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION",
+      "file": "queue/UNASSIGNED/units/code-unit-planner-contract-distribution.json",
+      "sha256": "0456e8981d26e5f72ae6e4ba932564f38e97487d35a228b478fc063a68516b84"
+    },
+    {
+      "id": "CODE-UNIT-SCHEMA-DISTRIBUTION",
+      "file": "queue/UNASSIGNED/units/code-unit-schema-distribution.json",
+      "sha256": "5ee28bdd00e8a8e19483e1e857574068eaef5e1a4982a8f26bab95e3ae6c935d"
+    },
+    {
+      "id": "CODE-UNIT-SHAPE-CORPUS",
+      "file": "queue/UNASSIGNED/units/code-unit-shape-corpus.json",
+      "sha256": "4abd4f21fbdf198249e7549274f607455e63dbf58da346514cd08b3c82585112"
+    },
+    {
+      "id": "CODE-WINDOWS-CMD-EXECUTION",
+      "file": "queue/UNASSIGNED/units/code-windows-cmd-execution.json",
+      "sha256": "2e400f3936553240935ee406e03b87358b4710e343193023ebd0c5a4a041ec33"
+    },
+    {
       "id": "CONSOLIDATE-ACTIVE-REINNILLO-INSTRUCTIONS",
       "file": "queue/UNASSIGNED/units/consolidate-active-reinnillo-00cf96.json",
       "sha256": "e5354d5aacc4cbb46c803f60df823ac48c4f0d16c2ad165f74ce5b1a899eb8e7"
@@ -10,6 +75,11 @@
       "id": "CONSOLIDATE-REINNILLO-INSTRUCTIONS",
       "file": "queue/UNASSIGNED/units/consolidate-reinnillo-instructions.json",
       "sha256": "2a8d927a5cc5fe7963376ba084853dbebe2ac00198213e89aef44e8cb24f034e"
+    },
+    {
+      "id": "CONSUMER-FLOW-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/consumer-flow-alignment.json",
+      "sha256": "34608f0b9ee2aa03f4e47eb201eb272a3819ef5a40e8846b497062538ccb1251"
     },
     {
       "id": "DELETE-MERGED-PATCH-BRANCH",
@@ -27,6 +97,36 @@
       "sha256": "d2e66c0d47ab3d3c4b4fc207e26eb38f7e67d16273d7416ea1c3dc6078d7ec75"
     },
     {
+      "id": "DOC-2.10.0-PUBLISHED",
+      "file": "queue/UNASSIGNED/units/doc-2-10-0-published.json",
+      "sha256": "d7f819b2288d3b2a1e7d7f077fdadf619d98c4900743b52a81ace4a39869e9f4"
+    },
+    {
+      "id": "DOC-2.8.2-CURRENT-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/doc-2-8-2-current-alignment.json",
+      "sha256": "e984f26cea765317f58aab084afa0767b484d4a906d64ec247c9f074838894d5"
+    },
+    {
+      "id": "DOC-2.8.3-CHANGELOG-NARRATIVE",
+      "file": "queue/UNASSIGNED/units/doc-2-8-3-changelog-narrative.json",
+      "sha256": "e478165b6ee38413a48ec224b64c15f7900e21c150bcf2b200978f5be2ffdb45"
+    },
+    {
+      "id": "DOC-2.8.3-PUBLISHED-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/doc-2-8-3-published-alignment.json",
+      "sha256": "b126a2da43e8c8b29ed61f90a4c09cda99d50b77ebb47d117c1a3d0cd8e2a6ed"
+    },
+    {
+      "id": "DOC-2.9.0-PUBLISHED",
+      "file": "queue/UNASSIGNED/units/doc-2-9-0-published.json",
+      "sha256": "279748f1997f5b6b28cc7161a3d09d80ba039725dfad17c7060734dc40e96b84"
+    },
+    {
+      "id": "DOC-CODE-FLOW-STATUS",
+      "file": "queue/UNASSIGNED/units/doc-code-flow-status.json",
+      "sha256": "655582f78bf34f26b37657fa43af5f57bedf5ef58a647a34f012c6cc5e55f90f"
+    },
+    {
       "id": "DOC-PRIVATE-ORG-UPDATES",
       "file": "queue/UNASSIGNED/units/doc-private-org-updates.json",
       "sha256": "b706aeb5cb6a61cd943db923bec6266c457fca1b7270b239f0f972ede0bb9c97"
@@ -35,6 +135,11 @@
       "id": "DOCUMENT-PRIVATE-RELEASE-UPDATES",
       "file": "queue/UNASSIGNED/units/document-private-release-updates.json",
       "sha256": "0fb1e09a0271901ffeb1601ef9e6236ccc53ccb685954ffbac7d90415b19697f"
+    },
+    {
+      "id": "GH-FEEDBACK-TRIAGE",
+      "file": "queue/UNASSIGNED/units/gh-feedback-triage.json",
+      "sha256": "442fd20ff68e8f99d23161780beddd62493746d810953435d54198b3bb55f427"
     },
     {
       "id": "GLOBAL-INITIATIVES-MIGRATION",
@@ -52,6 +157,76 @@
       "sha256": "0cb4a8ada8718c57c765072a5bf44b602ced361d87aacaec4f65ce153db70529"
     },
     {
+      "id": "HUPGRADE-BRAND-DISCOVERY",
+      "file": "queue/UNASSIGNED/units/hupgrade-brand-discovery.json",
+      "sha256": "0199aa537544ab78b93d7baecaefc42d389d37e17fb28a470b73c32ed092e8e2"
+    },
+    {
+      "id": "HUPGRADE-BRAND-MIGRATION",
+      "file": "queue/UNASSIGNED/units/hupgrade-brand-migration.json",
+      "sha256": "5cf4eee89e7986b56f2f8aa7f35520d1728f10bd848a734b1d78d6ccb9c4423b"
+    },
+    {
+      "id": "HUPGRADE-BRAND-SYSTEM",
+      "file": "queue/UNASSIGNED/units/hupgrade-brand-system.json",
+      "sha256": "545580cd1471b804ecddb1ca3dd05b21dfdb3ca73215fd9362ace5732598748a"
+    },
+    {
+      "id": "HUPGRADE-DASHBOARD-FRONTEND",
+      "file": "queue/UNASSIGNED/units/hupgrade-dashboard-frontend.json",
+      "sha256": "e80308ebcf16ca310092be5991da45604655c3bb5143b0633c47babf93498cd9"
+    },
+    {
+      "id": "HUPGRADE-DASHBOARD-LAUNCHER",
+      "file": "queue/UNASSIGNED/units/hupgrade-dashboard-launcher.json",
+      "sha256": "c624a42f7cba1853cfaaf98982cf6447bc4a184fe59c82bbfe6e0f7b674fa465"
+    },
+    {
+      "id": "HUPGRADE-DASHBOARD-UX",
+      "file": "queue/UNASSIGNED/units/hupgrade-dashboard-ux.json",
+      "sha256": "08007f1fb45478e7ae398a61bba92c6f1b0c3c101dcb803c5e5cc3e4cbb42cbc"
+    },
+    {
+      "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
+      "file": "queue/UNASSIGNED/units/hupgrade-installer-architecture.json",
+      "sha256": "462b5b59ac132bf984a34ffe4d2dcbd1574bcae9e52c33ae00a76edc3a3b652a"
+    },
+    {
+      "id": "HUPGRADE-INSTALLER-IMPLEMENTATION",
+      "file": "queue/UNASSIGNED/units/hupgrade-installer-implementation.json",
+      "sha256": "7409539d6c97c3dee668b5ddbcfe95ee1a9f60e9e44803d328e3cef20eed79e6"
+    },
+    {
+      "id": "HUPGRADE-INSTALLER-UX",
+      "file": "queue/UNASSIGNED/units/hupgrade-installer-ux.json",
+      "sha256": "07c57f6fde285b5e5ef14e63100652e234bd454eae489ecede63bae4cf5ca41e"
+    },
+    {
+      "id": "HUPGRADE-ISSUE-29-VERIFY-CLOSE",
+      "file": "queue/UNASSIGNED/units/hupgrade-issue-29-verify-close.json",
+      "sha256": "c1189e2e5bfd740d64fe5b85f6f8f71319dc692178c02c5bfc151b6519d7d40c"
+    },
+    {
+      "id": "HUPGRADE-ISSUE-PATCH-PLAN",
+      "file": "queue/UNASSIGNED/units/hupgrade-issue-patch-plan.json",
+      "sha256": "ac0e0365d0635afb15a0d94e3cd6cf3f622999c7e92232331b274120fa96d685"
+    },
+    {
+      "id": "HUPGRADE-ISSUE-VERIFY",
+      "file": "queue/UNASSIGNED/units/hupgrade-issue-verify.json",
+      "sha256": "33d9e11f8f41c2be1e25a0b10a2d910012789486cabbc3fdf998a2d2620732a6"
+    },
+    {
+      "id": "HUPGRADE-STATUS-API",
+      "file": "queue/UNASSIGNED/units/hupgrade-status-api.json",
+      "sha256": "e4d73dcf320c8ac6bba036c42e6c2efcc4139d1c61cd20a8379e10f510fce5fa"
+    },
+    {
+      "id": "HUPGRADE-STATUS-CONTRACT",
+      "file": "queue/UNASSIGNED/units/hupgrade-status-contract.json",
+      "sha256": "4ba93a78ba23d0ecef46274a7248873f12ce75fa909b00e780e723a1fd445d74"
+    },
+    {
       "id": "INITIATIVE-WORKSPACE-STRUCTURE",
       "file": "queue/UNASSIGNED/units/initiative-workspace-structure.json",
       "sha256": "7863f8af53f906951104f52790f684cf51239b2f4352944ae29baf8e373331a1"
@@ -67,6 +242,11 @@
       "sha256": "1def382863ca8637b926944d5be1c241ead1a12be0cb35907e566f8bbe0952ea"
     },
     {
+      "id": "PLAN-NEXT-HARNESS-UPGRADE",
+      "file": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
+      "sha256": "8aaf9327af97a58fee9aa8d4627bff2cefa4cc1e02f37fcaaa3ade6736fb9db5"
+    },
+    {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
       "file": "queue/UNASSIGNED/units/preserve-and-refresh-variaqr-harness.json",
       "sha256": "a137e3797f5728a9375dedcda275320c53255b7f3196339fe30347dc8ca2ba26"
@@ -75,6 +255,21 @@
       "id": "PUBLISH-AUDIT-VARIAQR-HARNESS",
       "file": "queue/UNASSIGNED/units/publish-audit-variaqr-harness.json",
       "sha256": "d1f8075acc289dc5e17487a3b44d67ef96785bb247c4efee72f5bdef1f122786"
+    },
+    {
+      "id": "QUALITY-GATE-VALIDATE-CIRCULARITY",
+      "file": "queue/UNASSIGNED/units/quality-gate-validate-circularity.json",
+      "sha256": "462a694d7d12565169433bd4efb1d89519006f27b4432a815cf50f3bcce7d24b"
+    },
+    {
+      "id": "QUALITY-RUN-DEDUP",
+      "file": "queue/UNASSIGNED/units/quality-run-dedup.json",
+      "sha256": "547c69593246a4d5eba7d0799d133193b82c79cd79b63a2682a1e6917a55cf04"
+    },
+    {
+      "id": "QUALITY-VALIDATE-SCOPE-INTEGRITY",
+      "file": "queue/UNASSIGNED/units/quality-validate-scope-integrity.json",
+      "sha256": "024b5270ac01857075eb3cd72c77da3c9acfbe40e01290d3948735ac4ca32cda"
     },
     {
       "id": "REFRESH-AUDIT-HARNESS-REINNILLO",
@@ -137,6 +332,36 @@
       "sha256": "ee8a75c18559eb0786dbd81c0a0f3bddfb3b1c44f115a09fad0f1a9201393eab"
     },
     {
+      "id": "RELEASE-2.10.0-UNIT-QUALITY",
+      "file": "queue/UNASSIGNED/units/release-2-10-0-unit-quality.json",
+      "sha256": "fc62e79260523dc19d3ecef6733b1f63a3b8b1b91ba9b071e58c79848f83f6dc"
+    },
+    {
+      "id": "RELEASE-2.8.1-FEEDBACK-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/release-2-8-1-feedback-alignment.json",
+      "sha256": "c6aa6083bf465e00f4568fa6e809dec64932daf63754ffe1876ae89d30a02a49"
+    },
+    {
+      "id": "RELEASE-2.8.1-VALIDATE-INTEGRITY",
+      "file": "queue/UNASSIGNED/units/release-2-8-1-validate-integrity.json",
+      "sha256": "c57983e9712f170e97c8c305b40bf8f1440ca0561509c98bc3b7e960df55b01b"
+    },
+    {
+      "id": "RELEASE-2.8.2-FEEDBACK-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/release-2-8-2-feedback-alignment.json",
+      "sha256": "f1ef7fa03bdd45a48d47942b291fd118ffb2bab49e7d3109c18e279f4ae44c49"
+    },
+    {
+      "id": "RELEASE-2.8.3-DOC-ALIGNMENT",
+      "file": "queue/UNASSIGNED/units/release-2-8-3-doc-alignment.json",
+      "sha256": "2f064d9d22ca3b69d9c955ad120e679ecf2b4702d50630d92bf04dc94649bf89"
+    },
+    {
+      "id": "RELEASE-2.9.0-ROLE-MODEL",
+      "file": "queue/UNASSIGNED/units/release-2-9-0-role-model.json",
+      "sha256": "30ff849eca65e430bc1f88890957b227b528a9dd43d95fe5baa5139d41b59823"
+    },
+    {
       "id": "REMOVE-CONNECTOR-EXPIRY-GATE",
       "file": "queue/UNASSIGNED/units/remove-connector-expiry-gate.json",
       "sha256": "6a35c60cee2286ab7b0dc95c738ccc0e0523fd6d39527d28c38158f2da863d0f"
@@ -150,6 +375,21 @@
       "id": "REPAIR-DOCKER-WSL-RUNTIME",
       "file": "queue/UNASSIGNED/units/repair-docker-wsl-runtime.json",
       "sha256": "34dda8d263b4ac91fa320205d3e0a3c81f25f45953f442684172cfc9c67a5bd9"
+    },
+    {
+      "id": "ROLE-MODEL-BINDING",
+      "file": "queue/UNASSIGNED/units/role-model-binding.json",
+      "sha256": "6999997e15e3e7fdb62fdaf7abcde082d6dc6e624693499d38411c15c35f4030"
+    },
+    {
+      "id": "UNIT-OVERSIZE-SIGNALS",
+      "file": "queue/UNASSIGNED/units/unit-oversize-signals.json",
+      "sha256": "5f33486254769d205a48725fbc99e2cacf250a46cb0ab810b1bf5f442de3a6c7"
+    },
+    {
+      "id": "UNIT-UPGRADE-MIGRATION",
+      "file": "queue/UNASSIGNED/units/unit-upgrade-migration.json",
+      "sha256": "e190e95e4887cc5b16f371b7704a93fb28828f6c4fd80abb6148215dcf450bea"
     },
     {
       "id": "UPDATE-AUDIT-HARNESS-2.0.2-SERVER",
@@ -190,6 +430,11 @@
       "id": "V2.1-OBSERVABILITY",
       "file": "queue/UNASSIGNED/units/v2-1-observability.json",
       "sha256": "c4397f6e5b294cb3e72d1cb1907d040d3bf798ff4e30edb71e5b2f7d541c1e9c"
+    },
+    {
+      "id": "WORK-DEFINITION-REPORT",
+      "file": "queue/UNASSIGNED/units/work-definition-report.json",
+      "sha256": "2f74936727055dcea1bcb2eb42d25ea26fbe1ac40820a672308edfb7c719d4c7"
     }
   ]
 }
