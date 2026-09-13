@@ -26,6 +26,18 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.10.1
+
+**`quality:run` ya no ejecuta dos veces una operación idéntica reclamada por categorías distintas.** Antes,
+el plan agrupaba por categoría y cada grupo lanzaba su propia ejecución; si `unit` e `integration` declaraban
+el mismo ejecutable, una prueba con infraestructura efímera se corría dos veces. Ahora se deduplica por
+operación dentro de una sola corrida, se reutiliza el resultado para cada categoría que la reclama y se
+conserva la categoría propia en el informe. Operaciones distintas siguen siendo independientes y paralelas.
+
+Evidencia local: `node --test test/quality-v2.test.mjs` 31/31 PASS y `npm test` 279/279 PASS.
+
+Estado del corte: **candidato local pendiente de tag, GitHub Release y assets remotos**. No declarado publicado.
+
 ## 2.10.0
 
 **La migración en `upgrade` ahora sube el `schema_version` de las units abiertas.** `validateWorkItem` aceptaba

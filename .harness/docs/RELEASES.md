@@ -7,6 +7,11 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-12
 ```
 
+- Candidato actual no publicado: `v2.10.1` corrige [#29](https://github.com/reinnillo-labs/HARNESS/issues/29):
+  `quality:run` ejecuta una vez cada operación idéntica dentro de una corrida y reutiliza su resultado por
+  categoría, sin serializar ni confundir operaciones distintas. La versión local en `package.json`, ambas
+  entradas de `package-lock.json` y `src/version.mjs` es `2.10.1`. El candidato aún no tiene tag, GitHub
+  Release ni assets remotos; no se declara publicado hasta verificar esas tres cosas sobre el commit exacto.
 - Último release publicado: `v2.10.0`, tag y GitHub Release sobre
   `f8aef2a2999426fd521f390fdb9eaef4ae948f52`; `origin/main` está un commit por delante
   (`2d1208e08657435668d420bc321c90f7120a4112`, cierre de la unit) y lo contiene. Publicado el

@@ -1,8 +1,9 @@
-# Project Harness 2.10.0
+# Project Harness 2.10.1
 
 Project Harness gobierna proyectos `standalone` y `ecosystem` sin depender de un proveedor de modelos.
 Migra el `schema_version` de las units abiertas en `upgrade`, expone `work:definition-report` para clasificar
 conformidad, y añade señales de sobredimensión en `work:add`.
+Corrige la deduplicación de operaciones idénticas dentro de una corrida de `quality:run`.
 Cada rol declara su tier de razonamiento agnóstico del proveedor; cada proveedor mapea sus modelos a esos tiers.
 La verdad operativa y documental reside en `.harness`; los adapters de distribución se derivan de ella.
 
