@@ -51,7 +51,7 @@ Uso:
   project-harness context [--project PATH]
   project-harness generate [--project PATH]
   project-harness work:add --id ID --goal TEXT [--risk LEVEL] [--read PATH] [--write PATH]
-    [--assigned-role ROLE] [--depends-on ID]
+    [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   project-harness work:list [--project PATH]
@@ -229,6 +229,7 @@ function parseArgs(args) {
     else if (arg === "--activate") options.activate = true;
     else if (arg === "--dynamic") options.dynamic = true;
     else if (arg === "--kind") options.kind = args[++index];
+    else if (arg === "--code-unit") options.codeUnitPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--docs-profile") options.docsProfile = args[++index];
     else if (arg === "--id") options.id = args[++index];
@@ -409,6 +410,8 @@ export async function runCli(args) {
   }
 
   if (command === "work:add") {
+    if (options.kind === undefined) throw new Error("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code");
+    if (options.codeUnitPath !== undefined) options.codeUnit = await readProjectJson(options.project, options.codeUnitPath, "--code-unit");
     const item = await addWorkItem(options);
     await generateCurrent(options.project);
     printJson(item);

@@ -8,6 +8,7 @@ import { discoverKnowledge } from "./knowledge.mjs";
 import { ASSIGNABLE_ROLE_IDS } from "./roles.mjs";
 import { ensureInitiative, unitFileName, unitLocations } from "./unit-storage.mjs";
 import { reviewUnitDefinition } from "./unit-definition.mjs";
+import { validateCodeUnit } from "./code-unit.mjs";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -73,6 +74,31 @@ const RELATION_DIRECTIONS = new Set(["inbound", "outbound"]);
 const ASSIGNABLE_ROLES = new Set(ASSIGNABLE_ROLE_IDS);
 const UPGRADE_STATES = new Set(["DOCUMENTED", "READY", "BLOCKED", "IMPLEMENTED"]);
 const UPGRADE_STATUS = /^\s*(?:[-*]\s*)?(?:HARNESS[-_ ]?UPGRADE[-_ ]?STATUS|UPGRADE[-_ ]?STATUS|STATUS|ESTADO)\s*:\s*(DOCUMENTED|READY|BLOCKED|IMPLEMENTED|DONE)\s*$/im;
+const UNIT_KINDS = new Set(["general", "code"]);
+
+// This deliberately errs on the side of requiring the code contract.  A
+// planner can still create a general unit for planning/status work, but it
+// cannot label a product change as general to avoid the implementation brief.
+function hasProductWriteSet(writeSet = []) {
+  return writeSet.some((path) => /^(?:src|app|lib|server|client|packages|services|test|tests)\/?(?:\*\*|\*)?(?:\/|$)/.test(path));
+}
+
+function normalizeKindAndCodeUnit(item, { legacy = false } = {}) {
+  if (item.kind === undefined && legacy) return { kind: undefined, code_unit: item.code_unit };
+  const kind = item.kind ?? "general";
+  if (!UNIT_KINDS.has(kind)) throw new Error(`work-item.kind desconocido: ${kind}`);
+  if (kind === "general" && hasProductWriteSet(item.write_set)) {
+    throw new Error("CODE-UNIT-KIND-MISMATCH: una unit con write_set de producto debe declarar kind=code");
+  }
+  if (kind === "code") {
+    if (item.code_unit === undefined || item.code_unit === null) throw new Error("CODE-UNIT-REQUIRED: kind=code exige code_unit");
+    const codeUnit = validateCodeUnit(item.code_unit);
+    if (codeUnit.id !== item.id) throw new Error(`CODE-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${item.id})`);
+    return { kind, code_unit: codeUnit };
+  }
+  if (item.code_unit !== undefined && item.code_unit !== null) throw new Error("CODE-UNIT-KIND-MISMATCH: code_unit solo se admite con kind=code");
+  return { kind, code_unit: null };
+}
 
 function now() {
   return new Date().toISOString();
@@ -132,6 +158,7 @@ export function validateWorkItem(value) {
   if (!RISKS.has(item.risk)) throw new Error(`work-item.risk desconocido: ${item.risk}`);
   normalizePaths(item.read_set, "work-item.read_set");
   normalizePaths(item.write_set, "work-item.write_set");
+  const codeContract = normalizeKindAndCodeUnit(item, { legacy: item.kind === undefined });
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");
   normalizeRelations(item.relations ?? []);
@@ -147,11 +174,11 @@ export function validateWorkItem(value) {
   if (item.risk_corrections !== undefined && !Array.isArray(item.risk_corrections)) {
     throw new Error("work-item.risk_corrections debe ser una lista");
   }
-  return item;
+  return { ...item, ...codeContract };
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
-  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [] }) {
+  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Project Harness no esta instalado");
@@ -160,6 +187,8 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     schema_version: "1.3.0",
     id,
     goal,
+    ...(kind === undefined ? {} : { kind }),
+    ...(codeUnit === undefined ? {} : { code_unit: codeUnit }),
     status: "READY",
     risk,
     read_set: normalizePaths(readSet, "read_set"),
