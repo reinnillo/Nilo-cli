@@ -12,6 +12,8 @@
     "goal": { "type": "string", "minLength": 12 },
     "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"] },
     "risk": { "enum": ["docs", "low", "medium", "high", "critical", "l5"] },
+    "kind": { "enum": ["general", "code"] },
+    "code_unit": { "$ref": "./code-unit.schema.json" },
     "read_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "write_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "acceptance": { "type": "array", "items": { "type": "string", "minLength": 1 } },
@@ -72,5 +74,9 @@
     "human_gate": { "type": ["string", "null"] },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }
-  }
+  },
+  "allOf": [
+    { "if": { "properties": { "kind": { "const": "code" } }, "required": ["kind"] }, "then": { "required": ["code_unit"] } },
+    { "if": { "properties": { "kind": { "const": "general" } }, "required": ["kind"] }, "then": { "not": { "required": ["code_unit"] } } }
+  ]
 }

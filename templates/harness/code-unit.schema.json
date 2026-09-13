@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://project-harness.dev/schema/code-unit-1.0.0.json",
+  "title": "Project Harness code unit",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
+    "title": { "type": "string", "minLength": 8 },
+    "objective": { "type": "object", "additionalProperties": false, "required": ["outcome", "non_goals"], "properties": { "outcome": { "type": "string", "minLength": 12 }, "non_goals": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true } } },
+    "scope": { "type": "object", "additionalProperties": false, "required": ["read_paths", "write_paths", "forbidden_paths", "max_files_changed"], "properties": { "read_paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "write_paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "forbidden_paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "max_files_changed": { "type": "integer", "minimum": 1, "maximum": 200 } } },
+    "contract": { "type": "object", "additionalProperties": false, "required": ["inputs", "outputs", "invariants", "edge_cases"], "properties": { "inputs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "outputs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "invariants": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "edge_cases": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true } } },
+    "implementation_guidance": { "type": "object", "additionalProperties": false, "required": ["required", "forbidden", "references"], "properties": { "required": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "forbidden": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "references": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true } } },
+    "acceptance": { "type": "object", "additionalProperties": false, "required": ["checks", "test_command"], "properties": { "checks": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "test_command": { "type": "string", "minLength": 1 } } }
+  }
+}
