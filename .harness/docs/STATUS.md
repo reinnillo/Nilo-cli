@@ -4,26 +4,19 @@
 DOC-ID: DOC-STATUS
 STATUS: CURRENT
 OWNER: Project Harness
-LAST-VERIFIED: 2026-09-12
+LAST-VERIFIED: 2026-09-13
 ```
 
 ## Estado publicado
 
-- `v2.10.2` está preparado localmente como candidato de patch, sin tag, GitHub Release ni assets remotos.
-  Incluye units de código persistidas obligatorias, rechazo de entrada legacy/externa y atribución de cada
-  ronda a claim y delegación `DISPATCHED` del rol correspondiente. Hasta publicar ese corte, `v2.10.1` sigue
-  siendo el último release verificable para consumidores.
-
-- El último release publicado es `v2.10.1`, con tag y GitHub Release sobre
-  `bd034935ce8ac0c5f0183923f1c5fa5d8b599d45`; no es draft ni prerelease.
-- El release adjunta `portable-project-harness-2.10.1.tgz` (242730 bytes) y
-  `portable-project-harness-2.10.1.tgz.sha256` (102 bytes). SHA-256 del tarball:
-  `ac0b914ccff28ec9cb95b3be91131a3060543100c58abebe8f7981ebac4ee3ba`, idéntico en el tarball remoto y
-  en el `.sha256` publicado.
-- La versión `2.10.1` coincide en `package.json`, ambas entradas de `package-lock.json` y
-  `src/version.mjs`. Incorpora [#29](https://github.com/reinnillo-labs/HARNESS/issues/29): `quality:run`
-  deduplica operaciones idénticas por corrida y reutiliza el resultado por categoría sin serializar
-  operaciones distintas.
+- El último release publicado es `v2.10.2`, con tag y GitHub Release sobre `66c4a8e`; no es draft ni
+  prerelease. Incluye Units de código persistidas obligatorias, rechazo de entrada legacy/externa y
+  atribución de cada ronda a claim y delegación `DISPATCHED` del rol correspondiente.
+- El release adjunta `portable-project-harness-2.10.2.tgz` (247416 bytes) y su `.sha256`. SHA-256:
+  `27b6d47a89e1cba767baf35033dd298cfc56ab25811b01a422b2a5a36042218e`.
+- La versión `2.10.2` coincide en `package.json`, ambas entradas de `package-lock.json` y
+  `src/version.mjs`. También contiene [#29](https://github.com/reinnillo-labs/HARNESS/issues/29):
+  `quality:run` deduplica operaciones idénticas por corrida.
 - `v2.10.0` es histórico e inmutable, con tag y GitHub Release sobre
   `f8aef2a2999426fd521f390fdb9eaef4ae948f52`; `origin/main` está un commit por delante
   (`2d1208e08657435668d420bc321c90f7120a4112`, cierre de la unit). El tag y el GitHub Release apuntan al commit auditado exacto.
@@ -49,7 +42,7 @@ LAST-VERIFIED: 2026-09-12
 - `validate --scope integrity` es la comprobación atribuible a un candidato. `--scope global-health`
   conserva el diagnóstico global y no reemplaza la evidencia de integridad.
 - La capa `code:*` persiste un flujo developer → auditor → debugger con unit de código, alcance,
-  contrato, rondas y evidencia estructurada. El candidato `v2.10.2` inicia sólo desde la Unit persistida y
+  contrato, rondas y evidencia estructurada. `v2.10.2` inicia sólo desde la Unit persistida y
   exige claim/delegación activa antes de cada transición.
 
 ## Límites conocidos

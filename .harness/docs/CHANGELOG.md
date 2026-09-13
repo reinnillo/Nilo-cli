@@ -3,8 +3,8 @@
 ```text
 DOC-ID: DOC-CHANGELOG
 STATUS: ACTIVE
-OWNER: harness-maintainer
-LAST-VERIFIED: 2026-09-11
+OWNER: Project Harness
+LAST-VERIFIED: 2026-09-13
 UPDATE-TRIGGERS: cambia el contrato, la evidencia, el responsable o una dependencia relacionada
 ```
 
@@ -26,7 +26,7 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
-## 2.10.2 — candidato de release
+## 2.10.2 — publicado
 
 **El flujo de código deja de aceptar contratos externos o actores sin atribución.** Una unit que cambia
 producto debe ser `kind: "code"`, conservar una `code_unit` estructurada dentro de sus sets persistidos,
@@ -40,8 +40,8 @@ work item, agente y rol. El auditor valida otra vez antes de persistir, de modo 
 durante el comando de aceptación no puede cerrar una ronda. Los IDs quedan como evidencia en la ronda.
 
 Los prompts distribuidos especifican el mismo contrato para planner, developer, auditor y debugger; `upgrade`
-instala el schema `code-unit` requerido por los work items. El tarball y checksum se preparan localmente antes
-de publicación. Este texto describe un candidato: no afirma tag, GitHub Release ni asset remoto.
+instala el schema `code-unit` requerido por los work items. El release tiene tag, GitHub Release, tarball y
+checksum adjunto; no hay publicación al registro npm.
 
 ## 2.10.1
 
