@@ -21,15 +21,15 @@ La verdad operativa y documental reside en `.harness`; los adapters de distribuc
 
 ## Instalación desde el último release publicado
 
-`v2.10.0` está publicado en `reinnillo-labs/HARNESS` con el tarball
-`portable-project-harness-2.10.0.tgz` (241341 bytes) y SHA-256
-`ad6698405482be27a85098bd306d417d2385daf54b79cf183d97969ef0a41192`.
+`v2.10.1` está publicado en `reinnillo-labs/HARNESS` con el tarball
+`portable-project-harness-2.10.1.tgz` (242730 bytes) y SHA-256
+`ac0b914ccff28ec9cb95b3be91131a3060543100c58abebe8f7981ebac4ee3ba`.
 
 ```bash
 gh auth login
-gh release download v2.10.0 --repo reinnillo-labs/HARNESS \
-  --pattern 'portable-project-harness-2.10.0.tgz' --dir /tmp
-npm install -g /tmp/portable-project-harness-2.10.0.tgz --prefix ~/.local
+gh release download v2.10.1 --repo reinnillo-labs/HARNESS \
+  --pattern 'portable-project-harness-2.10.1.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.10.1.tgz --prefix ~/.local
 ~/.local/bin/project-harness --version
 ```
 

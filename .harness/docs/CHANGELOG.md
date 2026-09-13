@@ -36,7 +36,13 @@ conserva la categoría propia en el informe. Operaciones distintas siguen siendo
 
 Evidencia local: `node --test test/quality-v2.test.mjs` 31/31 PASS y `npm test` 279/279 PASS.
 
-Estado del corte: **candidato local pendiente de tag, GitHub Release y assets remotos**. No declarado publicado.
+Estado del corte: publicado. `v2.10.1` tiene tag, GitHub Release y assets sobre
+`bd034935ce8ac0c5f0183923f1c5fa5d8b599d45`. El release adjunta
+`portable-project-harness-2.10.1.tgz` (242730 bytes) y
+`portable-project-harness-2.10.1.tgz.sha256` (102 bytes), con SHA-256
+`ac0b914ccff28ec9cb95b3be91131a3060543100c58abebe8f7981ebac4ee3ba`, idéntico en el tarball remoto y
+en el checksum publicado. No es draft ni prerelease. `v2.10.0`, `v2.9.0`, `v2.8.3`, `v2.8.2` y `v2.8.1`
+quedan como históricos inmutables; no hay publicación al registro npm.
 
 ## 2.10.0
 

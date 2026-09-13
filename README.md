@@ -13,17 +13,17 @@ el adaptador de distribución.
 ## Instalación segura del último release publicado
 
 ```bash
-gh release download v2.10.0 --repo reinnillo-labs/HARNESS \
-  --pattern 'portable-project-harness-2.10.0.tgz' --dir /tmp
-npm install -g /tmp/portable-project-harness-2.10.0.tgz --prefix ~/.local
+gh release download v2.10.1 --repo reinnillo-labs/HARNESS \
+  --pattern 'portable-project-harness-2.10.1.tgz' --dir /tmp
+npm install -g /tmp/portable-project-harness-2.10.1.tgz --prefix ~/.local
 ~/.local/bin/project-harness --version
 ```
 
 Comprueba el archivo antes de instalarlo:
 
 ```text
-portable-project-harness-2.10.0.tgz
-SHA-256: ad6698405482be27a85098bd306d417d2385daf54b79cf183d97969ef0a41192
+portable-project-harness-2.10.1.tgz
+SHA-256: ac0b914ccff28ec9cb95b3be91131a3060543100c58abebe8f7981ebac4ee3ba
 ```
 
 Para crear o actualizar un proyecto, revisa primero su árbol de trabajo y no descartes cambios locales:
@@ -52,6 +52,5 @@ individuales con acceso de lectura al repositorio. No compartas tokens ni los gu
 Consulta [la documentación canónica](.harness/docs/README.md), el [estado actual](.harness/docs/STATUS.md)
 y el [registro de releases](.harness/docs/RELEASES.md) antes de operar o publicar.
 
-El árbol actual prepara `v2.10.1` para publicación. Hasta que existan su tag, GitHub Release y assets, el
-último artefacto instalable sigue siendo `v2.10.0`; no sustituyas el comando anterior todavía.
-Anterior: `v2.9.0` queda como histórico inmutable.
+`v2.10.1` es el release publicado y verificado. Descárgalo con el comando anterior.
+Anterior: `v2.10.0` queda como histórico inmutable.

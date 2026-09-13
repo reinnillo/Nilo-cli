@@ -9,7 +9,17 @@ LAST-VERIFIED: 2026-09-12
 
 ## Estado publicado
 
-- El último release publicado es `v2.10.0`, con tag y GitHub Release sobre
+- El último release publicado es `v2.10.1`, con tag y GitHub Release sobre
+  `bd034935ce8ac0c5f0183923f1c5fa5d8b599d45`; no es draft ni prerelease.
+- El release adjunta `portable-project-harness-2.10.1.tgz` (242730 bytes) y
+  `portable-project-harness-2.10.1.tgz.sha256` (102 bytes). SHA-256 del tarball:
+  `ac0b914ccff28ec9cb95b3be91131a3060543100c58abebe8f7981ebac4ee3ba`, idéntico en el tarball remoto y
+  en el `.sha256` publicado.
+- La versión `2.10.1` coincide en `package.json`, ambas entradas de `package-lock.json` y
+  `src/version.mjs`. Incorpora [#29](https://github.com/reinnillo-labs/HARNESS/issues/29): `quality:run`
+  deduplica operaciones idénticas por corrida y reutiliza el resultado por categoría sin serializar
+  operaciones distintas.
+- `v2.10.0` es histórico e inmutable, con tag y GitHub Release sobre
   `f8aef2a2999426fd521f390fdb9eaef4ae948f52`; `origin/main` está un commit por delante
   (`2d1208e08657435668d420bc321c90f7120a4112`, cierre de la unit). El tag y el GitHub Release apuntan al commit auditado exacto.
 - El release adjunta `portable-project-harness-2.10.0.tgz` (241341 bytes) y
@@ -18,22 +28,10 @@ LAST-VERIFIED: 2026-09-12
   el descargado del release y en el `.sha256` publicado.
 - Publicado el `2026-09-12T03:54:33Z` por `reinnillo`; no es draft ni prerelease. Evidencia verificada en
   `.harness/runtime/release-verification/v2.10.0.json`.
-- La versión `2.10.0` coincide en `package.json`, ambas entradas de `package-lock.json` y
-  `src/version.mjs`.
 - El push del tag se ejecutó por carril gobernado. El push de `main` y el GitHub Release los ejecutó el
   propietario con su CLI autenticada, fuera del carril gobernado (issue [#27](https://github.com/reinnillo-labs/HARNESS/issues/27)
   y [#28](https://github.com/reinnillo-labs/HARNESS/issues/28)).
-- `v2.9.0`, `v2.8.3`, `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica esos tags ni sus assets.
-
-## Candidato actual no publicado
-
-- `v2.10.1` corrige [#29](https://github.com/reinnillo-labs/HARNESS/issues/29): dentro de una corrida,
-  `quality:run` deduplica operaciones idénticas reclamadas por categorías distintas y reutiliza el resultado
-  sin perder la categoría de cada validación. Las operaciones distintas se mantienen independientes y
-  paralelas. La versión local coincide en `package.json`, ambas entradas de `package-lock.json` y
-  `src/version.mjs`; `node --test test/quality-v2.test.mjs` pasa 31/31 y `npm test` 279/279.
-- El candidato aún no tiene tag, GitHub Release ni assets remotos. No se declara publicado hasta completar
-  esas verificaciones sobre el commit exacto que se envíe a `main`.
+- `v2.9.0`, `v2.8.3`, `v2.8.2` y `v2.8.1` son históricos e inmutables. Esta documentación no modifica sus tags ni assets.
 
 ## Contratos vigentes
 

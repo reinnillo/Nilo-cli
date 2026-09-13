@@ -7,12 +7,17 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-12
 ```
 
-- Candidato actual no publicado: `v2.10.1` corrige [#29](https://github.com/reinnillo-labs/HARNESS/issues/29):
-  `quality:run` ejecuta una vez cada operación idéntica dentro de una corrida y reutiliza su resultado por
-  categoría, sin serializar ni confundir operaciones distintas. La versión local en `package.json`, ambas
-  entradas de `package-lock.json` y `src/version.mjs` es `2.10.1`. El candidato aún no tiene tag, GitHub
-  Release ni assets remotos; no se declara publicado hasta verificar esas tres cosas sobre el commit exacto.
-- Último release publicado: `v2.10.0`, tag y GitHub Release sobre
+- Último release publicado: `v2.10.1`, tag y GitHub Release sobre
+  `bd034935ce8ac0c5f0183923f1c5fa5d8b599d45`, sin draft ni prerelease.
+- Assets verificados: `portable-project-harness-2.10.1.tgz` (242730 bytes) y
+  `portable-project-harness-2.10.1.tgz.sha256` (102 bytes); SHA-256
+  `ac0b914ccff28ec9cb95b3be91131a3060543100c58abebe8f7981ebac4ee3ba`, idéntico en el tarball remoto y
+  en el `.sha256` publicado.
+- Contenido de `v2.10.1`: corrige [#29](https://github.com/reinnillo-labs/HARNESS/issues/29):
+  `quality:run` deduplica operaciones idénticas dentro de una corrida, reutiliza su resultado por categoría
+  y mantiene independientes las operaciones distintas. Sincroniza `package.json`, ambas entradas de
+  `package-lock.json` y `src/version.mjs` en `2.10.1`. Los tests llegan a 279/279 PASS.
+- `v2.10.0` es un release histórico inmutable: tag y GitHub Release sobre
   `f8aef2a2999426fd521f390fdb9eaef4ae948f52`; `origin/main` está un commit por delante
   (`2d1208e08657435668d420bc321c90f7120a4112`, cierre de la unit) y lo contiene. Publicado el
   `2026-09-12T03:54:33Z` por `reinnillo`, sin draft ni prerelease.
