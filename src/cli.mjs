@@ -159,13 +159,13 @@ Uso:
   project-harness close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
   project-harness close --proposal PATH [--apply]
   project-harness code:unit:validate --unit PATH [--project PATH]
-  project-harness code:run:start --unit PATH [--max-rounds N] [--project PATH]
+  project-harness code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
   project-harness code:run:show --id ID [--project PATH]
   project-harness code:run:brief --id ID [--project PATH]
-  project-harness code:run:develop --id ID --agent-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
-  project-harness code:run:audit --id ID --agent-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
+  project-harness code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
+  project-harness code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
   project-harness code:run:debug:open --id ID [--project PATH]
-  project-harness code:run:debug --id ID --agent-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
+  project-harness code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
   project-harness code:run:log --id ID [--project PATH]
   project-harness uninstall --project PATH [--apply]
 
@@ -760,7 +760,7 @@ export async function runCli(args) {
   }
 
   if (command === "code:run:start") {
-    printJson(await startCodeRun({ project: options.project, unitPath: options.unit, maxRounds: options.maxRounds }));
+    printJson(await startCodeRun({ project: options.project, workItemId: options.id, unitPath: options.unit, maxRounds: options.maxRounds }));
     return;
   }
 
@@ -776,6 +776,7 @@ export async function runCli(args) {
 
   if (command === "code:run:develop") {
     printJson(await recordDeveloperRound({ project: options.project, id: options.id, agentId: options.agentId,
+      claimId: options.claimId, delegationId: options.delegationId,
       model: options.model, response: await readProjectJson(options.project, options.response, "response"),
       base: options.base, head: options.head }));
     return;
@@ -783,6 +784,7 @@ export async function runCli(args) {
 
   if (command === "code:run:audit") {
     printJson(await auditRound({ project: options.project, id: options.id, agentId: options.agentId,
+      claimId: options.claimId, delegationId: options.delegationId,
       model: options.model, checkResults: await readProjectJson(options.project, options.checkResults, "check-results"),
       proposal: options.proposal, approval: options.executionApproval }));
     return;
@@ -795,6 +797,7 @@ export async function runCli(args) {
 
   if (command === "code:run:debug") {
     printJson(await recordDebuggerRound({ project: options.project, id: options.id, agentId: options.agentId,
+      claimId: options.claimId, delegationId: options.delegationId,
       model: options.model, diagnosis: await readProjectJson(options.project, options.diagnosis, "diagnosis"),
       scopeAuthorization: options.scopeAuthorization
         ? await readProjectJson(options.project, options.scopeAuthorization, "scope-authorization")

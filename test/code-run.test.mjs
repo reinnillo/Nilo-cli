@@ -6,11 +6,41 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { resolveProject } from "../src/paths.mjs";
+import { harnessPaths, resolveProject } from "../src/paths.mjs";
+import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
 import {
-  DEFAULT_MAX_ROUNDS, auditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
-  recordDebuggerRound, recordDeveloperRound, redactSecrets, startCodeRun,
+  DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
+  recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
 } from "../src/code-run.mjs";
+
+// Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
+// se escriben como lo haría la capa de claims/delegations; estas pruebas son
+// del ciclo de código, no de la creación de esas credenciales.
+async function actorBinding(project, id, agentId, role) {
+  const paths = harnessPaths(project);
+  const claimId = `claim-${role}-${agentId}`;
+  const delegationId = `delegation-${role}-${agentId}`;
+  const now = new Date();
+  await mkdir(paths.claims, { recursive: true });
+  await mkdir(join(paths.runtime, "agents", "delegations"), { recursive: true });
+  await writeFile(join(paths.claims, `${id}.json`), JSON.stringify({ claim_id: claimId, work_item_id: id,
+    owner: agentId, role, expires_at: new Date(now.getTime() + 60_000).toISOString() }), "utf8");
+  await writeFile(join(paths.runtime, "agents", "delegations", `${delegationId}.json`), JSON.stringify({
+    delegation_id: delegationId, work_item_id: id, agent_id: agentId, to_role: role, status: "DISPATCHED" }), "utf8");
+  return { claimId, delegationId };
+}
+
+async function recordDeveloperRound(options) {
+  return rawRecordDeveloperRound({ ...options, ...await actorBinding(options.project, options.id, options.agentId, "developer") });
+}
+
+async function auditRound(options) {
+  return rawAuditRound({ ...options, ...await actorBinding(options.project, options.id, options.agentId, "auditor") });
+}
+
+async function recordDebuggerRound(options) {
+  return rawRecordDebuggerRound({ ...options, ...await actorBinding(options.project, options.id, options.agentId, "debugger") });
+}
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-code-run-"));
@@ -19,6 +49,22 @@ async function fixture(name) {
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Code" }));
   await mkdir(join(created, "src"));
   await writeFile(join(created, "src", "base.mjs"), "export const base = 1;\n", "utf8");
+  // El work-item es evidencia de entrada, no parte del diff del developer.
+  // Se persiste antes de construir el baseline Git para que los tests de
+  // alcance midan exclusivamente lo que entrega cada ronda.
+  await addWorkItem({
+    project: created,
+    id: unidad().id,
+    goal: "Desarrollar la unit de código persistida para el test",
+    kind: "code",
+    codeUnit: unidad(),
+    risk: "medium",
+    readSet: unidad().scope.read_paths,
+    writeSet: unidad().scope.write_paths,
+    acceptance: unidad().acceptance.checks,
+    tests: [unidad().acceptance.test_command],
+    assignedRole: "developer",
+  });
   const git = (args) => execFileSync("git", args, { cwd: created, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
   git(["add", "."]); git(["commit", "-m", "baseline"]);
@@ -38,6 +84,28 @@ const unidad = (overrides = {}) => ({
 });
 
 const CHECK = "La suite del helper termina en verde";
+
+async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runId } = {}) {
+  try {
+    await getWorkItem(project, unit.id);
+  } catch (error) {
+    if (!/Work-item inexistente/.test(error.message)) throw error;
+    await addWorkItem({
+      project,
+      id: unit.id,
+      goal: "Desarrollar la unit de código persistida para el test",
+      kind: "code",
+      codeUnit: unit,
+      risk: "medium",
+      readSet: unit.scope.read_paths,
+      writeSet: unit.scope.write_paths,
+      acceptance: unit.acceptance.checks,
+      tests: [unit.acceptance.test_command],
+      assignedRole: "developer",
+    });
+  }
+  return startCodeRun({ project, workItemId: unit.id, maxRounds, runId });
+}
 
 function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "" } = {}) {
   const calls = [];
@@ -73,7 +141,7 @@ async function entregar(root, id, files, { agentId = "dev-1", model = "modelo-x"
 
 /** Lleva un run hasta ESCALATED consumiendo todo el presupuesto con FAIL reales. */
 async function escalar(root, { maxRounds = 3 } = {}) {
-  const documento = await startCodeRun({ project: root, unit: unidad(), maxRounds });
+  const documento = await startPersistedCodeRun({ project: root, unit: unidad(), maxRounds });
   const ejecutor = ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" });
   for (let ronda = 1; ronda <= maxRounds; ronda += 1) {
     await entregar(root, documento.unit_id, [`src/feature${ronda}.mjs`]);
@@ -104,9 +172,49 @@ test("la maquina de estados solo acepta las transiciones legales", () => {
     /CODE-RUN-ILLEGAL-TRANSITION: DEVELOPING -> COMPLETED/);
 });
 
+test("code:run:start solo acepta el code_unit persistido de un work-item kind=code", async (t) => {
+  const data = await fixture("persistida-sola"); t.after(data.cleanup);
+
+  await assert.rejects(() => startCodeRun({ project: data.root, unit: unidad() }),
+    /CODE-RUN-EXTERNAL-UNIT-FORBIDDEN/);
+  await assert.rejects(() => startCodeRun({ project: data.root, unitPath: "unit.json" }),
+    /CODE-RUN-EXTERNAL-UNIT-FORBIDDEN/);
+  await assert.rejects(() => startCodeRun({ project: data.root }), /CODE-RUN-WORK-ITEM-REQUIRED/);
+
+  await addWorkItem({ project: data.root, id: "GENERAL-DEMO", goal: "Preparar documentación sin cambiar producto",
+    kind: "general", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: [], tests: [] });
+  await assert.rejects(() => startCodeRun({ project: data.root, workItemId: "GENERAL-DEMO" }),
+    /CODE-RUN-WORK-ITEM-KIND-INVALID: GENERAL-DEMO declara kind=general/);
+
+  const legacy = {
+    $schema: "../schema/work-item.schema.json", schema_version: "1.2.0", id: "LEGACY-DEMO",
+    goal: "Conservar una unit anterior para probar su rechazo", status: "READY", risk: "medium",
+    read_set: ["docs/**"], write_set: ["docs/**"], acceptance: [], tests: [], relations: [],
+    assigned_role: null, depends_on: [], security: null, human_gate: null,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  };
+  await writeFile(join(data.root, ".harness", "work", "queue", "UNASSIGNED", "units", "legacy-demo.json"),
+    JSON.stringify(legacy), "utf8");
+  await assert.rejects(() => startCodeRun({ project: data.root, workItemId: "LEGACY-DEMO" }),
+    /CODE-RUN-LEGACY-UNIT-REJECTED: LEGACY-DEMO/);
+
+  const started = await startPersistedCodeRun({ project: data.root });
+  assert.equal(started.unit_id, "CODE-UNIT-DEMO");
+  assert.equal(started.unit.id, "CODE-UNIT-DEMO");
+});
+
+test("code:run:start exige que la unit persistida esté asignada a developer", async (t) => {
+  const data = await fixture("rol-persistido"); t.after(data.cleanup);
+  const { item, path } = await getWorkItem(data.root, "CODE-UNIT-DEMO");
+  item.assigned_role = null;
+  await writeFile(path, `${JSON.stringify(item, null, 2)}\n`, "utf8");
+  await assert.rejects(() => startCodeRun({ project: data.root, workItemId: item.id }),
+    /CODE-UNIT-ROLE-MISMATCH|CODE-RUN-WORK-ITEM-ROLE-INVALID/);
+});
+
 test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", async (t) => {
   const data = await fixture("exito"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   assert.equal(inicial.state, "DEVELOPING");
   assert.equal(inicial.round, 1);
   assert.equal(inicial.max_rounds, DEFAULT_MAX_ROUNDS);
@@ -145,9 +253,40 @@ test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", a
   assert.equal(ejecutor.calls.length, 1);
 });
 
+test("cada ronda exige claim y delegacion DISPATCHED del actor y rol exactos antes de transicionar", async (t) => {
+  const data = await fixture("actor-binding"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const developer = { project: data.root, id: inicial.unit_id, agentId: "dev-bound",
+    response: respuesta(["src/feature.mjs"]) };
+  await assert.rejects(() => rawRecordDeveloperRound(developer), /CODE-RUN-ACTOR-BINDING-REQUIRED/);
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "DEVELOPING");
+  await writeFile(join(data.root, "src", "feature.mjs"), "export const x = 1;\n", "utf8");
+  const devBinding = await actorBinding(data.root, inicial.unit_id, "dev-bound", "developer");
+  await assert.rejects(() => rawRecordDeveloperRound({ ...developer, ...devBinding, delegationId: "ajena" }),
+    /CODE-RUN-ACTOR-DELEGATION-INACTIVE/);
+  await rawRecordDeveloperRound({ ...developer, ...devBinding });
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
+
+  const audit = { project: data.root, id: inicial.unit_id, agentId: "aud-bound", checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso() };
+  await assert.rejects(() => rawAuditRound(audit), /CODE-RUN-ACTOR-BINDING-REQUIRED/);
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
+  const auditBinding = await actorBinding(data.root, inicial.unit_id, "aud-bound", "auditor");
+  await assert.rejects(() => rawAuditRound({ ...audit, ...auditBinding, claimId: "claim-ajeno" }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
+  await rawAuditRound({ ...audit, ...auditBinding });
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "COMPLETED");
+
+  const escalado = await fixture("actor-debug"); t.after(escalado.cleanup);
+  const { id } = await escalar(escalado.root, { maxRounds: 1 });
+  await openDebuggingTask({ project: escalado.root, id });
+  const diagnosis = { cause: "El contrato no se puede satisfacer con las rutas declaradas", minimal_reproduction: "ejecutar la prueba de aceptación sobre el arbol actual", proposed_change: "corregir la implementación dentro del write-set vigente" };
+  await assert.rejects(() => rawRecordDebuggerRound({ project: escalado.root, id, agentId: "dbg-bound", outcome: "FAILED", diagnosis }),
+    /CODE-RUN-ACTOR-BINDING-REQUIRED/);
+  assert.equal((await readCodeRun(escalado.root, id)).state, "DEBUGGING");
+});
+
 test("un FAIL devuelve la ronda al implementador con diff y reporte, sin la transcripcion anterior", async (t) => {
   const data = await fixture("reintento"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   const primera = await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   const resumenRonda1 = primera.rounds[0].developer.response.summary;
 
@@ -176,7 +315,7 @@ test("un FAIL devuelve la ronda al implementador con diff y reporte, sin la tran
 
 test("una violacion de alcance falla sin llegar a ejecutar el comando de aceptacion", async (t) => {
   const data = await fixture("alcance"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   await mkdir(join(data.root, "docs"), { recursive: true });
   const tras = await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "docs/NOTAS.md"]);
   assert.equal(tras.state, "AUDITING", "una infraccion va igualmente a auditoria, como fallo");
@@ -257,7 +396,7 @@ test("el debugger sigue sujeto al alcance salvo autorizacion explicita", async (
 
 test("el auditor rechaza un reporte vago o incompleto", async (t) => {
   const data = await fixture("reporte"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   const base = { project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutorFalso({ exitCode: 1 }) };
 
@@ -300,15 +439,15 @@ test("el maximo de rondas es un parametro y por defecto son tres", async (t) => 
   assert.equal(escalado.rounds.length, 2, "con dos rondas el segundo FAIL ya escala");
 
   const otro = await fixture("presupuesto-defecto"); t.after(otro.cleanup);
-  assert.equal((await startCodeRun({ project: otro.root, unit: unidad() })).max_rounds, 3);
-  await assert.rejects(() => startCodeRun({ project: otro.root, unit: unidad(), maxRounds: 11 }),
+  assert.equal((await startPersistedCodeRun({ project: otro.root })).max_rounds, 3);
+  await assert.rejects(() => startPersistedCodeRun({ project: otro.root, maxRounds: 11 }),
     /CODE-RUN-MAX-ROUNDS-INVALID/);
-  await assert.rejects(() => startCodeRun({ project: otro.root, unit: unidad() }), /CODE-RUN-ALREADY-ACTIVE/);
+  await assert.rejects(() => startPersistedCodeRun({ project: otro.root }), /CODE-RUN-ALREADY-ACTIVE/);
 });
 
 test("el log estructurado registra cada transicion y nunca lleva secretos", async (t) => {
   const data = await fixture("logs"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", model: "modelo-y",
     checkResults: [{ check: CHECK, status: "PASS" }],
@@ -360,7 +499,7 @@ test("la redaccion no deja pasar el token detras de Authorization: Bearer", asyn
 
   // Y el no-fuga se comprueba tambien sobre lo persistido, no solo sobre la funcion.
   const data = await fixture("bearer"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
     checkResults: [{ check: CHECK, status: "PASS" }],
@@ -377,7 +516,7 @@ test("la redaccion no deja pasar el token detras de Authorization: Bearer", asyn
 
 test("la redaccion cubre los supuestos y los cinco campos de detalle del auditor", async (t) => {
   const data = await fixture("redaccion-detalle"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   await writeFile(join(data.root, "src", "feature.mjs"), "export const x = 1;\n", "utf8");
   await recordDeveloperRound({ project: data.root, id: inicial.unit_id, agentId: "dev-1",
     response: {
@@ -431,7 +570,7 @@ test("reiniciar un run terminal archiva la evidencia anterior en vez de sobrescr
   assert.equal(anterior.state, "FAILED");
   assert.equal(anterior.rounds.length, 2);
 
-  const reiniciado = await startCodeRun({ project: data.root, unit: unidad() });
+  const reiniciado = await startPersistedCodeRun({ project: data.root });
   assert.equal(reiniciado.unit_id, id, "el documento sigue direccionado por unit_id");
   assert.notEqual(reiniciado.run_id, anterior.run_id);
   assert.equal(reiniciado.rounds.length, 0);
@@ -451,7 +590,7 @@ test("reiniciar un run terminal archiva la evidencia anterior en vez de sobrescr
   assert.match(reiniciado.transitions[0].reason, literal(`archive/${id}.${anterior.run_id}.json`));
 
   // Un run vivo sigue sin poder reiniciarse: archivar no relaja la guarda.
-  await assert.rejects(() => startCodeRun({ project: data.root, unit: unidad() }), /CODE-RUN-ALREADY-ACTIVE/);
+  await assert.rejects(() => startPersistedCodeRun({ project: data.root }), /CODE-RUN-ALREADY-ACTIVE/);
 });
 
 test("code:run:debug expone en la CLI la autorizacion de alcance del orquestador", async (t) => {
@@ -474,18 +613,21 @@ test("code:run:debug expone en la CLI la autorizacion de alcance del orquestador
   }), "utf8");
 
   const cli = (args) => spawnSync(process.execPath, [BINARIO, ...args], { cwd: data.root, encoding: "utf8" });
+  const binding = await actorBinding(data.root, id, "dbg-1", "debugger");
 
   const ayuda = cli(["--help"]);
   assert.equal(ayuda.status, 0);
   assert.match(ayuda.stdout, /code:run:debug .*--scope-authorization PATH/);
 
   const sin = cli(["code:run:debug", "--project", data.root, "--id", id, "--agent-id", "dbg-1",
+    "--claim-id", binding.claimId, "--delegation-id", binding.delegationId,
     "--outcome", "AUDITING", "--diagnosis", "diagnostico.json"]);
   assert.notEqual(sin.status, 0, "sin autorizacion el debugger sigue sujeto al alcance");
   assert.match(`${sin.stdout}${sin.stderr}`, /CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED/);
   assert.equal((await readCodeRun(data.root, id)).state, "DEBUGGING", "un rechazo no mueve el estado");
 
   const con = cli(["code:run:debug", "--project", data.root, "--id", id, "--agent-id", "dbg-1",
+    "--claim-id", binding.claimId, "--delegation-id", binding.delegationId,
     "--outcome", "AUDITING", "--diagnosis", "diagnostico.json",
     "--scope-authorization", "autorizacion.json"]);
   assert.equal(con.status, 0, `${con.stdout}${con.stderr}`);
@@ -546,7 +688,7 @@ test("la redaccion no filtra la credencial de ningun esquema de Authorization", 
 
   // Y el no-fuga se comprueba tambien sobre lo persistido y sobre el fallo sintetico.
   const data = await fixture("esquemas"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
     checkResults: [{ check: CHECK, status: "PASS" }],
@@ -571,7 +713,7 @@ test("la redaccion no filtra la credencial de ningun esquema de Authorization", 
 
 test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito", async (t) => {
   const data = await fixture("carrera"); t.after(data.cleanup);
-  const inicial = await startCodeRun({ project: data.root, unit: unidad() });
+  const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
 
   // El hueco real: `auditRound` lee el documento y ejecuta el comando de
@@ -588,11 +730,11 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
     return { exit_code: 0, stdout: "todo verde", stderr: "" };
   };
 
-  const lenta = auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-LENTO",
+  const lenta = auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
     checkResults: [{ check: CHECK, status: "PASS" }], runCommand: lento });
   await dentro;
 
-  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-RAPIDO",
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }) });
   assert.equal(fallado.state, "DEVELOPING");
   assert.equal(fallado.round, 2);
@@ -601,10 +743,10 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
 
   soltar();
   await assert.rejects(lenta, (error) => {
-    assert.match(error.message, /^CODE-RUN-ROUND-MOVED: /);
-    // El mensaje dice que ronda se audito y cual esta activa.
-    assert.match(error.message, /se calculó sobre run [^,]+, ronda 1 del implementador/);
-    assert.match(error.message, /la entrega activa ahora es run [^,]+, ronda 2 del implementador/);
+    // Al avanzar a developer, el claim del auditor deja de ser activo. La
+    // validación de actor ocurre antes de mirar la identidad de la ronda: el
+    // veredicto tardío no puede aterrizar sobre la nueva entrega.
+    assert.match(error.message, /^CODE-RUN-ACTOR-CLAIM-MISMATCH$/);
     return true;
   });
 
@@ -612,7 +754,7 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
   assert.equal(persistido.state, "AUDITING", "el veredicto viejo no cierra el run");
   assert.equal(persistido.round, 2);
   assert.equal(persistido.rounds[1].audit, null, "la ronda 2 no se queda con la auditoria de la ronda 1");
-  assert.equal(persistido.rounds[0].audit.agent_id, "aud-RAPIDO", "la ronda 1 conserva su propio veredicto");
+  assert.equal(persistido.rounds[0].audit.agent_id, "aud-1", "la ronda 1 conserva su propio veredicto");
   assert.equal(persistido.rounds[0].audit.result, "FAIL");
   assert.equal(persistido.transitions.some((entry) => entry.to === "COMPLETED"), false);
   // Ni auditoria parcial ni transicion: el rechazo tampoco deja evento en el log.
@@ -620,9 +762,9 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
   assert.equal(eventos.filter((entry) => entry.event === "audit-round").length, 1);
 
   // El auditor relee y audita la entrega que ahora esta activa; nada queda bloqueado.
-  const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-LENTO",
+  const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
     checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso() });
   assert.equal(cerrado.state, "COMPLETED");
-  assert.equal(cerrado.rounds[1].audit.agent_id, "aud-LENTO");
+  assert.equal(cerrado.rounds[1].audit.agent_id, "aud-1");
   assert.equal(cerrado.rounds[1].audit.result, "PASS");
 });

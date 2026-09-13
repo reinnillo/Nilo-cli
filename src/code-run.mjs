@@ -8,6 +8,7 @@ import { changedPaths, dirtyPaths, git } from "./git.mjs";
 import { parseCommand, runExecutionProposal } from "./execution.mjs";
 import { runtimeTiming } from "./telemetry.mjs";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "./code-unit.mjs";
+import { getWorkItem } from "./work-items.mjs";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -204,6 +205,33 @@ async function loadRun(root, id) {
 }
 
 /**
+ * Una ronda no se atribuye sólo al texto que el agente declara. El claim
+ * prueba que el actor conserva la responsabilidad de la unit y la delegación
+ * prueba que el orquestador realmente le encargó ese rol. Se consulta el
+ * estado vivo justo antes de mutar el run; una delegación completada o un
+ * claim vencido no autorizan una transición tardía.
+ */
+async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId }) {
+  if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
+    throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id");
+  }
+  const claim = await readJson(join(paths.claims, `${unitId}.json`)).catch(() => null);
+  if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
+    throw new Error("CODE-RUN-ACTOR-CLAIM-INACTIVE");
+  }
+  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.owner !== agentId || claim.role !== role) {
+    throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH");
+  }
+  const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
+  if (!delegation || delegation.status !== "DISPATCHED") throw new Error("CODE-RUN-ACTOR-DELEGATION-INACTIVE");
+  if (delegation.delegation_id !== delegationId || delegation.work_item_id !== unitId
+    || delegation.agent_id !== agentId || delegation.to_role !== role) {
+    throw new Error("CODE-RUN-ACTOR-DELEGATION-MISMATCH");
+  }
+  return { claim_id: claimId, delegation_id: delegationId, agent_id: agentId, role };
+}
+
+/**
  * Lee, muta y persiste bajo lock. El log se escribe después del documento para
  * que nunca anuncie un estado que no llegó a guardarse.
  */
@@ -230,12 +258,29 @@ function normalizeMaxRounds(value) {
   return value;
 }
 
-export async function startCodeRun({ project = ".", unit, unitPath, maxRounds, runId } = {}) {
+export async function startCodeRun({ project = ".", workItemId, unit, unitPath, maxRounds, runId } = {}) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  if (!unit && !unitPath) throw new Error("CODE-RUN-UNIT-REQUIRED: entrega --unit con la ruta de la unit de código");
-  const source = unit ?? (await readJson(underRoot(root, safeRelativePath(unitPath, "unit"))));
-  const validated = validateCodeUnit(source);
+  if (unit !== undefined || unitPath !== undefined) {
+    throw new Error("CODE-RUN-EXTERNAL-UNIT-FORBIDDEN: code:run:start solo acepta --id de un work-item persistido");
+  }
+  if (!workItemId) throw new Error("CODE-RUN-WORK-ITEM-REQUIRED: entrega --id de un work-item kind=code persistido");
+  const { item } = await getWorkItem(root, workItemId);
+  if (item.kind === undefined) {
+    throw new Error(`CODE-RUN-LEGACY-UNIT-REJECTED: ${workItemId} no declara kind=code ni code_unit persistido`);
+  }
+  if (item.kind !== "code") {
+    throw new Error(`CODE-RUN-WORK-ITEM-KIND-INVALID: ${workItemId} declara kind=${item.kind}; code:run exige kind=code`);
+  }
+  if (item.assigned_role !== "developer") {
+    throw new Error(`CODE-RUN-WORK-ITEM-ROLE-INVALID: ${workItemId} debe estar asignado a developer`);
+  }
+  // `getWorkItem` vuelve a validar el documento de disco. Se valida otra vez
+  // aquí para que este límite no dependa de que el lector cambie en el futuro.
+  const validated = validateCodeUnit(item.code_unit);
+  if (validated.id !== workItemId) {
+    throw new Error(`CODE-RUN-PERSISTED-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${workItemId})`);
+  }
   const rounds = normalizeMaxRounds(maxRounds);
   return withLock(paths.locks, "code-run", async () => {
     const path = runPath(paths, validated.id);
@@ -496,11 +541,12 @@ function assertDeveloperResponse(response) {
   };
 }
 
-export async function recordDeveloperRound({ project = ".", id, agentId, model = null, response, base, head } = {}) {
+export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response, base, head } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta agent_id");
   const normalized = assertDeveloperResponse(response);
-  return mutateRun(project, id, async ({ root, document, log }) => {
+  return mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEVELOPING", "recordDeveloperRound");
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId });
     // El prompt se re-renderiza aquí porque es una función determinista del
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
@@ -512,6 +558,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, model =
       round: document.round,
       developer: {
         agent_id: agentId,
+        claim_id: actor.claim_id,
+        delegation_id: actor.delegation_id,
         model,
         prompt: clip(redactSecrets(prompt)),
         prompt_sha256: sha256(prompt),
@@ -732,9 +780,12 @@ function buildEscalation(document) {
   };
 }
 
-export async function auditRound({ project = ".", id, agentId, model = null, checkResults, runCommand, proposal, approval } = {}) {
+export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand, proposal, approval } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
+  // Se comprueba antes de ejecutar la aceptación: un actor ajeno no puede
+  // gastar comandos ni producir evidencia para una ronda que no le pertenece.
+  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId });
   const document = await loadRun(root, id);
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
@@ -766,8 +817,9 @@ export async function auditRound({ project = ".", id, agentId, model = null, che
   const result = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0)
     ? "PASS" : "FAIL";
 
-  return mutateRun(project, id, async ({ document: current, log }) => {
+  return mutateRun(project, id, async ({ paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
+    const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId });
     const now = auditTarget(current);
     // El veredicto pertenece a la entrega sobre la que se calculó. Si el run
     // avanzó mientras corría el comando, se aborta antes de tocar el documento:
@@ -781,6 +833,8 @@ export async function auditRound({ project = ".", id, agentId, model = null, che
     const entry = now.entry;
     entry.audit = {
       agent_id: agentId,
+      claim_id: actor.claim_id,
+      delegation_id: actor.delegation_id,
       model,
       result,
       checks,
@@ -841,7 +895,7 @@ function assertScopeAuthorization(authorization) {
   };
 }
 
-export async function recordDebuggerRound({ project = ".", id, agentId, model = null, diagnosis, outcome,
+export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
   scopeAuthorization, base, head } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
   if (!["AUDITING", "FAILED", "COMPLETED"].includes(outcome)) {
@@ -849,11 +903,14 @@ export async function recordDebuggerRound({ project = ".", id, agentId, model = 
   }
   const value = assertDiagnosis(diagnosis);
   const authorization = assertScopeAuthorization(scopeAuthorization);
-  return mutateRun(project, id, async ({ root, document, log }) => {
+  return mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEBUGGING", "recordDebuggerRound");
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId });
     const entry = {
       index: document.debug_rounds.length + 1,
       agent_id: agentId,
+      claim_id: actor.claim_id,
+      delegation_id: actor.delegation_id,
       model,
       diagnosis: value,
       outcome,
