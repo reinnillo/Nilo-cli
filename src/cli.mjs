@@ -7,6 +7,7 @@ import { draftFeedback } from "./harness-feedback.mjs";
 import { exploreProject } from "./exploration.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
 import { buildConsumerStatus } from "./consumer-status.mjs";
+import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "./setup.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
 import { generateCurrent, readContext } from "./handoff.mjs";
 import { readHistory, recordHistory } from "./history.mjs";
@@ -44,6 +45,9 @@ const help = `Project Harness ${VERSION}
 
 Uso:
   project-harness init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--dry-run]
+  project-harness setup [--project PATH] [--scope local|global] [--prefix PATH] [--non-interactive] [--json]
+  project-harness setup:plan [--project PATH] [--scope local|global] [--prefix PATH] [--json]
+  project-harness setup:apply --plan FILE --action ACTION_ID --apply [--project PATH]
   project-harness mount [mismas opciones que init]
   project-harness docs:ensure [--project PATH] [--dry-run]
   project-harness doctor [--project PATH]
@@ -184,8 +188,13 @@ function parseArgs(args) {
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
+    else if (arg === "--non-interactive") options.nonInteractive = true;
+    else if (arg === "--json") options.json = true;
     else if (arg === "--apply") options.apply = true;
     else if (arg === "--project") options.project = args[++index];
+    else if (arg === "--prefix") options.prefix = args[++index];
+    else if (arg === "--plan") options.plan = args[++index];
+    else if (arg === "--action") options.action = args[++index];
     else if (arg === "--name") options.name = args[++index];
     else if (arg === "--mode") options.mode = args[++index];
     else if (arg === "--provider") options.provider = args[++index];
@@ -351,6 +360,39 @@ export async function runCli(args) {
     const plan = await buildInstallPlan(options);
     const result = await applyInstallPlan(plan, options);
     printInstall(plan, result);
+    return;
+  }
+
+  if (command === "setup:plan") {
+    if (options.scope === "global" && options.project) throw new Error("SCOPE_INVALID");
+    const assessment = await inspectSetupEnvironment({ project: options.project, requestedScope: options.scope, prefix: options.prefix });
+    const plan = buildSetupPlan(assessment, { scope: options.scope, prefix: options.prefix });
+    printJson(plan);
+    return;
+  }
+
+  if (command === "setup:apply") {
+    if (!options.plan) throw new Error("PLAN_INVALID");
+    let plan;
+    try { plan = JSON.parse(await readFile(resolve(options.plan), "utf8")); }
+    catch { throw new Error("PLAN_INVALID"); }
+    printJson(await applySetupAction({ plan, project: options.project, actionId: options.action, apply: options.apply }));
+    return;
+  }
+
+  if (command === "setup") {
+    if (options.scope === "global" && options.project) throw new Error("SCOPE_INVALID");
+    if (options.nonInteractive) {
+      const selectedScope = options.scope ?? (options.project ? "local" : undefined);
+      const assessment = await inspectSetupEnvironment({ project: options.project, requestedScope: selectedScope, prefix: options.prefix });
+      let plan;
+      try { plan = buildSetupPlan(assessment, { scope: selectedScope, prefix: options.prefix }); }
+      catch (error) { printJson({ code: error.code ?? "SCOPE_INVALID", completed: [], skipped: [], cancelled: [], failed: [], next_steps: [] }); process.exitCode = 1; return; }
+      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED" });
+      process.exitCode = 1;
+      return;
+    }
+    printJson(await runInteractiveSetup({ project: options.project, scope: options.scope, prefix: options.prefix }));
     return;
   }
 
