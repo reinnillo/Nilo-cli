@@ -4,20 +4,20 @@
   "authority_root": ".",
   "knowledge_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "entries": 0,
-  "work_item_id": "CODE-RUN-ACTOR-BINDING",
+  "work_item_id": "CONSUMER-FLOW-ALIGNMENT",
   "retrieved_references": [],
   "role": "orchestrator",
   "max_bytes": 65536,
-  "context_bytes": 2493,
+  "context_bytes": 2494,
   "included_active": [],
   "omitted_active": [],
   "included_facts": [],
   "facts_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-  "context_sha256": "bd3aede629d2889d9588721bc6ac31f37d39aaba5ba640cfbb82db1cfbc7bce1",
+  "context_sha256": "bb617a40b6af9292413492da76bab36aab79e76b79226b6af65099a17752902f",
   "evidence_candidates": [],
   "authority_conflicts": [],
   "storage_open_records": [
     "SIG-20260905-9cb5dbd2"
   ],
-  "generated_at": "2026-09-14T06:41:26.994Z"
+  "generated_at": "2026-09-14T07:18:08.721Z"
 }

@@ -210,16 +210,29 @@ async function loadRun(root, id) {
  * prueba que el orquestador realmente le encargó ese rol. Se consulta el
  * estado vivo justo antes de mutar el run; una delegación completada o un
  * claim vencido no autorizan una transición tardía.
+ *
+ * El claim persiste durante TODO el ciclo developer → auditor → debugger,
+ * siempre con el assigned_role de la unit (normalmente "developer" para code units).
+ * Lo que cambia por fase es la delegación (to_role). Por eso comparamos claim.role
+ * contra assigned_role, no contra role (que es la fase actual).
+ *
+ * El owner del claim es el agente que lo creó (normalmente el developer), pero
+ * la delegación autoriza a otros agentes a usar el mismo claim. No verificamos
+ * que claim.owner === agentId, porque la delegación es lo que autoriza al agente
+ * actual. El owner solo importa para revocación.
  */
-async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId }) {
+async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole }) {
   if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
     throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id");
+  }
+  if (!usefulText(assignedRole, 1)) {
+    throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: falta assignedRole");
   }
   const claim = await readJson(join(paths.claims, `${unitId}.json`)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
     throw new Error("CODE-RUN-ACTOR-CLAIM-INACTIVE");
   }
-  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.owner !== agentId || claim.role !== role) {
+  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== assignedRole) {
     throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH");
   }
   const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
@@ -546,7 +559,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
   const normalized = assertDeveloperResponse(response);
   return mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEVELOPING", "recordDeveloperRound");
-    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId });
+    const { item } = await getWorkItem(root, document.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
     // El prompt se re-renderiza aquí porque es una función determinista del
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
@@ -785,7 +799,8 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const root = await resolveProject(project);
   // Se comprueba antes de ejecutar la aceptación: un actor ajeno no puede
   // gastar comandos ni producir evidencia para una ronda que no le pertenece.
-  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId });
+  const { item } = await getWorkItem(root, id);
+  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId, assignedRole: item.assigned_role });
   const document = await loadRun(root, id);
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
@@ -817,9 +832,10 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const result = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0)
     ? "PASS" : "FAIL";
 
-  return mutateRun(project, id, async ({ paths, document: current, log }) => {
+  return mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
-    const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId });
+    const { item } = await getWorkItem(root, current.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId, assignedRole: item.assigned_role });
     const now = auditTarget(current);
     // El veredicto pertenece a la entrega sobre la que se calculó. Si el run
     // avanzó mientras corría el comando, se aborta antes de tocar el documento:
@@ -905,7 +921,8 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
   const authorization = assertScopeAuthorization(scopeAuthorization);
   return mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEBUGGING", "recordDebuggerRound");
-    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId });
+    const { item } = await getWorkItem(root, document.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId, assignedRole: item.assigned_role });
     const entry = {
       index: document.debug_rounds.length + 1,
       agent_id: agentId,

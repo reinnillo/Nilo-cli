@@ -1,13 +1,13 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-09-14T06:11:27.095Z",
+  "updated_at": "2026-09-14T07:18:08.330Z",
   "project": {
     "name": "Project Harness"
   },
   "adoption_mode": "observe",
   "status": "IN_PROGRESS",
-  "goal": "Vincular rondas de código a claims y delegaciones.",
+  "goal": "Alinear el flujo único de código para consumidores.",
   "human_gate": null,
-  "work_item_id": "CODE-RUN-ACTOR-BINDING"
+  "work_item_id": "CONSUMER-FLOW-ALIGNMENT"
 }
