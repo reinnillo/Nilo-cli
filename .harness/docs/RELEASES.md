@@ -7,14 +7,15 @@ OWNER: Project Harness
 LAST-VERIFIED: 2026-09-13
 ```
 
-## Candidato local 2.10.4
+## v2.10.4 — publicado
 
-- `v2.10.4` es un candidato local pendiente de tag y GitHub Release.
+- `v2.10.4` está tageado y con GitHub Release sobre `a26be76`, publicado el
+  `2026-09-14T03:02:30Z` por `reinnillo`; no es draft ni prerelease.
 - `work-plan.json` pasa a ser un manifiesto de ids de iniciativa; el árbol curado
   (phases/sessions/blocks/units) vive en `queue/<id>/initiative.json`, que deja de
   regenerarse en cada build del índice y pasa a ser autoritativo.
-- Su tarball y checksum se generan y verifican localmente antes de cualquier
-  publicación. Esta entrada no afirma un release remoto.
+- Assets: `portable-project-harness-2.10.4.tgz` (207736 bytes,
+  `e6dc8f91417633ed877097379e0e6e8dd4a3edf93b04439b974e7bd5e76ee72e`) y su `.sha256`.
 
 ## v2.10.3 — publicado
 

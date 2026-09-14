@@ -26,7 +26,7 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
-## 2.10.4 — candidato de release
+## 2.10.4 — publicado
 
 **`work-plan.json` deja de cargar el árbol completo de la iniciativa y pasa a ser un manifiesto de ids.**
 El árbol curado (phases/sessions/blocks/units) de cada iniciativa vive y se autoriza en

@@ -9,13 +9,14 @@ LAST-VERIFIED: 2026-09-13
 
 ## Estado publicado
 
-- `v2.10.4` está preparado localmente como candidato de patch, sin tag ni GitHub Release. `work-plan.json`
-  pasa a ser un manifiesto de ids de iniciativa; el árbol curado vive en `queue/<id>/initiative.json`, que
-  deja de regenerarse y pasa a ser autoritativo. Hasta publicar ese corte, `v2.10.3` sigue siendo el último
-  release verificable para consumidores.
-- El último release publicado es `v2.10.3`, con tag y GitHub Release sobre `53a8e80`; no es draft ni
-  prerelease. Refuerza la frontera productor → consumidor del artefacto distribuido. Este documento no
-  reflejaba ese release hasta ahora porque su commit no siguió la convención `release: X` habitual.
+- El último release publicado es `v2.10.4`, con tag y GitHub Release sobre `a26be76`; no es draft ni
+  prerelease. `work-plan.json` pasa a ser un manifiesto de ids de iniciativa; el árbol curado vive en
+  `queue/<id>/initiative.json`, que deja de regenerarse en cada build del índice y pasa a ser autoritativo.
+- El release adjunta `portable-project-harness-2.10.4.tgz` (207736 bytes) y su `.sha256`. SHA-256:
+  `e6dc8f91417633ed877097379e0e6e8dd4a3edf93b04439b974e7bd5e76ee72e`.
+- `v2.10.3` es histórico e inmutable, con tag y GitHub Release sobre `53a8e80`. Refuerza la frontera
+  productor → consumidor del artefacto distribuido. Este documento no reflejaba ese release hasta la
+  publicación de `v2.10.4` porque su commit no siguió la convención `release: X` habitual.
 - `v2.10.2` es histórico e inmutable, con tag y GitHub Release sobre `66c4a8e`. Incluye Units de código
   persistidas obligatorias, rechazo de entrada legacy/externa y atribución de cada ronda a claim y
   delegación `DISPATCHED` del rol correspondiente.
