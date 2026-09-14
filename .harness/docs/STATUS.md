@@ -52,6 +52,21 @@ LAST-VERIFIED: 2026-09-13
 - La capa `code:*` persiste un flujo developer → auditor → debugger con unit de código, alcance,
   contrato, rondas y evidencia estructurada. `v2.10.2` inicia sólo desde la Unit persistida y
   exige claim/delegación activa antes de cada transición.
+- `requireRoundActor` (`src/code-run.mjs`) compara el claim contra el `assigned_role` real de la
+  unit, no contra el rol de la fase actual; el mismo claim persiste durante todo el ciclo y la
+  identidad/autorización por fase la garantiza la delegación (`agent_id`+`to_role`+`DISPATCHED`).
+  Corrige el bug que impedía siempre completar `code:run:audit`/`code:run:debug` (2026-09-14).
+- `src/claims.mjs` (`allowedRole`) sigue teniendo el mismo patrón de bug sin corregir para units con
+  `assigned_role: auditor` planeadas para verificación pura: no pueden reclamarse desde `READY`
+  (ver `FB-20260914-2c730590`). Cerrarlas hoy exige verificación y evidencia directa del
+  orquestador, documentada explícitamente, en vez del ciclo claim→history normal.
+- El propietario decidió (2026-09-14) que el próximo release del Harness será **3.0.0**, no 2.10.5:
+  el trabajo de la sesión `HARNESS-NEXT-UPGRADE` (status API, dashboard, instalador, fix de
+  `code:run`) se considera mayor que un parche, y previsiblemente incluirá el renombrado de marca
+  (`HUPGRADE-BRAND-SYSTEM`/`HUPGRADE-BRAND-MIGRATION`, bloqueadas por `human_gate` en espera del
+  nombre final — ver `.harness/docs/BRAND_DISCOVERY.md` y `BRAND_DISCOVERY_2.md`). La unit
+  `HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3` quedó obsoleta (2.10.3 y 2.10.4 ya publicados) y
+  su retiro/redirección a 3.0.0 queda pendiente hasta que se decida el nombre.
 
 ## Límites conocidos
 

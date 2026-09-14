@@ -1,0 +1,33 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "HUPGRADE-BRAND-DISCOVERY-2",
+  "goal": "Proponer una segunda tanda de nombres de una palabra, cortos y pronunciables en ingles (estilo Vercel, Docker, Vite), como alternativa a la primera tanda de BRAND_DISCOVERY.md que uso terminologia de arneria hispana poco reconocible en ingles; verificar colision real en npm/GitHub; sin seleccionar la opcion final",
+  "kind": "general",
+  "status": "IN_PROGRESS",
+  "risk": "medium",
+  "read_set": [
+    ".harness/docs/**",
+    "README.md",
+    "package.json"
+  ],
+  "write_set": [
+    ".harness/docs/**"
+  ],
+  "acceptance": [
+    "La propuesta contiene al menos 5 opciones cortas y pronunciables en inglés, con riesgos de colisión verificados en npm/GitHub y compatibilidad como nombre de paquete/comando.",
+    "No afirma un nombre final sin decisión del propietario.",
+    "Incluye recomendación para nombres de paquetes y comandos."
+  ],
+  "tests": [
+    "node ./bin/project-harness.mjs validate --project . --scope integrity"
+  ],
+  "relations": [],
+  "assigned_role": "architect",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-14T08:27:08.412Z",
+  "updated_at": "2026-09-14T08:27:35.416Z",
+  "code_unit": null
+}
