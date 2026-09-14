@@ -1,0 +1,34 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "HUPGRADE-AUDITOR-CLAIM-BINDING-PLAN",
+  "goal": "Planificar una corrección crítica y acotada para permitir claim y cierre independiente de auditor en units asignadas a developer, sin debilitar identidad, delegación o autorización.",
+  "kind": "general",
+  "status": "AWAITING_ORCHESTRATOR",
+  "risk": "critical",
+  "read_set": [
+    ".harness/work/**",
+    "src/claims.mjs",
+    "src/code-run.mjs",
+    "test/**"
+  ],
+  "write_set": [
+    ".harness/work/**"
+  ],
+  "acceptance": [
+    "La unit resultante restringe el cambio a la semántica de claim/roles y a pruebas directas.",
+    "La corrección conserva la prohibición de que un developer se audite a sí mismo."
+  ],
+  "tests": [
+    "node ./bin/nilo.mjs work:definition-report --project .",
+    "node --test test/code-run.test.mjs"
+  ],
+  "relations": [],
+  "assigned_role": "planner",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-14T14:50:53.231Z",
+  "updated_at": "2026-09-14T14:54:51.303Z",
+  "code_unit": null
+}

@@ -151,6 +151,7 @@
   "relations": [],
   "assigned_role": "developer",
   "depends_on": [
+    "HUPGRADE-AUDITOR-CLAIM-BINDING",
     "HUPGRADE-BRAND-SYSTEM"
   ],
   "security": null,

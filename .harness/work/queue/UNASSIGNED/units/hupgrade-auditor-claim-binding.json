@@ -1,0 +1,125 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "HUPGRADE-AUDITOR-CLAIM-BINDING",
+  "goal": "Permitir claim de auditor independiente en AWAITING_AUDIT para units asignadas a developer, sin debilitar identidad, delegación ni autorización.",
+  "kind": "code",
+  "code_unit": {
+    "id": "HUPGRADE-AUDITOR-CLAIM-BINDING",
+    "title": "Permitir claim de auditor independiente en AWAITING_AUDIT",
+    "objective": {
+      "outcome": "Una unit de código asignada a developer y en AWAITING_AUDIT puede ser reclamada y cerrada por un auditor independiente, sin convertir al auditor en developer ni permitir que el developer certifique su propio candidato.",
+      "non_goals": [
+        "Cambiar la autorización de ejecución externa, Quality Plan o cierre general.",
+        "Permitir que developer y auditor usen la misma identidad.",
+        "Relajar la comprobación de claim, rol o delegación del ciclo code:run.",
+        "Cambiar la autorización de ejecución externa, Quality Plan o cierre general fuera de la validación de actor de auditoría."
+      ]
+    },
+    "scope": {
+      "read_paths": [
+        "src/claims.mjs",
+        "src/code-run.mjs",
+        "src/history.mjs",
+        "test/claims.test.mjs",
+        "test/code-run.test.mjs"
+      ],
+      "write_paths": [
+        "src/claims.mjs",
+        "src/code-run.mjs",
+        "test/claims.test.mjs",
+        "test/code-run.test.mjs"
+      ],
+      "forbidden_paths": [
+        "src/execution.mjs",
+        "src/agents.mjs",
+        "src/close.mjs"
+      ],
+      "max_files_changed": 4
+    },
+    "contract": {
+      "inputs": [
+        "Unit asignada a developer en estado AWAITING_AUDIT",
+        "Claim activo nuevo de rol auditor solicitado en AWAITING_AUDIT",
+        "Historial de productor developer y su identidad",
+        "Delegación activa del auditor cuando se ejecute code:run:audit"
+      ],
+      "outputs": [
+        "Claim de rol auditor válido únicamente para la fase AWAITING_AUDIT",
+        "Ciclo normal developer → AWAITING_AUDIT → auditor independiente, con actor de auditoría ligado a claim.owner"
+      ],
+      "invariants": [
+        "Una unit READY o IN_PROGRESS sigue exigiendo su assigned_role; auditor no puede reclamarla antes de AWAITING_AUDIT.",
+        "Una unit AWAITING_AUDIT sólo admite un claim con role auditor; el claim developer heredado no puede autorizar la auditoría.",
+        "El owner del claim auditor debe diferir del agent_id del productor developer obtenido del history de la unit.",
+        "Durante code:run:audit, requireRoundActor exige claim.owner igual a agentId y claim.role auditor, además de delegación DISPATCHED cuyo agent_id y to_role sean los del auditor."
+      ],
+      "edge_cases": [
+        "Developer intenta ejecutar code:run:audit usando su claim heredado de developer.",
+        "Auditor con la misma identidad que el productor registrado en history intenta reclamar o certificar.",
+        "agentId de auditoría no coincide con claim.owner, o claim.role no es auditor.",
+        "Delegación de otro agent_id, rol distinto o estado no DISPATCHED; claim vencido o de otra unit."
+      ]
+    },
+    "implementation_guidance": {
+      "required": [
+        "Permitir src/code-run.mjs exclusivamente para ligar requireRoundActor de audit a claim.owner=agentId y claim.role=auditor.",
+        "Hacer explícita y testeable la distinción entre el rol productor developer y el claim auditor autorizado por AWAITING_AUDIT.",
+        "Derivar la identidad del productor del history de la unit y conservar fail-closed para toda combinación no declarada de estado, rol, claim, identidad o delegación.",
+        "Añadir prueba de ciclo normal y pruebas negativas para claim heredado developer, owner/agentId, rol, identidad y delegación."
+      ],
+      "forbidden": [
+        "Aceptar auditoría por fallback de owner o agent_id.",
+        "Aceptar delegación COMPLETED o de otra unit.",
+        "Permitir que un claim developer heredado autorice code:run:audit o que el developer se autoaudite.",
+        "Cambiar el assigned_role de la unit para rodear la autorización."
+      ],
+      "references": [
+        "src/claims.mjs",
+        "src/code-run.mjs",
+        "test/claims.test.mjs",
+        "test/code-run.test.mjs"
+      ]
+    },
+    "acceptance": {
+      "checks": [
+        "Un auditor con claim.role auditor reclama una unit developer en AWAITING_AUDIT, su claim.owner coincide con agentId de auditoría y su identidad difiere del productor developer registrado en history.",
+        "El claim developer heredado, auditor con identidad del productor, claim.owner distinto de agentId, claim.role incorrecto, claim inválido/vencido y delegación no DISPATCHED o ajena fallan antes de certificar o transicionar.",
+        "El flujo READY/IN_PROGRESS sigue restringido al assigned_role y la autorización de ejecución externa no cambia.",
+        "El diff sólo contiene src/claims.mjs, src/code-run.mjs, test/claims.test.mjs y test/code-run.test.mjs."
+      ],
+      "test_command": "node --test test/claims.test.mjs test/code-run.test.mjs"
+    }
+  },
+  "status": "IN_PROGRESS",
+  "risk": "critical",
+  "read_set": [
+    "src/claims.mjs",
+    "src/code-run.mjs",
+    "src/history.mjs",
+    "test/claims.test.mjs",
+    "test/code-run.test.mjs"
+  ],
+  "write_set": [
+    "src/claims.mjs",
+    "src/code-run.mjs",
+    "test/claims.test.mjs",
+    "test/code-run.test.mjs"
+  ],
+  "acceptance": [
+    "Un auditor con claim.role auditor reclama una unit developer en AWAITING_AUDIT, su claim.owner coincide con agentId de auditoría y su identidad difiere del productor developer registrado en history.",
+    "El claim developer heredado, auditor con identidad del productor, claim.owner distinto de agentId, claim.role incorrecto, claim inválido/vencido y delegación no DISPATCHED o ajena fallan antes de certificar o transicionar.",
+    "El flujo READY/IN_PROGRESS sigue restringido al assigned_role y la autorización de ejecución externa no cambia.",
+    "El diff sólo contiene src/claims.mjs, src/code-run.mjs, test/claims.test.mjs y test/code-run.test.mjs."
+  ],
+  "tests": [
+    "node --test test/claims.test.mjs test/code-run.test.mjs"
+  ],
+  "relations": [],
+  "assigned_role": "developer",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-14T14:53:41.541Z",
+  "updated_at": "2026-09-14T15:02:36.106Z"
+}
