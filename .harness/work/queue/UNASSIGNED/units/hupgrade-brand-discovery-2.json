@@ -4,7 +4,7 @@
   "id": "HUPGRADE-BRAND-DISCOVERY-2",
   "goal": "Proponer una segunda tanda de nombres de una palabra, cortos y pronunciables en ingles (estilo Vercel, Docker, Vite), como alternativa a la primera tanda de BRAND_DISCOVERY.md que uso terminologia de arneria hispana poco reconocible en ingles; verificar colision real en npm/GitHub; sin seleccionar la opcion final",
   "kind": "general",
-  "status": "IN_PROGRESS",
+  "status": "DONE",
   "risk": "medium",
   "read_set": [
     ".harness/docs/**",
@@ -28,6 +28,6 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-14T08:27:08.412Z",
-  "updated_at": "2026-09-14T08:27:35.416Z",
+  "updated_at": "2026-09-14T08:35:55.448Z",
   "code_unit": null
 }

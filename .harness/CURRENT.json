@@ -1,7 +1,7 @@
 {
   "$schema": "./schema/current.schema.json",
   "schema_version": "1.0.0",
-  "updated_at": "2026-09-14T08:27:35.497Z",
+  "updated_at": "2026-09-14T08:36:14.995Z",
   "project": {
     "name": "Project Harness"
   },
