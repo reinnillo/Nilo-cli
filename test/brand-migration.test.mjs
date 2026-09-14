@@ -36,7 +36,7 @@ test("el símbolo canónico es una garza geométrica sin letras ni efectos", asy
   assert.match(await readFile(join(root, "README.md"), "utf8"), /assets\/nilo-heron\.svg/);
 });
 
-test("las superficies activas no conservan la identidad heredada fuera de los IDs de schema", async () => {
+test("las superficies activas no conservan la identidad heredada", async () => {
   const roots = ["AGENTS.md", "CLAUDE.md", "README.md", "package.json", "package-lock.json", "bin", "src", "templates", "skills"];
   const files = (await Promise.all(roots.map(async (entry) => {
     const path = join(root, entry);
@@ -48,9 +48,54 @@ test("las superficies activas no conservan la identidad heredada fuera de los ID
     const text = await readFile(path, "utf8");
     for (const [index, line] of text.split(/\r?\n/).entries()) {
       if (!line.includes(legacy) && !line.includes(legacyProduct)) continue;
-      const schemaId = /\"\$id\"\s*:\s*\"https:\/\/project-harness\.dev\/schema\//.test(line);
-      if (!schemaId) violations.push(`${relative(root, path)}:${index + 1}`);
+      violations.push(`${relative(root, path)}:${index + 1}`);
     }
   }
   assert.deepEqual(violations, []);
+});
+
+test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async () => {
+  const schemaDir = join(root, "templates", "harness");
+  const expected = {
+    "agent-session.schema.json": "agent-session-1.0.0",
+    "backup-manifest.schema.json": "backup-manifest-2.0.1",
+    "code-unit.schema.json": "code-unit-1.0.0",
+    "config.schema.json": "config-2.1.0",
+    "connector-catalog.schema.json": "connector-catalog-2.0.0",
+    "consumer-status.schema.json": "consumer-status-1.0.0",
+    "current.schema.json": "current-1.0.0",
+    "delegation.schema.json": "delegation-1.0.0",
+    "execution-approval.schema.json": "execution-approval-2.0.1",
+    "execution-proposal.schema.json": "execution-proposal-2.0.0",
+    "finding-verification.schema.json": "finding-verification-1.0.0",
+    "finding.schema.json": "finding-1.4.0",
+    "initiative-plan.schema.json": "initiative-plan-1.0.0",
+    "knowledge-catalog.schema.json": "knowledge-catalog-2.0.0",
+    "knowledge-facts.schema.json": "knowledge-facts-2.1.0",
+    "knowledge.schema.json": "knowledge-2.0.0",
+    "quality-plan.schema.json": "quality-plan-2.0.0-adaptive-1.4",
+    "role-catalog.schema.json": "role-catalog-2.0.0",
+    "security-authorization.schema.json": "security-authorization-1.2.0",
+    "skill-catalog.schema.json": "skill-catalog-1.0.0",
+    "storage-config.schema.json": "storage-config-2.0.1",
+    "storage-record.schema.json": "storage-record-2.0.0",
+    "telemetry.schema.json": "telemetry-1.4.0",
+    "usage-event.schema.json": "usage-event-1.0.0",
+    "validation-justification.schema.json": "validation-justification-1.3.0",
+    "work-item.schema.json": "work-item-1.3.0",
+    "work-plan.schema.json": "work-plan-3.0.0",
+  };
+  const schemaFiles = (await readdir(schemaDir)).filter((name) => name.endsWith(".schema.json")).sort();
+  assert.deepEqual(schemaFiles, Object.keys(expected).sort());
+
+  const ids = [];
+  for (const name of schemaFiles) {
+    const schema = JSON.parse(await readFile(join(schemaDir, name), "utf8"));
+    const id = `urn:nilo:schema:${expected[name]}`;
+    assert.equal(schema.$id, id, name);
+    assert.ok(!id.endsWith(".json"), name);
+    assert.ok(!id.includes("://"), name);
+    ids.push(id);
+  }
+  assert.equal(new Set(ids).size, ids.length);
 });

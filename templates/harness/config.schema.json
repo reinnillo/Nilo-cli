@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/config-2.1.0.json",
+  "$id": "urn:nilo:schema:config-2.1.0",
   "title": "Nilo configuration",
   "type": "object",
   "additionalProperties": false,

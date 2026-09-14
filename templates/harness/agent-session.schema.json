@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/agent-session-1.0.0.json",
+  "$id": "urn:nilo:schema:agent-session-1.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "session_id", "provider", "default_role", "status", "project", "knowledge_mode", "work_item_id", "work_item_status", "risk", "conflicts", "supports_subagents", "fallback", "execution_enforcement", "connector_inventory", "role_matrix", "role_count", "started_at"],

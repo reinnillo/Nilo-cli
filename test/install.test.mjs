@@ -49,9 +49,9 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.equal(workItemSchema.properties.code_unit.$ref, "./code-unit.schema.json");
   assert.deepEqual(workItemSchema.allOf[0].then.required, ["code_unit"]);
   const codeUnitSchema = JSON.parse(await readFile(join(root, ".harness", "schema", "code-unit.schema.json"), "utf8"));
-  assert.equal(codeUnitSchema.$id, `https://${["project", "harness"].join("-")}.dev/schema/code-unit-1.0.0.json`);
+  assert.equal(codeUnitSchema.$id, "urn:nilo:schema:code-unit-1.0.0");
   const consumerStatusSchema = JSON.parse(await readFile(join(root, ".harness", "schema", "consumer-status.schema.json"), "utf8"));
-  assert.equal(consumerStatusSchema.$id, `https://${["project", "harness"].join("-")}.dev/schema/consumer-status-1.0.0.json`);
+  assert.equal(consumerStatusSchema.$id, "urn:nilo:schema:consumer-status-1.0.0");
   assert.deepEqual(codeUnitSchema.required, ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"]);
   // Un proyecto cualquiera no recibe el auto-test del Harness: su comando no
   // existiría allí y la selección del plan es por categoría, no por scope.

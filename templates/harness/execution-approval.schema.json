@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/execution-approval-2.0.1.json",
+  "$id": "urn:nilo:schema:execution-approval-2.0.1",
   "type": "object",
   "required": ["schema_version", "approval_id", "approved_by", "approved_at", "expires_at", "single_use", "status", "used_at", "run_id", "approval_sha256"],
   "properties": {

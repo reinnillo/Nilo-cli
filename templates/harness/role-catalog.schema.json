@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/role-catalog-2.0.0.json",
+  "$id": "urn:nilo:schema:role-catalog-2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "default_role", "roles"],

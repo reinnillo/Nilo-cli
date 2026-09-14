@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/knowledge-facts-2.1.0.json",
+  "$id": "urn:nilo:schema:knowledge-facts-2.1.0",
   "type": "object", "additionalProperties": false,
   "required": ["schema_version", "generation", "facts"],
   "properties": {

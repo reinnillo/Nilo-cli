@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/storage-config-2.0.1.json",
+  "$id": "urn:nilo:schema:storage-config-2.0.1",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "scope", "intake", "investigation", "limits", "automation", "retention"],

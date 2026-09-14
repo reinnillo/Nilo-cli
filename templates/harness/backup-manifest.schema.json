@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/backup-manifest-2.0.1.json",
+  "$id": "urn:nilo:schema:backup-manifest-2.0.1",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "backup_id", "project", "mode", "authority_roots", "migration_plan_sha256", "created_at", "entries", "manifest_sha256"],

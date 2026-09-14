@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/validation-justification-1.3.0.json",
+  "$id": "urn:nilo:schema:validation-justification-1.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": ["validation_id", "reason", "candidate_evidence", "risk_if_skipped", "related_to_diff"],

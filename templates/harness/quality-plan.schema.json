@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/quality-plan-2.0.0-adaptive-1.4.json",
+  "$id": "urn:nilo:schema:quality-plan-2.0.0-adaptive-1.4",
   "type": "object",
   "required": ["schema_version", "work_item_id", "risk", "changed_files", "affected_packages", "affected_workspaces", "workspace_graph", "validation_surface", "evidence_context", "required", "recommended", "prohibited_unless_justified", "revalidation", "validation_budget", "plan_sha256"],
   "properties": {

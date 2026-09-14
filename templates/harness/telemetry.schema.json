@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/telemetry-1.4.0.json",
+  "$id": "urn:nilo:schema:telemetry-1.4.0",
   "type": "object",
   "required": ["schema_version", "work_item_id", "events"],
   "properties": {

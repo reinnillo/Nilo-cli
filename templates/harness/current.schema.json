@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/current-1.0.0.json",
+  "$id": "urn:nilo:schema:current-1.0.0",
   "title": "Nilo current work",
   "type": "object",
   "additionalProperties": false,

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://project-harness.dev/schema/delegation-1.0.0.json",
+  "$id": "urn:nilo:schema:delegation-1.0.0",
   "type": "object",
   "required": ["schema_version", "delegation_id", "session_id", "work_item_id", "from_role", "to_role", "agent_id", "mode", "objective", "status", "dispatched_at"],
   "properties": {
