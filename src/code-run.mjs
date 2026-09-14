@@ -211,17 +211,11 @@ async function loadRun(root, id) {
  * estado vivo justo antes de mutar el run; una delegación completada o un
  * claim vencido no autorizan una transición tardía.
  *
- * El claim persiste durante TODO el ciclo developer → auditor → debugger,
- * siempre con el assigned_role de la unit (normalmente "developer" para code units).
- * Lo que cambia por fase es la delegación (to_role). Por eso comparamos claim.role
- * contra assigned_role, no contra role (que es la fase actual).
- *
- * El owner del claim es el agente que lo creó (normalmente el developer), pero
- * la delegación autoriza a otros agentes a usar el mismo claim. No verificamos
- * que claim.owner === agentId, porque la delegación es lo que autoriza al agente
- * actual. El owner solo importa para revocación.
+ * El desarrollo conserva el claim del rol asignado a la unit. La auditoría es
+ * distinta: requiere un claim nuevo de auditor y liga su owner al agent_id que
+ * certifica, además de la delegación DISPATCHED de esa fase.
  */
-async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole }) {
+async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole, requireClaimOwner = false }) {
   if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
     throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id");
   }
@@ -232,7 +226,8 @@ async function requireRoundActor(paths, { unitId, agentId, role, claimId, delega
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
     throw new Error("CODE-RUN-ACTOR-CLAIM-INACTIVE");
   }
-  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== assignedRole) {
+  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole
+    || (requireClaimOwner && claim.owner !== agentId)) {
     throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH");
   }
   const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
@@ -800,7 +795,8 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // Se comprueba antes de ejecutar la aceptación: un actor ajeno no puede
   // gastar comandos ni producir evidencia para una ronda que no le pertenece.
   const { item } = await getWorkItem(root, id);
-  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId, assignedRole: item.assigned_role });
+  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId,
+    assignedRole: item.assigned_role, claimRole: "auditor", requireClaimOwner: true });
   const document = await loadRun(root, id);
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
@@ -834,8 +830,6 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
 
   return mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
-    const { item } = await getWorkItem(root, current.unit_id);
-    const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId, assignedRole: item.assigned_role });
     const now = auditTarget(current);
     // El veredicto pertenece a la entrega sobre la que se calculó. Si el run
     // avanzó mientras corría el comando, se aborta antes de tocar el documento:
@@ -846,6 +840,9 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       throw new Error(`CODE-RUN-ROUND-MOVED: la auditoría se calculó sobre ${describeIdentity(audited)} `
         + `y la entrega activa ahora es ${describeIdentity(active)}; no se escribió nada`);
     }
+    const { item } = await getWorkItem(root, current.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
+      assignedRole: item.assigned_role, claimRole: "auditor", requireClaimOwner: true });
     const entry = now.entry;
     entry.audit = {
       agent_id: agentId,

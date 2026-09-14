@@ -5,6 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { withLock } from "./lock.mjs";
 import { getWorkItem, updateWorkItem } from "./work-items.mjs";
+import { readHistory } from "./history.mjs";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "./security.mjs";
 import { ROLE_IDS } from "./roles.mjs";
 
@@ -52,13 +53,20 @@ async function activeClaims(paths, at = Date.now()) {
   return claims;
 }
 
-function allowedRole(item, role) {
+async function allowedRole(root, item, role, owner) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") {
     if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
+    if (item.assigned_role) return role === item.assigned_role;
     return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator";
   }
-  if (status === "AWAITING_AUDIT") return role === "auditor";
+  if (status === "AWAITING_AUDIT") {
+    if (role !== "auditor") return false;
+    const history = await readHistory(root, item.id);
+    const producer = [...(history?.events ?? [])].reverse().find((event) =>
+      event.role === "developer" || event.role === "product-designer");
+    return Boolean(producer && producer.agent_id !== owner);
+  }
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
@@ -83,7 +91,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
       const prerequisite = (await getWorkItem(root, dependency)).item;
       if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
     }
-    if (!allowedRole(item, role)) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
+    if (!(await allowedRole(root, item, role, owner))) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
     let security = null;
     if (role === "security-adversary") {
       if (item.security.phase === "discovery" && item.write_set.length) {
@@ -171,7 +179,7 @@ export async function requireExecutionClaim(project, id, { claimId, owner, role 
   const claim = await readJson(join(harnessPaths(root).claims, `${item.id}.json`)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) throw new Error("EXECUTION-CLAIM-REQUIRED");
   if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
-  if (claim.work_item_id !== item.id || !allowedRole(item, claim.role)) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
+  if (claim.work_item_id !== item.id || !(await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
   if (JSON.stringify(claim.write_set) !== JSON.stringify(item.write_set) && claim.write_set.length) throw new Error("EXECUTION-WRITE-SET-DRIFT");
   return { item, claim };
 }

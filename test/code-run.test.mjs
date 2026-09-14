@@ -17,17 +17,14 @@ import {
 // se escriben como lo haría la capa de claims/delegations; estas pruebas son
 // del ciclo de código, no de la creación de esas credenciales.
 //
-// Nota: el claim persiste durante TODO el ciclo con el assigned_role de la unit.
-// Lo que cambia por fase es la delegación (to_role: "auditor", "debugger", etc).
+// Desarrollo y debugger usan el claim del rol asignado. Auditoría exige un
+// claim propio de auditor cuyo owner coincide con el agent_id certificador.
 async function actorBinding(project, id, agentId, role) {
   const paths = harnessPaths(project);
   const { item } = await getWorkItem(project, id);
   const assignedRole = item.assigned_role;
-  // El claim es único por unit y assigned_role, NO por agente en cada fase.
-  // Solo el primer agente (normalmente developer) crea el claim.
-  // Los otros agentes (auditor, debugger) reutilizan el mismo claim pero con
-  // delegaciones distintas.
-  const claimId = `claim-${assignedRole}`;
+  const claimRole = role === "auditor" ? "auditor" : assignedRole;
+  const claimId = `claim-${claimRole}`;
   const delegationId = `delegation-${role}-${agentId}`;
   const now = new Date();
   await mkdir(paths.claims, { recursive: true });
@@ -43,9 +40,9 @@ async function actorBinding(project, id, agentId, role) {
   }
 
   // Si existe un claim válido con el mismo claimId, reutilízalo
-  if (!existingClaim || existingClaim.claim_id !== claimId) {
+  if (!existingClaim || existingClaim.claim_id !== claimId || existingClaim.owner !== agentId || existingClaim.role !== claimRole) {
     await writeFile(claimPath, JSON.stringify({ claim_id: claimId, work_item_id: id,
-      owner: agentId, role: assignedRole, expires_at: new Date(now.getTime() + 60_000).toISOString() }), "utf8");
+      owner: agentId, role: claimRole, expires_at: new Date(now.getTime() + 60_000).toISOString() }), "utf8");
   } else {
     // El claim existe y es válido, solo actualiza la expiración si es necesario
     const currentExpiry = new Date(existingClaim.expires_at);
@@ -302,7 +299,12 @@ test("cada ronda exige claim y delegacion DISPATCHED del actor y rol exactos ant
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
   const auditBinding = await actorBinding(data.root, inicial.unit_id, "aud-bound", "auditor");
   await assert.rejects(() => rawAuditRound({ ...audit, ...auditBinding, claimId: "claim-ajeno" }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
-  await rawAuditRound({ ...audit, ...auditBinding });
+  const developerBinding = await actorBinding(data.root, inicial.unit_id, "dev-bound", "developer");
+  await assert.rejects(() => rawAuditRound({ ...audit, ...developerBinding, delegationId: auditBinding.delegationId }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
+  const otherAuditorBinding = await actorBinding(data.root, inicial.unit_id, "aud-other", "auditor");
+  await assert.rejects(() => rawAuditRound({ ...audit, ...otherAuditorBinding }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
+  const restoredAuditBinding = await actorBinding(data.root, inicial.unit_id, "aud-bound", "auditor");
+  await rawAuditRound({ ...audit, ...restoredAuditBinding });
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "COMPLETED");
 
   const escalado = await fixture("actor-debug"); t.after(escalado.cleanup);
@@ -800,7 +802,7 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
   assert.equal(cerrado.rounds[1].audit.result, "PASS");
 });
 
-test("el claim persiste con el assigned_role durante todo el ciclo develop→audit→debug", async (t) => {
+test("la auditoría usa un claim independiente; develop y debug conservan assigned_role", async (t) => {
   const data = await fixture("ciclo-role-constante"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   const unitId = inicial.unit_id;
@@ -815,8 +817,7 @@ test("el claim persiste con el assigned_role durante todo el ciclo develop→aud
   });
   assert.equal(tras_dev.state, "AUDITING");
 
-  // En la fase audit, el MISMO claim (con role="developer") debería funcionar.
-  // La delegación cambia a to_role="auditor", pero el claim sigue siendo role="developer".
+  // Auditoría exige su claim independiente de auditor.
   const audBinding = await actorBinding(data.root, unitId, "aud-1", "auditor");
   const tras_audit = await rawAuditRound({
     project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
@@ -827,35 +828,39 @@ test("el claim persiste con el assigned_role durante todo el ciclo develop→aud
   assert.equal(tras_audit.round, 2);
 
   // Segunda ronda de desarrollo
+  const devBinding2 = await actorBinding(data.root, unitId, "dev-1", "developer");
   const tras_dev2 = await rawRecordDeveloperRound({
     project: data.root, id: unitId, agentId: "dev-1", model: "modelo-x",
     response: respuesta(["src/feature2.mjs"]),
-    ...devBinding
+    ...devBinding2
   });
   assert.equal(tras_dev2.state, "AUDITING");
 
   // Audit falla nuevamente
+  const audBinding2 = await actorBinding(data.root, unitId, "aud-1", "auditor");
   const tras_audit2 = await rawAuditRound({
     project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }),
-    ...audBinding
+    ...audBinding2
   });
   assert.equal(tras_audit2.state, "DEVELOPING");
   assert.equal(tras_audit2.round, 3);
 
   // Tercera ronda de desarrollo
+  const devBinding3 = await actorBinding(data.root, unitId, "dev-1", "developer");
   const tras_dev3 = await rawRecordDeveloperRound({
     project: data.root, id: unitId, agentId: "dev-1", model: "modelo-x",
     response: respuesta(["src/feature3.mjs"]),
-    ...devBinding
+    ...devBinding3
   });
   assert.equal(tras_dev3.state, "AUDITING");
 
   // Tercer audit falla y escala
+  const audBinding3 = await actorBinding(data.root, unitId, "aud-1", "auditor");
   const tras_audit3 = await rawAuditRound({
     project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }),
-    ...audBinding
+    ...audBinding3
   });
   assert.equal(tras_audit3.state, "ESCALATED");
   assert.notEqual(tras_audit3.escalation, null);
@@ -864,8 +869,7 @@ test("el claim persiste con el assigned_role durante todo el ciclo develop→aud
   const escalado = await openDebuggingTask({ project: data.root, id: unitId });
   assert.equal(escalado.state, "DEBUGGING");
 
-  // En la fase debug, el MISMO claim (con role="developer") debería funcionar.
-  // La delegación cambia a to_role="debugger", pero el claim sigue siendo role="developer".
+  // Debug conserva el claim del assigned_role.
   const dbgBinding = await actorBinding(data.root, unitId, "dbg-1", "debugger");
   const tras_debug = await rawRecordDebuggerRound({
     project: data.root, id: unitId, agentId: "dbg-1", model: "modelo-z",
@@ -882,16 +886,16 @@ test("el claim persiste con el assigned_role durante todo el ciclo develop→aud
   // Verificar que todos usan claims y delegaciones válidas
   const persistido = await readCodeRun(data.root, unitId);
   for (const ronda of persistido.rounds) {
-    // El claim_id debe ser consistente en todas las rondas (siempre claim-developer)
+    // Desarrollo conserva el claim del assigned_role.
     if (ronda.developer?.agent_id === "dev-1") {
       assert.equal(ronda.developer.claim_id, "claim-developer");
     }
-    // El claim_id del auditor también es idéntico (mismo claim reutilizado)
+    // Auditoría usa su claim independiente.
     if (ronda.audit?.agent_id === "aud-1") {
-      assert.equal(ronda.audit.claim_id, "claim-developer");
+      assert.equal(ronda.audit.claim_id, "claim-auditor");
     }
   }
-  // El debugger también usa el mismo claim con role="developer"
+  // Debug usa el claim del assigned_role.
   if (persistido.debug_rounds.length > 0) {
     const dbgRound = persistido.debug_rounds[0];
     assert.equal(dbgRound.claim_id, "claim-developer");
