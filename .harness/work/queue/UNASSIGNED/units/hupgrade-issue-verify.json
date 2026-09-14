@@ -4,7 +4,7 @@
   "id": "HUPGRADE-ISSUE-VERIFY",
   "goal": "Verificar los reportes de issues del Harness, reproducirlos de manera no mutante y clasificar su alcance antes de planear parches; #27 y #28 se registran como limitaciones aceptadas porque consumidores nunca reciben autoridad para push, cambios o releases del Harness original.",
   "kind": "general",
-  "status": "READY",
+  "status": "DONE",
   "risk": "high",
   "read_set": [
     ".harness/storage/**",
@@ -31,6 +31,6 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-13T22:04:37.134Z",
-  "updated_at": "2026-09-13T22:25:30.914Z",
+  "updated_at": "2026-09-14T06:06:19.465Z",
   "code_unit": null
 }
