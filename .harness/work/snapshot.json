@@ -187,6 +187,16 @@
       "sha256": "08007f1fb45478e7ae398a61bba92c6f1b0c3c101dcb803c5e5cc3e4cbb42cbc"
     },
     {
+      "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH",
+      "file": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-patch.json",
+      "sha256": "d679609fe05342bbd81d8e14e39d7440e954672796e11b724800a5d6432acb2b"
+    },
+    {
+      "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3",
+      "file": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-release-2-10-3.json",
+      "sha256": "314feefedd46d15b7231eebebf1744d01a5e9eb485f2a8db78a060779789d46f"
+    },
+    {
       "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
       "file": "queue/UNASSIGNED/units/hupgrade-installer-architecture.json",
       "sha256": "462b5b59ac132bf984a34ffe4d2dcbd1574bcae9e52c33ae00a76edc3a3b652a"
@@ -214,7 +224,7 @@
     {
       "id": "HUPGRADE-ISSUE-VERIFY",
       "file": "queue/UNASSIGNED/units/hupgrade-issue-verify.json",
-      "sha256": "33d9e11f8f41c2be1e25a0b10a2d910012789486cabbc3fdf998a2d2620732a6"
+      "sha256": "3453d0be26842575e8a0331106192e3963e7c1963f74aac3a98132dabb77b1c3"
     },
     {
       "id": "HUPGRADE-STATUS-API",
@@ -244,7 +254,7 @@
     {
       "id": "PLAN-NEXT-HARNESS-UPGRADE",
       "file": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
-      "sha256": "8aaf9327af97a58fee9aa8d4627bff2cefa4cc1e02f37fcaaa3ade6736fb9db5"
+      "sha256": "d3b5dc2a045e1b0c2483986b14c3efbd2def173f77be748a554e26001de3ac0d"
     },
     {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",

@@ -327,6 +327,7 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".harness/schema/code-unit.schema.json", await renderTemplate("harness/code-unit.schema.json", context)),
     target(discovery.project, ".harness/schema/work-item.schema.json", await renderTemplate("harness/work-item.schema.json", context)),
     target(discovery.project, ".harness/schema/work-plan.schema.json", await renderTemplate("harness/work-plan.schema.json", context)),
+    target(discovery.project, ".harness/schema/initiative-plan.schema.json", await renderTemplate("harness/initiative-plan.schema.json", context)),
     target(discovery.project, ".harness/schema/finding.schema.json", await renderTemplate("harness/finding.schema.json", context)),
     target(discovery.project, ".harness/schema/finding-verification.schema.json", await renderTemplate("harness/finding-verification.schema.json", context)),
     target(discovery.project, ".harness/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.project, ".harness/storage/config.json"), "PROJECT"), null, 2)}\n`),
@@ -343,7 +344,7 @@ async function buildTargets(discovery, config) {
   ];
   if (!(await exists(join(discovery.project, ".harness/knowledge/facts.json")))) targets.push(target(discovery.project, ".harness/knowledge/facts.json", `${JSON.stringify({ schema_version: "2.1.0", generation: 0, facts: [] }, null, 2)}\n`));
   if (!(await exists(join(discovery.project, ".harness/work/work-plan.json")))) {
-    targets.push(target(discovery.project, ".harness/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [] }, null, 2)}\n`));
+    targets.push(target(discovery.project, ".harness/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] }, null, 2)}\n`));
   }
   targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {

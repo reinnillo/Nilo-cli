@@ -223,8 +223,11 @@ test("la agrupacion en iniciativas sobrevive al movimiento", async (t) => {
 
   await applyUpgrade({ project: data.root, apply: true });
   assert.ok(await exists(join(data.root, ".harness", "work", "queue", "PANEL", "units", "unit-curated.json")));
-  const initiative = JSON.parse(await readFile(join(data.root, ".harness", "work", "queue", "PANEL", "initiative.json"), "utf8"));
-  assert.equal(initiative.id, "PANEL");
+  // `initiative.json` ya no se autogenera aqui: la agrupacion sobrevive en el
+  // indice derivado, no en un fichero por iniciativa sin curar.
+  const index = JSON.parse(await readFile(join(data.root, ".harness", "work", "index.json"), "utf8"));
+  assert.equal(index.units["UNIT-CURATED"].initiative_id, "PANEL");
+  assert.ok(index.initiatives.PANEL);
   assert.equal((await getWorkItem(data.root, "UNIT-CURATED")).initiative_id, "PANEL");
 });
 

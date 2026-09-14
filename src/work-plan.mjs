@@ -80,7 +80,7 @@ async function hierarchyRows(paths, items) {
   // root work-plan, so retain that hierarchy instead of flattening it.
   if (await exists(paths.workPlan)) {
     try {
-      const current = validateWorkPlan(JSON.parse(await readFile(paths.workPlan, "utf8")), items);
+      const current = await loadManifestPlan(paths, items);
       if (current.initiatives.length) return rows(current);
     } catch { /* fall through to legacy compatibility */ }
   }
@@ -100,29 +100,24 @@ function detectCycles(entries) {
 }
 
 /**
- * Vista derivada del arbol de units: `initiative.json` por iniciativa mas el
- * indice. Ya no se genera ninguna copia de la unit: la unit *es* el fichero del
- * arbol, asi que no existe espejo que pueda desincronizarse.
+ * Vista derivada del arbol de units: el indice y su snapshot. Ya no se genera
+ * ninguna copia de la unit: la unit *es* el fichero del arbol, asi que no
+ * existe espejo que pueda desincronizarse. `queue/<id>/initiative.json` ya no
+ * se escribe aqui: cuando existe, es un arbol curado a mano (ver
+ * `writeWorkPlan`) y esta funcion solo lo lee para derivar jerarquia, nunca
+ * lo sobrescribe.
  */
 export async function buildInitiativesWorkspace(project = ".", snapshot = null) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
   detectCycles(queue.entries);
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item))).map((row) => [row.unit.work_item_id, row]));
-  const groups = new Map(); const files = []; const units = [];
+  const files = []; const units = [];
   for (const entry of queue.entries) {
     // La iniciativa del arbol manda sobre la derivada del plan: es donde el
     // fichero vive de verdad.
     const hierarchy = hierarchyFor(entry.item, planRows, entry.initiative_id ?? "UNASSIGNED");
-    if (!groups.has(hierarchy.initiative_id)) groups.set(hierarchy.initiative_id, hierarchy);
     units.push({ id: entry.id, title: hierarchy.unit_title, path: entry.file, sha256: entry.sha256,
       status: entry.item.status, ...hierarchy });
-  }
-  for (const [id, hierarchy] of groups) {
-    files.push({ path: `queue/${id}/initiative.json`, content: Buffer.from(`${JSON.stringify({
-      schema_version: "1.0.0", id, title: hierarchy.initiative_title, status: "READY",
-      phase_id: hierarchy.phase_id, session_id: hierarchy.session_id, block_id: hierarchy.block_id,
-    }, null, 2)}
-`) });
   }
   const hierarchyMaps = { initiatives: {}, phases: {}, sessions: {}, blocks: {} };
   for (const unit of units) {
@@ -210,13 +205,57 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
   return { ok: true, units: actual.size };
 }
 
+const MANIFEST_VERSIONS = new Set(["2.0.0", "3.0.0"]);
+
+/**
+ * Un elemento del manifiesto es un id (curado en `queue/<id>/initiative.json`,
+ * fuente de verdad separada del manifiesto) o, en manifiestos schema_version
+ * 2.0.0 heredados, el arbol de la iniciativa inline. Ambas formas terminan
+ * validandose por el mismo `validateNode`, asi que un proyecto viejo sigue
+ * leyendo sin migrar nada a la fuerza.
+ */
+async function resolveInitiativeEntry(paths, entry) {
+  if (typeof entry !== "string") return entry;
+  assertString(entry, "work-plan.initiatives[]", { pattern: ID });
+  const path = join(paths.work, "queue", entry, "initiative.json");
+  if (!(await exists(path))) throw new Error(`work-plan referencia una iniciativa sin árbol curado: ${entry} (${path})`);
+  return assertObject(JSON.parse(await readFile(path, "utf8")), `initiative-plan.${entry}`);
+}
+
+/**
+ * Lee y valida el manifiesto curado, sin el fallback a `legacyTree`: eso es
+ * decisión de cada llamador (`readWorkPlan` sí lo aplica; `hierarchyRows` no,
+ * para que las units sin iniciativa curada sigan cayendo en UNASSIGNED en vez
+ * de agruparse bajo una iniciativa sintética).
+ */
+async function loadManifestPlan(paths, items) {
+  const manifest = assertObject(JSON.parse(await readFile(paths.workPlan, "utf8")), "work-plan");
+  if (!MANIFEST_VERSIONS.has(manifest.schema_version) || manifest.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 o 3.0.0 en .harness/work/work-plan.json");
+  if (!Array.isArray(manifest.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
+  const initiatives = await Promise.all(manifest.initiatives.map((entry) => resolveInitiativeEntry(paths, entry)));
+  return validateWorkPlan({ $schema: manifest.$schema, schema_version: "2.0.0", initiatives }, items);
+}
+
 export async function readWorkPlan(project = ".") {
-  const root = await resolveProject(project); const path = harnessPaths(root).workPlan; const items = await listWorkItems(root);
-  if (!(await exists(path))) throw new Error("Workspace de iniciativas inexistente; ejecuta work:migrate");
-  const plan = validateWorkPlan(JSON.parse(await readFile(path, "utf8")), items);
+  const root = await resolveProject(project); const paths = harnessPaths(root); const items = await listWorkItems(root);
+  if (!(await exists(paths.workPlan))) throw new Error("Workspace de iniciativas inexistente; ejecuta work:migrate");
+  const plan = await loadManifestPlan(paths, items);
   return plan.initiatives.length || !items.length ? plan : validateWorkPlan({ ...plan, initiatives: legacyTree(items) }, items);
 }
-export async function writeWorkPlan({ project = ".", plan }) { const root = await resolveProject(project); const normalized = validateWorkPlan(plan, await listWorkItems(root)); await writeJsonAtomic(harnessPaths(root).workPlan, normalized); await generateWorkIndex(root); return normalized; }
+
+export async function writeWorkPlan({ project = ".", plan }) {
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  const normalized = validateWorkPlan(plan, await listWorkItems(root));
+  for (const initiative of normalized.initiatives) {
+    const path = join(paths.work, "queue", initiative.id, "initiative.json");
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, `${JSON.stringify({ $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative }, null, 2)}\n`);
+  }
+  await writeJsonAtomic(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0",
+    initiatives: normalized.initiatives.map((initiative) => initiative.id) });
+  await generateWorkIndex(root);
+  return normalized;
+}
 
 async function materializeWorkspace(root, workspace) {
   const paths = harnessPaths(root);

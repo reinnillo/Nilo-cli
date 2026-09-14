@@ -189,6 +189,16 @@
       "sha256": "08007f1fb45478e7ae398a61bba92c6f1b0c3c101dcb803c5e5cc3e4cbb42cbc"
     },
     {
+      "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH",
+      "file": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-patch.json",
+      "sha256": "d679609fe05342bbd81d8e14e39d7440e954672796e11b724800a5d6432acb2b"
+    },
+    {
+      "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3",
+      "file": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-release-2-10-3.json",
+      "sha256": "314feefedd46d15b7231eebebf1744d01a5e9eb485f2a8db78a060779789d46f"
+    },
+    {
       "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
       "file": "queue/UNASSIGNED/units/hupgrade-installer-architecture.json",
       "sha256": "462b5b59ac132bf984a34ffe4d2dcbd1574bcae9e52c33ae00a76edc3a3b652a"
@@ -216,7 +226,7 @@
     {
       "id": "HUPGRADE-ISSUE-VERIFY",
       "file": "queue/UNASSIGNED/units/hupgrade-issue-verify.json",
-      "sha256": "33d9e11f8f41c2be1e25a0b10a2d910012789486cabbc3fdf998a2d2620732a6"
+      "sha256": "3453d0be26842575e8a0331106192e3963e7c1963f74aac3a98132dabb77b1c3"
     },
     {
       "id": "HUPGRADE-STATUS-API",
@@ -246,7 +256,7 @@
     {
       "id": "PLAN-NEXT-HARNESS-UPGRADE",
       "file": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
-      "sha256": "8aaf9327af97a58fee9aa8d4627bff2cefa4cc1e02f37fcaaa3ade6736fb9db5"
+      "sha256": "d3b5dc2a045e1b0c2483986b14c3efbd2def173f77be748a554e26001de3ac0d"
     },
     {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
@@ -453,6 +463,7 @@
       "phase_ids": [
         "HUPGRADE-PHASE-BRAND",
         "HUPGRADE-PHASE-DASHBOARD",
+        "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY",
         "HUPGRADE-PHASE-INSTALLER",
         "HUPGRADE-PHASE-ISSUES",
         "HUPGRADE-PHASE-STATUS"
@@ -482,6 +493,14 @@
       "initiative_id": "HARNESS-NEXT-UPGRADE",
       "session_ids": [
         "HUPGRADE-SESSION-DASHBOARD"
+      ]
+    },
+    "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY": {
+      "id": "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY",
+      "title": "Parche urgente de frontera productor-consumidor",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "session_ids": [
+        "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY"
       ]
     },
     "HUPGRADE-PHASE-INSTALLER": {
@@ -532,6 +551,14 @@
       "phase_id": "HUPGRADE-PHASE-DASHBOARD",
       "block_ids": [
         "HUPGRADE-BLOCK-DASHBOARD"
+      ]
+    },
+    "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY": {
+      "id": "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY",
+      "title": "Distribución unidireccional verificable",
+      "phase_id": "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY",
+      "block_ids": [
+        "HUPGRADE-BLOCK-DISTRIBUTION-BOUNDARY"
       ]
     },
     "HUPGRADE-SESSION-INSTALLER": {
@@ -658,6 +685,15 @@
         "HUPGRADE-DASHBOARD-FRONTEND",
         "HUPGRADE-DASHBOARD-LAUNCHER",
         "HUPGRADE-DASHBOARD-UX"
+      ]
+    },
+    "HUPGRADE-BLOCK-DISTRIBUTION-BOUNDARY": {
+      "id": "HUPGRADE-BLOCK-DISTRIBUTION-BOUNDARY",
+      "title": "Artefacto sin vínculo de escritura al upstream",
+      "session_id": "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY",
+      "unit_ids": [
+        "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH",
+        "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3"
       ]
     },
     "HUPGRADE-BLOCK-INSTALLER": {
@@ -1283,6 +1319,38 @@
       "block_title": "Consulta visual y acceso explícito",
       "unit_title": "Diseñar dashboard"
     },
+    "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH": {
+      "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH",
+      "title": "Aislar distribución del upstream",
+      "path": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-patch.json",
+      "sha256": "d679609fe05342bbd81d8e14e39d7440e954672796e11b724800a5d6432acb2b",
+      "status": "READY",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY",
+      "phase_title": "Parche urgente de frontera productor-consumidor",
+      "session_id": "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY",
+      "session_title": "Distribución unidireccional verificable",
+      "block_id": "HUPGRADE-BLOCK-DISTRIBUTION-BOUNDARY",
+      "block_title": "Artefacto sin vínculo de escritura al upstream",
+      "unit_title": "Aislar distribución del upstream"
+    },
+    "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3": {
+      "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3",
+      "title": "Preparar candidato local 2.10.3",
+      "path": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-release-2-10-3.json",
+      "sha256": "314feefedd46d15b7231eebebf1744d01a5e9eb485f2a8db78a060779789d46f",
+      "status": "BLOCKED",
+      "initiative_id": "HARNESS-NEXT-UPGRADE",
+      "initiative_title": "Evolución guiada, observable y con marca propia",
+      "phase_id": "HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY",
+      "phase_title": "Parche urgente de frontera productor-consumidor",
+      "session_id": "HUPGRADE-SESSION-DISTRIBUTION-BOUNDARY",
+      "session_title": "Distribución unidireccional verificable",
+      "block_id": "HUPGRADE-BLOCK-DISTRIBUTION-BOUNDARY",
+      "block_title": "Artefacto sin vínculo de escritura al upstream",
+      "unit_title": "Preparar candidato local 2.10.3"
+    },
     "HUPGRADE-INSTALLER-ARCHITECTURE": {
       "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
       "title": "Arquitectura instalador",
@@ -1367,7 +1435,7 @@
       "id": "HUPGRADE-ISSUE-VERIFY",
       "title": "Verificar reportes",
       "path": "queue/UNASSIGNED/units/hupgrade-issue-verify.json",
-      "sha256": "33d9e11f8f41c2be1e25a0b10a2d910012789486cabbc3fdf998a2d2620732a6",
+      "sha256": "3453d0be26842575e8a0331106192e3963e7c1963f74aac3a98132dabb77b1c3",
       "status": "READY",
       "initiative_id": "HARNESS-NEXT-UPGRADE",
       "initiative_title": "Evolución guiada, observable y con marca propia",
@@ -1463,8 +1531,8 @@
       "id": "PLAN-NEXT-HARNESS-UPGRADE",
       "title": "Definir las units y fases para la evolución de marca, instalación asistida, observabilidad web y consola local del Harness; sin implementar ni publicar producto.",
       "path": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
-      "sha256": "8aaf9327af97a58fee9aa8d4627bff2cefa4cc1e02f37fcaaa3ade6736fb9db5",
-      "status": "IN_PROGRESS",
+      "sha256": "d3b5dc2a045e1b0c2483986b14c3efbd2def173f77be748a554e26001de3ac0d",
+      "status": "READY",
       "initiative_id": "UNASSIGNED",
       "initiative_title": "Trabajo sin clasificación",
       "phase_id": "UNASSIGNED-PHASE",
@@ -2167,6 +2235,11 @@
     {
       "from": "HUPGRADE-DASHBOARD-UX",
       "to": "HUPGRADE-STATUS-CONTRACT",
+      "type": "DEPENDS_ON"
+    },
+    {
+      "from": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3",
+      "to": "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH",
       "type": "DEPENDS_ON"
     },
     {
