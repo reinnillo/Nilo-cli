@@ -4,7 +4,7 @@
   "id": "HUPGRADE-ISSUE-PATCH-PLAN",
   "goal": "Convertir cada bug confirmado en una unit de parche independiente, con alcance y aceptación derivados de su evidencia, excluyendo #27 y #28: son limitaciones aceptadas y los consumidores nunca reciben autoridad para push, cambios o releases del Harness original.",
   "kind": "general",
-  "status": "READY",
+  "status": "DONE",
   "risk": "high",
   "read_set": [
     ".harness/docs/**",
@@ -31,6 +31,6 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-13T22:04:37.453Z",
-  "updated_at": "2026-09-13T22:04:37.454Z",
+  "updated_at": "2026-09-14T06:10:26.213Z",
   "code_unit": null
 }
