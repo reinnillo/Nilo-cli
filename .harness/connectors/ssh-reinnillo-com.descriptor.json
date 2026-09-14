@@ -12,7 +12,7 @@
     "ssh.reinnillo.com:22"
   ],
   "permissions": [
-    "Execute only the owner-approved Git update and Project Harness verification commands in ~/.local/src/HARNESS"
+    "Execute only the owner-approved Git update and Nilo verification commands in ~/.local/src/HARNESS"
   ],
   "secret_names": []
 }

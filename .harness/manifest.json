@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0.0",
   "product": {
-    "name": "portable-project-harness",
+    "name": "nilo-cli",
     "version": "2.10.2"
   },
   "installed_at": "2026-08-30T00:00:00.000Z",
@@ -24,17 +24,17 @@
     },
     {
       "path": ".harness/config.json",
-      "sha256": "af165215b70c119c92c307dfdca96afd6d4707481ed17b65950d2d3d431bb448",
+      "sha256": "c6abcde9ec1c8d0b3caca9eb163d19c477415047f4efdbc1977f749516398d4e",
       "kind": "harness"
     },
     {
       "path": ".harness/connectors/catalog.json",
-      "sha256": "b072a02b511a7c60ab7957ea9db2704906c84f6a667ec20f7e40aee8a0c174a7",
+      "sha256": "7a5b9f5bc89a9000496fe15cd8f07ed8aded3a1fde973d0ba85d2f44acdbf1a1",
       "kind": "harness"
     },
     {
       "path": ".harness/CURRENT.json",
-      "sha256": "0e66d9f38a11fce9cdb4e37a6f485a33569333b845b76c4189aa5428cd8e1af9",
+      "sha256": "bc184ad5e0445bc1d9ae643d1fa4bf79e44b3dd215d7695f017e8eba468a7e33",
       "kind": "harness"
     },
     {
@@ -229,7 +229,7 @@
     },
     {
       "path": ".harness/knowledge/config.json",
-      "sha256": "62db047aa28ba11fba9c68c7128a2c6d6f45f51191f058d538180164369b4a58",
+      "sha256": "d6611d1317482ddd8ddd0509e5502c9d7d1596f69b752521c65355e16a07ad87",
       "kind": "harness"
     },
     {

@@ -13,7 +13,7 @@
   ],
   "permissions": [
     "Discover the RRHH checkout using read-only commands",
-    "Execute only owner-approved Project Harness upgrades for the identified RRHH checkout"
+    "Execute only owner-approved Nilo upgrades for the identified RRHH checkout"
   ],
   "secret_names": []
 }

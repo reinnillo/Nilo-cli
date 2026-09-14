@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0.0",
   "mode": "standalone",
-  "id": "project-harness",
+  "id": "nilo",
   "ecosystem_root": ".",
   "authority_root": ".",
   "discovery": "project-only",

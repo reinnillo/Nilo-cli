@@ -8,7 +8,7 @@
       "version": "1.0.0",
       "scope": "PROJECT",
       "source": "C:\\Users\\reinn\\OneDrive\\Escritorio\\HARNESS\\.harness\\connectors\\ssh-auth-reinnillo-com.descriptor.json",
-      "source_sha256": "f3fab3489de95ec0df57bae16623e0cd650da21f37aa742584b4e2f4af733b00",
+      "source_sha256": "eed146ed30c53b8a9c84e0e407928bcb145ad6fa565f802a35c66024cd50748a",
       "descriptor": {
         "id": "ssh.auth-reinnillo-com",
         "version": "1.0.0",
@@ -23,20 +23,17 @@
           "auth.reinnillo.com:22"
         ],
         "permissions": [
-          "Execute only the owner-approved Git update and Project Harness verification commands in ~/.local/src/HARNESS"
+          "Execute only the owner-approved Git update and Nilo verification commands in ~/.local/src/HARNESS"
         ],
         "secret_names": [
           "SSH_AUTH_SOCK"
         ]
       },
-      "status": "REVOKED",
+      "status": "PROPOSED",
       "registered_at": "2026-08-31T20:01:56.171Z",
-      "approved_by": "reinnillo",
-      "approved_at": "2026-08-31T20:01:56.291Z",
-      "review_expires_at": "2026-09-01T20:01:56.291Z",
-      "revoked_by": "reinnillo",
-      "revoked_at": "2026-08-31T20:14:42.216Z",
-      "revoke_reason": "El propietario corrigió el destino a ssh.reinnillo.com",
+      "approved_by": null,
+      "approved_at": null,
+      "review_expires_at": null,
       "trust": "UNTRUSTED"
     },
     {
@@ -45,7 +42,7 @@
       "version": "1.0.0",
       "scope": "PROJECT",
       "source": "C:\\Users\\reinn\\OneDrive\\Escritorio\\HARNESS\\.harness\\connectors\\ssh-itresolve.descriptor.json",
-      "source_sha256": "83c6f72944e2715d6b6ccb88cd5686df28412ade11c8eee847f8a09f18a55641",
+      "source_sha256": "96949904150a344b247a2c3091e6d154037094b8255849c5dcdc16c349c366fe",
       "descriptor": {
         "id": "ssh.itresolve",
         "version": "1.0.0",
@@ -61,16 +58,16 @@
         ],
         "permissions": [
           "Discover the RRHH checkout using read-only commands",
-          "Execute only owner-approved Project Harness upgrades for the identified RRHH checkout"
+          "Execute only owner-approved Nilo upgrades for the identified RRHH checkout"
         ],
         "secret_names": []
       },
-      "status": "ACTIVE",
+      "status": "PROPOSED",
       "registered_at": "2026-09-01T06:45:42.956Z",
-      "approved_by": "reinnillo",
-      "approved_at": "2026-09-11T18:33:52.134Z",
-      "review_expires_at": "2026-12-10T18:33:52.134Z",
-      "trust": "REVIEWED"
+      "approved_by": null,
+      "approved_at": null,
+      "review_expires_at": null,
+      "trust": "UNTRUSTED"
     },
     {
       "schema_version": "2.0.0",
@@ -78,7 +75,7 @@
       "version": "1.0.0",
       "scope": "PROJECT",
       "source": "C:\\Users\\reinn\\OneDrive\\Escritorio\\HARNESS\\.harness\\connectors\\ssh-reinnillo-com.descriptor.json",
-      "source_sha256": "7b70d8ea646cb1593011e57e4acb2c0c2dd8d663277591469aa22687a8c89acc",
+      "source_sha256": "41f87eaba1f2d715e88301ef570c3f31ec25d0dd0e99d999c9161d9222fa540b",
       "descriptor": {
         "id": "ssh.reinnillo-com",
         "version": "1.0.0",
@@ -93,16 +90,16 @@
           "ssh.reinnillo.com:22"
         ],
         "permissions": [
-          "Execute only the owner-approved Git update and Project Harness verification commands in ~/.local/src/HARNESS"
+          "Execute only the owner-approved Git update and Nilo verification commands in ~/.local/src/HARNESS"
         ],
         "secret_names": []
       },
-      "status": "ACTIVE",
+      "status": "PROPOSED",
       "registered_at": "2026-08-31T20:14:42.330Z",
-      "approved_by": "reinnillo",
-      "approved_at": "2026-09-11T18:33:52.281Z",
-      "review_expires_at": "2026-12-10T18:33:52.281Z",
-      "trust": "REVIEWED"
+      "approved_by": null,
+      "approved_at": null,
+      "review_expires_at": null,
+      "trust": "UNTRUSTED"
     }
   ]
 }

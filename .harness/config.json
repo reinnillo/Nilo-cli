@@ -2,7 +2,7 @@
   "$schema": "./schema/config.schema.json",
   "schema_version": "2.1.0",
   "project": {
-    "name": "Project Harness"
+    "name": "Nilo"
   },
   "adoption": {
     "mode": "observe",
@@ -109,7 +109,7 @@
       },
       {
         "id": "harness-install",
-        "category": "harness",
+        "category": "e2e",
         "scope": "harness-install",
         "command": "node --test test/install.test.mjs"
       },
@@ -117,7 +117,7 @@
         "id": "harness-validate",
         "category": "integration",
         "scope": ".",
-        "command": "node ./bin/project-harness.mjs validate --project . --scope integrity"
+        "command": "nilo validate --project . --scope integrity"
       },
       {
         "id": "npm-test",
@@ -135,7 +135,7 @@
         "id": "roles-doctor",
         "category": "harness",
         "scope": ".",
-        "command": "node ./bin/project-harness.mjs roles:doctor --project ."
+        "command": "nilo roles:doctor --project ."
       },
       {
         "id": "security-boundary",
@@ -169,7 +169,7 @@
   "validation": {
     "candidate_scope": "candidate-diff-and-direct-acceptance-only",
     "global_health": {
-      "command": "project-harness validate",
+      "command": "nilo validate",
       "candidate_effect": "none"
     },
     "finding_classifications": [
