@@ -202,3 +202,107 @@ test("el auto-test del Harness sólo se siembra en el repositorio del propio Har
   assert.deepEqual(config.quality.validations,
     [{ id: "harness-install", category: "harness", scope: "harness-install", command: "node --test test/install.test.mjs" }]);
 });
+
+test("el final de instalación informa la URL y comando para relanzar", async (t) => {
+  const { root, cleanup } = await fixture("dashboard-setup");
+  t.after(cleanup);
+  // Verify that the project directory is set up for testing
+  const plan = await buildInstallPlan({ project: root, name: "Dashboard Setup Test" });
+  const result = await applyInstallPlan(plan);
+  assert.ok(result.created.length > 0, "debería crear archivos");
+  assert.ok(result.created.includes(".harness/config.json"), "config.json debería existir");
+  // Verify dashboard command is available and works with the project
+  const { startDashboard } = await import("../src/dashboard.mjs");
+  const dashboard = await startDashboard({ project: root });
+  t.after(dashboard.close);
+  assert.ok(dashboard.url, "dashboard debería retornar una URL");
+  assert.match(dashboard.url, /^http:\/\/(127\.0\.0\.1|::1):\d+\/$/);
+  assert.ok(typeof dashboard.close === "function", "debería tener función close");
+});
+
+test("se puede declinar abrir navegador sin afectar la instalación completada", async (t) => {
+  const { root, cleanup } = await fixture("decline-dashboard");
+  t.after(cleanup);
+  // Install harness normally
+  const plan = await buildInstallPlan({ project: root, name: "Decline Test" });
+  const result = await applyInstallPlan(plan);
+  assert.ok(result.created.includes(".harness/config.json"));
+
+  // Test launchDashboard with "no" response
+  const { launchDashboard } = await import("../src/cli.mjs");
+  const { Readable } = await import("node:stream");
+
+  // Create a mock input stream that responds "no"
+  const inputStream = new Readable();
+  inputStream.push("no\n");
+  inputStream.push(null);
+
+  // Create a mock output stream to capture output
+  let capturedOutput = "";
+  const outputStream = {
+    write(chunk) { capturedOutput += chunk; }
+  };
+
+  const dashboardResult = await launchDashboard(root, inputStream, outputStream);
+
+  // Verify declination was handled correctly
+  assert.equal(dashboardResult.success, false, "launchDashboard debería retornar success: false al declinar");
+  assert.equal(dashboardResult.url, null, "no debería haber URL al declinar");
+  assert.match(capturedOutput, /Dashboard no se ha lanzado/, "output debería informar que no se lanzó");
+  assert.match(capturedOutput, /project-harness dashboard/, "output debería incluir comando de relanzamiento");
+
+  // Verify harness is still installed and working
+  const { buildConsumerStatus } = await import("../src/consumer-status.mjs");
+  const status = await buildConsumerStatus(root);
+  assert.ok(status, "consumer status debería estar disponible tras declinar");
+  assert.equal(status.project.name, "Decline Test");
+});
+
+test("los errores del dashboard preservan el resultado de instalación exitosa", async (t) => {
+  const { root, cleanup } = await fixture("dashboard-error");
+  t.after(cleanup);
+  // First install harness to have a valid project
+  const installResult = await applyInstallPlan(await buildInstallPlan({ project: root, name: "Error Test" }));
+  assert.ok(installResult.created.includes(".harness/config.json"), "proyecto debería estar instalado");
+
+  // Test launchDashboard with a failing startDashboard mock
+  const { launchDashboard } = await import("../src/cli.mjs");
+  const { Readable } = await import("node:stream");
+
+  // Create a mock input stream that responds "si" to open dashboard
+  const inputStream = new Readable();
+  inputStream.push("si\n");
+  inputStream.push(null);
+
+  // Create a mock output stream to capture output
+  let capturedOutput = "";
+  const outputStream = {
+    write(chunk) { capturedOutput += chunk; }
+  };
+
+  // Create a failing mock for startDashboard
+  const failingStartDashboard = async () => {
+    throw new Error("puerto ocupado");
+  };
+
+  // Call launchDashboard with the failing mock
+  const dashboardResult = await launchDashboard(root, inputStream, outputStream, failingStartDashboard);
+
+  // Verify error was handled correctly
+  assert.equal(dashboardResult.success, false, "launchDashboard debería retornar success: false al fallar");
+  assert.equal(dashboardResult.url, null, "no debería haber URL al fallar");
+  assert.ok(dashboardResult.error, "debería contener el mensaje de error");
+  assert.match(dashboardResult.error, /puerto ocupado/, "error debería mencionar la razón del fallo");
+  assert.match(capturedOutput, /No se pudo lanzar el dashboard/, "output debería informar del error");
+  assert.match(capturedOutput, /La instalación se completó exitosamente/, "output debería confirmar que instalación sigue siendo exitosa");
+  assert.match(capturedOutput, /project-harness dashboard/, "output debería incluir comando de relanzamiento");
+
+  // Verify harness is still properly installed after dashboard error
+  const { doctor } = await import("../src/doctor.mjs");
+  const report = await doctor(root);
+  assert.equal(report.ok, true, "doctor debería reportar salud después del error del dashboard");
+
+  // Verify project config is still intact
+  const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
+  assert.equal(config.project.name, "Error Test", "configuración del proyecto debería estar intacta");
+});

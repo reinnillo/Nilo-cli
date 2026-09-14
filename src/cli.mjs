@@ -8,6 +8,7 @@ import { exploreProject } from "./exploration.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
 import { buildConsumerStatus } from "./consumer-status.mjs";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "./setup.mjs";
+import { startDashboard } from "./dashboard.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
 import { generateCurrent, readContext } from "./handoff.mjs";
 import { readHistory, recordHistory } from "./history.mjs";
@@ -48,6 +49,7 @@ Uso:
   project-harness setup [--project PATH] [--scope local|global] [--prefix PATH] [--non-interactive] [--json]
   project-harness setup:plan [--project PATH] [--scope local|global] [--prefix PATH] [--json]
   project-harness setup:apply --plan FILE --action ACTION_ID --apply [--project PATH]
+  project-harness dashboard [--project PATH]
   project-harness mount [mismas opciones que init]
   project-harness docs:ensure [--project PATH] [--dry-run]
   project-harness doctor [--project PATH]
@@ -344,6 +346,40 @@ function printInstall(plan, result) {
   console.log(`Proyecto: ${plan.root}`);
 }
 
+export async function promptDashboard(input = process.stdin, output = process.stdout) {
+  const { createInterface } = await import("node:readline/promises");
+  const readline = createInterface({ input, output });
+  try {
+    const answer = await readline.question("¿Abrir el dashboard ahora? [no]: ");
+    return answer.trim().toLowerCase() === "si" || answer.trim().toLowerCase() === "yes";
+  } finally {
+    readline.close();
+  }
+}
+
+export async function launchDashboard(project, input = process.stdin, output = process.stdout, startDashboardFn = startDashboard) {
+  const shouldOpen = await promptDashboard(input, output);
+  if (!shouldOpen) {
+    const projectPath = project || ".";
+    output.write(`\nDashboard no se ha lanzado.\n`);
+    output.write(`Para lanzarlo después, ejecuta:\n`);
+    output.write(`  project-harness dashboard --project ${JSON.stringify(projectPath)}\n`);
+    return { success: false, url: null };
+  }
+  try {
+    const dashboard = await startDashboardFn({ project });
+    output.write(`\nDashboard disponible en: ${dashboard.url}\n`);
+    output.write(`Presiona Ctrl+C para detenerlo.\n`);
+    return { success: true, url: dashboard.url, server: dashboard.server, close: dashboard.close };
+  } catch (error) {
+    output.write(`\nNota: No se pudo lanzar el dashboard: ${error instanceof Error ? error.message : String(error)}\n`);
+    output.write(`La instalación se completó exitosamente, pero el dashboard no está disponible.\n`);
+    output.write(`Para intentarlo después, ejecuta:\n`);
+    output.write(`  project-harness dashboard --project ${JSON.stringify(project || ".")}\n`);
+    return { success: false, url: null, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export async function runCli(args) {
   if (args.length === 1 && args[0] === "--version") {
     console.log(`Project Harness ${VERSION}`);
@@ -380,6 +416,20 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "dashboard") {
+    try {
+      const dashboard = await startDashboard({ project: options.project || "." });
+      console.log(`Dashboard disponible en: ${dashboard.url}`);
+      console.log(`Presiona Ctrl+C para detener el servidor.`);
+      // Keep server running until interrupted
+      await new Promise(() => {});
+    } catch (error) {
+      console.error(`Error al lanzar el dashboard: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (command === "setup") {
     if (options.scope === "global" && options.project) throw new Error("SCOPE_INVALID");
     if (options.nonInteractive) {
@@ -388,11 +438,25 @@ export async function runCli(args) {
       let plan;
       try { plan = buildSetupPlan(assessment, { scope: selectedScope, prefix: options.prefix }); }
       catch (error) { printJson({ code: error.code ?? "SCOPE_INVALID", completed: [], skipped: [], cancelled: [], failed: [], next_steps: [] }); process.exitCode = 1; return; }
-      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED" });
+      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED", dashboard: { url: null, command: `project-harness dashboard --project ${JSON.stringify(options.project || ".")}` } });
       process.exitCode = 1;
       return;
     }
-    printJson(await runInteractiveSetup({ project: options.project, scope: options.scope, prefix: options.prefix }));
+    const result = await runInteractiveSetup({ project: options.project, scope: options.scope, prefix: options.prefix });
+    const hasCompleted = result.completed.length > 0;
+    const wasCancelled = result.cancelled.length > 0;
+    const isSuccessful = hasCompleted && !wasCancelled;
+    if (isSuccessful && options.scope !== "global") {
+      const dashboardResult = await launchDashboard(options.project || ".", process.stdin, process.stdout);
+      printJson({ ...result, dashboard: dashboardResult });
+    } else {
+      const projectPath = options.project || ".";
+      if (!wasCancelled) {
+        console.log(`\nPara lanzar el dashboard después, ejecuta:`);
+        console.log(`  project-harness dashboard --project ${JSON.stringify(projectPath)}`);
+      }
+      printJson(result);
+    }
     return;
   }
 
