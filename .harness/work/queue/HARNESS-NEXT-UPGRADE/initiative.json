@@ -106,7 +106,7 @@
                 },
                 {
                   "id": "HUPGRADE-UNIT-BRAND-MIGRATION",
-                  "title": "Migrar marca aprobada",
+                  "title": "Corte major de marca a Nilo",
                   "status": "READY",
                   "work_item_id": "HUPGRADE-BRAND-MIGRATION"
                 }

@@ -2,96 +2,151 @@
   "$schema": "../schema/work-item.schema.json",
   "schema_version": "1.3.0",
   "id": "HUPGRADE-BRAND-MIGRATION",
-  "goal": "Aplicar la marca aprobada en distribución con transición compatible y sin publicar un release.",
+  "goal": "Ejecutar el corte major aprobado: Nilo / nilo-cli / nilo y una garza geométrica en vuelo, sin compatibilidad ni identidad heredada en superficies activas o distribuibles.",
   "kind": "code",
   "code_unit": {
     "id": "HUPGRADE-BRAND-MIGRATION",
-    "title": "Aplicar la marca aprobada en distribución",
+    "title": "Corte major de marca a Nilo",
     "objective": {
-      "outcome": "Sustituir los identificadores de marca aprobados de forma compatible y trazable.",
+      "outcome": "Sustituir en el candidato todos los identificadores activos y distribuibles por Nilo, el paquete nilo-cli y el comando nilo; entregar el símbolo figurativo aprobado y no dejar compatibilidad con la identidad heredada.",
       "non_goals": [
-        "Elegir el nombre o logo",
-        "Publicar una versión"
+        "Cambiar el directorio de estado .harness/",
+        "Cambiar cualquier $id de esquema sin un dominio bajo control probado del propietario",
+        "Reescribir commits, releases, artefactos, checksums, recibos o auditorías históricas",
+        "Publicar, etiquetar o reservar un release, paquete, dominio, repositorio o marca"
       ]
     },
     "scope": {
       "read_paths": [
+        "AGENTS.md",
+        "CLAUDE.md",
         "package.json",
+        "package-lock.json",
         "README.md",
-        "src/**",
-        "templates/**"
-      ],
-      "write_paths": [
-        "package.json",
-        "README.md",
+        "bin/**",
         "src/**",
         "templates/**",
+        "skills/**",
+        "test/**"
+      ],
+      "write_paths": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "package.json",
+        "package-lock.json",
+        "README.md",
+        "bin/**",
+        "src/**",
+        "templates/**",
+        "skills/**",
+        "assets/nilo-heron.svg",
         "test/**"
       ],
       "forbidden_paths": [
         ".harness/**",
-        "portable-project-harness-*.tgz"
+        "portable-project-harness-*.tgz",
+        "portable-project-harness-*.tgz.sha256",
+        ".git/**"
       ],
-      "max_files_changed": 30
+      "max_files_changed": 200
     },
     "contract": {
       "inputs": [
-        "Decisión de nombre, logo y política de compatibilidad aprobada"
+        "Decisión humana vigente: Nilo, nilo-cli, comando nilo, garza geométrica en vuelo y corte major sin compatibilidad",
+        ".harness/docs/BRAND_SYSTEM.md como especificación de marca",
+        "Dominio no controlado: los $id actuales de esquemas quedan invariantes"
       ],
       "outputs": [
-        "Identificadores y activos de marca coherentes en distribución"
+        "Manifiesto y lockfile con paquete nilo-cli y bin nilo",
+        "Símbolo SVG canónico de una garza geométrica en vuelo y referencias de producto que lo usen sin sustituirlo por una letra",
+        "CLI, ayuda, mensajes, documentación, plantillas, perfiles, prompts y skill distribuibles identificados como Nilo",
+        "Pruebas que prueben el comando nilo y detecten identidad heredada en las superficies activas/distribuibles"
       ],
       "invariants": [
-        "No se publica ni se rompe la instalación existente sin política aprobada"
+        "El corte major no entrega alias, wrapper, paquete puente, doble binario, redirección ni aviso de deprecación para project-harness",
+        ".harness/ permanece como directorio de estado y no se presenta como la marca del producto",
+        "Los $id de schemas permanecen idénticos hasta que exista evidencia de un dominio bajo control del propietario y una unit separada lo autorice",
+        "La historia inmutable conserva sus nombres, hashes y artefactos originales; una coincidencia sólo histórica no se altera ni cuenta como superficie activa",
+        "No se publica ni se ejecuta ninguna acción externa de reserva o release"
       ],
       "edge_cases": [
-        "Usuarios con comandos o paquetes del nombre anterior"
+        "Una búsqueda encuentra project-harness dentro de .git, .harness, tarballs, checksums o recibos históricos: se clasifica como historia inmutable y no se modifica",
+        "Una búsqueda encuentra project-harness en paquete, bin, runtime, plantilla, prompt, perfil, skill, README, lockfile o test activo: es una violación y se corrige o la unit falla",
+        "Un schema expone un $id con la identidad heredada: se conserva en esta unit, se documenta como excepción técnica bloqueada por dominio, no se inventa un dominio",
+        "Un consumidor invoca project-harness: la rotura es intencional; no se agrega ruta de compatibilidad"
       ]
     },
     "implementation_guidance": {
       "required": [
-        "Implementar sólo la decisión aprobada",
-        "Incluir transición compatible si fue aprobada"
+        "Cambiar name, bin, textos de CLI, documentación activa y referencias distribuibles a Nilo / nilo-cli / nilo según su superficie",
+        "Añadir el SVG canónico de garza geométrica en vuelo: silueta figurativa, sin letras, monogramas, degradados, sombras, ojos ni plumas realistas; debe ser legible a 16 px",
+        "Incluir el asset en la distribución si se referencia desde una superficie empaquetada",
+        "Actualizar package-lock.json de forma coherente con package.json",
+        "Añadir una prueba de inventario que examine las superficies activas/distribuibles y falle ante identidad heredada fuera de las excepciones históricas explícitas",
+        "Probar que sólo nilo se declara como bin y que project-harness no resuelve como comando ni alias en el paquete candidato",
+        "Documentar el cambio como breaking major, sin instrucciones de transición compatibles"
       ],
       "forbidden": [
-        "Inventar una marca",
-        "Publicar o etiquetar releases"
+        "Introducir project-harness en código, metadatos, bin, documentación activa, plantillas, prompts, perfiles, skills o pruebas como compatibilidad",
+        "Cambiar .harness/, los $id de schemas, historia Git o artefactos/checksums emitidos",
+        "Reemplazar la garza por un carácter, una inicial o un monograma",
+        "Publicar, etiquetar, hacer npm publish, reservar nombres o dominios"
       ],
       "references": [
-        "HUPGRADE-BRAND-SYSTEM"
+        "HUPGRADE-BRAND-SYSTEM",
+        ".harness/docs/BRAND_SYSTEM.md"
       ]
     },
     "acceptance": {
       "checks": [
-        "Los identificadores coinciden con la decisión aprobada",
-        "Las pruebas de instalación y distribución pasan"
+        "package.json y package-lock.json declaran nilo-cli; package.json expone exactamente el bin nilo y no expone project-harness",
+        "El candidato contiene un asset SVG de garza geométrica en vuelo que cumple BRAND_SYSTEM.md y las superficies de producto lo referencian sin usar una letra como logo",
+        "La ayuda y la ejecución empaquetada usan nilo; no hay alias, wrapper, paquete puente, doble binario ni texto de transición para project-harness",
+        "El inventario de superficies activas/distribuibles no contiene project-harness ni Project Harness; las coincidencias restantes están exclusivamente en .harness/, .git/ o artefactos/checksums históricos inmutables y quedan reportadas",
+        ".harness/ permanece intacto como estado, y los $id de schemas no cambian",
+        "Las pruebas de empaquetado, instalación, CLI, documentación e inventario del corte major pasan sin publicar"
       ],
-      "test_command": "npm test"
+      "test_command": "npm run check"
     }
   },
-  "status": "READY",
+  "status": "IN_PROGRESS",
   "risk": "high",
   "read_set": [
+    "AGENTS.md",
+    "CLAUDE.md",
     "README.md",
     "package.json",
+    "package-lock.json",
+    "bin/**",
     "src/**",
     "templates/**",
+    "skills/**",
     "test/**"
   ],
   "write_set": [
+    "AGENTS.md",
+    "CLAUDE.md",
     "README.md",
     "package.json",
+    "package-lock.json",
+    "bin/**",
     "src/**",
     "templates/**",
+    "skills/**",
+    "assets/nilo-heron.svg",
     "test/**"
   ],
   "acceptance": [
-    "La implementación se limita a la decisión de marca aprobada.",
-    "La compatibilidad se cubre según la política aprobada.",
-    "No crea artefactos ni publica."
+    "El candidato usa Nilo, nilo-cli y nilo en toda superficie activa o distribuible, con la única excepción de .harness/, .git/ y artefactos/checksums históricos inmutables.",
+    "El símbolo es una garza geométrica figurativa en vuelo, no una letra ni monograma.",
+    "No existe compatibilidad con project-harness: no hay alias, wrapper, paquete puente, doble binario, redirección ni deprecación.",
+    ".harness/ y los $id de schema permanecen intactos; no se publica, etiqueta, reserva ni crea artefactos de release."
   ],
   "tests": [
-    "npm test"
+    "npm run check",
+    "npm pack --dry-run",
+    "node ./bin/nilo.mjs --help",
+    "node ./bin/project-harness.mjs validate --project . --scope integrity"
   ],
   "relations": [],
   "assigned_role": "developer",
@@ -99,7 +154,7 @@
     "HUPGRADE-BRAND-SYSTEM"
   ],
   "security": null,
-  "human_gate": "El propietario debe aprobar nombre final, logo y política de transición.",
+  "human_gate": null,
   "created_at": "2026-09-13T22:05:01.687Z",
-  "updated_at": "2026-09-13T22:05:01.688Z"
+  "updated_at": "2026-09-14T09:06:20.733Z"
 }

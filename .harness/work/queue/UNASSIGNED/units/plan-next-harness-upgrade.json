@@ -4,7 +4,7 @@
   "id": "PLAN-NEXT-HARNESS-UPGRADE",
   "goal": "Definir las units y fases para la evolución de marca, instalación asistida, observabilidad web y consola local del Harness; sin implementar ni publicar producto.",
   "kind": "general",
-  "status": "READY",
+  "status": "AWAITING_ORCHESTRATOR",
   "risk": "high",
   "read_set": [
     ".harness/**"
@@ -25,6 +25,6 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-13T22:01:13.920Z",
-  "updated_at": "2026-09-14T04:13:55.989Z",
+  "updated_at": "2026-09-14T09:06:05.561Z",
   "code_unit": null
 }

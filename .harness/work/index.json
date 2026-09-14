@@ -166,7 +166,7 @@
     {
       "id": "HUPGRADE-BRAND-MIGRATION",
       "file": "queue/UNASSIGNED/units/hupgrade-brand-migration.json",
-      "sha256": "5cf4eee89e7986b56f2f8aa7f35520d1728f10bd848a734b1d78d6ccb9c4423b"
+      "sha256": "b93995bca61fea3cd5d87a0821be7ea2997ccfdabe05aa4c12ddb66592890ae2"
     },
     {
       "id": "HUPGRADE-BRAND-SYSTEM",
@@ -1247,9 +1247,9 @@
     },
     "HUPGRADE-BRAND-MIGRATION": {
       "id": "HUPGRADE-BRAND-MIGRATION",
-      "title": "Migrar marca aprobada",
+      "title": "Corte major de marca a Nilo",
       "path": "queue/UNASSIGNED/units/hupgrade-brand-migration.json",
-      "sha256": "5cf4eee89e7986b56f2f8aa7f35520d1728f10bd848a734b1d78d6ccb9c4423b",
+      "sha256": "b93995bca61fea3cd5d87a0821be7ea2997ccfdabe05aa4c12ddb66592890ae2",
       "status": "READY",
       "initiative_id": "HARNESS-NEXT-UPGRADE",
       "initiative_title": "Evolución guiada, observable y con marca propia",
@@ -1259,7 +1259,7 @@
       "session_title": "Marca aprobada antes de migrar",
       "block_id": "HUPGRADE-BLOCK-BRAND",
       "block_title": "Identidad y compatibilidad",
-      "unit_title": "Migrar marca aprobada"
+      "unit_title": "Corte major de marca a Nilo"
     },
     "HUPGRADE-BRAND-SYSTEM": {
       "id": "HUPGRADE-BRAND-SYSTEM",
