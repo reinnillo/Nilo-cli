@@ -4,7 +4,7 @@
   "id": "HUPGRADE-ISSUE-29-VERIFY-CLOSE",
   "goal": "Verificar que el fix de #29 está presente en v2.10.2 y preparar sólo su cierre administrativo con evidencia.",
   "kind": "general",
-  "status": "READY",
+  "status": "DONE",
   "risk": "critical",
   "read_set": [
     ".harness/docs/**",
