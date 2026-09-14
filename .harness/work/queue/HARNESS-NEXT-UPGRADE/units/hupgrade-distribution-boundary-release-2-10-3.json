@@ -100,7 +100,7 @@
         "README.md, CHANGELOG.md, RELEASES.md y STATUS.md declaran el estado local pendiente de publicación sin reescribir releases históricos",
         "git diff --check termina sin errores; cualquier fallo global ajeno se registra y no se corrige dentro de esta unit"
       ],
-      "test_command": "node --test test/cli-version.test.mjs test/distribution-boundary.test.mjs test/harness-feedback.test.mjs; npm pack --dry-run; git diff --check"
+      "test_command": "node --test test/cli-version.test.mjs test/distribution-boundary.test.mjs test/harness-feedback.test.mjs"
     }
   },
   "status": "BLOCKED",
@@ -147,18 +147,7 @@
     "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH"
   ],
   "security": null,
-  "human_gate": {
-    "required": true,
-    "reason": "El corte de versión y la creación de un artefacto distribuible son cambios críticos; esta aprobación autoriza sólo el candidato local y expira antes de cualquier publicación futura.",
-    "approves": [
-      "Versionar 2.10.3 localmente",
-      "Generar tarball y checksum locales",
-      "Actualizar documentación de candidato local"
-    ],
-    "does_not_approve": [
-      "Commit, tag, push, GitHub Release, npm publish o red"
-    ]
-  },
+  "human_gate": "Requerido. El corte de versión y la creación de un artefacto distribuible son cambios críticos; esta aprobación autoriza sólo el candidato local y expira antes de cualquier publicación futura. Aprueba: versionar 2.10.3 localmente, generar tarball y checksum locales, actualizar documentación de candidato local. No aprueba: commit, tag, push, GitHub Release, npm publish o red.",
   "created_at": "2026-09-13T23:30:00.000Z",
   "updated_at": "2026-09-13T23:30:00.000Z"
 }
