@@ -504,7 +504,7 @@ test("el log estructurado registra cada transicion y nunca lleva secretos", asyn
   assert.equal(JSON.stringify(eventos).includes("SECRETO"), false, "el log no lleva salidas de comando");
 });
 
-const BINARIO = fileURLToPath(new URL("../bin/project-harness.mjs", import.meta.url));
+const BINARIO = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 
 const literal = (value) => new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
 

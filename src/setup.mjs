@@ -167,10 +167,10 @@ async function applyLocal(project) {
 
 async function applyGlobal(plan) {
   if (!(await globalPrefixWritable(plan.prefix))) return { status: "failed", code: SETUP_CODES.GLOBAL_PREFIX_NOT_WRITABLE, created: [] };
-  const target = join(plan.prefix, "project-harness.mjs");
+  const target = join(plan.prefix, "nilo.mjs");
   if (await exists(target)) return { status: "skipped", code: "LAUNCHER_PRESERVED", created: [] };
   // No shell launcher: an explicit Node entrypoint, without PATH/profile edits.
-  const source = new URL("../bin/project-harness.mjs", import.meta.url).href;
+  const source = new URL("../bin/nilo.mjs", import.meta.url).href;
   try { await writeFile(target, `#!/usr/bin/env node\nimport ${JSON.stringify(source)};\n`, { encoding: "utf8", flag: "wx" }); return { status: "completed", created: [basename(target)] }; }
   catch { return { status: "failed", code: SETUP_CODES.GLOBAL_PREFIX_NOT_WRITABLE, created: [] }; }
 }

@@ -15,7 +15,7 @@ import { git } from "../src/git.mjs";
 import { readJson, sha256, writeJsonAtomic } from "../src/json.mjs";
 
 async function fixture(name) {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-durability-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-durability-"));
   const root = join(parent, name);
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Durability" }));

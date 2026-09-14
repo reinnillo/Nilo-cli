@@ -9,7 +9,7 @@ TODO: disponibilidad, latencia, frescura, capacidad y error budget.
 TODO: logs, métricas, trazas, dashboards y alertas accionables.
 
 El Harness registra tiempos runtime y métricas de Developer, Auditor, validaciones, orquestación, Debugger,
-ciclos, cache, builds, E2E y duplicados. Consultar con `project-harness metrics`.
+ciclos, cache, builds, E2E y duplicados. Consultar con `nilo metrics`.
 
 `.harness/sessions/` se reserva para close receipts conformes; evidencia y artefactos auxiliares deben vivir
 en `.harness/runtime/evidence/`.

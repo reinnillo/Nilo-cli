@@ -1,12 +1,13 @@
 {
-  "name": "portable-project-harness",
-  "version": "2.10.4",
-  "description": "Harness portable para gobernar proyectos nuevos, existentes y en produccion.",
+  "name": "nilo-cli",
+  "version": "3.0.0",
+  "description": "Nilo gobierna proyectos nuevos, existentes y en producción.",
   "type": "module",
   "bin": {
-    "project-harness": "./bin/project-harness.mjs"
+    "nilo": "./bin/nilo.mjs"
   },
   "files": [
+    "assets",
     "bin",
     "src",
     "templates/docs",
@@ -37,13 +38,11 @@
     "templates/prompts/security-adversary.md",
     "templates/prompts/skill-curator.md",
     "skills",
-    "README.md",
-    ".harness/docs/README.md",
-    ".harness/docs/RELEASES.md"
+    "README.md"
   ],
   "scripts": {
     "test": "node --test",
-    "check": "node --test && node ./bin/project-harness.mjs --help"
+    "check": "node --test && node ./bin/nilo.mjs --help"
   },
   "engines": {
     "node": ">=20.19.0"

@@ -1,4 +1,4 @@
-# Project Harness — matriz de roles
+# Nilo — matriz de roles
 
 La autoridad estructurada es `.harness/roles/catalog.json`. No se permite fallback silencioso.
 

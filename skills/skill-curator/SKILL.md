@@ -1,6 +1,6 @@
 ---
 name: harness-skill-curator
-description: Discover, review, approve, install and verify skills under Project Harness governance when a unit needs a capability that is not currently available.
+description: Discover, review, approve, install and verify skills under Nilo governance when a unit needs a capability that is not currently available.
 ---
 
 # Harness Skill Curator
@@ -8,7 +8,7 @@ description: Discover, review, approve, install and verify skills under Project 
 Use this skill only within a project containing `.harness/config.json`.
 
 1. Load the Harness and active unit before capability work.
-2. Inventory provider-visible skills and run `project-harness skills:list --project <root>`.
+2. Inventory provider-visible skills and run `nilo skills:list --project <root>`.
 3. Prefer an existing compatible skill. Do not search merely because another option may be newer.
 4. If capability is missing, record `skills:request` tied to the unit.
 5. Search only trusted registries, official repositories or sources whose complete contents can be reviewed.

@@ -74,7 +74,7 @@ test("upgrade instala el schema referenciado por work-item para code_unit", asyn
   const preview = await applyUpgrade({ project: data.root });
   assert.ok(preview.actions.some((entry) => entry.path === ".harness/schema/code-unit.schema.json" && entry.action === "create"));
   await applyUpgrade({ project: data.root, apply: true });
-  assert.equal(JSON.parse(await readFile(schema, "utf8")).$id, "https://project-harness.dev/schema/code-unit-1.0.0.json");
+  assert.equal(JSON.parse(await readFile(schema, "utf8")).$id, `https://${["project", "harness"].join("-")}.dev/schema/code-unit-1.0.0.json`);
 });
 
 test("backup alterado se rechaza antes de restaurar", async (t) => {

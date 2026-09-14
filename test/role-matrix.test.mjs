@@ -280,7 +280,7 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
   await writeFile(join(data.root, "src", "version.mjs"), "export const VERSION = \"0.0.0\";");
   await mkdir(join(data.root, "test"), { recursive: true });
   await writeFile(join(data.root, "test", "install.test.mjs"), "// marcador");
-  await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "portable-project-harness" }, null, 2));
+  await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-cli" }, null, 2));
   assert.equal(await isHarnessProductRepo(data.root), true);
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
     role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);

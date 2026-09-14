@@ -65,7 +65,7 @@ function maxRisk(values) {
  * Devuelve las validaciones declaradas menos la salud global del Harness.
  *
  * El filtro es silencioso y no muta el config: una configuración preexistente
- * que declaró `project-harness validate` como validación se auto-cura en vez de
+ * que declaró `nilo validate` como validación se auto-cura en vez de
  * romper el plan, y lo excluido queda anotado en `global_health` para que la
  * omisión sea auditable en vez de invisible.
  */
@@ -300,7 +300,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
     validation_scope: "candidate-diff-and-direct-acceptance-only", acceptance: item.acceptance,
-    global_health: { command: "project-harness validate", candidate_effect: "none", excluded_validations: excludedGlobalHealth },
+    global_health: { command: "nilo validate", candidate_effect: "none", excluded_validations: excludedGlobalHealth },
     base_sha: candidate(root, base).commit_sha, head: candidateHead, risk: effectiveRisk,
     declared_risk: item.risk, derived_risk: derivedRisk, effective_risk: effectiveRisk,
     changed_files: classified.map(({ status, path }) => ({ status, path })),

@@ -33,5 +33,5 @@ canónica local para cada tema y declara cualquier extensión de un contrato glo
 Una unit que cambia código declara `kind: "code"`, un `code_unit` estructurado y se asigna a `developer`.
 Su `code_unit` no puede ampliar los `read_set` o `write_set` persistidos, y su comando de prueba debe
 figurar en `tests`. El único
-inicio válido es `project-harness code:run:start --id WORK-ITEM-ID`; no se aceptan archivos `--unit`
+inicio válido es `nilo code:run:start --id WORK-ITEM-ID`; no se aceptan archivos `--unit`
 externos ni units legacy.

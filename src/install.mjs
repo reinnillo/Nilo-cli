@@ -45,7 +45,7 @@ function safeProjectPath(root, configuredPath, label) {
 }
 
 /**
- * ¿Este proyecto **es** el producto Project Harness, o sólo lo tiene instalado?
+ * ¿Este proyecto **es** el producto Nilo, o sólo lo tiene instalado?
  *
  * La distinción manda dos cosas: sembrar el auto-test, y quién puede modificar
  * el Harness. Cambiarlo dentro de un proyecto consumidor produce deriva que el
@@ -171,7 +171,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seed
     validation: {
       candidate_scope: "candidate-diff-and-direct-acceptance-only",
       global_health: {
-        command: "project-harness validate",
+        command: "nilo validate",
         candidate_effect: "none",
       },
       finding_classifications: ["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"],

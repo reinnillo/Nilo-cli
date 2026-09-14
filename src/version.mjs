@@ -1,2 +1,2 @@
-export const PRODUCT_NAME = "portable-project-harness";
-export const VERSION = "2.10.4";
+export const PRODUCT_NAME = "nilo-cli";
+export const VERSION = "3.0.0";

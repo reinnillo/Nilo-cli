@@ -1,5 +1,5 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://project-harness.dev/schema/consumer-status-1.0.0.json", "title": "Project Harness local consumer status", "type": "object", "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://project-harness.dev/schema/consumer-status-1.0.0.json", "title": "Nilo local consumer status", "type": "object", "additionalProperties": false,
   "required": ["$schema", "schema_version", "generated_at", "project", "current", "summary", "initiatives", "dependencies"],
   "properties": { "$schema": {"const":"./schema/consumer-status.schema.json"}, "schema_version":{"const":"1.0.0"}, "generated_at":{"type":"string","format":"date-time"}, "project":{"$ref":"#/$defs/project"}, "current":{"$ref":"#/$defs/current"}, "summary":{"$ref":"#/$defs/summary"}, "initiatives":{"type":"array","items":{"$ref":"#/$defs/initiative"}}, "dependencies":{"type":"array","items":{"$ref":"#/$defs/dependency"}} },
   "$defs": {

@@ -1,4 +1,4 @@
-# Project Harness — contrato obligatorio de Codex
+# Nilo — contrato obligatorio de Codex
 
 Este `AGENTS.md` es un adaptador. La verdad operativa y documental vive únicamente en `.harness`.
 

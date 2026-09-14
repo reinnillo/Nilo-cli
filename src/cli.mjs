@@ -42,140 +42,140 @@ import { resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
-const help = `Project Harness ${VERSION}
+const help = `Nilo ${VERSION}
 
 Uso:
-  project-harness init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--dry-run]
-  project-harness setup [--project PATH] [--scope local|global] [--prefix PATH] [--non-interactive] [--json]
-  project-harness setup:plan [--project PATH] [--scope local|global] [--prefix PATH] [--json]
-  project-harness setup:apply --plan FILE --action ACTION_ID --apply [--project PATH]
-  project-harness dashboard [--project PATH]
-  project-harness mount [mismas opciones que init]
-  project-harness docs:ensure [--project PATH] [--dry-run]
-  project-harness doctor [--project PATH]
-  project-harness validate [--project PATH] [--scope global-health|integrity]
-  project-harness status [--project PATH]
-  project-harness status:consumer [--project PATH]
-  project-harness context [--project PATH]
-  project-harness generate [--project PATH]
-  project-harness work:add --id ID --goal TEXT [--risk LEVEL] [--read PATH] [--write PATH]
+  nilo init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--dry-run]
+  nilo setup [--project PATH] [--scope local|global] [--prefix PATH] [--non-interactive] [--json]
+  nilo setup:plan [--project PATH] [--scope local|global] [--prefix PATH] [--json]
+  nilo setup:apply --plan FILE --action ACTION_ID --apply [--project PATH]
+  nilo dashboard [--project PATH]
+  nilo mount [mismas opciones que init]
+  nilo docs:ensure [--project PATH] [--dry-run]
+  nilo doctor [--project PATH]
+  nilo validate [--project PATH] [--scope global-health|integrity]
+  nilo status [--project PATH]
+  nilo status:consumer [--project PATH]
+  nilo context [--project PATH]
+  nilo generate [--project PATH]
+  nilo work:add --id ID --goal TEXT [--risk LEVEL] [--read PATH] [--write PATH]
     [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
-  project-harness work:list [--project PATH]
-  project-harness work:review [--project PATH]
-  project-harness work:definition-report [--project PATH]
-  project-harness project:explore [--project PATH] [--record]
-  project-harness work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT [--project PATH]
-  project-harness work:plan [--project PATH]
-  project-harness work:migrate [--project PATH]
-  project-harness work:search --query TEXT [--project PATH]
-  project-harness work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
-  project-harness claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
-  project-harness heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
-  project-harness release --id ID --claim-id UUID --owner OWNER
-  project-harness claims [--project PATH]
-  project-harness history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
-  project-harness history --id ID [--project PATH]
-  project-harness quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
-  project-harness quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
-  project-harness quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network]
+  nilo work:list [--project PATH]
+  nilo work:review [--project PATH]
+  nilo work:definition-report [--project PATH]
+  nilo project:explore [--project PATH] [--record]
+  nilo work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT [--project PATH]
+  nilo work:plan [--project PATH]
+  nilo work:migrate [--project PATH]
+  nilo work:search --query TEXT [--project PATH]
+  nilo work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
+  nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
+  nilo heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
+  nilo release --id ID --claim-id UUID --owner OWNER
+  nilo claims [--project PATH]
+  nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
+  nilo history --id ID [--project PATH]
+  nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
+  nilo quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
+  nilo quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network]
     [--allow-unisolated-local] --apply
-  project-harness quality:validation:list [--project PATH]
-  project-harness quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
+  nilo quality:validation:list [--project PATH]
+  nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
     [--cost-class low|medium|high] [--depends-on ID]
     [--coverage-receipt PATH --coverage-requires CONTADOR=N] --apply
-  project-harness quality:validation:remove --id ID --apply
-  project-harness quality:doctor [--project PATH]
-  project-harness knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
-  project-harness knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
-  project-harness knowledge:share --file PATH --title TEXT [--global] [--kind KIND] [--project PATH]
-  project-harness knowledge:propose --project PATH --source ABSOLUTE --scope ECOSYSTEM|PROJECT [--kind KIND] [--title TEXT]
-  project-harness knowledge:approve --project PATH --proposal PATH --apply
-  project-harness knowledge:search --project PATH --query TEXT
-  project-harness knowledge:survey --project PATH [--max-files N]
-  project-harness knowledge:reconcile --project PATH
-  project-harness knowledge:doctor [--project PATH] [--source ABSOLUTE]
-  project-harness context:build [--project PATH]
-  project-harness agents:sync [--project PATH] [--target PATH] [--dynamic]
-  project-harness session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents]
-  project-harness session:list [--project PATH]
-  project-harness delegation:add --session-id ID --id WORK --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
+  nilo quality:validation:remove --id ID --apply
+  nilo quality:doctor [--project PATH]
+  nilo knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
+  nilo knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
+  nilo knowledge:share --file PATH --title TEXT [--global] [--kind KIND] [--project PATH]
+  nilo knowledge:propose --project PATH --source ABSOLUTE --scope ECOSYSTEM|PROJECT [--kind KIND] [--title TEXT]
+  nilo knowledge:approve --project PATH --proposal PATH --apply
+  nilo knowledge:search --project PATH --query TEXT
+  nilo knowledge:survey --project PATH [--max-files N]
+  nilo knowledge:reconcile --project PATH
+  nilo knowledge:doctor [--project PATH] [--source ABSOLUTE]
+  nilo context:build [--project PATH]
+  nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
+  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents]
+  nilo session:list [--project PATH]
+  nilo delegation:add --session-id ID --id WORK --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
-  project-harness delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
-  project-harness delegation:list [--project PATH]
-  project-harness agents:doctor [--project PATH]
-  project-harness roles:list [--project PATH]
-  project-harness roles:doctor [--project PATH]
-  project-harness skills:request --id ID --need TEXT --provider claude|codex|any [--work-item-id ID]
-  project-harness skills:register --id ID --source ABSOLUTE --version VERSION --provider PROVIDER --scope PROJECT|ECOSYSTEM [--permission NAME]
-  project-harness skills:approve --id ID --approved-by OWNER --apply
-  project-harness skills:install --id ID --target ABSOLUTE --apply
-  project-harness skills:list [--project PATH]
-  project-harness skills:doctor [--project PATH]
-  project-harness storage:init [--project PATH]
-  project-harness storage:upgrade [--project PATH] [--apply]
-  project-harness upgrade [--project PATH] [--apply]
-  project-harness upgrade:verify --backup ABSOLUTE
-  project-harness upgrade:rollback --backup ABSOLUTE [--apply]
-  project-harness storage:submit [--project PATH] --summary TEXT [--scope PROJECT|ECOSYSTEM]
+  nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
+  nilo delegation:list [--project PATH]
+  nilo agents:doctor [--project PATH]
+  nilo roles:list [--project PATH]
+  nilo roles:doctor [--project PATH]
+  nilo skills:request --id ID --need TEXT --provider claude|codex|any [--work-item-id ID]
+  nilo skills:register --id ID --source ABSOLUTE --version VERSION --provider PROVIDER --scope PROJECT|ECOSYSTEM [--permission NAME]
+  nilo skills:approve --id ID --approved-by OWNER --apply
+  nilo skills:install --id ID --target ABSOLUTE --apply
+  nilo skills:list [--project PATH]
+  nilo skills:doctor [--project PATH]
+  nilo storage:init [--project PATH]
+  nilo storage:upgrade [--project PATH] [--apply]
+  nilo upgrade [--project PATH] [--apply]
+  nilo upgrade:verify --backup ABSOLUTE
+  nilo upgrade:rollback --backup ABSOLUTE [--apply]
+  nilo storage:submit [--project PATH] --summary TEXT [--scope PROJECT|ECOSYSTEM]
     [--kind error|finding|investigation|log|incident|idea|observation] [--risk L1-L5]
     [--source-kind KIND] [--source-reference REF] [--evidence PATH]
-  project-harness storage:run [--project PATH]
-  project-harness storage:watch [--project PATH] [--interval-seconds N] [--max-runs N]
-  project-harness storage:list [--project PATH] [--status STATUS]
-  project-harness storage:inspect [--project PATH] --id ID [--scope PROJECT|ECOSYSTEM]
-  project-harness storage:review [--project PATH] --id ID --reviewed-by OWNER --apply
-  project-harness storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
-  project-harness storage:doctor [--project PATH]
-  project-harness harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
+  nilo storage:run [--project PATH]
+  nilo storage:watch [--project PATH] [--interval-seconds N] [--max-runs N]
+  nilo storage:list [--project PATH] [--status STATUS]
+  nilo storage:inspect [--project PATH] --id ID [--scope PROJECT|ECOSYSTEM]
+  nilo storage:review [--project PATH] --id ID --reviewed-by OWNER --apply
+  nilo storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
+  nilo storage:doctor [--project PATH]
+  nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--repo OWNER/NAME] [--project PATH]
-  project-harness execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
+  nilo execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
     [--execution-class local|operational|sensitive|release]
-  project-harness execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
+  nilo execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
     [--allow-unisolated-local] --apply
-  project-harness execution:run --proposal PATH --approval PATH --apply
-  project-harness execution:doctor [--project PATH]
-  project-harness filesystem:doctor [--project PATH]
-  project-harness connectors:register --source ABSOLUTE [--scope PROJECT|ECOSYSTEM]
-  project-harness connectors:approve --id ID --approved-by OWNER [--expires-in SECONDS] --apply
-  project-harness connectors:revoke --id ID --approved-by OWNER --reason TEXT --apply
-  project-harness connectors:list [--project PATH]
-  project-harness connectors:doctor [--project PATH]
-  project-harness memory:audit --source ABSOLUTE [--source ABSOLUTE]
-  project-harness memory:purge --project PATH --source ABSOLUTE --label ID --apply
-  project-harness metrics [--id ID] [--project PATH]
-  project-harness usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
-  project-harness usage:report [--id ID] [--project PATH]
-  project-harness logs:discover [--project PATH]
-  project-harness logs:request --source-id ID --start ISO --end ISO --grant-id ID
-  project-harness knowledge:fact:publish --key ID --value TEXT --evidence PATH [--scope PROJECT|ECOSYSTEM] [--depends-on ID] [--supersedes ID]
+  nilo execution:run --proposal PATH --approval PATH --apply
+  nilo execution:doctor [--project PATH]
+  nilo filesystem:doctor [--project PATH]
+  nilo connectors:register --source ABSOLUTE [--scope PROJECT|ECOSYSTEM]
+  nilo connectors:approve --id ID --approved-by OWNER [--expires-in SECONDS] --apply
+  nilo connectors:revoke --id ID --approved-by OWNER --reason TEXT --apply
+  nilo connectors:list [--project PATH]
+  nilo connectors:doctor [--project PATH]
+  nilo memory:audit --source ABSOLUTE [--source ABSOLUTE]
+  nilo memory:purge --project PATH --source ABSOLUTE --label ID --apply
+  nilo metrics [--id ID] [--project PATH]
+  nilo usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
+  nilo usage:report [--id ID] [--project PATH]
+  nilo logs:discover [--project PATH]
+  nilo logs:request --source-id ID --start ISO --end ISO --grant-id ID
+  nilo knowledge:fact:publish --key ID --value TEXT --evidence PATH [--scope PROJECT|ECOSYSTEM] [--depends-on ID] [--supersedes ID]
     --verified-by ID --apply
-  project-harness knowledge:fact:list [--scope PROJECT|ECOSYSTEM] [--status STATUS]
-  project-harness knowledge:fact:reconcile [--scope PROJECT|ECOSYSTEM]
-  project-harness finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
-  project-harness finding:list --id ID [--project PATH]
-  project-harness finding:verify --id ID [--project PATH]
-  project-harness finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
-  project-harness finding:accept-limitation --id ID --finding-id ID --approved-by OWNER --reason TEXT --evidence PATH --apply
-  project-harness security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
-  project-harness security:verify --security-authorization PATH [--id ID]
-  project-harness audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
-  project-harness audit:verify --audit-receipt PATH [--id ID] [--head SHA]
-  project-harness close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
-  project-harness close --proposal PATH [--apply]
-  project-harness code:unit:validate --unit PATH [--project PATH]
-  project-harness code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
-  project-harness code:run:show --id ID [--project PATH]
-  project-harness code:run:brief --id ID [--project PATH]
-  project-harness code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
-  project-harness code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
-  project-harness code:run:debug:open --id ID [--project PATH]
-  project-harness code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
-  project-harness code:run:log --id ID [--project PATH]
-  project-harness uninstall --project PATH [--apply]
+  nilo knowledge:fact:list [--scope PROJECT|ECOSYSTEM] [--status STATUS]
+  nilo knowledge:fact:reconcile [--scope PROJECT|ECOSYSTEM]
+  nilo finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
+  nilo finding:list --id ID [--project PATH]
+  nilo finding:verify --id ID [--project PATH]
+  nilo finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
+  nilo finding:accept-limitation --id ID --finding-id ID --approved-by OWNER --reason TEXT --evidence PATH --apply
+  nilo security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
+  nilo security:verify --security-authorization PATH [--id ID]
+  nilo audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
+  nilo audit:verify --audit-receipt PATH [--id ID] [--head SHA]
+  nilo close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
+  nilo close --proposal PATH [--apply]
+  nilo code:unit:validate --unit PATH [--project PATH]
+  nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
+  nilo code:run:show --id ID [--project PATH]
+  nilo code:run:brief --id ID [--project PATH]
+  nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
+  nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
+  nilo code:run:debug:open --id ID [--project PATH]
+  nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
+  nilo code:run:log --id ID [--project PATH]
+  nilo uninstall --project PATH [--apply]
 
 Reglas de instalacion:
   - crea solamente archivos faltantes;
@@ -363,7 +363,7 @@ export async function launchDashboard(project, input = process.stdin, output = p
     const projectPath = project || ".";
     output.write(`\nDashboard no se ha lanzado.\n`);
     output.write(`Para lanzarlo después, ejecuta:\n`);
-    output.write(`  project-harness dashboard --project ${JSON.stringify(projectPath)}\n`);
+    output.write(`  nilo dashboard --project ${JSON.stringify(projectPath)}\n`);
     return { success: false, url: null };
   }
   try {
@@ -375,14 +375,14 @@ export async function launchDashboard(project, input = process.stdin, output = p
     output.write(`\nNota: No se pudo lanzar el dashboard: ${error instanceof Error ? error.message : String(error)}\n`);
     output.write(`La instalación se completó exitosamente, pero el dashboard no está disponible.\n`);
     output.write(`Para intentarlo después, ejecuta:\n`);
-    output.write(`  project-harness dashboard --project ${JSON.stringify(project || ".")}\n`);
+    output.write(`  nilo dashboard --project ${JSON.stringify(project || ".")}\n`);
     return { success: false, url: null, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
 export async function runCli(args) {
   if (args.length === 1 && args[0] === "--version") {
-    console.log(`Project Harness ${VERSION}`);
+    console.log(`Nilo ${VERSION}`);
     return;
   }
 
@@ -438,7 +438,7 @@ export async function runCli(args) {
       let plan;
       try { plan = buildSetupPlan(assessment, { scope: selectedScope, prefix: options.prefix }); }
       catch (error) { printJson({ code: error.code ?? "SCOPE_INVALID", completed: [], skipped: [], cancelled: [], failed: [], next_steps: [] }); process.exitCode = 1; return; }
-      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED", dashboard: { url: null, command: `project-harness dashboard --project ${JSON.stringify(options.project || ".")}` } });
+      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED", dashboard: { url: null, command: `nilo dashboard --project ${JSON.stringify(options.project || ".")}` } });
       process.exitCode = 1;
       return;
     }
@@ -453,7 +453,7 @@ export async function runCli(args) {
       const projectPath = options.project || ".";
       if (!wasCancelled) {
         console.log(`\nPara lanzar el dashboard después, ejecuta:`);
-        console.log(`  project-harness dashboard --project ${JSON.stringify(projectPath)}`);
+        console.log(`  nilo dashboard --project ${JSON.stringify(projectPath)}`);
       }
       printJson(result);
     }

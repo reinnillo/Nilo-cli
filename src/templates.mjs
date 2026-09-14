@@ -93,7 +93,7 @@ function documentationIndex(context, profilePaths) {
     .map((entry) => `| [${entry.path}](${entry.path}) | ${entry.id} | ${entry.purpose} |`)
     .join("\n");
   return `# Documentacion de ${context.projectName}\n${metadata(definition, context)}
-Este directorio es la memoria mantenible del proyecto. Project Harness lo inicializo el
+Este directorio es la memoria mantenible del proyecto. Nilo lo inicializo el
 ${context.date} con el perfil \`${context.docsProfile}\`. Un montaje posterior crea archivos
 faltantes, pero nunca reemplaza contenido existente.
 

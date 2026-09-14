@@ -10,7 +10,7 @@
 6. Suposición explícita, reversible y pendiente de validación.
 
 Una fuente local no puede redefinir una autoridad global. Si existe solapamiento o contradicción,
-ejecutar `project-harness knowledge:reconcile` y resolverla antes de implementar.
+ejecutar `nilo knowledge:reconcile` y resolverla antes de implementar.
 
 ## Antes de cambiar
 

@@ -23,22 +23,13 @@ test("package.json, package-lock.json y src/version.mjs declaran la misma versio
   assert.equal(lock.packages?.[""]?.version, VERSION);
 });
 
-test("README.md y .harness/docs/README.md encabezan con la version vigente", async () => {
-  const heading = new RegExp(`^# Project Harness ${VERSION.replace(/\./g, "\\.")}$`, "m");
+test("README.md encabeza con la versión vigente de Nilo", async () => {
+  const heading = new RegExp(`^# Nilo ${VERSION.replace(/\./g, "\\.")}$`, "m");
   assert.match(await read("README.md"), heading);
-  assert.match(await read(join(".harness", "docs", "README.md")), heading);
 });
 
-test("CHANGELOG.md documenta la version vigente", async () => {
-  const heading = new RegExp(`^## ${VERSION.replace(/\./g, "\\.")}\\b`, "m");
-  assert.match(await read(join(".harness", "docs", "CHANGELOG.md")), heading,
-    `falta una seccion "## ${VERSION}" en .harness/docs/CHANGELOG.md`);
-});
-
-test("RELEASES.md y STATUS.md mencionan la version vigente", async () => {
-  const mention = new RegExp(`v${VERSION.replace(/\./g, "\\.")}\\b`);
-  assert.match(await read(join(".harness", "docs", "RELEASES.md")), mention,
-    `falta una mencion a v${VERSION} en .harness/docs/RELEASES.md`);
-  assert.match(await read(join(".harness", "docs", "STATUS.md")), mention,
-    `falta una mencion a v${VERSION} en .harness/docs/STATUS.md`);
+test("el release mayor documenta el corte incompatible", async () => {
+  const readme = await read("README.md");
+  assert.match(readme, /Cambio incompatible/);
+  assert.match(readme, /No hay alias, wrapper ni ruta de transición/);
 });

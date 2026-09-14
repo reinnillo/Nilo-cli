@@ -217,7 +217,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  if (!(await exists(paths.config))) throw new Error("Project Harness no esta instalado");
+  if (!(await exists(paths.config))) throw new Error("Nilo no esta instalado");
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
     schema_version: "1.3.0",

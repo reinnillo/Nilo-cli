@@ -706,7 +706,7 @@ async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval
     result = await runCommand({ root, command: unit.acceptance.test_command, argv });
   } else {
     if (!proposal || !approval) {
-      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: ejecuta project-harness execution:plan ... y "
+      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: ejecuta nilo execution:plan ... y "
         + "execution:approve --allow-unisolated-local --apply, o inyecta runCommand");
     }
     const proposalValue = await readJson(underRoot(root, safeRelativePath(proposal, "proposal")));

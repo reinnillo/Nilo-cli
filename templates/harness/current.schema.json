@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://project-harness.dev/schema/current-1.0.0.json",
-  "title": "Project Harness current work",
+  "title": "Nilo current work",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "schema_version", "updated_at", "project", "adoption_mode", "status", "goal", "human_gate", "work_item_id"],

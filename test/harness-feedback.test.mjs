@@ -26,7 +26,7 @@ test("el informe captura las dos versiones y no envia nada", async (t) => {
     project: data.root,
     title: "quality:run falla al resolver el scope",
     detail: "El plan selecciona validaciones de un workspace que la unit no toca.",
-    command: "project-harness quality:run --role developer",
+    command: "nilo quality:run --role developer",
   });
 
   // Redacta localmente: no propone un canal ni un comando de publicación.

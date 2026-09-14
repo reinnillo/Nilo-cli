@@ -1,6 +1,6 @@
-# Project Harness — contrato obligatorio de Claude
+# Nilo — contrato obligatorio de Claude
 
-Este archivo sólo conecta Claude con Project Harness. No almacena conocimiento del dominio.
+Este archivo sólo conecta Claude con Nilo. No almacena conocimiento del dominio.
 
 ## Rol inicial automático
 

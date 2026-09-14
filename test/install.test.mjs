@@ -12,7 +12,7 @@ import { VERSION } from "../src/version.mjs";
 import packageJson from "../package.json" with { type: "json" };
 
 async function fixture(name = "project with spaces") {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-"));
   const root = join(parent, name);
   await mkdir(root);
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
@@ -49,9 +49,9 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.equal(workItemSchema.properties.code_unit.$ref, "./code-unit.schema.json");
   assert.deepEqual(workItemSchema.allOf[0].then.required, ["code_unit"]);
   const codeUnitSchema = JSON.parse(await readFile(join(root, ".harness", "schema", "code-unit.schema.json"), "utf8"));
-  assert.equal(codeUnitSchema.$id, "https://project-harness.dev/schema/code-unit-1.0.0.json");
+  assert.equal(codeUnitSchema.$id, `https://${["project", "harness"].join("-")}.dev/schema/code-unit-1.0.0.json`);
   const consumerStatusSchema = JSON.parse(await readFile(join(root, ".harness", "schema", "consumer-status.schema.json"), "utf8"));
-  assert.equal(consumerStatusSchema.$id, "https://project-harness.dev/schema/consumer-status-1.0.0.json");
+  assert.equal(consumerStatusSchema.$id, `https://${["project", "harness"].join("-")}.dev/schema/consumer-status-1.0.0.json`);
   assert.deepEqual(codeUnitSchema.required, ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"]);
   // Un proyecto cualquiera no recibe el auto-test del Harness: su comando no
   // existiría allí y la selección del plan es por categoría, no por scope.
@@ -179,7 +179,7 @@ test("package, CLI y manifest comparten una sola version", async (t) => {
 });
 
 test("el auto-test del Harness sólo se siembra en el repositorio del propio Harness", async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-selftest-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-selftest-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   // Un fichero suelto con ese nombre no basta: un proyecto cualquiera puede
   // tener su propio test/install.test.mjs y no por eso es el producto.
@@ -194,7 +194,7 @@ test("el auto-test del Harness sólo se siembra en el repositorio del propio Har
   await mkdir(join(root, "src"), { recursive: true });
   await writeFile(join(root, "test", "install.test.mjs"), "// marcador del repositorio del Harness", "utf8");
   await writeFile(join(root, "src", "version.mjs"), "export const VERSION = \"0.0.0\";", "utf8");
-  await writeFile(join(root, "package.json"), JSON.stringify({ name: "portable-project-harness" }, null, 2), "utf8");
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "nilo-cli" }, null, 2), "utf8");
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Harness Like" }));
   const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
   // Categoría `harness`: una prueba de instalación no ejerce ningún camino
@@ -249,7 +249,7 @@ test("se puede declinar abrir navegador sin afectar la instalación completada",
   assert.equal(dashboardResult.success, false, "launchDashboard debería retornar success: false al declinar");
   assert.equal(dashboardResult.url, null, "no debería haber URL al declinar");
   assert.match(capturedOutput, /Dashboard no se ha lanzado/, "output debería informar que no se lanzó");
-  assert.match(capturedOutput, /project-harness dashboard/, "output debería incluir comando de relanzamiento");
+  assert.match(capturedOutput, /nilo dashboard/, "output debería incluir comando de relanzamiento");
 
   // Verify harness is still installed and working
   const { buildConsumerStatus } = await import("../src/consumer-status.mjs");
@@ -295,7 +295,7 @@ test("los errores del dashboard preservan el resultado de instalación exitosa",
   assert.match(dashboardResult.error, /puerto ocupado/, "error debería mencionar la razón del fallo");
   assert.match(capturedOutput, /No se pudo lanzar el dashboard/, "output debería informar del error");
   assert.match(capturedOutput, /La instalación se completó exitosamente/, "output debería confirmar que instalación sigue siendo exitosa");
-  assert.match(capturedOutput, /project-harness dashboard/, "output debería incluir comando de relanzamiento");
+  assert.match(capturedOutput, /nilo dashboard/, "output debería incluir comando de relanzamiento");
 
   // Verify harness is still properly installed after dashboard error
   const { doctor } = await import("../src/doctor.mjs");

@@ -7,7 +7,7 @@ import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
 import { listPendingUpgrades } from "../src/work-items.mjs";
 
 async function fixture() {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-upgrades-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-upgrades-"));
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Upgrade visibility" }));

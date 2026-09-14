@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://project-harness.dev/schema/work-plan-3.0.0.json",
-  "title": "Project Harness work-plan manifest",
+  "title": "Nilo work-plan manifest",
   "description": "Manifest of curated initiatives. Each entry is an initiative id whose tree (phases/sessions/blocks/units) lives at .harness/work/queue/<id>/initiative.json, validated against initiative-plan.schema.json. schema_version 2.0.0 is accepted for backward compatibility only: it allows an initiative's tree inline in this file instead of a separate id. New writes always use 3.0.0 with id-only entries.",
   "type": "object",
   "additionalProperties": false,

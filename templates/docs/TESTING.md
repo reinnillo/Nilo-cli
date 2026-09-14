@@ -36,7 +36,7 @@ es warning y el drift de resolución/retest es error. Recovery de claim expirado
 ## Alcances de validación
 
 - La validación candidata cubre únicamente el diff y criterios de aceptación directos.
-- `project-harness validate` es salud global y siempre tiene `candidate_effect: none`.
+- `nilo validate` es salud global y siempre tiene `candidate_effect: none`.
 - Un fallo directo se registra como `DIRECT-CANDIDATE` y puede bloquear el veredicto.
 - Un fallo relacionado perteneciente a otra unit se registra como `RELATED-FOLLOW-UP`, con evidencia,
   causalidad, rutas y destino bidireccional; no se corrige dentro del candidato actual.

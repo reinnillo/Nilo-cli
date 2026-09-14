@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://project-harness.dev/schema/config-2.1.0.json",
-  "title": "Project Harness configuration",
+  "title": "Nilo configuration",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -879,7 +879,7 @@
           ],
           "properties": {
             "command": {
-              "const": "project-harness validate"
+              "const": "nilo validate"
             },
             "candidate_effect": {
               "const": "none"

@@ -7,7 +7,7 @@ import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
 import { addWorkItem, validateWorkItem } from "../src/work-items.mjs";
 
 async function fixture() {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-code-work-item-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-code-work-item-"));
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Code unit contract" }));

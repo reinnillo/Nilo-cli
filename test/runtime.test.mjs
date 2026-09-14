@@ -50,7 +50,7 @@ const FAILED_RUNNER = { enforces_network: true, isolates_credentials: true, conf
   return { exit_code: 1, stdout: "", stderr: "controlled failure", started_at: now, finished_at: now }; } };
 
 async function fixture(name = "runtime") {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-runtime-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-runtime-"));
   const root = join(parent, name);
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Runtime" }));
@@ -98,7 +98,7 @@ test("work-item actualiza current y handoff de forma determinista", async (t) =>
 });
 
 test("ecosystem permite sets entre proyectos pero nunca salir del ecosistema", async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-ecosystem-scope-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-ecosystem-scope-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const project = join(parent, "service-a");
   await mkdir(project);

@@ -21,14 +21,14 @@ const COST_CLASSES = Object.freeze(["low", "medium", "high"]);
  * Entrypoint del CLI del Harness, invocado como binario o como script de node.
  *
  * La clase de separador acepta `/` y `\`: en Windows -la plataforma de este
- * proyecto- `node .\bin\project-harness.mjs validate` es la escritura nativa y
+ * proyecto- `node .\bin\nilo.mjs validate` es la escritura nativa y
  * ejecuta exactamente la misma salud global. Reconocer sólo `/` dejaba pasar
  * esa forma como validación vinculante, que es la dirección peligrosa del
  * fallo. La comparación es insensible a mayúsculas porque el sistema de
  * ficheros de Windows también lo es; en un sistema sensible eso sólo puede
  * rechazar de más, nunca de menos.
  */
-const HARNESS_ENTRY = /(^|[/\\])project-harness(\.(mjs|cjs|js))?$/i;
+const HARNESS_ENTRY = /(^|[/\\])nilo(\.(mjs|cjs|js))?$/i;
 const NODE_ENTRY = /(^|[/\\])node(\.exe)?$/i;
 const NPM_ENTRY = /(^|[/\\])npm(\.(cmd|exe))?$/i;
 const NPX_ENTRY = /(^|[/\\])npx(\.(cmd|exe))?$/i;
@@ -77,8 +77,8 @@ function npmExecCommandArgv(argv) {
 /**
  * Extrae únicamente las formas de invocación que el carril ejecuta sin shell.
  *
- * No se busca `project-harness` en cualquier posición: en wrappers npm el
- * valor de `--package project-harness` no es el entrypoint. El comando real
+ * No se busca `nilo` en cualquier posición: en wrappers npm el
+ * valor de `--package nilo-cli` no es el entrypoint. El comando real
  * está después de `--` en `npm exec`, y después de las declaraciones
  * `--package` en `npx`. Mantener esas gramáticas explícitas evita inventar
  * semántica de shell o aceptar por error una salud global envuelta.
@@ -94,7 +94,7 @@ function harnessCommandArgv(argv) {
 /**
  * ¿Este comando ejecuta la salud global del Harness?
  *
- * `project-harness validate` mide salud global: su propio informe declara
+ * `nilo validate` mide salud global: su propio informe declara
  * `candidate_effect: none` y falla por estado de la cola que ningún commit del
  * candidato puede reparar. Declararlo como validación de un Quality Run cierra
  * un candado circular: el finding que la unit quiere resolver hace fallar la
@@ -187,7 +187,7 @@ export async function addQualityValidation({
   if (!CATEGORIES.includes(category)) throw new Error(`Categoria desconocida: ${category} (usa una de ${CATEGORIES.join(", ")})`);
   if (isGlobalHealthCommand(command)) {
     throw new Error(`QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING: ${command} ejecuta la salud global del Harness `
-      + "(project-harness validate declara candidate_effect=none y falla por estado de la cola ajeno al diff), "
+      + "(nilo validate declara candidate_effect=none y falla por estado de la cola ajeno al diff), "
       + "asi que no puede ser una validacion vinculante de un Quality Run. La forma vinculante es "
       + "validate --scope integrity.");
   }

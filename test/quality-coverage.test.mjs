@@ -8,7 +8,7 @@ import { addQualityValidation, listQualityValidations, parseCoverageRequires } f
 import { clearCoverageReceipt, coverageDeclaration, verifyCoverage } from "../src/quality-coverage.mjs";
 
 async function fixture(name) {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-coverage-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-coverage-"));
   const root = join(parent, name);
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Coverage" }));

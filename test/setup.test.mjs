@@ -53,7 +53,7 @@ test("global exige prefijo explícito y no toca proyecto", async (t) => {
   assert.throws(() => buildSetupPlan(assessment, { scope: "global" }), /GLOBAL_PREFIX_NOT_WRITABLE/);
   await mkdir(prefix); const writable = await inspectSetupEnvironment({ project: data.root, prefix, platform: "linux", runner: runner({ node: { available: true, version: "v20.19.0" } }) });
   const plan = buildSetupPlan(writable, { scope: "global", prefix }); const result = await applySetupAction({ plan, project: data.root, actionId: "install-global-launcher", apply: true });
-  assert.equal(result.status, "completed"); assert.match(await readFile(join(prefix, "project-harness.mjs"), "utf8"), /bin\/project-harness/);
+  assert.equal(result.status, "completed"); assert.match(await readFile(join(prefix, "nilo.mjs"), "utf8"), /bin\/nilo/);
   await assert.rejects(readFile(join(data.root, ".harness", "config.json")));
 });
 

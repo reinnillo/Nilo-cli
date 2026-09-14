@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://project-harness.dev/schema/code-unit-1.0.0.json",
-  "title": "Project Harness code unit",
+  "title": "Nilo code unit",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"],

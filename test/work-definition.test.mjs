@@ -8,7 +8,7 @@ import { addWorkItem, reportWorkDefinition, listWorkItems, getWorkItem } from ".
 import { readJson, writeJsonAtomic } from "../src/json.mjs";
 
 async function fixture() {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-work-definition-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-work-definition-"));
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Work definition" }));

@@ -9,7 +9,7 @@ import { validateProject } from "../src/validate.mjs";
 import { readJson } from "../src/json.mjs";
 
 async function fixture(name) {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-validations-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-validations-"));
   const root = join(parent, name);
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Validations" }));
@@ -100,26 +100,26 @@ test("depends_on debe existir y protege contra quitar una dependencia en uso", a
 test("una validacion no puede declarar la salud global del arnes como gate vinculante", async (t) => {
   const { root, cleanup } = await fixture("global-health");
   t.after(cleanup);
-  // El candado circular: `project-harness validate` falla por el propio finding
+  // El candado circular: `nilo validate` falla por el propio finding
   // que la unit quiere resolver, así que exigirlo en PASS hace irresoluble la
   // resolución. Se rechaza al declararlo, no al ejecutarlo.
   await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
-    scope: ".", command: "node ./bin/project-harness.mjs validate --project .", apply: true }),
+    scope: ".", command: "node ./bin/nilo.mjs validate --project .", apply: true }),
   /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
 
   // Los wrappers instalan/seleccionan el paquete antes del comando. El primer
-  // `project-harness` puede ser sólo el valor de `--package`; el segundo es el
+  // `nilo` puede ser sólo el valor de `--package`; el segundo es el
   // entrypoint que debe juzgar el predicado.
   await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
-    scope: ".", command: "npm exec --package project-harness -- project-harness validate", apply: true }),
+    scope: ".", command: "npm exec --package nilo-cli -- nilo validate", apply: true }),
   /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
   await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
-    scope: ".", command: "npx --package project-harness project-harness validate", apply: true }),
+    scope: ".", command: "npx --package nilo-cli nilo validate", apply: true }),
   /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
 
   const added = await addQualityValidation({ project: root, id: "harness-validate", category: "integration",
-    scope: ".", command: "node ./bin/project-harness.mjs validate --project . --scope integrity", apply: true });
-  assert.equal(added.added.command, "node ./bin/project-harness.mjs validate --project . --scope integrity");
+    scope: ".", command: "node ./bin/nilo.mjs validate --project . --scope integrity", apply: true });
+  assert.equal(added.added.command, "node ./bin/nilo.mjs validate --project . --scope integrity");
 
   // Caso negativo: la detección es sobre argv, no sobre subcadenas. Una suite
   // que se llama `validate.test.mjs` no es salud global y no puede rechazarse.
@@ -133,23 +133,23 @@ test("la escritura nativa de Windows de la salud global tampoco puede declararse
   const { root, cleanup } = await fixture("global-health-windows");
   t.after(cleanup);
   // End-to-end por `addQualityValidation`, no sólo por el predicado: en Windows
-  // -la plataforma de este proyecto- `node .\bin\project-harness.mjs validate`
+  // -la plataforma de este proyecto- `node .\bin\nilo.mjs validate`
   // ejecuta exactamente la misma salud global, así que el rechazo tiene que
   // ocurrir en el punto donde se declara la validación.
   await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
-    scope: ".", command: "node .\\bin\\project-harness.mjs validate --project .", apply: true }),
+    scope: ".", command: "node .\\bin\\nilo.mjs validate --project .", apply: true }),
   /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
 
   // El `--scope` repetido es última-gana en `parseArgs`: la primera ocurrencia
   // no decide nada y declararla no puede blanquear el comando.
   await assert.rejects(addQualityValidation({ project: root, id: "harness-validate", category: "integration",
-    scope: ".", command: "node .\\bin\\project-harness.mjs validate --project . --scope integrity --scope global-health",
+    scope: ".", command: "node .\\bin\\nilo.mjs validate --project . --scope integrity --scope global-health",
     apply: true }),
   /QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING/);
 
   // Y la simétrica sí se acepta, porque el comando ejecuta integrity de verdad.
   const added = await addQualityValidation({ project: root, id: "harness-validate", category: "integration",
-    scope: ".", command: "node .\\bin\\project-harness.mjs validate --project . --scope global-health --scope integrity",
+    scope: ".", command: "node .\\bin\\nilo.mjs validate --project . --scope global-health --scope integrity",
     apply: true });
   assert.equal(added.added.id, "harness-validate");
   assert.deepEqual(configDrift(await validateProject(root)), []);
@@ -164,37 +164,37 @@ test("la escritura nativa de Windows de la salud global tampoco puede declararse
 test("el predicado de salud global interpreta el comando como quien lo ejecuta", () => {
   const table = [
     // Salud global: rechazada.
-    ["node ./bin/project-harness.mjs validate --project .", true],
-    ["project-harness validate", true],
-    ["npx project-harness validate --project .", true],
-    ["npm exec --package project-harness -- project-harness validate", true],
-    ["npx --package project-harness project-harness validate", true],
-    ["npm exec --package project-harness -- project-harness validate --scope integrity", false],
-    ["npx --package project-harness project-harness validate --scope integrity", false],
+    ["node ./bin/nilo.mjs validate --project .", true],
+    ["nilo validate", true],
+    ["npx --package nilo-cli nilo validate --project .", true],
+    ["npm exec --package nilo-cli -- nilo validate", true],
+    ["npx --package nilo-cli nilo validate", true],
+    ["npm exec --package nilo-cli -- nilo validate --scope integrity", false],
+    ["npx --package nilo-cli nilo validate --scope integrity", false],
     // Separador nativo de Windows y ruta absoluta: la misma salud global.
-    ["node .\\bin\\project-harness.mjs validate --project .", true],
-    ["node C:\\repo\\bin\\project-harness.mjs validate", true],
-    ["node \".\\bin\\project-harness.mjs\" validate", true],
+    ["node .\\bin\\nilo.mjs validate --project .", true],
+    ["node C:\\repo\\bin\\nilo.mjs validate", true],
+    ["node \".\\bin\\nilo.mjs\" validate", true],
     // El sistema de ficheros de Windows no distingue mayúsculas; el predicado tampoco.
-    ["node .\\bin\\PROJECT-HARNESS.MJS validate", true],
+    ["node .\\bin\\NILO.MJS validate", true],
     // `--scope` repetido: gana el último, como en `parseArgs`.
-    ["node ./bin/project-harness.mjs validate --project . --scope integrity --scope global-health", true],
-    ["node ./bin/project-harness.mjs validate --project . --scope global-health --scope integrity", false],
+    ["node ./bin/nilo.mjs validate --project . --scope integrity --scope global-health", true],
+    ["node ./bin/nilo.mjs validate --project . --scope global-health --scope integrity", false],
     // La forma vinculante.
-    ["node ./bin/project-harness.mjs validate --project . --scope integrity", false],
+    ["node ./bin/nilo.mjs validate --project . --scope integrity", false],
     // `--scope=valor` no existe en la CLI (`arg === "--scope"` y si no, `Argumento
     // desconocido`). Como scope no declarado, el default es salud global: rechazado.
-    ["node ./bin/project-harness.mjs validate --scope=integrity", true],
+    ["node ./bin/nilo.mjs validate --scope=integrity", true],
     // Falsos positivos que serían una regresión del tokenizado.
     ["node --test test/validate.test.mjs", false],
-    ["node ./bin/project-harness.mjs roles:doctor --project .", false],
+    ["node ./bin/nilo.mjs roles:doctor --project .", false],
     ["npm test", false],
-    ["npm exec --package project-harness -- node --test test/validate.test.mjs", false],
-    ["npx --package project-harness node --test test/validate.test.mjs", false],
+    ["npm exec --package nilo-cli -- node --test test/validate.test.mjs", false],
+    ["npx --package nilo-cli node --test test/validate.test.mjs", false],
     // `parseArgs` toma el subcomando de argv[0]; en estas formas la CLI aborta
     // antes de ejecutar nada, así que fallan al correrlas, no al declararlas.
-    ["node ./bin/project-harness.mjs work:list validate", false],
-    ["node ./bin/project-harness.mjs --project . validate", false],
+    ["node ./bin/nilo.mjs work:list validate", false],
+    ["node ./bin/nilo.mjs --project . validate", false],
   ];
   for (const [command, expected] of table) {
     assert.equal(isGlobalHealthCommand(command), expected, command);

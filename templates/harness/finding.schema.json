@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://project-harness.dev/schema/finding-1.4.0.json",
-  "title": "Project Harness validation finding",
+  "title": "Nilo validation finding",
   "type": "object",
   "additionalProperties": false,
   "required": [

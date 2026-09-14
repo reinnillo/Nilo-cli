@@ -14,7 +14,7 @@ import { setHierarchicalStatus, writeWorkPlan } from "../src/work-plan.mjs";
 const execFile = promisify(execFileCallback);
 
 async function fixture() {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-consumer-status-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-consumer-status-"));
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumer status" }));
@@ -86,12 +86,12 @@ test("inconsistencias canónicas se rechazan explícitamente", async (t) => {
 });
 
 test("proyecto sin Harness devuelve error tipado", async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-no-status-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-no-status-")); t.after(() => rm(parent, { recursive: true, force: true }));
   await assert.rejects(buildConsumerStatus(parent), /HARNESS_NOT_INSTALLED/);
 });
 
 test("prioridad completa de current y resumen 0/0", async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-empty-status-")); t.after(() => rm(parent, { recursive: true, force: true }));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-empty-status-")); t.after(() => rm(parent, { recursive: true, force: true }));
   await applyInstallPlan(await buildInstallPlan({ project: parent, name: "Empty" }));
   const empty = await buildConsumerStatus(parent);
   assert.deepEqual(empty.current, { work_item_id: null, status: "IDLE" });
@@ -101,7 +101,7 @@ test("prioridad completa de current y resumen 0/0", async (t) => {
 test("CLI status:consumer no muta y los errores no filtran texto de fuente", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const before = await treeBytes(data.root);
-  const result = await execFile(process.execPath, ["./bin/project-harness.mjs", "status:consumer", "--project", data.root], { cwd: process.cwd() });
+  const result = await execFile(process.execPath, ["./bin/nilo.mjs", "status:consumer", "--project", data.root], { cwd: process.cwd() });
   assert.equal(JSON.parse(result.stdout).$schema, "./schema/consumer-status.schema.json");
   assert.deepEqual(await treeBytes(data.root), before);
   await writeFile(join(data.root, ".harness", "work", "work-plan.json"), "C:/secret/should-never-leak");

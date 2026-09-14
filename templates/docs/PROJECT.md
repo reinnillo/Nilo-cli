@@ -1,7 +1,7 @@
 # {{PROJECT_NAME}} — definición del proyecto
 
 Este documento describe únicamente el alcance local. En modo `ecosystem` hereda la autoridad global
-compilada por Project Harness; una diferencia debe reconciliarse, no resolverse por precedencia implícita.
+compilada por Nilo; una diferencia debe reconciliarse, no resolverse por precedencia implícita.
 
 ## Problema
 

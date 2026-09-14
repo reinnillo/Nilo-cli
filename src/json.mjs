@@ -21,7 +21,7 @@ export async function readJson(path) {
 
 export async function writeJsonAtomic(path, value) {
   await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.project-harness-${randomUUID()}.tmp`;
+  const temporary = `${path}.nilo-${randomUUID()}.tmp`;
   let handle;
   try {
     handle = await open(temporary, "wx");

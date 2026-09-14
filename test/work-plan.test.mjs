@@ -8,7 +8,7 @@ import { addWorkItem } from "../src/work-items.mjs";
 import { migrateWorkPlan, readWorkPlan, searchWork, setHierarchicalStatus, writeWorkPlan } from "../src/work-plan.mjs";
 
 async function fixture() {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-work-plan-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-work-plan-"));
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Work plan" }));

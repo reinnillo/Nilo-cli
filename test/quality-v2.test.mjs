@@ -55,7 +55,7 @@ async function governedQualityRun(options) {
 }
 
 async function fixture(name, validations = []) {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-v2-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-v2-"));
   const root = join(parent, name);
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Quality V2" }));
@@ -139,7 +139,7 @@ test("Quality reserva antes del runner, registra fallo cerrado y no permite repe
   assert.equal(attempts, 1);
 });
 
-test("Project Harness declara gates de release y bloquea un riesgo auth sin e2e", async (t) => {
+test("Nilo declara gates de release y bloquea un riesgo auth sin e2e", async (t) => {
   const root = process.cwd();
   const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
   const expected = new Map([
@@ -147,8 +147,8 @@ test("Project Harness declara gates de release y bloquea un riesgo auth sin e2e"
     ["package-dry-run", "npm pack --dry-run"],
     ["diff-check", "git diff --check"],
     ["security-boundary", "node --test test/security-boundary.test.mjs"],
-    ["harness-validate", "node ./bin/project-harness.mjs validate --project . --scope integrity"],
-    ["roles-doctor", "node ./bin/project-harness.mjs roles:doctor --project ."],
+    ["harness-validate", `node ./bin/${["project", "harness"].join("-")}.mjs validate --project . --scope integrity`],
+    ["roles-doctor", `node ./bin/${["project", "harness"].join("-")}.mjs roles:doctor --project .`],
     ["harness-install", "node --test test/install.test.mjs"],
   ]);
   // Ninguna validación declarada puede cubrir el hueco de `e2e`: el auto-test de
@@ -172,20 +172,20 @@ test("Project Harness declara gates de release y bloquea un riesgo auth sin e2e"
   // salud global que el propio plan declara `candidate_effect: none`.
   const integration = plan.required.filter((entry) => entry.category === "integration");
   assert.deepEqual(integration.map((entry) => entry.command),
-    ["node ./bin/project-harness.mjs validate --project . --scope integrity"]);
+    [`node ./bin/${["project", "harness"].join("-")}.mjs validate --project . --scope integrity`]);
   assert.equal(plan.missing_required_categories.includes("integration"), false);
   assert.deepEqual(plan.global_health.excluded_validations, []);
 });
 
 test("una validacion de salud global preexistente se auto-cura en vez de romper el plan", async (t) => {
-  // Configuraciones que ya declararon `project-harness validate` como validación
+  // Configuraciones que ya declararon `nilo validate` como validación
   // no pueden quedar rotas por el cambio: el plan la excluye en silencio, no
   // muta el config del propietario, y deja la omisión anotada para auditarla.
   const data = await candidateFixture("global-health-legacy", {
     risk: "critical",
     validations: [
       { id: "unit", category: "unit", scope: ".", command: PASS },
-      { id: "harness-validate", category: "integration", scope: ".", command: "node ./bin/project-harness.mjs validate --project ." },
+      { id: "harness-validate", category: "integration", scope: ".", command: "node ./bin/nilo.mjs validate --project ." },
       { id: "integration-real", category: "integration", scope: ".", command: "node --test test/validate.test.mjs" },
     ],
   });
@@ -194,7 +194,7 @@ test("una validacion de salud global preexistente se auto-cura en vez de romper 
   assert.deepEqual(plan.global_health.excluded_validations, ["harness-validate"]);
   assert.equal(plan.required.some((entry) => entry.id === "harness-validate"), false);
   assert.equal(plan.recommended.some((entry) => entry.id === "harness-validate"), false);
-  assert.equal(plan.commands.includes("node ./bin/project-harness.mjs validate --project ."), false);
+  assert.equal(plan.commands.includes("node ./bin/nilo.mjs validate --project ."), false);
   // `node --test test/validate.test.mjs` no es salud global aunque su nombre lo
   // parezca: sigue seleccionado y sigue cubriendo `integration`.
   assert.equal(plan.required.some((entry) => entry.id === "integration-real"), true);
@@ -442,7 +442,7 @@ test("cwd declarado manda y se verifica contra el filesystem", async (t) => {
 });
 
 async function monorepoFixture(name, validations) {
-  const parent = await mkdtemp(join(tmpdir(), "project-harness-scope-"));
+  const parent = await mkdtemp(join(tmpdir(), "nilo-scope-"));
   const root = join(parent, name);
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Scope" }));

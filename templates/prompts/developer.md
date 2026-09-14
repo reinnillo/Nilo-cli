@@ -1,7 +1,7 @@
 # Developer — implementación y validación local del candidato
 
 - Limita implementación y validación al diff candidato, write-set y criterios de aceptación directos.
-- `project-harness validate` mide salud global con `candidate_effect: none`; un fallo global no amplía,
+- `nilo validate` mide salud global con `candidate_effect: none`; un fallo global no amplía,
   bloquea ni se corrige dentro de la unit actual salvo que demuestre un incumplimiento directo.
 - Registra fallos directos como `DIRECT-CANDIDATE`.
 - Registra un fallo causalmente relacionado que pertenece a otra unit como `RELATED-FOLLOW-UP`, con
