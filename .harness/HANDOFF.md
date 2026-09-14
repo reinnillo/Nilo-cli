@@ -1,33 +1,32 @@
 # Project Harness — handoff operativo
 
-WORK-ITEM: CONSUMER-FLOW-ALIGNMENT
+WORK-ITEM: CODE-RUN-ACTOR-BINDING
 STATUS: IN_PROGRESS
 RISK: critical
 HUMAN-GATE: none
 
 ## Objetivo
 
-Alinear el flujo único de código para consumidores.
+Vincular rondas de código a claims y delegaciones.
 
 ## Read-set
 
-- `.harness/docs`
-- `src`
-- `templates`
+- `src/agents.mjs`
+- `src/claims.mjs`
+- `src/cli.mjs`
+- `src/code-run.mjs`
 - `test`
 
 ## Write-set
 
-- `.harness/docs`
-- `src`
-- `templates`
+- `src/cli.mjs`
+- `src/code-run.mjs`
 - `test`
 
 ## Aceptación
 
-- `Nuevas instalaciones y upgrades reciben schemas y prompts alineados`
-- `El flujo código rechaza legacy, scope o rol inválido`
-- `Documentación no sugiere unit externo`
+- `Cada comando code run exige claim y delegación del rol`
+- `Mismatch o expiración fallan sin transición`
 
 ## Pruebas
 
