@@ -19,7 +19,7 @@
     {
       "id": "CODE-RUN-ACTOR-BINDING",
       "file": "queue/UNASSIGNED/units/code-run-actor-binding.json",
-      "sha256": "0c5c7e3d3de42f8f05e39e0ded3858f57532fde4348ab24e51531489b9800f53"
+      "sha256": "a8c872c2b32f29cb8cac97f4658796de89b1eefd98b165e9a45ebcfe13a2ede5"
     },
     {
       "id": "CODE-RUN-AUDIT-INTEGRITY",
@@ -159,77 +159,97 @@
     {
       "id": "HUPGRADE-BRAND-DISCOVERY",
       "file": "queue/UNASSIGNED/units/hupgrade-brand-discovery.json",
-      "sha256": "0199aa537544ab78b93d7baecaefc42d389d37e17fb28a470b73c32ed092e8e2"
+      "sha256": "5851846099180445ce6c676d58bb7c06e4fa84ee944534dfd8cfa608f7b5265e"
+    },
+    {
+      "id": "HUPGRADE-BRAND-DISCOVERY-2",
+      "file": "queue/UNASSIGNED/units/hupgrade-brand-discovery-2.json",
+      "sha256": "806b56acf2e2f84324c1887d759a4607ee7db92e95e6a19be2261c42d10f1ccc"
     },
     {
       "id": "HUPGRADE-BRAND-MIGRATION",
       "file": "queue/UNASSIGNED/units/hupgrade-brand-migration.json",
-      "sha256": "b93995bca61fea3cd5d87a0821be7ea2997ccfdabe05aa4c12ddb66592890ae2"
+      "sha256": "bb34b4129f8b52c3fa48a6250acffe40b562c2164ea76064a9948672b346cf40"
     },
     {
       "id": "HUPGRADE-BRAND-SYSTEM",
       "file": "queue/UNASSIGNED/units/hupgrade-brand-system.json",
-      "sha256": "545580cd1471b804ecddb1ca3dd05b21dfdb3ca73215fd9362ace5732598748a"
+      "sha256": "dcbb83c2a9e7b464ac102bb503e98f43b4adb096061df1b47c80caad31616688"
     },
     {
       "id": "HUPGRADE-DASHBOARD-FRONTEND",
       "file": "queue/UNASSIGNED/units/hupgrade-dashboard-frontend.json",
-      "sha256": "e80308ebcf16ca310092be5991da45604655c3bb5143b0633c47babf93498cd9"
+      "sha256": "0aa63d0e9859bd7b0137a5941cd21264634a44963c5ff38c4d1c131991c35d9f"
     },
     {
       "id": "HUPGRADE-DASHBOARD-LAUNCHER",
       "file": "queue/UNASSIGNED/units/hupgrade-dashboard-launcher.json",
-      "sha256": "c624a42f7cba1853cfaaf98982cf6447bc4a184fe59c82bbfe6e0f7b674fa465"
+      "sha256": "1aa23ba20344922842bf6b5575780c332e42e618089ff3f9cdc9e883bc17fda3"
     },
     {
       "id": "HUPGRADE-DASHBOARD-UX",
       "file": "queue/UNASSIGNED/units/hupgrade-dashboard-ux.json",
-      "sha256": "08007f1fb45478e7ae398a61bba92c6f1b0c3c101dcb803c5e5cc3e4cbb42cbc"
+      "sha256": "7dec7d34bba4f7c0dff4fa7ea79219e638128de68e4b9f00b25e8053997ce0e6"
     },
     {
       "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH",
       "file": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-patch.json",
-      "sha256": "d679609fe05342bbd81d8e14e39d7440e954672796e11b724800a5d6432acb2b"
+      "sha256": "0dcd84504159a92515cb6293fd44d0c19ae66bae7cf11c54091b6ce6f45d3745"
     },
     {
       "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3",
       "file": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-distribution-boundary-release-2-10-3.json",
-      "sha256": "314feefedd46d15b7231eebebf1744d01a5e9eb485f2a8db78a060779789d46f"
+      "sha256": "2c59e6be5b4729320f50fa3c01cb8d1be390163107b3ea745e90243f661e01b2"
     },
     {
       "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
       "file": "queue/UNASSIGNED/units/hupgrade-installer-architecture.json",
-      "sha256": "462b5b59ac132bf984a34ffe4d2dcbd1574bcae9e52c33ae00a76edc3a3b652a"
+      "sha256": "94c4d5527f43bbf709cbdb8635ebfc2f1354cae658021b974046bd52f2b61164"
     },
     {
       "id": "HUPGRADE-INSTALLER-IMPLEMENTATION",
       "file": "queue/UNASSIGNED/units/hupgrade-installer-implementation.json",
-      "sha256": "7409539d6c97c3dee668b5ddbcfe95ee1a9f60e9e44803d328e3cef20eed79e6"
+      "sha256": "585ded7fa3b161a1bcd58fe197a1a042feb2793477ab9be217a00c9a7a8ff315"
     },
     {
       "id": "HUPGRADE-INSTALLER-UX",
       "file": "queue/UNASSIGNED/units/hupgrade-installer-ux.json",
-      "sha256": "07c57f6fde285b5e5ef14e63100652e234bd454eae489ecede63bae4cf5ca41e"
+      "sha256": "dbfeae454c88896e0b3e46d0921b2387d7e4fd4c9059a2551356e442876ceaeb"
     },
     {
       "id": "HUPGRADE-ISSUE-29-VERIFY-CLOSE",
       "file": "queue/UNASSIGNED/units/hupgrade-issue-29-verify-close.json",
-      "sha256": "c1189e2e5bfd740d64fe5b85f6f8f71319dc692178c02c5bfc151b6519d7d40c"
+      "sha256": "81022a77871a9a98b390caa383b69d479c30426a8a91323bcdac2e597875f94a"
     },
     {
       "id": "HUPGRADE-ISSUE-PATCH-PLAN",
       "file": "queue/UNASSIGNED/units/hupgrade-issue-patch-plan.json",
-      "sha256": "ac0e0365d0635afb15a0d94e3cd6cf3f622999c7e92232331b274120fa96d685"
+      "sha256": "9206e2718e141ea6dfeefab096199957da9bb27ab9de66b3b8b9046023e2832a"
     },
     {
       "id": "HUPGRADE-ISSUE-VERIFY",
       "file": "queue/UNASSIGNED/units/hupgrade-issue-verify.json",
-      "sha256": "3453d0be26842575e8a0331106192e3963e7c1963f74aac3a98132dabb77b1c3"
+      "sha256": "0609b77429fa17ddd981035dc9ff9b45f65ba5a455797fec0500e6943d09b298"
+    },
+    {
+      "id": "HUPGRADE-OPERATIVE-CONFIG-NILO",
+      "file": "queue/HARNESS-NEXT-UPGRADE/units/hupgrade-operative-config-nilo.json",
+      "sha256": "95070790fffe8d7d4e9d5d7e2477ba014098f4bbfb229dc0adeaaeda1cb40c41"
+    },
+    {
+      "id": "HUPGRADE-OPERATIVE-CONFIG-NILO-PLAN",
+      "file": "queue/UNASSIGNED/units/hupgrade-operative-config-nilo-plan.json",
+      "sha256": "a68d5282047dba291dd144dbc13d2822bae82e68edb200c35d49c60dabdbe6b8"
+    },
+    {
+      "id": "HUPGRADE-OPERATIVE-CONFIG-NILO-PLAN-2",
+      "file": "queue/UNASSIGNED/units/hupgrade-operative-config-nilo-plan-2.json",
+      "sha256": "77f25ff2efe6a47d39fd8489dc6f121f2e9a2bd2b56ebeb539e229105fb8a80c"
     },
     {
       "id": "HUPGRADE-STATUS-API",
       "file": "queue/UNASSIGNED/units/hupgrade-status-api.json",
-      "sha256": "4369f0b66aee715457d9f49f2b50f6fd4d8e3587d9f86b73f3298b13a61ea4fe"
+      "sha256": "e396b0457b9d9ed841b9329328d782c68b32b33ea3dc5153c8bee1cd2b634240"
     },
     {
       "id": "HUPGRADE-STATUS-CONTRACT",
@@ -254,7 +274,7 @@
     {
       "id": "PLAN-NEXT-HARNESS-UPGRADE",
       "file": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
-      "sha256": "4590a8699906313def1571bef6aff7d5246959528023a2405bee335f911adeb9"
+      "sha256": "533d46d40763ccf4250df1060b9cd22c0fb3089144635c0bad70ba07ab7e30d1"
     },
     {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
@@ -274,7 +294,7 @@
     {
       "id": "QUALITY-RUN-DEDUP",
       "file": "queue/UNASSIGNED/units/quality-run-dedup.json",
-      "sha256": "547c69593246a4d5eba7d0799d133193b82c79cd79b63a2682a1e6917a55cf04"
+      "sha256": "9eb839e3c4d51bac2aba7016c2f74ff244c419582ae42147cdf6e1e7c08343a0"
     },
     {
       "id": "QUALITY-VALIDATE-SCOPE-INTEGRITY",

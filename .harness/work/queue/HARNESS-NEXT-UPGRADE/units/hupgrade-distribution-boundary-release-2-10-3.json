@@ -2,152 +2,31 @@
   "$schema": "../schema/work-item.schema.json",
   "schema_version": "1.3.0",
   "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3",
-  "goal": "Preparar el candidato local 2.10.3 del parche de frontera de distribución, con versión coherente, artefacto reproducible, SHA-256 y documentación honesta de estado, sin etiquetar ni publicar nada.",
-  "kind": "code",
-  "code_unit": {
-    "id": "HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3",
-    "title": "Preparar candidato 2.10.3 de frontera de distribución",
-    "objective": {
-      "outcome": "Un candidato local verificable `portable-project-harness-2.10.3.tgz` y su checksum, ligado al parche aprobado y sin afirmar que existe un release remoto.",
-      "non_goals": [
-        "Crear commit, tag, GitHub Release, npm publish, push o cualquier operación de red",
-        "Cambiar el contrato o ampliar el alcance de HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH",
-        "Modificar instalaciones consumidoras"
-      ]
-    },
-    "scope": {
-      "read_paths": [
-        "package.json",
-        "package-lock.json",
-        "src/version.mjs",
-        "README.md",
-        ".harness/docs/CHANGELOG.md",
-        ".harness/docs/RELEASES.md",
-        ".harness/docs/STATUS.md",
-        "test/cli-version.test.mjs",
-        "test/distribution-boundary.test.mjs",
-        "test/harness-feedback.test.mjs"
-      ],
-      "write_paths": [
-        "package.json",
-        "package-lock.json",
-        "src/version.mjs",
-        "README.md",
-        ".harness/docs/CHANGELOG.md",
-        ".harness/docs/RELEASES.md",
-        ".harness/docs/STATUS.md",
-        "portable-project-harness-2.10.3.tgz",
-        "portable-project-harness-2.10.3.tgz.sha256"
-      ],
-      "forbidden_paths": [
-        ".git/**",
-        ".github/**",
-        "templates/**",
-        "src/harness-feedback.mjs",
-        "src/templates.mjs",
-        "test/distribution-boundary.test.mjs",
-        "test/harness-feedback.test.mjs"
-      ],
-      "max_files_changed": 9
-    },
-    "contract": {
-      "inputs": [
-        "Parche HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH completado y auditado",
-        "Árbol de trabajo candidato y manifiestos npm",
-        "Documentación canónica de releases"
-      ],
-      "outputs": [
-        "Versión 2.10.3 coherente en package.json, lockfile cuando corresponda y src/version.mjs",
-        "Tarball local portable-project-harness-2.10.3.tgz y archivo SHA-256 reproducible",
-        "Documentación que declara candidato local no publicado y preserva releases históricos"
-      ],
-      "invariants": [
-        "El tarball satisface los invariantes de frontera de distribución ya probados",
-        "Ningún documento afirma que v2.10.3 tiene tag, GitHub Release, asset remoto o publicación",
-        "package-lock.json sólo cambia si la versión raíz que registra requiere sincronización",
-        "No se ejecutan comandos git mutantes ni comandos de red"
-      ],
-      "edge_cases": [
-        "El lockfile ya refleja exactamente 2.10.3",
-        "npm pack incluye un archivo prohibido por la frontera",
-        "Pruebas globales históricas ajenas fallan tras pasar las focales"
-      ]
-    },
-    "implementation_guidance": {
-      "required": [
-        "Cambiar la versión mediante npm version 2.10.3 --no-git-tag-version; verificar antes y después las dos entradas de package-lock.json si existen",
-        "Si npm version no sincroniza el lockfile, ejecutar npm install --package-lock-only --ignore-scripts y registrar por qué era necesario",
-        "Ejecutar las pruebas focales de CLI y frontera antes de empaquetar",
-        "Generar el tarball local con npm pack --pack-destination . --json y renombrarlo sólo si npm no entrega el nombre canónico",
-        "Calcular SHA-256 del tarball con Get-FileHash -Algorithm SHA256 y escribir el valor hexadecimal seguido de dos espacios y el nombre del archivo en portable-project-harness-2.10.3.tgz.sha256",
-        "Actualizar CHANGELOG, RELEASES, STATUS y README como candidato local pendiente de publicación"
-      ],
-      "forbidden": [
-        "git commit, git tag, git push, gh release create, gh release upload, npm publish o cualquier llamada HTTP",
-        "Reintentar o corregir fallos de alcance ajeno",
-        "Declarar como publicada una evidencia sólo local"
-      ],
-      "references": [
-        "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH"
-      ]
-    },
-    "acceptance": {
-      "checks": [
-        "package.json y src/version.mjs declaran exactamente 2.10.3; package-lock.json coincide si contiene una versión raíz",
-        "project-harness --version informa exclusivamente la versión 2.10.3 según la prueba existente",
-        "node --test test/distribution-boundary.test.mjs test/harness-feedback.test.mjs termina PASS y npm pack --dry-run no lista contenido prohibido",
-        "portable-project-harness-2.10.3.tgz existe, su contenido pasa la prueba de frontera y portable-project-harness-2.10.3.tgz.sha256 coincide con Get-FileHash -Algorithm SHA256",
-        "README.md, CHANGELOG.md, RELEASES.md y STATUS.md declaran el estado local pendiente de publicación sin reescribir releases históricos",
-        "git diff --check termina sin errores; cualquier fallo global ajeno se registra y no se corrige dentro de esta unit"
-      ],
-      "test_command": "node --test test/cli-version.test.mjs test/distribution-boundary.test.mjs test/harness-feedback.test.mjs"
-    }
-  },
+  "goal": "Retirar como obsoleta la propuesta de candidato local 2.10.3: v2.10.3 ya es un release histórico inmutable y el corte vigente aprobado es 3.0.0; esta unit no ejecuta ni publica nada.",
+  "kind": "general",
   "status": "BLOCKED",
   "risk": "critical",
   "read_set": [
-    "package.json",
-    "package-lock.json",
-    "src/version.mjs",
-    "README.md",
-    ".harness/docs/CHANGELOG.md",
-    ".harness/docs/RELEASES.md",
     ".harness/docs/STATUS.md",
-    "test/cli-version.test.mjs",
-    "test/distribution-boundary.test.mjs",
-    "test/harness-feedback.test.mjs"
+    ".harness/work/**"
   ],
-  "write_set": [
-    "package.json",
-    "package-lock.json",
-    "src/version.mjs",
-    "README.md",
-    ".harness/docs/CHANGELOG.md",
-    ".harness/docs/RELEASES.md",
-    ".harness/docs/STATUS.md",
-    "portable-project-harness-2.10.3.tgz",
-    "portable-project-harness-2.10.3.tgz.sha256"
-  ],
+  "write_set": [],
   "acceptance": [
-    "El candidato local 2.10.3 versiona coherentemente producto, lockfile si aplica y CLI.",
-    "El tarball y SHA-256 son verificables localmente y conservan la frontera productor→consumidor.",
-    "La documentación declara candidato local no publicado; no crea tags ni assets remotos.",
-    "No se ejecuta ninguna acción externa, git mutante ni publicación."
+    "La unit permanece BLOCKED y se identifica explícitamente como retirada/obsoleta; no se declara DONE.",
+    "No se crea candidato, tarball, checksum, tag, release ni publicación para 2.10.3.",
+    "Cualquier trabajo de release futuro se planifica contra el corte aprobado 3.0.0 en una unit separada."
   ],
   "tests": [
-    "node --test test/cli-version.test.mjs test/distribution-boundary.test.mjs test/harness-feedback.test.mjs",
-    "npm pack --dry-run",
-    "npm pack --pack-destination . --json",
-    "Get-FileHash -Algorithm SHA256 .\\portable-project-harness-2.10.3.tgz",
-    "git diff --check"
+    "node ./bin/nilo.mjs work:list --project .",
+    "node ./bin/nilo.mjs work:definition-report --project ."
   ],
   "relations": [],
-  "assigned_role": "developer",
+  "assigned_role": null,
   "depends_on": [
     "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH"
   ],
   "security": null,
-  "human_gate": "Requerido. El corte de versión y la creación de un artefacto distribuible son cambios críticos; esta aprobación autoriza sólo el candidato local y expira antes de cualquier publicación futura. Aprueba: versionar 2.10.3 localmente, generar tarball y checksum locales, actualizar documentación de candidato local. No aprueba: commit, tag, push, GitHub Release, npm publish o red.",
+  "human_gate": "No ejecutar. La propuesta quedó retirada por obsolescencia: v2.10.3 ya es histórica y el corte vigente es 3.0.0; una futura unit de release requiere decisión y aprobación separadas.",
   "created_at": "2026-09-13T23:30:00.000Z",
-  "updated_at": "2026-09-13T23:30:00.000Z"
+  "updated_at": "2026-09-14T13:11:57.854Z"
 }
