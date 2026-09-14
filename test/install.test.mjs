@@ -33,6 +33,7 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".harness/profiles/codex/security-adversary.md"));
   assert.ok(result.created.includes(".harness/schema/quality-plan.schema.json"));
   assert.ok(result.created.includes(".harness/schema/work-item.schema.json"));
+  assert.ok(result.created.includes(".harness/schema/consumer-status.schema.json"));
   assert.ok(result.created.includes(".harness/schema/code-unit.schema.json"));
   assert.ok(result.created.includes(".harness/schema/validation-justification.schema.json"));
   assert.ok(result.created.includes(".harness/schema/telemetry.schema.json"));
@@ -49,6 +50,8 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.deepEqual(workItemSchema.allOf[0].then.required, ["code_unit"]);
   const codeUnitSchema = JSON.parse(await readFile(join(root, ".harness", "schema", "code-unit.schema.json"), "utf8"));
   assert.equal(codeUnitSchema.$id, "https://project-harness.dev/schema/code-unit-1.0.0.json");
+  const consumerStatusSchema = JSON.parse(await readFile(join(root, ".harness", "schema", "consumer-status.schema.json"), "utf8"));
+  assert.equal(consumerStatusSchema.$id, "https://project-harness.dev/schema/consumer-status-1.0.0.json");
   assert.deepEqual(codeUnitSchema.required, ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"]);
   // Un proyecto cualquiera no recibe el auto-test del Harness: su comando no
   // existiría allí y la selección del plan es por categoría, no por scope.

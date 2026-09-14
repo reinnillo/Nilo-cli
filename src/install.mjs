@@ -284,6 +284,11 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       {
+        path: join(root, ".harness", "schema", "consumer-status.schema.json"),
+        content: await renderTemplate("harness/consumer-status.schema.json", context),
+        kind: "harness",
+      },
+      {
         path: join(root, ".harness", "schema", "initiative-plan.schema.json"),
         content: await renderTemplate("harness/initiative-plan.schema.json", context),
         kind: "harness",

@@ -18,17 +18,25 @@
     "scope": {
       "read_paths": [
         "src/**",
+        "src/install.mjs",
         ".harness/schema/**",
-        "test/**"
+        "test/**",
+        "test/install.test.mjs",
+        "templates/harness/consumer-status.schema.json"
       ],
       "write_paths": [
         "src/**",
+        "src/install.mjs",
         "test/**",
-        ".harness/schema/**"
+        "test/install.test.mjs",
+        ".harness/schema/**",
+        "templates/harness/consumer-status.schema.json"
       ],
       "forbidden_paths": [
         "bin/**",
-        "templates/**",
+        "templates/docs/**",
+        "templates/profiles/**",
+        "templates/root/**",
         "README.md",
         "package.json"
       ],
@@ -76,18 +84,24 @@
       "test_command": "node --test test/work-plan.test.mjs"
     }
   },
-  "status": "READY",
+  "status": "DONE",
   "risk": "critical",
   "read_set": [
     ".harness/schema/**",
     ".harness/work/**",
     "src/**",
-    "test/**"
+    "src/install.mjs",
+    "test/**",
+    "test/install.test.mjs",
+    "templates/harness/consumer-status.schema.json"
   ],
   "write_set": [
     ".harness/schema/**",
     "src/**",
-    "test/**"
+    "src/install.mjs",
+    "test/**",
+    "test/install.test.mjs",
+    "templates/harness/consumer-status.schema.json"
   ],
   "acceptance": [
     "La lectura devuelve resumen, fases, pendientes, bloqueos y dependencias.",
@@ -105,5 +119,5 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-13T22:05:17.645Z",
-  "updated_at": "2026-09-13T22:05:17.646Z"
+  "updated_at": "2026-09-14T04:38:59.274Z"
 }

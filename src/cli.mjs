@@ -6,6 +6,7 @@ import { requiredRoleStatus } from "./role-requirements.mjs";
 import { draftFeedback } from "./harness-feedback.mjs";
 import { exploreProject } from "./exploration.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
+import { buildConsumerStatus } from "./consumer-status.mjs";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "./claims.mjs";
 import { generateCurrent, readContext } from "./handoff.mjs";
 import { readHistory, recordHistory } from "./history.mjs";
@@ -48,6 +49,7 @@ Uso:
   project-harness doctor [--project PATH]
   project-harness validate [--project PATH] [--scope global-health|integrity]
   project-harness status [--project PATH]
+  project-harness status:consumer [--project PATH]
   project-harness context [--project PATH]
   project-harness generate [--project PATH]
   project-harness work:add --id ID --goal TEXT [--risk LEVEL] [--read PATH] [--write PATH]
@@ -395,6 +397,11 @@ export async function runCli(args) {
     const claims = await listClaims(options.project);
     printJson({ ok: report.ok, errors: report.errors, warnings: report.warnings, work_items: items.map(({ id, status, risk, goal }) => ({ id, status, risk, goal })), upgrades, claims });
     if (!report.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === "status:consumer") {
+    printJson(await buildConsumerStatus(options.project));
     return;
   }
 
