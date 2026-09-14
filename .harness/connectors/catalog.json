@@ -29,11 +29,11 @@
           "SSH_AUTH_SOCK"
         ]
       },
-      "status": "PROPOSED",
+      "status": "ACTIVE",
       "registered_at": "2026-08-31T20:01:56.171Z",
-      "approved_by": null,
-      "approved_at": null,
-      "review_expires_at": null,
+      "approved_by": "reinnillo",
+      "approved_at": "2026-09-14T15:12:16.889Z",
+      "review_expires_at": "2026-12-13T15:12:16.889Z",
       "trust": "UNTRUSTED"
     },
     {
@@ -62,11 +62,11 @@
         ],
         "secret_names": []
       },
-      "status": "PROPOSED",
+      "status": "ACTIVE",
       "registered_at": "2026-09-01T06:45:42.956Z",
-      "approved_by": null,
-      "approved_at": null,
-      "review_expires_at": null,
+      "approved_by": "reinnillo",
+      "approved_at": "2026-09-14T15:12:18.535Z",
+      "review_expires_at": "2026-12-13T15:12:18.535Z",
       "trust": "UNTRUSTED"
     },
     {
@@ -94,11 +94,11 @@
         ],
         "secret_names": []
       },
-      "status": "PROPOSED",
+      "status": "ACTIVE",
       "registered_at": "2026-08-31T20:14:42.330Z",
-      "approved_by": null,
-      "approved_at": null,
-      "review_expires_at": null,
+      "approved_by": "reinnillo",
+      "approved_at": "2026-09-14T15:12:19.710Z",
+      "review_expires_at": "2026-12-13T15:12:19.710Z",
       "trust": "UNTRUSTED"
     }
   ]

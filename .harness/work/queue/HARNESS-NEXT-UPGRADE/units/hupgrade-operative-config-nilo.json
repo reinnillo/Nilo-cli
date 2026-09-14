@@ -110,7 +110,7 @@
       "test_command": "node ./bin/nilo.mjs quality:doctor --project ."
     }
   },
-  "status": "AWAITING_AUDIT",
+  "status": "DONE",
   "risk": "critical",
   "read_set": [
     ".harness/config.json",
@@ -150,5 +150,5 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-14T13:11:57.854Z",
-  "updated_at": "2026-09-14T14:45:50.561Z"
+  "updated_at": "2026-09-14T16:16:32.928Z"
 }

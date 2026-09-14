@@ -1,0 +1,85 @@
+{
+  "id": "HUPGRADE-AUDITOR-CLAIM-BINDING",
+  "title": "Permitir claim de auditor independiente en AWAITING_AUDIT",
+  "objective": {
+    "outcome": "Una unit de código asignada a developer y en AWAITING_AUDIT puede ser reclamada y cerrada por un auditor independiente, sin convertir al auditor en developer ni permitir que el developer certifique su propio candidato.",
+    "non_goals": [
+      "Cambiar la autorización de ejecución externa, Quality Plan o cierre general.",
+      "Permitir que developer y auditor usen la misma identidad.",
+      "Relajar la comprobación de claim, rol o delegación del ciclo code:run.",
+      "Modificar src/code-run.mjs sin una necesidad demostrada por las pruebas directas."
+    ]
+  },
+  "scope": {
+    "read_paths": [
+      "src/claims.mjs",
+      "src/code-run.mjs",
+      "src/history.mjs",
+      "test/claims.test.mjs",
+      "test/code-run.test.mjs"
+    ],
+    "write_paths": [
+      "src/claims.mjs",
+      "test/claims.test.mjs"
+    ],
+    "forbidden_paths": [
+      "src/code-run.mjs",
+      "src/execution.mjs",
+      "src/agents.mjs",
+      "src/close.mjs"
+    ],
+    "max_files_changed": 2
+  },
+  "contract": {
+    "inputs": [
+      "Unit asignada a developer en estado AWAITING_AUDIT",
+      "Claim activo o nuevo solicitado por auditor",
+      "Identidades de developer y auditor",
+      "Delegación activa del auditor cuando se ejecute code:run:audit"
+    ],
+    "outputs": [
+      "Claim válido de auditor para la fase AWAITING_AUDIT",
+      "Ciclo normal developer → AWAITING_AUDIT → auditor independiente sin suplantación de rol"
+    ],
+    "invariants": [
+      "Una unit READY o IN_PROGRESS sigue exigiendo su assigned_role; auditor no puede reclamarla antes de AWAITING_AUDIT.",
+      "Una unit AWAITING_AUDIT sólo admite auditor; developer no puede reclamarla ni auditar su propio candidato.",
+      "La identidad del auditor debe diferir de la del developer que produjo el candidato.",
+      "Una transición de auditoría code:run sigue exigiendo claim activo y delegación DISPATCHED cuyo agent_id y to_role sean los del auditor."
+    ],
+    "edge_cases": [
+      "Developer intenta reclamar o ejecutar auditoría en AWAITING_AUDIT.",
+      "Auditor con la misma identidad que el developer intenta reclamar o certificar.",
+      "Delegación de otro agent_id, rol distinto o estado no DISPATCHED.",
+      "Claim vencido, de otra unit o con rol distinto."
+    ]
+  },
+  "implementation_guidance": {
+    "required": [
+      "Hacer explícita y testeable la distinción entre rol asignado de implementación y rol autorizado por estado de auditoría.",
+      "Conservar fail-closed para cualquier combinación de estado, rol, claim, identidad o delegación no declarada.",
+      "Añadir prueba de ciclo normal y pruebas negativas para rol, identidad, claim y delegación."
+    ],
+    "forbidden": [
+      "Aceptar auditoría por fallback de owner o agent_id.",
+      "Aceptar delegación COMPLETED o de otra unit.",
+      "Permitir que el developer se autoaudite.",
+      "Cambiar el assigned_role de la unit para rodear la autorización."
+    ],
+    "references": [
+      "src/claims.mjs",
+      "src/code-run.mjs",
+      "test/claims.test.mjs",
+      "test/code-run.test.mjs"
+    ]
+  },
+  "acceptance": {
+    "checks": [
+      "Un auditor con identidad distinta reclama una unit developer en AWAITING_AUDIT y completa el ciclo de auditoría autorizado.",
+      "Developer, auditor con identidad del developer, rol incorrecto, claim inválido/vencido y delegación no DISPATCHED o ajena fallan antes de certificar o transicionar.",
+      "El flujo READY/IN_PROGRESS sigue restringido al assigned_role y la autorización de ejecución externa no cambia.",
+      "El diff sólo contiene src/claims.mjs y test/claims.test.mjs."
+    ],
+    "test_command": "node --test test/claims.test.mjs test/code-run.test.mjs"
+  }
+}

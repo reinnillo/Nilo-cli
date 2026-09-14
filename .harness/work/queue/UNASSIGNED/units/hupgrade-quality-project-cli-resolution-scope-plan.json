@@ -1,0 +1,43 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "HUPGRADE-QUALITY-PROJECT-CLI-RESOLUTION-SCOPE-PLAN",
+  "goal": "Planificar la corrección mínima para que quality:run resuelva el binario Nilo del checkout, sin instalación global ni mutación de PATH, y desbloquee la auditoría formal de HUPGRADE-AUDITOR-CLAIM-BINDING.",
+  "kind": "general",
+  "status": "DONE",
+  "risk": "critical",
+  "read_set": [
+    ".harness/work/**",
+    ".harness/config.json",
+    "package.json",
+    "bin/nilo.mjs",
+    "src/execution.mjs",
+    "src/execution-policy.mjs",
+    "test/security-boundary.test.mjs",
+    "test/quality-v2.test.mjs"
+  ],
+  "write_set": [
+    ".harness/work/**"
+  ],
+  "acceptance": [
+    "La unit de implementación propuesta queda restringida a src/execution.mjs, src/execution-policy.mjs y pruebas directas; no modifica package.json, .harness/config.json, bin/nilo.mjs, PATH ni instalaciones globales.",
+    "Sólo el ejecutable literal nilo puede resolverse al binario declarado por el package.json del mismo checkout, y únicamente si su destino está confinado bajo la raíz del proyecto; cualquier alias, manifiesto inválido o destino externo falla cerrado.",
+    "La operación aprobada liga el ejecutable Node y el archivo de entrada Nilo por ruta y digest dentro de operationScope; cualquier drift invalida la ejecución antes de spawn.",
+    "Un quality:run local autorizado ejecuta nilo validate --project . --scope integrity desde un checkout sin nilo en PATH, conserva shell:false y registra el carril no aislado como UNVERIFIED cuando aplique.",
+    "La corrección no cambia comandos declarados del Quality Plan, no añade wrappers de compatibilidad Project Harness y no amplía a release, publicación ni conectores."
+  ],
+  "tests": [
+    "node --test test/security-boundary.test.mjs",
+    "node --test test/quality-v2.test.mjs",
+    "npm test",
+    "node ./bin/nilo.mjs work:definition-report --project ."
+  ],
+  "relations": [],
+  "assigned_role": "planner",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-14T15:17:00.000Z",
+  "updated_at": "2026-09-14T15:53:03.829Z",
+  "code_unit": null
+}

@@ -1,0 +1,165 @@
+{
+  "$schema": "../schema/work-item.schema.json",
+  "schema_version": "1.3.0",
+  "id": "HUPGRADE-SCHEMA-IDENTITY-NILO",
+  "goal": "Migrar los identificadores activos de schemas a URN estable de Nilo y probar identidad/version preservadas",
+  "kind": "code",
+  "code_unit": {
+    "id": "HUPGRADE-SCHEMA-IDENTITY-NILO",
+    "title": "Migrar identidad de $id de schemas a URN Nilo",
+    "objective": {
+      "outcome": "Reemplazar cada $id activo con dominio heredado por una URN estable urn:nilo:schema: que conserve el identificador y versión actuales, y fijar el contrato con pruebas directas.",
+      "non_goals": [
+        "Cambiar la forma o el contenido funcional de los schemas",
+        "Modificar tarballs, checksums, historial, recibos o .harness/runtime",
+        "Registrar un dominio, publicar, etiquetar o lanzar una release"
+      ]
+    },
+    "scope": {
+      "read_paths": [
+        "templates/harness/agent-session.schema.json",
+        "templates/harness/backup-manifest.schema.json",
+        "templates/harness/code-unit.schema.json",
+        "templates/harness/config.schema.json",
+        "templates/harness/connector-catalog.schema.json",
+        "templates/harness/consumer-status.schema.json",
+        "templates/harness/current.schema.json",
+        "templates/harness/delegation.schema.json",
+        "templates/harness/execution-approval.schema.json",
+        "templates/harness/execution-proposal.schema.json",
+        "templates/harness/finding-verification.schema.json",
+        "templates/harness/finding.schema.json",
+        "templates/harness/initiative-plan.schema.json",
+        "templates/harness/knowledge-catalog.schema.json",
+        "templates/harness/knowledge-facts.schema.json",
+        "templates/harness/knowledge.schema.json",
+        "templates/harness/quality-plan.schema.json",
+        "templates/harness/role-catalog.schema.json",
+        "templates/harness/security-authorization.schema.json",
+        "templates/harness/skill-catalog.schema.json",
+        "templates/harness/storage-config.schema.json",
+        "templates/harness/storage-record.schema.json",
+        "templates/harness/telemetry.schema.json",
+        "templates/harness/usage-event.schema.json",
+        "templates/harness/validation-justification.schema.json",
+        "templates/harness/work-item.schema.json",
+        "templates/harness/work-plan.schema.json",
+        "test/brand-migration.test.mjs",
+        "test/install.test.mjs",
+        "test/migrations-2.test.mjs"
+      ],
+      "write_paths": [
+        "templates/harness/agent-session.schema.json",
+        "templates/harness/backup-manifest.schema.json",
+        "templates/harness/code-unit.schema.json",
+        "templates/harness/config.schema.json",
+        "templates/harness/connector-catalog.schema.json",
+        "templates/harness/consumer-status.schema.json",
+        "templates/harness/current.schema.json",
+        "templates/harness/delegation.schema.json",
+        "templates/harness/execution-approval.schema.json",
+        "templates/harness/execution-proposal.schema.json",
+        "templates/harness/finding-verification.schema.json",
+        "templates/harness/finding.schema.json",
+        "templates/harness/initiative-plan.schema.json",
+        "templates/harness/knowledge-catalog.schema.json",
+        "templates/harness/knowledge-facts.schema.json",
+        "templates/harness/knowledge.schema.json",
+        "templates/harness/quality-plan.schema.json",
+        "templates/harness/role-catalog.schema.json",
+        "templates/harness/security-authorization.schema.json",
+        "templates/harness/skill-catalog.schema.json",
+        "templates/harness/storage-config.schema.json",
+        "templates/harness/storage-record.schema.json",
+        "templates/harness/telemetry.schema.json",
+        "templates/harness/usage-event.schema.json",
+        "templates/harness/validation-justification.schema.json",
+        "templates/harness/work-item.schema.json",
+        "templates/harness/work-plan.schema.json",
+        "test/brand-migration.test.mjs",
+        "test/install.test.mjs",
+        "test/migrations-2.test.mjs"
+      ],
+      "forbidden_paths": [
+        "portable-project-harness-*.tgz",
+        "portable-project-harness-*.tgz.sha256",
+        ".harness/runtime/**",
+        ".git/**"
+      ],
+      "max_files_changed": 40
+    },
+    "contract": {
+      "inputs": [
+        "Autorización humana vigente para retirar el dominio project-harness.dev de los $id activos",
+        "La convención URN elegida: urn:nilo:schema:<identificador actual sin .json>"
+      ],
+      "outputs": [
+        "Todos los $id de templates/harness/*.schema.json usan URN Nilo no resoluble y conservan su sufijo de nombre/versión"
+      ],
+      "invariants": [
+        "No cambia el nombre ni la versión identificadora actuales de ningún schema",
+        "Cada $id resultante es único, no contiene protocolo ni dominio y no termina en .json",
+        "Los tests de inventario, instalación y migración comprueban el nuevo contrato sin excepciones para la identidad heredada",
+        "Sólo se modifican los cuatro grupos de rutas declarados"
+      ],
+      "edge_cases": [
+        "consumer-status.schema.json comparte el mismo esquema de URN que los demás archivos",
+        "El identificador original termina en .json aunque el archivo de plantilla use .schema.json",
+        "Ningún checksum ni artefacto histórico se recalcula ni se reescribe"
+      ]
+    },
+    "implementation_guidance": {
+      "required": [
+        "Sustituir cada URL de $id por urn:nilo:schema: seguido del mismo basename/version sin .json",
+        "Probar el prefijo URN, la ausencia de dominio/extensión y la unicidad de todos los $id activos",
+        "Actualizar las aserciones directas de instalación y migración al contrato URN",
+        "Retirar del test de marca la excepción que toleraba project-harness.dev en los $id"
+      ],
+      "forbidden": [
+        "Inventar una URL resoluble o modificar las versiones/nombres identificadores",
+        "Editar fuentes fuera de write_paths o reescribir artefactos históricos",
+        "Push, tag o release"
+      ],
+      "references": []
+    },
+    "acceptance": {
+      "checks": [
+        "Todos los schemas de plantilla tienen un $id único que coincide con urn:nilo:schema:<identificador anterior sin .json>",
+        "Las pruebas de marca, instalación y migración verifican directamente la convención y pasan",
+        "npm test pasa",
+        "git diff --check pasa y el diff respeta estrictamente los cuatro grupos del write_set"
+      ],
+      "test_command": "node --test test/brand-migration.test.mjs test/install.test.mjs test/migrations-2.test.mjs"
+    }
+  },
+  "status": "DONE",
+  "risk": "critical",
+  "read_set": [
+    "templates/harness/*.schema.json",
+    "test/brand-migration.test.mjs",
+    "test/install.test.mjs",
+    "test/migrations-2.test.mjs"
+  ],
+  "write_set": [
+    "templates/harness/*.schema.json",
+    "test/brand-migration.test.mjs",
+    "test/install.test.mjs",
+    "test/migrations-2.test.mjs"
+  ],
+  "acceptance": [
+    "Cada schema activo conserva su identificador y versión en urn:nilo:schema:<nombre-sin-.json>",
+    "Las pruebas de marca, instalación y migración verifican directamente el contrato URN",
+    "npm test pasa y el diff queda dentro del write_set"
+  ],
+  "tests": [
+    "node --test test/brand-migration.test.mjs test/install.test.mjs test/migrations-2.test.mjs",
+    "npm test"
+  ],
+  "relations": [],
+  "assigned_role": "developer",
+  "depends_on": [],
+  "security": null,
+  "human_gate": null,
+  "created_at": "2026-09-14T16:51:31.235Z",
+  "updated_at": "2026-09-14T17:06:03.687Z"
+}
