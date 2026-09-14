@@ -67,6 +67,11 @@ LAST-VERIFIED: 2026-09-13
   nombre final — ver `.harness/docs/BRAND_DISCOVERY.md` y `BRAND_DISCOVERY_2.md`). La unit
   `HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3` quedó obsoleta (2.10.3 y 2.10.4 ya publicados) y
   su retiro/redirección a 3.0.0 queda pendiente hasta que se decida el nombre.
+- El propietario eligió (2026-09-14) el nombre final: **Nilo**. Paquete npm `nilo-cli` (verificado
+  libre; `nilo` suelto está ocupado por un paquete real y activo de inyección de dependencias).
+  Repo GitHub `reinnillo-labs/nilo` o `reinnillo-labs/nilo-cli` (ambos libres bajo el org actual;
+  el usuario/org `nilo` global ya existe, irrelevante porque el proyecto vive bajo `reinnillo-labs`).
+  Desbloquea `HUPGRADE-BRAND-SYSTEM` y, tras él, `HUPGRADE-BRAND-MIGRATION`.
 
 ## Límites conocidos
 
