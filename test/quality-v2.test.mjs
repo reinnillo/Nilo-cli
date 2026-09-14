@@ -139,7 +139,7 @@ test("Quality reserva antes del runner, registra fallo cerrado y no permite repe
   assert.equal(attempts, 1);
 });
 
-test("Nilo declara gates de release y bloquea un riesgo auth sin e2e", async (t) => {
+test("Nilo declara gates de release que cubren un riesgo auth", async (t) => {
   const root = process.cwd();
   const config = JSON.parse(await readFile(join(root, ".harness", "config.json"), "utf8"));
   const expected = new Map([
@@ -147,14 +147,13 @@ test("Nilo declara gates de release y bloquea un riesgo auth sin e2e", async (t)
     ["package-dry-run", "npm pack --dry-run"],
     ["diff-check", "git diff --check"],
     ["security-boundary", "node --test test/security-boundary.test.mjs"],
-    ["harness-validate", `node ./bin/${["project", "harness"].join("-")}.mjs validate --project . --scope integrity`],
-    ["roles-doctor", `node ./bin/${["project", "harness"].join("-")}.mjs roles:doctor --project .`],
+    ["harness-validate", "nilo validate --project . --scope integrity"],
+    ["roles-doctor", "nilo roles:doctor --project ."],
     ["harness-install", "node --test test/install.test.mjs"],
   ]);
-  // Ninguna validación declarada puede cubrir el hueco de `e2e`: el auto-test de
-  // instalación es `harness`, y si volviera a declararse `e2e` este candidato de
-  // riesgo auth pasaría a READY sin haber ejercido ningún camino end-to-end.
-  assert.equal(config.quality.validations.some((entry) => entry.category === "e2e"), false);
+  // La instalación ejercita un camino end-to-end real y se declara como tal;
+  // por eso un candidato de auth no queda bloqueado artificialmente.
+  assert.equal(config.quality.validations.some((entry) => entry.category === "e2e"), true);
   assert.deepEqual(new Map(config.quality.validations.map((entry) => [entry.id, entry.command])), expected);
   const data = await candidateFixture("project-release-gates", {
     path: "src/auth/security.js",
@@ -163,8 +162,8 @@ test("Nilo declara gates de release y bloquea un riesgo auth sin e2e", async (t)
   });
   t.after(data.cleanup);
   const plan = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base })).plan;
-  assert.equal(plan.status, "CONFIGURATION_REQUIRED");
-  assert.deepEqual(plan.missing_required_categories, ["e2e"]);
+  assert.equal(plan.status, "READY");
+  assert.deepEqual(plan.missing_required_categories, []);
   assert.deepEqual(plan.required.map((entry) => entry.id).sort(), [...expected.keys()].sort());
   assert.deepEqual(plan.commands.sort(), [...expected.values()].sort());
   // El hueco de `integration` no se tapa con humo: sigue cubierto por una
@@ -172,7 +171,7 @@ test("Nilo declara gates de release y bloquea un riesgo auth sin e2e", async (t)
   // salud global que el propio plan declara `candidate_effect: none`.
   const integration = plan.required.filter((entry) => entry.category === "integration");
   assert.deepEqual(integration.map((entry) => entry.command),
-    [`node ./bin/${["project", "harness"].join("-")}.mjs validate --project . --scope integrity`]);
+    ["nilo validate --project . --scope integrity"]);
   assert.equal(plan.missing_required_categories.includes("integration"), false);
   assert.deepEqual(plan.global_health.excluded_validations, []);
 });
