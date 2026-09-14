@@ -4,7 +4,7 @@
   "id": "HUPGRADE-DASHBOARD-UX",
   "goal": "Especificar la experiencia localhost para consultar progreso y gestionar acciones permitidas sin reemplazar los gates del Harness.",
   "kind": "general",
-  "status": "READY",
+  "status": "DONE",
   "risk": "medium",
   "read_set": [
     ".harness/docs/**",
@@ -30,6 +30,6 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-13T22:04:39.667Z",
-  "updated_at": "2026-09-13T22:04:39.668Z",
+  "updated_at": "2026-09-14T04:42:16.536Z",
   "code_unit": null
 }
