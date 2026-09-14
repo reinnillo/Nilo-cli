@@ -11,6 +11,7 @@ export function operationScope(operation) {
     executable: operation.executable, executable_sha256: operation.executable_sha256,
     npm_cli: operation.npm_cli ? { path: operation.npm_cli.path, sha256: operation.npm_cli.sha256,
       shim: operation.npm_cli.shim } : null,
+    nilo_cli: operation.nilo_cli ? { path: operation.nilo_cli.path, sha256: operation.nilo_cli.sha256 } : null,
     args: operation.args, cwd: operation.cwd, environment_sha256: operation.environment_sha256,
     network_policy: operation.network_policy, network_allowlist: operation.network_allowlist,
     execution_class: operation.execution_class, connector_id: operation.connector_id ?? null,

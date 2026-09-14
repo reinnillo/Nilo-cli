@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
@@ -88,6 +88,37 @@ test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip:
   assert.equal(arbitrary.operation.executable, arbitraryCmd);
   assert.equal(arbitrary.operation.npm_cli, undefined, "un .cmd arbitrario no obtiene el launcher especial");
   assert.equal(arbitrary.operation.shell, false);
+});
+
+test("Quality resuelve sólo el literal nilo al bin local ligado por digest, sin PATH", async (t) => {
+  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-NILO-PROJECT-BIN");
+  await mkdir(join(data.root, "bin"), { recursive: true });
+  const bin = join(data.root, "bin", "nilo.mjs");
+  await writeFile(bin, 'console.log("nilo-local-ok");\n');
+  await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-fixture", bin: { nilo: "./bin/nilo.mjs" } }));
+
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-NILO-PROJECT-BIN",
+    command: "nilo validate --project . --scope integrity", ...identity });
+  assert.equal(proposal.operation.requested_executable, "nilo");
+  assert.equal(basename(proposal.operation.executable).toLowerCase(), process.platform === "win32" ? "node.exe" : "node");
+  assert.equal(proposal.operation.nilo_cli.path, bin);
+  assert.match(proposal.operation.nilo_cli.sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(proposal.operation.args, ["validate", "--project", ".", "--scope", "integrity"]);
+  assert.equal(proposal.operation.shell, false);
+
+  const approvedHash = sha256(operationScope(proposal.operation));
+  assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, path: join(data.root, "other.mjs") } })), approvedHash);
+  assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, sha256: "drift" } })), approvedHash);
+
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner",
+    allowUnisolatedLocal: true, apply: true });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true });
+  assert.equal(run.result.exit_code, 0, run.result.stderr);
+  assert.match(run.result.stdout, /nilo-local-ok/);
+  assert.equal(run.result.enforcement.status, "UNVERIFIED");
+
+  await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-fixture", bin: { nilo: "../outside.mjs" } }));
+  await assert.rejects(createExecutionProposal({ project: data.root, workItemId: "SEC-NILO-PROJECT-BIN", command: "nilo validate", ...identity }), /NILO-PROJECT-BIN/);
 });
 
 test("el hash del grant liga requested_executable y el binding npm_cli completo", () => {

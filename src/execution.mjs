@@ -85,6 +85,33 @@ async function executableBinding(requested, executable, environment) {
   };
 }
 
+async function projectNiloBinding(root, requested, environment) {
+  // `nilo` es el único nombre de producto que puede resolverse desde el
+  // checkout. Cualquier alias conserva la resolución normal por PATH.
+  if (requested !== "nilo") return null;
+  let manifest;
+  try { manifest = await readJson(join(root, "package.json")); }
+  catch { throw new Error("NILO-PROJECT-BIN-INVALID"); }
+  const declared = manifest?.bin?.nilo;
+  if (typeof declared !== "string" || !declared.trim()) throw new Error("NILO-PROJECT-BIN-INVALID");
+  let relativeBin;
+  try { relativeBin = safeRelativePath(declared.trim(), "package.json bin.nilo"); }
+  catch { throw new Error("NILO-PROJECT-BIN-OUTSIDE-PROJECT"); }
+  if (!relativeBin) throw new Error("NILO-PROJECT-BIN-INVALID");
+  let path;
+  try { path = await confinedPath(root, relativeBin); }
+  catch { throw new Error("NILO-PROJECT-BIN-OUTSIDE-PROJECT"); }
+  const info = await stat(path);
+  if (!info.isFile()) throw new Error("NILO-PROJECT-BIN-INVALID");
+  const node = await resolveExecutable("node", environment);
+  const [nodeBytes, binBytes] = await Promise.all([readFile(node), readFile(path)]);
+  return {
+    executable: node,
+    executable_sha256: sha256(nodeBytes),
+    nilo_cli: { path, sha256: sha256(binBytes) },
+  };
+}
+
 function sanitizedEnvironment(allowlist = []) {
   const allowed = new Set([...MINIMUM_ENVIRONMENT, ...allowlist]);
   const allowedFolded = new Set([...allowed].map((key) => process.platform === "win32" ? key.toLowerCase() : key));
@@ -100,8 +127,9 @@ function sanitizedEnvironment(allowlist = []) {
 async function operationFromCommand(root, id, command, options = {}) {
   const parsed = parseCommand(command);
   const environment = sanitizedEnvironment(options.environment_allowlist ?? []);
-  const resolvedExecutable = await resolveExecutable(parsed.executable, environment);
-  const binding = await executableBinding(parsed.executable, resolvedExecutable, environment);
+  const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
+  const resolvedExecutable = projectBinding?.executable ?? await resolveExecutable(parsed.executable, environment);
+  const binding = projectBinding ?? await executableBinding(parsed.executable, resolvedExecutable, environment);
   const cwd = safeRelativePath(options.cwd ?? ".", "cwd") || ".";
   await confinedPath(root, cwd);
   const networkPolicy = options.network_policy ?? "deny";
@@ -386,7 +414,7 @@ async function releaseApprovalLock(lock) {
   await rm(lock.lockPath, { force: true });
 }
 
-async function verifyExecutable(operation) {
+async function verifyExecutable(operation, root) {
   if (!operation.environment_sha256 || operation.environment_sha256 !== sha256(sanitizedEnvironment(operation.environment_allowlist))) throw new Error("EXECUTION-ENVIRONMENT-DRIFT");
   if (!operation.executable_sha256) return;
   const digest = sha256(await readFile(operation.executable));
@@ -399,9 +427,22 @@ async function verifyExecutable(operation) {
     const npmCliDigest = sha256(await readFile(operation.npm_cli.path));
     if (npmCliDigest !== operation.npm_cli.sha256) throw new Error(`npm-cli.js cambió: ${operation.npm_cli.path}`);
   }
+  if (operation.nilo_cli) {
+    if (operation.requested_executable !== "nilo" || operation.npm_cli
+      || typeof operation.nilo_cli.path !== "string" || typeof operation.nilo_cli.sha256 !== "string") {
+      throw new Error("EXECUTION-NILO-BINDING-INVALID");
+    }
+    let path;
+    try { path = await confinedPath(root, relative(root, operation.nilo_cli.path)); }
+    catch { throw new Error("EXECUTION-NILO-BINDING-OUTSIDE-PROJECT"); }
+    if (resolve(path) !== resolve(operation.nilo_cli.path) || !(await stat(path)).isFile()) throw new Error("EXECUTION-NILO-BINDING-INVALID");
+    const digest = sha256(await readFile(path));
+    if (digest !== operation.nilo_cli.sha256) throw new Error(`nilo local cambió: ${operation.nilo_cli.path}`);
+  }
 }
 
 function localInvocation(operation) {
+  if (operation.nilo_cli) return { executable: operation.executable, args: [operation.nilo_cli.path, ...operation.args] };
   if (!operation.npm_cli) return { executable: operation.executable, args: operation.args };
   if (!isWindowsNpmShim(operation.requested_executable, operation.npm_cli.shim)) {
     throw new Error("EXECUTION-NPM-BINDING-INVALID");
@@ -463,7 +504,7 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
     owner: proposalValue.owner, operation: proposalValue.operation, runner, envelope: grant, authority, candidate: proposalValue.candidate, ownerPolicy });
   if (!approval) {
     if (["sensitive", "release"].includes(proposalValue.operation.execution_class)) throw new Error("EXECUTION-SINGLE-USE-APPROVAL-REQUIRED");
-    await verifyExecutable(proposalValue.operation);
+    await verifyExecutable(proposalValue.operation, root);
     const result = await spawnCaptured(proposalValue.operation, root, { runner });
     const run = { schema_version: "2.1.0", run_id: randomUUID(), proposal_id: proposalValue.proposal_id, authorization,
       result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
@@ -479,7 +520,7 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
     if (approvalValue.status !== "APPROVED" || approvalValue.used_at) await rejectOrReconcileApproval(approvalPath, approvalValue, "approval");
     if (Date.parse(approvalValue.expires_at) <= Date.now()) throw new Error("approval expirada");
     if (canonicalJson(gitBinding(root)) !== canonicalJson(proposalValue.candidate)) throw new Error("candidato o working tree cambió");
-    await verifyExecutable(proposalValue.operation);
+    await verifyExecutable(proposalValue.operation, root);
     const runId = randomUUID();
     let current = await transitionApproval(approvalPath, approvalValue, "RESERVED", {
       run_id: runId, reserved_at: new Date().toISOString(), used_at: new Date().toISOString(),
@@ -661,7 +702,7 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     const ownerPolicy = ownerPolicyFrom(approval);
     const modes = [];
     for (const operation of approval.operations) {
-      await verifyExecutable(operation);
+      await verifyExecutable(operation, root);
       modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
         operation, runner, envelope: grant, authority, candidate: approval.candidate, ownerPolicy })).mode);
     }
@@ -678,7 +719,7 @@ export async function runQualityOperation(context, id, runner) {
   const operation = context.operations.get(id);
   if (!operation) throw new Error(`operación no aprobada: ${id}`);
   await confinedPath(context.root, operation.cwd);
-  await verifyExecutable(operation);
+  await verifyExecutable(operation, context.root);
   await markQualityExecutionStarted(context);
   const result = await spawnCaptured(operation, context.root, { networkOverride: context.approval.network_override, runner });
   return { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" };
@@ -688,7 +729,7 @@ export async function spawnQualityService(context, id, runner) {
   const operation = context.operations.get(id);
   if (!operation) throw new Error(`operación no aprobada: ${id}`);
   await confinedPath(context.root, operation.cwd);
-  await verifyExecutable(operation);
+  await verifyExecutable(operation, context.root);
   await markQualityExecutionStarted(context);
   return spawnChild(operation, context.root, { networkOverride: context.approval.network_override, runner });
 }
