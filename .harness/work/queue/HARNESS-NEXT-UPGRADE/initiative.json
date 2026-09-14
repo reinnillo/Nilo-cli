@@ -23,7 +23,7 @@
                 {
                   "id": "HUPGRADE-UNIT-DISTRIBUTION-BOUNDARY-PATCH",
                   "title": "Aislar distribución del upstream",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH"
                 },
                 {
@@ -80,46 +80,46 @@
     {
       "id": "HUPGRADE-PHASE-BRAND",
       "title": "Decisión y migración de marca",
-      "status": "READY",
+      "status": "DONE",
       "sessions": [
         {
           "id": "HUPGRADE-SESSION-BRAND",
           "title": "Marca aprobada antes de migrar",
-          "status": "READY",
+          "status": "DONE",
           "blocks": [
             {
               "id": "HUPGRADE-BLOCK-BRAND",
               "title": "Identidad y compatibilidad",
-              "status": "READY",
+              "status": "DONE",
                     "units": [
                       {
                         "id": "HUPGRADE-UNIT-AUDITOR-CLAIM-BINDING",
                         "title": "Prerequisito de cierre: claim independiente de auditor",
-                        "status": "READY",
+                        "status": "DONE",
                         "work_item_id": "HUPGRADE-AUDITOR-CLAIM-BINDING"
                       },
                       {
                         "id": "HUPGRADE-UNIT-BRAND-DISCOVERY",
                   "title": "Explorar nombre y transición",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-BRAND-DISCOVERY"
                 },
                 {
                   "id": "HUPGRADE-UNIT-BRAND-SYSTEM",
                   "title": "Definir sistema de marca",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-BRAND-SYSTEM"
                 },
                 {
                   "id": "HUPGRADE-UNIT-BRAND-MIGRATION",
                   "title": "Corte major de marca a Nilo",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-BRAND-MIGRATION"
                 },
                 {
                   "id": "HUPGRADE-UNIT-OPERATIVE-CONFIG-NILO",
                   "title": "Configuración operativa crítica Nilo y re-aprobación SSH",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-OPERATIVE-CONFIG-NILO"
                 }
               ]
@@ -131,34 +131,34 @@
     {
       "id": "HUPGRADE-PHASE-INSTALLER",
       "title": "Instalación interactiva y segura",
-      "status": "READY",
+      "status": "DONE",
       "sessions": [
         {
           "id": "HUPGRADE-SESSION-INSTALLER",
           "title": "Diseñar antes de ejecutar",
-          "status": "READY",
+          "status": "DONE",
           "blocks": [
             {
               "id": "HUPGRADE-BLOCK-INSTALLER",
               "title": "Consentimiento y dependencias",
-              "status": "READY",
+              "status": "DONE",
               "units": [
                 {
                   "id": "HUPGRADE-UNIT-INSTALLER-ARCH",
                   "title": "Arquitectura instalador",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-INSTALLER-ARCHITECTURE"
                 },
                 {
                   "id": "HUPGRADE-UNIT-INSTALLER-UX",
                   "title": "UX de instalación",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-INSTALLER-UX"
                 },
                 {
                   "id": "HUPGRADE-UNIT-INSTALLER-IMPLEMENT",
                   "title": "Implementar instalador",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-INSTALLER-IMPLEMENTATION"
                 }
               ]
@@ -170,28 +170,28 @@
     {
       "id": "HUPGRADE-PHASE-STATUS",
       "title": "Modelo de estado para consumidores",
-      "status": "READY",
+      "status": "DONE",
       "sessions": [
         {
           "id": "HUPGRADE-SESSION-STATUS",
           "title": "Contrato antes de interfaz",
-          "status": "READY",
+          "status": "DONE",
           "blocks": [
             {
               "id": "HUPGRADE-BLOCK-STATUS",
               "title": "Estado derivado local",
-              "status": "READY",
+              "status": "DONE",
               "units": [
                 {
                   "id": "HUPGRADE-UNIT-STATUS-CONTRACT",
                   "title": "Definir contrato de estado",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-STATUS-CONTRACT"
                 },
                 {
                   "id": "HUPGRADE-UNIT-STATUS-API",
                   "title": "Exponer estado estructurado",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-STATUS-API"
                 }
               ]
@@ -203,34 +203,34 @@
     {
       "id": "HUPGRADE-PHASE-DASHBOARD",
       "title": "Dashboard localhost y launcher",
-      "status": "READY",
+      "status": "DONE",
       "sessions": [
         {
           "id": "HUPGRADE-SESSION-DASHBOARD",
           "title": "Experiencia local gobernada",
-          "status": "READY",
+          "status": "DONE",
           "blocks": [
             {
               "id": "HUPGRADE-BLOCK-DASHBOARD",
               "title": "Consulta visual y acceso explícito",
-              "status": "READY",
+              "status": "DONE",
               "units": [
                 {
                   "id": "HUPGRADE-UNIT-DASHBOARD-UX",
                   "title": "Diseñar dashboard",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-DASHBOARD-UX"
                 },
                 {
                   "id": "HUPGRADE-UNIT-DASHBOARD-FRONTEND",
                   "title": "Construir dashboard",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-DASHBOARD-FRONTEND"
                 },
                 {
                   "id": "HUPGRADE-UNIT-DASHBOARD-LAUNCHER",
                   "title": "Integrar launcher",
-                  "status": "READY",
+                  "status": "DONE",
                   "work_item_id": "HUPGRADE-DASHBOARD-LAUNCHER"
                 }
               ]
