@@ -229,12 +229,12 @@
     {
       "id": "HUPGRADE-STATUS-API",
       "file": "queue/UNASSIGNED/units/hupgrade-status-api.json",
-      "sha256": "e4d73dcf320c8ac6bba036c42e6c2efcc4139d1c61cd20a8379e10f510fce5fa"
+      "sha256": "4369f0b66aee715457d9f49f2b50f6fd4d8e3587d9f86b73f3298b13a61ea4fe"
     },
     {
       "id": "HUPGRADE-STATUS-CONTRACT",
       "file": "queue/UNASSIGNED/units/hupgrade-status-contract.json",
-      "sha256": "4ba93a78ba23d0ecef46274a7248873f12ce75fa909b00e780e723a1fd445d74"
+      "sha256": "1345bcda25d70c48408df94475e7904c10f692c66713afff5e1758e87b94fb8b"
     },
     {
       "id": "INITIATIVE-WORKSPACE-STRUCTURE",
@@ -254,7 +254,7 @@
     {
       "id": "PLAN-NEXT-HARNESS-UPGRADE",
       "file": "queue/UNASSIGNED/units/plan-next-harness-upgrade.json",
-      "sha256": "d3b5dc2a045e1b0c2483986b14c3efbd2def173f77be748a554e26001de3ac0d"
+      "sha256": "4590a8699906313def1571bef6aff7d5246959528023a2405bee335f911adeb9"
     },
     {
       "id": "PRESERVE-AND-REFRESH-VARIAQR-HARNESS",
@@ -445,6 +445,11 @@
       "id": "WORK-DEFINITION-REPORT",
       "file": "queue/UNASSIGNED/units/work-definition-report.json",
       "sha256": "2f74936727055dcea1bcb2eb42d25ea26fbe1ac40820a672308edfb7c719d4c7"
+    },
+    {
+      "id": "WORK-PLAN-MANIFEST-SPLIT",
+      "file": "queue/UNASSIGNED/units/work-plan-manifest-split.json",
+      "sha256": "4670b28a9964d71863bea2ac23373bc020b38509561ec4855297b50083aa545a"
     }
   ]
 }
