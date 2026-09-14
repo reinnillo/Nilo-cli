@@ -1,6 +1,6 @@
 <!-- GENERATED-FROM: .harness/docs/README.md -->
 
-# Project Harness 2.10.3
+# Project Harness 2.10.4
 
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.

@@ -9,9 +9,16 @@ LAST-VERIFIED: 2026-09-13
 
 ## Estado publicado
 
-- El último release publicado es `v2.10.2`, con tag y GitHub Release sobre `66c4a8e`; no es draft ni
-  prerelease. Incluye Units de código persistidas obligatorias, rechazo de entrada legacy/externa y
-  atribución de cada ronda a claim y delegación `DISPATCHED` del rol correspondiente.
+- `v2.10.4` está preparado localmente como candidato de patch, sin tag ni GitHub Release. `work-plan.json`
+  pasa a ser un manifiesto de ids de iniciativa; el árbol curado vive en `queue/<id>/initiative.json`, que
+  deja de regenerarse y pasa a ser autoritativo. Hasta publicar ese corte, `v2.10.3` sigue siendo el último
+  release verificable para consumidores.
+- El último release publicado es `v2.10.3`, con tag y GitHub Release sobre `53a8e80`; no es draft ni
+  prerelease. Refuerza la frontera productor → consumidor del artefacto distribuido. Este documento no
+  reflejaba ese release hasta ahora porque su commit no siguió la convención `release: X` habitual.
+- `v2.10.2` es histórico e inmutable, con tag y GitHub Release sobre `66c4a8e`. Incluye Units de código
+  persistidas obligatorias, rechazo de entrada legacy/externa y atribución de cada ronda a claim y
+  delegación `DISPATCHED` del rol correspondiente.
 - El release adjunta `portable-project-harness-2.10.2.tgz` (247416 bytes) y su `.sha256`. SHA-256:
   `27b6d47a89e1cba767baf35033dd298cfc56ab25811b01a422b2a5a36042218e`.
 - La versión `2.10.2` coincide en `package.json`, ambas entradas de `package-lock.json` y

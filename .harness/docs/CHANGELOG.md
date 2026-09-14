@@ -26,6 +26,16 @@ rg -n "DOC-CHANGELOG|CHANGELOG" .harness/docs
 
 Cambios observables por version.
 
+## 2.10.4 — candidato de release
+
+**`work-plan.json` deja de cargar el árbol completo de la iniciativa y pasa a ser un manifiesto de ids.**
+El árbol curado (phases/sessions/blocks/units) de cada iniciativa vive y se autoriza en
+`queue/<id>/initiative.json`, que deja de regenerarse en cada build del índice: antes ese fichero era un
+puntero plano sin ningún lector, ahora es la fuente de verdad para lo que el propietario planificó a mano.
+La lectura sigue aceptando un `work-plan.json` legado con el árbol inline (`schema_version` 2.0.0) sin exigir
+migración; `writeWorkPlan` siempre escribe el manifiesto nuevo (`schema_version` 3.0.0). `queue/UNASSIGNED/
+initiative.json` se elimina por no tener curación ni lector.
+
 ## 2.10.2 — publicado
 
 **El flujo de código deja de aceptar contratos externos o actores sin atribución.** Una unit que cambia

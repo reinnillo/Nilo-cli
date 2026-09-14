@@ -1,4 +1,4 @@
-# Project Harness 2.10.3
+# Project Harness 2.10.4
 
 Project Harness gobierna proyectos `standalone` y `ecosystem` sin depender de
 un proveedor de modelos. La verdad operativa y documental reside en `.harness`;
