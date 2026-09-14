@@ -4,7 +4,7 @@
   "id": "HUPGRADE-INSTALLER-ARCHITECTURE",
   "goal": "Diseñar la arquitectura del instalador guiado, sus plataformas soportadas y sus límites de seguridad antes de implementarlo.",
   "kind": "general",
-  "status": "READY",
+  "status": "DONE",
   "risk": "high",
   "read_set": [
     "bin/**",
@@ -30,6 +30,6 @@
   "security": null,
   "human_gate": null,
   "created_at": "2026-09-13T22:04:38.520Z",
-  "updated_at": "2026-09-13T22:04:38.521Z",
+  "updated_at": "2026-09-14T05:05:54.900Z",
   "code_unit": null
 }
