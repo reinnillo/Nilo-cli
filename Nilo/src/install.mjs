@@ -6,7 +6,7 @@ import { createFileSafely } from "./files.mjs";
 import { renderDocumentation, renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { sha256 } from "./json.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
-import { ownershipDocument, PROVIDER_IDS, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
+import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 import { exploreProject } from "./exploration.mjs";
 import { importKnowledge } from "./knowledge.mjs";
 
@@ -312,107 +312,107 @@ export async function buildInstallPlan({
       },
       {
         path: join(root, ".Nilo", "HANDOFF.md"),
-        content: await renderTemplate("harness/HANDOFF.md", context),
+        content: await renderTemplate("nilo/HANDOFF.md", context),
         kind: "runtime-state",
       },
       {
         path: join(root, ".Nilo", "schema", "config.schema.json"),
-        content: await renderTemplate("harness/config.schema.json", context),
+        content: await renderTemplate("nilo/config.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "current.schema.json"),
-        content: await renderTemplate("harness/current.schema.json", context),
+        content: await renderTemplate("nilo/current.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "work-item.schema.json"),
-        content: await renderTemplate("harness/work-item.schema.json", context),
+        content: await renderTemplate("nilo/work-item.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "code-unit.schema.json"),
-        content: await renderTemplate("harness/code-unit.schema.json", context),
+        content: await renderTemplate("nilo/code-unit.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "work-plan.schema.json"),
-        content: await renderTemplate("harness/work-plan.schema.json", context),
+        content: await renderTemplate("nilo/work-plan.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "consumer-status.schema.json"),
-        content: await renderTemplate("harness/consumer-status.schema.json", context),
+        content: await renderTemplate("nilo/consumer-status.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "initiative-plan.schema.json"),
-        content: await renderTemplate("harness/initiative-plan.schema.json", context),
+        content: await renderTemplate("nilo/initiative-plan.schema.json", context),
         kind: "harness",
       },
       { path: join(root, ".Nilo", "work", "work-plan.json"), content: json({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] }), kind: "harness" },
       { path: join(root, ".Nilo", "work", "index.json"), content: json({ schema_version: "1.0.0", initiatives: [], units: [], edges: [] }), kind: "harness" },
       {
         path: join(root, ".Nilo", "schema", "finding.schema.json"),
-        content: await renderTemplate("harness/finding.schema.json", context),
+        content: await renderTemplate("nilo/finding.schema.json", context),
         kind: "harness",
       },
-      { path: join(root, ".Nilo", "schema", "finding-verification.schema.json"), content: await renderTemplate("harness/finding-verification.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "finding-verification.schema.json"), content: await renderTemplate("nilo/finding-verification.schema.json", context), kind: "harness" },
       {
         path: join(root, ".Nilo", "schema", "security-authorization.schema.json"),
-        content: await renderTemplate("harness/security-authorization.schema.json", context),
+        content: await renderTemplate("nilo/security-authorization.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "quality-plan.schema.json"),
-        content: await renderTemplate("harness/quality-plan.schema.json", context),
+        content: await renderTemplate("nilo/quality-plan.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "validation-justification.schema.json"),
-        content: await renderTemplate("harness/validation-justification.schema.json", context),
+        content: await renderTemplate("nilo/validation-justification.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "telemetry.schema.json"),
-        content: await renderTemplate("harness/telemetry.schema.json", context),
+        content: await renderTemplate("nilo/telemetry.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "knowledge.schema.json"),
-        content: await renderTemplate("harness/knowledge.schema.json", context),
+        content: await renderTemplate("nilo/knowledge.schema.json", context),
         kind: "harness",
       },
       {
         path: join(root, ".Nilo", "schema", "knowledge-catalog.schema.json"),
-        content: await renderTemplate("harness/knowledge-catalog.schema.json", context),
+        content: await renderTemplate("nilo/knowledge-catalog.schema.json", context),
         kind: "harness",
       },
-      { path: join(root, ".Nilo", "schema", "knowledge-facts.schema.json"), content: await renderTemplate("harness/knowledge-facts.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "usage-event.schema.json"), content: await renderTemplate("harness/usage-event.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("harness/agent-session.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("harness/delegation.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "skill-catalog.schema.json"), content: await renderTemplate("harness/skill-catalog.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "storage-record.schema.json"), content: await renderTemplate("harness/storage-record.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "storage-config.schema.json"), content: await renderTemplate("harness/storage-config.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "connector-catalog.schema.json"), content: await renderTemplate("harness/connector-catalog.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "execution-proposal.schema.json"), content: await renderTemplate("harness/execution-proposal.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "execution-approval.schema.json"), content: await renderTemplate("harness/execution-approval.schema.json", context), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "backup-manifest.schema.json"), content: await renderTemplate("harness/backup-manifest.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "knowledge-facts.schema.json"), content: await renderTemplate("nilo/knowledge-facts.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "usage-event.schema.json"), content: await renderTemplate("nilo/usage-event.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("nilo/agent-session.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("nilo/delegation.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "skill-catalog.schema.json"), content: await renderTemplate("nilo/skill-catalog.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "storage-record.schema.json"), content: await renderTemplate("nilo/storage-record.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "storage-config.schema.json"), content: await renderTemplate("nilo/storage-config.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "connector-catalog.schema.json"), content: await renderTemplate("nilo/connector-catalog.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "execution-proposal.schema.json"), content: await renderTemplate("nilo/execution-proposal.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "execution-approval.schema.json"), content: await renderTemplate("nilo/execution-approval.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "backup-manifest.schema.json"), content: await renderTemplate("nilo/backup-manifest.schema.json", context), kind: "harness" },
       {
         path: join(root, ".Nilo", "ownership.json"),
         content: json(ownershipDocument()),
         kind: "harness",
       },
       { path: join(root, ".Nilo", "roles", "catalog.json"), content: json(roleCatalogDocument()), kind: "harness" },
-      { path: join(root, ".Nilo", "schema", "role-catalog.schema.json"), content: await renderTemplate("harness/role-catalog.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "role-catalog.schema.json"), content: await renderTemplate("nilo/role-catalog.schema.json", context), kind: "harness" },
       {
         path: join(root, ".Nilo", "UPGRADES.md"),
-        content: await renderTemplate("harness/UPGRADES.md", context),
+        content: await renderTemplate("nilo/UPGRADES.md", context),
         kind: "harness",
       },
-      { path: join(root, ".Nilo", "ROLES.md"), content: await renderTemplate("harness/ROLES.md", context), kind: "harness" },
-      { path: join(root, docsRoot, "UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"), content: await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), kind: "documentation" },
+      { path: join(root, ".Nilo", "ROLES.md"), content: await renderTemplate("nilo/ROLES.md", context), kind: "harness" },
+      { path: join(root, docsRoot, "UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"), content: await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), kind: "documentation" },
       { path: join(root, ".Nilo", "capabilities", "catalog.json"), content: json({ schema_version: "1.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
       { path: join(root, ".Nilo", "capabilities", "policy.json"), content: json({ schema_version: "1.0.0", canonical_authority: "harness-only", provider_mirrors: "generated-only", inventory_first: true, owner_approval_required: true, overwrite_existing: false }), kind: "harness" },
       { path: join(root, ".Nilo", "connectors", "catalog.json"), content: json({ schema_version: "2.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
@@ -421,27 +421,23 @@ export async function buildInstallPlan({
       { path: join(root, ".Nilo", "storage", "index", "records.json"), content: json({ schema_version: "2.0.0", updated_at: null, records: [] }), kind: "harness" },
       {
         path: join(root, ".Nilo", ".gitignore"),
-        content: await renderTemplate("harness/runtime.gitignore", context),
+        content: await renderTemplate("nilo/runtime.gitignore", context),
         kind: "harness",
       },
       {
         path: join(root, "AGENTS.md"),
-        content: await renderTemplate("root/AGENTS.md", context),
+        content: await renderTemplate("root/INSTRUCTIONS.md", context),
         kind: "integration",
       },
       {
         path: join(root, "CLAUDE.md"),
-        content: await renderTemplate("root/AGENTS.md", context),
+        content: await renderTemplate("root/INSTRUCTIONS.md", context),
         kind: "integration",
       },
     );
     for (const role of ROLE_IDS) {
       candidates.push({ path: join(root, ".Nilo", "prompts", `${role}.md`),
         content: await renderRolePrompt(role, context), kind: "harness" });
-      for (const provider of PROVIDER_IDS) {
-        candidates.push({ path: join(root, ".Nilo", "profiles", provider, `${role}.md`),
-          content: await renderTemplate(`profiles/${provider}/${role}.md`, context), kind: "harness" });
-      }
     }
     if (knowledgeMode === "standalone") {
       candidates.push(

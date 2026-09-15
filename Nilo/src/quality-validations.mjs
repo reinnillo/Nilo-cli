@@ -8,7 +8,7 @@ import { withLock } from "./lock.mjs";
 const VALIDATION_ID = /^[a-z0-9][a-z0-9._-]+$/;
 const MANAGED_CONFIG = ".Nilo/config.json";
 
-// Mirrors templates/harness/config.schema.json. Kept as an explicit list so a
+// Mirrors templates/nilo/config.schema.json. Kept as an explicit list so a
 // bad category fails here, with a readable message, instead of surviving until
 // some later plan quietly refuses to select the validation.
 const CATEGORIES = Object.freeze([

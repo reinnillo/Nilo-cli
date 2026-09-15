@@ -43,7 +43,7 @@
   la del proyecto. Pueden diferir, y casi siempre el fallo ya está corregido en la que no ejecutas.
 - Redacta con `harness:feedback --title <texto> --detail <texto> [--command <texto>] [--output-file <ruta>]
   [--unit <ID>]`. Captura las dos versiones, el entorno y la salida literal que le pases.
-- **Redacta, no envía**: no usa la red. Devuelve el `gh issue create` montado y lo publica el propietario.
+- **Redacta, no envía**: no usa la red. Devuelve un borrador de issue y lo publica el propietario.
 - Un `finding` es deuda de *esta* unit y `storage` es evidencia de *este* proyecto: ninguno de los dos llega
   a quien mantiene el arnés. Para eso está este comando.
 

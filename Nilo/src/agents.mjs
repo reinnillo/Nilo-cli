@@ -215,23 +215,13 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
     const content = await readFile(join(promptRoot, `${role}.md`), "utf8").catch(() => "");
     if (!content.includes(roleContractBlock(role))) errors.push(`prompt ${role}: no declara el contrato del catálogo`);
   }
-  for (const provider of PROVIDER_IDS) {
-    const profileRoot = join(root, ".Nilo", "profiles", provider);
-    const files = (await readdir(profileRoot).catch(() => [])).filter((name) => name.endsWith(".md"));
-    compareIds(files.map((name) => name.slice(0, -3)), ROLE_IDS, `${provider} profile ids`, errors);
-    for (const role of ROLE_IDS) {
-      const path = join(profileRoot, `${role}.md`);
-      const content = await readFile(path, "utf8").catch(() => "");
-      if (!content.includes(`.Nilo/prompts/${role}.md`)) errors.push(`${provider}/${role}: no referencia su prompt canónico`);
-    }
-  }
   // Un profile que existe y referencia su prompt seguía sin decir con qué
   // modelo se lanza el subagente. La matriz se informa siempre y un rol sin
   // modelo declarado para un proveedor con mapeo es un error, no un aviso.
   const models = roleModelMatrix(profileFor);
   errors.push(...models.errors);
   return { ok: errors.length === 0, roles: ROLE_IDS.length, prompts: promptFiles.length,
-    profiles: PROVIDER_IDS.length * ROLE_IDS.length, providers: PROVIDER_IDS,
+    profiles: 0, providers: PROVIDER_IDS,
     reasoning_tiers: models.tiers, model_matrix: models.roles, errors };
 }
 

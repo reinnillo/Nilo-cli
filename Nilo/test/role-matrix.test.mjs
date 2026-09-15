@@ -21,7 +21,7 @@ async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
 
-test("catálogo, prompts, ownership y profiles cubren exactamente los 9 roles", async (t) => {
+test("catálogo, prompts y ownership cubren exactamente los 9 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const expected = [...ROLE_IDS].sort();
   const catalog = JSON.parse(await readFile(join(data.root, ".Nilo", "roles", "catalog.json"), "utf8"));
@@ -29,21 +29,14 @@ test("catálogo, prompts, ownership y profiles cubren exactamente los 9 roles", 
   assert.deepEqual(Object.keys(catalog.roles).sort(), expected);
   assert.deepEqual(Object.keys(ownership.roles).sort(), expected);
   assert.deepEqual(await idsIn(join(data.root, ".Nilo", "prompts")), expected);
-  for (const provider of PROVIDER_IDS) {
-    assert.deepEqual(await idsIn(join(data.root, ".Nilo", "profiles", provider)), expected);
-    for (const role of ROLE_IDS) {
-      assert.match(await readFile(join(data.root, ".Nilo", "profiles", provider, `${role}.md`), "utf8"),
-        new RegExp(`\\.Nilo/prompts/${role}\\.md`));
-    }
-  }
   const report = await roleMatrixDoctor(data.root);
-  assert.equal(report.ok, true); assert.equal(report.roles, 9); assert.equal(report.profiles, 18);
+  assert.equal(report.ok, true); assert.equal(report.roles, 9); assert.equal(report.profiles, 0);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
 test("schemas y runtime comparten los mismos roles asignables y delegables", async () => {
-  const workSchema = JSON.parse(await readFile(new URL("../templates/harness/work-item.schema.json", import.meta.url), "utf8"));
-  const delegationSchema = JSON.parse(await readFile(new URL("../templates/harness/delegation.schema.json", import.meta.url), "utf8"));
+  const workSchema = JSON.parse(await readFile(new URL("../templates/nilo/work-item.schema.json", import.meta.url), "utf8"));
+  const delegationSchema = JSON.parse(await readFile(new URL("../templates/nilo/delegation.schema.json", import.meta.url), "utf8"));
   assert.deepEqual(workSchema.properties.assigned_role.enum.filter(Boolean).sort(), [...ASSIGNABLE_ROLE_IDS].sort());
   // El schema admite además los roles retirados: hay delegaciones ya escritas
   // con ellos y el historial no puede volverse inválido por una fusión.
@@ -167,12 +160,12 @@ test("roles:doctor informa la matriz y falla si un rol se queda sin modelo", asy
   assert.deepEqual(broken.errors, ["model matrix claude/debugger: el perfil no declara modelo y nivel de razonamiento"]);
 });
 
-test("profile faltante bloquea la sesión en READ_ONLY y nunca usa fallback silencioso", async (t) => {
+test("prompt faltante bloquea la sesión en READ_ONLY y nunca usa fallback silencioso", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await rm(join(data.root, ".Nilo", "profiles", "claude", "debugger.md"));
+  await rm(join(data.root, ".Nilo", "prompts", "debugger.md"));
   const doctor = await roleMatrixDoctor(data.root);
   assert.equal(doctor.ok, false);
-  assert.match(doctor.errors.join("\n"), /claude profile ids|claude\/debugger/);
+  assert.match(doctor.errors.join("\n"), /prompt ids|prompt debugger/);
   const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "missing-debugger" });
   assert.equal(session.status, "READ_ONLY");
   assert.equal(session.role_matrix, "INVALID");
@@ -258,12 +251,9 @@ test("la matriz tiene 9 roles, incluye architect y no conserva los retirados", a
   assert.equal(ROLE_IDS.length, 9);
   assert.ok(ROLE_IDS.includes("architect"));
   for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
-  // Ni prompts ni profiles quedan de un rol retirado.
+  // No queda ningún prompt de un rol retirado.
   const prompts = await idsIn(join(data.root, ".Nilo", "prompts"));
   assert.deepEqual(prompts, [...ROLE_IDS].sort());
-  for (const provider of PROVIDER_IDS) {
-    assert.deepEqual(await idsIn(join(data.root, ".Nilo", "profiles", provider)), [...ROLE_IDS].sort());
-  }
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
 });
 

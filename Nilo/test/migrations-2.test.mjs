@@ -303,17 +303,11 @@ test("retirar un rol reasigna sus units alli donde viven", async (t) => {
   for (const role of ["frontend-developer", "plan-maintainer"]) {
     await writeFile(join(root, ".Nilo", "prompts", `${role}.md`), `# ${role}
 `);
-    for (const provider of ["claude", "codex"]) {
-      await writeFile(join(root, ".Nilo", "profiles", provider, `${role}.md`), `# ${role}
-`);
-    }
   }
 
   const preview = await applyUpgrade({ project: root });
   const deletes = preview.actions.filter((entry) => entry.action === "delete").map((entry) => entry.path).sort();
   assert.deepEqual(deletes, [
-    ".Nilo/profiles/claude/frontend-developer.md", ".Nilo/profiles/claude/plan-maintainer.md",
-    ".Nilo/profiles/codex/frontend-developer.md", ".Nilo/profiles/codex/plan-maintainer.md",
     ".Nilo/prompts/frontend-developer.md", ".Nilo/prompts/plan-maintainer.md",
   ]);
 
@@ -331,9 +325,6 @@ test("si el retiro falla a mitad, el rollback devuelve los ficheros del rol", as
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Rollback" }));
   const prompt = join(root, ".Nilo", "prompts", "frontend-developer.md");
   await writeFile(prompt, "# frontend-developer\n");
-  for (const provider of ["claude", "codex"]) {
-    await writeFile(join(root, ".Nilo", "profiles", provider, "frontend-developer.md"), "# frontend-developer\n");
-  }
   const applied = await applyUpgrade({ project: root, apply: true });
   assert.ok(applied.backup);
   // Lo borrado quedó respaldado: el rollback tiene que poder devolverlo.

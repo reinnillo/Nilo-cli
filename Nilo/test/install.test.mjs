@@ -30,8 +30,6 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".Nilo/ownership.json"));
   assert.ok(result.created.includes(".Nilo/UPGRADES.md"));
   assert.ok(result.created.includes(".Nilo/prompts/security-adversary.md"));
-  assert.ok(result.created.includes(".Nilo/profiles/claude/security-adversary.md"));
-  assert.ok(result.created.includes(".Nilo/profiles/codex/security-adversary.md"));
   assert.ok(result.created.includes(".Nilo/schema/quality-plan.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/work-item.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/consumer-status.schema.json"));

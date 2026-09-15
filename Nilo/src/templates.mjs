@@ -8,13 +8,7 @@ export async function renderTemplate(relativePath, context) {
   let source;
   try {
     source = await readFile(new URL(relativePath.replaceAll("\\", "/"), templatesRoot), "utf8");
-  } catch (error) {
-    // Los perfiles históricos del orquestador no pertenecen al artefacto de
-    // consumo. Conservamos sólo el enlace local al prompt canónico generado.
-    const profile = /^profiles\/(claude|codex)\/orchestrator\.md$/.exec(relativePath.replaceAll("\\", "/"));
-    if (!profile || error?.code !== "ENOENT") throw error;
-    source = `# ${profile[1] === "claude" ? "Claude" : "Codex"} profile: orchestrator\n\nLee \`.Nilo/prompts/orchestrator.md\`. Coordina el trabajo dentro del proyecto consumidor.`;
-  }
+  } catch (error) { throw error; }
   return source
     .replaceAll("{{PROJECT_NAME}}", context.projectName)
     .replaceAll("{{DATE}}", context.date)

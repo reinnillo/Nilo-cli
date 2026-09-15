@@ -8,7 +8,6 @@ const prohibitedContent = ["reinnillo-labs/" + "HARNESS", "gh release " + "uploa
 const prohibitedPaths = [
   /(^|\/)\.git(\/|$)/i, /(^|\/)\.github(\/|$)/i, /(^|\/)test(\/|$)/i, /workflows?(\/|$)/i,
   /(^|\/)(\.npmrc|\.netrc|id_rsa|credentials?)(\.|\/|$)/i, /(^|\/)(remotes?|upstream)(\.|\/|$)/i,
-  /^templates\/(prompts|profiles\/(claude|codex))\/orchestrator\.md$/i,
 ];
 
 function packedFiles() {

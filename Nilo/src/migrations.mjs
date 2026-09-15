@@ -6,7 +6,7 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
 import { exists, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
 import { renderRolePrompt, renderTemplate } from "./templates.mjs";
 import { PRODUCT_NAME, VERSION } from "./version.mjs";
-import { ownershipDocument, PROVIDER_IDS, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
+import { ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "./roles.mjs";
 import { buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "./work-plan.mjs";
 import { unitFileName, unitLocations } from "./unit-storage.mjs";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, isHarnessProductRepo } from "./install.mjs";
@@ -25,7 +25,7 @@ function normalized(path) { return path.replaceAll("\\", "/"); }
 async function retiredRoleFiles(root) {
   const retirements = [];
   for (const role of RETIRED_ROLE_IDS) {
-    const paths = [`.Nilo/prompts/${role}.md`, ...PROVIDER_IDS.map((provider) => `.Nilo/profiles/${provider}/${role}.md`)];
+    const paths = [`.Nilo/prompts/${role}.md`];
     for (const relative_path of paths) {
       const path = join(root, relative_path);
       if (await exists(path)) retirements.push({ label: "project", root, relative_path, path });
@@ -310,37 +310,37 @@ async function buildTargets(discovery, config) {
   });
   const targets = [
     target(discovery.project, ".Nilo/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
-    target(discovery.project, ".Nilo/schema/config.schema.json", await renderTemplate("harness/config.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/knowledge.schema.json", await renderTemplate("harness/knowledge.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/storage-record.schema.json", await renderTemplate("harness/storage-record.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/storage-config.schema.json", await renderTemplate("harness/storage-config.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/knowledge-catalog.schema.json", await renderTemplate("harness/knowledge-catalog.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/knowledge-facts.schema.json", await renderTemplate("harness/knowledge-facts.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/usage-event.schema.json", await renderTemplate("harness/usage-event.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/connector-catalog.schema.json", await renderTemplate("harness/connector-catalog.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("harness/execution-proposal.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("harness/execution-approval.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("harness/backup-manifest.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/role-catalog.schema.json", await renderTemplate("harness/role-catalog.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/agent-session.schema.json", await renderTemplate("harness/agent-session.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/delegation.schema.json", await renderTemplate("harness/delegation.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/code-unit.schema.json", await renderTemplate("harness/code-unit.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/work-item.schema.json", await renderTemplate("harness/work-item.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/work-plan.schema.json", await renderTemplate("harness/work-plan.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("harness/initiative-plan.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/finding.schema.json", await renderTemplate("harness/finding.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("harness/finding-verification.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/config.schema.json", await renderTemplate("nilo/config.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/knowledge.schema.json", await renderTemplate("nilo/knowledge.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/storage-record.schema.json", await renderTemplate("nilo/storage-record.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/storage-config.schema.json", await renderTemplate("nilo/storage-config.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/knowledge-catalog.schema.json", await renderTemplate("nilo/knowledge-catalog.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/knowledge-facts.schema.json", await renderTemplate("nilo/knowledge-facts.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/usage-event.schema.json", await renderTemplate("nilo/usage-event.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/connector-catalog.schema.json", await renderTemplate("nilo/connector-catalog.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("nilo/execution-proposal.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("nilo/execution-approval.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("nilo/backup-manifest.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/role-catalog.schema.json", await renderTemplate("nilo/role-catalog.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/agent-session.schema.json", await renderTemplate("nilo/agent-session.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/delegation.schema.json", await renderTemplate("nilo/delegation.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/code-unit.schema.json", await renderTemplate("nilo/code-unit.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/work-item.schema.json", await renderTemplate("nilo/work-item.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/work-plan.schema.json", await renderTemplate("nilo/work-plan.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
     target(discovery.project, ".Nilo/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.project, ".Nilo/storage/config.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, ".Nilo/storage/index/records.json", `${JSON.stringify(await transformedIndex(join(discovery.project, ".Nilo/storage/index/records.json")), null, 2)}\n`),
     target(discovery.project, ".Nilo/storage/.gitignore", "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n"),
     target(discovery.project, ".Nilo/connectors/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/connectors/catalog.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, ".Nilo/knowledge/project/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/knowledge/project/catalog.json"), "PROJECT"), null, 2)}\n`),
-    target(discovery.project, "AGENTS.md", await renderTemplate("root/AGENTS.md", context), "integration"),
-    target(discovery.project, "CLAUDE.md", await renderTemplate("root/AGENTS.md", context), "integration"),
+    target(discovery.project, "AGENTS.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
+    target(discovery.project, "CLAUDE.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
     target(discovery.project, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
     target(discovery.project, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
-    target(discovery.project, ".Nilo/ROLES.md", await renderTemplate("harness/ROLES.md", context)),
-    target(discovery.project, ".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("harness/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
+    target(discovery.project, ".Nilo/ROLES.md", await renderTemplate("nilo/ROLES.md", context)),
+    target(discovery.project, ".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
   if (!(await exists(join(discovery.project, ".Nilo/knowledge/facts.json")))) targets.push(target(discovery.project, ".Nilo/knowledge/facts.json", `${JSON.stringify({ schema_version: "2.1.0", generation: 0, facts: [] }, null, 2)}\n`));
   if (!(await exists(join(discovery.project, ".Nilo/work/work-plan.json")))) {
@@ -349,8 +349,6 @@ async function buildTargets(discovery, config) {
   targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {
     targets.push(target(discovery.project, `.Nilo/prompts/${role}.md`, await renderRolePrompt(role, context)));
-    for (const provider of PROVIDER_IDS) targets.push(target(discovery.project, `.Nilo/profiles/${provider}/${role}.md`,
-      await renderTemplate(`profiles/${provider}/${role}.md`, context)));
   }
   const projectKnowledgeConfig = join(discovery.project, ".Nilo/knowledge/config.json");
   if (await exists(projectKnowledgeConfig)) targets.push(target(discovery.project, ".Nilo/knowledge/config.json",
