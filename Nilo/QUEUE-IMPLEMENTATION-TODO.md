@@ -5,10 +5,10 @@
 | Fase | Unidades abiertas | Estado fuente | Progreso operativo |
 | --- | ---: | --- | --- |
 | `LEGACY-HARNESS-WORK-MIGRATION` | 1 | `AWAITING_ORCHESTRATOR: 1` | no iniciar hasta concluir las actualizaciones de Nilo |
-| `PHASE-CENTRIC-WORK-PLAN` | 5 | `READY: 5` | 0/5 cerradas en la cola |
+| `PHASE-CENTRIC-WORK-PLAN` | 4 | `READY: 4` | 1/5 cerrada; STORAGE-MIGRATION es la dependencia activa |
 | `HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY` | 1 | `BLOCKED: 1` | 0/1; no ejecutar sin desbloqueo |
 | `UNASSIGNED` | 57 | `READY: 39`; `AWAITING_AUDIT: 10`; `AWAITING_ORCHESTRATOR: 4`; `BLOCKED: 3`; `IN_PROGRESS: 1` | clasificar y atender por estado |
-| **Total** | **64** | **44 READY; 10 auditoría; 5 orquestación; 4 bloqueadas; 1 en progreso** | **7 cerradas fuera de esta cola** |
+| **Total** | **63** | **43 READY; 10 auditoría; 5 orquestación; 4 bloqueadas; 1 en progreso** | **8 cerradas fuera de esta cola** |
 
 | Necesidad | Comando Unix desde la raíz de Nilo |
 | --- | --- |
@@ -74,23 +74,6 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Referencias: src/cli.mjs; src/validate.mjs; src/consumer-status.mjs; src/install.mjs
 - Aceptación: CLI lista y muestra phases sin requerir un contenedor initiative; validate comprueba manifiesto, folder e identidad de cada phase; consumer-status conserva resumen, progreso y bloqueos desde la raíz phase; install crea el layout phase-centric cuando aplica; Cada consumidor queda marcado como actualizado o como compatible sin cambio mediante evidencia verificable
 - Prueba: node --test test/work-plan.test.mjs test/install.test.mjs
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
-
-### PHASE-CENTRIC-CONTRACT
-- Estado: `READY` · Riesgo: `high`
-- Objetivo: Definir el contrato nativo phase-centric y distribuir sus schemas sin mantener la iniciativa como contenedor superior
-- Dependencias: (ninguno)
-- Resultado esperado: El contrato declara que work-plan.json enumera phases y que cada phase vive en queue/<PHASE-ID>/initiative.json.
-- No objetivos: Implementar lectura, escritura o migración; Cambiar el contenido interno de sesiones, bloques o units
-- Lectura: .harness/schema/work-plan.schema.json; .harness/schema/initiative-plan.schema.json; templates/harness/work-plan.schema.json; templates/harness/initiative-plan.schema.json; test/work-plan.test.mjs
-- Escritura: .harness/schema/work-plan.schema.json; .harness/schema/initiative-plan.schema.json; templates/harness/work-plan.schema.json; templates/harness/initiative-plan.schema.json; test/work-plan.test.mjs
-- Prohibido: src/**; .harness/work/**; package-lock.json
-- Límite: 5 archivo(s)
-- Implementación requerida: Mantener schemas instalados y distribuidos equivalentes; Rechazar cardinalidad o identidad ambigua de phase
-- No hacer: Conservar initiative como nivel jerárquico adicional; Inventar niveles nuevos en el árbol
-- Referencias: .harness/schema/work-plan.schema.json; .harness/schema/initiative-plan.schema.json
-- Aceptación: work-plan.json enumera IDs únicos de phase; queue/<PHASE-ID>/initiative.json exige una sola phase homónima; Schemas y templates expresan el mismo contrato; Formas con ID divergente, cardinalidad distinta de uno o duplicados son rechazadas
-- Prueba: node --test test/work-plan.test.mjs
 - Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
 ### PHASE-CENTRIC-DOCUMENTATION
