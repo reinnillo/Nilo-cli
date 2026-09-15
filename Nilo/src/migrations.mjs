@@ -336,7 +336,7 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".Nilo/connectors/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/connectors/catalog.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, ".Nilo/knowledge/project/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/knowledge/project/catalog.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, "AGENTS.md", await renderTemplate("root/AGENTS.md", context), "integration"),
-    target(discovery.project, "CLAUDE.md", await renderTemplate("root/CLAUDE.md", context), "integration"),
+    target(discovery.project, "CLAUDE.md", await renderTemplate("root/AGENTS.md", context), "integration"),
     target(discovery.project, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
     target(discovery.project, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
     target(discovery.project, ".Nilo/ROLES.md", await renderTemplate("harness/ROLES.md", context)),

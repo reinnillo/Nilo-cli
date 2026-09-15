@@ -19,7 +19,7 @@ test("instalación standalone crea memoria Harness y adapters sin memoria privad
   const config = JSON.parse(await readFile(join(data.root, ".Nilo", "knowledge", "config.json"), "utf8"));
   assert.equal(config.mode, "standalone");
   assert.equal(config.memory_policy, "harness-only");
-  assert.match(await readFile(join(data.root, "CLAUDE.md"), "utf8"), /No crees, escribas ni mantengas memoria/);
+  assert.equal(await readFile(join(data.root, "AGENTS.md"), "utf8"), await readFile(join(data.root, "CLAUDE.md"), "utf8"));
   assert.equal((await buildKnowledgeContext({ project: data.root })).active, 0);
 });
 

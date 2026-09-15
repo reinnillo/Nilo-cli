@@ -155,7 +155,7 @@ test("instalación 1.8 crea contratos de agentes y skills válidos", async (t) =
   const config = JSON.parse(await readFile(join(data.root, ".Nilo", "config.json"), "utf8"));
   assert.equal(config.agent_runtime.default_role, "orchestrator");
   assert.equal(config.skills.canonical_authority, "harness-only");
-  assert.match(await readFile(join(data.root, "CLAUDE.md"), "utf8"), /session:start --provider claude/);
+  assert.equal(await readFile(join(data.root, "AGENTS.md"), "utf8"), await readFile(join(data.root, "CLAUDE.md"), "utf8"));
   assert.match(await readFile(join(data.root, "AGENTS.md"), "utf8"), /DELEGATION-BLOCKED/);
   const report = await validateProject(data.root);
   assert.equal(report.ok, true, report.errors.join("\n"));

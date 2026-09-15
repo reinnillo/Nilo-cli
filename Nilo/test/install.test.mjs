@@ -45,6 +45,7 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"));
   assert.ok(result.replaced.includes("CLAUDE.md"));
   assert.ok(result.replaced.includes("AGENTS.md"));
+  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));
   assert.ok(result.updated.includes(".gitignore"));
   const config = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8"));
   const workItemSchema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "work-item.schema.json"), "utf8"));
@@ -136,7 +137,7 @@ test("importa instrucciones y memorias antes de reemplazarlas, sin copiar secret
   assert.equal(result.importedKnowledge.length, 4);
   assert.ok(result.omittedKnowledge.some((entry) => entry.reason === "sensitive-name"));
   assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /HARNESS-READY/);
-  assert.match(await readFile(join(root, "CLAUDE.md"), "utf8"), /session:start/);
+  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));
   assert.equal(await readFile(join(root, ".claude", "nested", "memory", "architecture.md"), "utf8"), "El servicio de pagos es aislado.\n");
   assert.equal(await readFile(join(root, ".claude", "nested", "memory", ".env"), "utf8"), "API_TOKEN=super-secret-value\n");
   const catalog = JSON.parse(await readFile(join(root, ".Nilo", "knowledge", "project", "catalog.json"), "utf8"));

@@ -431,7 +431,7 @@ export async function buildInstallPlan({
       },
       {
         path: join(root, "CLAUDE.md"),
-        content: await renderTemplate("root/CLAUDE.md", context),
+        content: await renderTemplate("root/AGENTS.md", context),
         kind: "integration",
       },
     );
