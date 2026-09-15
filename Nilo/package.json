@@ -42,7 +42,9 @@
   ],
   "scripts": {
     "test": "node --test",
-    "check": "node --test && node ./bin/nilo.mjs --help"
+    "check": "node --test && node ./bin/nilo.mjs --help",
+    "verify:package": "node ./src/package-verify.mjs",
+    "prepack": "npm run --silent verify:package"
   },
   "engines": {
     "node": ">=20.19.0"
