@@ -1,0 +1,964 @@
+import { randomUUID } from "node:crypto";
+import { appendFile, mkdir, readFile, readdir, rename } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
+import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "./paths.mjs";
+import { withLock } from "./lock.mjs";
+import { changedPaths, dirtyPaths, git } from "./git.mjs";
+import { parseCommand, runExecutionProposal } from "./execution.mjs";
+import { runtimeTiming } from "./telemetry.mjs";
+import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "./code-unit.mjs";
+import { getWorkItem } from "./work-items.mjs";
+
+/**
+ * Ciclo developer -> auditor -> debugger sobre una unit de código.
+ *
+ * Todo el ciclo vive en un documento persistido por unit porque el valor está
+ * en la evidencia acumulada, no en la conversación: cuando la tercera ronda
+ * falla, lo único que permite decidir algo distinto es tener los tres diffs y
+ * los tres reportes juntos. Un agente que sólo recuerda su propio turno vuelve
+ * a intentar lo mismo.
+ *
+ * Por la misma razón el brief de una ronda posterior NO arrastra la
+ * transcripción anterior: arrastra el diff y el reporte del auditor. Reenviar
+ * la conversación entera es lo que hace que el implementador defienda su
+ * intento anterior en vez de leer el diagnóstico.
+ */
+
+export const CODE_RUN_SCHEMA_VERSION = "1.0.0";
+export const DEFAULT_MAX_ROUNDS = 3;
+
+export const CODE_RUN_STATES = Object.freeze([
+  "PENDING", "DEVELOPING", "AUDITING", "COMPLETED", "ESCALATED", "DEBUGGING", "FAILED",
+]);
+
+const TERMINAL_STATES = Object.freeze(["COMPLETED", "FAILED"]);
+
+const LEGAL_TRANSITIONS = Object.freeze({
+  PENDING: ["DEVELOPING"],
+  DEVELOPING: ["AUDITING"],
+  AUDITING: ["COMPLETED", "DEVELOPING", "ESCALATED"],
+  ESCALATED: ["DEBUGGING"],
+  DEBUGGING: ["AUDITING", "FAILED", "COMPLETED"],
+  COMPLETED: [],
+  FAILED: [],
+});
+
+const EVENT_TARGET = Object.freeze({
+  start: () => "DEVELOPING",
+  develop: () => "AUDITING",
+  "audit-pass": () => "COMPLETED",
+  "audit-fail": ({ round, maxRounds }) => (round < maxRounds ? "DEVELOPING" : "ESCALATED"),
+  "open-debug": () => "DEBUGGING",
+  "debug-retry": () => "AUDITING",
+  "debug-fail": () => "FAILED",
+  "debug-complete": () => "COMPLETED",
+});
+
+const RUN_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+const MAX_OUTPUT = 65_536;
+const MAX_READ_FILES = 500;
+const IGNORED_DIRECTORIES = new Set([".git", "node_modules"]);
+
+/** Recomendaciones que no dicen nada: el auditor no puede cerrar una ronda con esto. */
+const EMPTY_RECOMMENDATION = /^\s*(arregla|arreglar|corrige|corregir|revisa|revisar|fix)\s+(los\s+|las\s+|el\s+|la\s+)?(tests?|pruebas?|errores?|c[oó]digo)\s*\.?\s*$/i;
+
+/**
+ * Claves cuyo valor es el secreto entero. `authorization` NO está aquí: su
+ * valor es `<esquema> <credencial>`, y la regla clave-valor tomaría el esquema
+ * por valor. Tiene regla propia, más abajo.
+ */
+const SECRET_KEYS = "api[_-]?key|apikey|token|secret|password|passwd";
+
+/** En JSON el valor sí está delimitado por comillas, así que `authorization` sí entra. */
+const JSON_SECRET_KEYS = `${SECRET_KEYS}|authorization`;
+
+/**
+ * Valor completo de una cabecera `Authorization`, esquema incluido.
+ *
+ * Antes `authorization` vivía en SECRET_KEYS y la regla clave-valor tomaba la
+ * primera palabra —el esquema— por valor, dejando la credencial detrás:
+ * `Authorization: [REDACTADO] dXNlcjpwYXNz`. Eso es peor que no redactar,
+ * porque la marca afirma una redacción que no ocurrió. El arreglo anterior
+ * atacó la instancia (`Bearer`) en vez de la raíz, así que `Basic`, `Token`,
+ * `ApiKey` y `Digest` seguían filtrando. Aquí se consume el valor entero, sea
+ * cual sea el esquema, sin enumerar esquemas.
+ *
+ * El valor termina en fin de línea o en la comilla que lo cierra, no en el
+ * primer espacio: así `curl -H "Authorization: ..." https://api.example.com`
+ * y `"Authorization: ...": HTTP/1.1 401` conservan la URL y el código, que son
+ * la evidencia útil. El separador usa `[ \t]` y no `\s` para que un
+ * `Authorization:` sin valor no se coma la línea siguiente.
+ *
+ * Digest necesita una pasada previa: sus parámetros contienen comillas que no
+ * delimitan la cabecera. El patrón consume la lista RFC de auth-param completa
+ * y deja fuera la comilla del argumento shell que pueda envolverla.
+ */
+const DIGEST_AUTHORIZATION_VALUE = /\b(authorization)([ \t]*[:=][ \t]*)digest[ \t]+[!#$%&'*+\-.^_`|~0-9A-Za-z]+[ \t]*=[ \t]*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:[ \t]*,[ \t]*[!#$%&'*+\-.^_`|~0-9A-Za-z]+[ \t]*=[ \t]*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[!#$%&'*+\-.^_`|~0-9A-Za-z]+))*/gi;
+const AUTHORIZATION_VALUE = /\b(authorization)([ \t]*[:=][ \t]*)[^\r\n"']*/gi;
+
+/**
+ * Redacción por patrón antes de persistir. Es una red de seguridad, no una
+ * garantía: sólo cubre las formas listadas, así que no sustituye a no meter
+ * secretos en el entorno ni en la salida del comando de aceptación.
+ */
+export function redactSecrets(text) {
+  if (typeof text !== "string" || !text) return text;
+  // El JSON va primero: deja `"authorization": "[REDACTADO]"`, forma que la
+  // regla de cabecera ya no puede volver a tocar (tras la clave viene `"`, no
+  // `:`), así que la función sigue siendo idempotente.
+  return text
+    .replace(new RegExp(`("(?:${JSON_SECRET_KEYS})"\\s*:\\s*")[^"]*(")`, "gi"), "$1[REDACTADO]$2")
+    .replace(DIGEST_AUTHORIZATION_VALUE, "$1$2[REDACTADO]")
+    .replace(AUTHORIZATION_VALUE, "$1$2[REDACTADO]")
+    .replace(new RegExp(`\\b(${SECRET_KEYS})(\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;]+)`, "gi"), "$1$2[REDACTADO]");
+}
+
+// Mismo recorte que `spawnCaptured`: la evidencia útil de un fallo está al final.
+function clip(text) {
+  return typeof text === "string" ? text.slice(-MAX_OUTPUT) : "";
+}
+
+function usefulText(value, minimum = 12) {
+  return typeof value === "string" && value.trim().length >= minimum;
+}
+
+export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROUNDS } = {}) {
+  const target = EVENT_TARGET[event];
+  if (!target) throw new Error(`CODE-RUN-UNKNOWN-EVENT: ${event}`);
+  const to = target({ round, maxRounds });
+  if (!LEGAL_TRANSITIONS[state]?.includes(to)) throw new Error(`CODE-RUN-ILLEGAL-TRANSITION: ${state} -> ${to}`);
+  return to;
+}
+
+function runFileName(id) {
+  if (typeof id !== "string" || !RUN_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
+  return `${id}.json`;
+}
+
+function runPath(paths, id) {
+  return join(paths.codeRuns, runFileName(id));
+}
+
+/**
+ * Destino del run anterior cuando la misma unit se reinicia.
+ *
+ * El documento sigue direccionado por `unit_id` —`show`, `brief`, `develop`,
+ * `audit`, `debug` y `log` toman el id de la unit—, así que reiniciar
+ * sobrescribía rondas, reportes y dossier del intento anterior. El JSONL de
+ * `logs/` no los reconstruye: por diseño no lleva diffs ni reportes. El run
+ * anterior se aparta a `archive/<unit_id>.<run_id>.json` antes de escribir el
+ * nuevo, dentro del mismo lock.
+ */
+function archivePath(paths, unitId, runId) {
+  const suffix = String(runId ?? "sin-run-id").replace(/[^A-Za-z0-9._-]/g, "_") || "sin-run-id";
+  return join(paths.codeRuns, "archive", `${runFileName(unitId).slice(0, -5)}.${suffix}.json`);
+}
+
+function logPath(paths, id) {
+  if (typeof id !== "string" || !RUN_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
+  return join(paths.codeRuns, "logs", `${id}.jsonl`);
+}
+
+/** Evento de log: exactamente estos campos, sin prompts ni salidas de comando. */
+function logEvent(document, { event, result = null, agent = "harness", agentId = null, model = null }) {
+  return {
+    ts: new Date().toISOString(),
+    unit_id: document.unit_id,
+    run_id: document.run_id,
+    round: document.round,
+    state: document.state,
+    agent,
+    agent_id: agentId,
+    model,
+    event,
+    result,
+  };
+}
+
+async function appendLogEvents(paths, unitId, events) {
+  if (!events.length) return;
+  const path = logPath(paths, unitId);
+  await mkdir(dirname(path), { recursive: true });
+  await appendFile(path, events.map((entry) => `${JSON.stringify(entry)}\n`).join(""), "utf8");
+}
+
+function applyTransition(document, event, { actor, reason }) {
+  const to = nextState(document.state, event, { round: document.round, maxRounds: document.max_rounds });
+  const at = new Date().toISOString();
+  document.transitions.push({ from: document.state, to, event, actor, reason, at });
+  document.state = to;
+  document.updated_at = at;
+  return to;
+}
+
+function assertState(document, expected, operation) {
+  if (document.state !== expected) {
+    throw new Error(`CODE-RUN-STATE-INVALID: ${operation} exige ${expected}, estado actual ${document.state}`);
+  }
+}
+
+async function loadRun(root, id) {
+  const path = runPath(harnessPaths(root), id);
+  if (!(await exists(path))) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
+  return readJson(path);
+}
+
+/**
+ * Una ronda no se atribuye sólo al texto que el agente declara. El claim
+ * prueba que el actor conserva la responsabilidad de la unit y la delegación
+ * prueba que el orquestador realmente le encargó ese rol. Se consulta el
+ * estado vivo justo antes de mutar el run; una delegación completada o un
+ * claim vencido no autorizan una transición tardía.
+ *
+ * El desarrollo conserva el claim del rol asignado a la unit. La auditoría es
+ * distinta: requiere un claim nuevo de auditor y liga su owner al agent_id que
+ * certifica, además de la delegación DISPATCHED de esa fase.
+ */
+async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole, requireClaimOwner = false }) {
+  if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
+    throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id");
+  }
+  if (!usefulText(assignedRole, 1)) {
+    throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: falta assignedRole");
+  }
+  const claim = await readJson(join(paths.claims, `${unitId}.json`)).catch(() => null);
+  if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
+    throw new Error("CODE-RUN-ACTOR-CLAIM-INACTIVE");
+  }
+  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole
+    || (requireClaimOwner && claim.owner !== agentId)) {
+    throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH");
+  }
+  const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
+  if (!delegation || delegation.status !== "DISPATCHED") throw new Error("CODE-RUN-ACTOR-DELEGATION-INACTIVE");
+  if (delegation.delegation_id !== delegationId || delegation.work_item_id !== unitId
+    || delegation.agent_id !== agentId || delegation.to_role !== role) {
+    throw new Error("CODE-RUN-ACTOR-DELEGATION-MISMATCH");
+  }
+  return { claim_id: claimId, delegation_id: delegationId, agent_id: agentId, role };
+}
+
+/**
+ * Lee, muta y persiste bajo lock. El log se escribe después del documento para
+ * que nunca anuncie un estado que no llegó a guardarse.
+ */
+async function mutateRun(project, id, mutator) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "code-run", async () => {
+    const path = runPath(paths, id);
+    if (!(await exists(path))) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
+    const document = await readJson(path);
+    const events = [];
+    const outcome = await mutator({ root, paths, document, log: (entry) => events.push(logEvent(document, entry)) });
+    await writeJsonAtomic(path, document);
+    await appendLogEvents(paths, document.unit_id, events);
+    return outcome ?? document;
+  });
+}
+
+function normalizeMaxRounds(value) {
+  if (value === undefined || value === null) return DEFAULT_MAX_ROUNDS;
+  if (!Number.isInteger(value) || value < 1 || value > 10) {
+    throw new Error(`CODE-RUN-MAX-ROUNDS-INVALID: max-rounds debe ser un entero entre 1 y 10, recibido ${value}`);
+  }
+  return value;
+}
+
+export async function startCodeRun({ project = ".", workItemId, unit, unitPath, maxRounds, runId } = {}) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  if (unit !== undefined || unitPath !== undefined) {
+    throw new Error("CODE-RUN-EXTERNAL-UNIT-FORBIDDEN: code:run:start solo acepta --id de un work-item persistido");
+  }
+  if (!workItemId) throw new Error("CODE-RUN-WORK-ITEM-REQUIRED: entrega --id de un work-item kind=code persistido");
+  const { item } = await getWorkItem(root, workItemId);
+  if (item.kind === undefined) {
+    throw new Error(`CODE-RUN-LEGACY-UNIT-REJECTED: ${workItemId} no declara kind=code ni code_unit persistido`);
+  }
+  if (item.kind !== "code") {
+    throw new Error(`CODE-RUN-WORK-ITEM-KIND-INVALID: ${workItemId} declara kind=${item.kind}; code:run exige kind=code`);
+  }
+  if (item.assigned_role !== "developer") {
+    throw new Error(`CODE-RUN-WORK-ITEM-ROLE-INVALID: ${workItemId} debe estar asignado a developer`);
+  }
+  // `getWorkItem` vuelve a validar el documento de disco. Se valida otra vez
+  // aquí para que este límite no dependa de que el lector cambie en el futuro.
+  const validated = validateCodeUnit(item.code_unit);
+  if (validated.id !== workItemId) {
+    throw new Error(`CODE-RUN-PERSISTED-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${workItemId})`);
+  }
+  const rounds = normalizeMaxRounds(maxRounds);
+  return withLock(paths.locks, "code-run", async () => {
+    const path = runPath(paths, validated.id);
+    let archived = null;
+    if (await exists(path)) {
+      const previous = await readJson(path);
+      if (!TERMINAL_STATES.includes(previous.state)) {
+        throw new Error(`CODE-RUN-ALREADY-ACTIVE: ${validated.id} sigue en ${previous.state}`);
+      }
+      // Terminal no es desechable: rondas, reportes y dossier son la evidencia
+      // acumulada del intento anterior y sobrescribirlos la borra sin dejar
+      // forma de reconstruirla.
+      archived = archivePath(paths, validated.id, previous.run_id);
+      await mkdir(dirname(archived), { recursive: true });
+      await rename(path, archived);
+    }
+    const at = new Date().toISOString();
+    const document = {
+      schema_version: CODE_RUN_SCHEMA_VERSION,
+      run_id: runId ?? randomUUID(),
+      unit_id: validated.id,
+      unit: validated,
+      unit_sha256: sha256(validated),
+      state: "PENDING",
+      max_rounds: rounds,
+      round: 0,
+      rounds: [],
+      debug_rounds: [],
+      transitions: [{ from: null, to: "PENDING", event: "create", actor: "harness",
+        reason: archived
+          ? `unit de código validada; run anterior archivado en archive/${basename(archived)}`
+          : "unit de código validada",
+        at }],
+      escalation: null,
+      created_at: at,
+      updated_at: at,
+    };
+    const events = [logEvent(document, { event: "create" })];
+    document.round = 1;
+    applyTransition(document, "start", { actor: "harness", reason: "primera ronda del implementador" });
+    events.push(logEvent(document, { event: "start" }));
+    await writeJsonAtomic(path, document);
+    await appendLogEvents(paths, document.unit_id, events);
+    return document;
+  });
+}
+
+export async function readCodeRun(project = ".", id) {
+  return loadRun(await resolveProject(project), id);
+}
+
+export async function readCodeRunLog(project = ".", id) {
+  const root = await resolveProject(project);
+  const path = logPath(harnessPaths(root), id);
+  if (!(await exists(path))) return [];
+  return (await readFile(path, "utf8")).split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/** Ficheros reales que la unit autoriza a leer, sin runtime del arnés ni dependencias. */
+async function allowedReadFiles(root, patterns, limit = MAX_READ_FILES) {
+  const matches = [];
+  let truncated = false;
+  const pending = [""];
+  while (pending.length && !truncated) {
+    const current = pending.shift();
+    let entries;
+    try {
+      entries = await readdir(current ? join(root, current) : root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const relativePath = current ? `${current}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (IGNORED_DIRECTORIES.has(entry.name) || relativePath === ".Nilo/runtime") continue;
+        pending.push(relativePath);
+      } else if (entry.isFile() && patterns.some((pattern) => pathMatchesPattern(relativePath, pattern))) {
+        if (matches.length >= limit) { truncated = true; break; }
+        matches.push(relativePath);
+      }
+    }
+  }
+  return { files: matches.sort(), truncated };
+}
+
+function renderPrompt(document, context) {
+  const { unit } = document;
+  const lines = [
+    `# Unit de código ${unit.id} — ronda ${document.round} de ${document.max_rounds}`,
+    "",
+    `Título: ${unit.title}`,
+    `Resultado esperado: ${unit.objective.outcome}`,
+  ];
+  if (unit.objective.non_goals.length) lines.push(`No objetivos: ${unit.objective.non_goals.join("; ")}`);
+  lines.push(
+    "",
+    "## Alcance",
+    `- Lectura permitida: ${unit.scope.read_paths.join(", ")}`,
+    `- Escritura permitida: ${unit.scope.write_paths.join(", ")}`,
+    `- Rutas prohibidas: ${unit.scope.forbidden_paths.join(", ") || "(ninguna adicional)"}`,
+    `- Máximo de archivos modificados: ${unit.scope.max_files_changed}`,
+    "",
+    "## Contrato",
+    `- Entradas: ${unit.contract.inputs.join("; ") || "(ninguna declarada)"}`,
+    `- Salidas: ${unit.contract.outputs.join("; ")}`,
+    `- Invariantes: ${unit.contract.invariants.join("; ")}`,
+    `- Casos borde: ${unit.contract.edge_cases.join("; ") || "(ninguno declarado)"}`,
+    "",
+    "## Guía de implementación",
+    `- Obligatorio: ${unit.implementation_guidance.required.join("; ") || "(nada adicional)"}`,
+    `- Prohibido: ${unit.implementation_guidance.forbidden.join("; ") || "(nada adicional)"}`,
+    `- Referencias: ${unit.implementation_guidance.references.join("; ") || "(ninguna)"}`,
+    "",
+    "## Aceptación",
+    ...unit.acceptance.checks.map((check) => `- ${check}`),
+    `- Comando de aceptación: ${unit.acceptance.test_command}`,
+    "",
+    "## Prohibiciones de esta ronda",
+    "- No modificar archivos fuera de write_paths.",
+    "- No cambiar dependencias, configuración, esquema ni contratos públicos.",
+    "- No ampliar el alcance.",
+    "- No declarar éxito sin entregar resumen, archivos modificados y supuestos.",
+    "",
+    `## Archivos legibles (${context.allowed_read_files.length}${context.allowed_read_files_truncated ? ", lista truncada" : ""})`,
+    ...context.allowed_read_files.map((file) => `- ${file}`),
+  );
+  if (context.previous) {
+    lines.push(
+      "",
+      `## Ronda anterior (${context.previous.round})`,
+      `- Rutas modificadas: ${context.previous.diff.changed_paths.join(", ") || "(ninguna)"}`,
+      `- Resumen del diff: ${context.previous.diff.stat || "(sin stat)"}`,
+      "- Reporte del auditor:",
+      ...(context.previous.audit_report?.failures ?? []).map((failure) =>
+        `  - ${failure.check}: esperado ${failure.expected}; observado ${failure.observed}; evidencia ${failure.evidence}; `
+        + `restricción ${failure.constraint}; recomendación ${failure.recommendation}`),
+    );
+  }
+  lines.push(
+    "",
+    "## Entrega obligatoria",
+    "Devuelve un JSON con `summary` (qué cambiaste y por qué), `files_changed` (rutas exactas) y",
+    "`assumptions` (supuestos tomados; lista vacía si no tomaste ninguno).",
+  );
+  return lines.join("\n");
+}
+
+function auditReportOf(round) {
+  if (!round?.audit) return null;
+  return {
+    round: round.round,
+    result: round.audit.result,
+    checks: round.audit.checks,
+    failures: round.audit.failures,
+    commands: round.audit.commands,
+  };
+}
+
+async function buildBrief(root, document) {
+  const read = await allowedReadFiles(root, document.unit.scope.read_paths);
+  const last = document.rounds.at(-1);
+  // Requisito de aislamiento de contexto: sólo diff y reporte, nunca la
+  // transcripción ni el prompt de la ronda anterior.
+  const previous = document.round > 1 && last
+    ? { round: last.round, diff: { changed_paths: last.developer.diff.changed_paths, stat: last.developer.diff.stat },
+      audit_report: auditReportOf(last) }
+    : null;
+  const context = {
+    unit: document.unit,
+    allowed_read_files: read.files,
+    allowed_read_files_truncated: read.truncated,
+    previous,
+  };
+  return { prompt: renderPrompt(document, context), context };
+}
+
+export async function developerBrief({ project = ".", id } = {}) {
+  const root = await resolveProject(project);
+  const document = await loadRun(root, id);
+  assertState(document, "DEVELOPING", "developerBrief");
+  return buildBrief(root, document);
+}
+
+function collectDiff(root, base, head) {
+  if (base) {
+    const target = head ?? "HEAD";
+    return {
+      mode: "commit-range",
+      base,
+      head: target,
+      changed_paths: changedPaths(root, base, target).map((entry) => entry.path),
+      stat: git(root, ["diff", "--stat", base, target], { optional: true }) ?? "",
+    };
+  }
+  const untracked = (git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
+    .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
+  const stat = git(root, ["diff", "--stat"], { optional: true }) ?? "";
+  // `git status --porcelain` colapsa un directorio nuevo entero en su prefijo
+  // (`docs/`), y un prefijo no se puede contrastar contra el write-set ni
+  // revertir: la violación quedaría sin ruta. Las altas se toman de
+  // `ls-files --others`, que las enumera fichero a fichero.
+  const tracked = dirtyPaths(root).filter((path) => !path.endsWith("/"));
+  return {
+    mode: "working-tree",
+    base: null,
+    head: null,
+    changed_paths: [...new Set([...tracked, ...untracked])],
+    stat: [stat, ...untracked.map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
+  };
+}
+
+function scopeConstraint(scope) {
+  return `write_paths: ${scope.write_paths.join(", ")}; forbidden_paths: ${scope.forbidden_paths.join(", ") || "(ninguna)"}; `
+    + `max_files_changed: ${scope.max_files_changed}`;
+}
+
+/**
+ * Informe de auditoría pre-construido para una violación de alcance.
+ *
+ * Se arma aquí, con el diff delante, para que el auditor pueda emitir el FAIL
+ * sin ejecutar nada: gastar el comando de aceptación sobre un diff que ya
+ * incumple el contrato mide otra cosa y encima da un veredicto ambiguo si pasa.
+ */
+function scopeFailures(verification, diff, scope) {
+  const evidence = `diff ${diff.mode} con ${verification.changed_count} ruta(s): ${diff.changed_paths.join(", ") || "(ninguna)"}`;
+  const constraint = scopeConstraint(scope);
+  return verification.violations.map((violation) => ({
+    check: `alcance declarado de la unit (${violation.kind})`,
+    expected: violation.expected,
+    observed: violation.observed,
+    evidence,
+    constraint,
+    recommendation: violation.kind === "max-files-changed"
+      ? `reduce el cambio a ${scope.max_files_changed} archivo(s) o divide la unit; no amplíes el alcance por tu cuenta`
+      : `revierte ${violation.path} y aplica el cambio dentro de write_paths (${scope.write_paths.join(", ")}); `
+        + "si tocarlo es imprescindible, pide ampliación explícita del alcance al orquestador",
+    detail: violation.detail,
+  }));
+}
+
+function assertDeveloperResponse(response) {
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta la respuesta del implementador");
+  }
+  if (!usefulText(response.summary, 12)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta summary");
+  if (!Array.isArray(response.files_changed) || response.files_changed.some((entry) => typeof entry !== "string" || !entry.trim())) {
+    throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta files_changed");
+  }
+  if (!Array.isArray(response.assumptions) || response.assumptions.some((entry) => typeof entry !== "string" || !entry.trim())) {
+    throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta assumptions");
+  }
+  return {
+    summary: redactSecrets(response.summary.trim()),
+    files_changed: response.files_changed.map((entry) => entry.trim().replaceAll("\\", "/")),
+    // `assumptions` es texto libre del mismo agente y del mismo objeto que
+    // `summary`: se redacta igual.
+    assumptions: response.assumptions.map((entry) => redactSecrets(entry.trim())),
+  };
+}
+
+export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response, base, head } = {}) {
+  if (!usefulText(agentId, 1)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta agent_id");
+  const normalized = assertDeveloperResponse(response);
+  return mutateRun(project, id, async ({ root, paths, document, log }) => {
+    assertState(document, "DEVELOPING", "recordDeveloperRound");
+    const { item } = await getWorkItem(root, document.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
+    // El prompt se re-renderiza aquí porque es una función determinista del
+    // documento: persistirlo en `developerBrief` obligaría a escribir el run
+    // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
+    const { prompt } = await buildBrief(root, document);
+    const diff = collectDiff(root, base, head);
+    const verification = verifyDiffScope(diff.changed_paths, document.unit.scope);
+    const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
+    const round = {
+      round: document.round,
+      developer: {
+        agent_id: agentId,
+        claim_id: actor.claim_id,
+        delegation_id: actor.delegation_id,
+        model,
+        prompt: clip(redactSecrets(prompt)),
+        prompt_sha256: sha256(prompt),
+        response: normalized,
+        diff,
+        scope_verification: verification,
+        recorded_at: new Date().toISOString(),
+        ...runtimeTiming(response.started_at ?? openedAt, response.finished_at ?? new Date().toISOString()),
+      },
+      audit: null,
+    };
+    if (!verification.ok) {
+      round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, diff, document.unit.scope) };
+    }
+    document.rounds.push(round);
+    applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
+    log({ event: "developer-round", agent: "developer", agentId, model, result: verification.ok ? "IN-SCOPE" : "SCOPE-VIOLATION" });
+    return document;
+  });
+}
+
+/** Dónde se anota la auditoría: la ronda del implementador o la del debugger. */
+function auditTarget(document) {
+  const last = [...document.transitions].reverse().find((entry) => entry.to === "AUDITING");
+  if (last?.event === "debug-retry") return { kind: "debug", entry: document.debug_rounds.at(-1) };
+  return { kind: "round", entry: document.rounds.at(-1) };
+}
+
+/**
+ * Identidad de la entrega que se está auditando.
+ *
+ * `auditRound` lee el documento, resuelve el objetivo y ejecuta el comando de
+ * aceptación FUERA del lock —una suite puede tardar minutos y serializarla
+ * dentro del lock bloquearía toda operación sobre la unit—, así que entre la
+ * lectura y la escritura el run puede haber avanzado de ronda. `AUDITING` no
+ * distingue *qué* `AUDITING`: sin esta identidad, el veredicto calculado sobre
+ * la ronda N se estampa sobre la ronda N+1 y puede cerrar el run sin que la
+ * última entrega se haya auditado de hecho.
+ *
+ * No basta con `round`: una vuelta del debugger no consume presupuesto, así que
+ * dos `debug_rounds` distintos comparten número de ronda. De ahí `index`. Y
+ * `run_id` cubre el reinicio de la unit, que archiva el documento y empieza otro.
+ */
+function roundIdentity(document, target) {
+  return {
+    run_id: document.run_id,
+    round: document.round,
+    kind: target.kind,
+    index: target.kind === "debug" ? target.entry.index : target.entry.round,
+    recorded_at: target.kind === "debug" ? target.entry.recorded_at : target.entry.developer.recorded_at,
+    prompt_sha256: target.kind === "debug" ? null : target.entry.developer.prompt_sha256,
+  };
+}
+
+function describeIdentity(identity) {
+  if (!identity) return "ninguna entrega pendiente de auditar";
+  const what = identity.kind === "debug"
+    ? `ronda ${identity.round}, vuelta ${identity.index} del debugger`
+    : `ronda ${identity.index} del implementador`;
+  return `run ${identity.run_id}, ${what} (registrada ${identity.recorded_at})`;
+}
+
+function assertCheckCoverage(checks, checkResults) {
+  if (!Array.isArray(checkResults)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta la lista de resultados");
+  const problems = [];
+  const seen = checkResults.map((entry) => (typeof entry?.check === "string" ? entry.check.trim() : ""));
+  for (const check of checks) {
+    const times = seen.filter((value) => value === check).length;
+    if (times === 0) problems.push(`falta ${check}`);
+    if (times > 1) problems.push(`sobra ${check}`);
+  }
+  for (const value of new Set(seen)) if (!checks.includes(value)) problems.push(`sobra ${value || "(check sin nombre)"}`);
+  if (problems.length) throw new Error(`CODE-AUDIT-CHECKS-INCOMPLETE: ${problems.join("; ")}`);
+}
+
+const CHECK_DETAIL_FIELDS = Object.freeze(["expected", "observed", "evidence", "constraint", "recommendation"]);
+
+function normalizeCheckResults(checkResults) {
+  return checkResults.map((entry) => {
+    const check = entry.check.trim();
+    const status = entry.status === "PASS" ? "PASS" : "FAIL";
+    const detail = {
+      expected: entry.expected ?? null,
+      observed: entry.observed ?? null,
+      evidence: entry.evidence ?? null,
+      constraint: entry.constraint ?? null,
+      recommendation: entry.recommendation ?? null,
+    };
+    // La suficiencia se mide sobre el texto que entregó el auditor: redactar
+    // primero podría alargar un campo vago hasta el mínimo y darlo por bueno.
+    if (status === "FAIL") {
+      for (const field of CHECK_DETAIL_FIELDS) {
+        if (!usefulText(detail[field], 12)) throw new Error(`CODE-AUDIT-REPORT-VAGUE: ${check}: falta ${field}`);
+      }
+      if (EMPTY_RECOMMENDATION.test(detail.recommendation)) {
+        throw new Error(`CODE-AUDIT-REPORT-VAGUE: ${check}: recommendation no dice qué cambiar`);
+      }
+    }
+    // `check` NO se redacta: `assertCheckCoverage` lo compara por igualdad
+    // exacta contra `unit.acceptance.checks`. Los cinco campos de detalle sí,
+    // porque son texto libre —`evidence` es donde el auditor pega la salida de
+    // un comando— y además se reenvían al implementador en el brief siguiente.
+    const record = { check, status };
+    for (const field of CHECK_DETAIL_FIELDS) record[field] = redactSecrets(detail[field]);
+    return record;
+  });
+}
+
+function tailOf(text, lines = 5) {
+  return String(text ?? "").split(/\r?\n/).filter((line) => line.trim()).slice(-lines).join(" | ");
+}
+
+function commandFailure(command, unit) {
+  const evidence = tailOf(command.stderr) || tailOf(command.stdout) || "el comando no emitió salida";
+  return {
+    check: `comando de aceptación ${unit.acceptance.test_command}`,
+    expected: `exit code 0 al ejecutar ${unit.acceptance.test_command}`,
+    observed: `exit code ${command.exit_code} al ejecutar ${unit.acceptance.test_command}`,
+    evidence: `últimas líneas de la salida: ${evidence}`,
+    constraint: `acceptance.test_command declarado por la unit ${unit.id}: ${unit.acceptance.test_command}`,
+    recommendation: `reproduce ${unit.acceptance.test_command} en local y corrige lo que señala esa salida antes de volver a entregar`,
+  };
+}
+
+async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval }) {
+  const parsed = parseCommand(unit.acceptance.test_command);
+  const argv = [parsed.executable, ...parsed.args];
+  let result;
+  if (typeof runCommand === "function") {
+    result = await runCommand({ root, command: unit.acceptance.test_command, argv });
+  } else {
+    if (!proposal || !approval) {
+      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: ejecuta nilo execution:plan ... y "
+        + "execution:approve --allow-unisolated-local --apply, o inyecta runCommand");
+    }
+    const proposalValue = await readJson(underRoot(root, safeRelativePath(proposal, "proposal")));
+    const operation = proposalValue?.operation ?? {};
+    if (operation.requested_executable !== parsed.executable || canonicalJson(operation.args ?? []) !== canonicalJson(parsed.args)) {
+      throw new Error(`CODE-AUDIT-COMMAND-MISMATCH: la proposal ejecuta ${[operation.requested_executable, ...(operation.args ?? [])].join(" ")} `
+        + `y la unit declara ${unit.acceptance.test_command}`);
+    }
+    result = (await runExecutionProposal({ project: root, proposal, approval, apply: true })).result;
+  }
+  const startedAt = result?.started_at ?? new Date().toISOString();
+  return {
+    command: unit.acceptance.test_command,
+    argv,
+    exit_code: Number.isInteger(result?.exit_code) ? result.exit_code : -1,
+    stdout: clip(redactSecrets(result?.stdout ?? "")),
+    stderr: clip(redactSecrets(result?.stderr ?? "")),
+    ...runtimeTiming(startedAt, result?.finished_at ?? new Date().toISOString()),
+    enforcement: result?.enforcement ?? null,
+  };
+}
+
+function hypothesesFrom(document) {
+  const rounds = document.rounds.filter((round) => round.audit);
+  if (rounds.length < 2) return [];
+  const derivedFrom = rounds.map((round) => `round-${round.round}`);
+  const hypotheses = [];
+
+  const names = [...new Set(rounds.flatMap((round) => round.audit.failures.map((failure) => failure.check)))];
+  for (const name of names) {
+    const failures = rounds.map((round) => round.audit.failures.find((failure) => failure.check === name));
+    if (failures.some((failure) => !failure)) continue;
+    hypotheses.push({
+      statement: `El check "${name}" falló en las ${rounds.length} rondas: ninguna implementación tocó su causa.`,
+      derived_from: derivedFrom,
+      evidence: failures.map((failure, index) => `round-${rounds[index].round}: ${failure.observed}`),
+    });
+    const observed = failures.map((failure) => failure.observed);
+    if (new Set(observed).size === 1) {
+      hypotheses.push({
+        statement: `El observado de "${name}" no cambió entre rondas: el síntoma medido es idéntico, así que el cambio aplicado no lo alcanza.`,
+        derived_from: derivedFrom,
+        evidence: [observed[0]],
+      });
+    }
+  }
+
+  const exitCodes = rounds.map((round) => round.audit.commands.at(-1)?.exit_code).filter((code) => Number.isInteger(code));
+  if (exitCodes.length === rounds.length && new Set(exitCodes).size === 1 && exitCodes[0] !== 0) {
+    hypotheses.push({
+      statement: `El comando de aceptación terminó siempre con exit code ${exitCodes[0]}: el fallo es estable, no intermitente.`,
+      derived_from: derivedFrom,
+      evidence: rounds.map((round) => `round-${round.round}: ${round.audit.commands.at(-1).command} -> ${round.audit.commands.at(-1).exit_code}`),
+    });
+  }
+
+  const kinds = rounds.map((round) => new Set(round.audit.scope_verification.violations.map((violation) => violation.kind)));
+  for (const kind of new Set(kinds.flatMap((set) => [...set]))) {
+    if (!kinds.every((set) => set.has(kind))) continue;
+    hypotheses.push({
+      statement: `La violación de alcance "${kind}" se repitió en todas las rondas: el implementador no acepta el write-set declarado o el write-set no cubre el cambio necesario.`,
+      derived_from: derivedFrom,
+      evidence: rounds.map((round) => `round-${round.round}: ${round.audit.scope_verification.violations.filter((violation) => violation.kind === kind).map((violation) => violation.observed).join(", ")}`),
+    });
+  }
+  return hypotheses;
+}
+
+function buildEscalation(document) {
+  const { unit } = document;
+  return {
+    created_at: new Date().toISOString(),
+    unit,
+    audit_reports: document.rounds.map(auditReportOf).filter(Boolean),
+    diffs: document.rounds.map((round) => ({ round: round.round, ...round.developer.diff })),
+    hypotheses: hypothesesFrom(document),
+    constraints: [
+      `write_paths: ${unit.scope.write_paths.join(", ")}`,
+      `forbidden_paths: ${unit.scope.forbidden_paths.join(", ") || "(ninguna)"}`,
+      `max_files_changed: ${unit.scope.max_files_changed}`,
+      ...unit.implementation_guidance.forbidden.map((entry) => `prohibido: ${entry}`),
+      ...unit.contract.invariants.map((entry) => `invariante: ${entry}`),
+    ],
+    scope_authorization: null,
+  };
+}
+
+export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand, proposal, approval } = {}) {
+  if (!usefulText(agentId, 1)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
+  const root = await resolveProject(project);
+  // Se comprueba antes de ejecutar la aceptación: un actor ajeno no puede
+  // gastar comandos ni producir evidencia para una ronda que no le pertenece.
+  const { item } = await getWorkItem(root, id);
+  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId,
+    assignedRole: item.assigned_role, claimRole: "auditor", requireClaimOwner: true });
+  const document = await loadRun(root, id);
+  assertState(document, "AUDITING", "auditRound");
+  const target = auditTarget(document);
+  if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
+  // Se captura antes de ejecutar nada: es la entrega sobre la que va a valer el
+  // veredicto, y dentro del lock se comprueba que sigue siendo la activa.
+  const audited = roundIdentity(document, target);
+  const { unit } = document;
+  const scope = target.entry.scope_used ?? unit.scope;
+  const diff = target.kind === "debug" ? target.entry.diff : target.entry.developer.diff;
+
+  let checks = [];
+  let failures = [];
+  let commands = [];
+  if (target.entry.pending_scope_failure) {
+    // El diff ya incumple el contrato: el veredicto no depende de la suite.
+    failures = target.entry.pending_scope_failure.failures;
+  } else {
+    assertCheckCoverage(unit.acceptance.checks, checkResults);
+    checks = normalizeCheckResults(checkResults);
+    commands = [await runAcceptanceCommand({ root, unit, runCommand, proposal, approval })];
+    failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
+    if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
+  }
+  // Defensa en profundidad: el alcance se vuelve a medir contra el diff
+  // registrado, no contra lo que declare el auditor.
+  const verification = verifyDiffScope(diff?.changed_paths ?? [], scope);
+  if (!verification.ok && !failures.length) failures = scopeFailures(verification, diff, scope);
+  const result = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0)
+    ? "PASS" : "FAIL";
+
+  return mutateRun(project, id, async ({ root, paths, document: current, log }) => {
+    assertState(current, "AUDITING", "auditRound");
+    const now = auditTarget(current);
+    // El veredicto pertenece a la entrega sobre la que se calculó. Si el run
+    // avanzó mientras corría el comando, se aborta antes de tocar el documento:
+    // ni auditoría parcial ni transición de estado. El auditor vuelve a leer y
+    // audita la entrega que ahora está activa.
+    const active = now.entry ? roundIdentity(current, now) : null;
+    if (!active || canonicalJson(active) !== canonicalJson(audited)) {
+      throw new Error(`CODE-RUN-ROUND-MOVED: la auditoría se calculó sobre ${describeIdentity(audited)} `
+        + `y la entrega activa ahora es ${describeIdentity(active)}; no se escribió nada`);
+    }
+    const { item } = await getWorkItem(root, current.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
+      assignedRole: item.assigned_role, claimRole: "auditor", requireClaimOwner: true });
+    const entry = now.entry;
+    entry.audit = {
+      agent_id: agentId,
+      claim_id: actor.claim_id,
+      delegation_id: actor.delegation_id,
+      model,
+      result,
+      checks,
+      failures,
+      commands,
+      scope_verification: verification,
+      recorded_at: new Date().toISOString(),
+    };
+    if (result === "PASS") {
+      applyTransition(current, "audit-pass", { actor: agentId, reason: "aceptación verificada" });
+    } else {
+      const previousRound = current.round;
+      const to = applyTransition(current, "audit-fail", { actor: agentId, reason: `${failures.length} fallo(s) de aceptación` });
+      if (to === "DEVELOPING") current.round = previousRound + 1;
+      if (to === "ESCALATED") current.escalation = buildEscalation(current);
+    }
+    log({ event: "audit-round", agent: "auditor", agentId, model, result });
+    return current;
+  });
+}
+
+export async function openDebuggingTask({ project = ".", id } = {}) {
+  return mutateRun(project, id, async ({ document, log }) => {
+    assertState(document, "ESCALATED", "openDebuggingTask");
+    applyTransition(document, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });
+    log({ event: "open-debug", agent: "debugger", result: "ESCALATED" });
+    return { ...document, dossier: document.escalation };
+  });
+}
+
+function assertDiagnosis(diagnosis) {
+  if (!diagnosis || typeof diagnosis !== "object" || Array.isArray(diagnosis)) {
+    throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta el diagnóstico");
+  }
+  const value = {};
+  for (const field of ["cause", "minimal_reproduction", "proposed_change"]) {
+    if (!usefulText(diagnosis[field], 12)) throw new Error(`CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta ${field}`);
+    value[field] = redactSecrets(diagnosis[field].trim());
+  }
+  return value;
+}
+
+function assertScopeAuthorization(authorization) {
+  if (authorization === undefined || authorization === null) return null;
+  if (typeof authorization !== "object" || Array.isArray(authorization)) {
+    throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: debe ser un objeto");
+  }
+  if (!usefulText(authorization.authorized_by, 1)) throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta authorized_by");
+  if (!usefulText(authorization.reason, 12)) throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta reason");
+  if (!Array.isArray(authorization.paths) || !authorization.paths.length) {
+    throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta paths");
+  }
+  return {
+    authorized_by: authorization.authorized_by.trim(),
+    reason: authorization.reason.trim(),
+    paths: authorization.paths.map((path) => safeRelativePath(path, "scope_authorization.paths")),
+    granted_at: new Date().toISOString(),
+  };
+}
+
+export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
+  scopeAuthorization, base, head } = {}) {
+  if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
+  if (!["AUDITING", "FAILED", "COMPLETED"].includes(outcome)) {
+    throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en AUDITING|FAILED|COMPLETED`);
+  }
+  const value = assertDiagnosis(diagnosis);
+  const authorization = assertScopeAuthorization(scopeAuthorization);
+  return mutateRun(project, id, async ({ root, paths, document, log }) => {
+    assertState(document, "DEBUGGING", "recordDebuggerRound");
+    const { item } = await getWorkItem(root, document.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId, assignedRole: item.assigned_role });
+    const entry = {
+      index: document.debug_rounds.length + 1,
+      agent_id: agentId,
+      claim_id: actor.claim_id,
+      delegation_id: actor.delegation_id,
+      model,
+      diagnosis: value,
+      outcome,
+      scope_authorization: authorization,
+      diff: null,
+      scope_verification: null,
+      scope_used: null,
+      audit: null,
+      recorded_at: new Date().toISOString(),
+    };
+    if (outcome === "AUDITING") {
+      const diff = collectDiff(root, base, head);
+      // La autorización amplía el write-set sólo para esta comprobación; queda
+      // en el run porque es la única prueba de que alguien la concedió.
+      const scope = authorization
+        ? { ...document.unit.scope, write_paths: [...document.unit.scope.write_paths, ...authorization.paths] }
+        : document.unit.scope;
+      const verification = verifyDiffScope(diff.changed_paths, scope);
+      if (!verification.ok) {
+        const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];
+        throw new Error(`CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: ${violation.path ?? violation.observed}`);
+      }
+      entry.diff = diff;
+      entry.scope_verification = verification;
+      entry.scope_used = scope;
+    }
+    document.debug_rounds.push(entry);
+    if (authorization && document.escalation) document.escalation.scope_authorization = authorization;
+    const event = outcome === "AUDITING" ? "debug-retry" : outcome === "FAILED" ? "debug-fail" : "debug-complete";
+    // Una vuelta del debugger no consume presupuesto: `round` no se toca. El
+    // presupuesto acota los intentos ciegos de developer/auditor, y el debugger
+    // entra precisamente porque ese presupuesto ya se agotó.
+    applyTransition(document, event, { actor: agentId, reason: value.cause });
+    log({ event: "debugger-round", agent: "debugger", agentId, model, result: outcome });
+    return document;
+  });
+}

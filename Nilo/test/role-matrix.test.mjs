@@ -1,0 +1,329 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "../src/install.mjs";
+import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, providerRoleProfile, roleContractBlock, roleModelMatrix } from "../src/roles.mjs";
+import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
+import { claimWorkItem } from "../src/claims.mjs";
+import { recordHistory } from "../src/history.mjs";
+import { applyUpgrade } from "../src/migrations.mjs";
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "harness-role-matrix-"));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Role Matrix", docsProfile: "minimal" }));
+  return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
+}
+
+async function idsIn(directory) {
+  return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
+}
+
+test("catálogo, prompts, ownership y profiles cubren exactamente los 9 roles", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const expected = [...ROLE_IDS].sort();
+  const catalog = JSON.parse(await readFile(join(data.root, ".Nilo", "roles", "catalog.json"), "utf8"));
+  const ownership = JSON.parse(await readFile(join(data.root, ".Nilo", "ownership.json"), "utf8"));
+  assert.deepEqual(Object.keys(catalog.roles).sort(), expected);
+  assert.deepEqual(Object.keys(ownership.roles).sort(), expected);
+  assert.deepEqual(await idsIn(join(data.root, ".Nilo", "prompts")), expected);
+  for (const provider of PROVIDER_IDS) {
+    assert.deepEqual(await idsIn(join(data.root, ".Nilo", "profiles", provider)), expected);
+    for (const role of ROLE_IDS) {
+      assert.match(await readFile(join(data.root, ".Nilo", "profiles", provider, `${role}.md`), "utf8"),
+        new RegExp(`\\.Nilo/prompts/${role}\\.md`));
+    }
+  }
+  const report = await roleMatrixDoctor(data.root);
+  assert.equal(report.ok, true); assert.equal(report.roles, 9); assert.equal(report.profiles, 18);
+  assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
+});
+
+test("schemas y runtime comparten los mismos roles asignables y delegables", async () => {
+  const workSchema = JSON.parse(await readFile(new URL("../templates/harness/work-item.schema.json", import.meta.url), "utf8"));
+  const delegationSchema = JSON.parse(await readFile(new URL("../templates/harness/delegation.schema.json", import.meta.url), "utf8"));
+  assert.deepEqual(workSchema.properties.assigned_role.enum.filter(Boolean).sort(), [...ASSIGNABLE_ROLE_IDS].sort());
+  // El schema admite además los roles retirados: hay delegaciones ya escritas
+  // con ellos y el historial no puede volverse inválido por una fusión.
+  assert.deepEqual(delegationSchema.properties.to_role.enum.sort(), [...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS].sort());
+  for (const retired of RETIRED_ROLE_IDS) assert.equal(workSchema.properties.assigned_role.enum.includes(retired), false, retired);
+});
+
+// Matriz aprobada por el propietario. Es la fuente de la prueba, no un resumen
+// de `src/roles.mjs`: si la tabla del código cambia, esta prueba falla.
+const APPROVED_MODEL_MATRIX = {
+  developer: { claude: ["haiku", "medium"], codex: ["gpt-5.6-luna", "medium"] },
+  orchestrator: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
+  auditor: { claude: ["sonnet", "high"], codex: ["gpt-5.6-luna", "medium"] },
+  debugger: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
+  "skill-curator": { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
+  planner: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "high"] },
+  architect: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "high"] },
+  "product-designer": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
+  "security-adversary": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
+};
+
+test("el perfil declara modelo y razonamiento para los 9 roles en claude y codex", async () => {
+  assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
+  for (const role of ROLE_IDS) {
+    for (const provider of PROVIDER_IDS) {
+      const [model, thinking] = APPROVED_MODEL_MATRIX[role][provider];
+      const profile = providerRoleProfile(provider, role);
+      assert.equal(profile.model, model, `${provider}/${role} model`);
+      assert.equal(profile.thinking, thinking, `${provider}/${role} thinking`);
+      assert.equal(profile.model_policy, "profile-binding", `${provider}/${role} policy`);
+      assert.equal(profile.profile_mode, "bundled", `${provider}/${role} mode`);
+      // Ningún rol puede quedarse sin declarar en ningún proveedor con mapeo.
+      assert.ok(profile.reasoning_tier, `${provider}/${role} tier`);
+    }
+  }
+  const matrix = roleModelMatrix();
+  assert.deepEqual(matrix.errors, []);
+  assert.deepEqual(Object.keys(matrix.roles).sort(), [...ROLE_IDS].sort());
+});
+
+test("un proveedor sin mapeo recibe el nivel declarado y ningún modelo inventado", async () => {
+  for (const role of ROLE_IDS) {
+    const profile = providerRoleProfile("generic", role);
+    assert.equal(profile.profile_mode, "canonical-generic", role);
+    assert.equal(profile.model, null, role);
+    assert.equal(profile.thinking, null, role);
+    assert.equal(profile.model_policy, "no-provider-mapping", role);
+    // El nivel sí es agnóstico del proveedor y se sigue declarando.
+    assert.equal(profile.reasoning_tier, providerRoleProfile("claude", role).reasoning_tier, role);
+  }
+  // El contrato previo se mantiene: un provider id inseguro sigue rechazándose.
+  assert.throws(() => providerRoleProfile("Bad Provider", "developer"), /identificador seguro/);
+  assert.throws(() => providerRoleProfile("claude", "ghost-role"), /Rol desconocido/);
+});
+
+test("developer y auditor Codex son rutinarios en Luna; Terra requiere una categoría aprobada", () => {
+  for (const role of ["developer", "auditor"]) {
+    const profile = providerRoleProfile("codex", role);
+    assert.equal(profile.model, "gpt-5.6-luna", role);
+    assert.equal(profile.thinking, "medium", role);
+    assert.equal(profile.escalation_category, undefined, role);
+  }
+
+  assert.deepEqual(TERRA_ESCALATION_CATEGORIES, [
+    "security", "connectors", "remote-execution", "complex-cross-cutting",
+  ]);
+  for (const category of TERRA_ESCALATION_CATEGORIES) {
+    const profile = providerRoleProfile("codex", "developer", { escalationCategory: category });
+    assert.equal(profile.model, "gpt-5.6-terra", category);
+    assert.equal(profile.thinking, "max", category);
+    assert.equal(profile.model_policy, "explicit-escalation", category);
+    assert.equal(profile.escalation_category, category);
+  }
+  assert.throws(() => providerRoleProfile("codex", "developer", { escalationCategory: "routine-development" }),
+    /TERRA-ESCALATION-CATEGORY-REJECTED/);
+  assert.throws(() => providerRoleProfile("claude", "developer", { escalationCategory: "security" }),
+    /TERRA-ESCALATION-PROVIDER-REJECTED/);
+});
+
+test("la sesión y la delegación transportan el modelo y el nivel del perfil", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles declarados por rol",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
+  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", supportsSubagents: true, workItemId: "PROFILE-001" });
+  assert.equal(session.role_profile.model, "gpt-5.6-terra");
+  assert.equal(session.role_profile.thinking, "max");
+  assert.equal(session.role_profile.model_policy, "profile-binding");
+  for (const role of DELEGATE_ROLE_IDS) {
+    const [model, thinking] = APPROVED_MODEL_MATRIX[role].codex;
+    const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
+      role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar el perfil declarado del rol.",
+      skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+    assert.equal(delegation.role_profile.model, model, role);
+    assert.equal(delegation.role_profile.thinking, thinking, role);
+    assert.equal(delegation.model, model, role);
+    assert.equal(delegation.thinking, thinking, role);
+  }
+});
+
+test("roles:doctor informa la matriz y falla si un rol se queda sin modelo", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const healthy = await roleMatrixDoctor(data.root);
+  assert.equal(healthy.ok, true, healthy.errors.join("\n"));
+  for (const role of ROLE_IDS) {
+    for (const provider of PROVIDER_IDS) {
+      const [model, thinking] = APPROVED_MODEL_MATRIX[role][provider];
+      assert.equal(healthy.model_matrix[role][provider].model, model, `${provider}/${role}`);
+      assert.equal(healthy.model_matrix[role][provider].thinking, thinking, `${provider}/${role}`);
+    }
+  }
+  // Un mapeo ausente para un proveedor declarado es un error del doctor, no un
+  // hueco silencioso: el profile existiría y referenciaría su prompt igual.
+  const broken = await roleMatrixDoctor(data.root, {
+    profileFor: (provider, role) => {
+      const profile = providerRoleProfile(provider, role);
+      if (provider === "claude" && role === "debugger") return { ...profile, model: null, thinking: null, model_policy: "no-provider-mapping" };
+      return profile;
+    },
+  });
+  assert.equal(broken.ok, false);
+  assert.deepEqual(broken.errors, ["model matrix claude/debugger: el perfil no declara modelo y nivel de razonamiento"]);
+});
+
+test("profile faltante bloquea la sesión en READ_ONLY y nunca usa fallback silencioso", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await rm(join(data.root, ".Nilo", "profiles", "claude", "debugger.md"));
+  const doctor = await roleMatrixDoctor(data.root);
+  assert.equal(doctor.ok, false);
+  assert.match(doctor.errors.join("\n"), /claude profile ids|claude\/debugger/);
+  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "missing-debugger" });
+  assert.equal(session.status, "READ_ONLY");
+  assert.equal(session.role_matrix, "INVALID");
+});
+
+test("roles desconocidos, incluso con sufijo maintainer, no pueden reclamar trabajo", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "ROLE-001", goal: "Validar rechazo de rol no registrado", risk: "medium",
+    readSet: [], writeSet: ["src/**"], acceptance: ["Rol rechazado"], tests: [] });
+  await assert.rejects(claimWorkItem({ project: data.root, id: "ROLE-001", owner: "unknown", role: "shadow-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
+});
+
+test("migración completa una matriz legacy incompleta y luego es idempotente", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const retained = new Set(["product-designer", "frontend-developer", "security-adversary", "skill-curator"]);
+  for (const role of ROLE_IDS) {
+    if (!retained.has(role)) {
+      await rm(join(data.root, ".Nilo", "prompts", `${role}.md`), { force: true });
+      for (const provider of PROVIDER_IDS) await rm(join(data.root, ".Nilo", "profiles", provider, `${role}.md`), { force: true });
+    }
+  }
+  await rm(join(data.root, ".Nilo", "roles"), { recursive: true, force: true });
+  const preview = await applyUpgrade({ project: data.root });
+  assert.equal(preview.applied, false);
+  assert.ok(preview.actions.some((entry) => entry.path === ".Nilo/prompts/debugger.md" && entry.action === "create"));
+  const applied = await applyUpgrade({ project: data.root, apply: true });
+  assert.ok(applied.backup);
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+  assert.equal((await applyUpgrade({ project: data.root, apply: true })).idempotent, true);
+});
+
+test("cada prompt canónico declara el contrato y las prohibiciones de su rol", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const catalog = JSON.parse(await readFile(join(data.root, ".Nilo", "roles", "catalog.json"), "utf8"));
+  for (const role of ROLE_IDS) {
+    const prompt = await readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8");
+    assert.ok(prompt.includes(roleContractBlock(role)), `${role} no incluye su bloque de contrato`);
+    // No basta con que el bloque esté: debe llevar literalmente lo que el
+    // catálogo prohíbe, que es lo que antes vivía sólo en el JSON.
+    assert.ok(prompt.includes(catalog.roles[role].contract), `${role} no declara su contrato`);
+    for (const forbidden of catalog.roles[role].forbidden) {
+      assert.ok(prompt.includes(forbidden), `${role} no declara la prohibición ${forbidden}`);
+    }
+  }
+});
+
+test("roles:doctor detecta un prompt al que le quitaron o aflojaron el contrato", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const path = join(data.root, ".Nilo", "prompts", "developer.md");
+  const original = await readFile(path, "utf8");
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+
+  // Borrado del bloque completo.
+  await writeFile(path, original.split("## Contrato del rol")[0]);
+  const removed = await roleMatrixDoctor(data.root);
+  assert.equal(removed.ok, false);
+  assert.deepEqual(removed.errors, ["prompt developer: no declara el contrato del catálogo"]);
+
+  // Suavizado de una sola prohibición, dejando el resto intacto: el caso que
+  // una comprobación por existencia de archivo nunca vería.
+  await writeFile(path, original.replace("`silent test omission`", "`omisión de pruebas si urge`"));
+  const softened = await roleMatrixDoctor(data.root);
+  assert.equal(softened.ok, false);
+  assert.deepEqual(softened.errors, ["prompt developer: no declara el contrato del catálogo"]);
+
+  await writeFile(path, original);
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+});
+
+test("la migración inyecta el contrato en prompts legacy sin bloque", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const path = join(data.root, ".Nilo", "prompts", "auditor.md");
+  const legacy = (await readFile(path, "utf8")).split("## Contrato del rol")[0];
+  await writeFile(path, legacy);
+  assert.equal((await roleMatrixDoctor(data.root)).ok, false);
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+  assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
+});
+
+test("la matriz tiene 9 roles, incluye architect y no conserva los retirados", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  assert.equal(ROLE_IDS.length, 9);
+  assert.ok(ROLE_IDS.includes("architect"));
+  for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
+  // Ni prompts ni profiles quedan de un rol retirado.
+  const prompts = await idsIn(join(data.root, ".Nilo", "prompts"));
+  assert.deepEqual(prompts, [...ROLE_IDS].sort());
+  for (const provider of PROVIDER_IDS) {
+    assert.deepEqual(await idsIn(join(data.root, ".Nilo", "profiles", provider)), [...ROLE_IDS].sort());
+  }
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+});
+
+test("una delegación histórica a un rol retirado sigue siendo legible", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-HIST", goal: "Unit con historial previo a la fusión",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
+  const delegations = join(data.root, ".Nilo", "runtime", "agents", "delegations");
+  await mkdir(delegations, { recursive: true });
+  // Escrita por 2.1.6: el historial es inmutable y no puede volverse inválido.
+  await writeFile(join(delegations, "legacy.json"), JSON.stringify({
+    schema_version: "1.0.0", delegation_id: "legacy", session_id: session.session_id,
+    work_item_id: "UNIT-HIST", from_role: "orchestrator", to_role: "frontend-developer",
+    agent_id: "a1", mode: "background", objective: "implementar la vista previa",
+  }, null, 2));
+  const doctor = await agentRuntimeDoctor(data.root);
+  assert.deepEqual(doctor.errors, []);
+  // Pero ya no se puede crear una nueva.
+  await assert.rejects(() => createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-HIST",
+    role: "frontend-developer", agentId: "a2", objective: "implementar la vista previa",
+    skillDecision: { mode: "none", reason: "sin skill nueva para este cambio" } }), /Rol no delegable/);
+});
+
+test("harness-maintainer esta retirado en todas partes, no solo en consumidores", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  // Restringirlo al repositorio del producto no bastaba: mientras existiera,
+  // seguia siendo un rol capaz de escribir `.Nilo/**` entero. Su uso medido
+  // estaba 17 de 17 veces en proyectos consumidores.
+  assert.equal(ROLE_IDS.includes("harness-maintainer"), false);
+  assert.ok(RETIRED_ROLE_IDS.includes("harness-maintainer"));
+  await addWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnes desde este proyecto",
+    risk: "critical", readSet: [".Nilo/**"], writeSet: [".Nilo/**"], acceptance: ["ok"], tests: ["npm test"] });
+  await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
+    role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
+  // Ni siquiera en el repositorio del propio producto.
+  await mkdir(join(data.root, "src"), { recursive: true });
+  await writeFile(join(data.root, "src", "version.mjs"), "export const VERSION = \"0.0.0\";");
+  await mkdir(join(data.root, "test"), { recursive: true });
+  await writeFile(join(data.root, "test", "install.test.mjs"), "// marcador");
+  await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-cli" }, null, 2));
+  assert.equal(await isHarnessProductRepo(data.root), true);
+  await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
+    role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
+  // El trabajo sobre el arnes en su propio repositorio lo cubre developer: alli
+  // el codigo del Harness es el producto, y el alcance lo declara la unit.
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev", role: "developer", ttlSeconds: 60 });
+  assert.ok(claim.claim_id);
+});
+
+test("architect entrega una propuesta al orchestrator, nunca a auditoría", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem({ project: data.root, id: "UNIT-ARCH", goal: "Proponer stack para el modulo nuevo",
+    risk: "high", readSet: [".Nilo/docs/**"], writeSet: [".Nilo/docs/**"], acceptance: ["Propuesta con alternativas"], tests: ["npm test"] });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-ARCH", owner: "arch", role: "architect", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "UNIT-ARCH", role: "architect", outcome: "COMPLETED",
+    runId: "arch-1", agentId: "arch", reason: "propuesta entregada", evidence: [] });
+  const { item } = await getWorkItem(data.root, "UNIT-ARCH");
+  // Riesgo high mandaría un candidato a AWAITING_AUDIT; una propuesta no es un
+  // candidato, así que vuelve al propietario.
+  assert.equal(item.status, "AWAITING_ORCHESTRATOR");
+  assert.ok(claim.claim_id);
+});

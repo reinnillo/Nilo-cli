@@ -1,0 +1,128 @@
+import { access, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+
+export async function exists(path) {
+  try {
+    await access(path, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveProject(project = ".") {
+  const root = resolve(project);
+  if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
+  return realpath(root);
+}
+
+/** Resolve a user-supplied target only when it is the repository root itself. */
+export async function resolveRepositoryRoot(project = ".") {
+  const root = await resolveProject(project);
+  let current = root;
+  while (true) {
+    if (await exists(join(current, ".git"))) {
+      if (current !== root) throw new Error(`NILO_REPOSITORY_ROOT_REQUIRED: use ${current}`);
+      return current;
+    }
+    const parent = resolve(current, "..");
+    if (parent === current) break;
+    current = parent;
+  }
+  throw new Error("NILO_REPOSITORY_REQUIRED: --project debe ser la raíz de un repositorio Git");
+}
+
+export function safeRelativePath(path, label = "ruta") {
+  if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
+  const normalized = path.replaceAll("\\", "/");
+  if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
+    throw new Error(`${label} debe permanecer dentro del proyecto: ${path}`);
+  }
+  const resolved = resolve("/project", normalized);
+  const child = relative("/project", resolved);
+  if (child.startsWith("..") || isAbsolute(child)) throw new Error(`${label} sale del proyecto: ${path}`);
+  return child.split(sep).join("/");
+}
+
+export function scopedRelativePath(path, label = "ruta") {
+  if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
+  const normalized = path.replaceAll("\\", "/");
+  if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
+    throw new Error(`${label} debe ser relativa al proyecto o a su ecosistema: ${path}`);
+  }
+  return normalized;
+}
+
+export function underRoot(root, relativePath) {
+  const safe = safeRelativePath(relativePath);
+  const absolute = resolve(root, safe);
+  const child = relative(root, absolute);
+  if (child.startsWith("..") || isAbsolute(child)) throw new Error(`Ruta fuera del proyecto: ${relativePath}`);
+  return absolute;
+}
+
+// Resolve existing inputs before reading or executing them. Lexical checks alone
+// do not confine junctions and symlinks. A privileged broker must also prevent
+// concurrent link replacement; this check is not an OS sandbox.
+export async function confinedPath(root, path) {
+  const canonicalRoot = await realpath(root);
+  const absolute = await realpath(underRoot(canonicalRoot, path));
+  const child = relative(canonicalRoot, absolute);
+  if (child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child)) throw new Error(`SYMLINK-ESCAPE: ${path}`);
+  return absolute;
+}
+
+/**
+ * Vistas derivadas: el Harness las regenera del arbol en cada upgrade.
+ *
+ * Fijar su sha256 —en el manifest o como evidencia de un finding— es un error de
+ * categoria: el fichero cambia legitimamente y nada lo reestampa, asi que la
+ * comprobacion queda rota para siempre. Medido en produccion: un finding de
+ * `products/audit` fijo `.Nilo/work/index.json` como evidencia y dejo el
+ * proyecto en FAIL permanente, con la evidencia ya desactualizada antes incluso
+ * de que ninguna migracion la tocara.
+ */
+export const DERIVED_VIEW_PATHS = Object.freeze([".Nilo/work/index.json", ".Nilo/work/snapshot.json"]);
+
+export function isDerivedView(relativePath) {
+  return DERIVED_VIEW_PATHS.includes(String(relativePath).replaceAll("\\", "/"));
+}
+
+export function harnessPaths(root) {
+  const harness = join(root, ".Nilo");
+  return {
+    root,
+    harness,
+    config: join(harness, "config.json"),
+    current: join(harness, "CURRENT.json"),
+    handoff: join(harness, "HANDOFF.md"),
+    manifest: join(harness, "manifest.json"),
+    // 2.2.0: la unit vive dentro de la jerarquia. `legacyQueue` sobrevive solo
+    // para que la migracion sepa de donde leerla, y desaparece al aplicarla.
+    queue: join(harness, "work", "queue"),
+    legacyQueue: join(harness, "queue"),
+    work: join(harness, "work"),
+    workPlan: join(harness, "work", "work-plan.json"),
+    legacyWorkPlan: join(harness, "work-plan.json"),
+    workIndex: join(harness, "work", "index.json"),
+    initiatives: join(harness, "work", "initiatives"),
+    workSnapshot: join(harness, "work", "snapshot.json"),
+    sessions: join(harness, "sessions"),
+    runtime: join(harness, "runtime"),
+    storage: join(harness, "storage"),
+    claims: join(harness, "runtime", "claims"),
+    codeRuns: join(harness, "runtime", "code-runs"),
+    history: join(harness, "runtime", "history"),
+    findings: join(harness, "runtime", "findings"),
+    telemetry: join(harness, "runtime", "telemetry"),
+    validationEvidence: join(harness, "runtime", "quality", "evidence"),
+    security: join(harness, "runtime", "security"),
+    securityAuthorizations: join(harness, "runtime", "security", "authorizations"),
+    agents: join(harness, "runtime", "agents"),
+    capabilities: join(harness, "capabilities"),
+    capabilityRuntime: join(harness, "runtime", "capabilities"),
+    recovery: join(harness, "runtime", "recovery"),
+    locks: join(harness, "runtime", "locks"),
+  };
+}

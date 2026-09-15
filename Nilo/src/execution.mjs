@@ -1,0 +1,759 @@
+import { spawn } from "node:child_process";
+import { access, mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { candidate, git } from "./git.mjs";
+import { canonicalJson, readJson, sha256, writeJsonAtomic } from "./json.mjs";
+import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "./paths.mjs";
+import { requireExecutionClaim } from "./claims.mjs";
+import { authorizeOperation } from "./execution-policy.mjs";
+import { buildWorkspaceGraph, resolveScopePackage } from "./workspace-graph.mjs";
+import { readHarnessConfig } from "./install.mjs";
+
+const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
+const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
+const GENERATED_BINDING_ARTIFACTS = new Set([".Nilo/CURRENT.json", ".Nilo/HANDOFF.md", ".Nilo/context.lock.json", ".Nilo/runtime/**"]);
+const IMMUTABLE_IMAGE = /^(?:[a-z0-9._/-]+@)?sha256:[a-f0-9]{64}$/i;
+
+function executionPaths(root) {
+  const base = join(harnessPaths(root).runtime, "execution");
+  return { base, proposals: join(base, "proposals"), approvals: join(base, "approvals"), runs: join(base, "runs") };
+}
+
+export function parseCommand(command) {
+  if (typeof command !== "string" || !command.trim()) throw new Error("command debe ser texto no vacío");
+  if (/\r|\n|\0/.test(command)) throw new Error("command contiene controles no permitidos");
+  const tokens = [];
+  const pattern = /"((?:\\.|[^"\\])*)"|'([^']*)'|([^\s]+)/g;
+  let match;
+  let consumed = 0;
+  while ((match = pattern.exec(command))) {
+    if (command.slice(consumed, match.index).trim()) throw new Error("command contiene sintaxis no soportada");
+    const token = match[1] !== undefined ? match[1].replace(/\\"/g, '"') : match[2] !== undefined ? match[2] : match[3];
+    tokens.push(token);
+    consumed = pattern.lastIndex;
+  }
+  if (command.slice(consumed).trim() || !tokens.length) throw new Error("command no se pudo tokenizar");
+  return { executable: tokens[0], args: tokens.slice(1) };
+}
+
+async function resolveExecutable(executable, environment = process.env) {
+  if (isAbsolute(executable)) return executable;
+  if (executable.includes("/") || executable.includes("\\")) return resolve(executable);
+  const pathValue = environment.PATH ?? environment.Path ?? environment.path ?? "";
+  const extensions = process.platform === "win32"
+    ? (environment.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];
+  for (const directory of pathValue.split(delimiter).filter(Boolean)) {
+    for (const extension of extensions) {
+      const candidatePath = join(directory, extname(executable) ? executable : `${executable}${extension.toLowerCase()}`);
+      try { await access(candidatePath, constants.X_OK); return candidatePath; } catch {}
+      if (process.platform === "win32") {
+        const upper = join(directory, extname(executable) ? executable : `${executable}${extension.toUpperCase()}`);
+        try { await access(upper, constants.F_OK); return upper; } catch {}
+      }
+    }
+  }
+  throw new Error(`ejecutable no resuelto: ${executable}`);
+}
+
+function isWindowsNpmShim(requested, executable) {
+  return process.platform === "win32"
+    && /^npm(?:\.cmd)?$/i.test(basename(requested))
+    && /^npm\.cmd$/i.test(basename(executable));
+}
+
+async function executableBinding(requested, executable, environment) {
+  if (!isWindowsNpmShim(requested, executable)) {
+    const bytes = await readFile(executable).catch(() => null);
+    return { executable, executable_sha256: bytes ? sha256(bytes) : null };
+  }
+  // Un .cmd requiere cmd.exe para interpretarse. Para npm no abrimos ese shell:
+  // reproducimos únicamente el launcher conocido y ligamos sus dos ejecutables
+  // reales a la aprobación. Cualquier otro .cmd conserva el comportamiento
+  // anterior y nunca se interpreta implícitamente.
+  const npmCli = join(dirname(executable), "node_modules", "npm", "bin", "npm-cli.js");
+  const siblingNode = join(dirname(executable), "node.exe");
+  let nodeExecutable;
+  try { await access(siblingNode, constants.F_OK); nodeExecutable = siblingNode; }
+  catch { nodeExecutable = await resolveExecutable("node", environment); }
+  const [nodeBytes, npmCliBytes] = await Promise.all([readFile(nodeExecutable), readFile(npmCli)]);
+  return {
+    executable: nodeExecutable,
+    executable_sha256: sha256(nodeBytes),
+    npm_cli: { path: npmCli, sha256: sha256(npmCliBytes), shim: executable },
+  };
+}
+
+async function projectNiloBinding(root, requested, environment) {
+  // `nilo` es el único nombre de producto que puede resolverse desde el
+  // checkout. Cualquier alias conserva la resolución normal por PATH.
+  if (requested !== "nilo") return null;
+  let manifest;
+  try { manifest = await readJson(join(root, "package.json")); }
+  catch { throw new Error("NILO-PROJECT-BIN-INVALID"); }
+  const declared = manifest?.bin?.nilo;
+  if (typeof declared !== "string" || !declared.trim()) throw new Error("NILO-PROJECT-BIN-INVALID");
+  let relativeBin;
+  try { relativeBin = safeRelativePath(declared.trim(), "package.json bin.nilo"); }
+  catch { throw new Error("NILO-PROJECT-BIN-OUTSIDE-PROJECT"); }
+  if (!relativeBin) throw new Error("NILO-PROJECT-BIN-INVALID");
+  let path;
+  try { path = await confinedPath(root, relativeBin); }
+  catch { throw new Error("NILO-PROJECT-BIN-OUTSIDE-PROJECT"); }
+  const info = await stat(path);
+  if (!info.isFile()) throw new Error("NILO-PROJECT-BIN-INVALID");
+  const node = await resolveExecutable("node", environment);
+  const [nodeBytes, binBytes] = await Promise.all([readFile(node), readFile(path)]);
+  return {
+    executable: node,
+    executable_sha256: sha256(nodeBytes),
+    nilo_cli: { path, sha256: sha256(binBytes) },
+  };
+}
+
+function sanitizedEnvironment(allowlist = []) {
+  const allowed = new Set([...MINIMUM_ENVIRONMENT, ...allowlist]);
+  const allowedFolded = new Set([...allowed].map((key) => process.platform === "win32" ? key.toLowerCase() : key));
+  const environment = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const comparable = process.platform === "win32" ? key.toLowerCase() : key;
+    if (allowedFolded.has(comparable) && value !== undefined) environment[key] = value;
+  }
+  environment.HARNESS_EXECUTION = "governed";
+  return environment;
+}
+
+async function operationFromCommand(root, id, command, options = {}) {
+  const parsed = parseCommand(command);
+  const environment = sanitizedEnvironment(options.environment_allowlist ?? []);
+  const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
+  const resolvedExecutable = projectBinding?.executable ?? await resolveExecutable(parsed.executable, environment);
+  const binding = projectBinding ?? await executableBinding(parsed.executable, resolvedExecutable, environment);
+  const cwd = safeRelativePath(options.cwd ?? ".", "cwd") || ".";
+  await confinedPath(root, cwd);
+  const networkPolicy = options.network_policy ?? "deny";
+  if (!NETWORK_POLICIES.has(networkPolicy)) throw new Error(`network_policy inválida: ${networkPolicy}`);
+  return {
+    id,
+    requested_executable: parsed.executable,
+    ...binding,
+    args: parsed.args,
+    cwd,
+    environment_allowlist: [...new Set(options.environment_allowlist ?? [])].sort(),
+    environment_sha256: sha256(environment),
+    execution_class: options.execution_class ?? "local",
+    connector_id: options.connector_id ?? null,
+    operation_id: options.operation_id ?? null,
+    target: options.target ?? null,
+    network_policy: networkPolicy,
+    network_allowlist: [...new Set(options.network_allowlist ?? [])].sort(),
+    shell: false,
+  };
+}
+
+function releaseRepository(remoteUrl) {
+  const normalized = remoteUrl.replace(/\/$/, "").replace(/\.git$/, "");
+  const match = normalized.match(/(?:[:/])([^/:]+\/[^/:]+)$/);
+  if (!match) throw new Error("RELEASE-REMOTE-REPOSITORY-INVALID");
+  return match[1];
+}
+
+function optionValue(args, option) {
+  const index = args.indexOf(option);
+  return index >= 0 ? args[index + 1] : null;
+}
+
+function releaseBinding(root, operation, candidateBinding) {
+  const executable = basename(operation.requested_executable ?? operation.executable).replace(/\.(?:exe|cmd|bat)$/i, "").toLowerCase();
+  if (executable === "git" && operation.args[0] === "tag") {
+    return { kind: "git-tag", tag: operation.args[2], commit_sha: operation.args[3] };
+  }
+  if (executable === "git" && operation.args[0] === "push") {
+    const remote = operation.args[1];
+    const refspec = operation.args[2] ?? "";
+    const tag = /^refs\/tags\/(v[^:]+):refs\/tags\/\1$/.exec(refspec)?.[1] ?? null;
+    return { kind: "git-push-tag", tag, commit_sha: candidateBinding.commit_sha, remote, remote_url: git(root, ["remote", "get-url", remote]) };
+  }
+  if (executable === "gh" && operation.args[0] === "release" && operation.args[1] === "create") {
+    const remote = "origin";
+    const remoteUrl = git(root, ["remote", "get-url", remote]);
+    return { kind: "github-release", tag: operation.args[2], commit_sha: optionValue(operation.args, "--target"), remote,
+      remote_url: remoteUrl, repository: releaseRepository(remoteUrl) };
+  }
+  return null;
+}
+
+export function gitBinding(root) {
+  const current = candidate(root);
+  const exclusions = [...GENERATED_BINDING_ARTIFACTS].map((path) => `:(exclude)${path}`);
+  const scope = ["--", ".", ...exclusions];
+  const status = git(root, ["status", "--porcelain=v1", ...scope], { optional: true }) ?? "";
+  const tracked = git(root, ["diff", "--binary", "--no-ext-diff", ...scope], { optional: true }) ?? "";
+  const staged = git(root, ["diff", "--cached", "--binary", "--no-ext-diff", ...scope], { optional: true }) ?? "";
+  const untrackedOutput = git(root, ["ls-files", "--others", "--exclude-standard", ...scope], { optional: true }) ?? "";
+  const untrackedPaths = untrackedOutput ? untrackedOutput.split(/\r?\n/).filter(Boolean) : [];
+  if (untrackedPaths.length > 1000) throw new Error("working tree excede el límite de 1000 archivos no rastreados");
+  const untracked = untrackedPaths.map((path) => ({ path, sha256: git(root, ["hash-object", "--", path]) }));
+  return { ...current, working_tree_sha256: sha256({ status, tracked, staged, untracked }) };
+}
+
+function dockerConfig(config) {
+  const value = config?.execution?.runners?.docker;
+  if (!value?.enabled) throw new Error("DOCKER-RUNNER-DISABLED");
+  if (!IMMUTABLE_IMAGE.test(value.image ?? "")) throw new Error("DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST");
+  return value;
+}
+
+function containerExecutable(operation) {
+  const requested = operation.requested_executable ?? operation.executable;
+  if (requested.includes("/") || requested.includes("\\") || isAbsolute(requested)) {
+    throw new Error("DOCKER-RUNNER-REQUIRES-PORTABLE-EXECUTABLE");
+  }
+  return requested.replace(/\.(cmd|bat|exe|ps1)$/i, "");
+}
+
+export function buildDockerInvocation(config, operation, root) {
+  const runner = dockerConfig(config);
+  const cwd = safeRelativePath(operation.cwd ?? ".", "cwd") || ".";
+  const workspace = resolve(root);
+  const containerCwd = cwd === "." ? "/workspace" : `/workspace/${cwd.replaceAll("\\", "/")}`;
+  const args = ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+    "--security-opt", "no-new-privileges", "--pids-limit", String(runner.pids),
+    "--memory", `${runner.memory_mb}m`, "--cpus", String(runner.cpus), "--user", runner.user,
+    "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`,
+    "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`, "--workdir", containerCwd,
+    runner.image, containerExecutable(operation), ...operation.args];
+  return { executable: runner.executable, args, cwd: workspace, shell: false, image: runner.image,
+    limits: { cpus: runner.cpus, memory_mb: runner.memory_mb, pids: runner.pids, tmpfs_mb: runner.tmpfs_mb } };
+}
+
+function invokeDocker(executable, args, options = {}) {
+  return new Promise((resolvePromise) => {
+    const startedAt = new Date().toISOString();
+    const child = spawn(executable, args, { cwd: options.cwd, shell: false, windowsHide: true,
+      env: sanitizedEnvironment([]) });
+    let stdout = ""; let stderr = "";
+    child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
+    child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
+    child.on("error", (error) => resolvePromise({ exit_code: -1, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString() }));
+    child.on("close", (code) => resolvePromise({ exit_code: code ?? -1, stdout, stderr, started_at: startedAt, finished_at: new Date().toISOString() }));
+  });
+}
+
+// Flags que meterían credenciales del host dentro del contenedor.
+const CREDENTIAL_FLAGS = new Set(["--env", "-e", "--env-file"]);
+
+/**
+ * Capacidades de aislamiento **leídas de la invocación real**, no declaradas.
+ *
+ * `authorizeOperation` concede el carril `unit-local-isolated` a un runner que
+ * declare `enforces_network`, `isolates_credentials` y `confines_workspace`. El
+ * runner docker sólo declaraba la primera desde que ese gate entró en 2.1.0, así
+ * que `quality:run --execution-runner docker` caía a `verifyAuthorityGrant` y
+ * moría con `EXTERNAL-AUTHORITY-REQUIRED`; la CLI no expone `--grant`, de modo
+ * que no había vía soportada de ejecutarlo.
+ *
+ * Declararlas a mano habría sido una aserción de confianza sin respaldo, que es
+ * la clase de agujero que cerró el gate de cobertura. Aquí se calculan
+ * escaneando el vector de argumentos que produce `buildDockerInvocation`: si
+ * alguien añade un `--env`, quita `--network none` o deja de montar el
+ * workspace en sólo lectura, la capacidad correspondiente pasa a `false` sola y
+ * el runner vuelve a exigir autoridad externa.
+ */
+export function dockerInvocationCapabilities({ args, image }) {
+  // Sólo las flags de docker, nunca los argumentos del comando del contenedor:
+  // el `-e` de `node -e "..."` no es el `--env` de docker, y confundirlos hacía
+  // que una corrida legítima fallara cerrada.
+  const boundary = args.indexOf(image);
+  if (boundary === -1) throw new Error("DOCKER-INVOCATION-IMAGE-NOT-FOUND");
+  const flags = args.slice(0, boundary);
+  const valueAfter = (flag) => { const index = flags.indexOf(flag); return index === -1 ? null : flags[index + 1] ?? null; };
+  const mount = valueAfter("--mount") ?? "";
+  const workdir = valueAfter("--workdir") ?? "";
+  const networkNone = valueAfter("--network") === "none";
+  return {
+    enforces_network: networkNone,
+    // Sin --env/--env-file no entra ninguna credencial, y sin red no puede ir a
+    // buscarla a un metadata service.
+    isolates_credentials: networkNone && !flags.some((flag) => CREDENTIAL_FLAGS.has(flag)),
+    confines_workspace: flags.includes("--read-only")
+      && /(^|,)type=bind(,|$)/.test(mount) && /(^|,)dst=\/workspace(,|$)/.test(mount) && /(^|,)readonly(,|$)/.test(mount)
+      && (workdir === "/workspace" || workdir.startsWith("/workspace/")),
+  };
+}
+
+// Invocación representativa para leer las capacidades antes de tener operación.
+const CAPABILITY_PROBE = Object.freeze({ executable: "node", requested_executable: "node", args: [], cwd: ".", network_policy: "deny" });
+
+export function createDockerQualityRunner(config, { invoke = invokeDocker, buildInvocation = buildDockerInvocation } = {}) {
+  const runner = dockerConfig(config);
+  const capabilities = dockerInvocationCapabilities(buildInvocation(config, CAPABILITY_PROBE, "."));
+  return {
+    name: "docker", ...capabilities,
+    async run(operation, root) {
+      if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
+      const invocation = buildInvocation(config, operation, root);
+      // La invocación real puede diferir de la sonda; una capacidad declarada
+      // que esta corrida no cumple falla cerrado en vez de firmar un recibo.
+      const observed = dockerInvocationCapabilities(invocation);
+      const regressed = Object.keys(capabilities).filter((name) => capabilities[name] && !observed[name]);
+      if (regressed.length) throw new Error(`DOCKER-RUNNER-CAPABILITY-REGRESSION: ${regressed.sort().join(", ")}`);
+      const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: root, shell: false });
+      const imageId = inspected.stdout.trim();
+      if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
+      const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
+      return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
+        image_id: imageId, capabilities: observed, network: "none", shell: false, rootfs_read_only: true, workspace_read_only: true,
+        cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
+        limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
+    },
+  };
+}
+
+export async function configuredQualityRunner(project, name, options = {}) {
+  if (!name) return null;
+  if (name !== "docker") throw new Error(`execution runner desconocido: ${name}`);
+  return createDockerQualityRunner(await readHarnessConfig(project), options);
+}
+
+export async function createExecutionProposal({ project = ".", workItemId, command, cwd = ".", networkPolicy = "deny",
+  networkAllowlist = [], environmentAllowlist = [], expiresInSeconds = 900, claimId, owner,
+  executionClass = "local", connectorId, operationId, target } = {}) {
+  const root = await resolveProject(project);
+  if (!workItemId?.trim()) throw new Error("execution:plan requiere --work-item-id");
+  await requireExecutionClaim(root, workItemId, { claimId, owner });
+  if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > 86400) throw new Error("expires-in debe estar entre 60 y 86400");
+  const operation = await operationFromCommand(root, "command", command, { cwd, network_policy: networkPolicy,
+    network_allowlist: networkAllowlist, environment_allowlist: environmentAllowlist,
+    execution_class: executionClass, connector_id: connectorId, operation_id: operationId, target });
+  const candidateBinding = gitBinding(root);
+  if (executionClass === "release") operation.release_binding = releaseBinding(root, operation, candidateBinding);
+  const createdAt = new Date();
+  const body = { schema_version: "2.0.0", proposal_id: randomUUID(), project: root, work_item_id: workItemId,
+    candidate: candidateBinding, claim_id: claimId, owner, operation, created_at: createdAt.toISOString(),
+    expires_at: new Date(createdAt.getTime() + expiresInSeconds * 1000).toISOString(), status: "PROPOSED" };
+  const proposal = { ...body, proposal_sha256: sha256(body) };
+  const paths = executionPaths(root);
+  const path = join(paths.proposals, `${proposal.proposal_id}.json`);
+  await writeJsonAtomic(path, proposal);
+  return { ...proposal, path: relative(root, path).replaceAll("\\", "/") };
+}
+
+function verifyProposalHash(proposal) {
+  const { proposal_sha256, ...body } = proposal;
+  if (sha256(body) !== proposal_sha256) throw new Error("execution proposal modificada");
+}
+
+export async function approveExecutionProposal({ project = ".", proposal, approvedBy, apply = false,
+  allowUnrestrictedNetwork = false, allowUnisolatedLocal = false } = {}) {
+  if (!proposal) throw new Error("execution:approve requiere --proposal");
+  if (!approvedBy?.trim()) throw new Error("execution:approve requiere --approved-by");
+  const root = await resolveProject(project);
+  const proposalPath = underRoot(root, safeRelativePath(proposal, "proposal"));
+  const value = await readJson(proposalPath);
+  verifyProposalHash(value);
+  if (Date.parse(value.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
+  if (value.operation.network_policy === "unrestricted" && !allowUnrestrictedNetwork) {
+    throw new Error("network unrestricted requiere --allow-unrestricted-network");
+  }
+  if (allowUnisolatedLocal && value.operation.execution_class !== "local") {
+    throw new Error("UNISOLATED-LOCAL-ONLY-FOR-LOCAL-CLASS");
+  }
+  const body = { schema_version: "2.1.0", approval_id: randomUUID(), proposal_id: value.proposal_id,
+    proposal_sha256: value.proposal_sha256, approved_by: approvedBy.trim(), approved_at: new Date().toISOString(),
+    expires_at: value.expires_at, single_use: true, network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
+    // El propietario acepta que esta corrida no tendra aislamiento demostrable.
+    unisolated_local: allowUnisolatedLocal === true,
+    status: "APPROVED", used_at: null, run_id: null };
+  const approval = { ...body, approval_sha256: sha256(body) };
+  if (!apply) return { applied: false, approval };
+  const path = join(executionPaths(root).approvals, `${approval.approval_id}.json`);
+  await writeJsonAtomic(path, approval);
+  return { applied: true, ...approval, path: relative(root, path).replaceAll("\\", "/") };
+}
+
+/**
+ * La politica que el propietario concedio en la aprobacion, leida antes de
+ * autorizar. La validacion completa sigue ocurriendo dentro del lock; esto solo
+ * responde "¿acepto el propietario ejecutar sin aislamiento demostrable?".
+ */
+function ownerPolicyFrom(approval) {
+  return { unisolated_local: approval?.unisolated_local === true };
+}
+
+function verifyApprovalHash(approval) {
+  const { approval_sha256, ...body } = approval;
+  if (sha256(body) !== approval_sha256) throw new Error("execution approval modificada");
+}
+
+async function rejectOrReconcileApproval(path, approval, label) {
+  if (new Set(["RESERVED", "EXECUTING"]).has(approval.status)) {
+    await transitionApproval(path, approval, "FAILED_UNCERTAIN", {
+      reconciled_at: new Date().toISOString(), failed_at: new Date().toISOString(),
+      failure: "previous execution ended without a durable terminal result",
+    });
+  }
+  throw new Error(`${label} ya consumida o reservada (${approval.status})`);
+}
+
+async function acquireApprovalLock(approvalPath) {
+  const lockPath = `${approvalPath}.lock`;
+  try {
+    const handle = await open(lockPath, "wx", 0o600);
+    return { handle, lockPath };
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("approval ya está en uso");
+    throw error;
+  }
+}
+
+async function releaseApprovalLock(lock) {
+  if (!lock) return;
+  await lock.handle.close().catch(() => {});
+  await rm(lock.lockPath, { force: true });
+}
+
+async function verifyExecutable(operation, root) {
+  if (!operation.environment_sha256 || operation.environment_sha256 !== sha256(sanitizedEnvironment(operation.environment_allowlist))) throw new Error("EXECUTION-ENVIRONMENT-DRIFT");
+  if (!operation.executable_sha256) return;
+  const digest = sha256(await readFile(operation.executable));
+  if (digest !== operation.executable_sha256) throw new Error(`ejecutable cambió: ${operation.executable}`);
+  if (operation.npm_cli) {
+    if (!isWindowsNpmShim(operation.requested_executable, operation.npm_cli.shim)
+      || resolve(operation.npm_cli.path) !== resolve(join(dirname(operation.npm_cli.shim), "node_modules", "npm", "bin", "npm-cli.js"))
+      || basename(operation.executable).toLowerCase() !== "node.exe"
+      || typeof operation.npm_cli.sha256 !== "string") throw new Error("EXECUTION-NPM-BINDING-INVALID");
+    const npmCliDigest = sha256(await readFile(operation.npm_cli.path));
+    if (npmCliDigest !== operation.npm_cli.sha256) throw new Error(`npm-cli.js cambió: ${operation.npm_cli.path}`);
+  }
+  if (operation.nilo_cli) {
+    if (operation.requested_executable !== "nilo" || operation.npm_cli
+      || typeof operation.nilo_cli.path !== "string" || typeof operation.nilo_cli.sha256 !== "string") {
+      throw new Error("EXECUTION-NILO-BINDING-INVALID");
+    }
+    let path;
+    try { path = await confinedPath(root, relative(root, operation.nilo_cli.path)); }
+    catch { throw new Error("EXECUTION-NILO-BINDING-OUTSIDE-PROJECT"); }
+    if (resolve(path) !== resolve(operation.nilo_cli.path) || !(await stat(path)).isFile()) throw new Error("EXECUTION-NILO-BINDING-INVALID");
+    const digest = sha256(await readFile(path));
+    if (digest !== operation.nilo_cli.sha256) throw new Error(`nilo local cambió: ${operation.nilo_cli.path}`);
+  }
+}
+
+function localInvocation(operation) {
+  if (operation.nilo_cli) return { executable: operation.executable, args: [operation.nilo_cli.path, ...operation.args] };
+  if (!operation.npm_cli) return { executable: operation.executable, args: operation.args };
+  if (!isWindowsNpmShim(operation.requested_executable, operation.npm_cli.shim)) {
+    throw new Error("EXECUTION-NPM-BINDING-INVALID");
+  }
+  return { executable: operation.executable, args: [operation.npm_cli.path, ...operation.args] };
+}
+
+function operationForRunner(operation, runner) {
+  if (runner?.name === "docker") return operation;
+  return { ...operation, ...localInvocation(operation) };
+}
+
+function spawnCaptured(operation, root, { networkOverride, runner } = {}) {
+  if (operation.network_policy === "unrestricted" && networkOverride !== "unrestricted") {
+    throw new Error("network unrestricted no fue aprobada");
+  }
+  if (runner?.enforces_network) return runner.run(operationForRunner(operation, runner), root);
+  const enforcement = operation.network_policy === "unrestricted" || networkOverride === "unrestricted"
+    ? { network_enforced: false, network_policy: "unrestricted", status: "NOT-REQUESTED" }
+    : { network_enforced: false, network_policy: operation.network_policy, status: "UNVERIFIED",
+      warning: "network enforcement was not verified; local process was allowed by explicit owner policy" };
+  return new Promise((resolvePromise) => {
+    const startedAt = new Date().toISOString();
+    const invocation = localInvocation(operation);
+    const child = spawn(invocation.executable, invocation.args, { cwd: underRoot(root, operation.cwd), shell: false,
+      windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist) });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
+    child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
+    child.on("error", (error) => resolvePromise({ exit_code: -1, stdout, stderr: error.message, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
+    child.on("close", (code) => resolvePromise({ exit_code: code ?? -1, stdout, stderr, started_at: startedAt, finished_at: new Date().toISOString(), enforcement }));
+  });
+}
+
+function spawnChild(operation, root, { networkOverride, runner } = {}) {
+  if (runner?.enforces_network && runner.spawn) return runner.spawn(operationForRunner(operation, runner), root);
+  if (runner?.enforces_network) throw new Error("RUNNER-SERVICE-UNSUPPORTED");
+  if (operation.network_policy === "unrestricted" && networkOverride !== "unrestricted") throw new Error("network unrestricted no fue aprobada");
+  const invocation = localInvocation(operation);
+  return spawn(invocation.executable, invocation.args, { cwd: underRoot(root, operation.cwd), shell: false,
+    windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist), stdio: "ignore" });
+}
+
+export async function runExecutionProposal({ project = ".", proposal, approval, apply = false, runner, grant, authority } = {}) {
+  if (!apply) throw new Error("execution:run requiere --apply");
+  const root = await resolveProject(project);
+  const proposalValue = await readJson(await confinedPath(root, safeRelativePath(proposal, "proposal")));
+  verifyProposalHash(proposalValue);
+  if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
+  if (proposalValue.project !== root) throw new Error("EXECUTION-PROJECT-MISMATCH");
+  // La concesion del propietario decide si hay carril sin aislamiento, asi que se
+  // lee antes de autorizar. La verificacion completa de la approval sigue estando
+  // mas abajo, dentro del lock.
+  const ownerPolicy = approval
+    ? ownerPolicyFrom(await readJson(underRoot(root, safeRelativePath(approval, "approval"))))
+    : null;
+  const authorization = await authorizeOperation({ root, workItemId: proposalValue.work_item_id, claimId: proposalValue.claim_id,
+    owner: proposalValue.owner, operation: proposalValue.operation, runner, envelope: grant, authority, candidate: proposalValue.candidate, ownerPolicy });
+  if (!approval) {
+    if (["sensitive", "release"].includes(proposalValue.operation.execution_class)) throw new Error("EXECUTION-SINGLE-USE-APPROVAL-REQUIRED");
+    await verifyExecutable(proposalValue.operation, root);
+    const result = await spawnCaptured(proposalValue.operation, root, { runner });
+    const run = { schema_version: "2.1.0", run_id: randomUUID(), proposal_id: proposalValue.proposal_id, authorization,
+      result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
+    await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), run);
+    return run;
+  }
+  const approvalPath = underRoot(root, safeRelativePath(approval, "approval"));
+  const lock = await acquireApprovalLock(approvalPath);
+  try {
+    const approvalValue = await readJson(approvalPath);
+    verifyProposalHash(proposalValue); verifyApprovalHash(approvalValue);
+    if (approvalValue.proposal_sha256 !== proposalValue.proposal_sha256) throw new Error("approval no corresponde a proposal");
+    if (approvalValue.status !== "APPROVED" || approvalValue.used_at) await rejectOrReconcileApproval(approvalPath, approvalValue, "approval");
+    if (Date.parse(approvalValue.expires_at) <= Date.now()) throw new Error("approval expirada");
+    if (canonicalJson(gitBinding(root)) !== canonicalJson(proposalValue.candidate)) throw new Error("candidato o working tree cambió");
+    await verifyExecutable(proposalValue.operation, root);
+    const runId = randomUUID();
+    let current = await transitionApproval(approvalPath, approvalValue, "RESERVED", {
+      run_id: runId, reserved_at: new Date().toISOString(), used_at: new Date().toISOString(),
+    });
+    try {
+      current = await transitionApproval(approvalPath, current, "EXECUTING", { execution_started_at: new Date().toISOString() });
+      if (proposalValue.operation.execution_class === "sensitive") await authority.consumeGrant(authorization.grant_id);
+      const result = await spawnCaptured(proposalValue.operation, root, { networkOverride: current.network_override, runner });
+      const run = { schema_version: "2.0.1", run_id: runId, proposal_id: proposalValue.proposal_id,
+        approval_id: current.approval_id, authorization, result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
+      await writeJsonAtomic(join(executionPaths(root).runs, `${runId}.json`), run);
+      await transitionApproval(approvalPath, current, "CONSUMED", { completed_at: new Date().toISOString() });
+      return run;
+    } catch (error) {
+      await transitionApproval(approvalPath, current, "FAILED_UNCERTAIN", {
+        failed_at: new Date().toISOString(), failure: "execution result unavailable or uncertain",
+      }).catch(() => {});
+      throw error;
+    }
+  } finally { await releaseApprovalLock(lock); }
+}
+
+async function transitionApproval(path, approval, status, fields = {}) {
+  const next = { ...approval, ...fields, status };
+  delete next.approval_sha256;
+  next.approval_sha256 = sha256(next);
+  await writeJsonAtomic(path, next);
+  return next;
+}
+
+export async function executionDoctor(project = ".") {
+  const root = await resolveProject(project);
+  const paths = executionPaths(root);
+  const errors = [];
+  const warnings = [];
+  let proposals = 0;
+  let approvals = 0;
+  for (const [directory, kind] of [[paths.proposals, "proposal"], [paths.approvals, "approval"]]) {
+    if (!(await exists(directory))) continue;
+    for (const name of await readdir(directory)) {
+      if (!name.endsWith(".json")) continue;
+      try {
+        const value = await readJson(join(directory, name));
+        if (kind === "proposal") { verifyProposalHash(value); proposals += 1; }
+        else { verifyApprovalHash(value); approvals += 1; }
+      } catch (error) { errors.push(`${kind} ${name}: ${error.message}`); }
+    }
+  }
+  warnings.push("network deny/loopback/allowlist sin runner verificable se ejecuta localmente y el recibo declara network_enforced=false");
+  return { ok: errors.length === 0, mode: "approval-required", proposals, approvals, errors, warnings };
+}
+
+function validationsInPlan(plan) {
+  const values = [...(plan.required ?? []), ...(plan.recommended ?? []), ...(plan.prohibited_unless_justified ?? [])];
+  return [...new Map(values.map((entry) => [entry.id, entry])).values()];
+}
+
+const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const LIFECYCLE_SCRIPTS = new Set(["test", "start", "stop", "restart"]);
+const WORKSPACE_FLAGS = [/^--workspace(=|$)/, /^--workspaces$/, /^-w$/, /^--filter(=|$)/, /^--recursive$/, /^-r$/];
+
+function runnerName(executable) {
+  const base = executable.split(/[\\/]/).pop() ?? executable;
+  return base.toLowerCase().replace(/\.(cmd|bat|exe|ps1)$/, "");
+}
+
+export function packageScriptTarget(command) {
+  let parsed;
+  try { parsed = parseCommand(command); } catch { return null; }
+  if (!SCRIPT_RUNNERS.has(runnerName(parsed.executable))) return null;
+  if (parsed.args.some((arg) => WORKSPACE_FLAGS.some((pattern) => pattern.test(arg)))) return { workspace_run: true, script: null };
+  const positional = parsed.args.filter((arg) => !arg.startsWith("-"));
+  if (!positional.length) return null;
+  if (positional[0] === "run" || positional[0] === "run-script") {
+    return positional[1] ? { workspace_run: false, script: positional[1] } : null;
+  }
+  if (LIFECYCLE_SCRIPTS.has(positional[0])) return { workspace_run: false, script: positional[0] };
+  return null;
+}
+
+async function definesScript(root, directory, script) {
+  const path = join(underRoot(root, directory), "package.json");
+  if (!(await exists(path))) return false;
+  try {
+    const manifest = await readJson(path);
+    return typeof manifest?.scripts?.[script] === "string";
+  } catch { return false; }
+}
+
+async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: declared, command }) {
+  if (typeof declared === "string" && declared.trim()) {
+    const path = safeRelativePath(declared.trim(), "cwd") || ".";
+    if (path !== "." && !(await exists(underRoot(root, path)))) throw new Error(`${id}: cwd declarado no existe (${declared})`);
+    return path;
+  }
+  const scoped = resolveScopePackage(workspaceGraph, scope);
+  const raw = scoped?.path ?? (typeof scope === "string" ? scope.trim() : "");
+  const candidatePath = raw && !raw.includes(",") ? safeRelativePath(raw, "cwd") || "." : ".";
+  if (candidatePath === "." || !(await exists(underRoot(root, candidatePath)))) return ".";
+  const target = packageScriptTarget(command);
+  if (!target) return candidatePath;
+  if (target.workspace_run) return ".";
+  if (await definesScript(root, candidatePath, target.script)) return candidatePath;
+  if (await definesScript(root, ".", target.script)) return ".";
+  return candidatePath;
+}
+
+export async function approveQualityExecution({ project = ".", qualityPlan, approvedBy, apply = false,
+  expiresInSeconds = 900, allowUnrestrictedNetwork = false, allowUnisolatedLocal = false, claimId, owner } = {}) {
+  if (!qualityPlan) throw new Error("quality:approve requiere --quality-plan");
+  if (!approvedBy?.trim()) throw new Error("quality:approve requiere --approved-by");
+  const root = await resolveProject(project);
+  const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
+  const planBytes = await readFile(planPath);
+  const plan = JSON.parse(planBytes.toString("utf8"));
+  await requireExecutionClaim(root, plan.work_item_id, { claimId, owner });
+  if (plan.status !== "READY") throw new Error("QUALITY-CONFIGURATION-REQUIRED");
+  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error("QUALITY-HEAD-MISMATCH");
+  const operations = [];
+  const workspaceGraph = await buildWorkspaceGraph(root);
+  for (const validation of validationsInPlan(plan)) {
+    const cwdFor = (command) => resolveOperationCwd(root, workspaceGraph, { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd, command });
+    operations.push(await operationFromCommand(root, `validation:${validation.id}`, validation.command, {
+      cwd: await cwdFor(validation.command), network_policy: validation.network_policy ?? "deny",
+      network_allowlist: validation.network_allowlist ?? [], environment_allowlist: validation.environment_allowlist ?? [],
+    }));
+    if (validation.service) {
+      const service = validation.service;
+      if (!operations.some((entry) => entry.id === `service:${service.id}:start`)) {
+        operations.push(await operationFromCommand(root, `service:${service.id}:start`, service.start_command, {
+          cwd: await cwdFor(service.start_command), network_policy: service.network_policy ?? "loopback" }));
+      }
+      if (service.stop_command && !operations.some((entry) => entry.id === `service:${service.id}:stop`)) {
+        operations.push(await operationFromCommand(root, `service:${service.id}:stop`, service.stop_command, {
+          cwd: await cwdFor(service.stop_command), network_policy: service.network_policy ?? "loopback" }));
+      }
+    }
+  }
+  const approvedAt = new Date();
+  const body = { schema_version: "2.1.0", approval_id: randomUUID(), kind: "QUALITY-PLAN", work_item_id: plan.work_item_id,
+    quality_plan: relative(root, planPath).replaceAll("\\", "/"), quality_plan_sha256: sha256(planBytes), candidate: gitBinding(root),
+    claim_id: claimId, owner, operations, approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
+    expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString(),
+    network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
+    unisolated_local: allowUnisolatedLocal === true, single_use: true, status: "APPROVED", used_at: null, run_id: null };
+  const approval = { ...body, approval_sha256: sha256(body) };
+  if (!apply) return { applied: false, approval };
+  const path = join(executionPaths(root).approvals, `${approval.approval_id}.json`);
+  await writeJsonAtomic(path, approval);
+  return { applied: true, ...approval, path: relative(root, path).replaceAll("\\", "/") };
+}
+
+export async function loadQualityExecutionApproval({ project = ".", qualityPlan, executionApproval, runId, runner, grant, authority, claimId, owner } = {}) {
+  const root = await resolveProject(project);
+  if (!executionApproval) {
+    const { approval } = await approveQualityExecution({ project: root, qualityPlan, approvedBy: "unit-policy", claimId, owner });
+    // Sin aprobacion persistida no hay concesion del propietario que leer, asi
+    // que este carril nunca obtiene la ejecucion sin aislamiento.
+    const modes = [];
+    for (const operation of approval.operations) {
+      modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id,
+        claimId, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
+    }
+    return { root, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
+      operations: new Map(approval.operations.map((entry) => [entry.id, entry])) };
+  }
+  const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
+  const approvalPath = underRoot(root, safeRelativePath(executionApproval, "execution-approval"));
+  const lock = await acquireApprovalLock(approvalPath);
+  try {
+    const approval = await readJson(approvalPath);
+    await requireExecutionClaim(root, approval.work_item_id, { claimId: approval.claim_id, owner: approval.owner });
+    verifyApprovalHash(approval);
+    if (approval.kind !== "QUALITY-PLAN") throw new Error("approval no corresponde a Quality Plan");
+    if (approval.status !== "APPROVED" || approval.used_at) await rejectOrReconcileApproval(approvalPath, approval, "quality execution approval");
+    if (Date.parse(approval.expires_at) <= Date.now()) throw new Error("quality execution approval expirada");
+    if (sha256(await readFile(planPath)) !== approval.quality_plan_sha256) throw new Error("Quality Plan cambió después de aprobación");
+    if (canonicalJson(gitBinding(root)) !== canonicalJson(approval.candidate)) throw new Error("candidato o working tree cambió después de aprobación");
+    const ownerPolicy = ownerPolicyFrom(approval);
+    const modes = [];
+    for (const operation of approval.operations) {
+      await verifyExecutable(operation, root);
+      modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
+        operation, runner, envelope: grant, authority, candidate: approval.candidate, ownerPolicy })).mode);
+    }
+    const reserved = await transitionApproval(approvalPath, approval, "RESERVED", {
+      run_id: runId, reserved_at: new Date().toISOString(), used_at: new Date().toISOString(),
+    });
+    return { root, approval: reserved, approvalPath, approvalLock: lock, executing: false,
+      authorization_modes: [...new Set(modes)].sort(),
+      operations: new Map(reserved.operations.map((entry) => [entry.id, entry])) };
+  } catch (error) { await releaseApprovalLock(lock); throw error; }
+}
+
+export async function runQualityOperation(context, id, runner) {
+  const operation = context.operations.get(id);
+  if (!operation) throw new Error(`operación no aprobada: ${id}`);
+  await confinedPath(context.root, operation.cwd);
+  await verifyExecutable(operation, context.root);
+  await markQualityExecutionStarted(context);
+  const result = await spawnCaptured(operation, context.root, { networkOverride: context.approval.network_override, runner });
+  return { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" };
+}
+
+export async function spawnQualityService(context, id, runner) {
+  const operation = context.operations.get(id);
+  if (!operation) throw new Error(`operación no aprobada: ${id}`);
+  await confinedPath(context.root, operation.cwd);
+  await verifyExecutable(operation, context.root);
+  await markQualityExecutionStarted(context);
+  return spawnChild(operation, context.root, { networkOverride: context.approval.network_override, runner });
+}
+
+async function markQualityExecutionStarted(context) {
+  if (context.ephemeral) return context.approval;
+  if (context.executing) return context.approval;
+  context.executionTransition ??= (async () => {
+    context.approval = await transitionApproval(context.approvalPath, context.approval, "EXECUTING", {
+      execution_started_at: new Date().toISOString(),
+    });
+    context.executing = true;
+    return context.approval;
+  })();
+  await context.executionTransition;
+  return context.approval;
+}
+
+export async function consumeQualityExecutionApproval(context, runId, { uncertain = false } = {}) {
+  if (context.ephemeral) return { status: uncertain ? "FAILED_UNCERTAIN" : "COMPLETED", run_id: runId, authorization: "unit-or-reusable-grant" };
+  const status = uncertain ? "FAILED_UNCERTAIN" : "CONSUMED";
+  const fields = uncertain
+    ? { failed_at: new Date().toISOString(), failure: "quality execution result unavailable or uncertain", run_id: runId }
+    : { completed_at: new Date().toISOString(), run_id: runId };
+  try { return await transitionApproval(context.approvalPath, context.approval, status, fields); }
+  finally { await releaseApprovalLock(context.approvalLock); }
+}
