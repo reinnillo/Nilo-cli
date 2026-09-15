@@ -50,9 +50,9 @@ Verificación: `node --test` — 334 pass, 0 fail (2026-09-15); revisión pasiva
 
 Prepara distribución entendible sin publicar todavía. Separa instrucciones actuales de historia de releases y deja la guía arquitectónica integral para cuando terminen las actualizaciones de Nilo.
 
-- `DOC-PRIVATE-ORG-UPDATES` — `READY`: instalación y actualización para organizaciones privadas.
-- `DOCUMENT-PRIVATE-RELEASE-UPDATES` — `READY`: recorrido privado con token de sólo lectura.
-- `GH-FEEDBACK-TRIAGE` — `READY`: clasificar feedback y vincularlo a units; no implementar producto.
-- `NILO-PRODUCT-ARCHITECTURE-DOCUMENTATION-WRITE` — `READY`, depende de cerrar las demás fases: crear guía humana integral y enlazarla desde README.
+- `DOC-PRIVATE-ORG-UPDATES` — `DONE`: instalación, verificación, actualización y recuperación con artefactos privados.
+- `DOCUMENT-PRIVATE-RELEASE-UPDATES` — `DONE`: recorrido de release privado y token de sólo lectura sin distribuir credenciales.
+- `GH-FEEDBACK-TRIAGE` — `DONE`: clasificación y vínculo con units sin implementar ni publicar producto.
+- `NILO-PRODUCT-ARCHITECTURE-DOCUMENTATION-WRITE` — `DONE`: guía integral distribuida y enlazada desde README.
 
-Pruebas: validar enlaces y rutas; `node --test test/install.test.mjs`; `git diff --check`.
+Verificación: enlaces y rutas de documentos; `node --test test/install.test.mjs test/distribution-documentation.test.mjs`; `git diff --check`.

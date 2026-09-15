@@ -23,13 +23,14 @@ Esta es una migración major: el paquete es `nilo-cli` y el único comando
 distribuido es `nilo`. No hay alias, wrapper ni ruta de transición para la
 identidad anterior.
 
-## Release 4.0.0
+## Distribución privada y actualizaciones
 
-La implementación se reorganizó por dominios: CLI, infraestructura, instalación,
-conocimiento, agentes, trabajo, ejecución, calidad, runtime, validación, UI y
-gobierno. Los imports internos quedan sujetos a una prueba arquitectónica que
-bloquea ciclos y dependencias invertidas. El único estado instalado admitido es
-`.Nilo/`.
+La organización entrega un tarball y su checksum por un canal privado. No se
+asume un registro, remoto o proveedor de identidad concreto. La guía de
+[actualización privada](docs/private-organization-updates.md) cubre la
+instalación inicial, verificación, reemplazo y recuperación; el
+[recorrido de release](docs/private-release-updates.md) define qué prepara quien
+mantiene el producto y cómo usa un token de sólo lectura sin exponerlo.
 
 Cada release construye su tarball en `../artifacts/` desde la raíz del paquete:
 
@@ -37,8 +38,9 @@ Cada release construye su tarball en `../artifacts/` desde la raíz del paquete:
 npm run pack:artifact
 ```
 
-Antes de publicar, `prepublishOnly` ejecuta la verificación de distribución y
-guarda ese artefacto local.
+Antes de publicar, `prepublishOnly` verifica el payload y guarda el artefacto
+local. La distribución sigue requiriendo una decisión y un canal privado de la
+organización.
 
 ## Instalación del artefacto recibido
 
@@ -69,3 +71,12 @@ git diff --check
 
 El directorio `.Nilo/` es estado local del proyecto, no la identidad del
 producto ni documentación distribuida por este paquete.
+
+## Operación y arquitectura
+
+- [Triage de feedback](docs/feedback-triage.md): clasifica borradores locales,
+  los relaciona con una unit y deja cualquier envío externo a un mantenedor
+  autorizado.
+- [Arquitectura del producto](docs/product-architecture.md): fronteras de
+  dominios, estado, instalación, flujo de trabajo y garantías que Nilo sí y no
+  ofrece.

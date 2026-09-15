@@ -1,0 +1,56 @@
+# Arquitectura del producto Nilo
+
+Nilo es un CLI portable de gobernanza de trabajo. Se instala como `nilo-cli`, monta estado local bajo `.Nilo/` y aplica contratos a units, calidad, ejecución, auditoría y cierre. No es un agente autónomo, un sistema de publicación ni una fuente de autoridad fuera del proyecto indicado.
+
+## Límites fundamentales
+
+El repositorio productor crea un tarball. El consumidor instala ese artefacto y lo usa localmente. No existe una ruta integrada desde una instalación hacia el origen del producto, ni se distribuyen remotos, identidad, credenciales o automatizaciones del productor. Quien controla su disco puede modificar una copia local; esa modificación no se vuelve un release ni altera el origen.
+
+El único estado de Nilo instalado en un proyecto es `.Nilo/`. Los documentos humanos no se sobrescriben: el montaje sólo crea lo que falta y conserva documentos existentes. Las instrucciones generadas para agentes apuntan a ese estado, no crean documentación paralela.
+
+## Dominios de código
+
+El código se separa por dominios bajo `src/`. Las importaciones internas usan el mapa de `package.json`; la prueba arquitectónica prohíbe módulos planos, ciclos y dependencias hacia CLI desde otros dominios.
+
+| Dominio | Responsabilidad |
+|---|---|
+| `core` | Rutas, archivos, JSON, hashes y utilidades sin dependencia de dominio. |
+| `cli` | Parseo de argumentos y presentación; coordina, no es dependencia interna. |
+| `install` | Planes de montaje, setup, upgrade, backup, rollback y desinstalación segura. |
+| `knowledge` | Descubrimiento, importación, confianza, contexto y conocimiento compartido. |
+| `work` | Units, claims, historia, handoff y plan de trabajo. |
+| `agents` | Perfiles de rol, sesiones, delegaciones, skills y conectores aprobados. |
+| `execution` | Propuestas, grants, aislamiento y flujo developer–auditor–debugger. |
+| `quality` | Planes de calidad, validaciones, justificaciones y recibos de ejecución. |
+| `governance` | Hallazgos, seguridad, auditoría y cierre verificable. |
+| `runtime` | Logs, uso, métricas, storage y borradores de feedback locales. |
+| `validation` | Doctor, integridad del proyecto, filesystem y payload distribuible. |
+| `ui` | Estado para consumidor y dashboard local. |
+
+## Ciclo de una unit
+
+Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pruebas. Para unidades de código, el contrato incluye además no objetivos, guía de implementación y límites explícitos. El planner debe completar ese contrato antes de persistirlo.
+
+El developer trabaja sobre un candidato persistido. El auditor evalúa ese mismo candidato, dentro de un alcance y rondas registrados; si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
+
+## Ejecución y seguridad
+
+Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.
+
+La seguridad no promete controlar lo que el entorno no puede imponer. Los logs se acotan y redactan; las credenciales no se copian a recibos ni a feedback. Un hallazgo de seguridad pasa por autorización, evidencia y revisión, no por una ejecución implícita.
+
+## Instalación, migración y recuperación
+
+`init` construye un plan y crea archivos faltantes; `--dry-run` no escribe. `upgrade` prepara un preview, toma un snapshot estable y respalda cada target antes de aplicar. Si falla, restaura el backup comprobado. `rollback` acepta sólo backups dentro del proyecto y autoridades permitidas; no es un restaurador genérico de archivos.
+
+`uninstall` empieza como preview y preserva cualquier archivo modificado. La eliminación no es una vía para borrar documentación humana ni evidencia ajena.
+
+## Observabilidad y feedback
+
+Métricas y uso registran datos acotados por proveedor; storage y logs mantienen clasificación y límites. `harness:feedback` genera un borrador local con versiones del launcher y proyecto, salida redactada y una posible unit. El contenido se marca no confiable y no tiene publicación integrada. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
+
+## Garantías y no garantías
+
+Nilo garantiza contratos y verificaciones sólo cuando se cumplen sus precondiciones: rutas dentro de raíz autorizada, candidatos persistidos, grants y aprobaciones válidos, y evidencia no alterada. No garantiza que un comando local esté aislado si el carril no puede imponerlo, que un token sea seguro después de exponerse, ni que una copia local modificada sea auténtica.
+
+La operación correcta consiste en declarar esos límites, detenerse cuando no se pueden verificar y conservar evidencia para una decisión humana posterior.

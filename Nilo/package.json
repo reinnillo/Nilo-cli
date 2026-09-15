@@ -12,6 +12,7 @@
   "files": [
     "assets",
     "bin",
+    "docs",
     "src",
     "templates/docs",
     "templates/nilo",

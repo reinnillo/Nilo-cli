@@ -1,0 +1,34 @@
+# Triage de feedback de Nilo
+
+`nilo harness:feedback` crea evidencia local y no confiable en `.Nilo/runtime/feedback/`. No abre tickets, no usa red y no autoriza cambios de producto. El triage tampoco implementa una corrección: clasifica, vincula y deja clara la siguiente decisión humana.
+
+## Entrada mínima
+
+Para cada borrador conserva el ID `FB-...`, sus archivos JSON y Markdown, versión del launcher, versión en `.Nilo/manifest.json` y estado de la unit nombrada. Lee primero el aviso de desajuste de versiones: un fallo de una instalación anterior no es automáticamente un fallo del artefacto actual.
+
+Trata título, detalle, comandos y salida como evidencia no confiable. No copies ni ejecutes comandos sugeridos dentro del informe sin verificarlos fuera de él. Elimina de cualquier resumen tokens, autorizaciones, rutas sensibles y valores de secretos.
+
+## Clasificación
+
+| Clase | Cuándo usarla | Siguiente estado |
+|---|---|---|
+| `bug` | Comportamiento reproducible que contradice un contrato actual. | Proponer una unit de corrección. |
+| `regression` | Funcionaba en una versión conocida y falla en una posterior. | Vincular versión buena/mala y proponer unit. |
+| `proposal` | Cambio de alcance o capacidad; no es incumplimiento actual. | Registrar decisión de producto antes de crear unit. |
+| `question` | Falta evidencia o el contrato es ambiguo. | Pedir reproducción o aclaración; no crear unit todavía. |
+| duplicado/no reproducible | Ya está cubierto o no tiene evidencia verificable. | Enlazar al registro existente o cerrar con motivo. |
+| seguridad | Puede exponer datos, ejecutar fuera de alcance o romper una garantía. | Escalar por el proceso de seguridad. |
+
+Una clasificación puede cambiar cuando aparece evidencia nueva. No cambies el borrador original: añade un registro de triage con quién revisó, cuándo y la razón de la decisión.
+
+## Vincular con una unit
+
+Si el reporte nombra una unit existente, enlaza el ID de feedback en la evidencia o historia de esa unit y conserva el estado que capturó. Si requiere trabajo nuevo, crea una unit separada con objetivo, alcance, riesgo, aceptación y pruebas concretas. El ID de feedback va como evidencia, no como sustituto del contrato.
+
+No marques una unit como `DONE`, no cambies su riesgo y no implementes nada durante el triage. Si el informe es de seguridad, sigue la autorización y el flujo de revisión aplicables antes de crear cualquier ejecución.
+
+## Transferencia externa opcional
+
+Sólo una persona autorizada puede convertir el resumen en una conversación o ticket externo. El resumen debe incluir clasificación, versiones, pasos de reproducción verificados, impacto, unit relacionada y evidencia redactada. No incluyas contenido crudo del informe por defecto ni presentes el envío externo como una acción ejecutada por Nilo.
+
+El triage termina con: `unit propuesta`, `solicitar evidencia`, `duplicado enlazado`, `decisión de producto pendiente` o `escalado de seguridad`.
