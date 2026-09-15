@@ -1,5 +1,11 @@
 # Notas de release
 
+## 4.1.2
+
+- Crear units, corregir su riesgo y escribir la jerarquía de trabajo ahora exige
+  una delegación activa de `planner`, un claim vigente y un contexto de
+  planificación coincidente. Las operaciones sin esa autoridad fallan cerradas.
+
 ## 4.1.1
 
 - Se retira el catálogo opcional `/.Nilo/upgrades`: `status` y `work:list` ya
