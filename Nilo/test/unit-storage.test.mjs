@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rename, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { addWorkItem, getWorkItem, listWorkItems } from "../src/work-items.mjs";
-import { unitFileName } from "../src/unit-storage.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
+import { unitFileName } from "#work/unit-storage";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "harness-unit-storage-"));

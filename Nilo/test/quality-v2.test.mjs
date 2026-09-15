@@ -5,15 +5,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
-import { recordHistory } from "../src/history.mjs";
-import { buildQualityPlan } from "../src/quality.mjs";
-import { buildValidationDag, executeQualityPlan } from "../src/quality-executor.mjs";
-import { approveQualityExecution } from "../src/execution.mjs";
-import { validateProject } from "../src/validate.mjs";
-import { collectMetrics } from "../src/metrics.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { addWorkItem } from "#work/work-items";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { recordHistory } from "#work/history";
+import { buildQualityPlan } from "#quality/quality";
+import { buildValidationDag, executeQualityPlan } from "#quality/quality-executor";
+import { approveQualityExecution } from "#execution/execution";
+import { validateProject } from "#validation/validate";
+import { collectMetrics } from "#runtime/metrics";
 
 function git(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

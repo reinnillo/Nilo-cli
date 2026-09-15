@@ -3,7 +3,7 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { VERSION } from "../src/version.mjs";
+import { VERSION } from "#core/version";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 

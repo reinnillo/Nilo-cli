@@ -3,21 +3,21 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "../src/claims.mjs";
-import { generateCurrent } from "../src/handoff.mjs";
-import { recordHistory } from "../src/history.mjs";
-import { validateProject } from "../src/validate.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addWorkItem, getWorkItem } from "#work/work-items";
+import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
+import { generateCurrent } from "#work/handoff";
+import { recordHistory } from "#work/history";
+import { validateProject } from "#validation/validate";
 import { execFileSync, spawn } from "node:child_process";
-import { buildQualityPlan } from "../src/quality.mjs";
-import { executeQualityPlan } from "../src/quality-executor.mjs";
-import { approveQualityExecution } from "../src/execution.mjs";
-import { createAuditReceipt, verifyAuditReceipt } from "../src/audit.mjs";
-import { closeProject, prepareClose } from "../src/close.mjs";
-import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "../src/findings.mjs";
-import { createSecurityAuthorization, verifySecurityAuthorization } from "../src/security.mjs";
-import { initializeKnowledge } from "../src/knowledge.mjs";
+import { buildQualityPlan } from "#quality/quality";
+import { executeQualityPlan } from "#quality/quality-executor";
+import { approveQualityExecution } from "#execution/execution";
+import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
+import { closeProject, prepareClose } from "#governance/close";
+import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
+import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
+import { initializeKnowledge } from "#knowledge/knowledge";
 
 /** Mirrors a host-owned runner: only such a runner earns an implicit local authorization. */
 function trustedFixtureRunner() {

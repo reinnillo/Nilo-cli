@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { buildKnowledgeContext, initializeKnowledge } from "../src/knowledge.mjs";
-import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "../src/storage.mjs";
-import { verifyBackup } from "../src/migrations.mjs";
-import { validateProject } from "../src/validate.mjs";
-import { VERSION } from "../src/version.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { buildKnowledgeContext, initializeKnowledge } from "#knowledge/knowledge";
+import { initializeStorage, listStorage, processSignals, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
+import { verifyBackup } from "#install/migrations";
+import { validateProject } from "#validation/validate";
+import { VERSION } from "#core/version";
 
 async function fixture(prefix) {
   const root = await mkdtemp(join(tmpdir(), prefix));
@@ -187,6 +187,6 @@ test("lifecycle resuelve una señal sin eliminar su evidencia", async (t) => {
 });
 
 async function storageContextForTest(project) {
-  const { storageContext } = await import("../src/storage.mjs");
+  const { storageContext } = await import("#runtime/storage");
   return storageContext({ project });
 }

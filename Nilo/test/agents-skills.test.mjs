@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { initializeKnowledge } from "../src/knowledge.mjs";
-import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
-import { recordHistory } from "../src/history.mjs";
-import { agentRuntimeDoctor, completeDelegation, createDelegation, startAgentSession } from "../src/agents.mjs";
-import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "../src/capabilities.mjs";
-import { validateProject } from "../src/validate.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { initializeKnowledge } from "#knowledge/knowledge";
+import { addWorkItem, getWorkItem } from "#work/work-items";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { recordHistory } from "#work/history";
+import { agentRuntimeDoctor, completeDelegation, createDelegation, startAgentSession } from "#agents/agents";
+import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
+import { validateProject } from "#validation/validate";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-agents-skills-"));

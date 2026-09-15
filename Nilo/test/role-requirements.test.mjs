@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
-import { recordHistory } from "../src/history.mjs";
-import { prepareClose } from "../src/close.mjs";
-import { requiredRoleStatus, requiredRolesFor, surfacesForPaths, verifyRequiredRoles } from "../src/role-requirements.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { addWorkItem, getWorkItem } from "#work/work-items";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { recordHistory } from "#work/history";
+import { prepareClose } from "#governance/close";
+import { requiredRoleStatus, requiredRolesFor, surfacesForPaths, verifyRequiredRoles } from "#agents/role-requirements";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-required-roles-"));

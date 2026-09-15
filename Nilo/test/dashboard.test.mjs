@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import vm from "node:vm";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { dashboardClientScript, dashboardHtml, startDashboard } from "../src/dashboard.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { dashboardClientScript, dashboardHtml, startDashboard } from "#ui/dashboard";
 
 async function fixture() { const root = await mkdtemp(join(tmpdir(), "harness-dashboard-")); await applyInstallPlan(await buildInstallPlan({ project: root, name: "Dashboard test" })); return { root, cleanup: () => rm(root, { recursive: true, force: true }) }; }
 async function get(url, options) { const response = await fetch(url, options); return { status: response.status, headers: response.headers, text: await response.text() }; }

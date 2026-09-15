@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
-import { recordHistory } from "../src/history.mjs";
-import { prepareClose } from "../src/close.mjs";
-import { validateProject } from "../src/validate.mjs";
-import { generateCurrent } from "../src/handoff.mjs";
-import { createFinding, verifyFindings } from "../src/findings.mjs";
-import { git } from "../src/git.mjs";
-import { readJson, sha256, writeJsonAtomic } from "../src/json.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addWorkItem } from "#work/work-items";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { recordHistory } from "#work/history";
+import { prepareClose } from "#governance/close";
+import { validateProject } from "#validation/validate";
+import { generateCurrent } from "#work/handoff";
+import { createFinding, verifyFindings } from "#governance/findings";
+import { git } from "#core/git";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-durability-"));

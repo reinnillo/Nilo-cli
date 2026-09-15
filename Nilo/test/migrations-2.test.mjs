@@ -4,16 +4,16 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { initializeKnowledge } from "../src/knowledge.mjs";
-import { applyUpgrade, rollbackUpgrade, verifyBackup } from "../src/migrations.mjs";
-import { sha256 } from "../src/json.mjs";
-import { addWorkItem, getWorkItem, listWorkItems } from "../src/work-items.mjs";
-import { inspectInitiativesWorkspace, validateInitiativesWorkspace, writeWorkPlan } from "../src/work-plan.mjs";
-import { validateProject } from "../src/validate.mjs";
-import { exists, isDerivedView } from "../src/paths.mjs";
-import { roleMatrixDoctor } from "../src/agents.mjs";
-import { createFinding, verifyFindings } from "../src/findings.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { initializeKnowledge } from "#knowledge/knowledge";
+import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
+import { sha256 } from "#core/json";
+import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
+import { inspectInitiativesWorkspace, validateInitiativesWorkspace, writeWorkPlan } from "#work/work-plan";
+import { validateProject } from "#validation/validate";
+import { exists, isDerivedView } from "#core/paths";
+import { roleMatrixDoctor } from "#agents/agents";
+import { createFinding, verifyFindings } from "#governance/findings";
 
 async function installed(prefix, mode = "standalone") {
   const parent = await mkdtemp(join(tmpdir(), prefix));

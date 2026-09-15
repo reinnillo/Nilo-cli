@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addWorkItem, validateWorkItem } from "../src/work-items.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addWorkItem, validateWorkItem } from "#work/work-items";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-code-work-item-"));

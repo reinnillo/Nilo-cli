@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem, releaseClaim } from "../src/claims.mjs";
-import { recordHistory } from "../src/history.mjs";
-import { draftFeedback } from "../src/harness-feedback.mjs";
-import { VERSION } from "../src/version.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { addWorkItem } from "#work/work-items";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { recordHistory } from "#work/history";
+import { draftFeedback } from "#runtime/harness-feedback";
+import { VERSION } from "#core/version";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-feedback-"));

@@ -5,11 +5,11 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
-import { buildConsumerStatus } from "../src/consumer-status.mjs";
-import * as consumerStatusModule from "../src/consumer-status.mjs";
-import { setHierarchicalStatus, writeWorkPlan } from "../src/work-plan.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addWorkItem } from "#work/work-items";
+import { buildConsumerStatus } from "#ui/consumer-status";
+import * as consumerStatusModule from "#ui/consumer-status";
+import { setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
 
 const execFile = promisify(execFileCallback);
 

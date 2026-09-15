@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { approveKnowledge, initializeKnowledge, shareKnowledge } from "../src/knowledge.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { approveKnowledge, initializeKnowledge, shareKnowledge } from "#knowledge/knowledge";
 
 const DOCUMENTO = ["# Deploy", "", "Pasos del despliegue compartido."].join("\n");
 

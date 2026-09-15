@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile, access } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { doctor } from "../src/doctor.mjs";
-import { documentationProfiles } from "../src/catalog.mjs";
-import { createFileSafely } from "../src/files.mjs";
-import { uninstallGenerated } from "../src/uninstall.mjs";
-import { resolveRepositoryRoot } from "../src/paths.mjs";
-import { VERSION } from "../src/version.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { doctor } from "#validation/doctor";
+import { documentationProfiles } from "#install/catalog";
+import { createFileSafely } from "#core/files";
+import { uninstallGenerated } from "#install/uninstall";
+import { resolveRepositoryRoot } from "#core/paths";
+import { VERSION } from "#core/version";
 import packageJson from "../package.json" with { type: "json" };
 
 async function fixture(name = "project with spaces") {
@@ -233,7 +233,7 @@ test("el final de instalación informa la URL y comando para relanzar", async (t
   assert.ok(result.created.length > 0, "debería crear archivos");
   assert.ok(result.created.includes(".Nilo/config.json"), "config.json debería existir");
   // Verify dashboard command is available and works with the project
-  const { startDashboard } = await import("../src/dashboard.mjs");
+  const { startDashboard } = await import("#ui/dashboard");
   const dashboard = await startDashboard({ project: root });
   t.after(dashboard.close);
   assert.ok(dashboard.url, "dashboard debería retornar una URL");
@@ -250,7 +250,7 @@ test("se puede declinar abrir navegador sin afectar la instalación completada",
   assert.ok(result.created.includes(".Nilo/config.json"));
 
   // Test launchDashboard with "no" response
-  const { launchDashboard } = await import("../src/cli.mjs");
+  const { launchDashboard } = await import("#cli/cli");
   const { Readable } = await import("node:stream");
 
   // Create a mock input stream that responds "no"
@@ -273,7 +273,7 @@ test("se puede declinar abrir navegador sin afectar la instalación completada",
   assert.match(capturedOutput, /nilo dashboard/, "output debería incluir comando de relanzamiento");
 
   // Verify harness is still installed and working
-  const { buildConsumerStatus } = await import("../src/consumer-status.mjs");
+  const { buildConsumerStatus } = await import("#ui/consumer-status");
   const status = await buildConsumerStatus(root);
   assert.ok(status, "consumer status debería estar disponible tras declinar");
   assert.equal(status.project.name, "Decline Test");
@@ -287,7 +287,7 @@ test("los errores del dashboard preservan el resultado de instalación exitosa",
   assert.ok(installResult.created.includes(".Nilo/config.json"), "proyecto debería estar instalado");
 
   // Test launchDashboard with a failing startDashboard mock
-  const { launchDashboard } = await import("../src/cli.mjs");
+  const { launchDashboard } = await import("#cli/cli");
   const { Readable } = await import("node:stream");
 
   // Create a mock input stream that responds "si" to open dashboard
@@ -319,7 +319,7 @@ test("los errores del dashboard preservan el resultado de instalación exitosa",
   assert.match(capturedOutput, /nilo dashboard/, "output debería incluir comando de relanzamiento");
 
   // Verify harness is still properly installed after dashboard error
-  const { doctor } = await import("../src/doctor.mjs");
+  const { doctor } = await import("#validation/doctor");
   const report = await doctor(root);
   assert.equal(report.ok, true, "doctor debería reportar salud después del error del dashboard");
 

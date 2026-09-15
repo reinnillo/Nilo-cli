@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "../src/install.mjs";
-import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "../src/agents.mjs";
-import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, providerRoleProfile, roleContractBlock, roleModelMatrix } from "../src/roles.mjs";
-import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem } from "../src/claims.mjs";
-import { recordHistory } from "../src/history.mjs";
-import { applyUpgrade } from "../src/migrations.mjs";
+import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "#install/install";
+import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "#agents/agents";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
+import { addWorkItem, getWorkItem } from "#work/work-items";
+import { claimWorkItem } from "#work/claims";
+import { recordHistory } from "#work/history";
+import { applyUpgrade } from "#install/migrations";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "harness-role-matrix-"));

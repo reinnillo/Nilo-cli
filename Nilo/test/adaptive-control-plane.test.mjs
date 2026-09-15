@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildWorkspaceGraph, affectedWorkspaceNames } from "../src/workspace-graph.mjs";
-import { buildValidationDag } from "../src/quality-executor.mjs";
-import { validationEvidenceIdentity } from "../src/quality.mjs";
+import { buildWorkspaceGraph, affectedWorkspaceNames } from "#execution/workspace-graph";
+import { buildValidationDag } from "#quality/quality-executor";
+import { validationEvidenceIdentity } from "#quality/quality";
 
 test("grafo invalida dependientes transitivos en monorepo", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "harness-graph-")); t.after(() => rm(root, { recursive: true, force: true }));

@@ -5,13 +5,13 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { harnessPaths, resolveProject } from "../src/paths.mjs";
-import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { harnessPaths, resolveProject } from "#core/paths";
+import { addWorkItem, getWorkItem } from "#work/work-items";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
-} from "../src/code-run.mjs";
+} from "#execution/code-run";
 
 // Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
 // se escriben como lo haría la capa de claims/delegations; estas pruebas son

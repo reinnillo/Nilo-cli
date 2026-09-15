@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { addWorkItem, getWorkItem } from "../src/work-items.mjs";
-import { generateCurrent } from "../src/handoff.mjs";
-import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "../src/knowledge.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { addWorkItem, getWorkItem } from "#work/work-items";
+import { generateCurrent } from "#work/handoff";
+import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
 
 async function fixture(prefix) {
   const root = await mkdtemp(join(tmpdir(), prefix));

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, safeEnvironment, SETUP_CODES } from "../src/setup.mjs";
-import { runCli } from "../src/cli.mjs";
+import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, safeEnvironment, SETUP_CODES } from "#install/setup";
+import { runCli } from "#cli/cli";
 
 async function fixture() { const root = await mkdtemp(join(tmpdir(), "harness-setup-")); return { root, cleanup: () => rm(root, { recursive: true, force: true }) }; }
 function runner(states) { return async (executable) => states[executable] ?? { available: false }; }

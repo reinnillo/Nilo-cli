@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { verifyPackage } from "../src/package-verify.mjs";
+import { verifyPackage } from "#validation/package-verify";
 
 const root = resolve(import.meta.dirname, "..");
 test("el paquete consumidor no transporta una ruta al producto productor", async () => {

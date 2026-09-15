@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { listPendingUpgrades } from "../src/work-items.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { listPendingUpgrades } from "#work/work-items";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-upgrades-"));

@@ -4,15 +4,15 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
-import { claimWorkItem } from "../src/claims.mjs";
-import { approveExecutionProposal, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
-import { authorizeOperation } from "../src/execution-policy.mjs";
-import { approveQualityExecution } from "../src/execution.mjs";
-import { buildQualityPlan } from "../src/quality.mjs";
-import { executeQualityPlan } from "../src/quality-executor.mjs";
-import { resolveProject } from "../src/paths.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { addWorkItem } from "#work/work-items";
+import { claimWorkItem } from "#work/claims";
+import { approveExecutionProposal, createExecutionProposal, runExecutionProposal } from "#execution/execution";
+import { authorizeOperation } from "#execution/execution-policy";
+import { approveQualityExecution } from "#execution/execution";
+import { buildQualityPlan } from "#quality/quality";
+import { executeQualityPlan } from "#quality/quality-executor";
+import { resolveProject } from "#core/paths";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-unisolated-"));

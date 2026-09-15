@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pathMatchesPattern, reviewCodeUnit, verifyDiffScope } from "../src/code-unit.mjs";
+import { pathMatchesPattern, reviewCodeUnit, verifyDiffScope } from "#execution/code-unit";
 
 /**
  * Corpus de formas reales de `write_paths`.

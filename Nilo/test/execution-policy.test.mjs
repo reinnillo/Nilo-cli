@@ -4,10 +4,10 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalJson } from "../src/json.mjs";
-import { verifyAuthorityGrant } from "../src/approval-authority.mjs";
-import { confinedPath } from "../src/paths.mjs";
-import { requiredQualityCategories, validationEvidenceIdentity } from "../src/quality.mjs";
+import { canonicalJson } from "#core/json";
+import { verifyAuthorityGrant } from "#governance/approval-authority";
+import { confinedPath } from "#core/paths";
+import { requiredQualityCategories, validationEvidenceIdentity } from "#quality/quality";
 
 test("grant authenticity, expiration and revocation fail closed", () => {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");

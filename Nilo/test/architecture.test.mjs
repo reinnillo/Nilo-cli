@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const source = join(root, "src");
+const domains = new Set(["agents", "cli", "core", "execution", "governance", "install", "knowledge", "quality", "runtime", "ui", "validation", "work"]);
+
+async function modules(directory = source) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const nested = await Promise.all(entries.map(async (entry) => entry.isDirectory()
+    ? modules(join(directory, entry.name))
+    : entry.name.endsWith(".mjs") ? [join(directory, entry.name)] : []));
+  return nested.flat();
+}
+
+function imports(text) {
+  return [...text.matchAll(/from\s+["']#([^/]+)\/([^"']+)["']/g)].map((match) => `${match[1]}/${match[2]}`);
+}
+
+test("la arquitectura impone fronteras y no deja estado o módulos planos heredados", async () => {
+  const files = await modules();
+  const rootEntries = await readdir(source, { withFileTypes: true });
+  assert.deepEqual(rootEntries.filter((entry) => entry.isFile()).map((entry) => entry.name), [], "src no admite módulos planos");
+  assert.deepEqual(new Set(rootEntries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)), domains, "todo dominio debe estar declarado");
+
+  const graph = new Map();
+  for (const file of files) {
+    const module = relative(source, file).replaceAll("\\", "/").replace(/\.mjs$/, "");
+    const [domain] = module.split("/");
+    const text = await readFile(file, "utf8");
+    assert.equal(text.includes(".harness"), false, `${module} reintroduce estado prohibido`);
+    const outgoing = imports(text);
+    graph.set(module, outgoing);
+    for (const target of outgoing) {
+      const [targetDomain] = target.split("/");
+      assert.ok(domains.has(targetDomain), `${module} importa un dominio desconocido: ${target}`);
+      assert.ok(domain === "cli" || targetDomain !== "cli", `${module} no puede importar CLI`);
+      assert.ok(domain !== "core" || targetDomain === "core", `core no puede importar ${targetDomain}`);
+    }
+  }
+
+  const complete = new Set();
+  const active = new Set();
+  const visit = (module) => {
+    if (active.has(module)) throw new Error(`IMPORT_CYCLE: ${[...active, module].join(" -> ")}`);
+    if (complete.has(module)) return;
+    active.add(module);
+    for (const target of graph.get(module) ?? []) visit(target);
+    active.delete(module); complete.add(module);
+  };
+  for (const module of graph.keys()) visit(module);
+});

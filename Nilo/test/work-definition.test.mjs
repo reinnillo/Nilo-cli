@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addWorkItem, reportWorkDefinition, listWorkItems, getWorkItem } from "../src/work-items.mjs";
-import { readJson, writeJsonAtomic } from "../src/json.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addWorkItem, reportWorkDefinition, listWorkItems, getWorkItem } from "#work/work-items";
+import { readJson, writeJsonAtomic } from "#core/json";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-work-definition-"));

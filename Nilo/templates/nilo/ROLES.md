@@ -5,9 +5,9 @@ La autoridad estructurada es `.Nilo/roles/catalog.json`. No se permite fallback 
 Cada ID del catálogo debe existir simultáneamente en:
 
 - `.Nilo/prompts/<role>.md` como contrato canónico independiente del proveedor;
-- `.Nilo/profiles/claude/<role>.md` como adapter Claude;
-- `.Nilo/profiles/codex/<role>.md` como adapter Codex;
 - `.Nilo/ownership.json` como límite de acceso y prohibiciones.
+
+No existen perfiles por proveedor: los consumidores usan el prompt canónico.
 
 `roles:doctor` exige igualdad exacta de conjuntos y comprueba que cada profile referencia su prompt. Una
 sesión con matriz incompleta queda `READ_ONLY`. `orchestrator` es el rol inicial; los demás son delegables.

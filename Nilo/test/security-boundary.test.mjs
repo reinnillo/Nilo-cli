@@ -4,15 +4,15 @@ import { execFileSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
-import { applyInstallPlan, buildInstallPlan } from "../src/install.mjs";
-import { buildKnowledgeContext } from "../src/knowledge.mjs";
-import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "../src/storage.mjs";
-import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal } from "../src/execution.mjs";
-import { operationScope } from "../src/execution-policy.mjs";
-import { sha256 } from "../src/json.mjs";
-import { claimWorkItem } from "../src/claims.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
-import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "../src/connectors.mjs";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { buildKnowledgeContext } from "#knowledge/knowledge";
+import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "#runtime/storage";
+import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal } from "#execution/execution";
+import { operationScope } from "#execution/execution-policy";
+import { sha256 } from "#core/json";
+import { claimWorkItem } from "#work/claims";
+import { addWorkItem } from "#work/work-items";
+import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
 
 function git(root, args) { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
 

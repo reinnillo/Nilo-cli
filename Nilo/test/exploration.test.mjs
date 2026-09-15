@@ -4,8 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan } from "../src/install.mjs";
-import { exploreProject, parseJsonc } from "../src/exploration.mjs";
+import { buildInstallPlan } from "#install/install";
+import { exploreProject, parseJsonc } from "#knowledge/exploration";
 
 async function project(files) {
   const parent = await mkdtemp(join(tmpdir(), "harness-exploration-"));

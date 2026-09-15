@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile, access } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { exploreAndDocument } from "../src/exploration.mjs";
-import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "../src/legacy-migration.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { exploreAndDocument } from "#knowledge/exploration";
+import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-gap-"));
@@ -46,20 +46,10 @@ test("exploración sin evidencia positiva no inventa vistas humanas", async (t) 
   await assert.rejects(access(join(data.root, ".Nilo", "docs", "PROJECT.md")));
 });
 
-test("migración legacy: preview, apply, coexistencia, idempotencia y rollback", async (t) => {
-  const data = await fixture("legacy"); t.after(data.cleanup);
-  await mkdir(join(data.root, ".harness", "knowledge"), { recursive: true });
-  await writeFile(join(data.root, ".harness", "knowledge", "note.md"), "evidencia legada\n");
-  await writeFile(join(data.root, ".harness", "runtime-token.txt"), "secret=do-not-copy\n");
-  await applyInstallPlan(await buildInstallPlan({ project: data.root }));
-  const preview = await migrateLegacyHarness({ project: data.root });
-  assert.equal(preview.applied, false); assert.ok(preview.actions.some((x) => x.path.endsWith("knowledge/note.md")));
-  assert.equal(await readFile(join(data.root, ".harness", "knowledge", "note.md"), "utf8"), "evidencia legada\n");
-  const applied = await migrateLegacyHarness({ project: data.root, apply: true });
-  assert.ok(applied.backup); assert.equal(await readFile(join(data.root, ".harness", "knowledge", "note.md"), "utf8"), "evidencia legada\n");
-  assert.equal(await readFile(join(data.root, ".Nilo", "knowledge", "legacy", "knowledge", "note.md"), "utf8"), "evidencia legada\n");
-  await assert.rejects(access(join(data.root, ".Nilo", "knowledge", "legacy", "runtime-token.txt")));
-  assert.equal((await migrateLegacyHarness({ project: data.root, apply: true })).idempotent, true);
-  await rollbackLegacyHarnessMigration({ project: data.root, backup: applied.backup, apply: true });
-  await assert.rejects(access(join(data.root, ".Nilo", "knowledge", "legacy", "knowledge", "note.md")));
+test("la compatibilidad legacy no vuelve a introducir otro directorio de estado", async () => {
+  const preview = await migrateLegacyHarness({ project: ".", apply: true });
+  const rollback = await rollbackLegacyHarnessMigration({ project: ".", apply: true });
+  assert.equal(preview.code, "LEGACY_STATE_UNSUPPORTED");
+  assert.equal(rollback.code, "LEGACY_STATE_UNSUPPORTED");
+  assert.deepEqual(preview.actions, []);
 });

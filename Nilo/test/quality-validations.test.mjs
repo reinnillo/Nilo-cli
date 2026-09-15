@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addQualityValidation, isGlobalHealthCommand, listQualityValidations, removeQualityValidation } from "../src/quality-validations.mjs";
-import { validateProject } from "../src/validate.mjs";
-import { readJson } from "../src/json.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addQualityValidation, isGlobalHealthCommand, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
+import { validateProject } from "#validation/validate";
+import { readJson } from "#core/json";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-validations-"));
@@ -51,7 +51,7 @@ test("una validacion declarada a mano sí queda como deriva, y el comando la rep
   const configPath = join(root, ".Nilo", "config.json");
   const config = await readJson(configPath);
   config.quality.validations = [...(config.quality.validations ?? []), { id: "e2e-hand", ...E2E }];
-  const { writeJsonAtomic } = await import("../src/json.mjs");
+  const { writeJsonAtomic } = await import("#core/json");
   await writeJsonAtomic(configPath, config);
   assert.deepEqual(configDrift(await validateProject(root)), ["managed modified: .Nilo/config.json"]);
 

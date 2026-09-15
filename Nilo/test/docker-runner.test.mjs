@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildDockerInvocation, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "../src/execution.mjs";
+import { buildDockerInvocation, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
 
 const digest = "a".repeat(64);
 const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image: `harness-test@sha256:${digest}`,

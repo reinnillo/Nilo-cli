@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addWorkItem } from "../src/work-items.mjs";
-import { migrateWorkPlan, readWorkPlan, searchWork, setHierarchicalStatus, writeWorkPlan } from "../src/work-plan.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addWorkItem } from "#work/work-items";
+import { migrateWorkPlan, readWorkPlan, searchWork, setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-work-plan-"));

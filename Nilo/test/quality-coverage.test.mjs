@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildInstallPlan, applyInstallPlan } from "../src/install.mjs";
-import { addQualityValidation, listQualityValidations, parseCoverageRequires } from "../src/quality-validations.mjs";
-import { clearCoverageReceipt, coverageDeclaration, verifyCoverage } from "../src/quality-coverage.mjs";
+import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { addQualityValidation, listQualityValidations, parseCoverageRequires } from "#quality/quality-validations";
+import { clearCoverageReceipt, coverageDeclaration, verifyCoverage } from "#quality/quality-coverage";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-coverage-"));
