@@ -88,7 +88,7 @@ export async function inspectSetupEnvironment({ project = ".", requestedScope = 
   }
   return {
     schema_version: "1.0.0", kind: "setup-assessment", root_fingerprint: sha256(root),
-    project: { exists: projectExists, harness }, platform: ["win32", "darwin", "linux"].includes(platform) ? platform : "other",
+    project: { exists: projectExists, Nilo: harness }, platform: ["win32", "darwin", "linux"].includes(platform) ? platform : "other",
     requested_scope: requestedScope ?? null,
     tools: {
       node: { state: nodeState(nodeRaw), version: nodeRaw.version },

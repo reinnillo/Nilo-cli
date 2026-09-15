@@ -42,11 +42,11 @@ const LEVEL = Object.freeze(Object.fromEntries(ORDER.map((value, index) => [valu
  */
 function scopeRisk(path) {
   const value = String(path).toLowerCase();
-  if (/\.(md|mdx|txt)$/.test(value) || /^docs(\/|$)/.test(value) || /^\.Nilo\/docs(\/|$)/.test(value)) {
+  if (/\.(md|mdx|txt)$/.test(value) || /^docs(\/|$)/.test(value) || /^\.nilo\/docs(\/|$)/.test(value)) {
     return { level: "docs", reason: "documentación" };
   }
-  if (/^\.Nilo\/work(\/|$)/.test(value)) return { level: "medium", reason: "estado de plan del arnés" };
-  if (/^(migrations?|database|infra|deploy|\.github\/workflows|harness|\.Nilo)(\/|$)/.test(value)) {
+  if (/^\.nilo\/work(\/|$)/.test(value)) return { level: "medium", reason: "estado de plan del arnés" };
+  if (/^(migrations?|database|infra|deploy|\.github\/workflows|harness|\.nilo)(\/|$)/.test(value)) {
     return { level: "critical", reason: "datos, infraestructura o gobierno" };
   }
   if (/(auth|permission|security|secret|payment|billing|tenant)/.test(value)) {

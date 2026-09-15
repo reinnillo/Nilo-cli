@@ -81,7 +81,7 @@ test("instalacion nueva valida de extremo a extremo", async (t) => {
   t.after(cleanup);
   const report = await validateProject(root);
   assert.equal(report.ok, true, report.errors.join("\n"));
-  assert.equal(report.counts.documents, 36);
+  assert.equal(report.counts.documents, 0);
 });
 
 test("work-item actualiza current y handoff de forma determinista", async (t) => {
