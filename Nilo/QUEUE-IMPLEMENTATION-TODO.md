@@ -14,13 +14,13 @@ Este expediente contiene sólo trabajo vigente de producto. Releases históricos
 
 Endurece el camino planner → developer → auditor → cierre. Las entradas JSON de CLI no pueden contaminar el diff; las units de código deben tener contrato completo y el auditor sólo evalúa un candidato persistido y acotado.
 
-- `CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION` — `READY`: distribuir schema y contrato antes de exigirlo.
-- `CODE-UNIT-SCHEMA-DISTRIBUTION` — `READY`: instalar el schema referenciado por las code units.
-- `CODE-UNIT-PLANNER-CONTRACT` — `READY`, depende de las dos anteriores: rechazar code units incompletas antes de persistirlas.
-- `CODE-UNIT-GLOB-HARDENING` — `READY`: cerrar bordes de globs y de alcance de repositorio completo.
-- `CODE-RUN-PERSISTED-UNIT-ONLY` — `READY`: iniciar code runs sólo desde units persistidas.
-- `CODE-CLI-INPUT-ISOLATION` — `READY`: excluir `--response`, `--check-results`, `--diagnosis` y `--unit` del diff candidato sin ocultar cambios reales.
-- `CODE-RUN-AUDIT-INTEGRITY` — `AWAITING_AUDIT`: certificar concurrencia de auditoría y redacción de credenciales.
+- `CODE-UNIT-PLANNER-CONTRACT-DISTRIBUTION` — `DONE`: schema y contrato se distribuyen antes de exigirlos.
+- `CODE-UNIT-SCHEMA-DISTRIBUTION` — `DONE`: el schema referenciado se instala con las code units.
+- `CODE-UNIT-PLANNER-CONTRACT` — `DONE`: rechaza code units incompletas antes de persistirlas.
+- `CODE-UNIT-GLOB-HARDENING` — `DONE`: cierra bordes de globs y de alcance de repositorio completo.
+- `CODE-RUN-PERSISTED-UNIT-ONLY` — `DONE`: inicia code runs sólo desde units persistidas.
+- `CODE-CLI-INPUT-ISOLATION` — `DONE`: excluye los JSON de entrada de CLI del diff candidato sin ocultar cambios reales.
+- `CODE-RUN-AUDIT-INTEGRITY` — `DONE`: certifica concurrencia de auditoría y redacción de credenciales.
 
 Pruebas: `node --test test/code-run.test.mjs`; `node --test test/unit-definition.test.mjs`; `git diff --check`.
 

@@ -241,6 +241,23 @@ test("code:run:start exige que la unit persistida esté asignada a developer", a
     /CODE-UNIT-ROLE-MISMATCH|CODE-RUN-WORK-ITEM-ROLE-INVALID/);
 });
 
+test("los JSON de entrada de la CLI no contaminan el candidato, pero ningún otro cambio queda oculto", async (t) => {
+  const data = await fixture("cli-input-isolation"); t.after(data.cleanup);
+  const initial = await startPersistedCodeRun({ project: data.root });
+  await writeFile(join(data.root, "src", "feature.mjs"), "export const feature = true;\n", "utf8");
+  await writeFile(join(data.root, "response.json"), JSON.stringify(respuesta(["src/feature.mjs"])), "utf8");
+  await writeFile(join(data.root, "unexpected.json"), '{"this":"is a real change"}\n', "utf8");
+
+  const recorded = await recordDeveloperRound({ project: data.root, id: initial.unit_id, agentId: "dev-1",
+    response: respuesta(["src/feature.mjs"]), cliInputPaths: ["response.json"] });
+  const diff = recorded.rounds[0].developer.diff;
+  assert.deepEqual(diff.excluded_cli_input_paths, ["response.json"]);
+  assert.deepEqual(diff.changed_paths.sort(), ["src/feature.mjs", "unexpected.json"]);
+  assert.doesNotMatch(diff.stat, /response\.json/);
+  assert.equal(recorded.rounds[0].developer.candidate.files.some((entry) => entry.path === "response.json"), false);
+  assert.equal(recorded.rounds[0].developer.scope_verification.ok, false, "unexpected.json sigue siendo parte del candidato");
+});
+
 test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", async (t) => {
   const data = await fixture("exito"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });

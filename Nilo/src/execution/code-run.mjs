@@ -475,31 +475,66 @@ export async function developerBrief({ project = ".", id } = {}) {
   return buildBrief(root, document);
 }
 
-function collectDiff(root, base, head) {
+/**
+ * Los documentos JSON que consume la CLI son evidencia de la conversación,
+ * no parte de la entrega de código. Si viven dentro del repositorio (que es
+ * precisamente lo que exige la CLI), Git los ve como archivos no trackeados y
+ * los mezcla con el candidato. Eso convierte un input en un falso positivo de
+ * scope y, peor, cambia la identidad que luego certifica el auditor.
+ *
+ * La exclusión no es un ignore genérico: la capa CLI pasa rutas concretas de
+ * opciones documentadas. Se conserva además en el diff para que sea auditable
+ * qué artefactos se apartaron. Todo archivo no declarado sigue contando.
+ */
+function cliInputPaths(paths = []) {
+  if (!Array.isArray(paths)) throw new Error("CODE-RUN-CLI-INPUTS-INVALID: cliInputPaths debe ser una lista");
+  return [...new Set(paths.map((path) => safeRelativePath(path, "cliInputPaths")))].sort();
+}
+
+function candidateStat(root, base, head, excluded) {
+  const args = ["diff", "--stat"];
+  if (base) args.push(base, head);
+  if (excluded.length) args.push("--", ".", ...excluded.map((path) => `:(exclude)${path}`));
+  return git(root, args, { optional: true }) ?? "";
+}
+
+function collectDiff(root, base, head, inputPaths = []) {
+  const excludedPaths = cliInputPaths(inputPaths);
+  const excluded = new Set(excludedPaths);
+  const isolate = (paths) => {
+    const changed = [...new Set(paths)];
+    const excludedCliInputs = changed.filter((path) => excluded.has(path));
+    return {
+      changed_paths: changed.filter((path) => !excluded.has(path)),
+      excluded_cli_input_paths: excludedCliInputs,
+    };
+  };
   if (base) {
     const target = head ?? "HEAD";
+    const paths = isolate(changedPaths(root, base, target).map((entry) => entry.path));
     return {
       mode: "commit-range",
       base,
       head: target,
-      changed_paths: changedPaths(root, base, target).map((entry) => entry.path),
-      stat: git(root, ["diff", "--stat", base, target], { optional: true }) ?? "",
+      ...paths,
+      stat: candidateStat(root, base, target, excludedPaths),
     };
   }
   const untracked = (git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
     .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
-  const stat = git(root, ["diff", "--stat"], { optional: true }) ?? "";
+  const stat = candidateStat(root, null, null, excludedPaths);
   // `git status --porcelain` colapsa un directorio nuevo entero en su prefijo
   // (`docs/`), y un prefijo no se puede contrastar contra el write-set ni
   // revertir: la violación quedaría sin ruta. Las altas se toman de
   // `ls-files --others`, que las enumera fichero a fichero.
   const tracked = dirtyPaths(root).filter((path) => !path.endsWith("/"));
+  const paths = isolate([...tracked, ...untracked]);
   return {
     mode: "working-tree",
     base: null,
     head: null,
-    changed_paths: [...new Set([...tracked, ...untracked])],
-    stat: [stat, ...untracked.map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
+    ...paths,
+    stat: [stat, ...untracked.filter((path) => !excluded.has(path)).map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
   };
 }
 
@@ -590,7 +625,8 @@ async function developerCandidate(root, diff) {
   return { mode: "working-tree", base, files, tree_sha256: sha256(body) };
 }
 
-export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response, base, head } = {}) {
+export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response, base, head,
+  cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta agent_id");
   const normalized = assertDeveloperResponse(response);
   return mutateRun(project, id, async ({ root, paths, document, log }) => {
@@ -601,7 +637,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
-    const diff = collectDiff(root, base, head);
+    const diff = collectDiff(root, base, head, inputPaths);
     const deliveryCandidate = await developerCandidate(root, diff);
     const verification = verifyDiffScope(diff.changed_paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
@@ -967,7 +1003,7 @@ function assertScopeAuthorization(authorization) {
 }
 
 export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
-  scopeAuthorization, base, head } = {}) {
+  scopeAuthorization, base, head, cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
   if (!["AUDITING", "FAILED", "COMPLETED"].includes(outcome)) {
     throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en AUDITING|FAILED|COMPLETED`);
@@ -994,7 +1030,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       recorded_at: new Date().toISOString(),
     };
     if (outcome === "AUDITING") {
-      const diff = collectDiff(root, base, head);
+      const diff = collectDiff(root, base, head, inputPaths);
       // La autorización amplía el write-set sólo para esta comprobación; queda
       // en el run porque es la única prueba de que alguien la concedió.
       const scope = authorization

@@ -340,6 +340,15 @@ async function readProjectJson(project, path, label) {
   return readJson(underRoot(root, safeRelativePath(path, label)));
 }
 
+// Conserva la ruta canónica junto al valor. Sólo los comandos que construyen
+// un candidato de código la usan para separar su propio JSON de la entrega;
+// los demás consumidores no cambian de contrato.
+async function readProjectJsonInput(project, path, label) {
+  const root = await resolveProject(project ?? ".");
+  const relativePath = safeRelativePath(path, label);
+  return { value: await readJson(underRoot(root, relativePath)), relativePath };
+}
+
 function printInstall(plan, result) {
   const verb = result.dryRun ? "CREARIA" : "CREADO";
   console.log(`${verb}: ${result.created.length}`);
@@ -904,9 +913,10 @@ export async function runCli(args) {
   }
 
   if (command === "code:run:develop") {
+    const response = await readProjectJsonInput(options.project, options.response, "response");
     printJson(await recordDeveloperRound({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId,
-      model: options.model, response: await readProjectJson(options.project, options.response, "response"),
+      model: options.model, response: response.value, cliInputPaths: [response.relativePath],
       base: options.base, head: options.head }));
     return;
   }
@@ -925,9 +935,10 @@ export async function runCli(args) {
   }
 
   if (command === "code:run:debug") {
+    const diagnosis = await readProjectJsonInput(options.project, options.diagnosis, "diagnosis");
     printJson(await recordDebuggerRound({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId,
-      model: options.model, diagnosis: await readProjectJson(options.project, options.diagnosis, "diagnosis"),
+      model: options.model, diagnosis: diagnosis.value, cliInputPaths: [diagnosis.relativePath],
       scopeAuthorization: options.scopeAuthorization
         ? await readProjectJson(options.project, options.scopeAuthorization, "scope-authorization")
         : null,
