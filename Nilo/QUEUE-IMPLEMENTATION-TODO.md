@@ -39,12 +39,12 @@ Pruebas: `node --test test/security-boundary.test.mjs`; pruebas directas de ejec
 
 Hace gobernables a los agentes y observable la operación: roles acotados, memoria sustituible, skills con aprobación y métricas sin inventar datos.
 
-- `V2.1-MEMORY-ROLES` — `READY`: memoria vigente, contexto por unit y skills explícitas.
-- `V2.1-OBSERVABILITY` — `READY`, depende de roles: logs seguros, duración y uso por proveedor.
-- `V2.1-EXECUTION-QUALITY` — `READY`, depende de ejecución segura: calidad ligada al candidato exacto.
-- `HARNESS-PASSIVE-SECURITY-REVIEW` — `READY`: revisión de lectura tras las tres anteriores; no implementa fixes.
+- `V2.1-MEMORY-ROLES` — `DONE`: memoria vigente, contexto por unit, perfiles de rol y skills explícitas con aprobación.
+- `V2.1-OBSERVABILITY` — `DONE`: logs acotados y sin contenido crudo persistido; duración y uso se registran por proveedor.
+- `V2.1-EXECUTION-QUALITY` — `DONE`: Quality Plans, recibos y evidencia se ligan al candidato exacto y al actor autorizado.
+- `HARNESS-PASSIVE-SECURITY-REVIEW` — `DONE`: revisión de lectura completada tras las tres anteriores; sin fixes implementados por esta unit.
 
-Pruebas: suites de knowledge, agents, usage, logs, storage y quality; no usar runtime real como fixture mutable.
+Verificación: `node --test` — 334 pass, 0 fail (2026-09-15); revisión pasiva de límites de ejecución, secretos, logs y persistencia. No usar runtime real como fixture mutable.
 
 ## NILO-DISTRIBUTION-DOCUMENTATION
 
