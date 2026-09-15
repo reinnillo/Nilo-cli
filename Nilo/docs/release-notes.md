@@ -1,5 +1,16 @@
 # Notas de release
 
+## 4.1.0
+
+- Las code units sólo corren desde contratos persistidos; sus entradas CLI no
+  contaminan el diff candidato y la auditoría queda ligada al candidato exacto.
+- El carril local no aislado exige un grant externo firmado y declara cuando la
+  integridad de red no puede verificarse.
+- La distribución privada incluye guías de instalación, actualización,
+  recuperación, triage de feedback y arquitectura del producto.
+- Antes de empaquetar un release, Nilo ahora exige notas actualizadas para toda
+  modificación distribuible desde el tag semver anterior.
+
 ## 4.0.0
 
 - Distribución privada documentada: instalación desde un tarball verificado,
