@@ -7,9 +7,8 @@
 | `LEGACY-HARNESS-WORK-MIGRATION` | 1 | `AWAITING_ORCHESTRATOR: 1` | no iniciar hasta concluir las actualizaciones de Nilo |
 | `NILO-PRODUCT-ARCHITECTURE-DOCUMENTATION` | 1 | `READY: 1` | documentación integral para desarrolladores humanos |
 | `INITIATIVE-CENTRIC-WORK-PLAN` | 4 | `READY: 4` | 1/5 cerrada; preservar initiative como workspace y escalar el árbol |
-| `HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY` | 1 | `BLOCKED: 1` | 0/1; no ejecutar sin desbloqueo |
 | `UNASSIGNED` | 57 | `READY: 39`; `AWAITING_AUDIT: 10`; `AWAITING_ORCHESTRATOR: 4`; `BLOCKED: 3`; `IN_PROGRESS: 1` | clasificar y atender por estado |
-| **Total** | **64** | **44 READY; 10 auditoría; 5 orquestación; 4 bloqueadas; 1 en progreso** | **8 cerradas fuera de esta cola** |
+| **Total** | **63** | **44 READY; 10 auditoría; 5 orquestación; 3 bloqueadas; 1 en progreso** | **9 cerradas fuera de esta cola** |
 
 | Necesidad | Comando Unix desde la raíz de Nilo |
 | --- | --- |
@@ -63,18 +62,6 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Aceptación: Install y upgrade concluyen sin inspeccionar ni mutar `.harness`; el orchestrator no puede iniciar sin autorización explícita posterior a las actualizaciones; un source válido conserva phases, `initiative.json`, units, estados, dependencias y relaciones en `.Nilo/work`; una segunda ejecución es idempotente o se detiene como ya migrada sin mutar; cualquier fuente inválida o colisión falla antes de la primera escritura; `.harness` no existe sólo después de la verificación íntegra del destino.
 - Pruebas: Fixtures aisladas para source válido, JSON inválido, ID duplicado, phase divergente, colisión de destino, ejecución repetida y eliminación final; `node --test test/migrations-2.test.mjs test/work-plan.test.mjs`; `git diff --check`
 - Siguiente paso: Orquestación posterior a las actualizaciones: entregar al orchestrator el prompt de migración aprobado; no implementar ni ejecutar una migración automática.
-
-## HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY
-
-### HUPGRADE-DISTRIBUTION-BOUNDARY-RELEASE-2.10.3
-- Estado: `BLOCKED` · Riesgo: `critical`
-- Objetivo: Retirar como obsoleta la propuesta de candidato local 2.10.3: v2.10.3 ya es un release histórico inmutable y el corte vigente aprobado es 3.0.0; esta unit no ejecuta ni publica nada.
-- Dependencias: HUPGRADE-DISTRIBUTION-BOUNDARY-PATCH
-- Lectura: .harness/docs/STATUS.md; .harness/work/**
-- Escritura: (ninguno)
-- Aceptación: La unit permanece BLOCKED y se identifica explícitamente como retirada/obsoleta; no se declara DONE.; No se crea candidato, tarball, checksum, tag, release ni publicación para 2.10.3.; Cualquier trabajo de release futuro se planifica contra el corte aprobado 3.0.0 en una unit separada.
-- Pruebas: node ./bin/nilo.mjs work:list --project .; node ./bin/nilo.mjs work:definition-report --project .
-- Siguiente paso: Bloqueada: investigar y resolver la causa explícita del bloqueo antes de desarrollar; no consumir reintentos ni forzar ejecución.
 
 ## INITIATIVE-CENTRIC-WORK-PLAN
 
