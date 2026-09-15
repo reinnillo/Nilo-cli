@@ -44,7 +44,7 @@ const SURVEY_CATEGORIES = {
 };
 
 const TASK_STOP_WORDS = new Set(["para", "como", "desde", "hasta", "donde", "cuando", "este", "esta", "estos", "estas", "sobre", "entre", "dentro", "fuera", "debe", "deben", "hacer", "cambio", "cambios", "unit", "work", "item", "the", "and", "with", "from", "that", "this", "into", "without", "project", "service"]);
-const SHADOW_DOCUMENT_NAMES = new Set(["API.md", "PERMISSIONS.md", "ARCHITECTURE.md", "SECURITY.md", "DEPLOYMENT.md", "OPERATIONS.md", "TESTING.md", "MEMORY.md", "AGENT.md"]);
+const SHADOW_DOCUMENT_NAMES = new Set(["API.md", "PERMISSIONS.md", "ARCHITECTURE.md", "SECURITY.md", "DEPLOYMENT.md", "OPERATIONS.md", "MEMORY.md", "AGENT.md"]);
 const CONTRACT_KINDS = new Set(["GOVERNANCE", "ARCHITECTURE", "PERMISSIONS", "OPERATING-CONTRACT", "API", "SECURITY"]);
 
 function normalizeWords(value) {
@@ -675,7 +675,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `   - \`nilo status --project "${rootExpression}"\`\n` +
     `   - \`nilo work:list --project "${rootExpression}"\`\n` +
     `   - \`nilo storage:list --project "${rootExpression}" --status NEW\`\n` +
-    `4. Lee completos: \`.Nilo/runtime/context/CONTEXT.md\`, \`.Nilo/context.lock.json\`, \`.Nilo/CURRENT.json\`, \`.Nilo/HANDOFF.md\`, \`.Nilo/docs/STATUS.md\` y \`.Nilo/docs/DEVELOPMENT_RULES.md\`. Lee además el prompt del rol y la unit activa cuando existan.\n` +
+    `4. Lee completos: \`.Nilo/runtime/context/CONTEXT.md\`, \`.Nilo/context.lock.json\`, \`.Nilo/CURRENT.json\`, \`.Nilo/HANDOFF.md\` y \`.Nilo/docs/DEVELOPMENT_RULES.md\`. Lee además el prompt del rol y la unit activa cuando existan.\n` +
     `5. Antes de la primera edición, publica el \`HARNESS-READY ... role=orchestrator ...\` devuelto por \`session:start\`. No afirmes haber leído el Harness si no ejecutaste estos pasos en esta sesión.\n\n` +
     `## Regla para cambios\n\n` +
     `- Una consulta de lectura puede continuar sin unit. Cualquier modificación de producto, configuración o documentación requiere una unit compatible. Si no existe, créala o pide al planner que la defina antes de editar.\n` +
@@ -685,7 +685,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `## Skills y capacidades\n\n` +
     `Ejecuta \`nilo skills:list --project "${rootExpression}"\` antes de buscar. Si falta una capacidad, delega a skill-curator: registra la necesidad, revisa completamente fuente/scripts/permisos, registra hash y riesgos, pide aprobación del propietario, instala sin sobrescribir y ejecuta skills:doctor. Las carpetas de skills del proveedor son mirrors generados; la autoridad vive sólo en .Nilo.\n\n` +
     `## Dónde documentar\n\n` +
-    `- Estado, progreso, decisiones y evidencia de la unit: Harness local y \`.Nilo/docs/STATUS.md\`.\n` +
+    `- Estado, progreso, decisiones y evidencia de la unit: Harness local.\n` +
     `- Regla durable exclusiva del dominio: \`knowledge:propose --scope PROJECT\`.\n` +
     `- Autoridad o patrón compartido por dos o más proyectos —identidad/permisos, arquitectura común, API compartida, datos, infraestructura o notificaciones—: \`knowledge:propose --scope ECOSYSTEM\`.\n` +
     `- Documento anterior, investigación o material no verificado: importar o mantener como \`REFERENCE\`; nunca promoverlo a ACTIVE por conveniencia.\n` +

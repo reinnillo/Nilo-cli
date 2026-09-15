@@ -103,7 +103,6 @@ ${rows}
 - Todo documento expone identidad, propietario, vigencia, navegacion y busqueda con \`rg\`.
 - Las relaciones se enlazan en ambos sentidos cuando cambian autoridad o comportamiento.
 - Un documento reemplazado apunta al sucesor y queda \`DEPRECATED\`; no se mantiene en paralelo.
-- \`${context.docsRoot}/STATUS.md\` anuncia el trabajo vigente y enlaza la evidencia, no la duplica.
 `;
 }
 

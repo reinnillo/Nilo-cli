@@ -4,7 +4,6 @@ import { createFileSafely } from "./files.mjs";
 import { writeJsonAtomic } from "./json.mjs";
 import { exists, harnessPaths, resolveProject } from "./paths.mjs";
 import { listWorkItems } from "./work-items.mjs";
-import { ensureOperationalDocument, statusDocument } from "./operational-docs.mjs";
 
 function bullets(values, empty = "- Ninguno") {
   return values.length ? values.map((value) => `- \`${value}\``).join("\n") : empty;
@@ -29,7 +28,7 @@ export function renderHandoff(projectName, docsRoot, item) {
     `## Write-set\n\n${bullets(item.write_set)}\n\n` +
     `## Aceptación\n\n${bullets(item.acceptance, "- Pendiente de definir")}\n\n` +
     `## Pruebas\n\n${bullets(item.tests, "- Pendiente de definir")}\n\n` +
-    `## Documentación operativa\n\n- \`${docsRoot}/STATUS.md\` se crea y actualiza por el proceso de work-items cuando exista trabajo.\n`;
+    "";
 }
 
 export async function generateCurrent(project = ".") {
@@ -51,7 +50,6 @@ export async function generateCurrent(project = ".") {
   };
   await writeJsonAtomic(paths.current, current);
   const handoff = renderHandoff(config.project.name, config.paths.docs, item);
-  if (item) await ensureOperationalDocument(root, config.paths.docs, "STATUS.md", statusDocument(item));
   // El handoff es generado por el harness; se reemplaza sólo mediante esta operación explícita.
   await writeJsonAtomic(join(paths.runtime, "handoff-source.json"), { current_sha_source: current, generated_at: new Date().toISOString() });
   const temporary = `${paths.handoff}.next`;

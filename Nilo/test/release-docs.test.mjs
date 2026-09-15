@@ -10,7 +10,7 @@ const read = (relative) => readFile(join(root, relative), "utf8");
 
 /**
  * v2.10.3 se publico en GitHub sin que package.json, el Changelog, RELEASES.md
- * ni STATUS.md quedaran nunca alineados con esa version: nadie lo noto hasta
+ * ni la documentación derivada quedara nunca alineada con esa version: nadie lo noto hasta
  * el siguiente release. Estas comprobaciones corren junto al resto de
  * `npm test`, asi que un bump de version sin su documentacion falla la
  * suite en vez de fallar en produccion.

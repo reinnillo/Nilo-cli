@@ -111,8 +111,8 @@ const CORPUS = [
   {
     patron: ".Nilo/docs/**",
     origen: "Este mismo repositorio: la documentación gobernada vive bajo un directorio oculto",
-    dentro: [".Nilo/docs/STATUS.md", ".Nilo/docs/adr/001.md"],
-    fuera: [".Nilo/config.json", ".Nilo/docs", "harness/docs/STATUS.md"],
+    dentro: [".Nilo/docs/PROJECT.md", ".Nilo/docs/adr/001.md"],
+    fuera: [".Nilo/config.json", ".Nilo/docs", "harness/docs/PROJECT.md"],
   },
 
   // 7. Co-locación de tests.
@@ -125,7 +125,7 @@ const CORPUS = [
   {
     patron: "**/*.md",
     origen: "Unit de documentación: una extensión en todo el repositorio, que sí es un alcance",
-    dentro: ["README.md", "docs/a/b.md", ".Nilo/docs/STATUS.md"],
+    dentro: ["README.md", "docs/a/b.md", ".Nilo/docs/PROJECT.md"],
     fuera: ["README.txt", "docs/a/b.mdx", "docs"],
   },
 

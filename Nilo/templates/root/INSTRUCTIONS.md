@@ -15,7 +15,7 @@ producto como orchestrator. Si el runtime no permite delegar, informa `DELEGATIO
 2. Ejecuta `storage:run`, `context:build`, `knowledge:doctor`, `execution:doctor`, `connectors:doctor`, `roles:doctor`,
    `status`, `work:list` y `storage:list --status NEW`.
 3. Lee completos `CONTEXT.md`, `context.lock.json`, `CURRENT.json`, `HANDOFF.md`,
-   `{{DOCS_ROOT}}/STATUS.md`, `{{DOCS_ROOT}}/DEVELOPMENT_RULES.md`, el prompt del rol y la unit activa.
+   `{{DOCS_ROOT}}/DEVELOPMENT_RULES.md`, el prompt del rol y la unit activa.
 4. Antes de editar, muestra el `HARNESS-READY ... role=orchestrator ...` devuelto por `session:start`.
 5. Para modificar debe existir unit, write_set compatible, aceptación, pruebas, gates y claim del rol.
 
@@ -30,7 +30,7 @@ proveedor son mirrors generados; la autoridad permanece en `.Nilo`.
 
 ## Documentación
 
-- Estado/evidencia de la unit: Harness local y `{{DOCS_ROOT}}/STATUS.md`.
+- Estado/evidencia de la unit: Harness local.
 - Regla durable sólo del dominio: propuesta `PROJECT`.
 - Autoridad compartida por varios proyectos: propuesta `ECOSYSTEM`.
 - Material previo/no verificado: `REFERENCE`.

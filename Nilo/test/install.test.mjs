@@ -148,8 +148,8 @@ test("una carpeta docs preexistente nunca recibe archivos del harness", async (t
   const plan = await buildInstallPlan({ project: root, name: "Existing" });
   await applyInstallPlan(plan);
   assert.equal(await readFile(join(root, "docs", "README.md"), "utf8"), "INDICE PROPIO\n");
-  await assert.rejects(access(join(root, "docs", "STATUS.md")));
-  await assert.rejects(access(join(root, ".Nilo", "docs", "STATUS.md")));
+  await assert.rejects(access(join(root, "docs", "PROJECT.md")));
+  await assert.rejects(access(join(root, ".Nilo", "docs", "PROJECT.md")));
 });
 
 test("la ruta documental configurada no puede salir del proyecto", async (t) => {
@@ -167,7 +167,7 @@ test("la ruta documental configurada no puede salir del proyecto", async (t) => 
 test("creacion concurrente deja exactamente un ganador y nunca sobrescribe", async (t) => {
   const { root, cleanup } = await fixture("concurrent");
   t.after(cleanup);
-  const target = join(root, "docs", "STATUS.md");
+  const target = join(root, "docs", "PROJECT.md");
   const results = await Promise.all(
     Array.from({ length: 20 }, (_, index) => createFileSafely(target, `candidate-${index}\n`)),
   );
