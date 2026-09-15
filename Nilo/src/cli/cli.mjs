@@ -83,7 +83,7 @@ Uso:
   nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
   nilo quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network]
-    [--allow-unisolated-local] --apply
+    --apply
   nilo quality:validation:list [--project PATH]
   nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
     [--cost-class low|medium|high] [--depends-on ID]
@@ -138,7 +138,7 @@ Uso:
   nilo execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
     [--execution-class local|operational|sensitive|release]
   nilo execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
-    [--allow-unisolated-local] --apply
+    --apply
   nilo execution:run --proposal PATH --approval PATH --apply
   nilo execution:doctor [--project PATH]
   nilo filesystem:doctor [--project PATH]
@@ -322,7 +322,6 @@ function parseArgs(args) {
     else if (arg === "--network-allow") options.networkAllowlist.push(args[++index]);
     else if (arg === "--env-allow") options.environmentAllowlist.push(args[++index]);
     else if (arg === "--allow-unrestricted-network") options.allowUnrestrictedNetwork = true;
-    else if (arg === "--allow-unisolated-local") options.allowUnisolatedLocal = true;
     else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`Argumento desconocido: ${arg}`);
   }

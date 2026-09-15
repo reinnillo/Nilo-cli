@@ -346,7 +346,7 @@ function verifyProposalHash(proposal) {
 }
 
 export async function approveExecutionProposal({ project = ".", proposal, approvedBy, apply = false,
-  allowUnrestrictedNetwork = false, allowUnisolatedLocal = false } = {}) {
+  allowUnrestrictedNetwork = false } = {}) {
   if (!proposal) throw new Error("execution:approve requiere --proposal");
   if (!approvedBy?.trim()) throw new Error("execution:approve requiere --approved-by");
   const root = await resolveProject(project);
@@ -357,29 +357,15 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
   if (value.operation.network_policy === "unrestricted" && !allowUnrestrictedNetwork) {
     throw new Error("network unrestricted requiere --allow-unrestricted-network");
   }
-  if (allowUnisolatedLocal && value.operation.execution_class !== "local") {
-    throw new Error("UNISOLATED-LOCAL-ONLY-FOR-LOCAL-CLASS");
-  }
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), proposal_id: value.proposal_id,
     proposal_sha256: value.proposal_sha256, approved_by: approvedBy.trim(), approved_at: new Date().toISOString(),
     expires_at: value.expires_at, single_use: true, network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
-    // El propietario acepta que esta corrida no tendra aislamiento demostrable.
-    unisolated_local: allowUnisolatedLocal === true,
     status: "APPROVED", used_at: null, run_id: null };
   const approval = { ...body, approval_sha256: sha256(body) };
   if (!apply) return { applied: false, approval };
   const path = join(executionPaths(root).approvals, `${approval.approval_id}.json`);
   await writeJsonAtomic(path, approval);
   return { applied: true, ...approval, path: relative(root, path).replaceAll("\\", "/") };
-}
-
-/**
- * La politica que el propietario concedio en la aprobacion, leida antes de
- * autorizar. La validacion completa sigue ocurriendo dentro del lock; esto solo
- * responde "¿acepto el propietario ejecutar sin aislamiento demostrable?".
- */
-function ownerPolicyFrom(approval) {
-  return { unisolated_local: approval?.unisolated_local === true };
 }
 
 function verifyApprovalHash(approval) {
@@ -414,11 +400,8 @@ async function releaseApprovalLock(lock) {
   await rm(lock.lockPath, { force: true });
 }
 
-async function verifyExecutable(operation, root) {
+export async function verifyExecutable(operation, root) {
   if (!operation.environment_sha256 || operation.environment_sha256 !== sha256(sanitizedEnvironment(operation.environment_allowlist))) throw new Error("EXECUTION-ENVIRONMENT-DRIFT");
-  if (!operation.executable_sha256) return;
-  const digest = sha256(await readFile(operation.executable));
-  if (digest !== operation.executable_sha256) throw new Error(`ejecutable cambió: ${operation.executable}`);
   if (operation.npm_cli) {
     if (!isWindowsNpmShim(operation.requested_executable, operation.npm_cli.shim)
       || resolve(operation.npm_cli.path) !== resolve(join(dirname(operation.npm_cli.shim), "node_modules", "npm", "bin", "npm-cli.js"))
@@ -427,6 +410,9 @@ async function verifyExecutable(operation, root) {
     const npmCliDigest = sha256(await readFile(operation.npm_cli.path));
     if (npmCliDigest !== operation.npm_cli.sha256) throw new Error(`npm-cli.js cambió: ${operation.npm_cli.path}`);
   }
+  if (!operation.executable_sha256) return;
+  const digest = sha256(await readFile(operation.executable));
+  if (digest !== operation.executable_sha256) throw new Error(`ejecutable cambió: ${operation.executable}`);
   if (operation.nilo_cli) {
     if (operation.requested_executable !== "nilo" || operation.npm_cli
       || typeof operation.nilo_cli.path !== "string" || typeof operation.nilo_cli.sha256 !== "string") {
@@ -494,14 +480,8 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
   verifyProposalHash(proposalValue);
   if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
   if (proposalValue.project !== root) throw new Error("EXECUTION-PROJECT-MISMATCH");
-  // La concesion del propietario decide si hay carril sin aislamiento, asi que se
-  // lee antes de autorizar. La verificacion completa de la approval sigue estando
-  // mas abajo, dentro del lock.
-  const ownerPolicy = approval
-    ? ownerPolicyFrom(await readJson(underRoot(root, safeRelativePath(approval, "approval"))))
-    : null;
   const authorization = await authorizeOperation({ root, workItemId: proposalValue.work_item_id, claimId: proposalValue.claim_id,
-    owner: proposalValue.owner, operation: proposalValue.operation, runner, envelope: grant, authority, candidate: proposalValue.candidate, ownerPolicy });
+    owner: proposalValue.owner, operation: proposalValue.operation, runner, envelope: grant, authority, candidate: proposalValue.candidate });
   if (!approval) {
     if (["sensitive", "release"].includes(proposalValue.operation.execution_class)) throw new Error("EXECUTION-SINGLE-USE-APPROVAL-REQUIRED");
     await verifyExecutable(proposalValue.operation, root);
@@ -629,7 +609,7 @@ async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: decla
 }
 
 export async function approveQualityExecution({ project = ".", qualityPlan, approvedBy, apply = false,
-  expiresInSeconds = 900, allowUnrestrictedNetwork = false, allowUnisolatedLocal = false, claimId, owner } = {}) {
+  expiresInSeconds = 900, allowUnrestrictedNetwork = false, claimId, owner } = {}) {
   if (!qualityPlan) throw new Error("quality:approve requiere --quality-plan");
   if (!approvedBy?.trim()) throw new Error("quality:approve requiere --approved-by");
   const root = await resolveProject(project);
@@ -665,7 +645,7 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
     claim_id: claimId, owner, operations, approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
     expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString(),
     network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
-    unisolated_local: allowUnisolatedLocal === true, single_use: true, status: "APPROVED", used_at: null, run_id: null };
+    single_use: true, status: "APPROVED", used_at: null, run_id: null };
   const approval = { ...body, approval_sha256: sha256(body) };
   if (!apply) return { applied: false, approval };
   const path = join(executionPaths(root).approvals, `${approval.approval_id}.json`);
@@ -699,12 +679,11 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     if (Date.parse(approval.expires_at) <= Date.now()) throw new Error("quality execution approval expirada");
     if (sha256(await readFile(planPath)) !== approval.quality_plan_sha256) throw new Error("Quality Plan cambió después de aprobación");
     if (canonicalJson(gitBinding(root)) !== canonicalJson(approval.candidate)) throw new Error("candidato o working tree cambió después de aprobación");
-    const ownerPolicy = ownerPolicyFrom(approval);
     const modes = [];
     for (const operation of approval.operations) {
       await verifyExecutable(operation, root);
       modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
-        operation, runner, envelope: grant, authority, candidate: approval.candidate, ownerPolicy })).mode);
+        operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
     }
     const reserved = await transitionApproval(approvalPath, approval, "RESERVED", {
       run_id: runId, reserved_at: new Date().toISOString(), used_at: new Date().toISOString(),

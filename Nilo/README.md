@@ -63,7 +63,7 @@ git diff --check
 
 - `validate --scope integrity` verifica el candidato atribuible; `--scope global-health` es diagnóstico global.
 - Quality Plans y recibos ligan validaciones, candidato y auditoría al commit exacto.
-- Sin runner verificable, el carril local sólo existe con aprobación explícita `--allow-unisolated-local`;
+- Sin runner verificable, el carril local sólo existe con un grant externo firmado que autorice la operación exacta;
   el recibo declara `network_enforced: false` y `UNVERIFIED`.
 - `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
 

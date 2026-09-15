@@ -60,7 +60,7 @@ export function validateReleaseOperation(root, operation, candidate) {
   return { tag: binding.tag, commit_sha: binding.commit_sha, kind: binding.kind, remote: binding.remote ?? null };
 }
 
-export async function authorizeOperation({ root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate, ownerPolicy = null }) {
+export async function authorizeOperation({ root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate }) {
   const { claim } = await requireExecutionClaim(root, workItemId, { claimId, owner });
   await confinedPath(root, operation.cwd);
   const kind = operation.execution_class ?? "sensitive";
@@ -82,32 +82,16 @@ export async function authorizeOperation({ root, workItemId, claimId, owner, ope
     return { mode: "unit-local-isolated", claim_id: claim.claim_id, human_authenticated: false,
       network_enforced: true, enforcement_verified: true };
   }
-  // Carril `record-only`: proceso local aprobado, con el aislamiento registrado
-  // como NO verificado.
-  //
-  // El config que instala el arnés ya declara `execution.network.unenforced:
-  // "record-only"`, y `spawnCaptured` ya sabe emitir ese recibo. Lo que faltaba
-  // era la puerta: sin runner docker y sin grant firmado —y la CLI no expone
-  // ninguna forma de aportar uno— toda ejecución moría en
-  // `EXTERNAL-AUTHORITY-REQUIRED`. Medido en produccion: `quality:run` fallaba
-  // para cualquier validacion, en cualquier unit, sin importar el riesgo, y con
-  // el se caian `audit:create` y `close` del proyecto entero.
-  //
-  // No se lee de la configuracion del proyecto, que es escribible: lo concede el
-  // propietario en la aprobacion de *esta* ejecucion, igual que
-  // `--allow-unrestricted-network`. Y sigue acotado a lo que no puede sustituir
-  // al aislamiento: solo clase `local`, red restringida y sin heredar entorno.
-  if (kind === "local" && ownerPolicy?.unisolated_local === true
-    && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist.length) {
-    return { mode: "local-owner-approved-unisolated", claim_id: claim.claim_id, human_authenticated: false,
-      network_enforced: false, enforcement_verified: false,
-      warning: "network enforcement was not verified; local process was allowed by explicit owner approval" };
-  }
   const grant = verifyAuthorityGrant(envelope, authority);
   if (grant.project !== root || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");
   if (!Array.isArray(grant.operation_hashes) || !grant.operation_hashes.includes(sha256(operationScope(operation)))) throw new Error("GRANT-OPERATION-MISMATCH");
   if (kind === "sensitive" && (grant.single_use !== true || grant.candidate_sha256 !== sha256(candidate) || runner?.external_authority !== true || typeof authority?.consumeGrant !== "function")) throw new Error("SENSITIVE-EXTERNAL-BROKER-REQUIRED");
-  if (!runner?.enforces_network && !(kind === "local" && grant.allow_unisolated_local === true)) throw new Error("NETWORK-ISOLATION-REQUIRED");
+  // El carril no aislado sólo existe bajo un grant firmado cuyo hash cubre esta
+  // operación exacta. Una approval almacenada en el proyecto no es una autoridad.
+  if (!runner?.enforces_network && !(kind === "local" && grant.allow_unisolated_local === true
+    && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist?.length)) {
+    throw new Error("NETWORK-ISOLATION-REQUIRED");
+  }
   return { mode: kind === "local" ? "local-explicit-unisolated" : kind, grant_id: grant.id, connector: connector?.receipt ?? null,
     human_authenticated: false, authority: "host-supplied-key; same-user-key-is-not-human-authentication" };
 }

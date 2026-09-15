@@ -29,7 +29,7 @@
 
 - Si `quality:run` muere con `EXTERNAL-AUTHORITY-REQUIRED`, el proyecto no tiene runner docker habilitado ni
   broker externo. No es un fallo de la unit.
-- La salida es que **el propietario** apruebe con `--allow-unisolated-local`. Pídesela; no la asumas ni la
+- La salida requiere un grant externo firmado que cubra la operación exacta. Pídelo; no lo asumas ni lo
   concedas tú, y no toques `.Nilo/config.json` para rodearla.
 - Esa corrida queda marcada `network_enforced: false` y `isolation_verified: false` en el informe. El auditor
   tiene que verlo: un PASS sin aislamiento demostrable no vale lo mismo que uno aislado, y decirlo es parte

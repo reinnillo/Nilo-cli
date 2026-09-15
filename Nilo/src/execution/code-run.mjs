@@ -792,7 +792,7 @@ async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval
   } else {
     if (!proposal || !approval) {
       throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: ejecuta nilo execution:plan ... y "
-        + "execution:approve --allow-unisolated-local --apply, o inyecta runCommand");
+        + "obtén un grant externo firmado para la operación exacta, o inyecta runCommand");
     }
     const proposalValue = await readJson(underRoot(root, safeRelativePath(proposal, "proposal")));
     const operation = proposalValue?.operation ?? {};

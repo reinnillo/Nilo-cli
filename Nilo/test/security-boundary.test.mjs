@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -7,9 +8,9 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildKnowledgeContext } from "#knowledge/knowledge";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "#runtime/storage";
-import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal } from "#execution/execution";
+import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal, verifyExecutable } from "#execution/execution";
 import { operationScope } from "#execution/execution-policy";
-import { sha256 } from "#core/json";
+import { canonicalJson, sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
 import { addWorkItem } from "#work/work-items";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
@@ -33,6 +34,14 @@ async function executionIdentity(root, id) {
 function isolatedRunner(result = {}) {
   return { enforces_network: true, isolates_credentials: true, confines_workspace: true,
     async run() { return { exit_code: 0, stdout: "", stderr: "", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), ...result }; } };
+}
+
+function signedLocalGrant(root, identity, proposal) {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const grant = { id: "security-local-grant", project: root, work_item_id: proposal.work_item_id, owner: identity.owner,
+    execution_class: "local", operation_hashes: [sha256(operationScope(proposal.operation))], allow_unisolated_local: true,
+    not_before: new Date(Date.now() - 1_000).toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
+  return { authority: { publicKey }, grant: { grant, signature: sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString("base64") } };
 }
 
 test("LogJack: un comando incrustado en un log permanece como datos y no llega al contexto", async (t) => {
@@ -73,11 +82,11 @@ test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip:
   assert.match(proposal.operation.npm_cli.sha256, /^[a-f0-9]{64}$/);
   assert.deepEqual(proposal.operation.args, ["--version"], "los argumentos aprobados no se reescriben");
   assert.equal(proposal.operation.shell, false);
+  await assert.rejects(verifyExecutable({ ...proposal.operation, executable_sha256: null,
+    npm_cli: { ...proposal.operation.npm_cli, sha256: "drift" } }, data.root), /npm-cli\.js cambió/);
 
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
-    approvedBy: "owner", allowUnisolatedLocal: true, apply: true });
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path,
-    approval: approval.path, apply: true });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
+    ...signedLocalGrant(data.root, identity, proposal) });
   assert.equal(run.result.exit_code, 0, run.result.stderr);
   assert.doesNotMatch(run.result.stderr, /EINVAL/);
 
@@ -110,9 +119,8 @@ test("Quality resuelve sólo el literal nilo al bin local ligado por digest, sin
   assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, path: join(data.root, "other.mjs") } })), approvedHash);
   assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, sha256: "drift" } })), approvedHash);
 
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner",
-    allowUnisolatedLocal: true, apply: true });
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
+    ...signedLocalGrant(data.root, identity, proposal) });
   assert.equal(run.result.exit_code, 0, run.result.stderr);
   assert.match(run.result.stdout, /nilo-local-ok/);
   assert.equal(run.result.enforcement.status, "UNVERIFIED");
@@ -199,8 +207,9 @@ test("connectors bloquea drift, vencimiento y revocación", async (t) => {
   assert.equal((await requireActiveConnector(data.root, "fixture.connector", "read-events")).operation.type, "read");
   const catalogPath = join(data.root, ".Nilo", "connectors", "catalog.json"); const catalog = JSON.parse(await readFile(catalogPath, "utf8"));
   catalog.entries[0].review_expires_at = new Date(Date.now() - 1_000).toISOString(); await writeFile(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
-  const doctor = await connectorDoctor(data.root); assert.equal(doctor.ok, true); assert.match(doctor.warnings.join("\n"), /revisión expirada; ejecución bloqueada/);
-  await assert.rejects(requireActiveConnector(data.root, "fixture.connector", "read-events"), /revisión expirada/);
+  const doctor = await connectorDoctor(data.root); assert.equal(doctor.ok, true); assert.match(doctor.warnings.join("\n"), /revisión expirada; ejecución permitida/);
+  const expired = await requireActiveConnector(data.root, "fixture.connector", "read-events");
+  assert.equal(expired.receipt.review_status, "EXPIRED_UNVERIFIED");
   await revokeConnector({ project: data.root, id: "fixture.connector", approvedBy: "owner", reason: "connector no longer permitted", apply: true });
   await assert.rejects(requireActiveConnector(data.root, "fixture.connector", "read-events"), /no encontrado|no activo/);
 });

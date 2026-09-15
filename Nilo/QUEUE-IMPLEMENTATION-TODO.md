@@ -28,10 +28,10 @@ Pruebas: `node --test test/code-run.test.mjs`; `node --test test/unit-definition
 
 Garantiza que cada proceso corresponde al binario, argumentos, scope y grant aprobados. Los carriles locales deben declarar honestamente qué integridad pueden sostener; no se reabre una puerta por compatibilidad.
 
-- `CODE-GRANT-SCOPE-LOCAL-LANES` — `READY`: ligar carriles locales al hash del grant firmado.
-- `CODE-NPM-BINDING-VERIFY-ORDER` — `READY`: verificar `npm_cli` antes de retornos tempranos.
-- `CODE-WINDOWS-CMD-EXECUTION` — `BLOCKED`: resolver `spawn EINVAL` sin shell; no ejecutar sin diagnóstico de Windows.
-- `REMOVE-CONNECTOR-EXPIRY-GATE` — `READY`: convertir expiración en warning registrado, no bloqueo de una aprobación vigente.
+- `CODE-GRANT-SCOPE-LOCAL-LANES` — `DONE`: el carril local no aislado exige grant externo firmado y ligado al hash de la operación.
+- `CODE-NPM-BINDING-VERIFY-ORDER` — `DONE`: verifica `npm_cli` incluso si el hash del ejecutable está ausente.
+- `CODE-WINDOWS-CMD-EXECUTION` — `DONE`: ejecuta `npm.cmd` con `node.exe` sin shell ni `spawn EINVAL`.
+- `REMOVE-CONNECTOR-EXPIRY-GATE` — `DONE`: la expiración queda como warning y recibo no verificado, sin revocar una aprobación vigente.
 
 Pruebas: `node --test test/security-boundary.test.mjs`; pruebas directas de ejecución; `git diff --check`.
 

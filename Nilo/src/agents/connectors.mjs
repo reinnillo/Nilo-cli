@@ -121,8 +121,8 @@ export async function connectorDoctor(project = ".") {
     if (sha256(bytes) !== entry.source_sha256) errors.push(`${entry.connector_id}: fuente cambió`);
     try { validateDescriptor(JSON.parse(bytes.toString("utf8"))); } catch (error) { errors.push(`${entry.connector_id}: ${error.message}`); }
     if (entry.status !== "ACTIVE") warnings.push(`${entry.connector_id}: no aprobado`);
-    if (entry.review_expires_at && Date.parse(entry.review_expires_at) <= Date.now()) {
-      warnings.push(`${entry.connector_id}: revisión expirada; ejecución bloqueada`);
+    if (entry.status === "ACTIVE" && (!Number.isFinite(Date.parse(entry.review_expires_at)) || Date.parse(entry.review_expires_at) <= Date.now())) {
+      warnings.push(`${entry.connector_id}: revisión expirada; ejecución permitida con recibo no verificado`);
     }
   }
   return { ok: errors.length === 0, entries: entries.length, active: entries.filter((entry) => entry.status === "ACTIVE").length, errors, warnings };
@@ -137,10 +137,9 @@ export async function requireActiveConnector(project, id, operationId) {
   if (sha256(bytes) !== entry.source_sha256) throw new Error(`connector cambió desde su aprobación: ${id}`);
   const descriptor = validateDescriptor(JSON.parse(bytes.toString("utf8")));
   if (sha256(descriptor) !== sha256(entry.descriptor)) throw new Error(`connector descriptor drift: ${id}`);
-  if (!Number.isFinite(Date.parse(entry.review_expires_at)) || Date.parse(entry.review_expires_at) <= Date.now()) throw new Error(`connector revisión expirada: ${id}`);
   const operation = entry.descriptor.operations.find((candidate) => candidate.id === operationId);
   if (!operation) throw new Error(`operación no declarada por connector ${id}: ${operationId}`);
-  const reviewExpired = Boolean(entry.review_expires_at && Date.parse(entry.review_expires_at) <= Date.now());
+  const reviewExpired = !Number.isFinite(Date.parse(entry.review_expires_at)) || Date.parse(entry.review_expires_at) <= Date.now();
   return { entry, operation, receipt: {
     connector_id: entry.connector_id,
     review_status: reviewExpired ? "EXPIRED_UNVERIFIED" : "CURRENT",
