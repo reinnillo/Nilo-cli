@@ -5,10 +5,11 @@
 | Fase | Unidades abiertas | Estado fuente | Progreso operativo |
 | --- | ---: | --- | --- |
 | `LEGACY-HARNESS-WORK-MIGRATION` | 1 | `AWAITING_ORCHESTRATOR: 1` | no iniciar hasta concluir las actualizaciones de Nilo |
+| `NILO-PRODUCT-ARCHITECTURE-DOCUMENTATION` | 1 | `READY: 1` | documentación integral para desarrolladores humanos |
 | `PHASE-CENTRIC-WORK-PLAN` | 4 | `READY: 4` | 1/5 cerrada; STORAGE-MIGRATION es la dependencia activa |
 | `HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY` | 1 | `BLOCKED: 1` | 0/1; no ejecutar sin desbloqueo |
 | `UNASSIGNED` | 57 | `READY: 39`; `AWAITING_AUDIT: 10`; `AWAITING_ORCHESTRATOR: 4`; `BLOCKED: 3`; `IN_PROGRESS: 1` | clasificar y atender por estado |
-| **Total** | **63** | **43 READY; 10 auditoría; 5 orquestación; 4 bloqueadas; 1 en progreso** | **8 cerradas fuera de esta cola** |
+| **Total** | **64** | **44 READY; 10 auditoría; 5 orquestación; 4 bloqueadas; 1 en progreso** | **8 cerradas fuera de esta cola** |
 
 | Necesidad | Comando Unix desde la raíz de Nilo |
 | --- | --- |
@@ -27,6 +28,24 @@ Este documento excluye las unidades `DONE`. Es la base de trabajo posterior:
 cada entrada conserva el contrato persistido, el alcance permitido, las pruebas
 y el siguiente paso que corresponde a su estado. Una unidad en auditoría,
 orquestación o bloqueo no se trata como trabajo de implementación.
+
+## NILO-PRODUCT-ARCHITECTURE-DOCUMENTATION
+
+### NILO-PRODUCT-ARCHITECTURE-DOCUMENTATION-WRITE
+- Estado: `READY` · Riesgo: `docs`
+- Objetivo: Escribir una guía arquitectónica integral para que un desarrollador humano pueda entender, instalar, extender y operar Nilo antes de que el producto se publique como open source.
+- Dependencias: (ninguno)
+- Resultado esperado: `docs/ARCHITECTURE.md` explica el producto completo con enlaces verificables al código y distingue hechos actuales de decisiones futuras o historial.
+- No objetivos: Reescribir changelog o releases históricos; Prometer compatibilidad pública que no exista; Documentar secretos, datos de runtime o instrucciones de despliegue no verificadas; Sustituir la referencia de API por prosa.
+- Lectura: README.md; package.json; bin/nilo.mjs; src/**; templates/**; test/**; QUEUE-IMPLEMENTATION-TODO.md
+- Escritura: docs/ARCHITECTURE.md; README.md
+- Prohibido: .Nilo/runtime/**; .Nilo/work/**; package-lock.json; CHANGELOG.md; RELEASES.md
+- Límite: 2 archivo(s)
+- Implementación requerida: Explicar propósito y límites del producto; arquitectura de módulos y límites de dominio; ciclo de instalación, validación, upgrade y uninstall; modelo de trabajo initiative → phase → session → block → unit y layout de `.Nilo/work`; roles, claims, delegaciones, calidad, auditoría, evidencia y cierre; seguridad, aprobaciones y tratamiento de contenido no confiable; persistencia y vistas derivadas; CLI principal y flujo de contribución; rutas de extensión, contratos/schema y estrategia de pruebas; incluir un diagrama textual pequeño y enlaces relativos al código fuente de cada subsistema.
+- No hacer: Llamar a initiative una phase ni invertir su jerarquía; usar `index.json` o `snapshot.json` como fuente de verdad; describir la migración `.harness` como automática; ocultar límites, decisiones pendientes o riesgos operativos.
+- Aceptación: Un lector nuevo puede identificar qué hace Nilo, qué no hace, dónde vive cada dato, qué archivos son autoritativos, cómo una unit llega a DONE y dónde modificar cada subsistema; el modelo de trabajo usa initiative como espacio durable y phase como etapa; cada afirmación técnica relevante enlaza a código, schema, prueba o configuración verificable; README enlaza a la guía; no hay instrucciones activas contradictorias.
+- Pruebas: Revisión de enlaces relativos y rutas citadas; `node --test test/install.test.mjs`; `git diff --check`
+- Siguiente paso: Desarrollo documental: leer el producto completo, producir el documento y validar cada afirmación contra código y pruebas.
 
 ## LEGACY-HARNESS-WORK-MIGRATION
 
