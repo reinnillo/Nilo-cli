@@ -2,6 +2,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, resolveProject } from "./paths.mjs";
 import { git } from "./git.mjs";
+import { createFileSafely } from "./files.mjs";
+import { sha256, writeJsonAtomic } from "./json.mjs";
 
 /**
  * Exploración de un proyecto que ya está en producción.
@@ -273,4 +275,44 @@ export async function exploreProject(project = ".") {
     gaps,
     proposed_facts,
   };
+}
+
+// Estas vistas no son autoridad: cada afirmación apunta al registro inmutable
+// de la exploración. No se genera una vista si no hay evidencia positiva para
+// sostenerla y nunca se reemplaza un documento humano ya existente.
+function derivedDocument(name, reportPath, facts) {
+  const lines = [`# ${name}`, "", "Vista humana derivada; no es autoridad.", "", "## Hallazgos con evidencia", ""];
+  for (const fact of facts) {
+    lines.push(`- ${fact.label}: ${fact.value}. Fuente: [knowledge](${reportPath}) (${fact.evidence.map((path) => `\`${path}\``).join(", ")}).`);
+  }
+  lines.push("", "## Límites", "", "Sólo contiene observaciones con evidencia positiva; las ausencias e hipótesis no se presentan como hechos.", "");
+  return lines.join("\n");
+}
+
+export async function exploreAndDocument(project = ".") {
+  const root = await resolveProject(project);
+  const report = await exploreProject(root);
+  const digest = sha256(JSON.stringify(report));
+  const relativeReport = `.Nilo/knowledge/exploration/${digest}.json`;
+  await writeJsonAtomic(join(root, relativeReport), {
+    schema_version: "1.0.0", kind: "project-exploration", status: "UNVERIFIED",
+    provenance: { method: report.method, recorded_at: new Date().toISOString(), project: root }, report,
+  });
+  const docs = [];
+  const fact = (key) => report.proposed_facts.find((entry) => entry.key === key);
+  const projectFacts = [fact("stack.languages"), fact("stack.frameworks"), fact("stack.package_managers")]
+    .filter(Boolean).map((entry) => ({ label: entry.key.replace("stack.", ""), value: JSON.stringify(entry.value), evidence: entry.evidence }));
+  if (projectFacts.length) docs.push(["PROJECT.md", derivedDocument("Proyecto", relativeReport, projectFacts)]);
+  const architectureFacts = [fact("stack.frameworks")].filter(Boolean)
+    .map((entry) => ({ label: "frameworks detectados", value: JSON.stringify(entry.value), evidence: entry.evidence }));
+  if (architectureFacts.length) docs.push(["ARCHITECTURE.md", derivedDocument("Arquitectura observada", relativeReport, architectureFacts)]);
+  const deployFact = fact("stack.containerized");
+  if (deployFact) docs.push(["DEPLOYMENT.md", derivedDocument("Despliegue observado", relativeReport,
+    [{ label: "contenedorización detectada", value: "sí", evidence: deployFact.evidence }])]);
+  const result = { ...report, knowledge: relativeReport, created: [], preserved: [] };
+  for (const [path, content] of docs) {
+    const created = await createFileSafely(join(root, ".Nilo", "docs", path), content);
+    (created ? result.created : result.preserved).push(`.Nilo/docs/${path}`);
+  }
+  return result;
 }

@@ -46,7 +46,9 @@ export async function doctor(project = ".") {
   checks.push({ id: "git", status: gitAvailable(root) ? "PASS" : "WARN", detail: "Git es opcional para bootstrap y obligatorio para gobierno" });
   checks.push({ id: "config", status: (await exists(configPath)) ? "PASS" : "FAIL", detail: configPath });
   checks.push({ id: "current", status: (await exists(currentPath)) ? "PASS" : "FAIL", detail: currentPath });
-  checks.push({ id: "docs", status: (await exists(docsPath)) ? "PASS" : "FAIL", detail: docsPath });
+  // Las vistas humanas son derivadas y pueden no existir en una instalación
+  // limpia; su ausencia no es corrupción del estado administrado.
+  checks.push({ id: "docs", status: (await exists(docsPath)) ? "PASS" : "WARN", detail: docsPath });
   checks.push({ id: "agents", status: (await exists(agentsPath)) ? "PASS" : "WARN", detail: agentsPath });
 
   if (await exists(configPath)) {

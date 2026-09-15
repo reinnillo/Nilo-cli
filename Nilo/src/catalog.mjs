@@ -39,11 +39,12 @@ const definitions = [
 
 export const documentationCatalog = Object.freeze(definitions);
 
-const minimalPaths = new Set(["README.md", "PROJECT.md", "STATUS.md", "DEVELOPMENT_RULES.md", "TESTING.md"]);
-
 export const documentationProfiles = Object.freeze({
-  minimal: Object.freeze(definitions.filter((entry) => minimalPaths.has(entry.path)).map((entry) => entry.path)),
-  standard: Object.freeze(definitions.map((entry) => entry.path)),
+  // La exploración decide qué vista humana existe. Un perfil de instalación no
+  // es permiso para fabricar afirmaciones ni plantillas TODO.
+  minimal: Object.freeze([]),
+  standard: Object.freeze([]),
+  exploration: Object.freeze([]),
 });
 
 export function documentsForProfile(profile) {

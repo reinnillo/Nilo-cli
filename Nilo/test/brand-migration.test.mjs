@@ -55,7 +55,7 @@ test("las superficies activas no conservan la identidad heredada", async () => {
 });
 
 test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async () => {
-  const schemaDir = join(root, "templates", "harness");
+  const schemaDir = join(root, "templates", "nilo");
   const expected = {
     "agent-session.schema.json": "agent-session-1.0.0",
     "backup-manifest.schema.json": "backup-manifest-2.0.1",

@@ -28,7 +28,7 @@ export function renderHandoff(projectName, docsRoot, item) {
     `## Write-set\n\n${bullets(item.write_set)}\n\n` +
     `## Aceptación\n\n${bullets(item.acceptance, "- Pendiente de definir")}\n\n` +
     `## Pruebas\n\n${bullets(item.tests, "- Pendiente de definir")}\n\n` +
-    `## Documentación mínima\n\n- \`${docsRoot}/STATUS.md\`\n- \`${docsRoot}/DEVELOPMENT_RULES.md\`\n`;
+    `## Documentación operativa\n\n- \`${docsRoot}/STATUS.md\` se crea y actualiza por el proceso de work-items cuando exista trabajo.\n`;
 }
 
 export async function generateCurrent(project = ".") {

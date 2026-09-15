@@ -93,7 +93,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
     check(config.skills.installation_approval === "owner-required", "skills-approval", config.skills.installation_approval, errors);
   }
   check(["observe", "advisory", "enforce", "governed"].includes(config.adoption?.mode), "adoption-mode", config.adoption?.mode, errors);
-  check(["minimal", "standard"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
+  check(["minimal", "standard", "exploration"].includes(config.documentation?.profile), "docs-profile", config.documentation?.profile, errors);
   let docsRoot;
   try { docsRoot = safeRelativePath(config.paths?.docs, "paths.docs"); } catch (error) { errors.push(`docs-root: ${error.message}`); }
   if (docsRoot) {

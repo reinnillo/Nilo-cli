@@ -19,13 +19,11 @@ async function fixture(name = "project with spaces") {
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
-test("monta harness y documentacion estandar en un proyecto vacio", async (t) => {
+test("monta harness sin sembrar documentación humana vacía", async (t) => {
   const { root, cleanup } = await fixture();
   t.after(cleanup);
   const plan = await buildInstallPlan({ project: root, name: "Example" });
   const result = await applyInstallPlan(plan);
-  assert.ok(result.created.includes(".Nilo/docs/ARCHITECTURE.md"));
-  assert.ok(result.created.includes(".Nilo/docs/adr/README.md"));
   assert.ok(result.created.includes(".Nilo/config.json"));
   assert.ok(result.created.includes(".Nilo/ownership.json"));
   assert.ok(result.created.includes(".Nilo/UPGRADES.md"));
@@ -40,7 +38,6 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   assert.ok(result.created.includes(".Nilo/schema/knowledge-catalog.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/finding-verification.schema.json"));
   assert.ok(result.created.includes(".Nilo/knowledge/config.json"));
-  assert.ok(result.created.includes(".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"));
   assert.ok(result.replaced.includes("CLAUDE.md"));
   assert.ok(result.replaced.includes("AGENTS.md"));
   assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));
@@ -59,22 +56,8 @@ test("monta harness y documentacion estandar en un proyecto vacio", async (t) =>
   // existiría allí y la selección del plan es por categoría, no por scope.
   assert.deepEqual(config.quality.validations, []);
   assert.deepEqual(config.execution.classes.release, { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] });
-  assert.match(await readFile(join(root, ".Nilo", "docs", "PROJECT.md"), "utf8"), /Example/);
   assert.equal((await doctor(root)).ok, true);
-  assert.equal(
-    result.created.filter((path) => path.startsWith(".Nilo/docs/")).length,
-    documentationProfiles.standard.length + 1,
-  );
-  for (const document of documentationProfiles.standard) {
-    const source = await readFile(join(root, ".Nilo", "docs", document), "utf8");
-    assert.match(source, /DOC-ID:/, document);
-    assert.match(source, /## Navegacion/, document);
-    assert.match(source, /rg -n/, document);
-  }
-  const index = await readFile(join(root, ".Nilo", "docs", "README.md"), "utf8");
-  for (const document of documentationProfiles.standard) {
-    assert.ok(index.includes(document), `${document} debe aparecer en el indice`);
-  }
+  assert.equal(result.created.some((path) => path.startsWith(".Nilo/docs/")), false);
 });
 
 test("preserva byte a byte documentos existentes", async (t) => {
@@ -84,11 +67,10 @@ test("preserva byte a byte documentos existentes", async (t) => {
   await writeFile(join(root, "docs", "ARCHITECTURE.md"), "ARQUITECTURA EXISTENTE\n", "utf8");
   const plan = await buildInstallPlan({ project: root });
   const result = await applyInstallPlan(plan);
-  assert.ok(result.created.includes(".Nilo/docs/ARCHITECTURE.md"));
   assert.equal(await readFile(join(root, "docs", "ARCHITECTURE.md"), "utf8"), "ARQUITECTURA EXISTENTE\n");
   const config = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8"));
   assert.equal(config.paths.docs, ".Nilo/docs");
-  assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /\.Nilo\/docs\/STATUS\.md/);
+  assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /\.Nilo\/docs/);
 });
 
 test("dry-run no escribe ningun archivo", async (t) => {
@@ -149,12 +131,12 @@ test("importa instrucciones y memorias antes de reemplazarlas, sin copiar secret
   assert.ok(repeated.omittedKnowledge.some((entry) => entry.path.endsWith("architecture.md") && entry.reason === "already-imported"));
 });
 
-test("docs-only reconstruye un documento faltante sin tocar el harness", async (t) => {
+test("docs-only no inventa un documento faltante ni toca el harness", async (t) => {
   const { root, cleanup } = await fixture("docs-only");
   t.after(cleanup);
   const plan = await buildInstallPlan({ project: root, docsOnly: true, docsProfile: "minimal" });
   const result = await applyInstallPlan(plan);
-  assert.ok(result.created.includes(".Nilo/docs/STATUS.md"));
+  assert.equal(result.created.length, 0);
   await assert.rejects(access(join(root, ".Nilo", "config.json")));
 });
 
@@ -167,7 +149,7 @@ test("una carpeta docs preexistente nunca recibe archivos del harness", async (t
   await applyInstallPlan(plan);
   assert.equal(await readFile(join(root, "docs", "README.md"), "utf8"), "INDICE PROPIO\n");
   await assert.rejects(access(join(root, "docs", "STATUS.md")));
-  assert.match(await readFile(join(root, ".Nilo", "docs", "STATUS.md"), "utf8"), /DOC-STATUS/);
+  await assert.rejects(access(join(root, ".Nilo", "docs", "STATUS.md")));
 });
 
 test("la ruta documental configurada no puede salir del proyecto", async (t) => {
@@ -198,13 +180,13 @@ test("uninstall es dry-run y preserva cualquier archivo modificado", async (t) =
   t.after(cleanup);
   await applyInstallPlan(await buildInstallPlan({ project: root }));
   const projectDoc = join(root, ".Nilo", "docs", "PROJECT.md");
+  await mkdir(join(root, ".Nilo", "docs"), { recursive: true });
   await writeFile(projectDoc, "documento humano\n", "utf8");
   const preview = await uninstallGenerated({ project: root });
   assert.equal(preview.applied, false);
-  assert.ok(preview.actions.some((entry) => entry.path === ".Nilo/docs/PROJECT.md" && entry.action === "preserve_modified"));
+  assert.equal(preview.actions.some((entry) => entry.path === ".Nilo/docs/PROJECT.md"), false);
   assert.match(await readFile(projectDoc, "utf8"), /documento humano/);
   const result = await uninstallGenerated({ project: root, apply: true });
-  assert.ok(result.preserved.includes(".Nilo/docs/PROJECT.md"));
   assert.match(await readFile(projectDoc, "utf8"), /documento humano/);
 });
 

@@ -278,7 +278,7 @@ export async function buildInstallPlan({
   }
   const projectName = name?.trim() || existingConfig?.project?.name || basename(root);
   if (!projectName) throw new Error("El nombre del proyecto no puede estar vacio");
-  const effectiveDocsProfile = docsProfile ?? existingConfig?.documentation?.profile ?? "standard";
+  const effectiveDocsProfile = docsProfile ?? existingConfig?.documentation?.profile ?? "exploration";
   // `.Nilo` is the only canonical documentation root. Existing `docs/` content is
   // evidence to inventory/reconcile, never a reason to create a second authority.
   const selectedDocsRoot = existingConfig?.paths?.docs ?? ".Nilo/docs";
@@ -412,7 +412,6 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       { path: join(root, ".Nilo", "ROLES.md"), content: await renderTemplate("nilo/ROLES.md", context), kind: "harness" },
-      { path: join(root, docsRoot, "UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md"), content: await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), kind: "documentation" },
       { path: join(root, ".Nilo", "capabilities", "catalog.json"), content: json({ schema_version: "1.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
       { path: join(root, ".Nilo", "capabilities", "policy.json"), content: json({ schema_version: "1.0.0", canonical_authority: "harness-only", provider_mirrors: "generated-only", inventory_first: true, owner_approval_required: true, overwrite_existing: false }), kind: "harness" },
       { path: join(root, ".Nilo", "connectors", "catalog.json"), content: json({ schema_version: "2.0.0", scope: "PROJECT", entries: [] }), kind: "harness" },
