@@ -25,9 +25,10 @@
     "test": "node --test",
     "check": "node --test && node ./bin/nilo.mjs --help",
     "verify:package": "node ./src/validation/package-verify.mjs",
+    "verify:release-docs": "node ./src/validation/release-documentation.mjs",
     "pack:artifact": "npm pack --pack-destination ../artifacts",
     "prepack": "npm run --silent verify:package",
-    "prepublishOnly": "npm run --silent verify:package && npm run --silent pack:artifact"
+    "prepublishOnly": "npm run --silent verify:package && npm run --silent verify:release-docs && npm run --silent pack:artifact"
   },
   "engines": {
     "node": ">=20.19.0"

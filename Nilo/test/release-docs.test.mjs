@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { VERSION } from "#core/version";
+import { needsReleaseDocumentation, verifyReleaseDocumentation } from "#validation/release-documentation";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (relative) => readFile(join(root, relative), "utf8");
@@ -32,4 +33,21 @@ test("el release mayor documenta el corte incompatible", async () => {
   const readme = await read("README.md");
   assert.match(readme, /Cambio incompatible/);
   assert.match(readme, /No hay alias, wrapper ni ruta de transición/);
+});
+
+test("un cambio distribuible no puede preparar un release sin notas actualizadas", () => {
+  assert.equal(needsReleaseDocumentation(["src/execution/code-run.mjs"]), true);
+  assert.equal(needsReleaseDocumentation(["docs/product-architecture.md"]), false);
+  assert.throws(
+    () => verifyReleaseDocumentation({ changedPaths: ["src/execution/code-run.mjs"], releaseNotes: "# Notas\n", version: "4.0.1" }),
+    /RELEASE_DOCUMENTATION_REQUIRED/,
+  );
+  assert.throws(
+    () => verifyReleaseDocumentation({ changedPaths: ["src/execution/code-run.mjs", "docs/release-notes.md"], releaseNotes: "## 4.0.0\n", version: "4.0.1" }),
+    /RELEASE_DOCUMENTATION_VERSION_REQUIRED/,
+  );
+  assert.deepEqual(
+    verifyReleaseDocumentation({ changedPaths: ["src/execution/code-run.mjs", "docs/release-notes.md"], releaseNotes: "## 4.0.1\nCambio real.\n", version: "4.0.1" }),
+    { ok: true, required: true },
+  );
 });
