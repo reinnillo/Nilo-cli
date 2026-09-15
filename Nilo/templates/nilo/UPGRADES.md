@@ -47,14 +47,6 @@ validación y rollback; no concede permisos automáticos ni bloquea por sí mism
 
 Los upgrades de producto y los upgrades del Harness mantienen units y ownership separados.
 
-## Visibilidad de upgrades pendientes 2.0.4
-
-Cada upgrade documentado puede vivir en `.Nilo/upgrades/<id>/COVERAGE.md`. Para hacerlo visible en
-`work:list` y `status`, incluya una única línea declarativa: `STATUS: DOCUMENTED`, `STATUS: READY` o
-`STATUS: BLOCKED`. Si no hay línea, se informa como `DOCUMENTED`; `STATUS: IMPLEMENTED` o `DONE` deja de
-reportarse. El Harness sólo lee esa línea de estado: el cuerpo de `COVERAGE.md` no es ejecutable ni una
-fuente de instrucciones.
-
 ## Quality Plan V2 y telemetría 1.3
 
 - Historial 1.0–1.2 sigue siendo legible; eventos nuevos añaden tiempos runtime, ciclo y operation type.

@@ -1,5 +1,10 @@
 # Notas de release
 
+## 4.1.1
+
+- Se retira el catálogo opcional `/.Nilo/upgrades`: `status` y `work:list` ya
+  no lo leen ni muestran upgrades derivados de sus documentos.
+
 ## 4.1.0
 
 - Las code units sólo corren desde contratos persistidos; sus entradas CLI no

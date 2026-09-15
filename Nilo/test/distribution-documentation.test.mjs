@@ -29,3 +29,12 @@ test("el triage clasifica feedback y la arquitectura queda enlazada desde el REA
   assert.match(architecture, /## Dominios de código/);
   assert.match(architecture, /developer–auditor–debugger/);
 });
+
+test("el paquete no conserva el catálogo obsoleto .Nilo/upgrades", async () => {
+  const [workItems, cli, upgrades] = await Promise.all([
+    read("src/work/work-items.mjs"),
+    read("src/cli/cli.mjs"),
+    read("templates/nilo/UPGRADES.md"),
+  ]);
+  for (const source of [workItems, cli, upgrades]) assert.doesNotMatch(source, /\.Nilo\/upgrades/);
+});

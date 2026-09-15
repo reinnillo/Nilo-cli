@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, correctWorkItemRisk, listPendingUpgrades, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, correctWorkItemRisk, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -520,9 +520,8 @@ export async function runCli(args) {
   if (command === "status") {
     const report = await validateProject(options.project);
     const items = await listWorkItems(options.project);
-    const upgrades = await listPendingUpgrades(options.project);
     const claims = await listClaims(options.project);
-    printJson({ ok: report.ok, errors: report.errors, warnings: report.warnings, work_items: items.map(({ id, status, risk, goal }) => ({ id, status, risk, goal })), upgrades, claims });
+    printJson({ ok: report.ok, errors: report.errors, warnings: report.warnings, work_items: items.map(({ id, status, risk, goal }) => ({ id, status, risk, goal })), claims });
     if (!report.ok) process.exitCode = 1;
     return;
   }
@@ -562,7 +561,7 @@ export async function runCli(args) {
     for (const item of items) {
       withRoles.push({ ...item, required_roles: requiredRoleStatus(item, await readHistory(options.project, item.id)) });
     }
-    printJson({ work_items: withRoles, work_plan: await readWorkPlan(options.project), upgrades: await listPendingUpgrades(options.project) });
+    printJson({ work_items: withRoles, work_plan: await readWorkPlan(options.project) });
     return;
   }
 

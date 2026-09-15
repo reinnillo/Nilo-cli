@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertObject, assertString, assertStringArray, readJson, writeJsonAtomic } from "#core/json";
@@ -72,8 +72,6 @@ const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
 const RELATION_DIRECTIONS = new Set(["inbound", "outbound"]);
 const ASSIGNABLE_ROLES = new Set(ASSIGNABLE_ROLE_IDS);
-const UPGRADE_STATES = new Set(["DOCUMENTED", "READY", "BLOCKED", "IMPLEMENTED"]);
-const UPGRADE_STATUS = /^\s*(?:[-*]\s*)?(?:HARNESS[-_ ]?UPGRADE[-_ ]?STATUS|UPGRADE[-_ ]?STATUS|STATUS|ESTADO)\s*:\s*(DOCUMENTED|READY|BLOCKED|IMPLEMENTED|DONE)\s*$/im;
 const UNIT_KINDS = new Set(["general", "code"]);
 
 // This deliberately errs on the side of requiring the code contract.  A
@@ -275,53 +273,6 @@ export async function listWorkItems(project = ".") {
     items.push(await validatePathScope(root, validateWorkItem(entry.item)));
   }
   return items.sort((left, right) => left.id.localeCompare(right.id));
-}
-
-// COVERAGE.md is untrusted documentation.  This reader intentionally extracts only a
-// small declarative status line; it never returns or acts on the document body.
-function coverageStatus(source) {
-  const matches = [...source.matchAll(new RegExp(UPGRADE_STATUS.source, "gim"))]
-    .map((match) => match[1].toUpperCase() === "DONE" ? "IMPLEMENTED" : match[1].toUpperCase());
-  const states = [...new Set(matches.filter((state) => UPGRADE_STATES.has(state)))];
-  if (states.length > 1) return { status: "DOCUMENTED", source: "conflict" };
-  if (states.length === 1) return { status: states[0], source: "explicit" };
-  return { status: "DOCUMENTED", source: "default" };
-}
-
-async function coverageFiles(directory, relativeDirectory = "", depth = 0) {
-  if (depth > 8) return [];
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    const absolute = join(directory, entry.name);
-    const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
-    // Symlinks are not followed: an upgrade catalog cannot cause reads outside .Nilo/upgrades.
-    if (entry.isSymbolicLink()) continue;
-    if (entry.isDirectory()) files.push(...await coverageFiles(absolute, relativePath, depth + 1));
-    else if (entry.isFile() && entry.name === "COVERAGE.md") files.push({ absolute, relativePath });
-  }
-  return files;
-}
-
-export async function listPendingUpgrades(project = ".") {
-  const root = await resolveProject(project);
-  const upgrades = join(root, ".Nilo", "upgrades");
-  if (!(await exists(upgrades))) return [];
-  const items = [];
-  for (const coverage of await coverageFiles(upgrades)) {
-    const result = coverageStatus(await readFile(coverage.absolute, "utf8"));
-    if (result.status === "IMPLEMENTED") continue;
-    const upgradePath = coverage.relativePath.slice(0, -"/COVERAGE.md".length) || ".";
-    items.push({
-      kind: "upgrade",
-      id: `upgrade:${upgradePath}`,
-      status: result.status,
-      coverage: `.Nilo/upgrades/${coverage.relativePath}`,
-      status_source: result.source,
-      goal: `Upgrade documentado en .Nilo/upgrades/${upgradePath}`,
-    });
-  }
-  return items;
 }
 
 export async function getWorkItem(root, id) {
