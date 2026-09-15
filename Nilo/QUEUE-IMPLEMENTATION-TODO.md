@@ -4,11 +4,10 @@
 
 | Fase | Unidades abiertas | Estado fuente | Progreso operativo |
 | --- | ---: | --- | --- |
-| `NILO-PRODUCT-ROOT` | 2 | `READY: 2` | 0/2 cerradas en la cola |
 | `PHASE-CENTRIC-WORK-PLAN` | 5 | `READY: 5` | 0/5 cerradas en la cola |
 | `HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY` | 1 | `BLOCKED: 1` | 0/1; no ejecutar sin desbloqueo |
 | `UNASSIGNED` | 57 | `READY: 39`; `AWAITING_AUDIT: 10`; `AWAITING_ORCHESTRATOR: 4`; `BLOCKED: 3`; `IN_PROGRESS: 1` | clasificar y atender por estado |
-| **Total** | **65** | **46 READY; 10 auditoría; 4 orquestación; 4 bloqueadas; 1 en progreso** | **5 cerradas fuera de esta cola** |
+| **Total** | **63** | **44 READY; 10 auditoría; 4 orquestación; 4 bloqueadas; 1 en progreso** | **7 cerradas fuera de esta cola** |
 
 | Necesidad | Comando Unix desde la raíz de Nilo |
 | --- | --- |
@@ -39,35 +38,6 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Aceptación: La unit permanece BLOCKED y se identifica explícitamente como retirada/obsoleta; no se declara DONE.; No se crea candidato, tarball, checksum, tag, release ni publicación para 2.10.3.; Cualquier trabajo de release futuro se planifica contra el corte aprobado 3.0.0 en una unit separada.
 - Pruebas: node ./bin/nilo.mjs work:list --project .; node ./bin/nilo.mjs work:definition-report --project .
 - Siguiente paso: Bloqueada: investigar y resolver la causa explícita del bloqueo antes de desarrollar; no consumir reintentos ni forzar ejecución.
-
-## NILO-PRODUCT-ROOT
-
-### NILO-PRODUCT-ROOT-MOVE
-- Estado: `READY` · Riesgo: `critical`
-- Objetivo: Mover en una sola operación lógica todo el producto empaquetable desde HARNESS a HARNESS/Nilo con una única raíz de producto
-- Dependencias: NILO-PRODUCT-ROOT-PLAN
-- Resultado esperado: assets, bin, skills, src, templates, test, package.json, package-lock.json y README.md viven una sola vez bajo Nilo/; la raíz conserva únicamente el control del repositorio y del Harness.
-- No objetivos: Cambiar comportamiento funcional del producto; Mantener dos árboles de producto en paralelo; Mover .git, .harness, artifacts, .gitignore, AGENTS.md o CLAUDE.md; Publicar paquetes o releases
-- Lectura: .git/**; .harness/**; artifacts/**; .gitignore; AGENTS.md; CLAUDE.md; assets/**; bin/**; skills/**; src/**; templates/**; test/**; package.json; package-lock.json; README.md
-- Escritura: assets/**; bin/**; skills/**; src/**; templates/**; test/**; package.json; package-lock.json; README.md; Nilo/assets/**; Nilo/bin/**; Nilo/skills/**; Nilo/src/**; Nilo/templates/**; Nilo/test/**; Nilo/package.json; Nilo/package-lock.json; Nilo/README.md
-- Prohibido: .git/**; .harness/**; artifacts/**; .gitignore; AGENTS.md; CLAUDE.md
-- Límite: 200 archivo(s)
-- Implementación requerida: Verificar todos los destinos antes de mover y fallar cerrado ante colisiones; Ejecutar una sola mudanza lógica que no deje un estado soportado con dos raíces; Preservar contenido e historial de los archivos movidos; Ajustar únicamente rutas internas indispensables para ejecutar y empaquetar desde Nilo/; Comprobar inventario exacto de la raíz al terminar
-- No hacer: Copiar y conservar los orígenes como compatibilidad; Crear wrappers o symlinks en la raíz sin aprobación adicional; Mover o editar los siete elementos preservados; Incluir .harness, .git o artifacts en el paquete; Hacer commit, pack publicable o release
-- Referencias: package.json; bin/nilo.mjs; src/install.mjs; src/migrations.mjs; test/install.test.mjs; test/migrations-2.test.mjs
-- Aceptación: assets, bin, skills, src, templates, test, package.json, package-lock.json y README.md existen bajo Nilo/ y ya no existen en la raíz; La raíz HARNESS contiene exactamente Nilo, .git, .harness, artifacts, .gitignore, AGENTS.md y CLAUDE.md; No hay archivos duplicados ni un segundo árbol de producto soportado; Nilo/package.json mantiene un bin ejecutable y npm pack desde Nilo/ incluye sólo el producto esperado; CLI, install y migrations funcionan desde Nilo/ con rutas confinadas al producto; Las pruebas directas movidas se ejecutan desde Nilo/ sin depender de los orígenes retirados
-- Prueba: node --test Nilo/test/cli-version.test.mjs Nilo/test/install.test.mjs Nilo/test/migrations-2.test.mjs
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
-
-### NILO-PRODUCT-ROOT-PLAN
-- Estado: `READY` · Riesgo: `medium`
-- Objetivo: Planificar la migración del producto empaquetable a la raíz Nilo/ dentro del workspace HARNESS
-- Dependencias: (ninguno)
-- Lectura: assets/**; bin/**; package.json; skills/**; src/**; templates/**; test/**
-- Escritura: .harness/work/**
-- Aceptación: La phase NILO-PRODUCT-ROOT vive en su folder directo de queue y contiene la unit de planificación y una única primera unit code-kind de mudanza; La unit de mudanza autoriza explícitamente cada origen y destino y protege los únicos elementos que permanecen en la raíz; La aceptación exige raíz única, ausencia de duplicados y validaciones directas desde Nilo/
-- Pruebas: node .\bin\nilo.mjs work:list
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
 ## PHASE-CENTRIC-WORK-PLAN
 
