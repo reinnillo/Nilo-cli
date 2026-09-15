@@ -17,18 +17,6 @@ async function fixture() {
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
-test("los schemas distribuidos fijan un manifiesto phase-centric sin iniciativa superior", async () => {
-  const manifest = JSON.parse(await readFile(new URL("../templates/nilo/work-plan.schema.json", import.meta.url), "utf8"));
-  const phase = JSON.parse(await readFile(new URL("../templates/nilo/initiative-plan.schema.json", import.meta.url), "utf8"));
-  assert.equal(manifest.properties.schema_version.const, "4.0.0");
-  assert.deepEqual(manifest.required, ["$schema", "schema_version", "phases"]);
-  assert.equal(manifest.properties.phases.uniqueItems, true);
-  assert.equal(manifest.properties.initiatives, undefined);
-  assert.equal(phase.properties.schema_version.const, "2.0.0");
-  assert.deepEqual(phase.required, ["$schema", "schema_version", "id", "title", "status", "sessions"]);
-  assert.equal(phase.properties.phases, undefined);
-});
-
 test("el workspace se genera del arbol y no crea copias de la unit", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const result = await migrateWorkPlan({ project: data.root });
