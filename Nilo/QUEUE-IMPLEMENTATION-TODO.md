@@ -4,10 +4,11 @@
 
 | Fase | Unidades abiertas | Estado fuente | Progreso operativo |
 | --- | ---: | --- | --- |
+| `LEGACY-HARNESS-WORK-MIGRATION` | 1 | `AWAITING_ORCHESTRATOR: 1` | no iniciar hasta concluir las actualizaciones de Nilo |
 | `PHASE-CENTRIC-WORK-PLAN` | 5 | `READY: 5` | 0/5 cerradas en la cola |
 | `HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY` | 1 | `BLOCKED: 1` | 0/1; no ejecutar sin desbloqueo |
 | `UNASSIGNED` | 57 | `READY: 39`; `AWAITING_AUDIT: 10`; `AWAITING_ORCHESTRATOR: 4`; `BLOCKED: 3`; `IN_PROGRESS: 1` | clasificar y atender por estado |
-| **Total** | **63** | **44 READY; 10 auditoría; 4 orquestación; 4 bloqueadas; 1 en progreso** | **7 cerradas fuera de esta cola** |
+| **Total** | **64** | **44 READY; 10 auditoría; 5 orquestación; 4 bloqueadas; 1 en progreso** | **7 cerradas fuera de esta cola** |
 
 | Necesidad | Comando Unix desde la raíz de Nilo |
 | --- | --- |
@@ -26,6 +27,23 @@ Este documento excluye las unidades `DONE`. Es la base de trabajo posterior:
 cada entrada conserva el contrato persistido, el alcance permitido, las pruebas
 y el siguiente paso que corresponde a su estado. Una unidad en auditoría,
 orquestación o bloqueo no se trata como trabajo de implementación.
+
+## LEGACY-HARNESS-WORK-MIGRATION
+
+### LEGACY-HARNESS-WORK-MIGRATION-ORCHESTRATED
+- Estado: `AWAITING_ORCHESTRATOR` · Riesgo: `critical`
+- Objetivo: Migrar de forma explícitamente autorizada el único estado operativo necesario desde `.harness/work/**` hacia `.Nilo/work/**`, y retirar `.harness` sólo después de una verificación íntegra.
+- Dependencias: PHASE-CENTRIC-REGRESSION-VALIDATION
+- Resultado esperado: La instalación de Nilo no busca, copia ni migra automáticamente `.harness/work`; tras concluir las actualizaciones, el orchestrator recibe un prompt de migración y ejecuta un proceso con preview, validación y aprobación humana explícita.
+- No objetivos: Migrar automáticamente durante install o upgrade; copiar otros contenidos de `.harness/**`; preservar `.harness` como compatibilidad; mezclar árboles incompatibles; recuperar historial no requerido.
+- Lectura: `.harness/work/**`; `.Nilo/work/**`; `.Nilo/schema/work-plan.schema.json`; `.Nilo/schema/initiative-plan.schema.json`; `.Nilo/config.json`
+- Escritura: `.Nilo/work/**`; `.harness/**`
+- Límite: 20000 archivo(s)
+- Implementación requerida: El prompt del orchestrator exige inventario y preview antes de escribir; validar schema, identidad, relaciones, unidades y hashes del árbol fuente; bloquear ante JSON inválido, IDs duplicados, phases o units ambiguas, rutas fuera de raíz, colisiones o contenido previo incompatible bajo `.Nilo/work`; mover sólo el árbol `work/**` válido; regenerar `index.json` y `snapshot.json` como vistas derivadas; verificar el árbol destino y sólo entonces eliminar `.harness` completo.
+- No hacer: Ejecutar la migración como efecto colateral de install/upgrade; sobrescribir, fusionar o renombrar en silencio una colisión; borrar `.harness` antes de validar destino; usar `index.json` o `snapshot.json` como fuente de verdad; migrar configuración, prompts, runtime, secretos o archivos ajenos a `work/**`.
+- Aceptación: Install y upgrade concluyen sin inspeccionar ni mutar `.harness`; el orchestrator no puede iniciar sin autorización explícita posterior a las actualizaciones; un source válido conserva phases, `initiative.json`, units, estados, dependencias y relaciones en `.Nilo/work`; una segunda ejecución es idempotente o se detiene como ya migrada sin mutar; cualquier fuente inválida o colisión falla antes de la primera escritura; `.harness` no existe sólo después de la verificación íntegra del destino.
+- Pruebas: Fixtures aisladas para source válido, JSON inválido, ID duplicado, phase divergente, colisión de destino, ejecución repetida y eliminación final; `node --test test/migrations-2.test.mjs test/work-plan.test.mjs`; `git diff --check`
+- Siguiente paso: Orquestación posterior a las actualizaciones: entregar al orchestrator el prompt de migración aprobado; no implementar ni ejecutar una migración automática.
 
 ## HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY
 
