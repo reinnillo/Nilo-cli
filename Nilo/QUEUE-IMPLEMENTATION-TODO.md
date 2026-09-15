@@ -4,12 +4,11 @@
 
 | Fase | Unidades abiertas | Estado fuente | Progreso operativo |
 | --- | ---: | --- | --- |
-| `DEVELOPMENT-FLOW-PHASE` | 5 | `READY: 5` | 0/5 cerradas en la cola |
 | `NILO-PRODUCT-ROOT` | 2 | `READY: 2` | 0/2 cerradas en la cola |
 | `PHASE-CENTRIC-WORK-PLAN` | 5 | `READY: 5` | 0/5 cerradas en la cola |
 | `HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY` | 1 | `BLOCKED: 1` | 0/1; no ejecutar sin desbloqueo |
 | `UNASSIGNED` | 57 | `READY: 39`; `AWAITING_AUDIT: 10`; `AWAITING_ORCHESTRATOR: 4`; `BLOCKED: 3`; `IN_PROGRESS: 1` | clasificar y atender por estado |
-| **Total** | **70** | **51 READY; 10 auditoría; 4 orquestación; 4 bloqueadas; 1 en progreso** | **0 cerradas en esta cola** |
+| **Total** | **65** | **46 READY; 10 auditoría; 4 orquestación; 4 bloqueadas; 1 en progreso** | **5 cerradas fuera de esta cola** |
 
 | Necesidad | Comando Unix desde la raíz de Nilo |
 | --- | --- |
@@ -28,93 +27,6 @@ Este documento excluye las unidades `DONE`. Es la base de trabajo posterior:
 cada entrada conserva el contrato persistido, el alcance permitido, las pruebas
 y el siguiente paso que corresponde a su estado. Una unidad en auditoría,
 orquestación o bloqueo no se trata como trabajo de implementación.
-
-## DEVELOPMENT-FLOW-PHASE
-
-### DEVELOPMENT-FLOW-AUDIT-RETRY
-- Estado: `READY` · Riesgo: `critical`
-- Objetivo: Aplicar auditoría basada en diff y recibo con un único reintento automático y bloqueo temprano de infraestructura
-- Dependencias: DEVELOPMENT-FLOW-DETERMINISTIC-RUNNER
-- Resultado esperado: El auditor Luna revisa diff, write-set, aceptación y recibo; ante un fallo relacionado hay una sola corrección y repetición afectada antes de escalar.
-- No objetivos: Relanzar pruebas por defecto; Corregir código desde el rol auditor; Repetir suites ante fallos de infraestructura o binding
-- Lectura: src/cli.mjs; src/code-run.mjs; .harness/prompts/auditor.md; templates/prompts/auditor.md; test/code-run.test.mjs
-- Escritura: src/cli.mjs; src/code-run.mjs; .harness/prompts/auditor.md; templates/prompts/auditor.md; test/code-run.test.mjs
-- Prohibido: .harness/runtime/**; .harness/work/**; package-lock.json
-- Límite: 5 archivo(s)
-- Implementación requerida: Registrar la razón estructurada de cualquier prueba adicional; Repetir sólo las pruebas afectadas después de la corrección del developer; Bloquear después del único reintento automático
-- No hacer: Relanzar la suite por precaución sin causal aprobada; Consumir el reintento por un fallo de infraestructura o binding
-- Referencias: src/code-run.mjs; .harness/prompts/auditor.md; test/code-run.test.mjs
-- Aceptación: El auditor revisa diff, write-set, aceptación y recibo sin relanzar por defecto; Una prueba adicional exige falta de evidencia, superficie sensible o contradicción registrada; Un fallo relacionado vuelve al developer y repite sólo las pruebas afectadas; El flujo permite máximo un reintento automático; Infraestructura o binding bloquean sin repetir la suite
-- Prueba: node --test test/code-run.test.mjs
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
-
-### DEVELOPMENT-FLOW-CLOSE-RELEASE
-- Estado: `READY` · Riesgo: `critical`
-- Objetivo: Cerrar units aprobadas con recibo y ejecutar una única suite global sobre el commit final de release
-- Dependencias: DEVELOPMENT-FLOW-AUDIT-RETRY
-- Resultado esperado: Una unit llega a DONE sólo con aprobación de auditor y recibo registrado; el release ejecuta una suite global única sobre el commit final y el auditor revisa ese recibo.
-- No objetivos: Publicar un release real; Ejecutar npm test en cada ronda rutinaria; Reabrir evidencia válida sin cambios
-- Lectura: src/cli.mjs; src/code-run.mjs; src/quality.mjs; .harness/prompts/orchestrator.md; templates/prompts/orchestrator.md; test/code-run.test.mjs; test/quality-v2.test.mjs
-- Escritura: src/cli.mjs; src/code-run.mjs; src/quality.mjs; .harness/prompts/orchestrator.md; templates/prompts/orchestrator.md; test/code-run.test.mjs; test/quality-v2.test.mjs
-- Prohibido: .harness/runtime/**; .harness/work/**; package-lock.json
-- Límite: 7 archivo(s)
-- Implementación requerida: Invalidar el recibo global si cambia el commit final; Hacer verificable que sólo una suite global corresponde al release
-- No hacer: Cerrar con evidencia de otro commit; Añadir npm test al flujo rutinario
-- Referencias: src/code-run.mjs; src/quality.mjs; test/code-run.test.mjs; test/quality-v2.test.mjs
-- Aceptación: Una unit sólo llega a DONE después de PASS del auditor y registro del recibo; El flujo rutinario no ejecuta npm test global; El release ejecuta una única suite global sobre el commit final; El auditor revisa un único recibo global ligado a ese commit
-- Prueba: node --test test/code-run.test.mjs test/quality-v2.test.mjs
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
-
-### DEVELOPMENT-FLOW-DETERMINISTIC-RUNNER
-- Estado: `READY` · Riesgo: `critical`
-- Objetivo: Ejecutar el plan de pruebas con un runner determinista sin IA y emitir evidencia reusable ligada al candidato
-- Dependencias: DEVELOPMENT-FLOW-DEVELOPER-DELIVERY
-- Resultado esperado: Un runner no IA ejecuta el plan de pruebas y emite un recibo completo, reutilizable sólo cuando no cambian candidato, cobertura ni entorno.
-- No objetivos: Interpretar resultados mediante IA; Ejecutar la suite global fuera de release
-- Lectura: src/cli.mjs; src/code-run.mjs; src/quality-executor.mjs; src/quality.mjs; test/code-run.test.mjs; test/quality-v2.test.mjs
-- Escritura: src/cli.mjs; src/code-run.mjs; src/quality-executor.mjs; src/quality.mjs; test/code-run.test.mjs; test/quality-v2.test.mjs
-- Prohibido: .harness/work/**; .harness/docs/**; package-lock.json
-- Límite: 6 archivo(s)
-- Implementación requerida: Hashear todos los inputs que condicionan la reutilización; Invalidar evidencia ante cualquier cambio aprobado por el contrato
-- No hacer: Reutilizar por coincidencia parcial; Marcar PASS sin resultado determinista registrado
-- Referencias: src/quality-executor.mjs; src/quality.mjs; test/quality-v2.test.mjs
-- Aceptación: El recibo contiene commit o tree, comandos, hashes de inputs, versión de Node, plataforma, duración y resultados; La evidencia se reutiliza sólo sin cambios de código cubierto, configuración, lockfile, entorno y commit o tree; Cualquier diferencia en esos bindings fuerza una ejecución nueva; La ejecución y el veredicto del runner son deterministas y no dependen de IA
-- Prueba: node --test test/quality-v2.test.mjs
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
-
-### DEVELOPMENT-FLOW-DEVELOPER-DELIVERY
-- Estado: `READY` · Riesgo: `high`
-- Objetivo: Persistir la entrega del developer con claim, alcance, pruebas directas y candidato identificable
-- Dependencias: DEVELOPMENT-FLOW-ROLE-ROUTING
-- Resultado esperado: El developer Luna reclama la unit, implementa sólo dentro del write-set, ejecuta pruebas directas y entrega diff, resultado y commit identificables.
-- No objetivos: Ejecutar la suite global rutinariamente; Auditar o cerrar la unit
-- Lectura: src/cli.mjs; src/code-run.mjs; .harness/prompts/developer.md; templates/prompts/developer.md; test/code-run.test.mjs
-- Escritura: src/cli.mjs; src/code-run.mjs; .harness/prompts/developer.md; templates/prompts/developer.md; test/code-run.test.mjs
-- Prohibido: .harness/runtime/**; .harness/work/**; package-lock.json
-- Límite: 5 archivo(s)
-- Implementación requerida: Vincular la entrega al claim, la delegación y el candidato exacto; Registrar comandos directos con sus resultados reales
-- No hacer: Ejecutar npm test como paso rutinario del developer; Permitir una entrega que exceda el write-set
-- Referencias: src/code-run.mjs; test/code-run.test.mjs
-- Aceptación: La ronda de desarrollo exige claim y delegación válidos de developer; El candidato queda rechazado si el diff excede el write-set; La entrega conserva diff, comandos directos, resultados y commit o tree exacto; El developer no ejecuta la suite global por defecto
-- Prueba: node --test test/code-run.test.mjs
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
-
-### DEVELOPMENT-FLOW-ROLE-ROUTING
-- Estado: `READY` · Riesgo: `high`
-- Objetivo: Aplicar el routing aprobado de modelos al flujo rutinario de desarrollo y a sus escalaciones excepcionales
-- Dependencias: DEVELOPMENT-FLOW-PHASE-PLAN
-- Resultado esperado: Developer y auditor usan Luna en el flujo rutinario, y Terra queda reservado a seguridad, conectores, ejecución remota o cambios transversales complejos.
-- No objetivos: Cambiar el proveedor o el modelo de roles no mencionados por la decisión aprobada; Modificar la lógica de ejecución, auditoría o release
-- Lectura: src/roles.mjs; src/agents.mjs; src/install.mjs; src/migrations.mjs; .harness/profiles/codex/developer.md; .harness/profiles/codex/auditor.md; .harness/profiles/codex/orchestrator.md; templates/profiles/codex/developer.md; templates/profiles/codex/auditor.md; templates/profiles/codex/orchestrator.md; test/role-matrix.test.mjs; test/agents-skills.test.mjs
-- Escritura: src/roles.mjs; test/role-matrix.test.mjs; test/agents-skills.test.mjs
-- Prohibido: .harness/runtime/**; .harness/work/**; package-lock.json
-- Límite: 3 archivo(s)
-- Implementación requerida: Implementar en src/roles.mjs las condiciones aprobadas de uso de Terra; Cubrir el routing rutinario, cada categoría excepcional y el rechazo de contradicciones en delegation:add; Revisar perfiles instalados, templates de perfiles, install y migrations para descartar una segunda fuente de binding
-- No hacer: Usar Terra por defecto en desarrollo o auditoría rutinarios; Añadir categorías de escalación no aprobadas; Editar .harness/roles/catalog.json o una plantilla de catálogo inexistente; Duplicar la decisión de modelo dentro de perfiles o templates
-- Referencias: src/roles.mjs; test/role-matrix.test.mjs; test/agents-skills.test.mjs
-- Aceptación: El perfil Codex de developer rutinario resuelve a Luna; El perfil Codex de auditor rutinario resuelve a Luna; Terra sólo se selecciona para seguridad, conectores, ejecución remota o cambios transversales complejos; roleModelMatrix, providerRoleProfile y delegation:add conservan un resultado coherente y rechazan bindings contradictorios; Perfiles instalados y templates Codex se revisan explícitamente y permanecen sin una fuente paralela de selección de modelo; Install y migrations no distribuyen un binding distinto al resuelto por src/roles.mjs
-- Prueba: node --test test/role-matrix.test.mjs test/agents-skills.test.mjs
-- Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
 ## HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY
 
