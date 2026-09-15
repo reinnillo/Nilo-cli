@@ -1,6 +1,6 @@
 {
   "name": "nilo-cli",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "Nilo gobierna proyectos nuevos, existentes y en producción.",
   "type": "module",
   "imports": {
@@ -24,7 +24,9 @@
     "test": "node --test",
     "check": "node --test && node ./bin/nilo.mjs --help",
     "verify:package": "node ./src/validation/package-verify.mjs",
-    "prepack": "npm run --silent verify:package"
+    "pack:artifact": "npm pack --pack-destination ../artifacts",
+    "prepack": "npm run --silent verify:package",
+    "prepublishOnly": "npm run --silent verify:package && npm run --silent pack:artifact"
   },
   "engines": {
     "node": ">=20.19.0"

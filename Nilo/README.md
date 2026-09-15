@@ -1,4 +1,4 @@
-# Nilo 3.0.0
+# Nilo 4.0.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -22,6 +22,23 @@ entregado por el productor.
 Esta es una migración major: el paquete es `nilo-cli` y el único comando
 distribuido es `nilo`. No hay alias, wrapper ni ruta de transición para la
 identidad anterior.
+
+## Release 4.0.0
+
+La implementación se reorganizó por dominios: CLI, infraestructura, instalación,
+conocimiento, agentes, trabajo, ejecución, calidad, runtime, validación, UI y
+gobierno. Los imports internos quedan sujetos a una prueba arquitectónica que
+bloquea ciclos y dependencias invertidas. El único estado instalado admitido es
+`.Nilo/`.
+
+Cada release construye su tarball en `../artifacts/` desde la raíz del paquete:
+
+```text
+npm run pack:artifact
+```
+
+Antes de publicar, `prepublishOnly` ejecuta la verificación de distribución y
+guarda ese artefacto local.
 
 ## Instalación del artefacto recibido
 
