@@ -22,6 +22,8 @@ function imports(text) {
 
 test("la arquitectura impone fronteras y no deja estado o módulos planos heredados", async () => {
   const files = await modules();
+  const packageJson = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  assert.equal(packageJson.imports?.["#*"], "./src/*.mjs", "los imports internos deben usar el mapa de dominios");
   const rootEntries = await readdir(source, { withFileTypes: true });
   assert.deepEqual(rootEntries.filter((entry) => entry.isFile()).map((entry) => entry.name), [], "src no admite módulos planos");
   assert.deepEqual(new Set(rootEntries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)), domains, "todo dominio debe estar declarado");
@@ -32,6 +34,7 @@ test("la arquitectura impone fronteras y no deja estado o módulos planos hereda
     const [domain] = module.split("/");
     const text = await readFile(file, "utf8");
     assert.equal(text.includes(".harness"), false, `${module} reintroduce estado prohibido`);
+    assert.equal(/from\s+["']\.\.\//.test(text), false, `${module} no puede subir arbitrariamente por src`);
     const outgoing = imports(text);
     graph.set(module, outgoing);
     for (const target of outgoing) {
