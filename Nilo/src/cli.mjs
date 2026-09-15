@@ -4,7 +4,7 @@ import { validateProject } from "./validate.mjs";
 import { addWorkItem, correctWorkItemRisk, listPendingUpgrades, listWorkItems, reportWorkDefinition, reviewWorkItems } from "./work-items.mjs";
 import { requiredRoleStatus } from "./role-requirements.mjs";
 import { draftFeedback } from "./harness-feedback.mjs";
-import { exploreProject } from "./exploration.mjs";
+import { exploreAndDocument, exploreProject } from "./exploration.mjs";
 import { readWorkPlan, searchWork, setHierarchicalStatus } from "./work-plan.mjs";
 import { buildConsumerStatus } from "./consumer-status.mjs";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "./setup.mjs";
@@ -30,6 +30,7 @@ import { initializeStorage, inspectStorageRecord, listStorage, processSignals, r
 import { approveExecutionProposal, approveQualityExecution, createExecutionProposal, executionDoctor, runExecutionProposal } from "./execution.mjs";
 import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "./connectors.mjs";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "./migrations.mjs";
+import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "./legacy-migration.mjs";
 import { filesystemDoctor } from "./filesystem-doctor.mjs";
 import { discoverLogs, buildLogRequest } from "./logs.mjs";
 import { importUsage, usageReport } from "./usage.mjs";
@@ -52,6 +53,8 @@ Uso:
   nilo dashboard [--project PATH]
   nilo mount [mismas opciones que init]
   nilo docs:ensure [--project PATH] [--dry-run]
+  nilo legacy:migrate [--project PATH] [--apply]
+  nilo legacy:migrate:rollback --backup ABSOLUTE [--project PATH] [--apply]
   nilo doctor [--project PATH]
   nilo validate [--project PATH] [--scope global-health|integrity]
   nilo status [--project PATH]
@@ -470,6 +473,7 @@ export async function runCli(args) {
   }
 
   if (command === "docs:ensure") {
+    const project = await resolveRepositoryRoot(options.project ?? ".");
     let config;
     try {
       config = await readHarnessConfig(options.project);
@@ -477,7 +481,7 @@ export async function runCli(args) {
       config = null;
     }
     const plan = await buildInstallPlan({
-      ...options,
+      ...options, project,
       docsOnly: true,
       docsProfile: options.docsProfile ?? config?.documentation?.profile ?? "standard",
       name: options.name ?? config?.project?.name,
@@ -555,7 +559,7 @@ export async function runCli(args) {
   }
 
   if (command === "project:explore") {
-    const report = await exploreProject(options.project);
+    const report = options.record ? await exploreAndDocument(options.project) : await exploreProject(options.project);
     if (options.record) {
       const summary = [
         `EXPLORACION DEL PROYECTO — ${report.project}`,
@@ -580,6 +584,9 @@ export async function runCli(args) {
     printJson(report);
     return;
   }
+
+  if (command === "legacy:migrate") { printJson(await migrateLegacyHarness({ project: options.project, apply: options.apply })); return; }
+  if (command === "legacy:migrate:rollback") { printJson(await rollbackLegacyHarnessMigration({ project: options.project, backup: options.backup, apply: options.apply })); return; }
 
   if (command === "work:risk") {
     printJson(await correctWorkItemRisk({ project: options.project, id: options.id, risk: options.risk,
