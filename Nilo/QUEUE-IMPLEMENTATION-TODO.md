@@ -52,7 +52,7 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 ### LEGACY-HARNESS-WORK-MIGRATION-ORCHESTRATED
 - Estado: `AWAITING_ORCHESTRATOR` · Riesgo: `critical`
 - Objetivo: Migrar de forma explícitamente autorizada el único estado operativo necesario desde `.harness/work/**` hacia `.Nilo/work/**`, y retirar `.harness` sólo después de una verificación íntegra.
-- Dependencias: PHASE-CENTRIC-REGRESSION-VALIDATION
+- Dependencias: INITIATIVE-CENTRIC-REGRESSION-VALIDATION
 - Resultado esperado: La instalación de Nilo no busca, copia ni migra automáticamente `.harness/work`; tras concluir las actualizaciones, el orchestrator recibe un prompt de migración y ejecuta un proceso con preview, validación y aprobación humana explícita.
 - No objetivos: Migrar automáticamente durante install o upgrade; copiar otros contenidos de `.harness/**`; preservar `.harness` como compatibilidad; mezclar árboles incompatibles; recuperar historial no requerido.
 - Lectura: `.harness/work/**`; `.Nilo/work/**`; `.Nilo/schema/work-plan.schema.json`; `.Nilo/schema/initiative-plan.schema.json`; `.Nilo/config.json`
@@ -83,7 +83,7 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Objetivo: Revisar explícitamente cada consumidor del work-plan para conservar initiative como workspace y mostrar sus phases sin depender de índices obsoletos
 - Dependencias: INITIATIVE-CENTRIC-STORAGE-MIGRATION
 - Resultado esperado: CLI, validate, consumer-status e instalación consumen correctamente initiative → phase, con cambio explícito sólo donde sea necesario.
-- No objetivos: Rediseñar comandos no relacionados; Modificar persistencia o schemas; Cambiar el contrato público de consumer-status salvo lo exigido por la raíz phase
+- No objetivos: Rediseñar comandos no relacionados; Modificar persistencia o schemas; Cambiar el contrato público de consumer-status salvo lo exigido por la raíz initiative
 - Lectura: src/cli.mjs; src/validate.mjs; src/consumer-status.mjs; src/install.mjs; test/work-plan.test.mjs; test/install.test.mjs
 - Escritura: src/cli.mjs; src/validate.mjs; src/consumer-status.mjs; src/install.mjs; test/work-plan.test.mjs; test/install.test.mjs
 - Prohibido: src/work-plan.mjs; src/work-items.mjs; .harness/schema/**; .harness/work/**
@@ -114,7 +114,7 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 
 ### INITIATIVE-CENTRIC-REGRESSION-VALIDATION
 - Estado: `READY` · Riesgo: `critical`
-- Objetivo: Certificar con regresiones directas la migración sin pérdida y la validación integral del modelo phase-centric
+- Objetivo: Certificar con regresiones directas el árbol initiative-centric, sus vistas derivadas y la validación integral del modelo
 - Dependencias: INITIATIVE-CENTRIC-DOCUMENTATION
 - Resultado esperado: Fixtures y pruebas directas demuestran árbol estable, consumidores compatibles, concurrencia segura y validación fail-closed.
 - No objetivos: Añadir comportamiento nuevo después de la implementación; Corregir deuda ajena; Ejecutar publicación o migración sobre proyectos reales
@@ -125,7 +125,7 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Implementación requerida: Usar fixtures temporales aislados; Comparar antes y después sin depender sólo del conteo; Cubrir rutas válidas e inválidas de cada consumidor
 - No hacer: Usar el workspace real como fixture mutable; Declarar migración sin verificar contenido y relaciones
 - Referencias: test/work-plan.test.mjs; test/migrations-2.test.mjs; test/install.test.mjs
-- Aceptación: Una fixture initiative-centric migra a folders por phase sin perder IDs, estados, dependencias ni units; La segunda migración no cambia el resultado; El round-trip phase-centric conserva el árbol; Manifest duplicado, folder faltante, ID divergente y cardinalidad inválida fallan explícitamente; CLI, validate, consumer-status e install quedan cubiertos por regresiones directas; Work-plan, index, unit-storage y migrations quedan cubiertos por regresiones directas del layout phase-centric
+- Aceptación: Una fixture initiative-centric conserva IDs, estados, dependencias y units tras regenerar vistas; operaciones repetidas no cambian el árbol; colisiones, IDs duplicados, folders faltantes e identidades divergentes fallan explícitamente; CLI, validate, consumer-status e install quedan cubiertos por regresiones directas; work-plan, index, unit-storage y migrations quedan cubiertos por regresiones del layout initiative-centric
 - Prueba: node --test test/work-plan.test.mjs test/migrations-2.test.mjs test/install.test.mjs
 - Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
