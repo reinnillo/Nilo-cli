@@ -6,7 +6,7 @@
 | --- | ---: | --- | --- |
 | `LEGACY-HARNESS-WORK-MIGRATION` | 1 | `AWAITING_ORCHESTRATOR: 1` | no iniciar hasta concluir las actualizaciones de Nilo |
 | `NILO-PRODUCT-ARCHITECTURE-DOCUMENTATION` | 1 | `READY: 1` | documentación integral para desarrolladores humanos |
-| `PHASE-CENTRIC-WORK-PLAN` | 4 | `READY: 4` | 1/5 cerrada; STORAGE-MIGRATION es la dependencia activa |
+| `INITIATIVE-CENTRIC-WORK-PLAN` | 4 | `READY: 4` | 1/5 cerrada; preservar initiative como workspace y escalar el árbol |
 | `HUPGRADE-PHASE-DISTRIBUTION-BOUNDARY` | 1 | `BLOCKED: 1` | 0/1; no ejecutar sin desbloqueo |
 | `UNASSIGNED` | 57 | `READY: 39`; `AWAITING_AUDIT: 10`; `AWAITING_ORCHESTRATOR: 4`; `BLOCKED: 3`; `IN_PROGRESS: 1` | clasificar y atender por estado |
 | **Total** | **64** | **44 READY; 10 auditoría; 5 orquestación; 4 bloqueadas; 1 en progreso** | **8 cerradas fuera de esta cola** |
@@ -76,13 +76,13 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Pruebas: node ./bin/nilo.mjs work:list --project .; node ./bin/nilo.mjs work:definition-report --project .
 - Siguiente paso: Bloqueada: investigar y resolver la causa explícita del bloqueo antes de desarrollar; no consumir reintentos ni forzar ejecución.
 
-## PHASE-CENTRIC-WORK-PLAN
+## INITIATIVE-CENTRIC-WORK-PLAN
 
-### PHASE-CENTRIC-CONSUMERS
+### INITIATIVE-CENTRIC-CONSUMERS
 - Estado: `READY` · Riesgo: `high`
-- Objetivo: Revisar explícitamente cada consumidor del work-plan y actualizar sólo los que dependan del nivel initiative retirado
-- Dependencias: PHASE-CENTRIC-STORAGE-MIGRATION
-- Resultado esperado: CLI, validate, consumer-status e instalación consumen correctamente el modelo phase-centric, con cambio explícito sólo donde sea necesario.
+- Objetivo: Revisar explícitamente cada consumidor del work-plan para conservar initiative como workspace y mostrar sus phases sin depender de índices obsoletos
+- Dependencias: INITIATIVE-CENTRIC-STORAGE-MIGRATION
+- Resultado esperado: CLI, validate, consumer-status e instalación consumen correctamente initiative → phase, con cambio explícito sólo donde sea necesario.
 - No objetivos: Rediseñar comandos no relacionados; Modificar persistencia o schemas; Cambiar el contrato público de consumer-status salvo lo exigido por la raíz phase
 - Lectura: src/cli.mjs; src/validate.mjs; src/consumer-status.mjs; src/install.mjs; test/work-plan.test.mjs; test/install.test.mjs
 - Escritura: src/cli.mjs; src/validate.mjs; src/consumer-status.mjs; src/install.mjs; test/work-plan.test.mjs; test/install.test.mjs
@@ -91,15 +91,15 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Implementación requerida: Revisar los cuatro consumidores de forma explícita; Añadir evidencia de no-cambio cuando un consumidor ya sea compatible; Actualizar sólo dependencias reales del nivel initiative
 - No hacer: Cambiar un consumidor por simetría sin necesidad verificada; Añadir fallback silencioso que oculte un plan inválido
 - Referencias: src/cli.mjs; src/validate.mjs; src/consumer-status.mjs; src/install.mjs
-- Aceptación: CLI lista y muestra phases sin requerir un contenedor initiative; validate comprueba manifiesto, folder e identidad de cada phase; consumer-status conserva resumen, progreso y bloqueos desde la raíz phase; install crea el layout phase-centric cuando aplica; Cada consumidor queda marcado como actualizado o como compatible sin cambio mediante evidencia verificable
+- Aceptación: CLI lista initiatives y sus phases; validate comprueba manifiesto, folder e identidad de cada initiative; consumer-status conserva resumen, progreso y bloqueos desde la raíz initiative; install crea el layout initiative-centric cuando aplica; Cada consumidor queda marcado como actualizado o compatible sin cambio mediante evidencia verificable
 - Prueba: node --test test/work-plan.test.mjs test/install.test.mjs
 - Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
-### PHASE-CENTRIC-DOCUMENTATION
+### INITIATIVE-CENTRIC-DOCUMENTATION
 - Estado: `READY` · Riesgo: `medium`
 - Objetivo: Alinear documentación activa y distribuida con el modelo nativo centrado en phases sin conservar instrucciones initiative-centric
-- Dependencias: PHASE-CENTRIC-CONSUMERS
-- Resultado esperado: La documentación describe work-plan.json como lista de phases y una carpeta autoritativa por phase.
+- Dependencias: INITIATIVE-CENTRIC-CONSUMERS
+- Resultado esperado: La documentación describe work-plan.json como manifiesto de initiatives y una carpeta autoritativa por initiative.
 - No objetivos: Reescribir historial o releases publicados; Documentar comportamiento no implementado; Modificar código o schemas
 - Lectura: README.md; .harness/docs/README.md; .harness/docs/DEVELOPMENT_RULES.md; .harness/docs/STATUS.md; templates/docs/**; test/install.test.mjs
 - Escritura: README.md; .harness/docs/README.md; .harness/docs/DEVELOPMENT_RULES.md; .harness/docs/STATUS.md; templates/docs/**; test/install.test.mjs
@@ -108,15 +108,15 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Implementación requerida: Distinguir referencias históricas de instrucciones activas; Actualizar ejemplos activos y templates instalables; Registrar el modelo vigente en STATUS
 - No hacer: Reescribir changelog o releases históricos; Usar initiative como sinónimo activo de phase
 - Referencias: .harness/docs/DEVELOPMENT_RULES.md; .harness/docs/STATUS.md
-- Aceptación: La documentación activa define queue/<PHASE-ID>/initiative.json por phase; work-plan.json se describe como manifiesto de phases; No quedan instrucciones activas que exijan initiative como contenedor superior; Templates documentales y documentación instalada no divergen
+- Aceptación: La documentación activa define queue/<INITIATIVE-ID>/initiative.json por initiative; work-plan.json se describe como manifiesto de initiatives; initiative se define como workspace durable y phase como su etapa hija; Templates documentales y documentación instalada no divergen
 - Prueba: node --test test/install.test.mjs
 - Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
-### PHASE-CENTRIC-REGRESSION-VALIDATION
+### INITIATIVE-CENTRIC-REGRESSION-VALIDATION
 - Estado: `READY` · Riesgo: `critical`
 - Objetivo: Certificar con regresiones directas la migración sin pérdida y la validación integral del modelo phase-centric
-- Dependencias: PHASE-CENTRIC-DOCUMENTATION
-- Resultado esperado: Fixtures y pruebas directas demuestran migración completa, round-trip estable, consumidores compatibles y validación fail-closed.
+- Dependencias: INITIATIVE-CENTRIC-DOCUMENTATION
+- Resultado esperado: Fixtures y pruebas directas demuestran árbol estable, consumidores compatibles, concurrencia segura y validación fail-closed.
 - No objetivos: Añadir comportamiento nuevo después de la implementación; Corregir deuda ajena; Ejecutar publicación o migración sobre proyectos reales
 - Lectura: test/work-plan.test.mjs; test/migrations-2.test.mjs; test/install.test.mjs; test/fixtures/**; .harness/work/**
 - Escritura: test/work-plan.test.mjs; test/migrations-2.test.mjs; test/install.test.mjs; test/fixtures/**
@@ -129,11 +129,11 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Prueba: node --test test/work-plan.test.mjs test/migrations-2.test.mjs test/install.test.mjs
 - Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
-### PHASE-CENTRIC-STORAGE-MIGRATION
+### INITIATIVE-CENTRIC-STORAGE-MIGRATION
 - Estado: `READY` · Riesgo: `critical`
-- Objetivo: Adaptar lectura, escritura, índice, almacenamiento de units y migración al contrato nativo centrado en phases
-- Dependencias: PHASE-CENTRIC-CONTRACT
-- Resultado esperado: La persistencia lee y escribe manifests de phases, ubica cada unit bajo su phase y migra el modelo anterior sin pérdida.
+- Objetivo: Endurecer lectura, escritura, índice y almacenamiento de units para el contrato initiative → phase y su crecimiento concurrente
+- Dependencias: (CONTRACT existente revisado; no migrar a raíz phase)
+- Resultado esperado: La persistencia conserva cada unit bajo su initiative, mantiene phases en initiative.json y actualiza vistas derivadas de forma atómica.
 - No objetivos: Cambiar comandos consumidores; Modificar documentación
 - Lectura: src/work-plan.mjs; src/work-items.mjs; src/unit-storage.mjs; src/paths.mjs; src/migrations.mjs; test/work-plan.test.mjs; test/migrations-2.test.mjs
 - Escritura: src/work-plan.mjs; src/work-items.mjs; src/unit-storage.mjs; src/migrations.mjs; test/work-plan.test.mjs; test/migrations-2.test.mjs
@@ -142,7 +142,7 @@ orquestación o bloqueo no se trata como trabajo de implementación.
 - Implementación requerida: Separar compatibilidad de lectura heredada de la escritura canónica; Fallar cerrado ante colisiones o pérdida potencial; Actualizar el índice y unit storage desde la phase propietaria
 - No hacer: Sobrescribir silenciosamente un destino existente; Perder units no asignadas; Regenerar archivos curados desde el índice
 - Referencias: src/work-plan.mjs; src/work-items.mjs; src/unit-storage.mjs; src/paths.mjs; src/migrations.mjs
-- Aceptación: readWorkPlan devuelve phases desde folders directos de queue; writeWorkPlan persiste sólo el modelo phase-centric; Index y unit storage mantienen cada unit visible bajo su phase; La migración separa todas las phases heredadas sin pérdida y es idempotente; Colisiones o archivos faltantes producen errores explícitos antes de mutar; La evidencia valida que work-plan enumera phases, cada folder contiene una sola phase homónima, el índice registra su pertenencia y unit-storage resuelve la ruta nueva; src/paths.mjs queda revisado explícitamente; si exige cambio, la implementación se bloquea hasta ampliar el write-set en vez de modificarlo sin autorización
+- Aceptación: readWorkPlan y writeWorkPlan conservan initiatives con phases internas; unit-storage resuelve queue/<INITIATIVE>/units; index y snapshot se derivan atómicamente y no son autoridad; escrituras de initiatives distintas no se sobrescriben; colisiones, IDs duplicados o archivos faltantes fallan antes de mutar; initiatives DONE pueden archivarse sin perder trazabilidad; src/paths.mjs queda revisado explícitamente
 - Prueba: node --test test/work-plan.test.mjs test/migrations-2.test.mjs
 - Siguiente paso: Desarrollo: confirmar dependencias en DONE, leer el read-set y referencias, limitar cambios al write-set, ejecutar las pruebas declaradas y registrar evidencia.
 
