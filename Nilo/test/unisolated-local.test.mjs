@@ -12,6 +12,7 @@ import { createExecutionProposal, runExecutionProposal } from "#execution/execut
 import { authorizeOperation, operationScope } from "#execution/execution-policy";
 import { canonicalJson, sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-unisolated-"));
@@ -22,7 +23,7 @@ async function fixture(name) {
   git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
   git(["add", "."]); git(["commit", "-m", "baseline"]);
   const root = await resolveProject(created);
-  await addWorkItem({ project: root, id: "UNIT-LOCAL", goal: "Ejecutar una validacion local",
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-LOCAL", goal: "Ejecutar una validacion local",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   const claim = await claimWorkItem({ project: root, id: "UNIT-LOCAL", owner: "dev", role: "developer", ttlSeconds: 300 });
   return { root, claim, cleanup: () => rm(parent, { recursive: true, force: true }) };

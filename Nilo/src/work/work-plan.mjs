@@ -4,6 +4,7 @@ import { assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } fr
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { unitLocations } from "#work/unit-storage";
+import { requirePlanningAuthority } from "#work/planning-authority";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
@@ -32,6 +33,8 @@ export function validateWorkPlan(value, items = []) {
   if (!Array.isArray(plan.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
   const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateNode(x, "initiative", map));
   if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error("work-plan.initiatives contiene ids duplicados");
+  const allRows = rows({ initiatives });
+  if (new Set(allRows.map((row) => row.unit.work_item_id)).size !== allRows.length) throw new Error("work-plan contiene una unit en más de un block");
   return { ...plan, initiatives };
 }
 
@@ -243,9 +246,25 @@ export async function readWorkPlan(project = ".") {
   return plan.initiatives.length || !items.length ? plan : validateWorkPlan({ ...plan, initiatives: legacyTree(items) }, items);
 }
 
-export async function writeWorkPlan({ project = ".", plan }) {
+export async function writeWorkPlan({ project = ".", plan, agentId, claimId, delegationId, planningContext }) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: null });
   const normalized = validateWorkPlan(plan, await listWorkItems(root));
+  const locations = await unitLocations(root);
+  for (const row of rows(normalized)) {
+    if (locations.get(row.unit.work_item_id)?.initiative_id !== row.initiative.id) {
+      throw new Error(`work-plan.unit fuera de su iniciativa: ${row.unit.work_item_id}`);
+    }
+  }
+  // Nunca conviertas un directorio ocupado en otra iniciativa. Una edición del
+  // mismo árbol sí es legítima; una colisión de identidad no lo es.
+  for (const initiative of normalized.initiatives) {
+    const path = join(paths.work, "queue", initiative.id, "initiative.json");
+    if (await exists(path)) {
+      const current = await readFile(path, "utf8").then(JSON.parse).catch(() => null);
+      if (!current || current.id !== initiative.id) throw new Error(`initiative.json en colisión o inválido: ${initiative.id}`);
+    }
+  }
   for (const initiative of normalized.initiatives) {
     const path = join(paths.work, "queue", initiative.id, "initiative.json");
     await mkdir(join(path, ".."), { recursive: true });

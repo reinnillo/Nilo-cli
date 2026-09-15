@@ -14,6 +14,7 @@ import { validateProject } from "#validation/validate";
 import { exists, isDerivedView } from "#core/paths";
 import { roleMatrixDoctor } from "#agents/agents";
 import { createFinding, verifyFindings } from "#governance/findings";
+import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function installed(prefix, mode = "standalone") {
   const parent = await mkdtemp(join(tmpdir(), prefix));
@@ -233,7 +234,7 @@ test("la agrupacion en iniciativas sobrevive al movimiento", async (t) => {
 
 test("upgrade conserva la jerarquia work-plan legacy y detecta una unit alterada", async (t) => {
   const data = await installed("harness-migration-legacy-hierarchy-"); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-LEGACY-HIER", goal: "Conservar jerarquía legacy durante el upgrade", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Respeta fase"], tests: ["node --test"] });
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-LEGACY-HIER", goal: "Conservar jerarquía legacy durante el upgrade", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Respeta fase"], tests: ["node --test"] });
   const legacy = { schema_version: "1.0.0", phases: [{ id: "PHASE-LEGACY", title: "Fase histórica", status: "READY", sessions: [{ id: "SESSION-LEGACY", title: "Sesión histórica", status: "READY", blocks: [{ id: "BLOCK-LEGACY", title: "Bloque histórico", status: "READY", units: [{ id: "NODE-LEGACY", title: "Unit histórica", status: "READY", work_item_id: "UNIT-LEGACY-HIER" }] }] }] }] };
   await writeFile(join(data.root, ".Nilo", "work-plan.json"), `${JSON.stringify(legacy, null, 2)}
 `);
@@ -292,7 +293,7 @@ test("retirar un rol reasigna sus units alli donde viven", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "harness-retire-")); t.after(() => rm(parent, { recursive: true, force: true }));
   const root = join(parent, "consumidor"); await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumidor" }));
-  await addWorkItem({ project: root, id: "UNIT-UI", goal: "Implementar la pantalla de inventario",
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-UI", goal: "Implementar la pantalla de inventario",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La pantalla lista items"], tests: ["npm test"] });
   await applyUpgrade({ project: root, apply: true });
 
@@ -336,14 +337,14 @@ test("el indice desalineado se informa y el upgrade lo reconstruye", async (t) =
   const parent = await mkdtemp(join(tmpdir(), "harness-drift-")); t.after(() => rm(parent, { recursive: true, force: true }));
   const root = join(parent, "p"); await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Drift" }));
-  await addWorkItem({ project: root, id: "UNIT-A", goal: "Implementar la primera parte del modulo",
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-A", goal: "Implementar la primera parte del modulo",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   await applyUpgrade({ project: root, apply: true });
   assert.equal((await inspectInitiativesWorkspace(root)).ok, true);
 
   // Antes de 2.2.0 esto era deriva irreparable entre dos copias del dato. Ahora
   // el indice es una vista: solo puede quedarse atras, y se reconstruye.
-  await addWorkItem({ project: root, id: "UNIT-B", goal: "Implementar la segunda parte del modulo",
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-B", goal: "Implementar la segunda parte del modulo",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   const drifted = await inspectInitiativesWorkspace(root);
   assert.equal(drifted.ok, false);
@@ -365,7 +366,7 @@ test("las vistas derivadas dejan de estar gestionadas por el manifest", async (t
   manifest.managed.push({ path: ".Nilo/work/index.json", sha256: "0".repeat(64), kind: "harness" });
   manifest.managed.push({ path: ".Nilo/work/snapshot.json", sha256: "0".repeat(64), kind: "harness" });
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  await addWorkItem({ project: root, id: "UNIT-DERIVED", goal: "Una unit cualquiera medible",
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-DERIVED", goal: "Una unit cualquiera medible",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
 
   await applyUpgrade({ project: root, apply: true });
@@ -403,7 +404,7 @@ test("una vista derivada no puede fijarse como evidencia ni bloquear por deriva"
   const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git(["init"]); git(["config", "user.email", "h@example.invalid"]); git(["config", "user.name", "H"]);
   git(["add", "."]); git(["commit", "-m", "baseline"]);
-  await addWorkItem({ project: root, id: "UNIT-E", goal: "Unit con un finding de evidencia derivada",
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-E", goal: "Unit con un finding de evidencia derivada",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   // Fijarla al crear se rechaza: se regenera sola, asi que no prueba nada.
   await assert.rejects(() => createFinding({ project: root, id: "UNIT-E", findingId: "UNIT-E-DERIVED",

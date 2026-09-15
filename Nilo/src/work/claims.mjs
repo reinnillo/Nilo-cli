@@ -42,9 +42,11 @@ async function activeClaims(paths, at = Date.now()) {
     const claim = await readJson(path);
     if (Date.parse(claim.expires_at) <= at) {
       await rename(path, join(paths.recovery, `${Date.now()}-${name}`));
-      const { item } = await getWorkItem(paths.root, claim.work_item_id);
-      if (item.status === "IN_PROGRESS") {
-        await updateWorkItem(paths.root, claim.work_item_id, { status: claim.previous_status ?? "READY" });
+      if (claim.work_item_id) {
+        const { item } = await getWorkItem(paths.root, claim.work_item_id);
+        if (item.status === "IN_PROGRESS") {
+          await updateWorkItem(paths.root, claim.work_item_id, { status: claim.previous_status ?? "READY" });
+        }
       }
     } else {
       claims.push(claim);
@@ -131,6 +133,22 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     await mkdir(paths.claims, { recursive: true });
     await writeJsonAtomic(join(paths.claims, `${id}.json`), claim);
     if (new Set(["READY", "BLOCKED", "AWAITING_SECURITY_RETEST"]).has(item.status)) await updateWorkItem(root, id, { status: "IN_PROGRESS" });
+    return claim;
+  });
+}
+
+/** Claim explícito para planificar un contexto aún sin units. Sólo es útil con
+ * una delegación planner comprobada posteriormente por planning-authority. */
+export async function claimPlanningContext({ project = ".", planningContext, owner, ttlSeconds = 900 }) {
+  assertString(planningContext, "planning-context"); assertString(owner, "owner");
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+    const claim = { schema_version: "1.2.0", claim_id: randomUUID(), work_item_id: null, planning_context: planningContext,
+      owner, role: "planner", write_set: [], acquired_at: new Date().toISOString(), heartbeat_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString(), generation: 1 };
+    await mkdir(paths.claims, { recursive: true });
+    await writeJsonAtomic(join(paths.claims, `planning-${claim.claim_id}.json`), claim);
     return claim;
   });
 }

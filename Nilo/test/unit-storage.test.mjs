@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
 import { unitFileName } from "#work/unit-storage";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "harness-unit-storage-"));
@@ -31,7 +32,7 @@ test("el nombre del fichero es literal pero resumido y estable", () => {
 
 test("la identidad es el campo id, no el nombre del fichero", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "AI-PANEL-CUTOVER", goal: "Retirar el camino legacy del panel",
+  await addAuthorizedWorkItem({ project: data.root, id: "AI-PANEL-CUTOVER", goal: "Retirar el camino legacy del panel",
     risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   const before = await getWorkItem(data.root, "AI-PANEL-CUTOVER");
   assert.equal(relative(data.root, before.path).replaceAll("\\", "/"),
@@ -47,9 +48,9 @@ test("la identidad es el campo id, no el nombre del fichero", async (t) => {
 
 test("la unit vive dentro de su iniciativa y el listado recorre el arbol", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-PANEL", goal: "Trabajo agrupado en la iniciativa panel",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-PANEL", goal: "Trabajo agrupado en la iniciativa panel",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"], initiativeId: "PANEL" });
-  await addWorkItem({ project: data.root, id: "UNIT-SUELTA", goal: "Trabajo sin iniciativa declarada",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-SUELTA", goal: "Trabajo sin iniciativa declarada",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   assert.equal((await getWorkItem(data.root, "UNIT-PANEL")).initiative_id, "PANEL");
   assert.equal((await getWorkItem(data.root, "UNIT-SUELTA")).initiative_id, "UNASSIGNED");

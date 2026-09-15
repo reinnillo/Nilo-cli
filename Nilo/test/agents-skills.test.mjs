@@ -11,6 +11,7 @@ import { recordHistory } from "#work/history";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, startAgentSession } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { validateProject } from "#validation/validate";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-agents-skills-"));
@@ -21,7 +22,7 @@ async function fixture(name) {
 }
 
 async function work(root, id, writeSet = ["src/**"], risk = "medium", assignedRole = null, dependsOn = []) {
-  return addWorkItem({ project: root, id, goal: `Completar resultado verificable para ${id}`,
+  return addAuthorizedWorkItem({ project: root, id, goal: `Completar resultado verificable para ${id}`,
     risk, readSet: ["src/**"], writeSet, acceptance: ["Resultado aceptado"], tests: ["node --test"], assignedRole, dependsOn });
 }
 

@@ -14,6 +14,7 @@ import { canonicalJson, sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
 import { addWorkItem } from "#work/work-items";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 function git(root, args) { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
 
@@ -26,7 +27,7 @@ async function fixture() {
 }
 
 async function executionIdentity(root, id) {
-  await addWorkItem({ project: root, id, goal: `Verificar frontera de ejecución ${id}`, risk: "low", acceptance: ["fail closed"], tests: ["node --test"] });
+  await addAuthorizedWorkItem({ project: root, id, goal: `Verificar frontera de ejecución ${id}`, risk: "low", acceptance: ["fail closed"], tests: ["node --test"] });
   const claim = await claimWorkItem({ project: root, id, owner: "security-fixture", role: "developer" });
   return { claimId: claim.claim_id, owner: claim.owner };
 }

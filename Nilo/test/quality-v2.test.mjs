@@ -14,6 +14,7 @@ import { buildValidationDag, executeQualityPlan } from "#quality/quality-executo
 import { approveQualityExecution } from "#execution/execution";
 import { validateProject } from "#validation/validate";
 import { collectMetrics } from "#runtime/metrics";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 function git(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -73,7 +74,7 @@ async function fixture(name, validations = []) {
 
 async function candidateFixture(name, { path = "src/feature.js", content = "export const value = 1;\n", risk = "medium", validations = [] } = {}) {
   const result = await fixture(name, validations);
-  await addWorkItem({ project: result.root, id: "WORK-001", goal: "Implementar cambio candidato medible", risk,
+  await addAuthorizedWorkItem({ project: result.root, id: "WORK-001", goal: "Implementar cambio candidato medible", risk,
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["El cambio queda validado"], tests: [PASS] });
   const claim = await claimWorkItem({ project: result.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   await mkdir(dirname(join(result.root, path)), { recursive: true });
@@ -259,7 +260,7 @@ test("suites compatibles reutilizan un único servidor compartido", async (t) =>
   await writeFile(join(data.root, "service.mjs"), `import { appendFileSync } from "node:fs";\nimport { createServer } from "node:http";\nappendFileSync(".Nilo/runtime/service-starts.txt", "start\\n");\nconst server=createServer((req,res)=>{res.end("ok");if(req.url==="/stop")setImmediate(()=>server.close());});\nserver.listen(${port},"127.0.0.1");\n`);
   git(data.root, ["add", "service.mjs"]); git(data.root, ["commit", "-m", "service fixture"]);
   data.base = git(data.root, ["rev-parse", "HEAD"]);
-  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Validar autenticación mediante E2E", risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Flujo E2E validado"], tests: [PASS] });
+  await addAuthorizedWorkItem({ project: data.root, id: "WORK-001", goal: "Validar autenticación mediante E2E", risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Flujo E2E validado"], tests: [PASS] });
   await mkdir(join(data.root, "src", "auth"), { recursive: true });
   await writeFile(join(data.root, "src", "auth", "session.js"), "export const secure = true;\n");
   git(data.root, ["add", "src/auth/session.js"]); git(data.root, ["commit", "-m", "auth candidate"]);
@@ -314,7 +315,7 @@ test("receipt no conforme produce error de schema legible", async (t) => {
 
 test("Debugger conserva máximo de una escalación", async (t) => {
   const data = await fixture("debugger"); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Diagnosticar bloqueo persistente", risk: "medium", readSet: ["src/**"], writeSet: [], acceptance: [], tests: [] });
+  await addAuthorizedWorkItem({ project: data.root, id: "WORK-001", goal: "Diagnosticar bloqueo persistente", risk: "medium", readSet: ["src/**"], writeSet: [], acceptance: [], tests: [] });
   const dev = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "WORK-001", role: "developer", outcome: "BLOCKED", runId: "dev-block", agentId: "dev" });
   await releaseClaim({ project: data.root, id: "WORK-001", claimId: dev.claim_id, owner: "dev" });
@@ -327,7 +328,7 @@ test("Debugger conserva máximo de una escalación", async (t) => {
 
 test("eventos históricos nuevos siguen siendo idempotentes", async (t) => {
   const data = await fixture("idempotent-history"); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "WORK-001", goal: "Verificar evento idempotente", risk: "medium", readSet: [], writeSet: [], acceptance: [], tests: [] });
+  await addAuthorizedWorkItem({ project: data.root, id: "WORK-001", goal: "Verificar evento idempotente", risk: "medium", readSet: [], writeSet: [], acceptance: [], tests: [] });
   await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   const args = { project: data.root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "same-run", agentId: "dev" };
   assert.equal((await recordHistory(args)).duplicate, false);
@@ -467,7 +468,7 @@ async function monorepoFixture(name, validations) {
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
   const base = git(root, ["rev-parse", "HEAD"]);
-  await addWorkItem({ project: root, id: "WORK-001", goal: "Implementar el cambio candidato medible", risk: "high",
+  await addAuthorizedWorkItem({ project: root, id: "WORK-001", goal: "Implementar el cambio candidato medible", risk: "high",
     readSet: ["**"], writeSet: ["**"], acceptance: ["El cambio queda validado"], tests: [PASS] });
   return { root, base, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }

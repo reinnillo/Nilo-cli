@@ -9,6 +9,7 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { draftFeedback } from "#runtime/harness-feedback";
 import { VERSION } from "#core/version";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-feedback-"));
@@ -100,7 +101,7 @@ test("la salida capturada se redacta y no puede escapar de su bloque", async (t)
 
 test("la unit viaja con el estado real de sus roles obligatorios", async (t) => {
   const data = await fixture("unit"); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-HIGH", goal: "Cambio de riesgo alto",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-HIGH", goal: "Cambio de riesgo alto",
     risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   const dev = await claimWorkItem({ project: data.root, id: "UNIT-HIGH", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-HIGH", role: "developer", outcome: "COMPLETED",

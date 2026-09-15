@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem, reviewWorkItems } from "#work/work-items";
 import { deriveRiskFromScope, reviewUnitDefinition } from "#work/unit-definition";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "harness-unit-definition-"));
@@ -70,7 +71,7 @@ test("la exigencia de aceptacion y pruebas escala con el riesgo", () => {
 
 test("crear una unit mal definida falla y no deja rastro", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await assert.rejects(() => addWorkItem({ project: data.root, id: "UNIT-BAJA",
+  await assert.rejects(() => addAuthorizedWorkItem({ project: data.root, id: "UNIT-BAJA",
     goal: "Cambiar la sesion declarando riesgo bajo", risk: "medium",
     readSet: ["src/**"], writeSet: ["src/auth/session.ts"], acceptance: ["ok"], tests: ["npm test"] }),
   /UNIT-DEFINITION-INCOMPLETE.*por debajo de high/s);
@@ -78,7 +79,7 @@ test("crear una unit mal definida falla y no deja rastro", async (t) => {
   assert.deepEqual((await reviewWorkItems(data.root)).reviews.map((entry) => entry.id), []);
 
   // Corregir el riesgo la deja pasar.
-  const item = await addWorkItem({ project: data.root, id: "UNIT-BAJA",
+  const item = await addAuthorizedWorkItem({ project: data.root, id: "UNIT-BAJA",
     goal: "Cambiar la sesion declarando el riesgo correcto", risk: "high",
     readSet: ["src/**"], writeSet: ["src/auth/session.ts"], acceptance: ["El login sigue funcionando"], tests: ["npm test"] });
   assert.equal(item.definition_review.ok, true);
@@ -87,9 +88,9 @@ test("crear una unit mal definida falla y no deja rastro", async (t) => {
 
 test("work:review inspecciona lo ya existente sin tocarlo", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-LIMPIA", goal: "Unit correctamente definida",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-LIMPIA", goal: "Unit correctamente definida",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/reports/pdf.js"], acceptance: ["Genera el PDF"], tests: ["npm test"] });
-  await addWorkItem({ project: data.root, id: "UNIT-AVISO", goal: "Unit con riesgo por encima del alcance",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-AVISO", goal: "Unit con riesgo por encima del alcance",
     risk: "critical", readSet: ["src/**"], writeSet: ["src/ui/card.css"], acceptance: ["Genera el PDF"], tests: ["npm test"] });
   const report = await reviewWorkItems(data.root);
   assert.equal(report.units, 2);

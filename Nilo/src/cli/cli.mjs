@@ -5,11 +5,11 @@ import { addWorkItem, correctWorkItemRisk, listWorkItems, reportWorkDefinition, 
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
-import { readWorkPlan, searchWork, setHierarchicalStatus } from "#work/work-plan";
+import { readWorkPlan, searchWork, setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
 import { startDashboard } from "#ui/dashboard";
-import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
+import { claimPlanningContext, claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { buildQualityPlan } from "#quality/quality";
@@ -61,7 +61,7 @@ Uso:
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
   nilo generate [--project PATH]
-  nilo work:add --id ID --goal TEXT [--risk LEVEL] [--read PATH] [--write PATH]
+  nilo work:add --id ID --goal TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--initiative ID] [--risk LEVEL] [--read PATH] [--write PATH]
     [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
@@ -69,12 +69,14 @@ Uso:
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
   nilo project:explore [--project PATH] [--record]
-  nilo work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT [--project PATH]
+  nilo work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
   nilo work:plan [--project PATH]
+  nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
   nilo work:migrate [--project PATH]
   nilo work:search --query TEXT [--project PATH]
   nilo work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
   nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
+  nilo claim:planning --planning-context CONTEXT --owner PLANNER [--ttl SECONDS] [--project PATH]
   nilo heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
   nilo release --id ID --claim-id UUID --owner OWNER
   nilo claims [--project PATH]
@@ -103,7 +105,7 @@ Uso:
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents]
   nilo session:list [--project PATH]
-  nilo delegation:add --session-id ID --id WORK --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
+  nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
@@ -216,6 +218,8 @@ function parseArgs(args) {
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--supports-subagents") options.supportsSubagents = true;
     else if (arg === "--delegation-id") options.delegationId = args[++index];
+    else if (arg === "--planning-context") options.planningContext = args[++index];
+    else if (arg === "--initiative") options.initiativeId = args[++index];
     else if (arg === "--need") options.need = args[++index];
     else if (arg === "--version") options.version = args[++index];
     else if (arg === "--permission") options.permissions.push(args[++index]);
@@ -597,7 +601,8 @@ export async function runCli(args) {
 
   if (command === "work:risk") {
     printJson(await correctWorkItemRisk({ project: options.project, id: options.id, risk: options.risk,
-      correctedBy: options.correctedBy, reason: options.reason }));
+      correctedBy: options.correctedBy, reason: options.reason, agentId: options.agentId,
+      claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext }));
     return;
   }
 
@@ -613,6 +618,12 @@ export async function runCli(args) {
 
   if (command === "work:plan") {
     printJson(await readWorkPlan(options.project));
+    return;
+  }
+
+  if (command === "work:plan:write") {
+    const plan = await readProjectJson(options.project, options.plan, "--plan");
+    printJson(await writeWorkPlan({ ...options, plan }));
     return;
   }
 
@@ -639,6 +650,8 @@ export async function runCli(args) {
     printJson(claim);
     return;
   }
+
+  if (command === "claim:planning") { printJson(await claimPlanningContext(options)); return; }
 
   if (command === "heartbeat") {
     printJson(await heartbeatClaim(options));

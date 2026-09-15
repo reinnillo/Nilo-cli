@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { startAgentSession, createDelegation, completeDelegation } from "#agents/agents";
+import { claimPlanningContext } from "#work/claims";
+import { addWorkItem } from "#work/work-items";
+import { writeWorkPlan } from "#work/work-plan";
+
+async function fixture() {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-planning-authority-")); const root = join(parent, "project");
+  await mkdir(root); await applyInstallPlan(await buildInstallPlan({ project: root, name: "Authority" }));
+  await startAgentSession({ project: root, provider: "codex", sessionId: "planning-session", supportsSubagents: true });
+  const delegation = await createDelegation({ project: root, sessionId: "planning-session", planningContext: "INIT-A", role: "planner", agentId: "planner-1",
+    objective: "Planificar una iniciativa con unidades verificables", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+  const claim = await claimPlanningContext({ project: root, planningContext: "INIT-A", owner: "planner-1" });
+  return { root, delegation, claim, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+function identity(data, overrides = {}) { return { agentId: "planner-1", claimId: data.claim.claim_id, delegationId: data.delegation.delegation_id, planningContext: "INIT-A", ...overrides }; }
+function unit(data, overrides = {}) { return { project: data.root, id: "UNIT-A", goal: "Implementar una unidad verificable y acotada", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Resultado disponible"], tests: ["node --test"], initiativeId: "INIT-A", ...identity(data), ...overrides }; }
+
+test("sólo planner delegado con claim activo puede crear unit y plan", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addWorkItem(unit(data));
+  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "INIT-A", title: "Iniciativa A", status: "READY", phases: [{ id: "PHASE-A", title: "Fase A", status: "READY", sessions: [{ id: "SESSION-A", title: "Sesión A", status: "READY", blocks: [{ id: "BLOCK-A", title: "Bloque A", status: "READY", units: [{ id: "NODE-A", title: "Unit A", status: "READY", work_item_id: "UNIT-A" }] }] }] }] }] };
+  await writeWorkPlan({ project: data.root, plan, ...identity(data) });
+  assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "work-plan.json"))).initiatives[0], "INIT-A");
+});
+
+test("el rechazo es cerrado y no materializa workspace", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const work = join(data.root, ".Nilo", "work");
+  const before = await Promise.all(["work-plan.json", "index.json", "snapshot.json"].map(async (name) => readFile(join(work, name)).catch(() => null)));
+  await assert.rejects(addWorkItem(unit(data, { agentId: "developer-1" })), /PLANNING-AUTHORITY-CLAIM-IDENTITY-MISMATCH/);
+  await assert.rejects(addWorkItem(unit(data, { claimId: "missing" })), /PLANNING-AUTHORITY-CLAIM-REQUIRED/);
+  await completeDelegation({ project: data.root, delegationId: data.delegation.delegation_id, outcome: "COMPLETED" });
+  await assert.rejects(addWorkItem(unit(data)), /PLANNING-AUTHORITY-DELEGATION-REQUIRED/);
+  await assert.rejects(readFile(join(work, "queue", "INIT-A", "units", "unit-a.json")));
+  const after = await Promise.all(["work-plan.json", "index.json", "snapshot.json"].map(async (name) => readFile(join(work, name)).catch(() => null)));
+  assert.deepEqual(after, before);
+});

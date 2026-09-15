@@ -36,14 +36,16 @@ async function readDirectory(path) {
   return values;
 }
 
-export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents = false, workItemId } = {}) {
+export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents = false, workItemId, planningContext } = {}) {
   assertProviderId(provider);
   assertString(sessionId, "session-id");
   const root = await resolveProject(project);
   const discovery = await discoverKnowledge(root);
   const items = await listWorkItems(root);
   const candidates = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "READY", "BLOCKED"].includes(item.status));
-  const active = workItemId ? (await getWorkItem(root, workItemId)).item : candidates.length === 1 ? candidates[0] : null;
+  if (planningContext !== undefined) assertString(planningContext, "planning-context");
+  if (workItemId !== undefined && planningContext !== undefined) throw new Error("session no puede mezclar work-item-id y planning-context");
+  const active = workItemId ? (await getWorkItem(root, workItemId)).item : planningContext !== undefined ? null : candidates.length === 1 ? candidates[0] : null;
   if (active && !candidates.some((item) => item.id === active.id)) throw new Error("La unit seleccionada no está abierta");
   const claims = await listClaims(root);
   const config = await readHarnessConfig(root);
@@ -64,6 +66,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     project: root,
     knowledge_mode: discovery.config.mode,
     work_item_id: active?.id ?? null,
+    ...(planningContext === undefined ? {} : { planning_context: planningContext }),
     work_item_status: active?.status ?? null,
     risk: active?.risk ?? null,
     conflicts: claims.length,
@@ -111,9 +114,12 @@ function assertDelegationModel(profile, requested) {
   return profile.model;
 }
 
-export async function createDelegation({ project = ".", sessionId, id, role, agentId, mode = "background", objective = "", skillDecision, permissions = [], model } = {}) {
+export async function createDelegation({ project = ".", sessionId, id, planningContext, role, agentId, mode = "background", objective = "", skillDecision, permissions = [], model } = {}) {
   assertString(sessionId, "session-id");
-  assertString(id, "id");
+  if (id === undefined && planningContext === undefined) throw new Error("delegation requiere id o planning-context");
+  if (id !== undefined && planningContext !== undefined) throw new Error("delegation no puede mezclar id y planning-context");
+  if (id !== undefined) assertString(id, "id");
+  if (planningContext !== undefined) assertString(planningContext, "planning-context");
   assertString(role, "role");
   assertString(agentId, "agent-id");
   assertString(objective, "objective", { min: 12 });
@@ -128,7 +134,8 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
   if (mode === "background" && !session.supports_subagents) {
     throw new Error(`DELEGATION-BLOCKED provider=${session.provider} capability=subagents`);
   }
-  const { item } = await getWorkItem(root, id);
+  if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
+  const item = id === undefined ? null : (await getWorkItem(root, id)).item;
   if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
   const roleProfile = providerRoleProfile(session.provider, role);
   const resolvedModel = assertDelegationModel(roleProfile, model);
@@ -138,14 +145,15 @@ export async function createDelegation({ project = ".", sessionId, id, role, age
     schema_version: "1.0.0",
     delegation_id: randomUUID(),
     session_id: sessionId,
-    work_item_id: id,
+    work_item_id: id ?? null,
+    ...(planningContext === undefined ? {} : { planning_context: planningContext }),
     from_role: "orchestrator",
     to_role: role,
     agent_id: agentId,
     mode,
     objective,
-    read_set: item.read_set,
-    write_set: item.write_set,
+    read_set: item?.read_set ?? [],
+    write_set: item?.write_set ?? [],
     permissions: [...new Set(permissions)].sort(),
     skill_decision: skill,
     role_profile: roleProfile,

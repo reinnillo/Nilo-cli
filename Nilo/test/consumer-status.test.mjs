@@ -10,6 +10,7 @@ import { addWorkItem } from "#work/work-items";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import * as consumerStatusModule from "#ui/consumer-status";
 import { setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
+import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 const execFile = promisify(execFileCallback);
 
@@ -18,9 +19,9 @@ async function fixture() {
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumer status" }));
-  await addWorkItem({ project: root, id: "UNIT-ALPHA", goal: "Implementar la primera unit del estado local", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Funciona"], tests: ["node --test"] });
-  await addWorkItem({ project: root, id: "UNIT-BRAVO", goal: "Implementar la segunda unit del estado local", risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Funciona"], tests: ["node --test"], dependsOn: ["UNIT-ALPHA"] });
-  await writeWorkPlan({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "INIT-STATUS", title: "Título no público", status: "READY", phases: [{ id: "PHASE-STATUS", title: "Fase no pública", status: "READY", sessions: [{ id: "SESSION-STATUS", title: "Sesión no pública", status: "READY", blocks: [{ id: "BLOCK-STATUS", title: "Bloque no público", status: "READY", units: [
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-ALPHA", goal: "Implementar la primera unit del estado local", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "INIT-STATUS" });
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-BRAVO", goal: "Implementar la segunda unit del estado local", risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Funciona"], tests: ["node --test"], dependsOn: ["UNIT-ALPHA"], initiativeId: "INIT-STATUS" });
+  await writeAuthorizedWorkPlan({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "INIT-STATUS", title: "Título no público", status: "READY", phases: [{ id: "PHASE-STATUS", title: "Fase no pública", status: "READY", sessions: [{ id: "SESSION-STATUS", title: "Sesión no pública", status: "READY", blocks: [{ id: "BLOCK-STATUS", title: "Bloque no público", status: "READY", units: [
     { id: "NODE-ALPHA", title: "Nodo no público", status: "READY", work_item_id: "UNIT-ALPHA" },
     { id: "NODE-BRAVO", title: "Nodo no público", status: "READY", work_item_id: "UNIT-BRAVO" },
   ] }] }] }] }] } });
@@ -78,7 +79,7 @@ test("fase activa, bloqueos y progreso se derivan de las units canónicas", asyn
 
 test("inconsistencias canónicas se rechazan explícitamente", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const unitPath = join(data.root, ".Nilo", "work", "queue", "UNASSIGNED", "units", "unit-bravo.json");
+  const unitPath = join(data.root, ".Nilo", "work", "queue", "INIT-STATUS", "units", "unit-bravo.json");
   const item = JSON.parse(await readFile(unitPath, "utf8"));
   item.depends_on = ["UNIT-MISSING"];
   await writeFile(unitPath, `${JSON.stringify(item, null, 2)}\n`);

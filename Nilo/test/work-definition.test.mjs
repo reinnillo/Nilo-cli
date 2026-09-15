@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, reportWorkDefinition, listWorkItems, getWorkItem } from "#work/work-items";
 import { readJson, writeJsonAtomic } from "#core/json";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-work-definition-"));
@@ -21,7 +22,7 @@ function stateSnapshot(items) {
 
 test("unit conforme se reporta como conforme", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: data.root,
     id: "CONFORM-UNIT",
     goal: "Una unit bien definida",
@@ -43,7 +44,7 @@ test("unit conforme se reporta como conforme", async (t) => {
 test("unit sin acceptance en riesgo high se reporta no conforme con razón", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   // Crear unit conforme primero
-  const created = await addWorkItem({
+  const created = await addAuthorizedWorkItem({
     project: data.root,
     id: "MISSING-ACCEPTANCE",
     goal: "Unit de alto riesgo sin acceptance",
@@ -69,7 +70,7 @@ test("unit sin acceptance en riesgo high se reporta no conforme con razón", asy
 test("unit sin tests en riesgo high se reporta no conforme con razón", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   // Crear unit conforme primero
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: data.root,
     id: "MISSING-TESTS",
     goal: "Unit de alto riesgo sin tests",
@@ -93,7 +94,7 @@ test("unit sin tests en riesgo high se reporta no conforme con razón", async (t
 
 test("unit DONE no aparece en el informe", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: data.root,
     id: "DONE-UNIT",
     goal: "Unit cerrada",
@@ -117,7 +118,7 @@ test("el informe no muta nada: captura estado antes y después idéntico", async
   const data = await fixture(); t.after(data.cleanup);
 
   // Crear varias units
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: data.root,
     id: "UNIT-ONE",
     goal: "Primera unit",
@@ -128,7 +129,7 @@ test("el informe no muta nada: captura estado antes y después idéntico", async
     tests: ["npm test"],
   });
 
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: data.root,
     id: "UNIT-TWO",
     goal: "Segunda unit",
@@ -159,7 +160,7 @@ test("el informe no muta nada: captura estado antes y después idéntico", async
 test("unit con riesgo por debajo del que el alcance exige se reporta no conforme", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   // Crear unit conforme con riesgo medium sobre .Nilo/work (que exige medium)
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: data.root,
     id: "RISK-TOO-LOW",
     goal: "Unit con riesgo medium sobre infraestructura de plan",
@@ -184,7 +185,7 @@ test("unit con riesgo por debajo del que el alcance exige se reporta no conforme
 test("unit con write-set desproporcionado emite advisory pero se crea y es conforme", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   // Crear una unit "low risk" que toca 4 archivos (desproporcionado: límite es 2)
-  const created = await addWorkItem({
+  const created = await addAuthorizedWorkItem({
     project: data.root,
     id: "OVERSIZE-WRITESET",
     goal: "Unit low risk tocando muchos archivos",
@@ -212,7 +213,7 @@ test("unit con write-set desproporcionado emite advisory pero se crea y es confo
 test("unit con muchas aceptaciones emite advisory pero se crea y es conforme", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   // Crear una unit con 5 aceptaciones (>= 5 genera advisory)
-  const created = await addWorkItem({
+  const created = await addAuthorizedWorkItem({
     project: data.root,
     id: "MANY-ACCEPTANCE",
     goal: "Unit con muchos criterios de aceptación",
@@ -246,7 +247,7 @@ test("unit con muchas aceptaciones emite advisory pero se crea y es conforme", a
 test("unit pequeña bien dimensionada no emite advisory de sobredimensión", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   // Crear una unit bien dimensionada: low risk, 1 archivo, 1 aceptación
-  const created = await addWorkItem({
+  const created = await addAuthorizedWorkItem({
     project: data.root,
     id: "WELL-SIZED",
     goal: "Unit bien dimensionada",
@@ -273,7 +274,7 @@ test("unit pequeña bien dimensionada no emite advisory de sobredimensión", asy
 test("advertencias de sobredimensión aparecen en el informe de definicion", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   // Crear una unit sobredimensionada (low risk, 4 archivos)
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: data.root,
     id: "REPORT-WARNINGS-TEST",
     goal: "Unit para verificar warnings en informe",

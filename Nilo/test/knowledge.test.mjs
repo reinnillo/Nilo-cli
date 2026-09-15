@@ -7,6 +7,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem } from "#work/work-items";
 import { generateCurrent } from "#work/handoff";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(prefix) {
   const root = await mkdtemp(join(tmpdir(), prefix));
@@ -160,7 +161,7 @@ test("contexto de unit recupera referencias y evidencia global relevante automá
   // prueba la fabricaba en `.Nilo/queue/<ID>.json`, la ruta que 2.2.0
   // elimino, y por eso seguia verde mientras `context:build` fallaba en
   // cualquier proyecto de verdad.
-  await addWorkItem({ project, id: "SERVICE-PERMISSION", goal: "Agregar un permiso de dominio y asignarlo a un role específico",
+  await addAuthorizedWorkItem({ project, id: "SERVICE-PERMISSION", goal: "Agregar un permiso de dominio y asignarlo a un role específico",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["El permiso queda asignado"], tests: ["npm test"] });
   await generateCurrent(project);
   const context = await buildKnowledgeContext({ project });
@@ -210,7 +211,7 @@ test("context:build resuelve la unit activa donde vive desde 2.2.0", async (t) =
   // abortaba con "unit de contexto inexistente" en cuanto habia una unit activa.
   // La suite no lo veia porque su unica llamada corria sobre un proyecto vacio,
   // donde `currentWorkItem` devuelve null antes de tocar ninguna ruta.
-  await addWorkItem({ project: data.root, id: "UNIT-CONTEXTO", goal: "Unit activa durante el preflight",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-CONTEXTO", goal: "Unit activa durante el preflight",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   await generateCurrent(data.root);
 

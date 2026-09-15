@@ -12,6 +12,7 @@ import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
 } from "#execution/code-run";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
 // se escriben como lo haría la capa de claims/delegations; estas pruebas son
@@ -79,7 +80,7 @@ async function fixture(name) {
   // El work-item es evidencia de entrada, no parte del diff del developer.
   // Se persiste antes de construir el baseline Git para que los tests de
   // alcance midan exclusivamente lo que entrega cada ronda.
-  await addWorkItem({
+  await addAuthorizedWorkItem({
     project: created,
     id: unidad().id,
     goal: "Desarrollar la unit de código persistida para el test",
@@ -117,7 +118,7 @@ async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runI
     await getWorkItem(project, unit.id);
   } catch (error) {
     if (!/Work-item inexistente/.test(error.message)) throw error;
-    await addWorkItem({
+    await addAuthorizedWorkItem({
       project,
       id: unit.id,
       goal: "Desarrollar la unit de código persistida para el test",
@@ -210,7 +211,7 @@ test("code:run:start solo acepta el code_unit persistido de un work-item kind=co
     /CODE-RUN-EXTERNAL-UNIT-FORBIDDEN/);
   await assert.rejects(() => startCodeRun({ project: data.root }), /CODE-RUN-WORK-ITEM-REQUIRED/);
 
-  await addWorkItem({ project: data.root, id: "GENERAL-DEMO", goal: "Preparar documentación sin cambiar producto",
+  await addAuthorizedWorkItem({ project: data.root, id: "GENERAL-DEMO", goal: "Preparar documentación sin cambiar producto",
     kind: "general", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: [], tests: [] });
   await assert.rejects(() => startCodeRun({ project: data.root, workItemId: "GENERAL-DEMO" }),
     /CODE-RUN-WORK-ITEM-KIND-INVALID: GENERAL-DEMO declara kind=general/);

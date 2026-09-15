@@ -10,6 +10,7 @@ import { addWorkItem, getWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { applyUpgrade } from "#install/migrations";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "harness-role-matrix-"));
@@ -118,7 +119,7 @@ test("developer y auditor Codex son rutinarios en Luna; Terra requiere una categ
 
 test("la sesión y la delegación transportan el modelo y el nivel del perfil", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles declarados por rol",
+  await addAuthorizedWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles declarados por rol",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
   const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", supportsSubagents: true, workItemId: "PROFILE-001" });
   assert.equal(session.role_profile.model, "gpt-5.6-terra");
@@ -173,7 +174,7 @@ test("prompt faltante bloquea la sesión en READ_ONLY y nunca usa fallback silen
 
 test("roles desconocidos, incluso con sufijo maintainer, no pueden reclamar trabajo", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "ROLE-001", goal: "Validar rechazo de rol no registrado", risk: "medium",
+  await addAuthorizedWorkItem({ project: data.root, id: "ROLE-001", goal: "Validar rechazo de rol no registrado", risk: "medium",
     readSet: [], writeSet: ["src/**"], acceptance: ["Rol rechazado"], tests: [] });
   await assert.rejects(claimWorkItem({ project: data.root, id: "ROLE-001", owner: "unknown", role: "shadow-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
 });
@@ -259,7 +260,7 @@ test("la matriz tiene 9 roles, incluye architect y no conserva los retirados", a
 
 test("una delegación histórica a un rol retirado sigue siendo legible", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-HIST", goal: "Unit con historial previo a la fusión",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-HIST", goal: "Unit con historial previo a la fusión",
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
   const delegations = join(data.root, ".Nilo", "runtime", "agents", "delegations");
@@ -285,7 +286,7 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
   // estaba 17 de 17 veces en proyectos consumidores.
   assert.equal(ROLE_IDS.includes("harness-maintainer"), false);
   assert.ok(RETIRED_ROLE_IDS.includes("harness-maintainer"));
-  await addWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnes desde este proyecto",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnes desde este proyecto",
     risk: "critical", readSet: [".Nilo/**"], writeSet: [".Nilo/**"], acceptance: ["ok"], tests: ["npm test"] });
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
     role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
@@ -306,7 +307,7 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
 
 test("architect entrega una propuesta al orchestrator, nunca a auditoría", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addWorkItem({ project: data.root, id: "UNIT-ARCH", goal: "Proponer stack para el modulo nuevo",
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-ARCH", goal: "Proponer stack para el modulo nuevo",
     risk: "high", readSet: [".Nilo/docs/**"], writeSet: [".Nilo/docs/**"], acceptance: ["Propuesta con alternativas"], tests: ["npm test"] });
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-ARCH", owner: "arch", role: "architect", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-ARCH", role: "architect", outcome: "COMPLETED",

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, validateWorkItem } from "#work/work-items";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-code-work-item-"));
@@ -35,9 +36,9 @@ const base = (id) => ({
 
 test("kind=code exige, valida y normaliza code_unit antes de persistir", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await assert.rejects(() => addWorkItem({ project: data.root, id: "CODE-REQUIRED", goal: "Persistir unit sin contrato para comprobar rechazo", kind: "code" }), /CODE-UNIT-REQUIRED/);
+  await assert.rejects(() => addAuthorizedWorkItem({ project: data.root, id: "CODE-REQUIRED", goal: "Persistir unit sin contrato para comprobar rechazo", kind: "code" }), /CODE-UNIT-REQUIRED/);
   const raw = codeUnit("CODE-NORMALIZED"); raw.title = `  ${raw.title}  `;
-  const item = await addWorkItem({ project: data.root, id: "CODE-NORMALIZED", goal: "Persistir unit de código normalizada correctamente", risk: "medium", kind: "code", codeUnit: raw,
+  const item = await addAuthorizedWorkItem({ project: data.root, id: "CODE-NORMALIZED", goal: "Persistir unit de código normalizada correctamente", risk: "medium", kind: "code", codeUnit: raw,
     readSet: ["src/**"], writeSet: ["src/work-items.mjs"], acceptance: ["El contrato se conserva"],
     tests: ["node --test test/code-unit-work-items.test.mjs"], assignedRole: "developer" });
   assert.equal(item.kind, "code");

@@ -9,6 +9,7 @@ import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { ensureInitiative, unitFileName, unitLocations } from "#work/unit-storage";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
+import { requirePlanningAuthority } from "#work/planning-authority";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -212,10 +213,12 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
-  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit }) {
+  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit,
+  agentId, claimId, delegationId, planningContext = initiativeId ?? DEFAULT_INITIATIVE }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Nilo no esta instalado");
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
     schema_version: "1.3.0",
@@ -285,8 +288,13 @@ export async function getWorkItem(root, id) {
     item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
 
-export async function updateWorkItem(root, id, update) {
+const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "human_gate", "kind", "code_unit"]);
+
+export async function updateWorkItem(root, id, update, authority = null) {
   const { path, item } = await getWorkItem(root, id);
+  if (Object.keys(update).some((key) => PLANNING_FIELDS.has(key))) {
+    await requirePlanningAuthority(root, { ...authority, unitId: item.id, planningContext: authority?.planningContext ?? item.initiative_id ?? DEFAULT_INITIATIVE });
+  }
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
   await writeJsonAtomic(path, next);
   return next;
@@ -353,7 +361,7 @@ export async function reportWorkDefinition(project = ".") {
  * Subir el riesgo no necesita mas que una razon. Bajarlo exige ademas que el
  * alcance lo sostenga: bajarse el riesgo es como se esquiva al auditor.
  */
-export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy, reason }) {
+export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy, reason, agentId, claimId, delegationId, planningContext }) {
   assertString(id, "id", { pattern: ID });
   assertString(risk, "risk");
   assertString(correctedBy, "corrected-by", { min: 2 });
@@ -369,7 +377,7 @@ export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy
 
   const correction = { from: item.risk, to: risk, corrected_by: correctedBy, reason, corrected_at: now(),
     status_when_corrected: item.status, derived_risk: review.derived_risk };
-  return updateWorkItem(root, id, { risk, risk_corrections: [...(item.risk_corrections ?? []), correction] });
+  return updateWorkItem(root, id, { risk, risk_corrections: [...(item.risk_corrections ?? []), correction] }, { agentId, claimId, delegationId, planningContext });
 }
 
 export const workItemConstants = Object.freeze({ risks: [...RISKS], statuses: [...STATUSES] });

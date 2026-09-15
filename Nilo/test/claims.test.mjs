@@ -7,6 +7,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { addWorkItem, updateWorkItem } from "#work/work-items";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-claims-"));
@@ -17,7 +18,7 @@ async function fixture(name) {
 }
 
 async function addDeveloperUnit(root, id, risk = "high") {
-  await addWorkItem({ project: root, id, goal: "Probar claims", risk,
+  await addAuthorizedWorkItem({ project: root, id, goal: "Probar claims", risk,
     readSet: ["src/**"], writeSet: [`src/${id}.mjs`], acceptance: ["ok"], tests: ["node --test"], assignedRole: "developer" });
 }
 
