@@ -1,14 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:nilo:schema:work-plan-3.0.0",
-  "title": "Nilo work-plan manifest",
-  "description": "Manifest of curated initiatives. Each entry is an initiative id whose tree (phases/sessions/blocks/units) lives at .Nilo/work/queue/<id>/initiative.json, validated against initiative-plan.schema.json. schema_version 2.0.0 is accepted for backward compatibility only: it allows an initiative's tree inline in this file instead of a separate id. New writes always use 3.0.0 with id-only entries.",
+  "$id": "urn:nilo:schema:work-plan-4.0.0",
+  "title": "Nilo phase-centric work-plan manifest",
+  "description": "Manifest of unique phase ids. Each id is authoritative at .Nilo/work/queue/<phase-id>/initiative.json; initiatives are not a hierarchy level.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "initiatives"],
+  "required": ["$schema", "schema_version", "phases"],
   "properties": {
     "$schema": { "const": "../schema/work-plan.schema.json" },
-    "schema_version": { "enum": ["2.0.0", "3.0.0"] },
-    "initiatives": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" } }
+    "schema_version": { "const": "4.0.0" },
+    "phases": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" }
+    }
   }
 }
