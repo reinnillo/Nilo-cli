@@ -51,8 +51,22 @@ npm install -g /ruta/al/nilo-cli-X.Y.Z.tgz --prefix ~/.local
 
 Comprueba el checksum suministrado junto al artefacto antes de instalarlo.
 
-Para crear o actualizar un proyecto, revisa primero su árbol de trabajo y no
-descartes cambios locales:
+## Tres flujos distintos
+
+No confundas instalar el CLI, preparar el entorno y montar Nilo en un proyecto:
+
+| Objetivo | Comando | Interacción |
+|---|---|---|
+| Instalar el CLI recibido | `npm install -g ...` | npm instala el tarball; Nilo no muestra un asistente. |
+| Preparar el entorno | `nilo setup --project PATH` | Interactivo: pregunta alcance, muestra cada acción y permite aplicar, saltar o salir. |
+| Montar Nilo en el proyecto | `nilo init --project PATH ...` | No interactivo: primero usa `--dry-run`; luego informa qué creó, preservó o reemplazó. |
+
+`nilo setup` se ejecuta después de instalar el CLI. No instala ni publica un
+release; prepara únicamente las acciones que el plan local permite y cada una
+requiere una decisión explícita.
+
+Para montar o actualizar el estado de un proyecto, revisa primero su árbol de
+trabajo y no descartes cambios locales:
 
 ```text
 nilo init --project /path/to/project --name Example --dry-run
@@ -60,6 +74,9 @@ nilo init --project /path/to/project --name Example
 nilo validate --project /path/to/project --scope integrity
 git diff --check
 ```
+
+Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
+`init` no sustituye esa migración.
 
 ## Capacidades actuales
 

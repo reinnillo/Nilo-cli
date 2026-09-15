@@ -19,6 +19,18 @@ test("la documentación distribuida cubre actualización privada y no entrega cr
   assert.ok(packageJson.files.includes("docs"));
 });
 
+test("la documentación separa instalación, setup interactivo y montaje del proyecto", async () => {
+  const [readme, architecture, organization] = await Promise.all([
+    read("README.md"), read("docs/product-architecture.md"), read("docs/private-organization-updates.md"),
+  ]);
+  for (const source of [readme, architecture, organization]) {
+    assert.match(source, /setup/);
+    assert.match(source, /npm install/);
+  }
+  assert.match(readme, /`init` no sustituye esa migración/);
+  assert.match(architecture, /No es un wizard ni una migración/);
+});
+
 test("el triage clasifica feedback y la arquitectura queda enlazada desde el README", async () => {
   const [readme, triage, architecture] = await Promise.all([
     read("README.md"), read("docs/feedback-triage.md"), read("docs/product-architecture.md"),

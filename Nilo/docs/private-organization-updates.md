@@ -29,7 +29,16 @@ npm install -g 'C:\ruta\recibida\nilo-cli-X.Y.Z.tgz' --prefix $prefix
 
 En sistemas donde npm crea enlaces POSIX, el último comando normalmente es `$prefix/bin/nilo --version`. El resultado debe ser la versión del artefacto verificado, no la que alguien esperaba recibir.
 
-Después monta o revisa un proyecto sin descartar cambios locales:
+`npm install` termina aquí: no muestra un asistente de Nilo. Si necesitas guía
+paso a paso para preparar el entorno después de instalar el CLI, ejecuta:
+
+```powershell
+& "$prefix\nilo.cmd" setup --project C:\ruta\del\proyecto
+```
+
+El comando pregunta alcance, muestra cada acción y permite `aplicar`, `saltar`
+o `salir`. Para montar Nilo en un proyecto no hay wizard: usa primero el preview
+y luego la aplicación explícita, sin descartar cambios locales:
 
 ```powershell
 & "$prefix\nilo.cmd" init --project C:\ruta\del\proyecto --name Ejemplo --dry-run
@@ -37,6 +46,9 @@ Después monta o revisa un proyecto sin descartar cambios locales:
 & "$prefix\nilo.cmd" validate --project C:\ruta\del\proyecto --scope integrity
 git -C C:\ruta\del\proyecto diff --check
 ```
+
+Para cambiar un `.Nilo/` ya montado, usa `upgrade`; no esperes que `init` haga
+esa migración.
 
 ## Reemplazo por una versión posterior
 

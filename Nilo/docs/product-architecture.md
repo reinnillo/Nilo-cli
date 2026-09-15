@@ -41,7 +41,19 @@ La seguridad no promete controlar lo que el entorno no puede imponer. Los logs s
 
 ## Instalación, migración y recuperación
 
-`init` construye un plan y crea archivos faltantes; `--dry-run` no escribe. `upgrade` prepara un preview, toma un snapshot estable y respalda cada target antes de aplicar. Si falla, restaura el backup comprobado. `rollback` acepta sólo backups dentro del proyecto y autoridades permitidas; no es un restaurador genérico de archivos.
+Hay tres límites operativos que no se mezclan. `npm install -g` instala el CLI
+desde un tarball; no ejecuta un asistente de Nilo. `nilo setup` se ejecuta
+después y es el flujo interactivo: pide alcance local o global, presenta cada
+acción y exige elegir aplicar, saltar o salir. El plan no convierte acciones
+externas en permisos implícitos; si una acción no puede ejecutarse bajo sus
+límites, queda omitida o requiere la vía gobernada correspondiente.
+
+`init` monta Nilo en un repositorio: construye un plan y crea archivos faltantes;
+`--dry-run` no escribe. No es un wizard ni una migración. `upgrade` prepara un
+preview para actualizar un `.Nilo/` ya existente, toma un snapshot estable y
+respalda cada target antes de aplicar. Si falla, restaura el backup comprobado.
+`rollback` acepta sólo backups dentro del proyecto y autoridades permitidas; no
+es un restaurador genérico de archivos.
 
 `uninstall` empieza como preview y preserva cualquier archivo modificado. La eliminación no es una vía para borrar documentación humana ni evidencia ajena.
 
