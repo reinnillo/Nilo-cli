@@ -3,6 +3,9 @@
   "version": "3.0.0",
   "description": "Nilo gobierna proyectos nuevos, existentes y en producción.",
   "type": "module",
+  "imports": {
+    "#*": "./src/*.mjs"
+  },
   "bin": {
     "nilo": "./bin/nilo.mjs"
   },
@@ -20,7 +23,7 @@
   "scripts": {
     "test": "node --test",
     "check": "node --test && node ./bin/nilo.mjs --help",
-    "verify:package": "node ./src/package-verify.mjs",
+    "verify:package": "node ./src/validation/package-verify.mjs",
     "prepack": "npm run --silent verify:package"
   },
   "engines": {
