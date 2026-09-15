@@ -1,9 +1,0 @@
-{
-  "id": "HUPGRADE-BRAND-MIGRATION",
-  "title": "Aplicar la marca aprobada en distribución",
-  "objective": {"outcome": "Sustituir los identificadores de marca aprobados de forma compatible y trazable.", "non_goals": ["Elegir el nombre o logo", "Publicar una versión"]},
-  "scope": {"read_paths": ["package.json", "README.md", "src/**", "templates/**"], "write_paths": ["package.json", "README.md", "src/**", "templates/**", "test/**"], "forbidden_paths": [".harness/**", "portable-project-harness-*.tgz"], "max_files_changed": 30},
-  "contract": {"inputs": ["Decisión de nombre, logo y política de compatibilidad aprobada"], "outputs": ["Identificadores y activos de marca coherentes en distribución"], "invariants": ["No se publica ni se rompe la instalación existente sin política aprobada"], "edge_cases": ["Usuarios con comandos o paquetes del nombre anterior"]},
-  "implementation_guidance": {"required": ["Implementar sólo la decisión aprobada", "Incluir transición compatible si fue aprobada"], "forbidden": ["Inventar una marca", "Publicar o etiquetar releases"], "references": ["HUPGRADE-BRAND-SYSTEM"]},
-  "acceptance": {"checks": ["Los identificadores coinciden con la decisión aprobada", "Las pruebas de instalación y distribución pasan"], "test_command": "npm test"}
-}

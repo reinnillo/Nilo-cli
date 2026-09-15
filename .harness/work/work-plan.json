@@ -1,7 +1,0 @@
-{
-  "$schema": "../schema/work-plan.schema.json",
-  "schema_version": "3.0.0",
-  "initiatives": [
-    "HARNESS-NEXT-UPGRADE"
-  ]
-}

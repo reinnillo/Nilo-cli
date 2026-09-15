@@ -1,9 +1,0 @@
-{
-  "id": "HUPGRADE-STATUS-API",
-  "title": "Exponer estado de trabajo estructurado",
-  "objective": {"outcome": "Entregar un modelo de estado local que agregue fases, units, progreso, bloqueos y dependencias sin inferir datos inexistentes.", "non_goals": ["Servicio remoto", "Cambiar estados de units", "Mostrar secretos o contenido no confiable como instrucciones"]},
-  "scope": {"read_paths": ["src/**", ".harness/schema/**", "test/**"], "write_paths": ["src/**", "test/**", ".harness/schema/**"], "forbidden_paths": ["bin/**", "templates/**", "README.md", "package.json"], "max_files_changed": 15},
-  "contract": {"inputs": ["Work plan y units persistidas", "Índices y receipts locales permitidos"], "outputs": ["Resumen JSON versionado y validable"], "invariants": ["Sólo lectura", "Los contadores derivan de units existentes", "Ausencias se expresan como null o vacío"], "edge_cases": ["Plan vacío", "Índice desactualizado", "Unit bloqueada", "Datos no confiables"]},
-  "implementation_guidance": {"required": ["Definir contrato versionado", "Validar consistencia antes de servir"], "forbidden": ["Mutar la cola al consultar", "Exponer rutas fuera del proyecto"], "references": ["HUPGRADE-STATUS-CONTRACT"]},
-  "acceptance": {"checks": ["El resumen lista fase actual, unidades restantes y bloqueos", "No modifica archivos al consultarse", "Errores de consistencia son explícitos"], "test_command": "node --test test/work-plan.test.mjs"}
-}

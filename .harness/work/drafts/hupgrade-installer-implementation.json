@@ -1,9 +1,0 @@
-{
-  "id": "HUPGRADE-INSTALLER-IMPLEMENTATION",
-  "title": "Implementar instalador interactivo aprobado",
-  "objective": {"outcome": "Ofrecer una instalación guiada que detecte requisitos y pida consentimiento explícito antes de cada instalación externa.", "non_goals": ["Instalar herramientas sin confirmación", "Configurar o autenticar GitHub sin consentimiento", "Desplegar en servidores"]},
-  "scope": {"read_paths": ["bin/**", "src/**", "templates/**", "test/**", "package.json"], "write_paths": ["bin/**", "src/**", "templates/**", "test/**", "package.json", "package-lock.json"], "forbidden_paths": [".harness/**", "README.md", "portable-project-harness-*.tgz"], "max_files_changed": 35},
-  "contract": {"inputs": ["Modo local o global seleccionado", "Respuestas explícitas del usuario", "Disponibilidad observada de GitHub CLI, Node.js y Docker"], "outputs": ["Instalación o salida segura con resumen y próximos pasos"], "invariants": ["La detección no cambia el sistema", "Ninguna dependencia se instala sin confirmación por dependencia", "Saltar mantiene una ruta funcional o explica el bloqueo"], "edge_cases": ["Terminal no interactiva", "Node ausente", "GitHub no autenticado", "Docker ausente", "Instalador de sistema no disponible"]},
-  "implementation_guidance": {"required": ["Seguir la arquitectura y UX aprobadas", "Separar detección de ejecución", "Registrar decisiones sin secretos"], "forbidden": ["Usar shell implícito", "Instalación automática", "Enviar credenciales a logs"], "references": ["HUPGRADE-INSTALLER-ARCHITECTURE", "HUPGRADE-INSTALLER-UX"]},
-  "acceptance": {"checks": ["Local y global se pueden seleccionar", "Cada requisito faltante ofrece instalar o saltar", "Las rutas de rechazo no mutan el host", "La autenticación GitHub es opcional"], "test_command": "node --test test/install.test.mjs"}
-}
