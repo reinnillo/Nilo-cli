@@ -159,6 +159,7 @@ const respuesta = (files) => ({
   summary: `Implementado el helper en ${files.join(", ")} sin tocar nada mas`,
   files_changed: files,
   assumptions: ["La ruta siempre llega como texto"],
+  direct_tests: [{ command: "node --version", exit_code: 0, stdout: process.version, stderr: "" }],
 });
 
 async function entregar(root, id, files, { agentId = "dev-1", model = "modelo-x" } = {}) {
@@ -184,6 +185,7 @@ test("la maquina de estados solo acepta las transiciones legales", () => {
   assert.equal(nextState("AUDITING", "audit-pass", { round: 1, maxRounds: 3 }), "COMPLETED");
   assert.equal(nextState("AUDITING", "audit-fail", { round: 1, maxRounds: 3 }), "DEVELOPING");
   assert.equal(nextState("AUDITING", "audit-fail", { round: 3, maxRounds: 3 }), "ESCALATED");
+  assert.equal(nextState("AUDITING", "audit-block", { round: 1, maxRounds: 2 }), "ESCALATED");
   assert.equal(nextState("ESCALATED", "open-debug", { round: 3, maxRounds: 3 }), "DEBUGGING");
   assert.equal(nextState("DEBUGGING", "debug-retry", { round: 3, maxRounds: 3 }), "AUDITING");
   assert.equal(nextState("DEBUGGING", "debug-fail", { round: 3, maxRounds: 3 }), "FAILED");
@@ -268,6 +270,8 @@ test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", a
   assert.ok(ronda.developer.prompt.length > 100);
   assert.equal(ronda.developer.model, "modelo-x");
   assert.deepEqual(ronda.developer.response.files_changed, ["src/feature.mjs"]);
+  assert.deepEqual(ronda.developer.response.direct_tests.map((entry) => entry.result_status), ["PASS"]);
+  assert.ok(ronda.developer.candidate.tree_sha || ronda.developer.candidate.tree_sha256);
   assert.deepEqual(ronda.developer.diff.changed_paths, ["src/feature.mjs"]);
   assert.equal(ronda.developer.scope_verification.ok, true);
   assert.ok(Date.parse(ronda.developer.recorded_at) > 0);
@@ -368,16 +372,16 @@ test("una violacion de alcance falla sin llegar a ejecutar el comando de aceptac
 
 test("agotar el presupuesto escala con dossier y abre la tarea de depuracion", async (t) => {
   const data = await fixture("escalado"); t.after(data.cleanup);
-  const { id } = await escalar(data.root, { maxRounds: 3 });
+  const { id } = await escalar(data.root, { maxRounds: 2 });
   const escalado = await readCodeRun(data.root, id);
   assert.equal(escalado.state, "ESCALATED");
-  assert.equal(escalado.round, 3);
-  assert.equal(escalado.escalation.audit_reports.length, 3);
-  assert.equal(escalado.escalation.diffs.length, 3);
+  assert.equal(escalado.round, 2);
+  assert.equal(escalado.escalation.audit_reports.length, 2);
+  assert.equal(escalado.escalation.diffs.length, 2);
   assert.ok(escalado.escalation.hypotheses.length > 0);
   // Las hipotesis se derivan de la evidencia registrada, no se inventan.
   assert.match(escalado.escalation.hypotheses[0].statement, new RegExp(CHECK));
-  assert.deepEqual(escalado.escalation.hypotheses[0].derived_from, ["round-1", "round-2", "round-3"]);
+  assert.deepEqual(escalado.escalation.hypotheses[0].derived_from, ["round-1", "round-2"]);
   assert.ok(escalado.escalation.hypotheses.some((entry) => /exit code 1/.test(entry.statement)));
   assert.ok(escalado.escalation.constraints.includes("write_paths: src/**"));
   assert.ok(escalado.escalation.constraints.includes("invariante: No cambia la firma publica del modulo"));
@@ -385,7 +389,7 @@ test("agotar el presupuesto escala con dossier y abre la tarea de depuracion", a
 
   const abierto = await openDebuggingTask({ project: data.root, id });
   assert.equal(abierto.state, "DEBUGGING");
-  assert.equal(abierto.dossier.audit_reports.length, 3);
+  assert.equal(abierto.dossier.audit_reports.length, 2);
 
   const terminado = await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "FAILED",
     diagnosis: { cause: "El contrato de la unit es irrealizable con el write-set declarado",
@@ -461,9 +465,9 @@ test("el auditor rechaza un reporte vago o incompleto", async (t) => {
   assert.match(sintetico.recommendation, /node --version/);
 });
 
-test("el maximo de rondas es un parametro y por defecto son tres", async (t) => {
+test("el máximo es una entrega y un único reintento automático", async (t) => {
   const data = await fixture("presupuesto"); t.after(data.cleanup);
-  assert.equal(DEFAULT_MAX_ROUNDS, 3);
+  assert.equal(DEFAULT_MAX_ROUNDS, 2);
   const { id } = await escalar(data.root, { maxRounds: 2 });
   const escalado = await readCodeRun(data.root, id);
   assert.equal(escalado.max_rounds, 2);
@@ -471,10 +475,38 @@ test("el maximo de rondas es un parametro y por defecto son tres", async (t) => 
   assert.equal(escalado.rounds.length, 2, "con dos rondas el segundo FAIL ya escala");
 
   const otro = await fixture("presupuesto-defecto"); t.after(otro.cleanup);
-  assert.equal((await startPersistedCodeRun({ project: otro.root })).max_rounds, 3);
-  await assert.rejects(() => startPersistedCodeRun({ project: otro.root, maxRounds: 11 }),
+  assert.equal((await startPersistedCodeRun({ project: otro.root })).max_rounds, 2);
+  await assert.rejects(() => startPersistedCodeRun({ project: otro.root, maxRounds: 3 }),
     /CODE-RUN-MAX-ROUNDS-INVALID/);
   await assert.rejects(() => startPersistedCodeRun({ project: otro.root }), /CODE-RUN-ALREADY-ACTIVE/);
+});
+
+test("infraestructura o binding bloquean la unit sin consumir el reintento", async (t) => {
+  const data = await fixture("infra-bloqueada"); t.after(data.cleanup);
+  const initial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, initial.unit_id, ["src/feature.mjs"]);
+  const runner = ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" });
+  const blocked = await auditRound({ project: data.root, id: initial.unit_id, agentId: "aud-1",
+    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: runner });
+  assert.equal(blocked.state, "ESCALATED");
+  assert.equal(blocked.round, 1);
+  assert.equal(blocked.rounds.length, 1);
+  assert.equal(blocked.rounds[0].audit.result, "BLOCKED");
+  assert.match(blocked.transitions.at(-1).reason, /bloqueo sin reintento/);
+  assert.equal(runner.calls.length, 1);
+});
+
+test("una falla funcional que menciona network conserva el reintento", async (t) => {
+  const data = await fixture("network-funcional"); t.after(data.cleanup);
+  const initial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, initial.unit_id, ["src/feature.mjs"]);
+  const runner = ejecutorFalso({ exitCode: 1, stderr: "AssertionError: network validation expected 200 but received 500" });
+  const failed = await auditRound({ project: data.root, id: initial.unit_id, agentId: "aud-1",
+    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: runner });
+  assert.equal(failed.state, "DEVELOPING");
+  assert.equal(failed.round, 2);
+  assert.equal(failed.rounds[0].audit.result, "FAIL");
+  assert.equal(runner.calls.length, 1);
 });
 
 test("el log estructurado registra cada transicion y nunca lleva secretos", async (t) => {
@@ -555,6 +587,7 @@ test("la redaccion cubre los supuestos y los cinco campos de detalle del auditor
       summary: "Implementado el helper leyendo la credencial del entorno",
       files_changed: ["src/feature.mjs"],
       assumptions: ["El entorno trae api_key=SECRETO123 y la cabecera Authorization: Bearer sk_live_ABCDEF"],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "api_key=SECRETO123", stderr: "Authorization: Bearer sk_live_ABCDEF" }],
     } });
 
   const detalle = {
@@ -578,6 +611,7 @@ test("la redaccion cubre los supuestos y los cinco campos de detalle del auditor
   assert.equal(registrado.check, CHECK);
   assert.deepEqual(fallado.rounds[0].developer.response.files_changed, ["src/feature.mjs"]);
   assert.match(fallado.rounds[0].developer.response.assumptions[0], /\[REDACTADO\]/);
+  assert.match(fallado.rounds[0].developer.response.direct_tests[0].stdout, /\[REDACTADO\]/);
 
   const persistido = JSON.stringify(await readCodeRun(data.root, inicial.unit_id));
   for (const secreto of ["SECRETO123", "SECRETO456", "sk_live_ABCDEF"]) {
@@ -843,27 +877,8 @@ test("la auditoría usa un claim independiente; develop y debug conservan assign
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }),
     ...audBinding2
   });
-  assert.equal(tras_audit2.state, "DEVELOPING");
-  assert.equal(tras_audit2.round, 3);
-
-  // Tercera ronda de desarrollo
-  const devBinding3 = await actorBinding(data.root, unitId, "dev-1", "developer");
-  const tras_dev3 = await rawRecordDeveloperRound({
-    project: data.root, id: unitId, agentId: "dev-1", model: "modelo-x",
-    response: respuesta(["src/feature3.mjs"]),
-    ...devBinding3
-  });
-  assert.equal(tras_dev3.state, "AUDITING");
-
-  // Tercer audit falla y escala
-  const audBinding3 = await actorBinding(data.root, unitId, "aud-1", "auditor");
-  const tras_audit3 = await rawAuditRound({
-    project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
-    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }),
-    ...audBinding3
-  });
-  assert.equal(tras_audit3.state, "ESCALATED");
-  assert.notEqual(tras_audit3.escalation, null);
+  assert.equal(tras_audit2.state, "ESCALATED");
+  assert.notEqual(tras_audit2.escalation, null);
 
   // Abre la tarea de depuración
   const escalado = await openDebuggingTask({ project: data.root, id: unitId });

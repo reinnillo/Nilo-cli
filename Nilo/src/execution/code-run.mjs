@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
-import { changedPaths, dirtyPaths, git } from "#core/git";
+import { candidate, changedPaths, dirtyPaths, git } from "#core/git";
 import { parseCommand, runExecutionProposal } from "#execution/execution";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
@@ -26,7 +26,9 @@ import { getWorkItem } from "#work/work-items";
  */
 
 export const CODE_RUN_SCHEMA_VERSION = "1.0.0";
-export const DEFAULT_MAX_ROUNDS = 3;
+// Una entrega inicial y, como máximo, una corrección automática relacionada.
+// Más iteraciones ocultan un bloqueo operativo como si fuera progreso.
+export const DEFAULT_MAX_ROUNDS = 2;
 
 export const CODE_RUN_STATES = Object.freeze([
   "PENDING", "DEVELOPING", "AUDITING", "COMPLETED", "ESCALATED", "DEBUGGING", "FAILED",
@@ -49,6 +51,7 @@ const EVENT_TARGET = Object.freeze({
   develop: () => "AUDITING",
   "audit-pass": () => "COMPLETED",
   "audit-fail": ({ round, maxRounds }) => (round < maxRounds ? "DEVELOPING" : "ESCALATED"),
+  "audit-block": () => "ESCALATED",
   "open-debug": () => "DEBUGGING",
   "debug-retry": () => "AUDITING",
   "debug-fail": () => "FAILED",
@@ -260,8 +263,8 @@ async function mutateRun(project, id, mutator) {
 
 function normalizeMaxRounds(value) {
   if (value === undefined || value === null) return DEFAULT_MAX_ROUNDS;
-  if (!Number.isInteger(value) || value < 1 || value > 10) {
-    throw new Error(`CODE-RUN-MAX-ROUNDS-INVALID: max-rounds debe ser un entero entre 1 y 10, recibido ${value}`);
+  if (!Number.isInteger(value) || value < 1 || value > DEFAULT_MAX_ROUNDS) {
+    throw new Error(`CODE-RUN-MAX-ROUNDS-INVALID: max-rounds debe ser un entero entre 1 y ${DEFAULT_MAX_ROUNDS}, recibido ${value}`);
   }
   return value;
 }
@@ -540,13 +543,51 @@ function assertDeveloperResponse(response) {
   if (!Array.isArray(response.assumptions) || response.assumptions.some((entry) => typeof entry !== "string" || !entry.trim())) {
     throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta assumptions");
   }
+  if (!Array.isArray(response.direct_tests) || !response.direct_tests.length) {
+    throw new Error("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: falta direct_tests con resultados reales");
+  }
+  const directTests = response.direct_tests.map((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)
+      || !usefulText(entry.command, 1) || !Number.isInteger(entry.exit_code)
+      || typeof entry.stdout !== "string" || typeof entry.stderr !== "string") {
+      throw new Error(`CODE-DEVELOPER-DIRECT-TEST-INVALID: direct_tests[${index}] requiere command, exit_code, stdout y stderr`);
+    }
+    return {
+      command: redactSecrets(entry.command.trim()),
+      exit_code: entry.exit_code,
+      stdout: clip(redactSecrets(entry.stdout)),
+      stderr: clip(redactSecrets(entry.stderr)),
+      result_status: entry.exit_code === 0 ? "PASS" : "FAIL",
+    };
+  });
   return {
     summary: redactSecrets(response.summary.trim()),
     files_changed: response.files_changed.map((entry) => entry.trim().replaceAll("\\", "/")),
     // `assumptions` es texto libre del mismo agente y del mismo objeto que
     // `summary`: se redacta igual.
     assumptions: response.assumptions.map((entry) => redactSecrets(entry.trim())),
+    direct_tests: directTests,
   };
+}
+
+/**
+ * Identidad del candidato que el developer entregó. Para un rango Git se
+ * conserva commit+tree; para un árbol sin commit se firma cada ruta cambiada.
+ * Un SHA de HEAD por sí solo no representa cambios sin commitear.
+ */
+async function developerCandidate(root, diff) {
+  if (diff.mode === "commit-range") {
+    return { mode: "git", ...candidate(root, diff.head) };
+  }
+  const files = [];
+  for (const path of [...diff.changed_paths].sort()) {
+    let content = null;
+    try { content = await readFile(join(root, path)); } catch { /* borrado */ }
+    files.push({ path, content_sha256: content === null ? "deleted" : sha256(content) });
+  }
+  const base = candidate(root);
+  const body = { base, files };
+  return { mode: "working-tree", base, files, tree_sha256: sha256(body) };
 }
 
 export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response, base, head } = {}) {
@@ -561,6 +602,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
     const diff = collectDiff(root, base, head);
+    const deliveryCandidate = await developerCandidate(root, diff);
     const verification = verifyDiffScope(diff.changed_paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
     const round = {
@@ -574,6 +616,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         prompt_sha256: sha256(prompt),
         response: normalized,
         diff,
+        candidate: deliveryCandidate,
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
         ...runtimeTiming(response.started_at ?? openedAt, response.finished_at ?? new Date().toISOString()),
@@ -691,6 +734,17 @@ function commandFailure(command, unit) {
     constraint: `acceptance.test_command declarado por la unit ${unit.id}: ${unit.acceptance.test_command}`,
     recommendation: `reproduce ${unit.acceptance.test_command} en local y corrige lo que señala esa salida antes de volver a entregar`,
   };
+}
+
+function isInfrastructureOrBindingFailure(failures, commands) {
+  const evidence = [
+    ...failures.flatMap((failure) => [failure.check, failure.expected, failure.observed, failure.evidence, failure.constraint]),
+    ...commands.flatMap((command) => [command?.stdout, command?.stderr]),
+  ].filter(Boolean).join("\n");
+  // No basta con que una prueba mencione "network" o "timeout": ambos son
+  // resultados funcionales perfectamente posibles. Sólo bloqueamos cuando la
+  // evidencia identifica infraestructura/binding de forma inequívoca.
+  return /\b(infraestructura|infrastructure|binding|ECONN(?:REFUSED|RESET|ABORTED)|E(?:ADDRINUSE|AI_AGAIN|HOSTUNREACH|NETUNREACH|NCONNRESET|NOTFOUND|PIPE|TIMEDOUT|NOSPC)|spawn\s+(?:ENOENT|EACCES|EPERM))\b/i.test(evidence);
 }
 
 async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval }) {
@@ -825,8 +879,9 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // registrado, no contra lo que declare el auditor.
   const verification = verifyDiffScope(diff?.changed_paths ?? [], scope);
   if (!verification.ok && !failures.length) failures = scopeFailures(verification, diff, scope);
-  const result = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0)
-    ? "PASS" : "FAIL";
+  const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
+  const blocked = !passed && isInfrastructureOrBindingFailure(failures, commands);
+  const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
 
   return mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
@@ -860,7 +915,10 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       applyTransition(current, "audit-pass", { actor: agentId, reason: "aceptación verificada" });
     } else {
       const previousRound = current.round;
-      const to = applyTransition(current, "audit-fail", { actor: agentId, reason: `${failures.length} fallo(s) de aceptación` });
+      const to = applyTransition(current, blocked ? "audit-block" : "audit-fail", {
+        actor: agentId,
+        reason: blocked ? "infraestructura o binding: bloqueo sin reintento" : `${failures.length} fallo(s) de aceptación`,
+      });
       if (to === "DEVELOPING") current.round = previousRound + 1;
       if (to === "ESCALATED") current.escalation = buildEscalation(current);
     }

@@ -61,7 +61,12 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   // No se puede burlar declarando el rol: la condicion se lee del historial, asi
   // que si un developer hizo el trabajo, su evento esta y la auditoria se exige.
   const auditable = roles.produced_candidate;
-  if (["high", "critical", "l5"].includes(item.risk) && auditable) {
+  // Una unit de código siempre entrega un candidato ejecutable: no puede
+  // llegar a DONE sólo porque su riesgo declarado sea medium o low. El recibo
+  // de auditoría la liga al candidato exacto y evita cerrar con evidencia de
+  // otra ronda. Las units no-code conservan su exención cuando no producen
+  // candidato auditable.
+  if ((item.kind === "code" || ["high", "critical", "l5"].includes(item.risk)) && auditable) {
     if (!auditReceipt) throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
     const result = await verifyAuditReceipt(root, auditReceipt, { id });
     if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}`);
