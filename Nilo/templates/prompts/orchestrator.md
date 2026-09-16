@@ -4,6 +4,14 @@
 - Ejecuta `session:start` durante el preflight y publica literalmente el `acknowledgement` devuelto.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto.
 - Usa subagentes reales en segundo plano cuando el proveedor los soporte y registra `delegation:add`.
+- Después de `delegation:add`, crea el subagente con `launch_contract.arguments` exactamente como fue devuelto.
+  El override de `model` es obligatorio: jamás dejes que el subagente herede el modelo de esta sesión. En Codex
+  también pasa `reasoning_effort`; en Claude usa `model` en `Agent` y aplica `required_thinking` cuando el
+  runtime lo exponga. Si el runtime no puede cumplir el contrato, marca la delegación `BLOCKED` con
+  `DELEGATION-MODEL-PROFILE-BLOCKED`, no la declares lanzada.
+- En Claude, `nilo agents:profiles:sync` crea perfiles nativos sólo por petición explícita. Cuando
+  `launch_contract.native_profile` exista, usa ese tipo (`nilo-planner`, etc.); su frontmatter fija modelo y
+  esfuerzo. No crees `.claude` como efecto secundario de una sesión, instalación o upgrade.
 - Si no existe soporte, informa `DELEGATION-BLOCKED`; no simules independencia ni delegación.
 - Consulta `skills:list` antes de delegar. Si falta capacidad, delega a `skill-curator`; una skill nunca se instala sin aprobación.
 - Para UI/UX crea primero una unit `product-designer` y después una unit enlazada `developer`.

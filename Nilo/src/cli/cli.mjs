@@ -24,7 +24,7 @@ import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
-import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession } from "#agents/agents";
+import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
 import { approveExecutionProposal, approveQualityExecution, createExecutionProposal, executionDoctor, runExecutionProposal } from "#execution/execution";
@@ -103,12 +103,16 @@ Uso:
   nilo knowledge:doctor [--project PATH] [--source ABSOLUTE]
   nilo context:build [--project PATH]
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
+  nilo agents:profiles:sync [--project PATH] [--target PATH]
+    Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
   nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents]
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
+    La salida incluye launch_contract: el orchestrator debe pasar sus arguments al launcher del proveedor;
+    nunca puede dejar que el subagente herede el modelo de la sesión.
   nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   nilo delegation:list [--project PATH]
   nilo agents:doctor [--project PATH]
@@ -769,6 +773,7 @@ export async function runCli(args) {
     printJson(await syncClaudeAdapter(options));
     return;
   }
+  if (command === "agents:profiles:sync") { printJson(await syncClaudeSubagentProfiles(options)); return; }
 
   if (command === "session:start") { printJson(await startAgentSession(options)); return; }
   if (command === "session:list") { printJson(await listAgentSessions(options.project)); return; }

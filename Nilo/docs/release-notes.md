@@ -1,5 +1,17 @@
 # Notas de release
 
+## 4.1.3
+
+- Las delegaciones ahora entregan un contrato de lanzamiento que impide heredar
+  silenciosamente el modelo del orchestrator. Para Claude, un perfil nativo
+  puede fijar automáticamente el modelo y esfuerzo por rol.
+- `nilo agents:profiles:sync` genera los perfiles Claude únicamente cuando se
+  invoca de forma explícita. `init`, `upgrade` y las sesiones no crean ni
+  restauran `.claude`; si un perfil existente difiere, la sincronización falla
+  en vez de sobrescribirlo.
+- Codex conserva el contrato explícito de `model` y `reasoning_effort` al
+  lanzar subagentes; no se genera una carpeta de configuración de Codex.
+
 ## 4.1.2
 
 - Crear units, corregir su riesgo y escribir la jerarquía de trabajo ahora exige

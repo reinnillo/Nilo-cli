@@ -1,6 +1,6 @@
-import { mkdir, readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -114,6 +114,77 @@ function assertDelegationModel(profile, requested) {
   return profile.model;
 }
 
+/**
+ * `delegation:add` no puede invocar herramientas del proveedor por sí mismo,
+ * pero sí puede entregar un contrato ejecutable al orchestrator. Antes sólo
+ * registrábamos el perfil: el agente podía crear un subagente sin override y
+ * el proveedor heredaba el modelo del padre. Este objeto es la única fuente
+ * para construir la llamada de lanzamiento; nunca se debe sustituir por el
+ * default de la sesión.
+ */
+export function delegationLaunchContract(profile, { nativeProfile = false } = {}) {
+  const common = {
+    required_model: profile.model,
+    required_thinking: profile.thinking,
+    default_model_forbidden: true,
+    on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED",
+  };
+  if (profile.provider === "claude") {
+    return {
+      ...common,
+      launcher: "Agent",
+      arguments: nativeProfile ? { subagent_type: `nilo-${profile.role}` } : { subagent_type: "general-purpose", model: profile.model },
+      native_profile: nativeProfile ? `nilo-${profile.role}` : null,
+      instruction: nativeProfile
+        ? "Lanza el subagente Nilo nombrado. Su frontmatter fija model y effort; no lo reemplaces por general-purpose ni por un override heredado."
+        : "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. Configura el nivel de thinking si este runtime lo expone; si no puede honrar el perfil, bloquea la delegación.",
+    };
+  }
+  if (profile.provider === "codex") {
+    return {
+      ...common,
+      launcher: "spawn_agent",
+      arguments: { model: profile.model, reasoning_effort: profile.thinking },
+      instruction: "Lanza spawn_agent con model y reasoning_effort exactos; no omitas ninguno ni dependas de los valores heredados.",
+    };
+  }
+  return {
+    ...common,
+    launcher: null,
+    arguments: {},
+    instruction: "No hay adaptador de lanzamiento para este proveedor; no crees el subagente con valores heredados.",
+  };
+}
+
+function claudeProfilePath(root, role) {
+  return join(root, ".claude", "agents", `nilo-${role}.md`);
+}
+
+/** Los perfiles de proveedor son opt-in: nunca los crean init, upgrade ni una sesión. */
+export async function syncClaudeSubagentProfiles({ project = ".", target } = {}) {
+  const root = await resolveProject(project);
+  const directory = target ? resolve(target) : join(root, ".claude", "agents");
+  const profiles = [];
+  for (const role of DELEGATE_ROLE_IDS) {
+    const profile = providerRoleProfile("claude", role);
+    const prompt = await readFile(join(root, ".Nilo", "prompts", `${role}.md`), "utf8");
+    const content = [
+      "---", `name: nilo-${role}`, `description: Rol Nilo ${role}; úsalo sólo para trabajo delegado de este rol.`,
+      `model: ${profile.model}`, `effort: ${profile.thinking}`, "---", "",
+      "<!-- Generado por `nilo agents:profiles:sync`; fuente de verdad: .Nilo. No editar. -->", "", prompt.trimEnd(), "",
+    ].join("\n");
+    profiles.push({ role, model: profile.model, effort: profile.thinking, path: join(directory, `nilo-${role}.md`), content });
+  }
+  for (const entry of profiles) {
+    if (await exists(entry.path) && (await readFile(entry.path, "utf8")) !== entry.content) {
+      throw new Error(`NILO-SUBAGENT-PROFILE-CONFLICT path=${entry.path}`);
+    }
+  }
+  await mkdir(directory, { recursive: true });
+  await Promise.all(profiles.map((entry) => writeFile(entry.path, entry.content, "utf8")));
+  return { provider: "claude", directory, profiles: profiles.map(({ role, model, effort, path }) => ({ role, model, effort, path })), policy: "explicit-sync-only" };
+}
+
 export async function createDelegation({ project = ".", sessionId, id, planningContext, role, agentId, mode = "background", objective = "", skillDecision, permissions = [], model } = {}) {
   assertString(sessionId, "session-id");
   if (id === undefined && planningContext === undefined) throw new Error("delegation requiere id o planning-context");
@@ -139,6 +210,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
   const roleProfile = providerRoleProfile(session.provider, role);
   const resolvedModel = assertDelegationModel(roleProfile, model);
+  const nativeProfile = session.provider === "claude" && await exists(claudeProfilePath(root, role));
   // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.
   const skill = await resolveSkillDecision({ project: root, decision: skillDecision, provider: session.provider, permissions });
   const delegation = {
@@ -159,6 +231,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     role_profile: roleProfile,
     model: resolvedModel,
     thinking: roleProfile.thinking,
+    launch_contract: delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { nativeProfile }),
     status: skill.mode === "request" ? "BLOCKED" : "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };

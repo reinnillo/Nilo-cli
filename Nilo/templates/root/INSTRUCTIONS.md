@@ -8,6 +8,13 @@ Empieza siempre como `orchestrator`; el propietario no tiene que solicitar ese r
 ejecuta `session:start --provider <proveedor-activo>` indicando honestamente si dispones de subagentes y publica el
 `acknowledgement` exacto. Para mutaciones usa subagentes reales y registra `delegation:add`. No implementes
 producto como orchestrator. Si el runtime no permite delegar, informa `DELEGATION-BLOCKED`; no lo simules.
+La respuesta de `delegation:add` incluye `launch_contract`: al crear el subagente copia literalmente sus
+argumentos de lanzamiento. Nunca omitas el override `model` ni uses el modelo heredado de la sesión. Si el
+runtime no puede aplicar el modelo o nivel de razonamiento exigidos, completa la delegación como `BLOCKED` con
+`DELEGATION-MODEL-PROFILE-BLOCKED`; registrar el perfil no demuestra que el subagente lo ejecutó.
+Para Claude, los perfiles nativos se crean exclusivamente con `nilo agents:profiles:sync`; no generes ni
+restaures `.claude` durante init, upgrade o una sesión. Si la delegación trae `launch_contract.native_profile`,
+usa ese tipo de subagente, cuya configuración fija modelo y esfuerzo.
 
 ## Preflight anterior a cualquier acción
 

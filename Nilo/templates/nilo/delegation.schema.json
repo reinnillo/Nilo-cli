@@ -13,6 +13,23 @@
     "agent_id": { "type": "string", "minLength": 1 },
     "mode": { "enum": ["background", "sequential"] },
     "objective": { "type": "string", "minLength": 12 },
+    "model": { "type": ["string", "null"] },
+    "thinking": { "type": ["string", "null"] },
+    "launch_contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required_model", "required_thinking", "default_model_forbidden", "on_unavailable", "launcher", "arguments", "instruction"],
+      "properties": {
+        "required_model": { "type": ["string", "null"] },
+        "required_thinking": { "type": ["string", "null"] },
+        "default_model_forbidden": { "const": true },
+        "on_unavailable": { "const": "DELEGATION-MODEL-PROFILE-BLOCKED" },
+        "launcher": { "type": ["string", "null"] },
+        "native_profile": { "type": ["string", "null"] },
+        "arguments": { "type": "object" },
+        "instruction": { "type": "string", "minLength": 1 }
+      }
+    },
     "status": { "enum": ["DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"] },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },

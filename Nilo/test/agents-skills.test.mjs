@@ -8,7 +8,7 @@ import { initializeKnowledge } from "#knowledge/knowledge";
 import { addWorkItem, getWorkItem } from "#work/work-items";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
-import { agentRuntimeDoctor, completeDelegation, createDelegation, startAgentSession } from "#agents/agents";
+import { agentRuntimeDoctor, completeDelegation, createDelegation, delegationLaunchContract, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { validateProject } from "#validation/validate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -88,6 +88,48 @@ test("delegation:add registra el modelo del perfil y rechaza el que lo contradic
   await assert.rejects(createDelegation({ ...base, sessionId: "chat-004", agentId: "dev-generic-model", model: "haiku" }),
     /DELEGATION-MODEL-MISMATCH provider=generic role=developer requested=haiku profile=none reason=no-provider-mapping/);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
+});
+
+test("delegation:add entrega al launcher el override exacto y no permite herencia", async (t) => {
+  const data = await fixture("delegation-launch-contract"); t.after(data.cleanup);
+  await work(data.root, "WORK-003");
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-005", supportsSubagents: true });
+  const delegation = await createDelegation({ project: data.root, sessionId: "chat-005", id: "WORK-003",
+    role: "planner", agentId: "plan-explicit", objective: "Preparar el plan ejecutable de esta iniciativa.",
+    skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+  assert.deepEqual(delegation.launch_contract, {
+    required_model: "opus", required_thinking: "medium", default_model_forbidden: true,
+    on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED", launcher: "Agent", native_profile: null,
+    arguments: { subagent_type: "general-purpose", model: "opus" },
+    instruction: "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. Configura el nivel de thinking si este runtime lo expone; si no puede honrar el perfil, bloquea la delegación.",
+  });
+  assert.deepEqual(delegationLaunchContract({ provider: "codex", model: "gpt-5.6-sol", thinking: "high" }), {
+    required_model: "gpt-5.6-sol", required_thinking: "high", default_model_forbidden: true,
+    on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED", launcher: "spawn_agent",
+    arguments: { model: "gpt-5.6-sol", reasoning_effort: "high" },
+    instruction: "Lanza spawn_agent con model y reasoning_effort exactos; no omitas ninguno ni dependas de los valores heredados.",
+  });
+});
+
+test("los perfiles Claude son opt-in y fijan el modelo por rol", async (t) => {
+  const data = await fixture("claude-native-profiles"); t.after(data.cleanup);
+  await work(data.root, "WORK-004");
+  const profileDirectory = join(data.root, ".claude", "agents");
+  await assert.rejects(readFile(join(profileDirectory, "nilo-planner.md")));
+  const synced = await syncClaudeSubagentProfiles({ project: data.root });
+  assert.equal(synced.policy, "explicit-sync-only");
+  const planner = await readFile(join(profileDirectory, "nilo-planner.md"), "utf8");
+  assert.match(planner, /name: nilo-planner/);
+  assert.match(planner, /model: opus/);
+  assert.match(planner, /effort: medium/);
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-006", supportsSubagents: true });
+  const delegation = await createDelegation({ project: data.root, sessionId: "chat-006", id: "WORK-004", role: "planner",
+    agentId: "profile-planner", objective: "Crear unidades ejecutables para el trabajo solicitado.",
+    skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+  assert.deepEqual(delegation.launch_contract.arguments, { subagent_type: "nilo-planner" });
+  assert.equal(delegation.launch_contract.native_profile, "nilo-planner");
+  await writeFile(join(profileDirectory, "nilo-planner.md"), "drift\n");
+  await assert.rejects(syncClaudeSubagentProfiles({ project: data.root, target: profileDirectory }), /NILO-SUBAGENT-PROFILE-CONFLICT/);
 });
 
 test("las delegaciones rutinarias Codex de developer y auditor usan Luna", async (t) => {
