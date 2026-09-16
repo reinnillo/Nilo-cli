@@ -9,7 +9,7 @@ import { listClaims } from "#work/claims";
 import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
 import { connectorDoctor } from "#agents/connectors";
-import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, roleModelMatrix, providerRoleProfile } from "#agents/roles";
+import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile } from "#agents/roles";
 import { resolveSkillDecision } from "#agents/capabilities";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -295,6 +295,7 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   for (const role of ROLE_IDS) {
     const content = await readFile(join(promptRoot, `${role}.md`), "utf8").catch(() => "");
     if (!content.includes(roleContractBlock(role))) errors.push(`prompt ${role}: no declara el contrato del catálogo`);
+    if (!content.includes(ownerDecisionBlock())) errors.push(`prompt ${role}: no declara el protocolo de decisiones del propietario`);
   }
   // Un profile que existe y referencia su prompt seguía sin decir con qué
   // modelo se lanza el subagente. La matriz se informa siempre y un rol sin

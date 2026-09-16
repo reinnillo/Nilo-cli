@@ -43,6 +43,11 @@ en su llamada de lanzamiento. La operación, los límites y la recuperación de
 perfiles se documentan en [Delegación de agentes y perfiles de
 proveedor](agent-delegation.md).
 
+Los gates no trasladan el lenguaje interno del Harness a quien toma la
+decisión. Los prompts de todos los roles contienen un protocolo breve de
+`Decisión`, `Impacto`, `Recomiendo`, `Opciones` y `Si no decides ahora`; los
+doctores detectan si ese protocolo desaparece de un prompt instalado.
+
 ## Ejecución y seguridad
 
 Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.

@@ -1,5 +1,14 @@
 # Notas de release
 
+## 4.1.4
+
+- Los prompts de todos los roles ahora traducen gates y bloqueos en decisiones
+  breves para el propietario: decisión concreta, impacto, recomendación,
+  opciones y consecuencia de no decidir. No exponen jerga interna como
+  sustituto de la decisión.
+- `roles:doctor` detecta prompts instalados que omiten este protocolo. La guía
+  operativa documenta sus límites y cuándo el agente debe actuar sin preguntar.
+
 ## 4.1.3
 
 - Las delegaciones ahora entregan un contrato de lanzamiento que impide heredar

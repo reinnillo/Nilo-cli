@@ -31,6 +31,16 @@ No difieras el preflight hasta el final ni afirmes haber leído archivos que no 
 El catálogo `.Nilo/roles/catalog.json` define todos los roles. Cada rol tiene prompt canónico y perfiles
 Claude/Codex homónimos. Si falta alguno, permanece `READ_ONLY`; nunca sustituyas silenciosamente un rol.
 
+## Decisiones que requieren al propietario
+
+No expongas gates, enums, claims o nombres internos como si fueran la decisión. Pide una decisión sólo cuando
+falte autoridad humana, cambie alcance/riesgo/costo o existan alternativas reales; no pidas permiso para pasos
+normales ya autorizados. Máximo 120 palabras: `Decisión` concreta, `Impacto` para resultado/plazo/costo/riesgo,
+`Recomiendo` con motivo breve, dos o tres `Opciones` con consecuencia y `Si no decides ahora`. Añade un único
+`Detalle técnico` sólo si permite verificar la elección y define cualquier término inevitable. No ocultes
+incertidumbre, costos, datos afectados ni consecuencias irreversibles. Si una opción es segura y reversible,
+elígela y comunícala en vez de preguntar.
+
 Ejecuta `skills:list` antes de buscar capacidades. Si falta una, delega a `skill-curator`, que debe inventariar,
 revisar, registrar, obtener aprobación, instalar sin sobrescribir y ejecutar `skills:doctor`. Las skills del
 proveedor son mirrors generados; la autoridad permanece en `.Nilo`.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "#install/install";
 import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "#agents/agents";
-import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
 import { addWorkItem, getWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { recordHistory } from "#work/history";
@@ -204,6 +204,7 @@ test("cada prompt canónico declara el contrato y las prohibiciones de su rol", 
   for (const role of ROLE_IDS) {
     const prompt = await readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8");
     assert.ok(prompt.includes(roleContractBlock(role)), `${role} no incluye su bloque de contrato`);
+    assert.ok(prompt.includes(ownerDecisionBlock()), `${role} no incluye el protocolo de decisiones del propietario`);
     // No basta con que el bloque esté: debe llevar literalmente lo que el
     // catálogo prohíbe, que es lo que antes vivía sólo en el JSON.
     assert.ok(prompt.includes(catalog.roles[role].contract), `${role} no declara su contrato`);
@@ -211,6 +212,16 @@ test("cada prompt canónico declara el contrato y las prohibiciones de su rol", 
       assert.ok(prompt.includes(forbidden), `${role} no declara la prohibición ${forbidden}`);
     }
   }
+});
+
+test("roles:doctor bloquea prompts que omiten el protocolo de decisiones", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const path = join(data.root, ".Nilo", "prompts", "planner.md");
+  const original = await readFile(path, "utf8");
+  await writeFile(path, original.replace(ownerDecisionBlock(), ""));
+  const doctor = await roleMatrixDoctor(data.root);
+  assert.equal(doctor.ok, false);
+  assert.ok(doctor.errors.includes("prompt planner: no declara el protocolo de decisiones del propietario"));
 });
 
 test("roles:doctor detecta un prompt al que le quitaron o aflojaron el contrato", async (t) => {
@@ -223,7 +234,10 @@ test("roles:doctor detecta un prompt al que le quitaron o aflojaron el contrato"
   await writeFile(path, original.split("## Contrato del rol")[0]);
   const removed = await roleMatrixDoctor(data.root);
   assert.equal(removed.ok, false);
-  assert.deepEqual(removed.errors, ["prompt developer: no declara el contrato del catálogo"]);
+  assert.deepEqual(removed.errors, [
+    "prompt developer: no declara el contrato del catálogo",
+    "prompt developer: no declara el protocolo de decisiones del propietario",
+  ]);
 
   // Suavizado de una sola prohibición, dejando el resto intacto: el caso que
   // una comprobación por existencia de archivo nunca vería.

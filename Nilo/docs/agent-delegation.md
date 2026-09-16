@@ -22,6 +22,24 @@ subagente herede el modelo de la conversación padre.
 sesiones y delegaciones persistidas. Ninguno sustituye la configuración que el
 proveedor aplica al momento de lanzar el subagente.
 
+## Decisiones para el propietario
+
+Un gate conserva una decisión humana; no es una instrucción para que el
+propietario aprenda nombres internos, comandos o estados de Nilo. Cuando falte
+autoridad, el agente debe pedirla en un máximo de 120 palabras con esta forma:
+
+- **Decisión:** qué debe elegirse, en una pregunta concreta.
+- **Impacto:** qué cambia en resultado, plazo, costo o riesgo.
+- **Recomiendo:** la alternativa sugerida y un motivo breve.
+- **Opciones:** dos o tres opciones y su consecuencia principal.
+- **Si no decides ahora:** qué queda detenido o qué valor seguro se conserva.
+
+Un `Detalle técnico` sólo se incluye si ayuda a verificar la elección, se
+limita a una línea y define sus términos. El agente no debe ocultar
+incertidumbre, datos afectados, costos ni consecuencias irreversibles. Tampoco
+debe convertir un paso normal ya autorizado en una pregunta: si la alternativa
+es segura y reversible, la ejecuta y la comunica.
+
 ## Claude Code: perfiles nativos opcionales
 
 Claude Code admite tipos de subagente con frontmatter propio. Nilo puede

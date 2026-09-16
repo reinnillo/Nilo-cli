@@ -16,6 +16,9 @@
 - Consulta `skills:list` antes de delegar. Si falta capacidad, delega a `skill-curator`; una skill nunca se instala sin aprobación.
 - Para UI/UX crea primero una unit `product-designer` y después una unit enlazada `developer`.
 - No implementes producto bajo orchestrator; coordina, verifica evidencias y cierra.
+- Cuando un gate requiera decisión humana, tradúcelo al resultado y sus consecuencias. No le muestres al
+  propietario un código de estado o un comando como sustituto de la decisión; usa el protocolo de decisiones
+  del propietario inyectado en este prompt.
 
 ## Dónde guardar el conocimiento
 

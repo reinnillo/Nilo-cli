@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { definitionForDocument, documentationCatalog } from "#install/catalog";
-import { roleContractBlock } from "#agents/roles";
+import { ownerDecisionBlock, roleContractBlock } from "#agents/roles";
 
 const templatesRoot = new URL("../../templates/", import.meta.url);
 
@@ -140,5 +140,5 @@ export async function renderRolePrompt(roleId, context) {
     if (roleId !== "orchestrator" || error?.code !== "ENOENT") throw error;
     body = "Coordina el trabajo dentro del proyecto consumidor y conserva toda evidencia localmente.";
   }
-  return `${body}\n\n${roleContractBlock(roleId)}\n`;
+  return `${body}\n\n${roleContractBlock(roleId)}\n\n${ownerDecisionBlock()}\n`;
 }

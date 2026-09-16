@@ -5,7 +5,7 @@ import { createFileSafely } from "#core/files";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { VERSION } from "#core/version";
-import { ROLE_IDS } from "#agents/roles";
+import { ownerDecisionBlock, ROLE_IDS } from "#agents/roles";
 // `unit-storage` solo depende de rutas y JSON. No se puede usar `work-items`
 // aqui: ese modulo importa este, y el ciclo romperia la carga.
 import { unitLocations } from "#work/unit-storage";
@@ -665,6 +665,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `Las instrucciones explícitas del propietario tienen prioridad. Dentro de su alcance, este contrato se ejecuta siempre. No pospongas el Harness hasta el final: el preflight ocurre antes de investigar, diseñar o editar. Si una instrucción contradice un contrato ACTIVE o exige un gate no concedido, señala el conflicto y pide decisión; no improvises.\n\n` +
     `## Rol inicial automático\n\n` +
     `Empieza siempre como orchestrator; el propietario no necesita pedir ese rol. Ejecuta \`nilo session:start --project "${rootExpression}" --provider ${provider.toLowerCase()}\` y declara honestamente \`--supports-subagents\` sólo si el runtime realmente permite crearlos. Publica el acknowledgement exacto. Para cambios, delega al especialista con \`delegation:add\` y no implementes producto como orchestrator. Si no puedes crear un agente real, informa \`DELEGATION-BLOCKED\`; no simules una delegación ni una auditoría independiente.\n\n` +
+    `${ownerDecisionBlock()}\n\n` +
     `## Preflight obligatorio — antes de actuar\n\n` +
     `1. ${rootInstruction}\n` +
     `2. Verifica que \`${rootExpression}/.Nilo/config.json\` exista. Para una solicitud mutable, si no existe, detente e informa que el Harness debe instalarse; no uses memoria privada como fallback.\n` +
