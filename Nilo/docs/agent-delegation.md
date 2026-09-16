@@ -1,0 +1,75 @@
+# Delegación de agentes y perfiles de proveedor
+
+Nilo separa la política de roles de la ejecución real de un subagente. La
+matriz de roles define el modelo y el esfuerzo esperados para cada proveedor;
+una delegación sólo es válida si su perfil coincide con esa matriz. El
+orchestrator no debe elegir el modelo por intuición ni permitir que un
+subagente herede el modelo de la conversación padre.
+
+## Flujo de delegación
+
+1. El orchestrator inicia una sesión con `nilo session:start` e indica el
+   proveedor real (`claude` o `codex`).
+2. Crea la delegación con `nilo delegation:add`.
+3. La respuesta incluye `role_profile` y `launch_contract`. El contrato
+   declara el modelo, el esfuerzo, el launcher y los argumentos que deben
+   usarse para crear el subagente.
+4. Si el runtime no puede cumplir el perfil, la delegación se bloquea con
+   `DELEGATION-MODEL-PROFILE-BLOCKED`; registrarla no demuestra que haya sido
+   ejecutada con el modelo correcto.
+
+`roles:doctor` comprueba la matriz instalada. `agents:doctor` comprueba las
+sesiones y delegaciones persistidas. Ninguno sustituye la configuración que el
+proveedor aplica al momento de lanzar el subagente.
+
+## Claude Code: perfiles nativos opcionales
+
+Claude Code admite tipos de subagente con frontmatter propio. Nilo puede
+generar perfiles llamados `nilo-planner`, `nilo-developer`, `nilo-auditor` y
+los demás roles delegables. Cada uno fija `model` y `effort` desde la matriz
+Nilo. Por ejemplo, `nilo-planner` para Claude fija `opus` y `medium`.
+
+Para habilitarlos, desde la raíz del proyecto ejecuta:
+
+```text
+nilo agents:profiles:sync
+```
+
+El comando crea `.claude/agents/` sólo en ese momento. No se crea ni se
+restaura durante `nilo init`, `nilo upgrade`, `session:start` o una delegación.
+Si borras `.claude`, Nilo no la recrea hasta que ejecutes ese comando otra vez.
+Una herramienta externa, un script de bootstrap o Claude Code mismo sí podría
+crear sus propios archivos; eso no proviene de Nilo.
+
+La sincronización no pisa perfiles `nilo-*` que difieren de la versión
+generada: falla con `NILO-SUBAGENT-PROFILE-CONFLICT`. Revisa el cambio antes de
+eliminar o reemplazar un perfil. Claude Code carga archivos de subagentes al
+inicio de la sesión; reinicia la sesión después de sincronizarlos.
+
+Cuando existe el perfil del rol, `launch_contract` usa ese tipo nativo, por
+ejemplo `subagent_type: nilo-planner`, y el modelo se resuelve sin que el
+orchestrator lo pase manualmente. Si el perfil no existe, el contrato vuelve al
+launcher genérico, pero exige un override explícito de `model`.
+
+## Codex: contrato explícito, sin carpeta generada
+
+Nilo no crea `.codex/` ni otro directorio de Codex. El runtime de Codex usado
+por Nilo recibe `model` y `reasoning_effort` en `launch_contract` para su
+llamada a `spawn_agent`. El orchestrator debe pasar esos argumentos exactos.
+
+Esto no equivale a un perfil nativo: una CLI local no puede obligar por sí sola
+al host de Codex a invocar `spawn_agent` ni comprobar el modelo que el host
+terminó usando. Para enforcement automático equivalente al de Claude se
+necesita una integración del host de Codex que registre tipos de subagente y
+aplique la matriz antes de crear cada agente.
+
+## Límites de seguridad y operación
+
+- La fuente de verdad es `.Nilo/roles/catalog.json` y la matriz del runtime,
+  no una carpeta del proveedor.
+- No uses `general-purpose` para un rol Nilo si existe su perfil nativo Claude.
+- No declares una delegación completada sólo porque existe el archivo de
+  delegación; conserva evidencia del resultado real del agente.
+- Un override global de un proveedor puede prevalecer sobre perfiles locales.
+  Revísalo en la configuración del proveedor si el modelo observado no
+  coincide con `launch_contract`.

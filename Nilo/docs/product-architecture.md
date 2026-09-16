@@ -33,6 +33,16 @@ Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pr
 
 El developer trabaja sobre un candidato persistido. El auditor evalúa ese mismo candidato, dentro de un alcance y rondas registrados; si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
 
+## Delegación y modelos de agentes
+
+El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo
+correcto. Cada `delegation:add` emite un `launch_contract` con los argumentos
+que el launcher debe aplicar. Claude puede usar perfiles nativos opt-in para
+resolver modelo y esfuerzo por tipo de agente; Codex usa parámetros explícitos
+en su llamada de lanzamiento. La operación, los límites y la recuperación de
+perfiles se documentan en [Delegación de agentes y perfiles de
+proveedor](agent-delegation.md).
+
 ## Ejecución y seguridad
 
 Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.
