@@ -8,7 +8,8 @@ import { candidate, changedPaths, dirtyPaths, git } from "#core/git";
 import { parseCommand, runExecutionProposal } from "#execution/execution";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
-import { getWorkItem } from "#work/work-items";
+import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { recordHistory } from "#work/history";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -259,6 +260,26 @@ async function mutateRun(project, id, mutator) {
     await appendLogEvents(paths, document.unit_id, events);
     return outcome ?? document;
   });
+}
+
+// El run de código es evidencia detallada; la unit es la máquina de estados
+// que usan `claim`, `close` y los demás comandos. Mantenerlas separadas dejó
+// un run en AUDITING mientras la unit seguía exigiendo developer. Estas
+// funciones escriben el evento de rol que habilita la fase siguiente, no una
+// interpretación del agente sobre `required_roles`.
+async function recordCodeRunHistory(root, document, role, outcome, agentId, evidence) {
+  const { item } = await getWorkItem(root, document.unit_id);
+  if (role === "developer" && item.status !== "IN_PROGRESS") {
+    await updateWorkItem(root, document.unit_id, { status: "IN_PROGRESS" });
+  }
+  return recordHistory({ project: root, id: document.unit_id, role, outcome,
+    runId: `code-run-${document.run_id}-${role}-${document.round}`,
+    agentId, evidence });
+}
+
+async function synchronizeCodeRunStatus(root, document, status) {
+  const { item } = await getWorkItem(root, document.unit_id);
+  if (item.status !== status) await updateWorkItem(root, document.unit_id, { status });
 }
 
 function normalizeMaxRounds(value) {
@@ -629,7 +650,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
   cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta agent_id");
   const normalized = assertDeveloperResponse(response);
-  return mutateRun(project, id, async ({ root, paths, document, log }) => {
+  const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEVELOPING", "recordDeveloperRound");
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
@@ -667,6 +688,13 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     log({ event: "developer-round", agent: "developer", agentId, model, result: verification.ok ? "IN-SCOPE" : "SCOPE-VIOLATION" });
     return document;
   });
+  const root = await resolveProject(project);
+  await recordCodeRunHistory(root, document, "developer", "COMPLETED", agentId,
+    [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`]);
+  // Una code unit siempre entra al ciclo developer→auditor, incluso si su
+  // riesgo declarado no exigiría auditoría en el flujo genérico de units.
+  await synchronizeCodeRunStatus(root, document, "AWAITING_AUDIT");
+  return document;
 }
 
 /** Dónde se anota la auditoría: la ronda del implementador o la del debugger. */
@@ -919,7 +947,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const blocked = !passed && isInfrastructureOrBindingFailure(failures, commands);
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
 
-  return mutateRun(project, id, async ({ root, paths, document: current, log }) => {
+  const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
     const now = auditTarget(current);
     // El veredicto pertenece a la entrega sobre la que se calculó. Si el run
@@ -961,6 +989,10 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
     log({ event: "audit-round", agent: "auditor", agentId, model, result });
     return current;
   });
+  const rootAfterAudit = await resolveProject(project);
+  await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, "auditor", result, agentId,
+    [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}`]);
+  return documentAfterAudit;
 }
 
 export async function openDebuggingTask({ project = ".", id } = {}) {
@@ -1010,7 +1042,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
   }
   const value = assertDiagnosis(diagnosis);
   const authorization = assertScopeAuthorization(scopeAuthorization);
-  return mutateRun(project, id, async ({ root, paths, document, log }) => {
+  const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEBUGGING", "recordDebuggerRound");
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId, assignedRole: item.assigned_role });
@@ -1055,4 +1087,9 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     log({ event: "debugger-round", agent: "debugger", agentId, model, result: outcome });
     return document;
   });
+  const root = await resolveProject(project);
+  if (outcome === "AUDITING") await synchronizeCodeRunStatus(root, document, "AWAITING_AUDIT");
+  if (outcome === "FAILED") await synchronizeCodeRunStatus(root, document, "BLOCKED");
+  if (outcome === "COMPLETED") await synchronizeCodeRunStatus(root, document, "AWAITING_ORCHESTRATOR");
+  return document;
 }

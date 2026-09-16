@@ -43,7 +43,7 @@ async function actorBinding(project, id, agentId, role) {
   // Si existe un claim válido con el mismo claimId, reutilízalo
   if (!existingClaim || existingClaim.claim_id !== claimId || existingClaim.owner !== agentId || existingClaim.role !== claimRole) {
     await writeFile(claimPath, JSON.stringify({ claim_id: claimId, work_item_id: id,
-      owner: agentId, role: claimRole, expires_at: new Date(now.getTime() + 60_000).toISOString() }), "utf8");
+      owner: agentId, role: claimRole, acquired_at: now.toISOString(), expires_at: new Date(now.getTime() + 60_000).toISOString() }), "utf8");
   } else {
     // El claim existe y es válido, solo actualiza la expiración si es necesario
     const currentExpiry = new Date(existingClaim.expires_at);
@@ -277,6 +277,7 @@ test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", a
 
   const tras = await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   assert.equal(tras.state, "AUDITING");
+  assert.equal((await getWorkItem(data.root, inicial.unit_id)).item.status, "AWAITING_AUDIT");
 
   const ejecutor = ejecutorFalso({ exitCode: 0, stdout: "todo verde" });
   const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", model: "modelo-y",

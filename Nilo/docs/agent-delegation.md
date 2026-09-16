@@ -40,6 +40,23 @@ incertidumbre, datos afectados, costos ni consecuencias irreversibles. Tampoco
 debe convertir un paso normal ya autorizado en una pregunta: si la alternativa
 es segura y reversible, la ejecuta y la comunica.
 
+## Bloqueos que Nilo resuelve o explica
+
+Nilo no deja que un agente deduzca el flujo de auditoría a partir de
+`required_roles`. En una code unit, cuando el developer registra una entrega,
+Nilo guarda también el evento de historial y mueve la unit a
+`AWAITING_AUDIT`. El auditor puede entonces reclamarla con su claim
+independiente. Un PASS la entrega al orchestrator; un FAIL abre la siguiente
+ronda o bloquea al agotar el presupuesto. Esto evita que el estado detallado
+del code run y el estado de la unit se contradigan.
+
+Antes de una auditoría, el agente debe ejecutar `nilo quality:doctor`. Cuando
+una unit `high`, `critical` o `l5` no tiene validaciones Quality Plan V2,
+`owner_decisions` devuelve una decisión estructurada: impacto, recomendación,
+opciones y consecuencia de no actuar. Nilo no propone comandos de prueba por
+defecto: el propietario o el equipo técnico debe declarar las pruebas reales
+del proyecto y aprobar su ejecución.
+
 ## Claude Code: perfiles nativos opcionales
 
 Claude Code admite tipos de subagente con frontmatter propio. Nilo puede

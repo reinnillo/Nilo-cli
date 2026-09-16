@@ -1,5 +1,19 @@
 # Notas de release
 
+## 4.1.5
+
+- El ciclo `code:run` sincroniza el estado de la unit al pasar de developer a
+  auditor y al recibir un veredicto de auditoría. Así el claim independiente
+  del auditor no queda bloqueado por un work item que aún parece pertenecer a
+  developer.
+- Al reclamar como auditor, Nilo recupera de forma acotada un run legado que
+  esté realmente en `AUDITING` pero conserve la unit en `READY` o
+  `IN_PROGRESS`. Sólo acepta evidencia del run y exige que el auditor sea
+  independiente; no convierte `required_roles` en una autorización general.
+- `quality:doctor` ahora muestra una decisión concreta cuando una unit de
+  riesgo alto, crítico o L5 necesita Quality Plan V2. Nilo no inventa comandos
+  de prueba ni permite cerrar esa certificación sin validaciones reales.
+
 ## 4.1.4
 
 - Los prompts de todos los roles ahora traducen gates y bloqueos en decisiones

@@ -673,6 +673,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `   - \`nilo storage:run --project "${rootExpression}"\`\n` +
     `   - \`nilo context:build --project "${rootExpression}"\`\n` +
     `   - \`nilo knowledge:doctor --project "${rootExpression}"\`\n` +
+    `   - \`nilo quality:doctor --project "${rootExpression}"\`\n` +
     `   - \`nilo status --project "${rootExpression}"\`\n` +
     `   - \`nilo work:list --project "${rootExpression}"\`\n` +
     `   - \`nilo storage:list --project "${rootExpression}" --status NEW\`\n` +

@@ -14,6 +14,7 @@ import { buildValidationDag, executeQualityPlan } from "#quality/quality-executo
 import { approveQualityExecution } from "#execution/execution";
 import { validateProject } from "#validation/validate";
 import { collectMetrics } from "#runtime/metrics";
+import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 function git(root, args) {
@@ -85,6 +86,18 @@ async function candidateFixture(name, { path = "src/feature.js", content = "expo
   // Completion and its AWAITING_AUDIT transition occur after this evidence exists.
   return { ...result, claim };
 }
+
+test("quality:doctor explica la decisión cuando falta V2 para una unit auditada", async (t) => {
+  const data = await candidateFixture("quality-doctor-guidance", { risk: "high" }); t.after(data.cleanup);
+  const report = await qualityDoctor(data.root);
+  assert.equal(report.validations, 0);
+  assert.match(report.warnings.join("\n"), /QUALITY-V2-SETUP-REQUIRED/);
+  assert.deepEqual(report.owner_decisions.map((entry) => entry.unit_id), ["WORK-001"]);
+  const [decision] = report.owner_decisions;
+  assert.match(decision.decision, /pruebas reales/i);
+  assert.match(decision.impact, /no podrá certificarse/i);
+  assert.match(decision.recommendation, /no inventará comandos/i);
+});
 
 async function freePort() {
   return new Promise((resolve, reject) => {

@@ -19,7 +19,7 @@ usa ese tipo de subagente, cuya configuración fija modelo y esfuerzo.
 ## Preflight anterior a cualquier acción
 
 1. Resuelve la raíz Git que contiene `.Nilo/config.json`.
-2. Ejecuta `storage:run`, `context:build`, `knowledge:doctor`, `execution:doctor`, `connectors:doctor`, `roles:doctor`,
+2. Ejecuta `storage:run`, `context:build`, `knowledge:doctor`, `execution:doctor`, `connectors:doctor`, `roles:doctor`, `quality:doctor`,
    `status`, `work:list` y `storage:list --status NEW`.
 3. Lee completos `CONTEXT.md`, `context.lock.json`, `CURRENT.json`, `HANDOFF.md`,
    `{{DOCS_ROOT}}/DEVELOPMENT_RULES.md`, el prompt del rol y la unit activa.

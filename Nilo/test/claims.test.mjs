@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { harnessPaths } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
-import { addWorkItem, updateWorkItem } from "#work/work-items";
+import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
@@ -58,4 +59,20 @@ test("READY e IN_PROGRESS conservan assigned_role", async (t) => {
   const developer = await claimWorkItem({ project: data.root, id: "CLAIM-003", owner: "developer-1", role: "developer", ttlSeconds: 60 });
   await assert.rejects(claimWorkItem({ project: data.root, id: "CLAIM-003", owner: "planner-1", role: "planner", ttlSeconds: 60 }), /requiere rol developer/);
   await releaseClaim({ project: data.root, id: "CLAIM-003", claimId: developer.claim_id, owner: "developer-1" });
+});
+
+test("auditor recupera un code-run legado en AUDITING sin reabrir desarrollo", async (t) => {
+  const data = await fixture("legacy-code-run"); t.after(data.cleanup);
+  await addDeveloperUnit(data.root, "CLAIM-004");
+  await updateWorkItem(data.root, "CLAIM-004", { status: "IN_PROGRESS" });
+  const paths = harnessPaths(data.root);
+  await mkdir(paths.codeRuns, { recursive: true });
+  await writeFile(join(paths.codeRuns, "CLAIM-004.json"), JSON.stringify({
+    unit_id: "CLAIM-004", state: "AUDITING", rounds: [{ developer: { agent_id: "developer-1" } }],
+  }));
+
+  const auditor = await claimWorkItem({ project: data.root, id: "CLAIM-004", owner: "auditor-1", role: "auditor", ttlSeconds: 60 });
+  assert.equal(auditor.role, "auditor");
+  assert.equal((await getWorkItem(data.root, "CLAIM-004")).item.status, "AWAITING_AUDIT");
+  await releaseClaim({ project: data.root, id: "CLAIM-004", claimId: auditor.claim_id, owner: "auditor-1" });
 });

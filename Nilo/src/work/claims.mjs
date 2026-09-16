@@ -55,6 +55,26 @@ async function activeClaims(paths, at = Date.now()) {
   return claims;
 }
 
+/**
+ * Compatibilidad para runs creados antes de que code-run sincronizara el
+ * work-item. Un run persistido en AUDITING es evidencia de que developer ya
+ * entregó; no es una autorización genérica basada en required_roles.
+ */
+async function legacyAuditingRun(paths, item) {
+  const run = await readJson(join(paths.codeRuns, `${item.id}.json`)).catch(() => null);
+  if (run?.unit_id !== item.id || run?.state !== "AUDITING") return null;
+  const developer = run.rounds?.at(-1)?.developer;
+  if (typeof developer?.agent_id !== "string" || !developer.agent_id) return null;
+  return { run, developer };
+}
+
+async function reconcileLegacyAuditingRun(root, paths, item, role) {
+  if (role !== "auditor" || !new Set(["READY", "IN_PROGRESS"]).has(item.status)) return item;
+  if (!(await legacyAuditingRun(paths, item))) return item;
+  await updateWorkItem(root, item.id, { status: "AWAITING_AUDIT" });
+  return (await getWorkItem(root, item.id)).item;
+}
+
 async function allowedRole(root, item, role, owner) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") {
@@ -67,7 +87,11 @@ async function allowedRole(root, item, role, owner) {
     const history = await readHistory(root, item.id);
     const producer = [...(history?.events ?? [])].reverse().find((event) =>
       event.role === "developer" || event.role === "product-designer");
-    return Boolean(producer && producer.agent_id !== owner);
+    if (producer) return producer.agent_id !== owner;
+    // El run es el respaldo verificable para instalaciones previas al evento
+    // de historial que ahora registra recordDeveloperRound.
+    const legacy = await legacyAuditingRun(harnessPaths(root), item);
+    return Boolean(legacy && legacy.developer.agent_id !== owner);
   }
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
@@ -84,7 +108,8 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const active = await activeClaims(paths);
-    const { item } = await getWorkItem(root, id);
+    const { item: current } = await getWorkItem(root, id);
+    const item = await reconcileLegacyAuditingRun(root, paths, current, role);
     if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
     if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
       throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
