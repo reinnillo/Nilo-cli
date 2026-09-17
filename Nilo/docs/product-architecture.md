@@ -31,7 +31,9 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 
 Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pruebas. Para unidades de código, el contrato incluye además no objetivos, guía de implementación y límites explícitos. El planner debe completar ese contrato antes de persistirlo.
 
-El developer trabaja sobre un candidato persistido. El auditor evalúa ese mismo candidato, dentro de un alcance y rondas registrados; si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
+El developer trabaja sobre un candidato persistido. Toda `kind: code` que registra una entrega, incluso por `history:record`, entra en `AWAITING_AUDIT`; el auditor evalúa ese mismo candidato dentro de un alcance y rondas registrados. Si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
+
+Un `RELATED-FOLLOW-UP` conserva su hallazgo abierto en la unit fuente y enlaza una unit destino responsable. Si la relación bidireccional sigue íntegra y el destino llega a `DONE`, el drift de la evidencia histórica se conserva como warning: el cambio puede ser la corrección esperada. No relaja findings directos, evidencia de resolución ni relaciones incompletas.
 
 ## Claims y autoridad temporal
 

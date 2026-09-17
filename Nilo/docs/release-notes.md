@@ -1,5 +1,15 @@
 # Notas de release
 
+## 4.1.9
+
+- Una `kind: code` que entregue mediante `history:record` entra en
+  `AWAITING_AUDIT` aunque su riesgo sea `low` o `medium`. Así conserva la vía
+  legal para producir el audit receipt PASS que el cierre exige.
+- El drift de evidencia de un `RELATED-FOLLOW-UP` pasa a warning sólo si su
+  relación bidireccional sigue íntegra y la unit destino está `DONE`. Los
+  findings directos, la evidencia de resolución y una relación rota continúan
+  bloqueando.
+
 ## 4.1.8
 
 - `quality:run` selecciona automáticamente el runner Docker cuando el owner ya

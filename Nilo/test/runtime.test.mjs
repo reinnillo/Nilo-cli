@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
-import { addWorkItem, getWorkItem } from "#work/work-items";
+import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
 import { generateCurrent } from "#work/handoff";
 import { recordHistory } from "#work/history";
@@ -347,6 +347,14 @@ test("RELATED-FOLLOW-UP exige destino y crea relacion bidireccional", async (t) 
   const drifted = await verifyFindings(root, "WORK-001");
   assert.equal(drifted.ok, false);
   assert.match(drifted.errors.join("\n"), /evidencia ausente o modificada/);
+
+  // La evidencia histórica cambió precisamente porque la unit responsable
+  // terminó el trabajo. Con la relación intacta, eso deja trazabilidad como
+  // warning; no mantiene en FAIL permanente a la unit fuente.
+  await updateWorkItem(root, "WORK-002", { status: "DONE" });
+  const completed = await verifyFindings(root, "WORK-001");
+  assert.equal(completed.ok, true, completed.errors.join("\n"));
+  assert.match(completed.warnings.join("\n"), /evidencia ausente o modificada/);
 });
 
 test("drift de UNRELATED-EVIDENCE se conserva como warning sin bloquear API ni validate", async (t) => {

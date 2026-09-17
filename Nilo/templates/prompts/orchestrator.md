@@ -66,6 +66,8 @@
 - Verifica que el veredicto se limite al candidato y a criterios de aceptación directos.
 - No permitas cerrar un `RELATED-FOLLOW-UP` sin evidencia, causalidad, rutas, unit destino existente y
   relación bidireccional entre la unit fuente y la unit responsable.
+- Si esa unit destino ya está `DONE`, el drift de la evidencia histórica del follow-up queda como warning verificable;
+  no borres la evidencia ni lo apliques a `DIRECT-CANDIDATE`, a evidencia de resolución o a relaciones incompletas.
 - `UNRELATED-EVIDENCE` no crea deuda ni bloquea el candidato.
 - No uses un fallo de salud global para ampliar alcance o introducir correcciones ajenas.
 - Rechaza deuda técnica sin una unit responsable.

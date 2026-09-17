@@ -333,6 +333,28 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         || (lifecycle.status === "RESOLVED" && lifecycle.resolution)
         || (lifecycle.status === "ACCEPTED_LIMITATION" && lifecycle.resolution === null && lifecycle.acceptance));
     if (!lifecycleValid) errors.push(`${body.finding_id}: lifecycle ausente, inválido o con firma incorrecta`);
+    // RELATED-FOLLOW-UP no se resuelve en la unit fuente: su cierre consiste
+    // en que la unit destino vinculada complete el trabajo. La relación debe
+    // verificarse antes de decidir si la evidencia histórica puede haber
+    // cambiado como consecuencia legítima de ese trabajo.
+    let relatedTarget = null;
+    let relatedRelationIntact = false;
+    if (body.classification === "RELATED-FOLLOW-UP") {
+      if (!body.target_work_item_id) {
+        errors.push(`${body.finding_id}: deuda relacionada sin unit responsable`);
+      } else {
+        try { relatedTarget = (await getWorkItem(root, body.target_work_item_id)).item; }
+        catch { errors.push(`${body.finding_id}: unit destino inexistente ${body.target_work_item_id}`); }
+        if (relatedTarget) {
+          const outbound = (source.relations ?? []).some((relation) => relation.type === "RELATED-FOLLOW-UP"
+            && relation.direction === "outbound" && relation.work_item_id === relatedTarget.id && relation.finding_id === body.finding_id);
+          const inbound = (relatedTarget.relations ?? []).some((relation) => relation.type === "RELATED-FOLLOW-UP"
+            && relation.direction === "inbound" && relation.work_item_id === source.id && relation.finding_id === body.finding_id);
+          relatedRelationIntact = outbound && inbound;
+          if (!relatedRelationIntact) errors.push(`${body.finding_id}: relacion bidireccional incompleta con ${relatedTarget.id}`);
+        }
+      }
+    }
     for (const evidence of body.evidence ?? []) {
       let drifted = false;
       try {
@@ -351,7 +373,9 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         }
         const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}`;
         (body.classification === "UNRELATED-EVIDENCE"
-          || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED") ? warnings : errors).push(message);
+          || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED")
+          || (body.classification === "RELATED-FOLLOW-UP" && relatedRelationIntact && relatedTarget?.status === "DONE")
+          ? warnings : errors).push(message);
       }
     }
     if (body.classification === "DIRECT-CANDIDATE" && lifecycleValid) {
@@ -424,20 +448,6 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
           } catch (error) { errors.push(`${body.finding_id}: evidencia de aceptación inválida ${error.message}`); }
         }
       }
-    }
-    if (body.classification === "RELATED-FOLLOW-UP") {
-      if (!body.target_work_item_id) {
-        errors.push(`${body.finding_id}: deuda relacionada sin unit responsable`);
-        continue;
-      }
-      let target;
-      try { target = (await getWorkItem(root, body.target_work_item_id)).item; }
-      catch { errors.push(`${body.finding_id}: unit destino inexistente ${body.target_work_item_id}`); continue; }
-      const outbound = (source.relations ?? []).some((relation) => relation.type === "RELATED-FOLLOW-UP"
-        && relation.direction === "outbound" && relation.work_item_id === target.id && relation.finding_id === body.finding_id);
-      const inbound = (target.relations ?? []).some((relation) => relation.type === "RELATED-FOLLOW-UP"
-        && relation.direction === "inbound" && relation.work_item_id === source.id && relation.finding_id === body.finding_id);
-      if (!outbound || !inbound) errors.push(`${body.finding_id}: relacion bidireccional incompleta con ${target.id}`);
     }
   }
   return { schema_version: "1.0.0", ok: errors.length === 0, errors, warnings, findings: entries };

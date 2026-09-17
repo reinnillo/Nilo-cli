@@ -14,7 +14,12 @@ function destination(item, role, outcome, counters) {
   if (role === "developer" || role === "product-designer") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
-    return ["high", "critical", "l5"].includes(item.risk) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
+    // Una code unit produce un candidato auditable aunque llegue por la ruta
+    // genérica `history:record` y no por `code:run`. Sin esta condición, una
+    // code unit low/medium saltaba al orquestador, mientras close exigía el
+    // recibo de auditoría que ya no tenía ventana legal para crear.
+    return item.kind === "code" || ["high", "critical", "l5"].includes(item.risk)
+      ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
   }
   // architect entrega una propuesta, no un candidato: vuelve al orchestrator
   // para que el propietario decida, nunca a auditoría.

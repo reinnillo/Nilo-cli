@@ -9,6 +9,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { addWorkItem, getWorkItem } from "#work/work-items";
+import { recordHistory } from "#work/history";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
@@ -123,6 +124,17 @@ const unidad = (overrides = {}) => ({
 });
 
 const CHECK = "La suite del helper termina en verde";
+
+test("history:record conserva la ventana de auditoría para code low/medium", async (t) => {
+  const data = await fixture("history-code-audit"); t.after(data.cleanup);
+  const developer = await claimWorkItem({ project: data.root, id: unidad().id, owner: "developer-1", role: "developer", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: unidad().id, role: "developer", outcome: "COMPLETED",
+    runId: "generic-history-delivery", agentId: "developer-1", evidence: ["quality PASS"] });
+  assert.equal((await getWorkItem(data.root, unidad().id)).item.status, "AWAITING_AUDIT");
+  await releaseClaim({ project: data.root, id: unidad().id, claimId: developer.claim_id, owner: "developer-1" });
+  const auditor = await claimWorkItem({ project: data.root, id: unidad().id, owner: "auditor-1", role: "auditor", ttlSeconds: 60 });
+  assert.equal(auditor.role, "auditor");
+});
 
 async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runId } = {}) {
   try {
