@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan } from "#work/work-plan";
+import { unregisteredInitiatives } from "#work/unit-storage";
 import { renderHandoff, selectCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
@@ -108,6 +109,11 @@ export async function validateProject(project = ".", { scope = "global-health" }
   const items = [];
   try { items.push(...await listWorkItems(root)); } catch (error) { errors.push(`queue: ${error.message}`); }
   try { await readWorkPlan(root); } catch (error) { errors.push(`work-plan: ${error.message}`); }
+  try {
+    const initiatives = await unregisteredInitiatives(root);
+    errors.push(...initiatives.errors.map((error) => `initiative: ${error}`));
+    errors.push(...initiatives.unregistered.map((id) => `initiative no registrada: ${id}`));
+  } catch (error) { errors.push(`initiative: ${error.message}`); }
   for (const item of items) {
     try { validateWorkItem(item); } catch (error) { errors.push(`${item.id ?? "work-item"}: ${error.message}`); }
     try {

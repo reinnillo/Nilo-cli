@@ -63,6 +63,7 @@ Uso:
   nilo generate [--project PATH]
   nilo work:add --id ID --goal TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--initiative ID] [--risk LEVEL] [--read PATH] [--write PATH]
     [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
+    [--accept TEXT] [--test COMMAND]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   nilo work:list [--project PATH]
@@ -72,6 +73,7 @@ Uso:
   nilo work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+    FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
   nilo work:migrate [--project PATH]
   nilo work:search --query TEXT [--project PATH]
   nilo work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
@@ -79,6 +81,7 @@ Uso:
   nilo claim:planning --planning-context CONTEXT --owner PLANNER [--ttl SECONDS] [--project PATH]
   nilo heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
   nilo release --id ID --claim-id UUID --owner OWNER
+    ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
   nilo claims [--project PATH]
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   nilo history --id ID [--project PATH]

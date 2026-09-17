@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
-import { ensureInitiative, unitFileName, unitLocations } from "#work/unit-storage";
+import { ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
@@ -265,6 +265,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
     const path = join(directory, unitFileName(item.id, taken));
     await writeJsonAtomic(path, item);
+    if (initiative !== DEFAULT_INITIATIVE) await registerInitiativeUnit(root, initiative, item);
     return { ...item, definition_review: definition };
   });
 }
@@ -308,7 +309,15 @@ export async function updateWorkItem(root, id, update, authority = null) {
 export async function reviewWorkItems(project = ".") {
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
-  const reviewed = items.map((item) => ({ id: item.id, status: item.status, ...addOversizeSignals(reviewUnitDefinition(item), item) }));
+  const initiativeReport = await unregisteredInitiatives(root);
+  const locations = await unitLocations(root);
+  const reviewed = items.map((item) => {
+    const review = addOversizeSignals(reviewUnitDefinition(item), item);
+    const initiative = locations.get(item.id)?.initiative_id;
+    const missing = initiativeReport.unregistered.includes(initiative);
+    return missing ? { ...review, id: item.id, status: item.status, ok: false,
+      blocking: [...review.blocking, `initiative no registrada: ${initiative}`] } : { id: item.id, status: item.status, ...review };
+  });
   return {
     schema_version: "1.0.0",
     units: reviewed.length,

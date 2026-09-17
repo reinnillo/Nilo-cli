@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths } from "#core/paths";
-import { claimPlanningContext, claimWorkItem, releaseClaim } from "#work/claims";
+import { claimPlanningContext, claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -100,5 +100,13 @@ test("release libera un claim de planificación sin resolverlo como work-item", 
 
   const released = await releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: claim.owner });
   await assert.rejects(access(join(harnessPaths(data.root).claims, `${id}.json`)));
+  await access(released.released_path);
+});
+
+test("claims expone y release acepta planning_context sin revelar su filename interno", async (t) => {
+  const data = await fixture("release-planning-context"); t.after(data.cleanup);
+  const claim = await claimPlanningContext({ project: data.root, planningContext: "INIT-RELEASE", owner: "planner", ttlSeconds: 60 });
+  assert.equal((await listClaims(data.root))[0].release_id, "INIT-RELEASE");
+  const released = await releaseClaim({ project: data.root, id: "INIT-RELEASE", claimId: claim.claim_id, owner: claim.owner });
   await access(released.released_path);
 });

@@ -1,5 +1,17 @@
 # Notas de release
 
+## 4.1.10
+
+- `work:add --initiative` valida IDs, registra una iniciativa bootstrap en el
+  manifiesto y no deja carpetas fantasma. `validate` y `work:review` detectan
+  las iniciativas no registradas que existían antes del arreglo.
+- El help de `work:add` separa `--accept` y `--test` de los flags L5
+  `--safe-test` y `--rollback`; `work:plan:write` explica que recibe el
+  manifiesto completo inline y materializa el formato 3.0.0.
+- `claims` expone `release_id`; `release` y `heartbeat` aceptan el
+  `planning_context` de un claim de planificación, sin depender de su nombre
+  interno de archivo.
+
 ## 4.1.9
 
 - Una `kind: code` que entregue mediante `history:record` entra en

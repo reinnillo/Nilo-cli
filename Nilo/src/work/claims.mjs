@@ -182,12 +182,24 @@ async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
-    const claimPath = join(paths.claims, `${id}.json`);
-    if (!(await exists(claimPath))) throw new Error(`No hay claim activo para ${id}`);
-    const claim = await readJson(claimPath);
+    let claimPath = join(paths.claims, `${id}.json`);
+    let claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
+    // Los claims de planificación no tienen work-item id. Aceptar su contexto
+    // evita obligar al operador a conocer el nombre interno planning-<uuid>.
+    if (!claim && await exists(paths.claims)) {
+      for (const name of (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"))) {
+        const candidatePath = join(paths.claims, name);
+        const candidateClaim = await readJson(candidatePath);
+        if (candidateClaim.work_item_id === null && candidateClaim.planning_context === id && candidateClaim.claim_id === claimId) {
+          claimPath = candidatePath; claim = candidateClaim; break;
+        }
+      }
+    }
+    if (!claim) throw new Error(`No hay claim activo para ${id}`);
     if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error("El claim no pertenece al solicitante");
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro y requiere recovery");
-    return operation({ root, paths, claimPath, claim });
+    const claimKey = claim.work_item_id ?? `planning-${claim.claim_id}`;
+    return operation({ root, paths, claimPath, claim, claimKey });
   });
 }
 
@@ -201,14 +213,14 @@ export async function heartbeatClaim({ project = ".", id, claimId, owner, ttlSec
 }
 
 export async function releaseClaim({ project = ".", id, claimId, owner }) {
-  return mutateOwnedClaim({ project, id, claimId, owner }, async ({ paths, claimPath, claim }) => {
+  return mutateOwnedClaim({ project, id, claimId, owner }, async ({ paths, claimPath, claim, claimKey }) => {
     // Un claim de planificación no representa un work-item y por eso su id
     // (`planning-<uuid>`) no satisface el patrón de unidades. Para los demás,
     // resolvemos y validamos la unidad antes de mover el claim: un error no
     // puede revocar una autoridad por accidente.
-    const item = claim.work_item_id === null ? null : (await getWorkItem(paths.root, id)).item;
+    const item = claim.work_item_id === null ? null : (await getWorkItem(paths.root, claim.work_item_id)).item;
     await mkdir(paths.recovery, { recursive: true });
-    const releasedPath = join(paths.recovery, `${Date.now()}-${id}-released.json`);
+    const releasedPath = join(paths.recovery, `${Date.now()}-${claimKey}-released.json`);
     await rename(claimPath, releasedPath);
     if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
     return { ...claim, released_at: new Date().toISOString(), released_path: releasedPath };
@@ -217,7 +229,8 @@ export async function releaseClaim({ project = ".", id, claimId, owner }) {
 
 export async function listClaims(project = ".") {
   const root = await resolveProject(project);
-  return withLock(harnessPaths(root).locks, "control", () => activeClaims(harnessPaths(root)));
+  return withLock(harnessPaths(root).locks, "control", async () => (await activeClaims(harnessPaths(root))).map((claim) => ({ ...claim,
+    release_id: claim.work_item_id ?? claim.planning_context })));
 }
 
 export async function requireExecutionClaim(project, id, { claimId, owner, role } = {}) {

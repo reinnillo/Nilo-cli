@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { sha256 } from "#core/json";
+import { sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 
 /**
@@ -24,6 +24,29 @@ import { exists, harnessPaths } from "#core/paths";
  */
 
 const MAX_SLUG = 40;
+const INITIATIVE_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+
+function assertInitiativeId(value) {
+  if (typeof value !== "string" || !INITIATIVE_ID.test(value)) throw new Error("initiative debe ser un ID en MAYÚSCULAS de 3 a 80 caracteres");
+  return value;
+}
+
+function nodeId(prefix, value) {
+  const direct = `${value}-${prefix}`;
+  return direct.length <= 80 ? direct : `${prefix}-${sha256(value).slice(0, 16).toUpperCase()}`;
+}
+
+function bootstrapInitiative(id, item) {
+  const phase = nodeId("PHASE", id); const session = nodeId("SESSION", id); const block = nodeId("BLOCK", id);
+  return { id, title: `Iniciativa ${id}`, status: "READY", phases: [{ id: phase, title: "Planificación inicial", status: "READY", sessions: [{ id: session, title: "Trabajo inicial", status: "READY", blocks: [{ id: block, title: "Units sin clasificar", status: "READY", units: [{ id: nodeId("NODE", item.id), title: item.goal, status: "READY", work_item_id: item.id }] }] }] }] };
+}
+
+function appendBootstrapUnit(initiative, item) {
+  const units = initiative.phases?.[0]?.sessions?.[0]?.blocks?.[0]?.units;
+  if (!Array.isArray(units)) throw new Error(`initiative ${initiative.id} requiere work:plan:write para ubicar la nueva unit`);
+  if (!units.some((entry) => entry.work_item_id === item.id)) units.push({ id: nodeId("NODE", item.id), title: item.goal, status: "READY", work_item_id: item.id });
+  return initiative;
+}
 
 /**
  * Nombre de fichero: literal pero resumido. Se conserva el id reconocible en
@@ -56,6 +79,44 @@ export function initiativeDirectory(root, initiativeId) {
   return join(harnessPaths(root).queue, initiativeId);
 }
 
+/** Registra una iniciativa y una unit nueva con un árbol bootstrap editable. */
+export async function registerInitiativeUnit(root, initiativeId, item) {
+  const id = assertInitiativeId(initiativeId); const paths = harnessPaths(root);
+  let manifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] };
+  if (await exists(paths.workPlan)) manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
+  if (manifest.$schema !== "../schema/work-plan.schema.json" || manifest.schema_version !== "3.0.0" || !Array.isArray(manifest.initiatives)) {
+    throw new Error("work:add requiere work-plan schema 3.0.0 para registrar --initiative");
+  }
+  const path = join(initiativeDirectory(root, id), "initiative.json");
+  let initiative;
+  if (manifest.initiatives.includes(id)) {
+    if (!(await exists(path))) throw new Error(`initiative registrada sin initiative.json: ${id}`);
+    initiative = appendBootstrapUnit(JSON.parse(await readFile(path, "utf8")), item);
+  } else {
+    initiative = bootstrapInitiative(id, item);
+    manifest = { ...manifest, initiatives: [...manifest.initiatives, id].sort() };
+  }
+  await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative });
+  await writeJsonAtomic(paths.workPlan, manifest);
+  return id;
+}
+
+/** Iniciativas de directorio que no están registradas por el manifiesto. */
+export async function unregisteredInitiatives(root) {
+  const paths = harnessPaths(root); const registered = new Set(); const errors = [];
+  try {
+    const manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
+    if (manifest.schema_version === "3.0.0" && Array.isArray(manifest.initiatives)) {
+      for (const id of manifest.initiatives) if (typeof id === "string" && INITIATIVE_ID.test(id)) registered.add(id);
+    } else if (manifest.schema_version === "2.0.0" && Array.isArray(manifest.initiatives)) {
+      for (const entry of manifest.initiatives) if (INITIATIVE_ID.test(entry?.id ?? "")) registered.add(entry.id);
+    } else errors.push("work-plan inválido o con schema no soportado");
+  } catch (error) { errors.push(`work-plan ilegible: ${error.message}`); }
+  const found = new Set((await unitFiles(root)).map((entry) => entry.initiative_id));
+  const unregistered = [...found].filter((id) => id !== "UNASSIGNED" && !registered.has(id)).sort();
+  return { registered: [...registered].sort(), unregistered, errors };
+}
+
 /** Todos los ficheros de unit del arbol, con su iniciativa y su ruta. */
 export async function unitFiles(root) {
   const base = harnessPaths(root).queue;
@@ -86,7 +147,7 @@ export async function unitLocations(root) {
 }
 
 export async function ensureInitiative(root, initiativeId) {
-  const directory = join(initiativeDirectory(root, initiativeId), "units");
+  const directory = join(initiativeDirectory(root, assertInitiativeId(initiativeId)), "units");
   await mkdir(directory, { recursive: true });
   return directory;
 }

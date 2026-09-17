@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, readFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, rename, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
-import { addWorkItem } from "#work/work-items";
+import { addWorkItem, getWorkItem, reviewWorkItems } from "#work/work-items";
 import { migrateWorkPlan, readWorkPlan, searchWork, setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
+import { validateProject } from "#validation/validate";
 import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function fixture() {
@@ -29,6 +30,26 @@ test("el workspace se genera del arbol y no crea copias de la unit", async (t) =
   const stored = JSON.parse(await readFile(join(data.root, ".Nilo", "work", unit.path), "utf8"));
   assert.equal(stored.id, "UNIT-ONE");
   assert.deepEqual(stored.depends_on, []);
+});
+
+test("work:add registra la initiative y los gates detectan directorios huérfanos", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-REGISTERED", goal: "Registrar una initiative verificable con su primera unit",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/registered.js"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "INIT-REAL" });
+  assert.equal((await readWorkPlan(data.root)).initiatives[0].id, "INIT-REAL");
+  await assert.rejects(addAuthorizedWorkItem({ project: data.root, id: "UNIT-BAD", goal: "Rechazar initiative inválida antes de crear archivos", risk: "low",
+    readSet: ["src/**"], writeSet: ["src/bad.js"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "init-minuscula" }), /initiative debe ser un ID en MAYÚSCULAS/);
+  await assert.rejects(access(join(data.root, ".Nilo", "work", "queue", "init-minuscula")));
+
+  const original = (await getWorkItem(data.root, "UNIT-ONE")).path;
+  const ghost = join(data.root, ".Nilo", "work", "queue", "GHOST-INIT", "units", "unit-one.json");
+  await mkdir(join(data.root, ".Nilo", "work", "queue", "GHOST-INIT", "units"), { recursive: true });
+  await rename(original, ghost);
+  const review = await reviewWorkItems(data.root);
+  assert.equal(review.reviews.find((entry) => entry.id === "UNIT-ONE").ok, false);
+  assert.match(review.reviews.find((entry) => entry.id === "UNIT-ONE").blocking.join("\n"), /initiative no registrada: GHOST-INIT/);
+  const validation = await validateProject(data.root);
+  assert.match(validation.errors.join("\n"), /initiative no registrada: GHOST-INIT/);
 });
 
 test("estado del padre se deriva de sus hijos y persiste sólo en la unit", async (t) => {

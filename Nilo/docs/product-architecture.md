@@ -31,6 +31,8 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 
 Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pruebas. Para unidades de código, el contrato incluye además no objetivos, guía de implementación y límites explícitos. El planner debe completar ese contrato antes de persistirlo.
 
+`work:add --initiative` exige un ID en mayúsculas y registra una iniciativa bootstrap, visible de inmediato en `work-plan.json` e `initiative.json`. El árbol bootstrap se refina con `work:plan:write`, cuyo archivo de entrada es siempre un manifiesto `work-plan` 2.0.0 completo con `initiatives[]` inline; el comando materializa los `initiative.json` y deja el manifiesto 3.0.0 con sólo sus IDs. `validate` y `work:review` rechazan una carpeta de iniciativa no registrada, salvo el fallback histórico `UNASSIGNED`.
+
 El developer trabaja sobre un candidato persistido. Toda `kind: code` que registra una entrega, incluso por `history:record`, entra en `AWAITING_AUDIT`; el auditor evalúa ese mismo candidato dentro de un alcance y rondas registrados. Si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
 
 Un `RELATED-FOLLOW-UP` conserva su hallazgo abierto en la unit fuente y enlaza una unit destino responsable. Si la relación bidireccional sigue íntegra y el destino llega a `DONE`, el drift de la evidencia histórica se conserva como warning: el cambio puede ser la corrección esperada. No relaja findings directos, evidencia de resolución ni relaciones incompletas.
