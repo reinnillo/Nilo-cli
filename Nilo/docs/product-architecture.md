@@ -33,6 +33,21 @@ Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pr
 
 El developer trabaja sobre un candidato persistido. El auditor evalúa ese mismo candidato, dentro de un alcance y rondas registrados; si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
 
+## Claims y autoridad temporal
+
+Un `claim` pertenece a una unit existente y da autoridad temporal a un rol y
+propietario concretos. `claim:planning` es distinto: reserva un contexto antes
+de que exista una unit, por lo que su identificador `planning-<uuid>` no es un
+ID de work-item. `heartbeat` sólo renueva un claim que sigue vigente y pertenece
+al solicitante; `release` exige esa misma identidad.
+
+La liberación valida primero la unit cuando el claim la representa y sólo
+después archiva el claim en recovery. Un error de validación no puede revocar
+autoridad ni crear un recibo de liberación. Un claim de planificación se libera
+sin resolverlo como work-item. Quien reciba un error de `release` puede tratar
+el claim como todavía activo, salvo que haya expirado por separado y haya sido
+recuperado por el runtime.
+
 ## Delegación y modelos de agentes
 
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo

@@ -202,11 +202,15 @@ export async function heartbeatClaim({ project = ".", id, claimId, owner, ttlSec
 
 export async function releaseClaim({ project = ".", id, claimId, owner }) {
   return mutateOwnedClaim({ project, id, claimId, owner }, async ({ paths, claimPath, claim }) => {
+    // Un claim de planificación no representa un work-item y por eso su id
+    // (`planning-<uuid>`) no satisface el patrón de unidades. Para los demás,
+    // resolvemos y validamos la unidad antes de mover el claim: un error no
+    // puede revocar una autoridad por accidente.
+    const item = claim.work_item_id === null ? null : (await getWorkItem(paths.root, id)).item;
     await mkdir(paths.recovery, { recursive: true });
     const releasedPath = join(paths.recovery, `${Date.now()}-${id}-released.json`);
     await rename(claimPath, releasedPath);
-    const { item } = await getWorkItem(paths.root, id);
-    if (item.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
+    if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
     return { ...claim, released_at: new Date().toISOString(), released_path: releasedPath };
   });
 }

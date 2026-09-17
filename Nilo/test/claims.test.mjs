@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths } from "#core/paths";
-import { claimWorkItem, releaseClaim } from "#work/claims";
+import { claimPlanningContext, claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -75,4 +75,30 @@ test("auditor recupera un code-run legado en AUDITING sin reabrir desarrollo", a
   assert.equal(auditor.role, "auditor");
   assert.equal((await getWorkItem(data.root, "CLAIM-004")).item.status, "AWAITING_AUDIT");
   await releaseClaim({ project: data.root, id: "CLAIM-004", claimId: auditor.claim_id, owner: "auditor-1" });
+});
+
+test("release valida el id de work-item antes de revocar el claim", async (t) => {
+  const data = await fixture("release-validation-before-mutation"); t.after(data.cleanup);
+  const paths = harnessPaths(data.root);
+  const id = "planning-no-es-un-work-item";
+  const claimPath = join(paths.claims, `${id}.json`);
+  const claim = {
+    claim_id: "test-claim", work_item_id: id, owner: "planner", expires_at: new Date(Date.now() + 60_000).toISOString(),
+  };
+  await mkdir(paths.claims, { recursive: true });
+  await writeFile(claimPath, JSON.stringify(claim));
+
+  await assert.rejects(releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: claim.owner }), /id tiene formato invalido/);
+  await access(claimPath);
+  assert.equal((await readdir(paths.recovery).catch(() => [])).some((name) => name.includes("-released.json")), false);
+});
+
+test("release libera un claim de planificación sin resolverlo como work-item", async (t) => {
+  const data = await fixture("release-planning-claim"); t.after(data.cleanup);
+  const claim = await claimPlanningContext({ project: data.root, planningContext: "PLANNING", owner: "planner", ttlSeconds: 60 });
+  const id = `planning-${claim.claim_id}`;
+
+  const released = await releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: claim.owner });
+  await assert.rejects(access(join(harnessPaths(data.root).claims, `${id}.json`)));
+  await access(released.released_path);
 });

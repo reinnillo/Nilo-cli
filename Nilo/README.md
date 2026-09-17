@@ -1,4 +1,4 @@
-# Nilo 4.1.2
+# Nilo 4.1.5
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -85,6 +85,11 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 - Sin runner verificable, el carril local sólo existe con un grant externo firmado que autorice la operación exacta;
   el recibo declara `network_enforced: false` y `UNVERIFIED`.
 - `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
+- `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
+  contexto de planificación y no representa una unit. `heartbeat` renueva una
+  reserva vigente y `release` la termina. Si `release` rechaza la operación, el
+  claim permanece activo: Nilo valida la unit antes de mover o revocar el
+  archivo del claim.
 
 El directorio `.Nilo/` es estado local del proyecto, no la identidad del
 producto ni documentación distribuida por este paquete.

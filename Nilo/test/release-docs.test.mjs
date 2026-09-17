@@ -29,6 +29,15 @@ test("README.md encabeza con la versión vigente de Nilo", async () => {
   assert.match(await read("README.md"), heading);
 });
 
+test("la documentación pública describe la liberación segura de claims", async () => {
+  const [readme, architecture, notes] = await Promise.all([
+    read("README.md"), read("docs/product-architecture.md"), read("docs/release-notes.md"),
+  ]);
+  assert.match(readme, /Si `release` rechaza la operación, el\s+claim permanece activo/);
+  assert.match(architecture, /Un error de validación no puede revocar\s+autoridad/);
+  assert.match(notes, /`release` valida una unit antes de revocar su claim/);
+});
+
 test("el release mayor documenta el corte incompatible", async () => {
   const readme = await read("README.md");
   assert.match(readme, /Cambio incompatible/);

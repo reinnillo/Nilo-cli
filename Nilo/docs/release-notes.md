@@ -2,6 +2,10 @@
 
 ## 4.1.5
 
+- `release` valida una unit antes de revocar su claim. Un error de formato o
+  resolución ya no mueve el archivo a recovery ni deja al solicitante sin
+  autoridad mientras la CLI informa un fallo. Los claims de planificación se
+  liberan como contextos de planificación, sin intentar tratarlos como units.
 - El ciclo `code:run` sincroniza el estado de la unit al pasar de developer a
   auditor y al recibir un veredicto de auditoría. Así el claim independiente
   del auditor no queda bloqueado por un work item que aún parece pertenecer a
