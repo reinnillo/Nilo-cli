@@ -41,8 +41,10 @@
 
 ## Cuando no hay aislamiento demostrable
 
-- Si `quality:run` muere con `EXTERNAL-AUTHORITY-REQUIRED`, el proyecto no tiene runner docker habilitado ni
-  broker externo. No es un fallo de la unit.
+- Si `quality:run` muere con `EXTERNAL-AUTHORITY-REQUIRED`, el proyecto no tiene runner Docker habilitado con una imagen
+  local fijada por digest ni broker externo. No es un fallo de la unit. Sólo el owner debe habilitar ese runner con
+  `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply`; `quality:run` lo selecciona automáticamente y
+  `--execution-runner docker` sólo lo solicita de forma explícita. No edites `.Nilo/config.json` para rodear el gate.
 - La salida requiere un grant externo firmado que cubra la operación exacta. Pídelo; no lo asumas ni lo
   concedas tú, y no toques `.Nilo/config.json` para rodearla.
 - Esa corrida queda marcada `network_enforced: false` y `isolation_verified: false` en el informe. El auditor

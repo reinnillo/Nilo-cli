@@ -1,5 +1,16 @@
 # Notas de release
 
+## 4.1.8
+
+- `quality:run` selecciona automáticamente el runner Docker cuando el owner ya
+  lo habilitó en el proyecto con una imagen fijada por digest. Ya no depende de
+  que cada agente recuerde `--execution-runner docker`; sin esa configuración,
+  Nilo mantiene el bloqueo de ejecución local no aislada y exige autoridad
+  externa firmada.
+- El owner puede habilitar ese perfil con `quality:runner:configure --apply`.
+  El comando rechaza tags flotantes y fuerza las garantías de aislamiento; no
+  descarga imágenes y una imagen ausente sigue fallando cerrada.
+
 ## 4.1.7
 
 - `code:run:debug` ahora verifica un claim `debugger`, igual que la autoridad

@@ -70,7 +70,7 @@ doctores detectan si ese protocolo desaparece de un prompt instalado.
 
 ## Ejecución y seguridad
 
-Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.
+Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. El owner habilita el runner Docker con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply`; sólo acepta un digest inmutable y restablece usuario no privilegiado, rootfs y workspace de sólo lectura, `no-new-privileges` y `cap-drop ALL`. Cuando esa configuración existe, `quality:run` lo selecciona automáticamente y verifica antes de cada operación la imagen local, red `none` y ausencia de inyección de credenciales. El comando de configuración no descarga imágenes: si la imagen no está local, la corrida falla cerrada. Si Docker no está habilitado, la clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.
 
 La seguridad no promete controlar lo que el entorno no puede imponer. Los logs se acotan y redactan; las credenciales no se copian a recibos ni a feedback. Un hallazgo de seguridad pasa por autorización, evidencia y revisión, no por una ejecución implícita.
 

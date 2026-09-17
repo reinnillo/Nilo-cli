@@ -202,6 +202,7 @@ function dockerConfig(config) {
   const value = config?.execution?.runners?.docker;
   if (!value?.enabled) throw new Error("DOCKER-RUNNER-DISABLED");
   if (!IMMUTABLE_IMAGE.test(value.image ?? "")) throw new Error("DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST");
+  if (value.user === "0:0") throw new Error("DOCKER-RUNNER-REQUIRES-NONROOT-USER");
   return value;
 }
 
@@ -312,9 +313,43 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
 }
 
 export async function configuredQualityRunner(project, name, options = {}) {
-  if (!name) return null;
+  const config = await readHarnessConfig(project);
+  // Un proyecto que ya habilitó un runner Docker con imagen inmutable no debe
+  // depender de que cada agente recuerde una flag opcional. La selección sigue
+  // siendo opt-in: si Docker no está habilitado, no se intenta ejecutar nada
+  // localmente y el flujo conserva el requisito de autoridad externa.
+  if (!name) {
+    if (!config?.execution?.runners?.docker?.enabled) return null;
+    return createDockerQualityRunner(config, options);
+  }
   if (name !== "docker") throw new Error(`execution runner desconocido: ${name}`);
-  return createDockerQualityRunner(await readHarnessConfig(project), options);
+  return createDockerQualityRunner(config, options);
+}
+
+export async function configureDockerQualityRunner({ project = ".", image, apply = false } = {}) {
+  if (!IMMUTABLE_IMAGE.test(image ?? "")) throw new Error("DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST");
+  const root = await resolveProject(project);
+  const config = await readHarnessConfig(root);
+  const current = config?.execution?.runners?.docker ?? {};
+  const docker = {
+    ...current,
+    enabled: true,
+    image,
+    user: "65534:65534",
+    workspace_read_only: true,
+    rootfs_read_only: true,
+    no_new_privileges: true,
+    cap_drop_all: true,
+  };
+  const next = { ...config, execution: { ...config.execution, runners: { ...config.execution?.runners, docker } } };
+  dockerConfig(next);
+  const path = harnessPaths(root).config;
+  const result = { status: apply ? "configured" : "preview", path, runner: { name: "docker", image: docker.image,
+    user: docker.user, workspace_read_only: docker.workspace_read_only, rootfs_read_only: docker.rootfs_read_only,
+    no_new_privileges: docker.no_new_privileges, cap_drop_all: docker.cap_drop_all },
+  };
+  if (apply) await writeJsonAtomic(path, next);
+  return result;
 }
 
 export async function createExecutionProposal({ project = ".", workItemId, command, cwd = ".", networkPolicy = "deny",

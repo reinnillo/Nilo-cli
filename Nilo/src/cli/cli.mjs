@@ -27,7 +27,7 @@ import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKno
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
-import { approveExecutionProposal, approveQualityExecution, createExecutionProposal, executionDoctor, runExecutionProposal } from "#execution/execution";
+import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, runExecutionProposal } from "#execution/execution";
 import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "#agents/connectors";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
@@ -84,6 +84,8 @@ Uso:
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
+    Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
+  nilo quality:runner:configure --image REPO@sha256:DIGEST [--project PATH] --apply
   nilo quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]
@@ -319,6 +321,7 @@ function parseArgs(args) {
     else if (arg === "--approval") options.approval = args[++index];
     else if (arg === "--execution-approval") options.executionApproval = args[++index];
     else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
+    else if (arg === "--image") options.image = args[++index];
     else if (arg === "--execution-class") options.executionClass = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
@@ -698,6 +701,8 @@ export async function runCli(args) {
     printJson(await executeQualityPlan({ ...options, additionalJustifications, budgetJustification }));
     return;
   }
+
+  if (command === "quality:runner:configure") { printJson(await configureDockerQualityRunner(options)); return; }
 
   if (command === "quality:approve") { printJson(await approveQualityExecution(options)); return; }
 

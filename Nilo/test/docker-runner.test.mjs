@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildDockerInvocation, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
 
 const digest = "a".repeat(64);
 const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image: `harness-test@sha256:${digest}`,
@@ -21,6 +22,42 @@ test("Docker runner construye argv sin shell, red y privilegios", () => {
   }
   assert.equal(invocation.args.at(-2), "npm");
   assert.equal(invocation.args.at(-1), "test");
+});
+
+test("quality:run elige automáticamente sólo un Docker ya habilitado y fijado", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-default-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker default" }));
+  const path = join(root, ".Nilo", "config.json");
+  const enabled = JSON.parse(await readFile(path, "utf8"));
+  enabled.execution.runners.docker.enabled = true;
+  enabled.execution.runners.docker.image = `harness-test@sha256:${digest}`;
+  await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
+
+  const automatic = await configuredQualityRunner(root);
+  assert.equal(automatic.name, "docker");
+  assert.equal(automatic.enforces_network, true);
+  assert.equal(automatic.isolates_credentials, true);
+  assert.equal(automatic.confines_workspace, true);
+
+  enabled.execution.runners.docker.enabled = false;
+  await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
+  assert.equal(await configuredQualityRunner(root), null);
+});
+
+test("configurar Docker exige apply, digest inmutable y conserva el perfil endurecido", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-configure-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker configure" }));
+  const preview = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}` });
+  assert.equal(preview.status, "preview");
+  assert.equal(await configuredQualityRunner(root), null);
+  const configured = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`, apply: true });
+  assert.equal(configured.status, "configured");
+  const runner = await configuredQualityRunner(root);
+  assert.equal(runner.name, "docker");
+  assert.equal(runner.confines_workspace, true);
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: "node:20", apply: true }), /PINNED-BY-DIGEST/);
 });
 
 test("Docker adapter sólo usa imagen local pinned y emite recibo verificable", async () => {
