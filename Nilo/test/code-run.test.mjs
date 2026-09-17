@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
+import { claimWorkItem, releaseClaim } from "#work/claims";
 import { addWorkItem, getWorkItem } from "#work/work-items";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
@@ -18,13 +19,13 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
 // se escriben como lo haría la capa de claims/delegations; estas pruebas son
 // del ciclo de código, no de la creación de esas credenciales.
 //
-// Desarrollo y debugger usan el claim del rol asignado. Auditoría exige un
-// claim propio de auditor cuyo owner coincide con el agent_id certificador.
+// Desarrollo conserva el claim del rol asignado. Auditoría y debugger exigen
+// su propio claim, ligado al agent_id que certifica la fase.
 async function actorBinding(project, id, agentId, role) {
   const paths = harnessPaths(project);
   const { item } = await getWorkItem(project, id);
   const assignedRole = item.assigned_role;
-  const claimRole = role === "auditor" ? "auditor" : assignedRole;
+  const claimRole = role === "developer" ? assignedRole : role;
   const claimId = `claim-${claimRole}`;
   const delegationId = `delegation-${role}-${agentId}`;
   const now = new Date();
@@ -68,6 +69,16 @@ async function auditRound(options) {
 
 async function recordDebuggerRound(options) {
   return rawRecordDebuggerRound({ ...options, ...await actorBinding(options.project, options.id, options.agentId, "debugger") });
+}
+
+async function dispatchDelegation(project, id, agentId, role) {
+  const delegationId = `delegation-${role}-${agentId}`;
+  const path = join(harnessPaths(project).runtime, "agents", "delegations", `${delegationId}.json`);
+  await mkdir(join(harnessPaths(project).runtime, "agents", "delegations"), { recursive: true });
+  await writeFile(path, JSON.stringify({
+    delegation_id: delegationId, work_item_id: id, agent_id: agentId, to_role: role, status: "DISPATCHED",
+  }), "utf8");
+  return delegationId;
 }
 
 async function fixture(name) {
@@ -855,7 +866,7 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
   assert.equal(cerrado.rounds[1].audit.result, "PASS");
 });
 
-test("la auditoría usa un claim independiente; develop y debug conservan assigned_role", async (t) => {
+test("auditoría y debugger usan claims independientes de sus roles", async (t) => {
   const data = await fixture("ciclo-role-constante"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   const unitId = inicial.unit_id;
@@ -889,22 +900,26 @@ test("la auditoría usa un claim independiente; develop y debug conservan assign
   });
   assert.equal(tras_dev2.state, "AUDITING");
 
-  // Audit falla nuevamente
+  // Una falla de infraestructura bloquea la unit y escala al debugger.
   const audBinding2 = await actorBinding(data.root, unitId, "aud-1", "auditor");
   const tras_audit2 = await rawAuditRound({
     project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
-    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }),
+    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }),
     ...audBinding2
   });
   assert.equal(tras_audit2.state, "ESCALATED");
   assert.notEqual(tras_audit2.escalation, null);
+  assert.equal((await getWorkItem(data.root, unitId)).item.status, "BLOCKED");
 
   // Abre la tarea de depuración
   const escalado = await openDebuggingTask({ project: data.root, id: unitId });
   assert.equal(escalado.state, "DEBUGGING");
 
-  // Debug conserva el claim del assigned_role.
-  const dbgBinding = await actorBinding(data.root, unitId, "dbg-1", "debugger");
+  // El claim auditor ya no autoriza al debugger. Se libera y se adquiere el
+  // claim debugger por la API pública desde BLOCKED, sin editar runtime.
+  await releaseClaim({ project: data.root, id: unitId, claimId: audBinding2.claimId, owner: "aud-1" });
+  const debuggerClaim = await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 });
+  const debuggerDelegation = await dispatchDelegation(data.root, unitId, "dbg-1", "debugger");
   const tras_debug = await rawRecordDebuggerRound({
     project: data.root, id: unitId, agentId: "dbg-1", model: "modelo-z",
     outcome: "FAILED",
@@ -913,7 +928,7 @@ test("la auditoría usa un claim independiente; develop y debug conservan assign
       minimal_reproduction: "node --test test/helper.test.mjs sobre el árbol actual",
       proposed_change: "Redefinir la unit ampliando el write-set a test/**"
     },
-    ...dbgBinding
+    claimId: debuggerClaim.claim_id, delegationId: debuggerDelegation,
   });
   assert.equal(tras_debug.state, "FAILED");
 
@@ -929,9 +944,9 @@ test("la auditoría usa un claim independiente; develop y debug conservan assign
       assert.equal(ronda.audit.claim_id, "claim-auditor");
     }
   }
-  // Debug usa el claim del assigned_role.
+  // Debug usa su claim independiente, adquirido desde BLOCKED.
   if (persistido.debug_rounds.length > 0) {
     const dbgRound = persistido.debug_rounds[0];
-    assert.equal(dbgRound.claim_id, "claim-developer");
+    assert.equal(dbgRound.claim_id, debuggerClaim.claim_id);
   }
 });

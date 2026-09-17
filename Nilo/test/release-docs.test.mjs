@@ -36,6 +36,8 @@ test("la documentación pública describe la liberación segura de claims", asyn
   assert.match(readme, /Si `release` rechaza la operación, el\s+claim permanece activo/);
   assert.match(architecture, /Un error de validación no puede revocar\s+autoridad/);
   assert.match(notes, /`release` valida una unit antes de revocar su claim/);
+  assert.match(architecture, /exige un claim y una delegación `debugger`/);
+  assert.match(notes, /`code:run:debug` ahora verifica un claim `debugger`/);
 });
 
 test("el release mayor documenta el corte incompatible", async () => {

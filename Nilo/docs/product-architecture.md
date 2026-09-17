@@ -41,6 +41,11 @@ de que exista una unit, por lo que su identificador `planning-<uuid>` no es un
 ID de work-item. `heartbeat` sólo renueva un claim que sigue vigente y pertenece
 al solicitante; `release` exige esa misma identidad.
 
+Cuando una code unit queda bloqueada y entra en depuración, `code:run:debug`
+exige un claim y una delegación `debugger` del mismo agente. No reutiliza ni
+acepta un claim de `developer` o `auditor`; el rol que Nilo permite reclamar
+desde `BLOCKED` coincide con el rol que certifica la ronda de depuración.
+
 La liberación valida primero la unit cuando el claim la representa y sólo
 después archiva el claim en recovery. Un error de validación no puede revocar
 autoridad ni crear un recibo de liberación. Un claim de planificación se libera

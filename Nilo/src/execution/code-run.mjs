@@ -1045,7 +1045,8 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
   const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEBUGGING", "recordDebuggerRound");
     const { item } = await getWorkItem(root, document.unit_id);
-    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId, assignedRole: item.assigned_role });
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId,
+      assignedRole: item.assigned_role, claimRole: "debugger", requireClaimOwner: true });
     const entry = {
       index: document.debug_rounds.length + 1,
       agent_id: agentId,

@@ -1,5 +1,12 @@
 # Notas de release
 
+## 4.1.7
+
+- `code:run:debug` ahora verifica un claim `debugger`, igual que la autoridad
+  que `claim` permite adquirir desde una unit `BLOCKED`. Antes, exigía por
+  error un claim del rol asignado —normalmente `developer`— y hacía imposible
+  continuar una escalación legítima sin intentar manipular el runtime.
+
 ## 4.1.6
 
 - `release` valida una unit antes de revocar su claim. Un error de formato o
