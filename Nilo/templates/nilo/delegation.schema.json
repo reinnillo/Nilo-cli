@@ -18,10 +18,11 @@
     "launch_contract": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["required_model", "required_thinking", "default_model_forbidden", "on_unavailable", "launcher", "arguments", "instruction"],
+      "required": ["required_model", "required_thinking", "thinking_policy", "default_model_forbidden", "on_unavailable", "launcher", "arguments", "instruction"],
       "properties": {
         "required_model": { "type": ["string", "null"] },
         "required_thinking": { "type": ["string", "null"] },
+        "thinking_policy": { "enum": ["required", "advisory"] },
         "default_model_forbidden": { "const": true },
         "on_unavailable": { "const": "DELEGATION-MODEL-PROFILE-BLOCKED" },
         "launcher": { "type": ["string", "null"] },

@@ -61,9 +61,11 @@ recuperado por el runtime.
 
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo
 correcto. Cada `delegation:add` emite un `launch_contract` con los argumentos
-que el launcher debe aplicar. Claude puede usar perfiles nativos opt-in para
-resolver modelo y esfuerzo por tipo de agente; Codex usa parámetros explícitos
-en su llamada de lanzamiento. La operación, los límites y la recuperación de
+que el launcher debe aplicar y una `thinking_policy`: `required` sólo cuando
+el launcher puede materializar el esfuerzo, y `advisory` cuando no lo expone.
+Claude puede usar perfiles nativos opt-in para resolver modelo y esfuerzo por
+tipo de agente; Agent genérico conserva el modelo y trata el esfuerzo como
+advisory. Codex usa parámetros explícitos en su llamada de lanzamiento. La operación, los límites y la recuperación de
 perfiles se documentan en [Delegación de agentes y perfiles de
 proveedor](agent-delegation.md).
 

@@ -98,13 +98,13 @@ test("delegation:add entrega al launcher el override exacto y no permite herenci
     role: "planner", agentId: "plan-explicit", objective: "Preparar el plan ejecutable de esta iniciativa.",
     skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
   assert.deepEqual(delegation.launch_contract, {
-    required_model: "opus", required_thinking: "medium", default_model_forbidden: true,
+    required_model: "opus", required_thinking: "medium", thinking_policy: "advisory", default_model_forbidden: true,
     on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED", launcher: "Agent", native_profile: null,
     arguments: { subagent_type: "general-purpose", model: "opus" },
-    instruction: "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. Configura el nivel de thinking si este runtime lo expone; si no puede honrar el perfil, bloquea la delegación.",
+    instruction: "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. required_thinking es advisory en Agent genérico: aplícalo sólo si el runtime lo expone y no bloquees la delegación por esa capacidad. Bloquea si no puede aplicar el modelo requerido.",
   });
   assert.deepEqual(delegationLaunchContract({ provider: "codex", model: "gpt-5.6-sol", thinking: "high" }), {
-    required_model: "gpt-5.6-sol", required_thinking: "high", default_model_forbidden: true,
+    required_model: "gpt-5.6-sol", required_thinking: "high", thinking_policy: "required", default_model_forbidden: true,
     on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED", launcher: "spawn_agent",
     arguments: { model: "gpt-5.6-sol", reasoning_effort: "high" },
     instruction: "Lanza spawn_agent con model y reasoning_effort exactos; no omitas ninguno ni dependas de los valores heredados.",
@@ -128,6 +128,7 @@ test("los perfiles Claude son opt-in y fijan el modelo por rol", async (t) => {
     skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
   assert.deepEqual(delegation.launch_contract.arguments, { subagent_type: "nilo-planner" });
   assert.equal(delegation.launch_contract.native_profile, "nilo-planner");
+  assert.equal(delegation.launch_contract.thinking_policy, "required");
   await writeFile(join(profileDirectory, "nilo-planner.md"), "drift\n");
   await assert.rejects(syncClaudeSubagentProfiles({ project: data.root, target: profileDirectory }), /NILO-SUBAGENT-PROFILE-CONFLICT/);
 });

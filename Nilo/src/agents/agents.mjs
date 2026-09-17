@@ -132,17 +132,19 @@ export function delegationLaunchContract(profile, { nativeProfile = false } = {}
   if (profile.provider === "claude") {
     return {
       ...common,
+      thinking_policy: nativeProfile ? "required" : "advisory",
       launcher: "Agent",
       arguments: nativeProfile ? { subagent_type: `nilo-${profile.role}` } : { subagent_type: "general-purpose", model: profile.model },
       native_profile: nativeProfile ? `nilo-${profile.role}` : null,
       instruction: nativeProfile
         ? "Lanza el subagente Nilo nombrado. Su frontmatter fija model y effort; no lo reemplaces por general-purpose ni por un override heredado."
-        : "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. Configura el nivel de thinking si este runtime lo expone; si no puede honrar el perfil, bloquea la delegación.",
+        : "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. required_thinking es advisory en Agent genérico: aplícalo sólo si el runtime lo expone y no bloquees la delegación por esa capacidad. Bloquea si no puede aplicar el modelo requerido.",
     };
   }
   if (profile.provider === "codex") {
     return {
       ...common,
+      thinking_policy: "required",
       launcher: "spawn_agent",
       arguments: { model: profile.model, reasoning_effort: profile.thinking },
       instruction: "Lanza spawn_agent con model y reasoning_effort exactos; no omitas ninguno ni dependas de los valores heredados.",

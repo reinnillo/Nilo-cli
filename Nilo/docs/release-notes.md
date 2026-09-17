@@ -1,5 +1,13 @@
 # Notas de release
 
+## 4.1.11
+
+- `delegation:add` diferencia un esfuerzo que el launcher puede aplicar de
+  una preferencia. En Claude Agent genérico, `thinking_policy` es `advisory`:
+  la ausencia de un parámetro de thinking ya no autoriza un bloqueo artificial.
+  Los perfiles nativos de Claude y `spawn_agent` de Codex conservan
+  `thinking_policy: required` y verifican el perfil completo.
+
 ## 4.1.10
 
 - `work:add --initiative` valida IDs, registra una iniciativa bootstrap en el

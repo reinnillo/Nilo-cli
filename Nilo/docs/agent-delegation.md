@@ -14,9 +14,14 @@ subagente herede el modelo de la conversación padre.
 3. La respuesta incluye `role_profile` y `launch_contract`. El contrato
    declara el modelo, el esfuerzo, el launcher y los argumentos que deben
    usarse para crear el subagente.
-4. Si el runtime no puede cumplir el perfil, la delegación se bloquea con
-   `DELEGATION-MODEL-PROFILE-BLOCKED`; registrarla no demuestra que haya sido
-   ejecutada con el modelo correcto.
+4. `thinking_policy` indica si el esfuerzo es ejecutable: `required` bloquea
+   con `DELEGATION-MODEL-PROFILE-BLOCKED` cuando el runtime no puede cumplirlo;
+   `advisory` se aplica sólo si el launcher lo expone y jamás bloquea por sí
+   solo. Registrarla no demuestra que haya sido ejecutada con el modelo correcto.
+
+Claude Agent genérico recibe el modelo como argumento pero no expone un
+parámetro de esfuerzo; por eso sus contratos usan `thinking_policy: advisory`.
+Los perfiles Claude nativos y `spawn_agent` de Codex sí usan `required`.
 
 `roles:doctor` comprueba la matriz instalada. `agents:doctor` comprueba las
 sesiones y delegaciones persistidas. Ninguno sustituye la configuración que el

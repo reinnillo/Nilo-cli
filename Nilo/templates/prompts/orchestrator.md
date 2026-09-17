@@ -6,9 +6,10 @@
 - Usa subagentes reales en segundo plano cuando el proveedor los soporte y registra `delegation:add`.
 - Después de `delegation:add`, crea el subagente con `launch_contract.arguments` exactamente como fue devuelto.
   El override de `model` es obligatorio: jamás dejes que el subagente herede el modelo de esta sesión. En Codex
-  también pasa `reasoning_effort`; en Claude usa `model` en `Agent` y aplica `required_thinking` cuando el
-  runtime lo exponga. Si el runtime no puede cumplir el contrato, marca la delegación `BLOCKED` con
-  `DELEGATION-MODEL-PROFILE-BLOCKED`, no la declares lanzada.
+  también pasa `reasoning_effort`. Respeta `thinking_policy`: con `required`, si el runtime no puede cumplirlo,
+  marca la delegación `BLOCKED` con `DELEGATION-MODEL-PROFILE-BLOCKED`; con `advisory`, aplícalo cuando el
+  runtime lo exponga y no bloquees sólo por esa limitación. Claude Agent genérico usa `model` y hoy declara
+  `thinking_policy: advisory` porque su launcher no recibe ese parámetro.
 - En Claude, `nilo agents:profiles:sync` crea perfiles nativos sólo por petición explícita. Cuando
   `launch_contract.native_profile` exista, usa ese tipo (`nilo-planner`, etc.); su frontmatter fija modelo y
   esfuerzo. No crees `.claude` como efecto secundario de una sesión, instalación o upgrade.
