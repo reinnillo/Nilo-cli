@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -31,6 +31,27 @@ function unit(id, extra = {}) {
   };
 }
 
+/**
+ * Una unit nacida antes de 5.0.0: en `UNASSIGNED`, sin arbol.
+ *
+ * `work:add` ya no puede producirla, asi que el estado se siembra en disco. Es
+ * exactamente lo que `work:place` existe para migrar, y sin sembrarlo no
+ * quedaria forma de probar la migracion contra el producto real.
+ */
+async function seedLegacyUnit(root, id) {
+  const created = await addAuthorizedWorkItem({ project: root, ...unit(id), ...PLACEMENT, initiativeId: "TRANSITORIA" });
+  const source = join(root, ".Nilo", "work", "queue", "TRANSITORIA", "units");
+  const [file] = await readdir(source);
+  const legacy = join(root, ".Nilo", "work", "queue", "UNASSIGNED", "units");
+  await mkdir(legacy, { recursive: true });
+  await writeFile(join(legacy, file), await readFile(join(source, file)));
+  await rm(join(root, ".Nilo", "work", "queue", "TRANSITORIA"), { recursive: true, force: true });
+  const manifestPath = join(root, ".Nilo", "work", "work-plan.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, initiatives: manifest.initiatives.filter((entry) => entry !== "TRANSITORIA") }, null, 2));
+  return created;
+}
+
 async function tree(root, initiative) {
   return JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", initiative, "initiative.json"), "utf8"));
 }
@@ -41,7 +62,7 @@ test("work:add ubica la unit en la fase, sesión y bloque declarados y crea los 
 
   const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("WORK-001"), ...PLACEMENT });
   assert.equal(created.placement_review.ok, true);
-  assert.deepEqual(created.warnings, [], "una unit bien ubicada no advierte nada");
+  assert.deepEqual(created.placement_review.placement.phase, { id: "IMPLEMENTACION", title: "Implementación" });
 
   const initiative = await tree(root, INITIATIVE);
   const [phase] = initiative.phases;
@@ -105,41 +126,31 @@ test("la ubicación es todo o nada y rechaza ids de relleno y renombrados silenc
   );
 });
 
-test("omitir la ubicación se admite con advertencia y queda registrado", async (t) => {
+test("work:add rechaza una unit sin ubicación y no crea nada", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
 
-  // UNASSIGNED: ni siquiera hay arbol.
-  const loose = await addAuthorizedWorkItem({ project: root, ...unit("WORK-001") });
-  assert.equal(loose.placement_review.ok, false);
-  assert.equal(loose.placement_review.code, "UNIT-PLACEMENT-UNASSIGNED");
-  assert.match(loose.warnings[0], /UNIT-PLACEMENT-REQUIRED/);
-  assert.match(loose.warnings[0], /work:place/);
+  // Sin ubicacion no hay unit. El mensaje lleva la forma exacta del comando:
+  // una regla absoluta que no dice como cumplirse es una pared.
+  await assert.rejects(addAuthorizedWorkItem({ project: root, placed: false, ...unit("WORK-001") }), (error) => {
+    assert.match(error.message, /UNIT-PLACEMENT-REQUIRED/);
+    assert.match(error.message, /--phase PHASE-ID --phase-title TEXT/);
+    return true;
+  });
+  await assert.rejects(getWorkItem(root, "WORK-001"), /Work-item inexistente/);
 
-  // Con initiative pero sin ubicacion: el arbol de relleno, que es exactamente
-  // lo que el planner producia hasta ahora.
-  const bootstrapped = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("WORK-002") });
-  assert.equal(bootstrapped.placement_review.code, "UNIT-PLACEMENT-GENERATED");
-
-  const report = await reviewUnitPlacements(root);
-  assert.equal(report.units, 2);
-  assert.equal(report.unplaced, 2);
-
-  // `work:review` la reporta sin contaminar sus contadores de definicion: la
-  // ubicacion tiene contador propio.
-  const review = await reviewWorkItems(root);
-  const entry = review.reviews.find((row) => row.id === "WORK-001");
-  assert.equal(entry.placement.ok, false);
-  assert.match(entry.placement_warning, /UNIT-PLACEMENT-REQUIRED/);
-  assert.equal(review.unplaced, 2);
-  assert.equal(review.reviews.some((row) => row.advisory.some((line) => line.includes("UNIT-PLACEMENT"))), false,
-    "la ubicacion no se mezcla con el advisory de definicion");
+  // Tampoco basta con la initiative: el arbol de relleno desaparecio.
+  await assert.rejects(
+    addAuthorizedWorkItem({ project: root, placed: false, initiativeId: INITIATIVE, ...unit("WORK-002") }),
+    /UNIT-PLACEMENT-REQUIRED/,
+  );
+  assert.equal((await reviewUnitPlacements(root)).units, 0, "un rechazo no deja units a medias");
 });
 
 test("work:place reubica lo existente, incluso cambiando de initiative", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
-  await addAuthorizedWorkItem({ project: root, ...unit("WORK-001") });
+  await seedLegacyUnit(root, "WORK-001");
   assert.equal((await getWorkItem(root, "WORK-001")).initiative_id, "UNASSIGNED");
 
   const dryRun = await placeAuthorizedWorkItem({ project: root, id: "WORK-001", initiativeId: INITIATIVE, ...PLACEMENT });

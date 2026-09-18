@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths } from "#core/paths";
+import { exists, harnessPaths, restampManagedFile } from "#core/paths";
 import { generatedNodeId, placeUnitInTree } from "#work/unit-placement";
 
 /**
@@ -106,6 +106,11 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
   }
   await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative });
   await writeJsonAtomic(paths.workPlan, manifest);
+  // `work-plan.json` esta en `managed` y desde 5.0.0 crece en cada `work:add`,
+  // porque toda unit nace dentro de una initiative. Sin reestampar, el primer
+  // `work:add` de cualquier proyecto dejaria `validate` avisando deriva para
+  // siempre sobre un fichero que el propio Harness acaba de escribir.
+  await restampManagedFile(root, ".Nilo/work/work-plan.json");
   return id;
 }
 

@@ -22,7 +22,9 @@ async function fixture() {
 test("el workspace se genera del arbol y no crea copias de la unit", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const result = await migrateWorkPlan({ project: data.root });
-  assert.equal(result.plan.initiatives[0].id, "LEGACY-INITIATIVE");
+  // Desde 5.0.0 toda unit nace dentro de una initiative con arbol, asi que el
+  // plan curado existe desde el principio y no hay nada que migrar a LEGACY-*.
+  assert.equal(result.plan.initiatives[0].id, "FIXTURE");
   assert.equal(Object.keys(result.index.units).length, 2);
   // El indice apunta al fichero que ES la unit; no hay markdown espejo.
   const unit = result.index.units["UNIT-ONE"];
@@ -36,7 +38,7 @@ test("work:add registra la initiative y los gates detectan directorios huérfano
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-REGISTERED", goal: "Registrar una initiative verificable con su primera unit",
     risk: "low", readSet: ["src/**"], writeSet: ["src/registered.js"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "INIT-REAL" });
-  assert.equal((await readWorkPlan(data.root)).initiatives[0].id, "INIT-REAL");
+  assert.ok((await readWorkPlan(data.root)).initiatives.some((entry) => entry.id === "INIT-REAL"));
   await assert.rejects(addAuthorizedWorkItem({ project: data.root, id: "UNIT-BAD", goal: "Rechazar initiative inválida antes de crear archivos", risk: "low",
     readSet: ["src/**"], writeSet: ["src/bad.js"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "init-minuscula" }), /initiative debe ser un ID en MAYÚSCULAS/);
   await assert.rejects(access(join(data.root, ".Nilo", "work", "queue", "init-minuscula")));
@@ -54,7 +56,7 @@ test("work:add registra la initiative y los gates detectan directorios huérfano
 
 test("estado del padre se deriva de sus hijos y persiste sólo en la unit", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeAuthorizedWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "UNASSIGNED", title: "Entrega de autenticación", status: "READY", phases: [{ id: "PHASE-ONE", title: "Entrega de autenticación", status: "READY", sessions: [{ id: "SESSION-ONE", title: "Implementación", status: "READY", blocks: [{ id: "BLOCK-ONE", title: "Tokens", status: "READY", units: [
+  await writeAuthorizedWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "FIXTURE", title: "Entrega de autenticación", status: "READY", phases: [{ id: "PHASE-ONE", title: "Entrega de autenticación", status: "READY", sessions: [{ id: "SESSION-ONE", title: "Implementación", status: "READY", blocks: [{ id: "BLOCK-ONE", title: "Tokens", status: "READY", units: [
     { id: "NODE-ONE", title: "Primera unit", status: "READY", work_item_id: "UNIT-ONE" },
     { id: "NODE-TWO", title: "Segunda unit", status: "READY", work_item_id: "UNIT-TWO" },
   ] }] }] }] }] } });

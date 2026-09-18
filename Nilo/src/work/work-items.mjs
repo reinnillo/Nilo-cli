@@ -7,7 +7,7 @@ import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
-import { normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
+import { normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
@@ -220,9 +220,18 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Nilo no esta instalado");
-  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle }, initiativeId);
-  if (placement && !initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase, sesion y bloque viven dentro de una initiative; declara --initiative");
+  // La autoridad va primero, siempre. Quien no puede planificar no tiene por
+  // que enterarse de si su ubicacion era valida: el rechazo por autoridad es
+  // cerrado y no se puede sondear con peticiones bien formadas.
   await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
+  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle }, initiativeId);
+  // 5.0.0: la ubicacion dejo de ser una advertencia. 4.2.0 la admitia omitida
+  // durante una ventana de migracion y sus notas anunciaron que la siguiente
+  // major la rechazaria; esta es. Una unit que nace sin fase, sesion y bloque
+  // reales nace fuera del plan, y el unico gate que lo cazaba -`close`- llegaba
+  // al final, cuando el trabajo ya estaba hecho.
+  if (!placement) throw new Error(requiredPlacementError(initiativeId));
+  if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase, sesion y bloque viven dentro de una initiative; declara --initiative");
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
     schema_version: "1.3.0",
@@ -279,10 +288,12 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
       await rm(path, { force: true });
       throw error;
     }
+    // La ubicacion se verifica leyendo el arbol ya escrito, no confiando en lo
+    // que se pidio: si la insercion no dejo la unit donde dice, esto lo caza
+    // aqui y no tres pasos mas tarde en `close`.
     const placementReview = await reviewUnitPlacement(root, initiative, item.id);
-    const warning = placementWarning(placementReview);
-    return { ...item, definition_review: definition, placement_review: placementReview,
-      warnings: warning ? [warning] : [] };
+    if (!placementReview.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${placementReview.reason}`);
+    return { ...item, definition_review: definition, placement_review: placementReview };
   });
 }
 

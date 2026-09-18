@@ -234,7 +234,22 @@ test("la agrupacion en iniciativas sobrevive al movimiento", async (t) => {
 
 test("upgrade conserva la jerarquia work-plan legacy y detecta una unit alterada", async (t) => {
   const data = await installed("harness-migration-legacy-hierarchy-"); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-LEGACY-HIER", goal: "Conservar jerarquía legacy durante el upgrade", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Respeta fase"], tests: ["node --test"] });
+  // La unit se siembra en disco, no con `work:add`: desde 5.0.0 toda unit nace
+  // dentro de una initiative con arbol curado, y un arbol curado gana sobre el
+  // work-plan legacy. Lo que este test verifica es justo el caso contrario -un
+  // proyecto anterior, sin arbol- asi que fabricarlo con el CLI actual probaria
+  // otra cosa.
+  const legacyUnit = {
+    $schema: "../schema/work-item.schema.json", schema_version: "1.3.0", id: "UNIT-LEGACY-HIER", kind: "general",
+    goal: "Conservar jerarquía legacy durante el upgrade", status: "READY", risk: "low",
+    read_set: ["docs/**"], write_set: ["docs/**"], acceptance: ["Respeta fase"], tests: ["node --test"],
+    relations: [], assigned_role: null, depends_on: [], security: null, human_gate: null,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  };
+  const legacyUnits = join(data.root, ".Nilo", "work", "queue", "UNASSIGNED", "units");
+  await mkdir(legacyUnits, { recursive: true });
+  await writeFile(join(legacyUnits, "unit-legacy-hier.json"), `${JSON.stringify(legacyUnit, null, 2)}
+`);
   const legacy = { schema_version: "1.0.0", phases: [{ id: "PHASE-LEGACY", title: "Fase histórica", status: "READY", sessions: [{ id: "SESSION-LEGACY", title: "Sesión histórica", status: "READY", blocks: [{ id: "BLOCK-LEGACY", title: "Bloque histórico", status: "READY", units: [{ id: "NODE-LEGACY", title: "Unit histórica", status: "READY", work_item_id: "UNIT-LEGACY-HIER" }] }] }] }] };
   await writeFile(join(data.root, ".Nilo", "work-plan.json"), `${JSON.stringify(legacy, null, 2)}
 `);

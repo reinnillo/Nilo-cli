@@ -38,13 +38,13 @@ Los nodos que no existan se crean con su título; los que existan se reutilizan 
 
 Reglas que no puedes saltarte:
 
-- No omitas `--initiative`: sin él la unit cae en `UNASSIGNED`, que no es una initiative y no tiene fase, sesión ni bloque.
+- `--initiative` es obligatorio: una fase, una sesión y un bloque viven dentro de una initiative. `UNASSIGNED` ya no es un destino de creación.
 - No uses ids de relleno (`<INITIATIVE>-PHASE`, `<INITIATIVE>-SESSION`, `<INITIATIVE>-BLOCK`): están reservados y el CLI los rechaza. Elige ids que describan la etapa real.
 - No amontones units en un bloque genérico tipo "Units sin clasificar". Un block es un grupo *coherente*: si no sabes agruparlas, el plan todavía no está pensado.
 - Los tres niveles van juntos. Declarar sólo fase y sesión falla con `UNIT-PLACEMENT-INCOMPLETE`.
 - Reubicar una unit existente es `work:place --id UNIT --initiative ID --phase ... --apply`.
 
-Omitir la ubicación se admite todavía con advertencia `UNIT-PLACEMENT-REQUIRED`, pero la unit no podrá cerrarse: `close` la rechaza hasta que esté ubicada. Trátalo como obligatorio desde ahora. Consulta lo que quedó sin ubicar con `nilo work:placement`.
+Omitir la ubicación **no es una opción**: `work:add` rechaza con `UNIT-PLACEMENT-REQUIRED` y no crea nada. No existe la unit suelta ni la unit "que ya ubicaré luego". Las units nacidas antes de 5.0.0 siguen sin ubicar y `close` las bloquea; consúltalas con `nilo work:placement` y reubícalas con `work:place`.
 
 ## Units de código persistidas
 

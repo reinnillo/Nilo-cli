@@ -246,8 +246,11 @@ test("code:run:start solo acepta el code_unit persistido de un work-item kind=co
     assigned_role: null, depends_on: [], security: null, human_gate: null,
     created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   };
-  await writeFile(join(data.root, ".Nilo", "work", "queue", "UNASSIGNED", "units", "legacy-demo.json"),
-    JSON.stringify(legacy), "utf8");
+  // Una unit anterior a 5.0.0: se siembra en disco porque `work:add` ya no
+  // puede crear una sin ubicacion.
+  const legacyDirectory = join(data.root, ".Nilo", "work", "queue", "UNASSIGNED", "units");
+  await mkdir(legacyDirectory, { recursive: true });
+  await writeFile(join(legacyDirectory, "legacy-demo.json"), JSON.stringify(legacy), "utf8");
   await assert.rejects(() => startCodeRun({ project: data.root, workItemId: "LEGACY-DEMO" }),
     /CODE-RUN-LEGACY-UNIT-REJECTED: LEGACY-DEMO/);
 

@@ -1,4 +1,4 @@
-# Nilo 4.2.0
+# Nilo 5.0.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -22,6 +22,12 @@ entregado por el productor.
 Esta es una migración major: el paquete es `nilo-cli` y el único comando
 distribuido es `nilo`. No hay alias, wrapper ni ruta de transición para la
 identidad anterior.
+
+5.0.0 añade un segundo corte. Toda unit nace en una posición del árbol
+—Initiative → Phase → Session → Block → Unit— y `work:add` rechaza la que no la
+declare. No hay flag de bypass ni modo permisivo. Las units creadas antes
+siguen legibles, pero `close` las bloquea hasta que `work:place` las reubique;
+`work:placement` lista lo que falta.
 
 ## Distribución privada y actualizaciones
 

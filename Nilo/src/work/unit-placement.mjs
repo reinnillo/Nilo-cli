@@ -190,19 +190,32 @@ export async function reviewUnitPlacement(root, initiativeId, workItemId) {
 }
 
 /**
- * La advertencia de esta version es el rechazo de la siguiente.
+ * El rechazo de `work:add`: una unit no puede nacer fuera del plan.
  *
- * Se eligio ventana de migracion en vez de corte inmediato, pero una
- * advertencia que nadie lee no cambia nada: por eso el codigo es estable,
- * viaja en la salida de `work:add` y `work:review`, y `close` ya lo trata como
- * bloqueo. Una unit sin ubicar puede crearse hoy; no puede completarse.
+ * El mensaje lleva la forma exacta del comando porque el unico modo de que una
+ * regla absoluta no sea una pared es que diga como pasarla.
+ */
+export function requiredPlacementError(initiativeId = null) {
+  const initiative = initiativeId ?? "INITIATIVE-ID";
+  return "UNIT-PLACEMENT-REQUIRED: toda unit vive en una posicion del arbol y esa posicion se declara al crearla. "
+    + `Anade: --initiative ${initiative} --phase PHASE-ID --phase-title TEXT --session SESSION-ID `
+    + "--session-title TEXT --block BLOCK-ID --block-title TEXT. "
+    + "Los nodos que falten se crean con su titulo; los que existan se reutilizan por id.";
+}
+
+/**
+ * El diagnostico de lo que ya existe: units nacidas antes de 5.0.0.
+ *
+ * `work:add` ya no puede producirlas, pero el arbol de un proyecto en vuelo
+ * sigue lleno de ellas, y `close` las bloquea. Esto es lo que `work:placement`
+ * y `work:review` muestran para que la migracion sea recorrible.
  */
 export function placementWarning(review) {
   if (review.ok) return null;
   return `UNIT-PLACEMENT-REQUIRED (${review.code}): ${review.reason}. `
     + "Ubicala con work:place --id UNIT --initiative ID --phase ID --phase-title TEXT "
-    + "--session ID --session-title TEXT --block ID --block-title TEXT --apply. "
-    + "Esta version lo admite con advertencia; la siguiente major lo rechaza y close ya lo bloquea.";
+    + "--session ID --session-title TEXT --block BLOCK-ID --block-title TEXT --apply. "
+    + "close rechaza una unit sin ubicar.";
 }
 
 export const unitPlacementConstants = Object.freeze({ kinds: [...KINDS], unplaced_initiative: UNPLACED_INITIATIVE });

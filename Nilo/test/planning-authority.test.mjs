@@ -20,7 +20,9 @@ async function fixture() {
 }
 
 function identity(data, overrides = {}) { return { agentId: "planner-1", claimId: data.claim.claim_id, delegationId: data.delegation.delegation_id, planningContext: "INIT-A", ...overrides }; }
-function unit(data, overrides = {}) { return { project: data.root, id: "UNIT-A", goal: "Implementar una unidad verificable y acotada", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Resultado disponible"], tests: ["node --test"], initiativeId: "INIT-A", ...identity(data), ...overrides }; }
+function unit(data, overrides = {}) { return { project: data.root, id: "UNIT-A", goal: "Implementar una unidad verificable y acotada", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Resultado disponible"], tests: ["node --test"], initiativeId: "INIT-A",
+  phase: "PHASE-A", phaseTitle: "Fase A", session: "SESSION-A", sessionTitle: "Sesión A", block: "BLOCK-A", blockTitle: "Bloque A",
+  ...identity(data), ...overrides }; }
 
 test("sólo planner delegado con claim activo puede crear unit y plan", async (t) => {
   const data = await fixture(); t.after(data.cleanup);

@@ -30,13 +30,12 @@ async function withAuthority(project, context, operation) {
 }
 
 /**
- * Ubicacion explicita, opcional en el helper.
+ * Ubicacion por defecto de los fixtures.
  *
- * El default NO se aplica solo: cambiar la initiative de todo fixture movia los
- * ficheros de directorio y rompia los tests que verifican precisamente el
- * layout del arbol. Cada test que necesita una unit cerrable pide `placed:
- * true`; los demas siguen ejerciendo la ventana de migracion, que es un camino
- * que esta version sigue admitiendo y que tambien hay que probar.
+ * Desde 5.0.0 `work:add` rechaza una unit sin fase, sesion y bloque, asi que un
+ * fixture sin ubicacion ya no describe nada que el producto pueda hacer. El
+ * default se aplica solo cuando el test no declara la suya; los tests que
+ * verifican el rechazo llaman a `addWorkItem` directamente.
  */
 export const FIXTURE_PLACEMENT = Object.freeze({
   initiativeId: "FIXTURE", phase: "FIXTURE-EJECUCION", phaseTitle: "Ejecución",
@@ -45,8 +44,10 @@ export const FIXTURE_PLACEMENT = Object.freeze({
 });
 
 export async function addAuthorizedWorkItem(input) {
-  const { placed = false, ...rest } = input;
-  const value = placed ? { ...FIXTURE_PLACEMENT, ...rest } : rest;
+  const { placed = true, ...rest } = input;
+  // `placed: false` es como un test pide el camino que 5.0.0 rechaza: pasar por
+  // la misma autoridad de planner y llegar a `work:add` sin ubicacion.
+  const value = !placed || rest.phase ? rest : { ...FIXTURE_PLACEMENT, ...rest };
   const context = value.planningContext ?? value.initiativeId ?? "UNASSIGNED";
   return withAuthority(value.project, context, (identity) => addWorkItem({ ...value, ...identity, planningContext: context }));
 }

@@ -1,5 +1,38 @@
 # Notas de release
 
+## 5.0.0
+
+**Cambio incompatible.** `work:add` rechaza una unit sin ubicacion semantica y
+no crea nada. 4.2.0 la admitia omitida durante una ventana de migracion y
+anuncio que la siguiente major la rechazaria; esta es. No hay alias, flag de
+bypass ni modo permisivo.
+
+- Toda unit nace en una posicion del arbol: `--initiative --phase --phase-title
+  --session --session-title --block --block-title` son obligatorios y van
+  juntos. Los nodos que falten se crean con su titulo; los que existan se
+  reutilizan por id. Una ubicacion parcial falla con
+  `UNIT-PLACEMENT-INCOMPLETE` antes de tocar disco.
+- `UNASSIGNED` deja de ser un destino de creacion. Sigue existiendo como
+  lectura para las units nacidas antes de esta version.
+- El rechazo lleva la forma exacta del comando que lo resuelve: una regla
+  absoluta que no dice como cumplirse es una pared.
+- `work:add` verifica la ubicacion releyendo el arbol ya escrito en vez de
+  confiar en lo que se pidio, y falla con `UNIT-PLACEMENT-FAILED` si la unit no
+  quedo donde dice.
+- El prompt del planner declara que omitir la ubicacion no es una opcion. El
+  prompt es advisory; lo vinculante es el CLI.
+
+### Migracion desde 4.x
+
+Las units creadas antes de 5.0.0 siguen sin ubicar y `close` las bloquea con
+`CLOSE-UNIT-PLACEMENT-REQUIRED`. La ruta es:
+
+1. `nilo work:placement` lista lo que falta y por que.
+2. `nilo work:place --id UNIT --initiative ID --phase ID --phase-title TEXT
+   --session ID --session-title TEXT --block ID --block-title TEXT --apply`
+   reubica cada una, moviendo el fichero si cambia de initiative.
+3. `nilo work:review` expone el contador `unplaced` para seguir el avance.
+
 ## 4.2.0
 
 - El planner declara la ubicacion semantica al crear la unit. `work:add` acepta

@@ -1,4 +1,5 @@
-import { access, realpath } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { constants } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -125,4 +126,31 @@ export function harnessPaths(root) {
     recovery: join(harness, "runtime", "recovery"),
     locks: join(harness, "runtime", "locks"),
   };
+}
+
+/**
+ * Reestampa en el manifest el sha256 de un fichero gestionado que el propio
+ * Harness acaba de escribir por su via gobernada.
+ *
+ * `validate` compara cada fichero `managed` contra su sha256 y avisa
+ * `managed modified` cuando difieren. Un fichero que el producto modifica de
+ * forma legitima sin reestampar garantiza ese aviso para siempre, que es
+ * exactamente lo que ya se documento al soltar `index.json` y `snapshot.json`
+ * del manifest.
+ *
+ * Reestampar aqui es lo que distingue un cambio gobernado de una deriva: pasar
+ * por el CLI actualiza la huella, editar el fichero a mano sigue apareciendo
+ * como deriva. Soltarlo del manifest, en cambio, dejaria de detectar ambas.
+ */
+export async function restampManagedFile(root, relativePath) {
+  const paths = harnessPaths(root);
+  if (!(await exists(paths.manifest))) return null;
+  const manifest = await readJson(paths.manifest);
+  const entry = (manifest.managed ?? []).find((candidate) => candidate.path === relativePath);
+  if (!entry) return null;
+  const absolute = underRoot(root, relativePath);
+  if (!(await exists(absolute))) return null;
+  entry.sha256 = sha256(await readFile(absolute));
+  await writeJsonAtomic(paths.manifest, manifest);
+  return entry.sha256;
 }
