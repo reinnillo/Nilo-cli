@@ -1,6 +1,6 @@
 {
   "name": "nilo-cli",
-  "version": "4.1.11",
+  "version": "4.1.12",
   "description": "Nilo gobierna proyectos nuevos, existentes y en producción.",
   "type": "module",
   "imports": {

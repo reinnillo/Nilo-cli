@@ -1,5 +1,25 @@
 # Notas de release
 
+## 4.1.12
+
+- `candidate:isolate` permite auditar un candidato que ya no es HEAD sin mover
+  el HEAD ni la rama del repositorio. Crea un árbol de trabajo desacoplado
+  (`git worktree add --detach`) sobre el commit candidato y enlaza su `.Nilo`
+  al del repositorio principal, de modo que el producto queda en el commit
+  auditado y el estado de gobierno —claims, history, findings, planes,
+  evidencia y recibos— sigue siendo el vigente y único. Todo el carril
+  (`quality:plan`, `quality:approve`, `quality:run`, `audit:create`, `close`)
+  corre ahí con `--project` sin excepción ni flag de bypass: dentro de ese
+  árbol el candidato *es* HEAD.
+- `candidate:list` enumera los aislamientos vivos y `candidate:release` los
+  destruye. La liberación desenlaza `.Nilo` antes de borrar el árbol: un
+  borrado recursivo a través de la junction se habría llevado el estado de
+  gobierno real del repositorio.
+- `QUALITY-HEAD-MISMATCH` y `AUDIT-PLAN-RUN-CANDIDATE-MISMATCH` nombran el
+  commit del plan, el del árbol actual y el comando exacto de aislamiento. Antes
+  eran códigos secos cuya única salida aparente era un `checkout` o un `rebase`
+  sobre el repositorio de trabajo del owner.
+
 ## 4.1.11
 
 - `delegation:add` diferencia un esfuerzo que el launcher puede aplicar de

@@ -38,7 +38,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     if (!(await exists(runAbsolute))) throw new Error(`Quality Plan V2 requiere ejecución: ${runPath}`);
     const run = await readJson(runAbsolute);
     const currentCandidate = candidate(root, head);
-    if (sha256(plan.head) !== sha256(currentCandidate) || sha256(run.candidate) !== sha256(currentCandidate)) throw new Error("AUDIT-PLAN-RUN-CANDIDATE-MISMATCH");
+    if (sha256(plan.head) !== sha256(currentCandidate) || sha256(run.candidate) !== sha256(currentCandidate)) throw new Error(`AUDIT-PLAN-RUN-CANDIDATE-MISMATCH: el plan/run auditan ${plan.head.commit_sha} y este arbol de trabajo esta en ${currentCandidate.commit_sha}. Aisla el candidato sin mover HEAD con `+`nilo candidate:isolate --head ${plan.head.commit_sha} --apply` + ` y repite la auditoria con --project sobre la ruta devuelta.`);
     if (run.binding_unchanged !== true || run.agent_id !== auditorAgent) throw new Error("AUDIT-RUN-IDENTITY-OR-BINDING-MISMATCH");
     if (run.role !== "auditor" || run.work_item_id !== id || run.quality_plan_sha256 !== sha256(await readFile(planAbsolute))) {
       throw new Error("Ejecución de quality plan no pertenece a este auditor/candidato");

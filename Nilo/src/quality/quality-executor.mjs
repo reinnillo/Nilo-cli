@@ -165,7 +165,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const plan = await readJson(underRoot(root, planPath));
   if (plan.schema_version !== "2.0.0") throw new Error("quality:run requiere Quality Plan V2");
   if (plan.status !== "READY" || plan.missing_required_categories?.length) throw new Error("QUALITY-CONFIGURATION-REQUIRED");
-  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error("QUALITY-HEAD-MISMATCH");
+  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y este arbol de trabajo esta en ${candidate(root).commit_sha}. Aisla el candidato sin mover HEAD con `+`nilo candidate:isolate --head ${plan.head.commit_sha} --apply` + ` y repite la operacion con --project sobre la ruta devuelta.`);
   const observedBinding = gitBinding(root);
   if (typeof runId !== "string" || !runId.trim()) throw new Error("quality:run requiere --run-id");
   if (role !== "auditor" && additionalJustifications.length) throw new Error("Sólo Auditor puede solicitar validaciones adicionales");

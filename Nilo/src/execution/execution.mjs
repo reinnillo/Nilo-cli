@@ -653,7 +653,7 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const plan = JSON.parse(planBytes.toString("utf8"));
   await requireExecutionClaim(root, plan.work_item_id, { claimId, owner });
   if (plan.status !== "READY") throw new Error("QUALITY-CONFIGURATION-REQUIRED");
-  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error("QUALITY-HEAD-MISMATCH");
+  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y este arbol de trabajo esta en ${candidate(root).commit_sha}. Aisla el candidato sin mover HEAD con `+`nilo candidate:isolate --head ${plan.head.commit_sha} --apply` + ` y repite la operacion con --project sobre la ruta devuelta.`);
   const operations = [];
   const workspaceGraph = await buildWorkspaceGraph(root);
   for (const validation of validationsInPlan(plan)) {

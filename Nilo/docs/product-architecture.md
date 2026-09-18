@@ -35,6 +35,8 @@ Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pr
 
 El developer trabaja sobre un candidato persistido. Toda `kind: code` que registra una entrega, incluso por `history:record`, entra en `AWAITING_AUDIT`; el auditor evalúa ese mismo candidato dentro de un alcance y rondas registrados. Si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
 
+Calidad, auditoría y cierre comparan el candidato del plan contra el HEAD del árbol donde corren, porque las validaciones ejecutan comandos sobre el árbol de trabajo: una evidencia firmada sobre un commit distinto del que está en disco no prueba nada sobre ese commit. Cuando caen commits ajenos encima del candidato, `candidate:isolate --head SHA --apply` crea un árbol de trabajo desacoplado sobre ese commit y enlaza su `.Nilo` al del repositorio principal; el carril entero corre ahí con `--project`. El HEAD y la rama del repositorio no se mueven y no se reescribe ningún objeto: Nilo no exige un `checkout` ni un `rebase` como precio de su propia auditoría. `candidate:list` enumera los aislamientos vivos y `candidate:release` los destruye, desenlazando el gobierno antes de borrar el árbol.
+
 Un `RELATED-FOLLOW-UP` conserva su hallazgo abierto en la unit fuente y enlaza una unit destino responsable. Si la relación bidireccional sigue íntegra y el destino llega a `DONE`, el drift de la evidencia histórica se conserva como warning: el cambio puede ser la corrección esperada. No relaja findings directos, evidencia de resolución ni relaciones incompletas.
 
 ## Claims y autoridad temporal

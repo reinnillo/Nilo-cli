@@ -23,6 +23,7 @@ import { createSecurityAuthorization, verifySecurityAuthorization } from "#gover
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
+import { isolateCandidate, listCandidateIsolations, releaseCandidateIsolation } from "#quality/candidate-isolation";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
@@ -97,6 +98,11 @@ Uso:
     [--coverage-receipt PATH --coverage-requires CONTADOR=N] --apply
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
+  nilo candidate:isolate --head SHA [--project PATH] --apply
+    Crea un arbol de trabajo aislado sobre el commit candidato sin mover HEAD ni la rama.
+    Corre el resto del carril con --project sobre la ruta devuelta.
+  nilo candidate:list [--project PATH]
+  nilo candidate:release --head SHA [--project PATH] [--force] --apply
   nilo knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
   nilo knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
   nilo knowledge:share --file PATH --title TEXT [--global] [--kind KIND] [--project PATH]
@@ -207,6 +213,7 @@ function parseArgs(args) {
     else if (arg === "--non-interactive") options.nonInteractive = true;
     else if (arg === "--json") options.json = true;
     else if (arg === "--apply") options.apply = true;
+    else if (arg === "--force") options.force = true;
     else if (arg === "--project") options.project = args[++index];
     else if (arg === "--prefix") options.prefix = args[++index];
     else if (arg === "--plan") options.plan = args[++index];
@@ -714,6 +721,12 @@ export async function runCli(args) {
   if (command === "quality:validation:add") { printJson(await addQualityValidation(options)); return; }
 
   if (command === "quality:validation:remove") { printJson(await removeQualityValidation(options)); return; }
+
+  if (command === "candidate:isolate") { printJson(await isolateCandidate(options)); return; }
+
+  if (command === "candidate:list") { printJson(await listCandidateIsolations(options)); return; }
+
+  if (command === "candidate:release") { printJson(await releaseCandidateIsolation(options)); return; }
 
   if (command === "quality:doctor") {
     const report = await qualityDoctor(options.project);
