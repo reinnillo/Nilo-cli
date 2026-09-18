@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertObject, assertString, assertStringArray, readJson, writeJsonAtomic } from "#core/json";
@@ -7,6 +7,7 @@ import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
+import { normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
@@ -214,10 +215,13 @@ export function validateWorkItem(value) {
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit,
+  phase, phaseTitle, session, sessionTitle, block, blockTitle,
   agentId, claimId, delegationId, planningContext = initiativeId ?? DEFAULT_INITIATIVE }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Nilo no esta instalado");
+  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle }, initiativeId);
+  if (placement && !initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase, sesion y bloque viven dentro de una initiative; declara --initiative");
   await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
@@ -265,9 +269,81 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
     const path = join(directory, unitFileName(item.id, taken));
     await writeJsonAtomic(path, item);
-    if (initiative !== DEFAULT_INITIATIVE) await registerInitiativeUnit(root, initiative, item);
-    return { ...item, definition_review: definition };
+    // Una ubicacion que el arbol rechaza -un titulo que falta, un renombrado
+    // silencioso- no puede dejar la unit persistida sin nodo que la contenga:
+    // seria una unit huerfana, invisible para el plan y para `work:placement`,
+    // y el siguiente intento chocaria con "el work-item ya existe".
+    try {
+      if (initiative !== DEFAULT_INITIATIVE) await registerInitiativeUnit(root, initiative, item, placement);
+    } catch (error) {
+      await rm(path, { force: true });
+      throw error;
+    }
+    const placementReview = await reviewUnitPlacement(root, initiative, item.id);
+    const warning = placementWarning(placementReview);
+    return { ...item, definition_review: definition, placement_review: placementReview,
+      warnings: warning ? [warning] : [] };
   });
+}
+
+/**
+ * Reubica una unit existente en una fase, sesion y bloque reales.
+ *
+ * Es la salida para lo que ya existe: units en `UNASSIGNED` sin arbol y units
+ * apiladas en el bloque de relleno. Mover una unit es planificacion, asi que
+ * exige la misma autoridad de planner que crearla; nadie mas puede recolocar
+ * el trabajo de un plan.
+ *
+ * Cuando la unit cambia de initiative, su fichero se mueve de directorio y se
+ * retira del arbol anterior: dos arboles que declaran la misma unit dejarian el
+ * plan sin una respuesta unica a donde vive.
+ */
+export async function placeWorkItem({ project = ".", id, initiativeId, phase, phaseTitle, session, sessionTitle, block, blockTitle,
+  apply = false, agentId, claimId, delegationId, planningContext = initiativeId }) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle }, initiativeId);
+  if (!placement) throw new Error("UNIT-PLACEMENT-REQUIRED: work:place exige --phase, --session y --block");
+  if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: work:place exige --initiative");
+  const current = await getWorkItem(root, id);
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
+  const from = current.initiative_id;
+  if (!apply) {
+    return { schema_version: "1.0.0", applied: false, id, from_initiative: from, to_initiative: initiativeId, placement,
+      note: "work:place requiere --apply" };
+  }
+  return withLock(paths.locks, "control", async () => {
+    if (from !== initiativeId) {
+      const previous = await readInitiativeTree(root, from);
+      if (previous) {
+        removeUnitFromTree(previous.tree, id);
+        await writeInitiativeTree(previous.path, previous.tree);
+      }
+      const directory = await ensureInitiative(root, initiativeId);
+      const locations = await unitLocations(root);
+      const taken = new Set([...locations.values()].filter((entry) => entry.item.id !== id).map((entry) => entry.file.replace(/\.json$/, "")));
+      const destination = join(directory, unitFileName(id, taken));
+      await writeJsonAtomic(destination, current.item);
+      await rm(current.path, { force: true });
+    }
+    await registerInitiativeUnit(root, initiativeId, current.item, placement);
+    const review = await reviewUnitPlacement(root, initiativeId, id);
+    if (!review.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${review.reason}`);
+    return { schema_version: "1.0.0", applied: true, id, from_initiative: from, to_initiative: initiativeId, placement: review.placement };
+  });
+}
+
+/** Units que todavia no viven en una fase, sesion y bloque reales. */
+export async function reviewUnitPlacements(project = ".") {
+  const root = await resolveProject(project);
+  const entries = [];
+  for (const location of (await unitLocations(root)).values()) {
+    const review = await reviewUnitPlacement(root, location.initiative_id, location.item.id);
+    entries.push({ id: location.item.id, initiative_id: location.initiative_id, status: location.item.status,
+      ...review, warning: placementWarning(review) });
+  }
+  entries.sort((left, right) => left.id.localeCompare(right.id));
+  return { schema_version: "1.0.0", units: entries.length, unplaced: entries.filter((entry) => !entry.ok).length, placements: entries };
 }
 
 export async function listWorkItems(project = ".") {
@@ -311,18 +387,29 @@ export async function reviewWorkItems(project = ".") {
   const items = await listWorkItems(root);
   const initiativeReport = await unregisteredInitiatives(root);
   const locations = await unitLocations(root);
-  const reviewed = items.map((item) => {
+  const reviewed = [];
+  for (const item of items) {
     const review = addOversizeSignals(reviewUnitDefinition(item), item);
     const initiative = locations.get(item.id)?.initiative_id;
     const missing = initiativeReport.unregistered.includes(initiative);
-    return missing ? { ...review, id: item.id, status: item.status, ok: false,
-      blocking: [...review.blocking, `initiative no registrada: ${initiative}`] } : { id: item.id, status: item.status, ...review };
-  });
+    // La ubicacion viaja en cada fila y en un contador propio, pero NO se
+    // mezcla con `advisory`: ese contador mide la definicion de la unit y
+    // significa lo mismo que antes de esta version. Confundir las dos cosas
+    // convertiria cada proyecto en migracion en un informe lleno de ruido y
+    // dejaria `clean` sin querer decir nada. La ubicacion tiene su propia
+    // superficie -`work:placement`- y su propio bloqueo -`close`-.
+    const placement = await reviewUnitPlacement(root, initiative, item.id);
+    const base = missing
+      ? { ...review, id: item.id, status: item.status, ok: false, blocking: [...review.blocking, `initiative no registrada: ${initiative}`] }
+      : { id: item.id, status: item.status, ...review };
+    reviewed.push({ ...base, placement, placement_warning: placementWarning(placement) });
+  }
   return {
     schema_version: "1.0.0",
     units: reviewed.length,
     blocking: reviewed.filter((entry) => !entry.ok).length,
     advisory_only: reviewed.filter((entry) => entry.ok && entry.advisory.length).length,
+    unplaced: reviewed.filter((entry) => !entry.placement.ok).length,
     clean: reviewed.filter((entry) => entry.ok && !entry.advisory.length).length,
     reviews: reviewed.sort((left, right) => left.id.localeCompare(right.id)),
   };

@@ -4,6 +4,7 @@ import { candidate, dirtyPaths } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
+import { placementWarning, reviewUnitPlacement } from "#work/unit-placement";
 import { listClaims, releaseClaim } from "#work/claims";
 import { verifyAuditReceipt } from "#governance/audit";
 import { recordHistory } from "#work/history";
@@ -33,11 +34,16 @@ async function currentSnapshot(root, id) {
 export async function prepareClose({ project = ".", id, claimId, owner, auditReceipt = null }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  const { item } = await getWorkItem(root, id);
+  const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
   if (item.status !== "AWAITING_ORCHESTRATOR") throw new Error(`${id} no esta AWAITING_ORCHESTRATOR`);
   const claim = (await listClaims(root)).find((entry) => entry.work_item_id === id);
   if (!claim || claim.claim_id !== claimId || claim.owner !== owner) throw new Error("Close requiere claim activo del orquestador");
   if (item.human_gate) throw new Error(`Human gate pendiente: ${item.human_gate}`);
+  // La ventana de migracion es para crear, no para completar. Una unit que
+  // nunca se ubico en una fase, sesion y bloque reales no puede llegar a DONE:
+  // cerrarla daria por terminado un trabajo que el plan no sabe donde ocurrio.
+  const placement = await reviewUnitPlacement(root, initiativeId, id);
+  if (!placement.ok) throw new Error(`CLOSE-UNIT-PLACEMENT-REQUIRED: ${placementWarning(placement)}`);
   const findingReport = await verifyFindings(root, id);
   if (!findingReport.ok) throw new Error(`Cierre rechazado por findings: ${findingReport.errors.join("; ")}`);
   const findings = [];

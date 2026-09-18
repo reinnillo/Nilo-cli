@@ -1,6 +1,6 @@
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimPlanningContext } from "#work/claims";
-import { addWorkItem, correctWorkItemRisk, getWorkItem, updateWorkItem } from "#work/work-items";
+import { addWorkItem, correctWorkItemRisk, getWorkItem, placeWorkItem, updateWorkItem } from "#work/work-items";
 import { writeWorkPlan } from "#work/work-plan";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,9 +29,31 @@ async function withAuthority(project, context, operation) {
   finally { await rm(join(harnessPaths(project).claims, `planning-${claim.claim_id}.json`), { force: true }); }
 }
 
+/**
+ * Ubicacion explicita, opcional en el helper.
+ *
+ * El default NO se aplica solo: cambiar la initiative de todo fixture movia los
+ * ficheros de directorio y rompia los tests que verifican precisamente el
+ * layout del arbol. Cada test que necesita una unit cerrable pide `placed:
+ * true`; los demas siguen ejerciendo la ventana de migracion, que es un camino
+ * que esta version sigue admitiendo y que tambien hay que probar.
+ */
+export const FIXTURE_PLACEMENT = Object.freeze({
+  initiativeId: "FIXTURE", phase: "FIXTURE-EJECUCION", phaseTitle: "Ejecución",
+  session: "FIXTURE-TRAMO", sessionTitle: "Tramo de prueba",
+  block: "FIXTURE-BLOQUE", blockTitle: "Bloque de prueba",
+});
+
 export async function addAuthorizedWorkItem(input) {
+  const { placed = false, ...rest } = input;
+  const value = placed ? { ...FIXTURE_PLACEMENT, ...rest } : rest;
+  const context = value.planningContext ?? value.initiativeId ?? "UNASSIGNED";
+  return withAuthority(value.project, context, (identity) => addWorkItem({ ...value, ...identity, planningContext: context }));
+}
+
+export async function placeAuthorizedWorkItem(input) {
   const context = input.planningContext ?? input.initiativeId ?? "UNASSIGNED";
-  return withAuthority(input.project, context, (identity) => addWorkItem({ ...input, ...identity, planningContext: context }));
+  return withAuthority(input.project, context, (identity) => placeWorkItem({ ...input, ...identity, planningContext: context }));
 }
 
 export async function writeAuthorizedWorkPlan(input) {

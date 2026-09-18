@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
+import { generatedNodeId, placeUnitInTree } from "#work/unit-placement";
 
 /**
  * Almacenamiento de units.
@@ -31,10 +32,7 @@ function assertInitiativeId(value) {
   return value;
 }
 
-function nodeId(prefix, value) {
-  const direct = `${value}-${prefix}`;
-  return direct.length <= 80 ? direct : `${prefix}-${sha256(value).slice(0, 16).toUpperCase()}`;
-}
+const nodeId = generatedNodeId;
 
 function bootstrapInitiative(id, item) {
   const phase = nodeId("PHASE", id); const session = nodeId("SESSION", id); const block = nodeId("BLOCK", id);
@@ -79,8 +77,15 @@ export function initiativeDirectory(root, initiativeId) {
   return join(harnessPaths(root).queue, initiativeId);
 }
 
-/** Registra una iniciativa y una unit nueva con un árbol bootstrap editable. */
-export async function registerInitiativeUnit(root, initiativeId, item) {
+/**
+ * Registra una iniciativa y ubica la unit en su árbol.
+ *
+ * Con `placement` la unit aterriza en la fase, sesión y bloque declarados y los
+ * nodos que falten se crean. Sin él se conserva el árbol de relleno, que es la
+ * forma que esta versión sigue aceptando con advertencia y que la siguiente
+ * major rechaza: ver `unit-placement.mjs`.
+ */
+export async function registerInitiativeUnit(root, initiativeId, item, placement = null) {
   const id = assertInitiativeId(initiativeId); const paths = harnessPaths(root);
   let manifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] };
   if (await exists(paths.workPlan)) manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
@@ -91,9 +96,12 @@ export async function registerInitiativeUnit(root, initiativeId, item) {
   let initiative;
   if (manifest.initiatives.includes(id)) {
     if (!(await exists(path))) throw new Error(`initiative registrada sin initiative.json: ${id}`);
-    initiative = appendBootstrapUnit(JSON.parse(await readFile(path, "utf8")), item);
+    const current = JSON.parse(await readFile(path, "utf8"));
+    initiative = placement ? placeUnitInTree(current, item, placement) : appendBootstrapUnit(current, item);
   } else {
-    initiative = bootstrapInitiative(id, item);
+    initiative = placement
+      ? placeUnitInTree({ id, title: `Iniciativa ${id}`, status: "READY", phases: [] }, item, placement)
+      : bootstrapInitiative(id, item);
     manifest = { ...manifest, initiatives: [...manifest.initiatives, id].sort() };
   }
   await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative });

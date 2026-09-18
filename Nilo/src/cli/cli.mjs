@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, correctWorkItemRisk, listWorkItems, reportWorkDefinition, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, correctWorkItemRisk, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -63,11 +63,19 @@ Uso:
   nilo context [--project PATH]
   nilo generate [--project PATH]
   nilo work:add --id ID --goal TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--initiative ID] [--risk LEVEL] [--read PATH] [--write PATH]
+    Ubicacion obligatoria del modelo: --initiative ID --phase ID --phase-title TEXT --session ID
+    --session-title TEXT --block ID --block-title TEXT. Los nodos que falten se crean con su titulo.
+    Omitirla se admite con advertencia UNIT-PLACEMENT-REQUIRED; close ya la rechaza.
     [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
     [--accept TEXT] [--test COMMAND]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   nilo work:list [--project PATH]
+  nilo work:place --id ID --initiative ID --phase ID [--phase-title TEXT] --session ID [--session-title TEXT]
+    --block ID [--block-title TEXT] --agent-id ID --claim-id UUID --delegation-id UUID --apply
+    Reubica una unit existente en una fase, sesion y bloque reales.
+  nilo work:placement [--project PATH]
+    Lista las units que todavia no viven en una fase, sesion y bloque reales.
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
   nilo project:explore [--project PATH] [--record]
@@ -236,6 +244,12 @@ function parseArgs(args) {
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--planning-context") options.planningContext = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
+    else if (arg === "--phase") options.phase = args[++index];
+    else if (arg === "--phase-title") options.phaseTitle = args[++index];
+    else if (arg === "--session") options.session = args[++index];
+    else if (arg === "--session-title") options.sessionTitle = args[++index];
+    else if (arg === "--block") options.block = args[++index];
+    else if (arg === "--block-title") options.blockTitle = args[++index];
     else if (arg === "--need") options.need = args[++index];
     else if (arg === "--version") options.version = args[++index];
     else if (arg === "--permission") options.permissions.push(args[++index]);
@@ -622,6 +636,15 @@ export async function runCli(args) {
       claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext }));
     return;
   }
+
+  if (command === "work:place") {
+    const result = await placeWorkItem(options);
+    if (result.applied) await generateCurrent(options.project);
+    printJson(result);
+    return;
+  }
+
+  if (command === "work:placement") { printJson(await reviewUnitPlacements(options.project)); return; }
 
   if (command === "work:review") {
     printJson(await reviewWorkItems(options.project));

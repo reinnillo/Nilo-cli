@@ -59,7 +59,7 @@ async function fixture(name = "runtime") {
 }
 
 async function add(root, id, writeSet, risk = "high") {
-  const item = await addAuthorizedWorkItem({
+  const item = await addAuthorizedWorkItem({ placed: true,
     project: root,
     id,
     goal: `Implementar el objetivo verificable de ${id}`,
@@ -106,7 +106,7 @@ test("ecosystem permite sets entre proyectos pero nunca salir del ecosistema", a
   await mkdir(join(parent, "auth-service"));
   await initializeKnowledge({ project: parent, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
   await applyInstallPlan(await buildInstallPlan({ project, name: "Service A", mode: "ecosystem" }));
-  await addAuthorizedWorkItem({
+  await addAuthorizedWorkItem({ placed: true,
     project,
     id: "SERVICE-A-CROSS-SERVICE",
     goal: "Agregar un permiso central sin duplicar autoridad local",
@@ -116,7 +116,7 @@ test("ecosystem permite sets entre proyectos pero nunca salir del ecosistema", a
     acceptance: ["El permiso usa auth-service"],
     tests: ["npm test"],
   });
-  await assert.rejects(() => addAuthorizedWorkItem({
+  await assert.rejects(() => addAuthorizedWorkItem({ placed: true,
     project,
     id: "SERVICE-A-ESCAPE",
     goal: "Intentar una ruta que debe rechazarse fuera del ecosistema",
@@ -192,7 +192,7 @@ test("workflow high risk exige auditor y orquestador", async (t) => {
 
 test("assigned_role restringe implementación pero no auditoría ni cierre", async (t) => {
   const { root, cleanup } = await fixture("assigned-role-phases"); t.after(cleanup);
-  await addAuthorizedWorkItem({ project: root, id: "ROLE-001", goal: "Probar fases con rol asignado", risk: "high",
+  await addAuthorizedWorkItem({ placed: true, project: root, id: "ROLE-001", goal: "Probar fases con rol asignado", risk: "high",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Las fases quedan accesibles"], tests: ["npm test"], assignedRole: "developer" });
   const developer = await claimWorkItem({ project: root, id: "ROLE-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: root, id: "ROLE-001", role: "developer", outcome: "COMPLETED", runId: "role-dev", agentId: "dev" });
@@ -578,7 +578,7 @@ test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => 
 test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (t) => {
   const { root, cleanup } = await fixture("security-passive");
   t.after(cleanup);
-  await assert.rejects(addAuthorizedWorkItem({
+  await assert.rejects(addAuthorizedWorkItem({ placed: true,
     project: root,
     id: "SEC-001",
     goal: "Ejecutar exploracion adversarial controlada",
@@ -589,7 +589,7 @@ test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (
   await assert.rejects(claimWorkItem({
     project: root, id: "WORK-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60,
   }), /no puede reclamar/);
-  await addAuthorizedWorkItem({
+  await addAuthorizedWorkItem({ placed: true,
     project: root,
     id: "SEC-001",
     goal: "Ejecutar exploracion adversarial controlada",
@@ -614,7 +614,7 @@ test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (
 test("prueba activa L5 exige autorizacion explicita vigente", async (t) => {
   const { root, cleanup } = await fixture("security-active");
   t.after(cleanup);
-  await addAuthorizedWorkItem({
+  await addAuthorizedWorkItem({ placed: true,
     project: root,
     id: "SEC-001",
     goal: "Validar webhook en entorno local autorizado",
@@ -677,9 +677,9 @@ test("security-adversary sólo enlaza RELATED-FOLLOW-UP hacia otra unit L5", asy
     rollback: "No hay mutacion; retirar evidencia temporal local",
     safeTest: "node --test",
   };
-  await addAuthorizedWorkItem({ ...securityOptions, id: "SEC-001", goal: "Explorar aislamiento de recursos entre tenants" });
+  await addAuthorizedWorkItem({ placed: true, ...securityOptions, id: "SEC-001", goal: "Explorar aislamiento de recursos entre tenants" });
   await add(root, "WORK-002", ["src/fix/**"], "medium");
-  await addAuthorizedWorkItem({ ...securityOptions, id: "SEC-002", goal: "Corregir hallazgo adversarial de aislamiento" });
+  await addAuthorizedWorkItem({ placed: true, ...securityOptions, id: "SEC-002", goal: "Corregir hallazgo adversarial de aislamiento" });
   await claimWorkItem({ project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60 });
   await mkdir(join(root, ".Nilo", "runtime", "evidence"), { recursive: true });
   await writeFile(join(root, ".Nilo", "runtime", "evidence", "idor.txt"), "reproduccion segura\n", "utf8");
@@ -717,7 +717,7 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
   const base = git(root, ["rev-parse", "HEAD"]);
-  await addAuthorizedWorkItem({
+  await addAuthorizedWorkItem({ placed: true,
     project: root,
     id: "SEC-001",
     goal: "Corregir y recertificar aislamiento entre tenants",

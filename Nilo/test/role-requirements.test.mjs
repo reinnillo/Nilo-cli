@@ -51,7 +51,7 @@ test("las superficies salen del write-set con las reglas del Quality Plan", () =
 
 test("un rol derivado se satisface participando, no declarandose", async (t) => {
   const data = await fixture("participacion"); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-HIGH", goal: "Cambio de riesgo alto sobre el servicio",
+  await addAuthorizedWorkItem({ placed: true, project: data.root, id: "UNIT-HIGH", goal: "Cambio de riesgo alto sobre el servicio",
     risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Sigue funcionando"], tests: ["npm test"] });
   const { item } = await getWorkItem(data.root, "UNIT-HIGH");
   // Antes de que nadie trabaje no hay candidato, y sin candidato no hay nada que
@@ -83,7 +83,7 @@ test("el cierre rechaza una unit l5 que nunca paso por security-adversary", asyn
   // Nada obliga hoy a que security-adversary mire una unit l5: `allowedRole` le
   // permite reclamarla, pero no impide que developer haga el trabajo y el
   // auditor certifique. Asi, un l5 podia cerrarse sin adversario.
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-L5", goal: "Cambio sensible sobre autenticacion",
+  await addAuthorizedWorkItem({ placed: true, project: data.root, id: "UNIT-L5", goal: "Cambio sensible sobre autenticacion",
     risk: "l5", readSet: ["src/auth/**"], writeSet: ["src/auth/**"],
     acceptance: ["La sesion sigue siendo valida"], tests: ["npm test", "npm run test:authz"],
     securityMode: "passive", securityPhase: "discovery", securitySurfaces: ["authentication"],
@@ -114,7 +114,7 @@ test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
   // DONE. Tres cerrojos que se cierran entre si: planner entrega a
   // AWAITING_ORCHESTRATOR, el auditor solo reclama desde AWAITING_AUDIT, y
   // createAuditReceipt exige ademas un evento de developer que no existe.
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-PLAN", goal: "Planificar el corte de la fase siguiente",
+  await addAuthorizedWorkItem({ placed: true, project: data.root, id: "UNIT-PLAN", goal: "Planificar el corte de la fase siguiente",
     risk: "high", readSet: [".Nilo/**"], writeSet: [".Nilo/work/queue"],
     acceptance: ["El plan queda aprobado"], tests: ["npm test"], assignedRole: "planner" });
 
@@ -138,7 +138,7 @@ test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
 
 test("declarar el rol no exime de auditoria si un developer hizo el trabajo", async (t) => {
   const data = await fixture("mixta"); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-MIXTA", goal: "Unit declarada de planificacion con trabajo real",
+  await addAuthorizedWorkItem({ placed: true, project: data.root, id: "UNIT-MIXTA", goal: "Unit declarada de planificacion con trabajo real",
     risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   // La condicion se lee del historial, no de `assigned_role`: si un developer
   // participo, hay candidato y la auditoria se exige igual.

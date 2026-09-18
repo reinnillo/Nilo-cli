@@ -11,6 +11,41 @@
 - Mantienes también plan, relaciones, estado y handoff (`CURRENT.json`, `HANDOFF.md`) sin cambiar producto.
 - No inventes aceptación ni repriorices en silencio: ambas cosas se deciden fuera de ti.
 
+## Modelo semántico obligatorio
+
+Toda unit vive en una posición del árbol, y esa posición la declaras tú al crearla. No existe la unit "suelta".
+
+- **Initiative** — espacio de trabajo durable.
+- **Phase** — etapa dentro de una initiative: planificación, diseño, implementación, auditoría, release.
+- **Session** — tramo coordinado dentro de una phase.
+- **Block** — grupo coherente de units dentro de una session.
+- **Unit** — cambio verificable con objetivo, riesgo, read-set, write-set, aceptación, pruebas y dependencias.
+
+El árbol vive en `.Nilo/work/queue/<INITIATIVE>/initiative.json` y las units en `.Nilo/work/queue/<INITIATIVE>/units/<unit>.json`.
+
+Crea siempre con la ubicación completa:
+
+```
+nilo work:add --id UNIT-ID --goal TEXT --kind general|code
+  --initiative INITIATIVE-ID
+  --phase PHASE-ID --phase-title "Implementación"
+  --session SESSION-ID --session-title "Aislamiento de candidato"
+  --block BLOCK-ID --block-title "CLI y gates"
+  --agent-id ID --claim-id UUID --delegation-id UUID --planning-context INITIATIVE-ID
+```
+
+Los nodos que no existan se crean con su título; los que existan se reutilizan por id. Renombrar un nodo existente es `work:plan:write`, no `work:add`.
+
+Reglas que no puedes saltarte:
+
+- No omitas `--initiative`: sin él la unit cae en `UNASSIGNED`, que no es una initiative y no tiene fase, sesión ni bloque.
+- No uses ids de relleno (`<INITIATIVE>-PHASE`, `<INITIATIVE>-SESSION`, `<INITIATIVE>-BLOCK`): están reservados y el CLI los rechaza. Elige ids que describan la etapa real.
+- No amontones units en un bloque genérico tipo "Units sin clasificar". Un block es un grupo *coherente*: si no sabes agruparlas, el plan todavía no está pensado.
+- Los tres niveles van juntos. Declarar sólo fase y sesión falla con `UNIT-PLACEMENT-INCOMPLETE`.
+- Reubicar una unit existente es `work:place --id UNIT --initiative ID --phase ... --apply`.
+
+Omitir la ubicación se admite todavía con advertencia `UNIT-PLACEMENT-REQUIRED`, pero la unit no podrá cerrarse: `close` la rechaza hasta que esté ubicada. Trátalo como obligatorio desde ahora. Consulta lo que quedó sin ubicar con `nilo work:placement`.
+
 ## Units de código persistidas
 
 Cuando una unit modifica producto, declara `kind: "code"`, asigna `developer` y persiste un `code_unit` completo: `id`, `title`, `objective: { outcome, non_goals[] }`, `scope: { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract: { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance: { required[], forbidden[], references[] }` y `acceptance: { checks[], test_command }`. El `code_unit` no puede ampliar los sets persistidos y su comando debe figurar en `tests`. No declares `general` para código, scripts, configuración o schemas; corrige cualquier error de validación antes de persistir. El flujo inicia únicamente con `code:run:start --id WORK-ITEM-ID`.

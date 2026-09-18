@@ -1,5 +1,42 @@
 # Notas de release
 
+## 4.2.0
+
+- El planner declara la ubicacion semantica al crear la unit. `work:add` acepta
+  `--initiative --phase --phase-title --session --session-title --block
+  --block-title`; los nodos que falten se crean con su titulo y los que existan
+  se reutilizan por id. El modelo Initiative -> Phase -> Session -> Block ->
+  Unit existia en el schema desde 2.2.0 pero nada obligaba a poblarlo: sin
+  `--initiative` la unit caia en `UNASSIGNED` sin arbol, y con `--initiative`
+  se fabricaba un arbol de relleno -"Planificacion inicial" / "Trabajo inicial"
+  / "Units sin clasificar"- donde se apilaba todo. El modelo estaba presente y
+  semanticamente vacio.
+- Omitir la ubicacion se admite todavia con advertencia `UNIT-PLACEMENT-REQUIRED`
+  en la salida de `work:add` y en el advisory de `work:review`. La siguiente
+  major lo rechaza. **`close` ya lo bloquea**: una unit que nunca se ubico en
+  una fase, sesion y bloque reales no puede llegar a DONE.
+- `work:place --id UNIT --initiative ID --phase ... --apply` reubica lo que ya
+  existe, incluso cambiando de initiative: mueve el fichero y lo retira del
+  arbol anterior. `work:placement` lista lo que sigue sin ubicar.
+- Los ids de relleno (`<INITIATIVE>-PHASE`, `-SESSION`, `-BLOCK`) quedan
+  reservados: son la marca de "nadie eligio esto" y declararlos a mano la
+  volveria ambigua. Una ubicacion parcial falla con
+  `UNIT-PLACEMENT-INCOMPLETE` antes de tocar disco, y una ubicacion que el
+  arbol rechaza ya no deja la unit persistida sin nodo que la contenga.
+- El prompt del planner describe el modelo, la forma exacta de `work:add` y las
+  reglas que no puede saltarse. El prompt es advisory; lo vinculante es el CLI.
+- `work:review` reporta la ubicacion en `placement`, `placement_warning` y el
+  contador `unplaced`, pero **no** la mezcla con `advisory`: ese contador mide la
+  definicion de la unit y sigue significando lo mismo que antes.
+
+### Impacto de migracion
+
+Este corte es real para cualquier proyecto en vuelo. Toda unit creada antes de
+4.2.0 esta sin ubicar, asi que `close` la rechaza con
+`CLOSE-UNIT-PLACEMENT-REQUIRED` hasta que pase por `work:place`. Empieza por
+`nilo work:placement` para ver el alcance. En el propio repositorio de Nilo el
+gate bloqueo seis tests a la primera; no es un aviso teorico.
+
 ## 4.1.13
 
 - Un Quality Plan `CONFIGURATION_REQUIRED` explica que le falta. El bloque
