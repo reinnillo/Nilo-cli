@@ -21,6 +21,32 @@
       "required": ["previously_failed", "reusable_evidence", "must_execute"]
     },
     "validation_budget": { "type": "object" },
+    "remediation": {
+      "description": "Null cuando el plan es READY. Cuando no lo es, nombra cada categoria obligatoria sin validacion declarada, la regla que la exige, los ficheros del diff que la disparan y el comando con el que se declara.",
+      "type": ["object", "null"],
+      "required": ["missing_categories", "alternatives", "doctor"],
+      "properties": {
+        "missing_categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["category", "required_by", "triggering_surfaces", "triggering_paths", "declare_with"],
+            "properties": {
+              "category": { "type": "string" },
+              "required_by": {
+                "type": "array",
+                "items": { "type": "object", "required": ["trigger", "reason"] }
+              },
+              "triggering_surfaces": { "type": "array", "items": { "type": "string" } },
+              "triggering_paths": { "type": "array", "items": { "type": "string" } },
+              "declare_with": { "type": "string" }
+            }
+          }
+        },
+        "alternatives": { "type": "array", "items": { "type": "string" } },
+        "doctor": { "type": "string" }
+      }
+    },
     "plan_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
   },
   "$defs": {

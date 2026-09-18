@@ -14,10 +14,30 @@ const COST = Object.freeze({ lint: "low", typecheck: "low", unit: "low", harness
   integration: "medium", coverage: "medium", security: "medium", e2e: "high", visual: "high", a11y: "medium", other: "medium" });
 const DEFAULT_BUDGET_MS = Object.freeze({ docs: 60_000, low: 120_000, medium: 300_000, high: 900_000, critical: null, l5: null });
 
+/**
+ * Riesgo derivado de la ruta. Los patrones se escriben **en minúsculas** a
+ * propósito: la ruta ya viene pasada por `toLowerCase()`.
+ *
+ * `\.Nilo` llevaba la `N` mayúscula del nombre real del directorio y por eso no
+ * casaba nunca contra una ruta ya minusculizada. Un cambio en `.Nilo/` —el
+ * manifiesto, la configuración de calidad, es decir el propio gobierno— caía al
+ * `medium` genérico del final en vez de a `critical`. La dirección del fallo era
+ * la peligrosa: relajaba en silencio los gates del único directorio cuyo diff
+ * decide qué se audita y con qué autoridad.
+ *
+ * Los dos recortes vienen de `scopeRisk` en `#work/unit-definition`, que es la
+ * misma regla aplicada al write-set declarado y que sí recibió el arreglo en su
+ * día. Sin ellos las dos copias se contradecían sobre las mismas rutas: el
+ * definidor de units aceptaba `low` para `.Nilo/docs/**` mientras el plan
+ * derivaba `critical` del mismo cambio. Documentación es documentación viva
+ * donde viva, y `.Nilo/work/**` es estado de plan, no configuración del arnés.
+ */
 function pathRisk(change) {
   const path = change.path.toLowerCase();
   if (change.status === "D" && /(test|spec)/.test(path)) return { level: "critical", reason: "test eliminado" };
-  if (/^(migrations?|database|infra|deploy|\.github\/workflows|harness|\.Nilo)\//.test(path)) return { level: "critical", reason: "datos, infraestructura o gobierno" };
+  if (/^\.nilo\/docs(\/|$)/.test(path)) return { level: "docs", reason: "documentación" };
+  if (/^\.nilo\/work(\/|$)/.test(path)) return { level: "medium", reason: "estado de plan del arnés" };
+  if (/^(migrations?|database|infra|deploy|\.github\/workflows|harness|\.nilo)\//.test(path)) return { level: "critical", reason: "datos, infraestructura o gobierno" };
   if (/(auth|permission|security|secret|payment|billing|tenant)/.test(path)) return { level: "high", reason: "seguridad, autorización o dinero" };
   if (/\.(css|scss|sass|less)$/.test(path)) return { level: "low", reason: "presentación localizada" };
   if (/\.(md|mdx|txt)$/.test(path) || /^docs\//.test(path)) return { level: "docs", reason: "documentación" };
@@ -140,15 +160,87 @@ function selection(validation, surfaces, risk, acceptance, outOfScope = false) {
   return { bucket: "prohibited_unless_justified", reason: "sin relación determinista con el diff o aceptación", trigger: "no-impact-link" };
 }
 
-export function requiredQualityCategories(surfaces, risk, acceptance = []) {
-  const required = new Set(risk === "docs" ? [] : ["unit"]);
+/**
+ * Categorías obligatorias **con su procedencia**.
+ *
+ * La lista pelada de categorías no bastaba para actuar. Un plan
+ * `CONFIGURATION_REQUIRED` decía `missing_required_categories: ["security"]` y
+ * ahí se acababa: ni qué ruta del diff había pedido esa categoría, ni por qué
+ * regla, ni cómo declararla. El operador quedaba adivinando frente a un gate
+ * que no le hablaba, y la salida tentadora era bajar el riesgo hasta que el
+ * gate callara.
+ *
+ * Cada entrada declara el disparador (`trigger`) y las superficies que lo
+ * activaron, para que `remediationFor` pueda señalar los ficheros concretos en
+ * vez de repetir la categoría.
+ */
+export function requiredQualityCategoryReasons(surfaces, risk, acceptance = []) {
   const text = acceptance.join(" ").toLowerCase();
-  if (["high", "critical", "l5"].includes(risk) || surfaces.some((v) => ["data", "contract-api", "shared-behavior"].includes(v))) required.add("integration");
-  if (risk === "l5" || surfaces.some((v) => ["security", "authentication-authorization", "data"].includes(v))) required.add("security");
-  if (surfaces.includes("authentication-authorization") || /e2e|end.to.end/.test(text)) required.add("e2e");
-  if (/visual/.test(text)) required.add("visual");
-  if (/accessib|a11y/.test(text)) required.add("a11y");
-  return [...required].sort();
+  const entries = [];
+  const add = (category, trigger, reason, triggering = []) => entries.push({ category, trigger, reason, surfaces: triggering });
+  const matching = (values) => surfaces.filter((surface) => values.includes(surface));
+  const highRisk = ["high", "critical", "l5"].includes(risk);
+
+  if (risk !== "docs") add("unit", `risk:${risk}`, `todo candidato que no es documentación exige prueba unitaria (riesgo ${risk})`);
+
+  const integrationSurfaces = matching(["data", "contract-api", "shared-behavior"]);
+  if (highRisk) add("integration", `risk:${risk}`, `riesgo ${risk} exige prueba de integración`);
+  if (integrationSurfaces.length) add("integration", "surface", `las superficies ${integrationSurfaces.join(", ")} exigen prueba de integración`, integrationSurfaces);
+
+  const securitySurfaces = matching(["security", "authentication-authorization", "data"]);
+  if (risk === "l5") add("security", "risk:l5", "riesgo l5 exige validación de seguridad");
+  if (securitySurfaces.length) add("security", "surface", `las superficies ${securitySurfaces.join(", ")} exigen validación de seguridad`, securitySurfaces);
+
+  if (surfaces.includes("authentication-authorization")) {
+    add("e2e", "surface", "la superficie authentication-authorization exige regresión end-to-end", ["authentication-authorization"]);
+  }
+  if (/e2e|end.to.end/.test(text)) add("e2e", "acceptance", "la aceptación de la unit pide end-to-end");
+  if (/visual/.test(text)) add("visual", "acceptance", "la aceptación de la unit pide validación visual");
+  if (/accessib|a11y/.test(text)) add("a11y", "acceptance", "la aceptación de la unit pide accesibilidad");
+  return entries;
+}
+
+export function requiredQualityCategories(surfaces, risk, acceptance = []) {
+  return [...new Set(requiredQualityCategoryReasons(surfaces, risk, acceptance).map((entry) => entry.category))].sort();
+}
+
+/**
+ * Qué hacer con un plan que no puede ejecutarse, en el mismo documento firmado.
+ *
+ * Nilo no inventa comandos de prueba —esa sigue siendo una decisión del
+ * proyecto—, así que la plantilla deja el comando como un hueco explícito. Lo
+ * que sí aporta es todo lo que el operador tendría que reconstruir a mano: la
+ * regla que exige la categoría, los ficheros del diff que la dispararon y la
+ * alternativa legítima de corregir un riesgo declarado por encima de su impacto
+ * real.
+ */
+function remediationFor({ missingCategories, reasons, classified, effectiveRisk, declaredRisk, derivedRisk, scope, hasRequired }) {
+  const categories = missingCategories.map((category) => {
+    const why = reasons.filter((entry) => entry.category === category);
+    const triggeringSurfaces = [...new Set(why.flatMap((entry) => entry.surfaces))].sort();
+    const paths = triggeringSurfaces.length
+      ? classified.filter((change) => change.surfaces.some((surface) => triggeringSurfaces.includes(surface)))
+      : classified.filter((change) => change.level === effectiveRisk);
+    return {
+      category,
+      required_by: why.map(({ trigger, reason }) => ({ trigger, reason })),
+      triggering_surfaces: triggeringSurfaces,
+      triggering_paths: [...new Set(paths.map((change) => change.path))].sort(),
+      declare_with: `nilo quality:validation:add --id ${category}-1 --category ${category} --scope ${scope}`
+        + ' --command "<comando real del proyecto>" --apply',
+    };
+  });
+  const alternatives = [];
+  if (!hasRequired && !missingCategories.length) {
+    alternatives.push("Ninguna validación declarada quedó seleccionada como requerida para este diff: "
+      + "revisa el scope de las validaciones con quality:validation:list y quality:doctor.");
+  }
+  if (declaredRisk !== derivedRisk) {
+    alternatives.push(`El riesgo efectivo ${effectiveRisk} sale de max(declarado ${declaredRisk}, derivado ${derivedRisk}). `
+      + "Si el riesgo declarado está por encima del impacto real, corrígelo con work:risk y vuelve a planificar; "
+      + "el derivado sale del diff y no se puede bajar a mano.");
+  }
+  return { missing_categories: categories, alternatives, doctor: "nilo quality:doctor" };
 }
 
 function dependenciesFor(validation, selected) {
@@ -294,8 +386,10 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const buckets = { required: [], recommended: [], prohibited_unless_justified: [] };
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
-  const requiredCategories = requiredQualityCategories(validationSurface, effectiveRisk, item.acceptance);
+  const categoryReasons = requiredQualityCategoryReasons(validationSurface, effectiveRisk, item.acceptance);
+  const requiredCategories = [...new Set(categoryReasons.map((entry) => entry.category))].sort();
   const missingCategories = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
+  const ready = !missingCategories.length && (buckets.required.length || effectiveRisk === "docs");
   const generatedAt = git(root, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
@@ -309,6 +403,11 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
     evidence_context: { environment_fingerprint: environmentFingerprint, platform: `${process.platform}-${process.arch}`, node: process.version },
     ...buckets,
     required_categories: requiredCategories, missing_required_categories: missingCategories,
+    remediation: ready ? null : remediationFor({
+      missingCategories, reasons: categoryReasons, classified, effectiveRisk,
+      declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),
+      hasRequired: Boolean(buckets.required.length),
+    }),
     revalidation: {
       previously_failed: [...new Set((await readTelemetry(root, id)).filter((event) => event.operation_type === "validation" && event.exit_code !== 0).map((event) => event.validation_id))].sort(),
       reusable_evidence: selected.filter((entry) => entry.reuse_candidate).map((entry) => entry.id).sort(),
@@ -316,7 +415,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
     },
     validation_budget: await validationBudget(root, effectiveRisk),
     commands: buckets.required.map((entry) => entry.command),
-    status: !missingCategories.length && (buckets.required.length || effectiveRisk === "docs") ? "READY" : "CONFIGURATION_REQUIRED",
+    status: ready ? "READY" : "CONFIGURATION_REQUIRED",
     generated_at: generatedAt,
   };
   const plan = { ...body, plan_sha256: sha256(body) };

@@ -1,5 +1,25 @@
 # Notas de release
 
+## 4.1.13
+
+- Un Quality Plan `CONFIGURATION_REQUIRED` explica que le falta. El bloque
+  `remediation` viaja dentro del cuerpo firmado y, por cada categoria
+  obligatoria sin validacion declarada, nombra la regla que la exige, las
+  superficies y los ficheros del diff que la disparan, y el comando
+  `quality:validation:add` con el que se declara. `quality:approve` y
+  `quality:run` ya no lanzan un codigo seco: el error lleva ese mismo detalle.
+  Nilo sigue sin inventar comandos de prueba; el hueco del comando es explicito.
+- Cuando el riesgo declarado y el derivado divergen, la remediacion ofrece la
+  correccion por `work:risk` como alternativa legitima y aclara que el derivado
+  sale del diff y no se baja a mano.
+- `pathRisk` vuelve a clasificar `.Nilo/` como `critical`. El patron se compara
+  contra una ruta ya minusculizada y llevaba `\.Nilo` con la `N` mayuscula del
+  nombre real del directorio, asi que no casaba nunca: un cambio en el propio
+  gobierno caia al `medium` generico y relajaba en silencio sus gates. Adopta
+  ademas los dos recortes que `scopeRisk` ya documentaba —`.Nilo/docs/**` es
+  documentacion y `.Nilo/work/**` es estado de plan—, de modo que el definidor
+  de units y el Quality Plan dejan de contradecirse sobre las mismas rutas.
+
 ## 4.1.12
 
 - `candidate:isolate` permite auditar un candidato que ya no es HEAD sin mover

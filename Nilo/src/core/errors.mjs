@@ -4,3 +4,27 @@ export function publicError(code, message = code) {
   error.code = code;
   return error;
 }
+
+/**
+ * `QUALITY-CONFIGURATION-REQUIRED` con la remediación que el plan ya calculó.
+ *
+ * El código seco obligaba a abrir el JSON del plan para descubrir qué faltaba, y
+ * ni siquiera ahí estaba el porqué. Ahora el mensaje nombra las categorías, los
+ * ficheros del diff que las exigen y el comando con el que se declaran.
+ */
+export function configurationRequiredError(plan) {
+  const missing = plan.missing_required_categories ?? [];
+  const remediation = plan.remediation;
+  const lines = [`QUALITY-CONFIGURATION-REQUIRED: el Quality Plan de ${plan.work_item_id} no es ejecutable (status ${plan.status}).`];
+  if (missing.length) lines.push(`Categorias obligatorias sin validacion declarada: ${missing.join(", ")}.`);
+  for (const entry of remediation?.missing_categories ?? []) {
+    const why = entry.required_by.map((reason) => reason.reason).join("; ");
+    const paths = entry.triggering_paths.slice(0, 5).join(", ");
+    lines.push(`  ${entry.category}: ${why}.`
+      + (paths ? ` Disparada por: ${paths}${entry.triggering_paths.length > 5 ? ", ..." : ""}.` : "")
+      + ` Declarala con: ${entry.declare_with}`);
+  }
+  for (const alternative of remediation?.alternatives ?? []) lines.push(`  ${alternative}`);
+  if (!remediation) lines.push("  Vuelve a generar el plan con quality:plan para obtener la remediacion detallada.");
+  return new Error(lines.join("\n"));
+}
