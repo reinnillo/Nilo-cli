@@ -1230,3 +1230,52 @@ test("la auditoría registra la deuda ya encauzada junto a su veredicto", async 
   assert.equal(registradas.length, 1);
   assert.equal(registradas[0].target_work_item_id, "UNIT-DESTINO");
 });
+
+
+// audit:create ya exigía un DIRECT-CANDIDATE para firmar un FAIL. La regla
+// vivía sólo en el carril de gobierno, así que en el ciclo -donde se gastan las
+// rondas- reprobar por deuda de otra unit salía gratis y acercaba la escalación
+// sin que nadie pudiera arreglarlo desde aquí.
+test("con deuda encauzada, reprobar exige nombrar el defecto de este candidato", async (t) => {
+  const data = await fixture("fail-con-deuda"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-DESTINO-FAIL", goal: "Recoger la deuda que deja la unit de código",
+    risk: "medium", readSet: ["src/**"], writeSet: [".Nilo/docs/DEUDA.md"], acceptance: ["queda recogida"], tests: ["node --version"] });
+  await createFinding({ project: data.root, id: documento.unit_id, findingId: "DEUDA-AJENA",
+    classification: "RELATED-FOLLOW-UP", targetId: "UNIT-DESTINO-FAIL",
+    summary: "El módulo vecino sigue exportando la firma antigua y no es alcance de esta unit",
+    causality: "El helper nuevo deja al vecino con dos firmas y la vieja ya no tiene quien la mantenga",
+    paths: ["src/vecino.mjs"], evidence: ["src/base.mjs"] });
+
+  const reprobar = { project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) };
+  await assert.rejects(() => auditRound(reprobar), /CODE-AUDIT-FAIL-REQUIRES-DIRECT-CANDIDATE/);
+  // Y el rechazo no escribe nada: la ronda sigue viva y el presupuesto intacto.
+  const intacto = await readCodeRun(data.root, documento.unit_id);
+  assert.equal(intacto.state, "AUDITING");
+  assert.equal(intacto.round, 1);
+  assert.equal(intacto.rounds.at(-1).audit, null);
+
+  // Declarado el defecto del candidato, el mismo veredicto pasa.
+  await createFinding({ project: data.root, id: documento.unit_id, findingId: "DEFECTO-PROPIO",
+    classification: "DIRECT-CANDIDATE",
+    summary: "normalizar() no cubre la ruta vacía y el criterio de aceptación la exige",
+    causality: "La implementación entra al bucle sin comprobar la cadena vacía",
+    paths: ["src/feature.mjs"], evidence: ["src/base.mjs"] });
+  const auditada = await auditRound(reprobar);
+  assert.equal(auditada.state, "DEVELOPING");
+  assert.equal(auditada.rounds.at(-1).audit.result, "FAIL");
+});
+
+// La regla sólo se activa con deuda encauzada: un FAIL rutinario de la primera
+// ronda no tiene que arrastrar un finding formal que luego habría que resolver
+// con retest antes de cerrar.
+test("sin deuda encauzada un FAIL de ronda no exige finding", async (t) => {
+  const data = await fixture("fail-rutinario"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+  const auditada = await auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
+  assert.equal(auditada.rounds.at(-1).audit.result, "FAIL");
+});

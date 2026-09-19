@@ -901,6 +901,23 @@ async function registeredFollowUps(root, unitId) {
     .map((entry) => ({ finding_id: entry.finding.body.finding_id, target_work_item_id: entry.finding.body.target_work_item_id }));
 }
 
+/**
+ * Defecto declarado de ESTE candidato, abierto y sobre este commit.
+ *
+ * `audit:create` ya exige esto para firmar un veredicto FAIL: un fallo que
+ * nadie ha declarado como defecto del candidato no es un defecto del
+ * candidato. La regla vivía sólo en el carril de gobierno, así que en el
+ * ciclo -que es donde se gastan las rondas- un FAIL se sostenía con cinco
+ * campos de texto y nada más.
+ */
+async function openDirectCandidate(root, unitId) {
+  const findings = await listFindings(root, unitId).catch(() => []);
+  const head = candidate(root);
+  return findings.some((entry) => entry.finding?.body?.classification === "DIRECT-CANDIDATE"
+    && entry.finding.lifecycle?.status === "OPEN"
+    && entry.finding.body.candidate?.commit_sha === head.commit_sha);
+}
+
 function isInfrastructureOrBindingFailure(failures, commands) {
   const evidence = [
     ...failures.flatMap((failure) => [failure.check, failure.expected, failure.observed, failure.evidence, failure.constraint]),
@@ -1054,6 +1071,20 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
   const blocked = !passed && isInfrastructureOrBindingFailure(failures, commands);
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
+
+  // Una deuda con unit responsable no es un defecto de este candidato, y sin
+  // embargo reprobar por ella consume una ronda y acerca la escalación sin que
+  // nadie pueda arreglarlo desde aquí: el trabajo es de otra unit. Cuando el
+  // auditor ya encauzó deuda y además reprueba, tiene que decir qué defecto de
+  // ESTE candidato sostiene el FAIL, con la misma regla que audit:create aplica
+  // al certificar. No se escribe nada: se registra el finding y se repite.
+  if (result === "FAIL" && followUps.length && !(await openDirectCandidate(root, id))) {
+    const encauzada = followUps.map((entry) => entry.finding_id + " -> " + entry.target_work_item_id).join(", ");
+    throw new Error("CODE-AUDIT-FAIL-REQUIRES-DIRECT-CANDIDATE: esta unit ya tiene deuda encauzada en "
+      + encauzada + ". Una deuda con unit responsable no reprueba este candidato. Si además hay un defecto "
+      + "del candidato, regístralo con nilo finding:add --classification DIRECT-CANDIDATE y repite la "
+      + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
+  }
 
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
