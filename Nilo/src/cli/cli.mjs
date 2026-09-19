@@ -39,7 +39,7 @@ import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { validateCodeUnit } from "#execution/code-unit";
+import { reviewCodeUnit } from "#execution/code-unit";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { resolveProject, resolveRepositoryRoot, safeRelativePath, underRoot } from "#core/paths";
@@ -995,7 +995,12 @@ export async function runCli(args) {
   }
 
   if (command === "code:unit:validate") {
-    printJson(validateCodeUnit(await readProjectJson(options.project, options.unit, "unit")));
+    const review = reviewCodeUnit(await readProjectJson(options.project, options.unit, "unit"));
+    if (!review.ok) throw new Error(`CODE-UNIT-INVALID: ${review.errors.join("; ")}`);
+    // La advertencia se imprime con la unit, no en vez de ella: una unit que
+    // nadie puede satisfacer se ve antes de delegarla, no al chocar el
+    // implementador con su propio alcance.
+    printJson({ ...review.unit, warnings: review.warnings });
     return;
   }
 

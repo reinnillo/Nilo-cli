@@ -271,6 +271,63 @@ function reviewAcceptance(acceptance, errors) {
  * Revisa una unit de código sin lanzar. Devuelve la unit normalizada sólo
  * cuando no queda ningún error: media unit normalizada es peor que ninguna.
  */
+/**
+ * Rutas que un texto nombra literalmente.
+ *
+ * Los criterios y las invariantes son prosa, así que en general no se puede
+ * decidir si una unit es cumplible. Lo que sí se puede es leer las rutas que
+ * el propio texto nombra: cuando un criterio dice "tal fichero exporta tal
+ * cosa", esa ruta tiene que estar en el write-set o el criterio pide algo que
+ * la unit se prohíbe a sí misma.
+ */
+const LITERAL_PATH = /(?:^|[\s"'`(\[])((?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8})/g;
+
+/**
+ * Una invariante que nombra una ruta suele estar reforzando la prohibición, no
+ * pidiendo que se toque: "no cambia src/legacy.mjs" dice exactamente lo que el
+ * forbidden_paths ya dice. Avisar ahí sería ruido, y el ruido enseña a ignorar
+ * los avisos.
+ */
+const REINFORCING = /\b(no|sin|nunca|jam[áa]s|ning[úu]n|ninguna)\b/i;
+
+function literalPathsIn(text) {
+  return [...String(text ?? "").matchAll(LITERAL_PATH)].map((match) => match[1].replaceAll("\\", "/"));
+}
+
+/**
+ * Criterios que la unit no puede satisfacer sin salirse de su propio alcance.
+ *
+ * Es advertencia, no error: la heurística lee rutas literales y una unit puede
+ * nombrar legítimamente un fichero que sólo lee. Pero cuando el criterio exige
+ * tocar algo que el write-set no cubre —o que forbidden_paths prohíbe— el
+ * implementador se estrella contra el alcance en la primera ronda, y eso ya
+ * estaba escrito en la unit antes de delegarla.
+ */
+export function unfulfillableExpectations(unit) {
+  const writePaths = unit?.scope?.write_paths ?? [];
+  const forbidden = unit?.scope?.forbidden_paths ?? [];
+  const warnings = [];
+  const sources = [
+    ...(unit?.acceptance?.checks ?? []).map((text) => ["acceptance.checks", text]),
+    ...(unit?.contract?.invariants ?? []).map((text) => ["contract.invariants", text]),
+  ];
+  for (const [field, text] of sources) {
+    if (REINFORCING.test(text)) continue;
+    for (const path of new Set(literalPathsIn(text))) {
+      const prohibida = forbidden.find((pattern) => pathMatchesPattern(path, pattern));
+      if (prohibida) {
+        warnings.push(`${field}: "${text}" exige ${path}, que forbidden_paths prohíbe (${prohibida})`);
+        continue;
+      }
+      if (writePaths.length && !writePaths.some((pattern) => pathMatchesPattern(path, pattern))) {
+        warnings.push(`${field}: "${text}" nombra ${path}, fuera de write_paths (${writePaths.join(", ")}): `
+          + "si el criterio exige cambiarlo, la unit no puede satisfacerlo");
+      }
+    }
+  }
+  return warnings;
+}
+
 export function reviewCodeUnit(value) {
   const errors = [];
   const root = objectAt(value, "", errors);
@@ -298,19 +355,16 @@ export function reviewCodeUnit(value) {
   const acceptance = reviewAcceptance(root.acceptance, errors);
 
   if (errors.length) return { ok: false, errors, unit: null };
-  return {
-    ok: true,
-    errors,
-    unit: {
-      id,
-      title,
-      objective: { outcome, non_goals: nonGoals },
-      scope,
-      contract,
-      implementation_guidance: guidance,
-      acceptance,
-    },
+  const unit = {
+    id,
+    title,
+    objective: { outcome, non_goals: nonGoals },
+    scope,
+    contract,
+    implementation_guidance: guidance,
+    acceptance,
   };
+  return { ok: true, errors, warnings: unfulfillableExpectations(unit), unit };
 }
 
 export function validateCodeUnit(value) {

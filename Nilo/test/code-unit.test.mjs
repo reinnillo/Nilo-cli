@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pathMatchesPattern, reviewCodeUnit, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
+import { pathMatchesPattern, reviewCodeUnit, unfulfillableExpectations, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 
 const valida = () => ({
   id: "CODE-UNIT-EJEMPLO",
@@ -203,4 +203,45 @@ test("** entre barras absorbe cero directorios y sigue distinguiendo * de **", (
   assert.equal(verifyDiffScope(["src/index.mjs"], alcance).ok, true);
   assert.equal(verifyDiffScope(["src/a/b.mjs"], alcance).ok, true);
   assert.equal(verifyDiffScope(["docs/README.md"], alcance).ok, false);
+});
+
+
+// Una unit puede nacer con un criterio que exige tocar algo que ella misma se
+// prohíbe. Nadie lo decía hasta que el implementador se estrellaba contra su
+// propio alcance en la primera ronda, habiendo estado escrito en la unit desde
+// antes de delegarla.
+test("code:unit:validate avisa del criterio que la unit no puede satisfacer", () => {
+  const warnings = unfulfillableExpectations({
+    scope: { write_paths: ["src/**"], forbidden_paths: ["src/legacy.mjs"] },
+    acceptance: { checks: ["La suite test/helper.test.mjs termina en verde", "src/feature.mjs exporta normalizar()"] },
+    contract: { invariants: ["Reescribe src/legacy.mjs para que use el helper"] },
+  });
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /test\/helper\.test\.mjs, fuera de write_paths/);
+  assert.match(warnings[1], /src\/legacy\.mjs, que forbidden_paths prohíbe/);
+});
+
+// El ruido enseña a ignorar los avisos: una invariante que nombra una ruta para
+// decir que no se toca está reforzando la prohibición, no pidiendo tocarla.
+test("una invariante que refuerza la prohibición no genera aviso", () => {
+  assert.deepEqual(unfulfillableExpectations({
+    scope: { write_paths: ["src/**"], forbidden_paths: ["src/legacy.mjs"] },
+    acceptance: { checks: ["src/feature.mjs exporta normalizar()"] },
+    contract: { invariants: ["No cambia src/legacy.mjs", "Sin tocar test/helper.test.mjs"] },
+  }), []);
+});
+
+test("la unit conforme no arrastra advertencias", () => {
+  const review = reviewCodeUnit({
+    id: "CODE-LIMPIA",
+    title: "Anadir el helper de rutas",
+    objective: { outcome: "El helper normaliza las rutas del proyecto", non_goals: ["Tocar el CLI"] },
+    scope: { read_paths: ["src/**"], write_paths: ["src/**"], forbidden_paths: [], max_files_changed: 3 },
+    contract: { inputs: ["Una ruta como texto"], outputs: ["Una funcion normalizar exportada"],
+      invariants: ["No cambia la firma publica del modulo"], edge_cases: ["Ruta vacia"] },
+    implementation_guidance: { required: ["Reutilizar scopedRelativePath"], forbidden: ["Anadir dependencias"], references: ["src/paths.mjs"] },
+    acceptance: { checks: ["src/feature.mjs exporta normalizar()"], test_command: "node --test" },
+  });
+  assert.equal(review.ok, true, review.errors.join("; "));
+  assert.deepEqual(review.warnings, []);
 });
