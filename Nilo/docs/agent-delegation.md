@@ -6,6 +6,29 @@ una delegación sólo es válida si su perfil coincide con esa matriz. El
 orchestrator no debe elegir el modelo por intuición ni permitir que un
 subagente herede el modelo de la conversación padre.
 
+## El tier también depende de la unit
+
+El rol declara su tier de razonamiento y el proveedor declara qué modelo suyo
+sirve ese tier. Eso resolvía bien el código mecánico y mal una entrega cuya
+dificultad no es la complejidad sino la honestidad: separar lo que se ejecutó
+de lo que sólo se leyó. Por eso el tier efectivo se calcula también contra la
+unit que se delega:
+
+- `deliverable: report` sube el tier de ejecución a control. Una unit cuya
+  entrega es juicio escrito no se resuelve en el tier de ejecución.
+- Un riesgo `high`, `critical` o `l5` hace lo mismo.
+- Sólo sube el tier de ejecución: los demás roles ya están en control o por
+  encima, y bajarlos nunca fue la pregunta.
+- El perfil devuelto declara `reasoning_tier_base` y `tier_escalation` cuando
+  subió, así que la decisión es auditable y no una corazonada del orchestrator.
+- El override de rutina de Codex existe para el flujo rutinario y no se aplica a
+  una unit que subió de tier: devolvería el modelo del tier que se acaba de
+  descartar.
+
+`delegation:add` rechaza una delegación que contradiga el perfil resultante, de
+modo que el override tiene que ser de primera clase —declarado en la unit— y no
+algo que se improvise al delegar.
+
 ## Flujo de delegación
 
 1. El orchestrator inicia una sesión con `nilo session:start` e indica el
@@ -52,8 +75,16 @@ Nilo no deja que un agente deduzca el flujo de auditoría a partir de
 Nilo guarda también el evento de historial y mueve la unit a
 `AWAITING_AUDIT`. El auditor puede entonces reclamarla con su claim
 independiente. Un PASS la entrega al orchestrator; un FAIL abre la siguiente
-ronda o bloquea al agotar el presupuesto. Esto evita que el estado detallado
-del code run y el estado de la unit se contradigan.
+ronda o, al agotar el presupuesto, deja la unit en `BLOCKED`, que es
+exactamente el estado desde el que el debugger puede reclamarla. El estado de la
+unit lo escribe el run mientras el ciclo esté abierto, así que los dos no pueden
+contradecirse.
+
+`next` completa ese paso con lo que el comando siguiente va a exigir: el claim
+que falta, la ventana de ejecución vigente —proposal y approval, con sus
+segundos restantes— y, cuando no hay ninguna viva, el comando para planificarla
+y aprobarla. Un agente no debería descubrir al chocar que la aprobación caducó
+mientras el propietario decidía.
 
 Antes de una auditoría, el agente debe ejecutar `nilo quality:doctor`. Cuando
 una unit `high`, `critical` o `l5` no tiene validaciones Quality Plan V2,

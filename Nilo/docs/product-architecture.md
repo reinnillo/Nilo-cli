@@ -37,6 +37,12 @@ Toda unit vive en una posicion del arbol y el planner la declara al crearla: Ini
 
 El developer trabaja sobre un candidato persistido. Toda `kind: code` que registra una entrega, incluso por `history:record`, entra en `AWAITING_AUDIT`; el auditor evalúa ese mismo candidato dentro de un alcance y rondas registrados. Si falla, el debugger abre y registra la corrección. Calidad, auditoría y cierre se atan al commit y actor exactos. Un resultado global ajeno no amplía el candidato de una unit.
 
+El estado del run es la única autoridad sobre el estado de la unit mientras el ciclo esté abierto: `unitStatusForRunState` traduce uno en otro después de cada ronda, y `claim` reconcilia con esa misma tabla antes de decidir quién puede continuar. Mientras esa traducción existió por duplicado —el run por sus transiciones, `history` por una regla propia de ciclos— el run podía escalar con la unit en un estado que ningún rol podía reclamar, y el trabajo se paraba sin nadie que lo siguiera.
+
+Una ronda se mide contra lo que esa ronda cambió, no contra el árbol entero. `code:run:start` guarda una foto del estado sin commitear —ruta y hash— y la renueva al abrir cada ronda y la depuración; el diff descuenta lo que ya estaba ahí y sigue igual, y lo declara en `pre_existing_dirty`. No es un permiso: si la ronda vuelve a tocar ese fichero, el hash cambia y cuenta entero. `close` aplica el mismo criterio y bloquea sólo lo sucio dentro del write-set, porque sin eso el recibo apuntaría a un candidato que no existe en ningún commit; lo de fuera queda como advertencia.
+
+La evidencia se exige en los dos sentidos. Un check en `FAIL` necesita cinco campos sustantivos, y uno en `PASS` necesita `observed` y `evidence`: pedir rigor sólo para reprobar es por donde entra un aprobado que nadie midió. Los `direct_tests` que trae la entrega los escribe el implementador y el arnés no los ejecuta —quedan marcados `verified_by_harness: false`—; cuando declaran el mismo comando que la unit acepta, la auditoría los contrasta contra esa ejecución real y registra la contradicción. Y un veredicto `FAIL` que convive con deuda ya encauzada exige un `DIRECT-CANDIDATE` abierto sobre el candidato, la misma regla que `audit:create` aplica al certificar: una deuda con unit responsable no reprueba este candidato, y reprobar por ella consumía una ronda que nadie podía recuperar desde aquí.
+
 Un Quality Plan que no puede ejecutarse lleva su propia remediación dentro del cuerpo firmado: por cada categoría obligatoria sin validación declarada nombra la regla que la exige, los ficheros del diff que la disparan y el comando `quality:validation:add` con el que se declara; `quality:approve` y `quality:run` propagan ese detalle en vez de un código seco. Nilo no inventa comandos de prueba —esa decisión sigue siendo del proyecto—, pero tampoco deja al operador adivinando frente a un gate mudo cuya salida tentadora era bajar el riesgo hasta que callara. El riesgo derivado del diff y el que exige el definidor de units aplican la misma regla de rutas, incluido `.Nilo/`: gobierno es `critical`, `.Nilo/docs/**` es documentación y `.Nilo/work/**` es estado de plan.
 
 Calidad, auditoría y cierre comparan el candidato del plan contra el HEAD del árbol donde corren, porque las validaciones ejecutan comandos sobre el árbol de trabajo: una evidencia firmada sobre un commit distinto del que está en disco no prueba nada sobre ese commit. Cuando caen commits ajenos encima del candidato, `candidate:isolate --head SHA --apply` crea un árbol de trabajo desacoplado sobre ese commit y enlaza su `.Nilo` al del repositorio principal; el carril entero corre ahí con `--project`. El HEAD y la rama del repositorio no se mueven y no se reescribe ningún objeto: Nilo no exige un `checkout` ni un `rebase` como precio de su propia auditoría. `candidate:list` enumera los aislamientos vivos y `candidate:release` los destruye, desenlazando el gobierno antes de borrar el árbol.
@@ -50,6 +56,16 @@ propietario concretos. `claim:planning` es distinto: reserva un contexto antes
 de que exista una unit, por lo que su identificador `planning-<uuid>` no es un
 ID de work-item. `heartbeat` sólo renueva un claim que sigue vigente y pertenece
 al solicitante; `release` exige esa misma identidad.
+
+El TTL mide cuánto lleva alguien trabajando sin dar señales, y por eso vence:
+un claim que no caduca nunca es uno que nadie puede recuperar. Una unit parada
+porque su propietario todavía no ha decidido no está en esa situación, pero
+desde fuera se veía igual. `await:owner` declara esa espera con su pregunta y
+sólo puede hacerlo quien tiene el claim vivo; mientras siga abierta,
+`next --renew-claim` mantiene el claim del rol que espera, el paso siguiente es
+esperar con la pregunta delante en vez de plantear otra, y `close` se niega a
+cerrar por encima de ella. `await:owner:resolve` registra la decisión junto a su
+pregunta en la propia unit.
 
 Cuando una code unit queda bloqueada y entra en depuración, `code:run:debug`
 exige un claim y una delegación `debugger` del mismo agente. No reutiliza ni
@@ -75,6 +91,14 @@ advisory. Codex usa parámetros explícitos en su llamada de lanzamiento. La ope
 perfiles se documentan en [Delegación de agentes y perfiles de
 proveedor](agent-delegation.md).
 
+El tier de razonamiento no depende sólo del rol: una unit declara qué entrega
+(`deliverable: code|report`) y eso, junto con su riesgo, puede subir el tier del
+rol que la trabaje. Para código mecánico con criterios que el arnés ejecuta, el
+tier de ejecución es el correcto; para una entrega cuya dificultad es separar lo
+ejecutado de lo leído, no lo es. Una unit `kind: code` no admite
+`deliverable: report`: una unit de código se certifica ejecutando su comando de
+aceptación y un informe no se certifica ejecutando nada.
+
 Los gates no trasladan el lenguaje interno del Harness a quien toma la
 decisión. Los prompts de todos los roles contienen un protocolo breve de
 `Decisión`, `Impacto`, `Recomiendo`, `Opciones` y `Si no decides ahora`; los
@@ -82,7 +106,7 @@ doctores detectan si ese protocolo desaparece de un prompt instalado.
 
 ## Ejecución y seguridad
 
-Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. El owner habilita el runner Docker con `nilo quality:runner:configure --image REFERENCIA --apply`; acepta etiqueta, digest o image id de una imagen ya presente en la máquina, consulta a Docker para fijar él mismo la referencia inmutable, verifica las capacidades de aislamiento antes de escribir y restablece usuario no privilegiado, rootfs y workspace de sólo lectura, `no-new-privileges` y `cap-drop ALL`. Cuando esa configuración existe, `quality:run` lo selecciona automáticamente y verifica antes de cada operación la imagen local, red `none` y ausencia de inyección de credenciales. El comando de configuración no construye ni descarga imágenes: si la imagen no está local, el registro se rechaza en el acto con `DOCKER-IMAGE-NOT-FOUND` y no deja configuración escrita. Si Docker no está habilitado, la clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.
+Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La aprobación se liga al candidato commiteado entero y, del estado sin commitear, a la superficie que la unit declara: un fichero ajeno a esa superficie no invalida un permiso que nunca dijo cubrirlo, y cuando algo dentro sí cambia el rechazo nombra la ruta en vez de decir que "el working tree cambió". Una aprobación no se renueva sola —una aprobación que se extiende deja de serlo— pero `next` publica la ventana vigente y sus segundos restantes, para que caduque a la vista y no al chocar. El owner habilita el runner Docker con `nilo quality:runner:configure --image REFERENCIA --apply`; acepta etiqueta, digest o image id de una imagen ya presente en la máquina, consulta a Docker para fijar él mismo la referencia inmutable, verifica las capacidades de aislamiento antes de escribir y restablece usuario no privilegiado, rootfs y workspace de sólo lectura, `no-new-privileges` y `cap-drop ALL`. Cuando esa configuración existe, `quality:run` lo selecciona automáticamente y verifica antes de cada operación la imagen local, red `none` y ausencia de inyección de credenciales. El comando de configuración no construye ni descarga imágenes: si la imagen no está local, el registro se rechaza en el acto con `DOCKER-IMAGE-NOT-FOUND` y no deja configuración escrita. Si Docker no está habilitado, la clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.
 
 La seguridad no promete controlar lo que el entorno no puede imponer. Los logs se acotan y redactan; las credenciales no se copian a recibos ni a feedback. Un hallazgo de seguridad pasa por autorización, evidencia y revisión, no por una ejecución implícita.
 

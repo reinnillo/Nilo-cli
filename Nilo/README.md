@@ -91,6 +91,18 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 - Sin runner verificable, el carril local sólo existe con un grant externo firmado que autorice la operación exacta;
   el recibo declara `network_enforced: false` y `UNVERIFIED`.
 - `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
+  Una ronda se mide contra lo que esa ronda cambió: lo que ya estaba sin commitear al abrirla se declara
+  aparte y no se le imputa a la unit. Agotado el presupuesto, la unit queda donde sólo el debugger puede
+  reclamarla.
+- Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el
+  FAIL. Los `direct_tests` del implementador se guardan como lo que son —declaración que el arnés no
+  ejecutó— y se contrastan con la única ejecución real cuando declaran el mismo comando.
+- Una unit declara `deliverable: code|report`; un informe, o un riesgo alto, sube el tier de razonamiento de
+  quien la trabaje en vez de resolverse siempre por el rol.
+- `await:owner` declara que el trabajo espera una decisión del propietario: esa espera no gasta el TTL del
+  claim, `next` repite la pregunta en vez de plantear otra y `close` no cierra por encima de ella.
+- `agents:hooks:sync --apply` instala los hooks de reanclaje y autoriza por adelantado los comandos del
+  ciclo, para que el flujo no pida permiso paso a paso; los que conceden autoridad quedan fuera.
 - `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
   contexto de planificación y no representa una unit. `nilo claims` muestra
   su `release_id`; usa ese `planning_context` con `heartbeat` o `release`, sin
