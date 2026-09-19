@@ -1,5 +1,85 @@
 # Notas de release
 
+## 5.1.0
+
+Una unit de riesgo alto con el codigo ya escrito y las pruebas pasando no podia
+certificarse: `code:run:audit` moria con `EXTERNAL-AUTHORITY-REQUIRED` y no
+existia salida soportada. El gate sigue cerrado —la CLI en proceso no es una
+frontera de confianza adversarial— pero deja de mentir sobre el, avisa antes de
+trabajar en vez de al certificar, y configurar el aislamiento deja de exigir
+pasos que nadie podia adivinar.
+
+### Cambios de comportamiento
+
+Dos comandos que antes tenian exito ahora fallan. En ambos casos ese exito
+producia algo inservible y el fallo real aparecia mas tarde, con el trabajo ya
+hecho.
+
+- `quality:runner:configure` consulta a Docker antes de escribir. Una imagen que
+  no esta en la maquina se rechaza con `DOCKER-IMAGE-NOT-FOUND` y no deja
+  configuracion; sin Docker, `DOCKER-RUNNER-UNAVAILABLE`. Antes registraba
+  cualquier referencia y el primer chequeo real ocurria al auditar.
+- `execution:approve` rechaza con `EXECUTION-APPROVAL-WINDOW-TOO-SHORT` una
+  approval que naceria con menos de 30 segundos de vida. La approval hereda el
+  `expires_at` de su proposal, asi que una aprobada con retraso por una persona
+  nacia inutilizable y fallaba despues, al ejecutar.
+
+### El aislamiento deja de prometer lo que no concede
+
+- `execution:doctor` anunciaba un carril local degradado que se ejecuta igual y
+  declara `network_enforced=false`. `authorizeOperation` nunca lo concede sin un
+  grant firmado, y la CLI no expone forma de suministrarlo. El diagnostico ahora
+  dice que sin runner verificable no hay veredicto, y devuelve
+  `isolation_verified`. `INSTRUCTIONS.md` repetia la misma promesa.
+- `EXTERNAL-AUTHORITY-REQUIRED` nombra la causa y las dos vias soportadas, y
+  cuando hay runner, la capacidad exacta que no acredita.
+- `quality:doctor` solo miraba las validaciones V2, asi que una unit lo pasaba y
+  moria despues en otro gate. Ahora levanta `EXECUTION-ISOLATION-REQUIRED` antes
+  del trabajo y devuelve `isolation_verified`.
+
+### Configurar el runner
+
+- `quality:runner:configure --image` acepta etiqueta, digest o image id de una
+  imagen ya presente en la maquina, y fija Nilo la referencia inmutable: repo
+  digest si existe, image id para un build local. El invariante se conserva
+  porque quien escribe la referencia es Nilo, nunca el usuario. Nadie calcula un
+  sha256 a mano.
+- Verifica las tres capacidades de aislamiento antes de escribir y reporta
+  `portable: false` cuando fija un image id, que solo existe en esa maquina.
+
+### El agente deja de depender de lo que recuerda
+
+- `nilo next` responde que toca ahora: unit activa, claim, bloqueos y el comando
+  exacto siguiente, calculado del estado persistido y listo para ejecutar. El
+  preflight obligaba a inferir ese paso de la documentacion, y esa inferencia es
+  lo primero que se pierde cuando la sesion crece o se compacta. Una prueba fija
+  el tamano del payload por debajo de 4KB: se reinyecta en cada turno.
+- `nilo agents:hooks:sync` instala hooks de Claude que reinyectan ese estado al
+  abrir sesion —lo que incluye despues de un `/clear`—, en cada turno y antes de
+  compactar, con precedencia explicita sobre lo que el agente crea recordar. Es
+  opt-in como los perfiles de subagente: init y upgrade nunca lo crean, conserva
+  los hooks del propietario y es idempotente.
+- Un hook `PreToolUse` consulta el write_set en el momento del edit, no despues.
+  Pregunta, nunca deniega: ampliar el alcance de una unit es decision del
+  propietario, no efecto secundario de una edicion. `.Nilo/` y `.claude/` quedan
+  fuera del gate.
+- `nilo next --write-path RUTA` expone ese veredicto para cualquier consumidor.
+
+### Presupuesto de contexto
+
+Una sesion compactada pierde precision justo cuando el trabajo ya es largo. El
+hook estima el uso desde el transcript —declarado como estimacion— y `next`
+devuelve `CONTINUE`, `PREPARE-HANDOFF` al 30% y `HAND-OFF-NOW` al 50%. El
+preflight deja de ejecutar nueve diagnosticos y seis documentos en cada turno:
+pasan a apertura, cierre y bloqueo.
+
+### Mensajes y ayuda
+
+- `safeRelativePath` decia "debe permanecer dentro del proyecto" para una ruta
+  absoluta que si estaba dentro del proyecto. La regla es que sea relativa.
+- `execution:plan` documenta `--claim-id`, `--owner` y `--expires-in`, que
+  exigia o aceptaba sin anunciarlos.
+
 ## 5.0.0
 
 **Cambio incompatible.** `work:add` rechaza una unit sin ubicacion semantica y
