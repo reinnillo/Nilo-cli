@@ -1,5 +1,73 @@
 # Notas de release
 
+## 5.4.0
+
+Tres huecos que 5.3.0 dejo abiertos y que se ven juntos en cuanto una unit se
+para a esperarte: el criterio que reprueba por deuda ajena, el claim que vence
+mientras decides y la ventana de ejecucion que caduca sin avisar.
+
+### La regla del FAIL, donde se gastan las rondas
+
+`audit:create` ya rechazaba un veredicto FAIL sin un finding DIRECT-CANDIDATE
+abierto sobre el candidato: un fallo que nadie ha declarado como defecto del
+candidato no es un defecto del candidato. La regla vivia solo en el carril de
+gobierno, asi que en el ciclo -que es donde se consume el presupuesto de
+rondas- un FAIL se sostenia con cinco campos de texto, y reprobar por deuda que
+ya tenia unit responsable salia gratis y acercaba la escalacion sin que nadie
+pudiera arreglarlo desde esa unit.
+
+- `code:run:audit` aplica ahora la misma regla, y solo cuando el FAIL convive
+  con deuda encauzada: un FAIL rutinario de la primera ronda no tiene que
+  arrastrar un finding formal que luego habria que resolver con retest antes de
+  cerrar.
+- El rechazo no escribe nada: la ronda sigue viva y el presupuesto intacto.
+  Se registra el finding y se repite la auditoria.
+
+### Decir que la espera es tuya
+
+El TTL de un claim mide cuanto lleva alguien trabajando sin dar senales, y por
+eso vence: un claim que no caduca nunca es uno que nadie puede recuperar. Pero
+un auditor callado porque espera tu decision y uno callado porque se colgo se
+veian exactamente igual desde fuera, y no habia forma de decirlo a mitad de
+vuelo. `human_gate` no servia: lo declara el planner al definir la unit y es
+campo de planificacion, que quien esta preguntando no tiene.
+
+- `await:owner --id ID --claim-id UUID --owner OWNER --question TEXT` declara la
+  espera. Solo puede hacerlo quien tiene el claim vivo: congelar el reloj de un
+  trabajo ajeno seria una forma barata de bloquearlo.
+- Mientras siga abierta, `next --renew-claim` mantiene vivo el claim de
+  cualquier rol -5.3.0 solo cubria al orquestador-, el paso siguiente es esperar
+  con la pregunta delante en vez de volver a plantearla, y `close` se niega a
+  cerrar por encima de ella.
+- `await:owner:resolve` registra la decision junto a su pregunta y reanuda el
+  trabajo. Queda en la unit: es la prueba de por que el trabajo siguio por donde
+  siguio, y ese motivo suele sobrevivir a la unit.
+
+### Ver venir la ventana de ejecucion
+
+`code:run:audit` ejecuta la aceptacion por el gate, asi que sin aprobacion viva
+no hay veredicto posible. Se descubria al chocar, con una ronda ya gastada en la
+ida y vuelta.
+
+- `next` incluye la ventana de ejecucion de la unit -proposal y approval, con
+  sus segundos restantes-. Sin ninguna viva, el paso siguiente es planificarla y
+  aprobarla, con el comando que la unit declara y un `--expires-in` que da
+  margen a una respuesta humana.
+- Con la ventana viva, el paso de auditar lleva ya las dos rutas exactas que
+  `code:run:audit` exige.
+- Lo que no cambia: una aprobacion no se renueva sola. Una aprobacion que se
+  extiende deja de ser una aprobacion; lo que se puede hacer es verla venir.
+
+### Cambios de comportamiento
+
+- Con deuda `RELATED-FOLLOW-UP` registrada, `code:run:audit` rechaza un
+  veredicto FAIL que no tenga un `DIRECT-CANDIDATE` abierto sobre el candidato
+  (`CODE-AUDIT-FAIL-REQUIRES-DIRECT-CANDIDATE`).
+- `close:prepare` rechaza una unit con una pregunta abierta
+  (`CLOSE-OWNER-DECISION-PENDING`).
+- El work-item admite `awaiting_owner` y `owner_decisions`; las units anteriores
+  no los traen y siguen siendo validas.
+
 ## 5.3.0
 
 Siete defectos de la misma familia que el runner de Docker y la escalación al
