@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "#install/install";
 import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "#agents/agents";
-import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
+import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, effectiveReasoningTier, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
 import { addWorkItem, getWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { recordHistory } from "#work/history";
@@ -331,4 +331,40 @@ test("architect entrega una propuesta al orchestrator, nunca a auditoría", asyn
   // candidato, así que vuelve al propietario.
   assert.equal(item.status, "AWAITING_ORCHESTRATOR");
   assert.ok(claim.claim_id);
+});
+
+
+// El tier se declaraba sólo por rol, así que developer resolvía siempre en el
+// tier de ejecución. Para código mecánico es lo correcto; para una unit cuya
+// entrega es juicio escrito, no: ahí la dificultad es separar lo ejecutado de
+// lo leído, y el tier de ejecución elige mal.
+test("una unit que entrega juicio escrito sube el tier de quien la trabaje", () => {
+  assert.equal(effectiveReasoningTier("developer", {}), "execution");
+  assert.equal(effectiveReasoningTier("developer", { deliverable: "code" }), "execution");
+  assert.equal(effectiveReasoningTier("developer", { deliverable: "report" }), "control");
+  assert.equal(effectiveReasoningTier("developer", { risk: "high" }), "control");
+  assert.equal(effectiveReasoningTier("developer", { risk: "l5" }), "control");
+  // Los demás roles ya están en control o por encima: bajarlos nunca fue la pregunta.
+  assert.equal(effectiveReasoningTier("auditor", { deliverable: "report" }), "control");
+  assert.equal(effectiveReasoningTier("planner", { risk: "l5" }), "research");
+});
+
+test("el perfil del proveedor sigue al tier efectivo y dice por qué subió", () => {
+  const rutina = providerRoleProfile("claude", "developer", { deliverable: "code" });
+  assert.equal(rutina.model, "haiku");
+  assert.equal(rutina.tier_escalation, undefined);
+
+  const informe = providerRoleProfile("claude", "developer", { deliverable: "report" });
+  assert.equal(informe.reasoning_tier, "control");
+  assert.equal(informe.reasoning_tier_base, "execution");
+  assert.equal(informe.tier_escalation, "unit-deliverable");
+  assert.equal(informe.model, "sonnet");
+
+  const riesgo = providerRoleProfile("claude", "developer", { risk: "critical" });
+  assert.equal(riesgo.tier_escalation, "unit-risk");
+
+  // El override de rutina de Codex existe para el flujo rutinario: una unit que
+  // subió de tier ya no lo es y no puede volver al modelo que se descartó.
+  assert.equal(providerRoleProfile("codex", "developer", {}).model, "gpt-5.6-luna");
+  assert.equal(providerRoleProfile("codex", "developer", { deliverable: "report" }).model, "gpt-5.6-terra");
 });

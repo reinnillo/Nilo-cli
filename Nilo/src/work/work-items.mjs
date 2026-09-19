@@ -72,6 +72,15 @@ export const DEFAULT_INITIATIVE = "UNASSIGNED";
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
+/**
+ * Qué entrega la unit: código ejecutable o juicio escrito.
+ *
+ * No es lo mismo que `kind`. `kind` dice por qué ciclo pasa; `deliverable`
+ * dice qué hay que saber hacer para entregarla, y de ahí sale el tier de
+ * razonamiento de quien la trabaje. Una unit que entrega un informe resuelto
+ * en el tier de ejecución es el caso que produce un PASS sin ejecución.
+ */
+const DELIVERABLES = new Set(["code", "report"]);
 const RELATION_DIRECTIONS = new Set(["inbound", "outbound"]);
 const ASSIGNABLE_ROLES = new Set(ASSIGNABLE_ROLE_IDS);
 const UNIT_KINDS = new Set(["general", "code"]);
@@ -206,6 +215,17 @@ export function validateWorkItem(value) {
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
   if (item.human_gate !== null && typeof item.human_gate !== "string") throw new Error("work-item.human_gate debe ser string o null");
+  if (item.deliverable !== undefined && item.deliverable !== null && !DELIVERABLES.has(item.deliverable)) {
+    throw new Error(`work-item.deliverable desconocido: ${item.deliverable}`);
+  }
+  // Una unit kind=code recorre el ciclo developer→auditor y se certifica
+  // ejecutando su acceptance.test_command. Un informe no se certifica
+  // ejecutando nada, así que declararlo aquí es decir que el ciclo va a probar
+  // algo que no puede probar. Se rechaza al crearla, no al entregarla.
+  if (item.deliverable === "report" && item.kind === "code") {
+    throw new Error("CODE-UNIT-DELIVERABLE-MISMATCH: una unit kind=code entrega código ejecutable; "
+      + "para un informe usa kind=general con el rol que lo escribe, o parte la unit en las dos entregas");
+  }
   // El historial de correcciones de riesgo es inmutable y sólo crece.
   if (item.risk_corrections !== undefined && !Array.isArray(item.risk_corrections)) {
     throw new Error("work-item.risk_corrections debe ser una lista");
@@ -214,7 +234,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
-  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit,
+  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null,
   phase, phaseTitle, session, sessionTitle, block, blockTitle,
   agentId, claimId, delegationId, planningContext = initiativeId ?? DEFAULT_INITIATIVE }) {
   const root = await resolveProject(project);
@@ -239,6 +259,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     goal,
     ...(kind === undefined ? {} : { kind }),
     ...(codeUnit === undefined ? {} : { code_unit: codeUnit }),
+    deliverable,
     status: "READY",
     risk,
     read_set: normalizePaths(readSet, "read_set"),
@@ -376,7 +397,7 @@ export async function getWorkItem(root, id) {
     item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
 
-const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "human_gate", "kind", "code_unit"]);
+const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "human_gate", "kind", "code_unit", "deliverable"]);
 
 export async function updateWorkItem(root, id, update, authority = null) {
   const { path, item } = await getWorkItem(root, id);

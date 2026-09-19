@@ -97,6 +97,35 @@ export const ROLE_REASONING_TIER = Object.freeze({
 
 export const REASONING_TIERS = Object.freeze(["execution", "control", "research", "deep-research"]);
 
+/** Riesgos en los que una entrega deja de ser rutina. */
+const DEMANDING_RISKS = new Set(["high", "critical", "l5"]);
+
+/**
+ * Tier efectivo de una delegación concreta.
+ *
+ * El tier se declaraba sólo por rol, así que developer resolvía siempre en el
+ * tier de ejecución con independencia de lo que la unit entregara. Para código
+ * mecánico con write-set estrecho y criterios que el arnés ejecuta, eso es lo
+ * correcto. Para una unit cuya entrega es juicio escrito -un informe de
+ * certificación, un análisis- la dificultad no es de complejidad sino de
+ * honestidad: separar lo que se ejecutó de lo que sólo se leyó. Ahí el tier de
+ * ejecución elige mal, y lo que sale es un PASS sin ejecución.
+ *
+ * Sólo sube el tier de ejecución: los demás roles ya están en control o por
+ * encima, y bajarlos nunca fue la pregunta.
+ */
+export function effectiveReasoningTier(roleId, { deliverable = null, risk = null } = {}) {
+  const base = ROLE_REASONING_TIER[roleId];
+  if (base !== "execution") return base;
+  if (deliverable === "report") return "control";
+  return DEMANDING_RISKS.has(risk) ? "control" : base;
+}
+
+function tierEscalation(roleId, { deliverable = null, risk = null } = {}) {
+  if (ROLE_REASONING_TIER[roleId] === effectiveReasoningTier(roleId, { deliverable, risk })) return null;
+  return deliverable === "report" ? "unit-deliverable" : "unit-risk";
+}
+
 /**
  * El tier es agnóstico del proveedor; el ID de modelo no lo es. Un proveedor sin
  * entrada aquí no recibe un modelo inventado: recibe el tier declarado y
@@ -153,7 +182,7 @@ function tierMapping(provider, tier) {
   return Object.hasOwn(byTier, tier) ? byTier[tier] : null;
 }
 
-export function providerRoleProfile(provider, roleId, { escalationCategory } = {}) {
+export function providerRoleProfile(provider, roleId, { escalationCategory, deliverable = null, risk = null } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
   if (escalationCategory !== undefined) {
@@ -162,9 +191,13 @@ export function providerRoleProfile(provider, roleId, { escalationCategory } = {
     }
     if (provider !== "codex") throw new Error(`TERRA-ESCALATION-PROVIDER-REJECTED provider=${provider}`);
   }
-  const reasoningTier = ROLE_REASONING_TIER[roleId];
+  const reasoningTier = effectiveReasoningTier(roleId, { deliverable, risk });
+  const escalation = tierEscalation(roleId, { deliverable, risk });
   const mapping = tierMapping(provider, reasoningTier);
-  const override = ROUTINE_ROLE_MODEL_OVERRIDES[provider]?.[roleId];
+  // El override de rutina existe para el flujo rutinario. Una unit que subió de
+  // tier ya no lo es, así que el override no puede devolverla al modelo del
+  // tier que se acaba de descartar.
+  const override = escalation ? null : ROUTINE_ROLE_MODEL_OVERRIDES[provider]?.[roleId];
   const selected = escalationCategory
     ? { model: "gpt-5.6-terra", thinking: "max", model_policy: "explicit-escalation" }
     : override ?? mapping;
@@ -175,6 +208,7 @@ export function providerRoleProfile(provider, roleId, { escalationCategory } = {
     canonical_prompt: `.Nilo/prompts/${roleId}.md`,
     capability_assumptions: [],
     reasoning_tier: reasoningTier,
+    ...(escalation ? { reasoning_tier_base: ROLE_REASONING_TIER[roleId], tier_escalation: escalation } : {}),
     model: selected ? selected.model : null,
     thinking: selected ? selected.thinking : null,
     model_policy: selected ? (selected.model_policy ?? "profile-binding") : "no-provider-mapping",

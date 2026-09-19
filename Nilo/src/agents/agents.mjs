@@ -210,7 +210,10 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
   const item = id === undefined ? null : (await getWorkItem(root, id)).item;
   if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
-  const roleProfile = providerRoleProfile(session.provider, role);
+  // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
+  // unit entrega y el riesgo que declara cambian qué hace falta para hacerla.
+  const roleProfile = providerRoleProfile(session.provider, role,
+    { deliverable: item?.deliverable ?? null, risk: item?.risk ?? null });
   const resolvedModel = assertDelegationModel(roleProfile, model);
   const nativeProfile = session.provider === "claude" && await exists(claudeProfilePath(root, role));
   // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.

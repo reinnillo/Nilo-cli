@@ -72,11 +72,14 @@
       ]
     },
     "human_gate": { "type": ["string", "null"] },
+    "deliverable": { "enum": ["code", "report", null] },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }
   },
   "allOf": [
     { "if": { "properties": { "kind": { "const": "code" } }, "required": ["kind"] }, "then": { "required": ["code_unit"] } },
-    { "if": { "properties": { "kind": { "const": "general" } }, "required": ["kind"] }, "then": { "not": { "required": ["code_unit"] } } }
+    { "if": { "properties": { "kind": { "const": "general" } }, "required": ["kind"] }, "then": { "not": { "required": ["code_unit"] } } },
+    { "if": { "properties": { "deliverable": { "const": "report" } }, "required": ["deliverable"] },
+      "then": { "properties": { "kind": { "not": { "const": "code" } } } } }
   ]
 }

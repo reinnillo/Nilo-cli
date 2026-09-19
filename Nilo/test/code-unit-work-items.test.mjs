@@ -83,3 +83,24 @@ test("las units legacy sin kind siguen siendo legibles", () => {
   assert.equal(legacy.kind, undefined);
   assert.equal(legacy.code_unit, undefined);
 });
+
+
+// Una unit kind=code se certifica ejecutando su acceptance.test_command. Un
+// informe no se certifica ejecutando nada, así que declarar las dos cosas es
+// decir que el ciclo va a probar algo que no puede probar. Se rechaza al
+// crearla, no al entregarla: descubrirlo en la entrega ya costó el trabajo.
+test("una unit de código no puede declarar que entrega un informe", () => {
+  assert.throws(() => validateWorkItem({ ...base("CODE-INFORME"), tests: ["node --test test/code-unit-work-items.test.mjs"], kind: "code", code_unit: codeUnit("CODE-INFORME"), deliverable: "report" }),
+    /CODE-UNIT-DELIVERABLE-MISMATCH/);
+  // Y al revés no hay conflicto: una unit general sí puede entregar juicio escrito.
+  const informe = validateWorkItem({ ...base("GENERAL-INFORME"), kind: "general", write_set: [".Nilo/docs/INFORME.md"],
+    deliverable: "report" });
+  assert.equal(informe.deliverable, "report");
+});
+
+test("deliverable sólo admite lo que el arnés sabe distinguir", () => {
+  assert.throws(() => validateWorkItem({ ...base("DELIVERABLE-RARO"), kind: "general", write_set: [".Nilo/docs/X.md"], deliverable: "pdf" }),
+    /work-item.deliverable desconocido: pdf/);
+  // Una unit que no lo declara no cambia de comportamiento.
+  assert.equal(validateWorkItem({ ...base("SIN-DELIVERABLE"), tests: ["node --test test/code-unit-work-items.test.mjs"], kind: "code", code_unit: codeUnit("SIN-DELIVERABLE") }).deliverable, undefined);
+});

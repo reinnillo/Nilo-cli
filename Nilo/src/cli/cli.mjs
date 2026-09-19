@@ -83,6 +83,12 @@ Uso:
     --session-title TEXT --block ID --block-title TEXT. Los nodos que falten se crean con su titulo.
     Omitirla se admite con advertencia UNIT-PLACEMENT-REQUIRED; close ya la rechaza.
     [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
+    [--deliverable code|report]
+      Que entrega la unit. Un informe o analisis (juicio escrito) sube el tier de
+      razonamiento de quien la trabaje: el tier de ejecucion resuelve bien codigo
+      mecanico y mal una entrega cuya dificultad es separar lo ejecutado de lo
+      leido. kind=code no admite deliverable=report: un informe no se certifica
+      ejecutando acceptance.test_command.
     [--accept TEXT] [--test COMMAND]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
@@ -305,6 +311,7 @@ function parseArgs(args) {
     else if (arg === "--activate") options.activate = true;
     else if (arg === "--dynamic") options.dynamic = true;
     else if (arg === "--kind") options.kind = args[++index];
+    else if (arg === "--deliverable") options.deliverable = args[++index];
     else if (arg === "--code-unit") options.codeUnitPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--docs-profile") options.docsProfile = args[++index];
