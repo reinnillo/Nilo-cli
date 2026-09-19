@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -188,4 +188,37 @@ test("cualquier deriva del binario, argumentos o scope invalida el grant local",
   for (const operationDrift of [localOperation({ args: ["--help"] }), localOperation({ cwd: "src" }), localOperation({ requested_executable: "other" })]) {
     await assert.rejects(() => authorizeOperation({ ...base, operation: operationDrift }), /GRANT-OPERATION-MISMATCH/);
   }
+});
+
+
+// Una aprobación dice qué candidato cubre. Un fichero que la unit nunca declaró
+// suyo no formaba parte de esa promesa, y sin embargo la invalidaba: el
+// propietario volvía a aprobar lo mismo por un cambio ajeno.
+test("un fichero ajeno a la unit no invalida la aprobación; uno de la unit sí", async (t) => {
+  const data = await fixture("vinculacion-acotada"); t.after(data.cleanup);
+  const correr = async (proposal) => {
+    const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
+      approvedBy: "owner", apply: true });
+    const signed = signedGrant({ root: data.root, claim: data.claim, operation: proposal.operation,
+      candidate: proposal.candidate });
+    return runExecutionProposal({ project: data.root, proposal: proposal.path,
+      approval: approval.path ?? approval.approval?.path, apply: true, ...signed });
+  };
+
+  const primera = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
+    command: "node --version", claimId: data.claim.claim_id, owner: "dev" });
+  assert.deepEqual(primera.candidate.working_tree_scope, ["src/**"]);
+
+  // Ajeno a la unit: una nota del propietario que aparece entre aprobar y ejecutar.
+  await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio\n", "utf8");
+  const run = await correr(primera);
+  assert.equal(run.result.exit_code, 0);
+
+  // Dentro de la superficie declarada la vinculación sigue siendo estricta, y
+  // el rechazo nombra la ruta en vez de decir sólo "el working tree cambió".
+  const segunda = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
+    command: "node --version", claimId: data.claim.claim_id, owner: "dev" });
+  await mkdir(join(data.root, "src"), { recursive: true });
+  await writeFile(join(data.root, "src", "tocado.mjs"), "export const x = 1;\n", "utf8");
+  await assert.rejects(() => correr(segunda), /working tree cambió: cambió sin commitear src\/tocado\.mjs/);
 });

@@ -3,13 +3,15 @@ import { access, mkdir, open, readFile, readdir, rm, stat } from "node:fs/promis
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { candidate, git } from "#core/git";
+import { candidate, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { configurationRequiredError } from "#core/errors";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
 import { requireExecutionClaim } from "#work/claims";
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildWorkspaceGraph, resolveScopePackage } from "#execution/workspace-graph";
+import { pathMatchesPattern } from "#execution/code-unit";
+import { getWorkItem } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
@@ -185,18 +187,82 @@ function releaseBinding(root, operation, candidateBinding) {
   return null;
 }
 
-export function gitBinding(root) {
+function isGeneratedBindingArtifact(path) {
+  return [...GENERATED_BINDING_ARTIFACTS].some((pattern) => (pattern.endsWith("/**")
+    ? path.startsWith(pattern.slice(0, -2))
+    : path === pattern));
+}
+
+/**
+ * Estado sin commitear del árbol, fichero a fichero.
+ *
+ * Antes se firmaba un único hash de `status + diff + staged + untracked` de
+ * todo el repositorio. Con eso el rechazo sólo podía decir "el working tree
+ * cambió" —sin nombrar qué— y cualquier fichero ajeno a la unit invalidaba una
+ * aprobación que nunca dijo cubrirlo. Por ruta y contenido se pueden hacer las
+ * dos cosas: acotar la vinculación a lo que la unit declara y nombrar
+ * exactamente qué se movió.
+ */
+export function workingTreeEntries(root, scopePaths = null) {
+  const paths = workingTreePaths(root)
+    .filter((path) => !isGeneratedBindingArtifact(path))
+    .filter((path) => !scopePaths || scopePaths.some((pattern) => pathMatchesPattern(path, pattern)))
+    .sort();
+  if (paths.length > 1000) throw new Error("working tree excede el límite de 1000 archivos sin commitear");
+  return paths.map((path) => ({ path, sha256: hashWorkingFile(root, path) ?? "deleted" }));
+}
+
+/**
+ * Vinculación del candidato: commit, árbol y estado sin commitear.
+ *
+ * `scopePaths` acota únicamente la parte sin commitear. El commit y el árbol
+ * siguen siendo del repositorio entero: si el candidato se mueve, la aprobación
+ * deja de valer, y eso no se negocia.
+ */
+export function gitBinding(root, { scopePaths = null } = {}) {
   const current = candidate(root);
-  const exclusions = [...GENERATED_BINDING_ARTIFACTS].map((path) => `:(exclude)${path}`);
-  const scope = ["--", ".", ...exclusions];
-  const status = git(root, ["status", "--porcelain=v1", ...scope], { optional: true }) ?? "";
-  const tracked = git(root, ["diff", "--binary", "--no-ext-diff", ...scope], { optional: true }) ?? "";
-  const staged = git(root, ["diff", "--cached", "--binary", "--no-ext-diff", ...scope], { optional: true }) ?? "";
-  const untrackedOutput = git(root, ["ls-files", "--others", "--exclude-standard", ...scope], { optional: true }) ?? "";
-  const untrackedPaths = untrackedOutput ? untrackedOutput.split(/\r?\n/).filter(Boolean) : [];
-  if (untrackedPaths.length > 1000) throw new Error("working tree excede el límite de 1000 archivos no rastreados");
-  const untracked = untrackedPaths.map((path) => ({ path, sha256: git(root, ["hash-object", "--", path]) }));
-  return { ...current, working_tree_sha256: sha256({ status, tracked, staged, untracked }) };
+  return { ...current, working_tree_sha256: sha256(workingTreeEntries(root, scopePaths)),
+    working_tree_scope: scopePaths ? [...scopePaths].sort() : null };
+}
+
+/**
+ * Superficie declarada de la unit: lo que dice que va a leer y a escribir.
+ *
+ * Una unit que no declara superficie no acota nada y se vincula al árbol
+ * entero, como antes: acotar por omisión sería debilitar el gate justo donde
+ * nadie declaró nada.
+ */
+export async function unitScopePaths(root, workItemId) {
+  if (!workItemId) return null;
+  const { item } = await getWorkItem(root, workItemId).catch(() => ({ item: null }));
+  const paths = [...(item?.read_set ?? []), ...(item?.write_set ?? [])];
+  return paths.length ? [...new Set(paths)] : null;
+}
+
+/** Vinculación con el detalle que permite explicar un rechazo. */
+export function bindingFor(root, scopePaths) {
+  return { ...gitBinding(root, { scopePaths }), working_tree_entries: workingTreeEntries(root, scopePaths) };
+}
+
+export function bindingMatches(root, recorded) {
+  const observed = gitBinding(root, { scopePaths: recorded?.working_tree_scope ?? null });
+  return observed.commit_sha === recorded?.commit_sha
+    && observed.tree_sha === recorded?.tree_sha
+    && observed.working_tree_sha256 === recorded?.working_tree_sha256;
+}
+
+/** Qué se movió entre lo aprobado y lo que hay ahora, para que el rechazo sirva. */
+export function bindingDrift(root, recorded) {
+  const current = candidate(root);
+  if (current.commit_sha !== recorded?.commit_sha || current.tree_sha !== recorded?.tree_sha) {
+    return `el candidato pasó de ${recorded?.commit_sha} a ${current.commit_sha}`;
+  }
+  const scope = recorded?.working_tree_scope ?? null;
+  const before = new Map((recorded?.working_tree_entries ?? []).map((entry) => [entry.path, entry.sha256]));
+  const after = new Map(workingTreeEntries(root, scope).map((entry) => [entry.path, entry.sha256]));
+  const moved = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path));
+  if (moved.length) return `cambió sin commitear ${moved.join(", ")}`;
+  return scope ? `cambió algo dentro de ${scope.join(", ")}` : "cambió el árbol de trabajo";
 }
 
 function dockerConfig(config) {
@@ -409,7 +475,10 @@ export async function createExecutionProposal({ project = ".", workItemId, comma
   const operation = await operationFromCommand(root, "command", command, { cwd, network_policy: networkPolicy,
     network_allowlist: networkAllowlist, environment_allowlist: environmentAllowlist,
     execution_class: executionClass, connector_id: connectorId, operation_id: operationId, target });
-  const candidateBinding = gitBinding(root);
+  // La aprobación se vincula a lo que la unit declara suyo. Un fichero ajeno
+  // que cambie entre aprobar y ejecutar no invalida un permiso que nunca dijo
+  // cubrirlo; el candidato commiteado sigue vinculado entero.
+  const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
   if (executionClass === "release") operation.release_binding = releaseBinding(root, operation, candidateBinding);
   const createdAt = new Date();
   const body = { schema_version: "2.0.0", proposal_id: randomUUID(), project: root, work_item_id: workItemId,
@@ -601,7 +670,9 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
     if (approvalValue.proposal_sha256 !== proposalValue.proposal_sha256) throw new Error("approval no corresponde a proposal");
     if (approvalValue.status !== "APPROVED" || approvalValue.used_at) await rejectOrReconcileApproval(approvalPath, approvalValue, "approval");
     if (Date.parse(approvalValue.expires_at) <= Date.now()) throw new Error("approval expirada");
-    if (canonicalJson(gitBinding(root)) !== canonicalJson(proposalValue.candidate)) throw new Error("candidato o working tree cambió");
+    if (!bindingMatches(root, proposalValue.candidate)) {
+      throw new Error(`candidato o working tree cambió: ${bindingDrift(root, proposalValue.candidate)}`);
+    }
     await verifyExecutable(proposalValue.operation, root);
     const runId = randomUUID();
     let current = await transitionApproval(approvalPath, approvalValue, "RESERVED", {
@@ -755,7 +826,8 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   }
   const approvedAt = new Date();
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), kind: "QUALITY-PLAN", work_item_id: plan.work_item_id,
-    quality_plan: relative(root, planPath).replaceAll("\\", "/"), quality_plan_sha256: sha256(planBytes), candidate: gitBinding(root),
+    quality_plan: relative(root, planPath).replaceAll("\\", "/"), quality_plan_sha256: sha256(planBytes),
+    candidate: bindingFor(root, await unitScopePaths(root, plan.work_item_id)),
     claim_id: claimId, owner, operations, approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
     expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString(),
     network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
@@ -792,7 +864,9 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     if (approval.status !== "APPROVED" || approval.used_at) await rejectOrReconcileApproval(approvalPath, approval, "quality execution approval");
     if (Date.parse(approval.expires_at) <= Date.now()) throw new Error("quality execution approval expirada");
     if (sha256(await readFile(planPath)) !== approval.quality_plan_sha256) throw new Error("Quality Plan cambió después de aprobación");
-    if (canonicalJson(gitBinding(root)) !== canonicalJson(approval.candidate)) throw new Error("candidato o working tree cambió después de aprobación");
+    if (!bindingMatches(root, approval.candidate)) {
+      throw new Error(`candidato o working tree cambió después de aprobación: ${bindingDrift(root, approval.candidate)}`);
+    }
     const modes = [];
     for (const operation of approval.operations) {
       await verifyExecutable(operation, root);

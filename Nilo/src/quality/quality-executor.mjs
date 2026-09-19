@@ -9,7 +9,7 @@ import { configurationRequiredError } from "#core/errors";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
 import { readHarnessConfig } from "#install/install";
 import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "#quality/quality-coverage";
-import { gitBinding, configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "#execution/execution";
+import { gitBinding, bindingMatches, unitScopePaths, configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "#execution/execution";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
 
@@ -167,7 +167,10 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   if (plan.schema_version !== "2.0.0") throw new Error("quality:run requiere Quality Plan V2");
   if (plan.status !== "READY" || plan.missing_required_categories?.length) throw configurationRequiredError(plan);
   if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y este arbol de trabajo esta en ${candidate(root).commit_sha}. Aisla el candidato sin mover HEAD con `+`nilo candidate:isolate --head ${plan.head.commit_sha} --apply` + ` y repite la operacion con --project sobre la ruta devuelta.`);
-  const observedBinding = gitBinding(root);
+  // La corrida se vincula a la superficie de la unit. Un fichero ajeno escrito
+  // mientras corre la suite -un log, la salida de otra herramienta- no dice
+  // nada sobre este candidato y marcaba el informe entero como no aislado.
+  const observedBinding = gitBinding(root, { scopePaths: await unitScopePaths(root, plan.work_item_id) });
   if (typeof runId !== "string" || !runId.trim()) throw new Error("quality:run requiere --run-id");
   if (role !== "auditor" && additionalJustifications.length) throw new Error("Sólo Auditor puede solicitar validaciones adicionales");
   const selected = expandSelection(plan, additionalJustifications);
@@ -308,7 +311,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     await consumeQualityExecutionApproval(executionContext, runId, { uncertain: uncertain || Boolean(stopError) });
     if (stopError) throw stopError;
   }
-  const bindingUnchanged = canonicalJson(observedBinding) === canonicalJson(gitBinding(root));
+  const bindingUnchanged = bindingMatches(root, observedBinding);
   const report = { schema_version: "1.4.0", candidate: plan.head, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
     agent_id: executionContext.approval.owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
