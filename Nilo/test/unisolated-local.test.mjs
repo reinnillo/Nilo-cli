@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
-import { createExecutionProposal, runExecutionProposal } from "#execution/execution";
+import { approveExecutionProposal, createExecutionProposal, executionDoctor, runExecutionProposal } from "#execution/execution";
 import { authorizeOperation, operationScope } from "#execution/execution-policy";
 import { canonicalJson, sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
@@ -51,6 +51,30 @@ test("un carril local no aislado exige un grant externo firmado", async (t) => {
   await assert.rejects(() => authorizeOperation(args), /EXTERNAL-AUTHORITY-REQUIRED/);
 });
 
+// `execution:doctor` prometía un carril local degradado que este gate nunca
+// concede. Mientras el gate siga cerrado, el rechazo debe nombrar la causa y las
+// dos únicas salidas soportadas, en vez de dejar un código sin destino.
+test("el rechazo por falta de autoridad explica la causa y las vías soportadas", async (t) => {
+  const data = await fixture("explicado"); t.after(data.cleanup);
+  const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
+    operation: localOperation(), runner: null, envelope: undefined, authority: undefined, candidate: {} };
+  await assert.rejects(() => authorizeOperation(args), (error) => {
+    assert.match(error.message, /EXTERNAL-AUTHORITY-REQUIRED/);
+    assert.match(error.message, /no hay runner de aislamiento configurado/);
+    assert.match(error.message, /quality:runner:configure/);
+    assert.match(error.message, /no expone ninguna flag/);
+    return true;
+  });
+});
+
+test("el rechazo nombra la capacidad exacta que al runner le falta", async (t) => {
+  const data = await fixture("capacidad"); t.after(data.cleanup);
+  const runner = { name: "docker", enforces_network: true, isolates_credentials: false, confines_workspace: true };
+  const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
+    operation: localOperation(), runner, envelope: undefined, authority: undefined, candidate: {} };
+  await assert.rejects(() => authorizeOperation(args), /docker no acredita: isolates_credentials/);
+});
+
 test("el grant firmado liga el carril local a la operación exacta y registra integridad no verificada", async (t) => {
   const data = await fixture("firmado"); t.after(data.cleanup);
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
@@ -61,6 +85,41 @@ test("el grant firmado liga el carril local a la operación exacta y registra in
   assert.equal(run.authorization.grant_id, "local-grant");
   assert.equal(run.result.exit_code, 0);
   assert.equal(run.result.enforcement.status, "UNVERIFIED");
+});
+
+// El diagnóstico no puede prometer lo que el gate no concede.
+test("execution:doctor declara que sin runner verificable no hay carril degradado", async (t) => {
+  const data = await fixture("doctor"); t.after(data.cleanup);
+  const report = await executionDoctor(data.root);
+  assert.equal(report.isolation_verified, false);
+  assert.equal(report.runner, null);
+  const warnings = report.warnings.join("\n");
+  assert.match(warnings, /EXTERNAL-AUTHORITY-REQUIRED/);
+  assert.match(warnings, /no existe carril degradado/);
+  assert.doesNotMatch(warnings, /se ejecuta localmente/);
+});
+
+// La approval hereda el vencimiento de su proposal. Aprobada a destiempo por una
+// persona, nacía con segundos de vida y el fallo aparecía recién al ejecutar.
+test("una approval que nacería inutilizable se rechaza al aprobarla, no al ejecutarla", async (t) => {
+  const data = await fixture("ventana"); t.after(data.cleanup);
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
+    command: "node --version", claimId: data.claim.claim_id, owner: "dev", expiresInSeconds: 60 });
+  const fresh = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño" });
+  assert.ok(fresh.expires_in_seconds > 0 && fresh.expires_in_seconds <= 60);
+
+  const near = { ...proposal };
+  delete near.path;
+  near.expires_at = new Date(Date.now() + 12_000).toISOString();
+  const body = { ...near };
+  delete body.proposal_sha256;
+  near.proposal_sha256 = sha256(body);
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(join(data.root, proposal.path), JSON.stringify(near), "utf8");
+  await assert.rejects(
+    () => approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño" }),
+    /EXECUTION-APPROVAL-WINDOW-TOO-SHORT[\s\S]*--expires-in/,
+  );
 });
 
 test("cualquier deriva del binario, argumentos o scope invalida el grant local", async (t) => {

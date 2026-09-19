@@ -327,15 +327,47 @@ export async function configuredQualityRunner(project, name, options = {}) {
   return createDockerQualityRunner(config, options);
 }
 
-export async function configureDockerQualityRunner({ project = ".", image, apply = false } = {}) {
-  if (!IMMUTABLE_IMAGE.test(image ?? "")) throw new Error("DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST");
+/**
+ * Resuelve una referencia mutable a la forma inmutable que el gate exige.
+ *
+ * Calcular el digest a mano era el paso más hostil de configurar el aislamiento,
+ * y para una imagen construida localmente ni siquiera existe un `REPO@sha256:`:
+ * sólo tiene image id. Nilo lee ambos de Docker y fija el más específico que
+ * exista. El invariante se conserva porque quien escribe la referencia inmutable
+ * es Nilo, no el usuario: una etiqueta nunca llega a `config.json`.
+ */
+async function resolveImmutableImage(image, invoke) {
+  if (!image?.trim()) throw new Error("quality:runner:configure requiere --image");
+  const inspected = await invoke("docker", ["image", "inspect", "--format", "{{.Id}}|{{join .RepoDigests \",\"}}", image], {});
+  if (inspected.exit_code !== 0) {
+    if (/ENOENT|not recognized|no such file/i.test(inspected.stderr ?? "")) {
+      throw new Error("DOCKER-RUNNER-UNAVAILABLE: no se pudo ejecutar `docker`. El aislamiento verificable exige Docker "
+        + "instalado y corriendo en esta máquina.");
+    }
+    throw new Error(`DOCKER-IMAGE-NOT-FOUND: Docker no conoce la imagen ${image} en esta máquina. `
+      + "Constrúyela (`docker build -t NOMBRE:TAG .`) o descárgala (`docker pull ...`) antes de registrarla.");
+  }
+  const [imageId = "", digests = ""] = inspected.stdout.trim().split("|");
+  if (!/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error(`DOCKER-IMAGE-NOT-FOUND: respuesta inesperada de Docker para ${image}`);
+  const repoDigests = digests.split(",").map((entry) => entry.trim()).filter(Boolean);
+  // Un repo digest identifica el manifest publicado y viaja entre máquinas; el
+  // image id sólo vale aquí, que es exactamente el caso del build local.
+  const pinned = IMMUTABLE_IMAGE.test(image) ? image : repoDigests.find((entry) => IMMUTABLE_IMAGE.test(entry)) ?? imageId;
+  return { pinned, image_id: imageId, repo_digests: repoDigests, requested: image,
+    portable: pinned !== imageId };
+}
+
+export async function configureDockerQualityRunner({ project = ".", image, apply = false, invoke = invokeDocker } = {}) {
   const root = await resolveProject(project);
   const config = await readHarnessConfig(root);
   const current = config?.execution?.runners?.docker ?? {};
+  // Antes esto sólo escribía una referencia: aceptaba una imagen inexistente y el
+  // primer chequeo real ocurría al auditar, con el trabajo ya hecho.
+  const resolved = await resolveImmutableImage(image, invoke);
   const docker = {
     ...current,
     enabled: true,
-    image,
+    image: resolved.pinned,
     user: "65534:65534",
     workspace_read_only: true,
     rootfs_read_only: true,
@@ -344,10 +376,24 @@ export async function configureDockerQualityRunner({ project = ".", image, apply
   };
   const next = { ...config, execution: { ...config.execution, runners: { ...config.execution?.runners, docker } } };
   dockerConfig(next);
+  // Las tres capacidades se leen de la invocación que este config produciría. Un
+  // runner que no las acredita no desbloquea nada: dejarlo escrito sólo aplaza el
+  // rechazo hasta la auditoría.
+  const capabilities = dockerInvocationCapabilities(buildDockerInvocation(next, CAPABILITY_PROBE, root));
+  const missing = Object.keys(capabilities).filter((name) => !capabilities[name]).sort();
+  if (missing.length) {
+    throw new Error(`DOCKER-RUNNER-CAPABILITY-INCOMPLETE: la configuración no acredita ${missing.join(", ")}, `
+      + "así que la ejecución local seguiría exigiendo autoridad externa.");
+  }
   const path = harnessPaths(root).config;
   const result = { status: apply ? "configured" : "preview", path, runner: { name: "docker", image: docker.image,
     user: docker.user, workspace_read_only: docker.workspace_read_only, rootfs_read_only: docker.rootfs_read_only,
     no_new_privileges: docker.no_new_privileges, cap_drop_all: docker.cap_drop_all },
+    verification: { requested_image: resolved.requested, image_id: resolved.image_id, repo_digests: resolved.repo_digests,
+      capabilities, isolation_verified: true,
+      // Un image id sólo existe en esta máquina: otro checkout tiene que repetir
+      // el registro. Decirlo aquí evita descubrirlo al auditar en otra parte.
+      portable: resolved.portable },
   };
   if (apply) await writeJsonAtomic(path, next);
   return result;
@@ -393,15 +439,28 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
   if (value.operation.network_policy === "unrestricted" && !allowUnrestrictedNetwork) {
     throw new Error("network unrestricted requiere --allow-unrestricted-network");
   }
+  // La approval no puede sobrevivir a su proposal, porque es esa proposal la que
+  // liga candidato, working tree y entorno. Pero heredar el vencimiento en
+  // silencio producía approvals que nacían con segundos de vida cuando la
+  // aprobación la daba una persona: el fallo aparecía después, al ejecutar.
+  // El piso queda por debajo del TTL mínimo plannable (60s) para no volver
+  // inaprobable una proposal legítimamente corta apenas creada.
+  const remainingSeconds = Math.ceil((Date.parse(value.expires_at) - Date.now()) / 1000);
+  if (remainingSeconds < 30) {
+    throw new Error(`EXECUTION-APPROVAL-WINDOW-TOO-SHORT: la proposal vence en ${remainingSeconds}s y la approval no puede `
+      + "durar más que ella, así que nacería inutilizable. Vuelve a planificar con "
+      + "`nilo execution:plan ... --expires-in SEGUNDOS` dando margen a la respuesta humana.");
+  }
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), proposal_id: value.proposal_id,
     proposal_sha256: value.proposal_sha256, approved_by: approvedBy.trim(), approved_at: new Date().toISOString(),
     expires_at: value.expires_at, single_use: true, network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
     status: "APPROVED", used_at: null, run_id: null };
   const approval = { ...body, approval_sha256: sha256(body) };
-  if (!apply) return { applied: false, approval };
+  if (!apply) return { applied: false, expires_in_seconds: remainingSeconds, approval };
   const path = join(executionPaths(root).approvals, `${approval.approval_id}.json`);
   await writeJsonAtomic(path, approval);
-  return { applied: true, ...approval, path: relative(root, path).replaceAll("\\", "/") };
+  return { applied: true, ...approval, expires_in_seconds: remainingSeconds,
+    path: relative(root, path).replaceAll("\\", "/") };
 }
 
 function verifyApprovalHash(approval) {
@@ -585,8 +644,20 @@ export async function executionDoctor(project = ".") {
       } catch (error) { errors.push(`${kind} ${name}: ${error.message}`); }
     }
   }
-  warnings.push("network deny/loopback/allowlist sin runner verificable se ejecuta localmente y el recibo declara network_enforced=false");
-  return { ok: errors.length === 0, mode: "approval-required", proposals, approvals, errors, warnings };
+  // Este diagnóstico describía un carril local degradado que `authorizeOperation`
+  // nunca concede sin grant firmado: el propietario llegaba al final del flujo y
+  // recibía un throw donde el doctor le había prometido una advertencia.
+  const runner = await configuredQualityRunner(root).catch(() => null);
+  const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
+  if (isolated) warnings.push(`runner ${runner.name} acredita aislamiento; las ejecuciones locales deny/loopback se certifican sin autoridad externa`);
+  else {
+    warnings.push("sin runner verificable, execution:run de clase local termina en EXTERNAL-AUTHORITY-REQUIRED: "
+      + "no existe carril degradado que ejecute igual y declare network_enforced=false. "
+      + "Configura el aislamiento con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply` "
+      + "o provee un broker externo de autoridad.");
+  }
+  return { ok: errors.length === 0, mode: "approval-required", isolation_verified: isolated,
+    runner: runner?.name ?? null, proposals, approvals, errors, warnings };
 }
 
 function validationsInPlan(plan) {

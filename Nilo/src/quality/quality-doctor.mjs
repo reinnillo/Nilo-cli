@@ -2,9 +2,35 @@ import { readHarnessConfig } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { buildValidationDag } from "#quality/quality-executor";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
+import { configuredQualityRunner } from "#execution/execution";
 import { listWorkItems } from "#work/work-items";
 
 const AUDITED_RISKS = new Set(["high", "critical", "l5"]);
+
+/**
+ * El bloqueo que anuncia el doctor debe ser el que va a aparecer al cerrar.
+ *
+ * Antes sólo miraba las validaciones V2, así que una unit con validaciones
+ * configuradas salía `ok` y moría después en `code:run:audit` con
+ * `EXTERNAL-AUTHORITY-REQUIRED`: dos gates distintos, un solo diagnóstico.
+ */
+function runnerDecision(units) {
+  return {
+    code: "EXECUTION-ISOLATION-REQUIRED",
+    // El bloqueo es del proyecto, no de una unit: alcanza a todas las auditadas.
+    unit_id: null,
+    unit_ids: units.map((item) => item.id),
+    decision: "Habilitar un runner de aislamiento verificable, o bajar el riesgo de estas unidades.",
+    impact: "Sin él, `nilo code:run:audit` no podrá ejecutar el comando de aceptación y devolverá EXTERNAL-AUTHORITY-REQUIRED al certificar.",
+    recommendation: "Registrar una imagen fijada por digest con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply`; exige Docker instalado y la imagen ya construida localmente.",
+    options: [
+      "Configurar el runner Docker: habilita el veredicto PASS/FAIL real.",
+      "Conectar un broker externo de autoridad: única alternativa soportada; la CLI no acepta la clave por flag.",
+      "Corregir el riesgo si fue clasificado por encima de su impacto real: cambia los gates aplicables.",
+    ],
+    if_undecided: "Las unidades avanzan hasta la auditoría y se bloquean ahí, después del trabajo, no antes.",
+  };
+}
 
 function setupDecision(item) {
   return {
@@ -39,14 +65,20 @@ export async function qualityDoctor(project = ".") {
     for (const scope of (validation.scope ?? ".").split(",")) if (!knownScopes.has(scope)) warnings.push(`${validation.id}: scope no detectado ${scope}; la validación se ejecutará en la raíz del proyecto`);
   }
   if (!(config.quality?.evidence?.environment_allowlist ?? []).length) warnings.push("evidence.environment_allowlist está vacía");
+  const units = await listWorkItems(root);
+  const audited = units.filter((item) => item.status !== "DONE" && AUDITED_RISKS.has(item.risk));
   if (!validations.length) {
-    const units = await listWorkItems(root);
-    for (const item of units) {
-      if (item.status !== "DONE" && AUDITED_RISKS.has(item.risk)) ownerDecisions.push(setupDecision(item));
-    }
+    for (const item of audited) ownerDecisions.push(setupDecision(item));
     if (ownerDecisions.length) warnings.push(`QUALITY-V2-SETUP-REQUIRED: ${ownerDecisions.length} unit(s) de riesgo alto no tienen validaciones V2`);
   }
-  return { schema_version: "1.4.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
-    owner_decisions: ownerDecisions,
+  const runner = await configuredQualityRunner(root).catch(() => null);
+  const isolationVerified = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
+  if (!isolationVerified && audited.length) {
+    ownerDecisions.push(runnerDecision(audited));
+    warnings.push(`EXECUTION-ISOLATION-REQUIRED: ${audited.length} unit(s) de riesgo alto no podrán certificarse; `
+      + (runner ? `el runner ${runner.name} no acredita aislamiento completo` : "no hay runner de aislamiento configurado"));
+  }
+  return { schema_version: "1.5.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
+    owner_decisions: ownerDecisions, isolation_verified: isolationVerified, runner: runner?.name ?? null,
     workspace_packages: graph.packages.length, graph_sha256: graph.graph_sha256, scheduler: dag?.capacity ?? capacity, waves: dag?.layers.length ?? null };
 }

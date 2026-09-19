@@ -45,19 +45,68 @@ test("quality:run elige automáticamente sólo un Docker ya habilitado y fijado"
   assert.equal(await configuredQualityRunner(root), null);
 });
 
+// Docker responde lo que respondería para una imagen presente en la máquina.
+const dockerInspect = ({ repoDigests = [], exitCode = 0, stderr = "" } = {}) => async (executable, args) => {
+  assert.equal(executable, "docker");
+  assert.deepEqual(args.slice(0, 2), ["image", "inspect"]);
+  const now = new Date().toISOString();
+  return { exit_code: exitCode, stdout: `sha256:${digest}|${repoDigests.join(",")}\n`, stderr, started_at: now, finished_at: now };
+};
+
 test("configurar Docker exige apply, digest inmutable y conserva el perfil endurecido", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-configure-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker configure" }));
-  const preview = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}` });
+  const invoke = dockerInspect();
+  const preview = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`, invoke });
   assert.equal(preview.status, "preview");
   assert.equal(await configuredQualityRunner(root), null);
-  const configured = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`, apply: true });
+  const configured = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`, apply: true, invoke });
   assert.equal(configured.status, "configured");
   const runner = await configuredQualityRunner(root);
   assert.equal(runner.name, "docker");
   assert.equal(runner.confines_workspace, true);
-  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: "node:20", apply: true }), /PINNED-BY-DIGEST/);
+});
+
+// Calcular el digest a mano era el paso más hostil del flujo, y una imagen
+// construida localmente ni siquiera tiene `REPO@sha256:`. Nilo lo resuelve y
+// fija la referencia inmutable: la etiqueta nunca llega a config.json.
+test("una etiqueta se acepta y se fija al digest que Docker reporta", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-tag-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker tag" }));
+  const publicado = await configureDockerQualityRunner({ project: root, image: "harness-test:20", apply: true,
+    invoke: dockerInspect({ repoDigests: [`harness-test@sha256:${digest}`] }) });
+  assert.equal(publicado.runner.image, `harness-test@sha256:${digest}`);
+  assert.equal(publicado.verification.requested_image, "harness-test:20");
+  assert.equal(publicado.verification.isolation_verified, true);
+  assert.equal(publicado.verification.portable, true);
+
+  const local = await configureDockerQualityRunner({ project: root, image: "construida-local:dev", apply: true,
+    invoke: dockerInspect() });
+  assert.equal(local.runner.image, `sha256:${digest}`);
+  // El image id sólo existe en esta máquina y el reporte debe decirlo.
+  assert.equal(local.verification.portable, false);
+  assert.equal((await configuredQualityRunner(root)).confines_workspace, true);
+});
+
+// Antes esto escribía la configuración igual y el rechazo real llegaba recién al
+// auditar, con el trabajo ya hecho.
+test("una imagen que Docker no conoce se rechaza al configurar y no deja configuración", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-ausente-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker ausente" }));
+  await assert.rejects(
+    () => configureDockerQualityRunner({ project: root, image: "no-existe:1", apply: true,
+      invoke: dockerInspect({ exitCode: 1, stderr: "No such image" }) }),
+    /DOCKER-IMAGE-NOT-FOUND[\s\S]*docker build/,
+  );
+  assert.equal(await configuredQualityRunner(root), null);
+  await assert.rejects(
+    () => configureDockerQualityRunner({ project: root, image: "cualquiera:1", apply: true,
+      invoke: dockerInspect({ exitCode: -1, stderr: "spawn docker ENOENT" }) }),
+    /DOCKER-RUNNER-UNAVAILABLE/,
+  );
 });
 
 test("Docker adapter sólo usa imagen local pinned y emite recibo verificable", async () => {

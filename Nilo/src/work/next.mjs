@@ -1,0 +1,202 @@
+import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { listWorkItems } from "#work/work-items";
+import { listClaims } from "#work/claims";
+import { readHistory } from "#work/history";
+import { requiredRoleStatus } from "#agents/role-requirements";
+import { readCodeRun } from "#execution/code-run";
+import { configuredQualityRunner } from "#execution/execution";
+import { pathMatchesPattern } from "#execution/code-unit";
+
+/**
+ * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
+ *
+ * El preflight pedía nueve comandos y seis documentos, y de ahí el agente tenía
+ * que **inferir** el siguiente paso leyendo prosa. Esa inferencia es lo primero
+ * que se degrada cuando la sesión crece o se compacta: el agente no olvida las
+ * reglas, olvida en qué punto del flujo está. Aquí el siguiente paso se calcula
+ * del estado persistido y se entrega literal, así que reanclarlo cuesta un
+ * comando y no depende de lo que recuerde.
+ *
+ * Su tamaño es parte del contrato: se reinyecta en cada turno.
+ */
+
+const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
+
+/** Margen para renovar un claim vivo antes de que venza a mitad de una operación. */
+const CLAIM_RENEWAL_SECONDS = 120;
+
+// Umbrales de contexto del propietario: preparar el relevo al 30%, relevar al
+// 50%. El objetivo es no llegar nunca a la compactación, que degrada el
+// rendimiento justo cuando el trabajo ya es largo.
+export const CONTEXT_BUDGET = Object.freeze({ prepare_handoff_pct: 30, hand_off_pct: 50 });
+
+function claimFor(claims, unitId) {
+  const claim = claims.find((entry) => entry.work_item_id === unitId);
+  if (!claim) return null;
+  const remaining = Math.floor((Date.parse(claim.expires_at) - Date.now()) / 1000);
+  return { claim_id: claim.claim_id, owner: claim.owner, role: claim.role, expires_in_seconds: remaining,
+    expired: !Number.isFinite(remaining) || remaining <= 0 };
+}
+
+/** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
+function codeRunStep(run, unitId) {
+  const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
+  if (run.state === "DEVELOPING") {
+    return { do: "Delegar la ronda de developer y registrarla",
+      command: `nilo code:run:develop --id ${unitId} ${identity} --response PATH`,
+      why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
+  }
+  if (run.state === "AUDITING") {
+    return { do: "Delegar la auditoría y registrar su veredicto",
+      command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
+      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}` };
+  }
+  if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
+    return { do: "Abrir la tarea de depuración y delegarla",
+      command: `nilo code:run:debug:open --id ${unitId}`,
+      why: `code:run está en ${run.state} tras agotar las rondas de auditoría` };
+  }
+  if (run.state === "COMPLETED") {
+    return { do: "Preparar el cierre de la unit",
+      command: `nilo close:prepare --id ${unitId} --claim-id UUID --owner OWNER`,
+      why: "code:run terminó en COMPLETED" };
+  }
+  return { do: "Revisar el ciclo detenido", command: `nilo code:run:show --id ${unitId}`,
+    why: `code:run está en ${run.state}` };
+}
+
+function unitStep(item, roles, run) {
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id);
+  if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id);
+  if (item.status === "BLOCKED") {
+    return { do: "Resolver el bloqueo o pedir la decisión al propietario",
+      command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED" };
+  }
+  if (item.status === "AWAITING_AUDIT") {
+    const pending = roles.find((entry) => entry.status === "REQUIRED");
+    return { do: `Delegar ${pending?.role ?? "auditor"} para certificar el candidato`,
+      command: `nilo code:run:start --id ${item.id}`,
+      why: pending?.reason ?? "la unit espera certificación independiente" };
+  }
+  if (item.status === "AWAITING_ORCHESTRATOR") {
+    return { do: "Revisar la entrega y cerrar o continuar",
+      command: `nilo close:prepare --id ${item.id} --claim-id UUID --owner OWNER`,
+      why: "la unit volvió al orchestrator" };
+  }
+  if (item.kind === "code") {
+    return { do: "Abrir el ciclo developer → auditor de esta unit",
+      command: `nilo code:run:start --id ${item.id}`, why: `unit kind=code en ${item.status} sin ciclo abierto` };
+  }
+  return { do: "Reclamar la unit con el rol que va a trabajarla",
+    command: `nilo claim --id ${item.id} --owner OWNER --role ROLE`, why: `unit en ${item.status} sin claim activo` };
+}
+
+/** Bloqueos que ya existen y van a aparecer más adelante si nadie los mira. */
+async function blockersFor(root, audited) {
+  const blockers = [];
+  const runner = await configuredQualityRunner(root).catch(() => null);
+  const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
+  if (!isolated && audited.length) {
+    blockers.push({ code: "EXECUTION-ISOLATION-REQUIRED",
+      detail: `${audited.length} unit(s) de riesgo alto no podrán certificarse: sin runner de aislamiento, code:run:audit termina en EXTERNAL-AUTHORITY-REQUIRED`,
+      command: "nilo quality:runner:configure --image REFERENCIA --apply", owner_decision: true });
+  }
+  if (!(await exists(harnessPaths(root).config))) {
+    blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
+  }
+  return { blockers, isolation_verified: isolated };
+}
+
+/**
+ * Presupuesto de contexto de la sesión.
+ *
+ * Nilo no puede medir el contexto del agente: se lo tiene que pasar quien sí lo
+ * ve (el hook del proveedor). La estimación es aproximada a propósito y se
+ * declara como tal; para decidir "releva ahora" no hace falta más precisión.
+ */
+export function contextVerdict({ contextTokens, contextLimit } = {}) {
+  if (!Number.isFinite(contextTokens) || !Number.isFinite(contextLimit) || contextLimit <= 0) {
+    return { measured: false, ...CONTEXT_BUDGET,
+      policy: "Entrega el trabajo por HANDOFF antes de compactar: una sesión compactada pierde precisión justo donde el trabajo ya es largo." };
+  }
+  const pct = Math.round((contextTokens / contextLimit) * 100);
+  const action = pct >= CONTEXT_BUDGET.hand_off_pct
+    ? "HAND-OFF-NOW"
+    : pct >= CONTEXT_BUDGET.prepare_handoff_pct ? "PREPARE-HANDOFF" : "CONTINUE";
+  const advice = {
+    "HAND-OFF-NOW": "Cierra lo que esté a medias, escribe HANDOFF.md y termina la sesión. No sigas hasta la compactación.",
+    "PREPARE-HANDOFF": "Delega el trabajo pesado a subagentes y mantén tu propio contexto corto; el relevo se acerca.",
+    CONTINUE: "Sigue; delega lecturas grandes a subagentes para no gastar contexto propio.",
+  };
+  return { measured: true, estimated_pct: pct, action, advice: advice[action], ...CONTEXT_BUDGET,
+    estimate: "aproximada: el proveedor la calcula del transcript" };
+}
+
+/**
+ * ¿Esta escritura cae dentro de lo que la unit activa autoriza?
+ *
+ * El write_set ya se verificaba al ejecutar y al cerrar, es decir después de
+ * haber escrito. Exponerlo aquí permite que el gate del proveedor lo consulte en
+ * el momento del edit, que es cuando la respuesta todavía sirve.
+ */
+export function writeVerdict(active, relativePath) {
+  if (!relativePath) return { decision: "ask", reason: "no se pudo determinar la ruta a escribir" };
+  const path = String(relativePath).replaceAll("\\", "/");
+  // El propio estado del harness no es producto: gobernarlo con el write_set de
+  // una unit dejaría al propietario sin poder registrar nada.
+  if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
+  if (!active?.claim) {
+    return { decision: "ask",
+      reason: `sin claim activo no hay autorización para modificar ${path}. Reclama la unit con \`nilo claim\` o confirma que esta edición va fuera del flujo.` };
+  }
+  const writeSet = active.write_set ?? [];
+  if (!writeSet.length) return { decision: "ask", reason: `la unit ${active.unit_id} no declara write_set, así que no autoriza ${path}` };
+  if (writeSet.some((pattern) => pathMatchesPattern(path, pattern))) {
+    return { decision: "allow", reason: `dentro del write_set de ${active.unit_id}` };
+  }
+  return { decision: "ask",
+    reason: `${path} queda fuera del write_set de ${active.unit_id} (${writeSet.join(", ")}). Ampliar el alcance es una decisión del propietario, no un efecto secundario de la edición.` };
+}
+
+export async function nextAction({ project = ".", contextTokens, contextLimit, writePath } = {}) {
+  const root = await resolveProject(project);
+  const items = await listWorkItems(root);
+  const claims = await listClaims(root);
+  const open = items.filter((item) => item.status !== "DONE");
+  const audited = open.filter((item) => ["high", "critical", "l5"].includes(item.risk));
+
+  // La unit activa es la que alguien reclamó: es el único estado que dice en qué
+  // está trabajando esta sesión, y sobrevive a cualquier compactación.
+  const claimed = open.filter((item) => claims.some((claim) => claim.work_item_id === item.id));
+  const target = claimed[0] ?? open.find((item) => item.status !== "BLOCKED") ?? open[0] ?? null;
+
+  const { blockers, isolation_verified } = await blockersFor(root, audited);
+
+  let active = null;
+  let step = { do: "Registrar la primera unit de trabajo", command: "nilo work:add --id ID --goal TEXT --kind code|general",
+    why: "no hay units abiertas" };
+  if (target) {
+    const run = await readCodeRun(root, target.id).catch(() => null);
+    const roles = requiredRoleStatus(target, await readHistory(root, target.id));
+    const claim = claimFor(claims, target.id);
+    active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
+      goal: target.goal, write_set: target.write_set ?? [], claim,
+      required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
+      code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds } : null };
+    // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
+    // una opción: se vuelve a reclamar, y `unitStep` termina ahí. El heartbeat
+    // sólo tiene sentido mientras el claim sigue vivo pero se está agotando.
+    step = claim && !claim.expired && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS
+      ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
+        command: `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
+        why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
+      : unitStep(target, roles, run);
+  }
+
+  return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,
+    authority: "Este payload es el estado real del proyecto. Si tu contexto dice otra cosa, manda este payload.",
+    active, next: step, blockers, isolation_verified,
+    open_units: open.length, awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
+    session: contextVerdict({ contextTokens, contextLimit }),
+    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath) } }) };
+}

@@ -2,6 +2,8 @@ import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, correctWorkItemRisk, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { nextAction } from "#work/next";
+import { syncClaudeHooks } from "#agents/hooks";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -58,6 +60,17 @@ Uso:
   nilo legacy:migrate:rollback --backup ABSOLUTE [--project PATH] [--apply]
   nilo doctor [--project PATH]
   nilo validate [--project PATH] [--scope global-health|integrity]
+  nilo agents:hooks:sync [--project PATH] [--apply]
+    Instala hooks de Claude que reinyectan el estado de next al abrir sesion
+    (incluido despues de /clear), en cada turno y antes de compactar, para que el
+    agente no dependa de lo que recuerde. Anade ademas un gate que consulta el
+    write_set al momento de editar: pregunta, nunca deniega. Opt-in: init y
+    upgrade nunca lo crean.
+  nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH]
+    Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
+    siguiente, calculado del estado persistido. Es la fuente de verdad del agente
+    y reemplaza inferir el paso desde la documentacion.
+    --write-path anade el veredicto del write_set para esa ruta (allow|ask).
   nilo status [--project PATH]
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
@@ -97,7 +110,10 @@ Uso:
   nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
     Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
-  nilo quality:runner:configure --image REPO@sha256:DIGEST [--project PATH] --apply
+  nilo quality:runner:configure --image REFERENCIA [--project PATH] --apply
+    (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
+     fija la referencia inmutable y verifica el aislamiento antes de escribir.
+     La imagen debe existir ya en esta maquina: Nilo no construye ni descarga)
   nilo quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]
@@ -160,10 +176,14 @@ Uso:
   nilo storage:doctor [--project PATH]
   nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--repo OWNER/NAME] [--project PATH]
-  nilo execution:plan --work-item-id ID --command COMMAND [--cwd PATH] [--network deny|loopback|allowlist|unrestricted]
-    [--execution-class local|operational|sensitive|release]
+  nilo execution:plan --work-item-id ID --command COMMAND --claim-id UUID --owner OWNER [--cwd PATH]
+    [--network deny|loopback|allowlist|unrestricted] [--execution-class local|operational|sensitive|release]
+    [--expires-in SECONDS]
+    (--expires-in vale 900 por defecto y acota tambien la approval: si la aprueba
+     una persona, planifica con margen suficiente para su respuesta)
   nilo execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
     --apply
+    (la approval nunca sobrevive a su proposal: hereda su expires_at)
   nilo execution:run --proposal PATH --approval PATH --apply
   nilo execution:doctor [--project PATH]
   nilo filesystem:doctor [--project PATH]
@@ -264,6 +284,9 @@ function parseArgs(args) {
     else if (arg === "--source-reference") options.sourceReference = args[++index];
     else if (arg === "--observed-at") options.observedAt = args[++index];
     else if (arg === "--status") options.status = args[++index];
+    else if (arg === "--write-path") options.writePath = args[++index];
+    else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
+    else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
     else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
     else if (arg === "--expires-in") options.expiresInSeconds = Number(args[++index]);
@@ -547,6 +570,15 @@ export async function runCli(args) {
     for (const warning of report.warnings) console.log(`WARN ${warning}`);
     if (report.ok) console.log(`PASS ${report.scope} candidate_effect=${report.candidate_effect}: ${report.counts.documents} docs, ${report.counts.work_items} work-items`);
     else process.exitCode = 1;
+    return;
+  }
+
+  // `next` responde la única pregunta que el agente tenía que inferir de prosa,
+  // y por eso es lo primero que perdía al crecer o compactarse la sesión.
+  if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
+
+  if (command === "next") {
+    printJson(await nextAction(options));
     return;
   }
 

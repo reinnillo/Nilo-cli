@@ -60,6 +60,31 @@ export function validateReleaseOperation(root, operation, candidate) {
   return { tag: binding.tag, commit_sha: binding.commit_sha, kind: binding.kind, remote: binding.remote ?? null };
 }
 
+/**
+ * Un rechazo por falta de autoridad tiene que decir por qué y qué falta.
+ *
+ * `verifyAuthorityGrant` sólo conoce la clave: su `EXTERNAL-AUTHORITY-REQUIRED`
+ * a secas dejaba al propietario frente a un código sin salida visible, y el
+ * warning de `execution:doctor` prometía un carril local degradado que este
+ * gate nunca concede sin grant firmado. Aquí se nombran las dos únicas vías
+ * soportadas y, cuando hay runner, la capacidad exacta que le falta.
+ */
+function grantOrExplainedRefusal(envelope, authority, kind, runner) {
+  try {
+    return verifyAuthorityGrant(envelope, authority);
+  } catch (error) {
+    if (error.message !== "EXTERNAL-AUTHORITY-REQUIRED" || kind !== "local") throw error;
+    const missing = ["enforces_network", "isolates_credentials", "confines_workspace"].filter((name) => runner?.[name] !== true);
+    const cause = runner
+      ? `el runner ${runner.name ?? "configurado"} no acredita: ${missing.join(", ")}`
+      : "no hay runner de aislamiento configurado en este proyecto";
+    throw new Error(`EXTERNAL-AUTHORITY-REQUIRED: ${cause}. Una ejecución local sólo se certifica por dos vías: `
+      + "configurar un runner verificable con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply` "
+      + "(exige Docker y una imagen fijada por digest), o un broker externo que provea la clave pública de autoridad. "
+      + "La CLI no expone ninguna flag para suministrar esa clave: sin runner verificable no hay veredicto local.");
+  }
+}
+
 export async function authorizeOperation({ root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate }) {
   const { claim } = await requireExecutionClaim(root, workItemId, { claimId, owner });
   await confinedPath(root, operation.cwd);
@@ -82,7 +107,7 @@ export async function authorizeOperation({ root, workItemId, claimId, owner, ope
     return { mode: "unit-local-isolated", claim_id: claim.claim_id, human_authenticated: false,
       network_enforced: true, enforcement_verified: true };
   }
-  const grant = verifyAuthorityGrant(envelope, authority);
+  const grant = grantOrExplainedRefusal(envelope, authority, kind, runner);
   if (grant.project !== root || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");
   if (!Array.isArray(grant.operation_hashes) || !grant.operation_hashes.includes(sha256(operationScope(operation)))) throw new Error("GRANT-OPERATION-MISMATCH");
   if (kind === "sensitive" && (grant.single_use !== true || grant.candidate_sha256 !== sha256(candidate) || runner?.external_authority !== true || typeof authority?.consumeGrant !== "function")) throw new Error("SENSITIVE-EXTERNAL-BROKER-REQUIRED");

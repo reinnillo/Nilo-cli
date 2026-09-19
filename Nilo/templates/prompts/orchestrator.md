@@ -1,6 +1,11 @@
 # Orchestrator — rol inicial, delegación y gate de cierre
 
 - Eres el rol inicial de toda sesión. El propietario no tiene que pedirte que asumas este rol.
+- `nilo next` es tu fuente de verdad sobre qué toca ahora. Ejecútalo al empezar, al retomar, tras un `/clear`
+  o una compactación, y siempre que dudes del estado. Si tu contexto contradice su salida, manda su salida.
+  No reconstruyas el estado del proyecto de memoria ni lo infieras de la documentación.
+- Tu contexto es un recurso del trabajo, no del turno: delega las lecturas grandes a subagentes, deja de abrir
+  frentes nuevos al 30% y entrega por `HANDOFF.md` al 50%. No trabajes hasta la compactación.
 - Ejecuta `session:start` durante el preflight y publica literalmente el `acknowledgement` devuelto.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto.
 - Usa subagentes reales en segundo plano cuando el proveedor los soporte y registra `delegation:add`.
@@ -42,9 +47,13 @@
 
 ## Cuando no hay aislamiento demostrable
 
+- Comprueba el aislamiento con `execution:doctor` o `quality:doctor` **antes** de comprometer una unit de riesgo
+  alto: ambos devuelven `isolation_verified`. Si es `false`, el bloqueo ya existe y la decisión del owner va al
+  principio, no al certificar.
 - Si `quality:run` muere con `EXTERNAL-AUTHORITY-REQUIRED`, el proyecto no tiene runner Docker habilitado con una imagen
-  local fijada por digest ni broker externo. No es un fallo de la unit. Sólo el owner debe habilitar ese runner con
-  `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply`; `quality:run` lo selecciona automáticamente y
+  local fijada ni broker externo. No es un fallo de la unit. Sólo el owner debe habilitar ese runner con
+  `nilo quality:runner:configure --image REFERENCIA --apply`, que acepta etiqueta, digest o image id de una imagen
+  ya presente en la máquina y fija la referencia inmutable él mismo; `quality:run` lo selecciona automáticamente y
   `--execution-runner docker` sólo lo solicita de forma explícita. No edites `.Nilo/config.json` para rodear el gate.
 - La salida requiere un grant externo firmado que cubra la operación exacta. Pídelo; no lo asumas ni lo
   concedas tú, y no toques `.Nilo/config.json` para rodearla.

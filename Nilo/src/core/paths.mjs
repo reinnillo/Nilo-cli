@@ -38,7 +38,10 @@ export function safeRelativePath(path, label = "ruta") {
   if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
   const normalized = path.replaceAll("\\", "/");
   if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
-    throw new Error(`${label} debe permanecer dentro del proyecto: ${path}`);
+    // La ruta absoluta puede estar perfectamente dentro del proyecto: lo que se
+    // rechaza es la forma, no la ubicación. Decir "fuera del proyecto" mandaba a
+    // buscar un problema que no existe.
+    throw new Error(`${label} debe ser relativa a la raíz del proyecto, no absoluta: ${path}`);
   }
   const resolved = resolve("/project", normalized);
   const child = relative("/project", resolved);
@@ -50,7 +53,7 @@ export function scopedRelativePath(path, label = "ruta") {
   if (typeof path !== "string" || !path.trim()) throw new Error(`${label} debe ser una ruta relativa no vacia`);
   const normalized = path.replaceAll("\\", "/");
   if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
-    throw new Error(`${label} debe ser relativa al proyecto o a su ecosistema: ${path}`);
+    throw new Error(`${label} debe ser relativa al proyecto o a su ecosistema, no absoluta: ${path}`);
   }
   return normalized;
 }

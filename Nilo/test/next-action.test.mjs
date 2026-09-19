@@ -1,0 +1,134 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { claimWorkItem } from "#work/claims";
+import { resolveProject } from "#core/paths";
+import { contextVerdict, nextAction, writeVerdict } from "#work/next";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
+
+async function fixture(name, { risk = "medium" } = {}) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-next-"));
+  const created = join(parent, name);
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Next" }));
+  const git = (args) => execFileSync("git", args, { cwd: created, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  const root = await resolveProject(created);
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-NEXT", goal: "Trabajar una unidad real",
+    risk, readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+test("next nombra la unit reclamada, su claim y el comando exacto siguiente", async (t) => {
+  const data = await fixture("reclamada"); t.after(data.cleanup);
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 300 });
+  const report = await nextAction({ project: data.root });
+  assert.equal(report.active.unit_id, "UNIT-NEXT");
+  assert.equal(report.active.claim.claim_id, claim.claim_id);
+  assert.equal(report.active.claim.expired, false);
+  assert.ok(report.active.claim.expires_in_seconds > 0);
+  assert.match(report.next.command, /^nilo /);
+  assert.match(report.next.command, /UNIT-NEXT/);
+  assert.ok(report.next.why);
+});
+
+// El payload se reinyecta en cada turno: su tamaño es parte del contrato. Si
+// crece sin control deja de ser barato reanclar al agente y vuelve el problema.
+test("el payload cabe en un turno", async (t) => {
+  const data = await fixture("tamano"); t.after(data.cleanup);
+  await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 300 });
+  const bytes = Buffer.byteLength(JSON.stringify(await nextAction({ project: data.root })));
+  assert.ok(bytes < 4096, `next devolvió ${bytes} bytes`);
+});
+
+// El bloqueo de aislamiento se anuncia antes de trabajar, no al certificar.
+test("next anuncia el bloqueo de aislamiento de una unit de riesgo alto", async (t) => {
+  const data = await fixture("aislamiento", { risk: "high" }); t.after(data.cleanup);
+  const report = await nextAction({ project: data.root });
+  assert.equal(report.isolation_verified, false);
+  const blocker = report.blockers.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
+  assert.match(blocker.detail, /EXTERNAL-AUTHORITY-REQUIRED/);
+  assert.match(blocker.command, /quality:runner:configure/);
+});
+
+// Un claim vencido deja de existir para el harness: no se renueva, se vuelve a
+// reclamar. Mandar un heartbeat ahí sería un comando que falla.
+test("un claim vencido manda reclamar de nuevo, no renovar", async (t) => {
+  const data = await fixture("vencido"); t.after(data.cleanup);
+  await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 60 });
+  const path = join(data.root, ".Nilo", "runtime", "claims", "UNIT-NEXT.json");
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const claim = JSON.parse(await readFile(path, "utf8"));
+  claim.expires_at = new Date(Date.now() - 1_000).toISOString();
+  await writeFile(path, JSON.stringify(claim), "utf8");
+  const report = await nextAction({ project: data.root });
+  assert.equal(report.active.claim, null);
+  assert.doesNotMatch(report.next.command, /heartbeat/);
+});
+
+// El heartbeat sí es el paso correcto mientras el claim vive pero se agota.
+test("un claim por vencer manda renovarlo con su identidad real", async (t) => {
+  const data = await fixture("por-vencer"); t.after(data.cleanup);
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 60 });
+  const report = await nextAction({ project: data.root });
+  assert.match(report.next.command, /^nilo heartbeat /);
+  // El comando llega listo para ejecutar, no con marcadores que el agente
+  // tendría que resolver desde un contexto que quizá ya perdió.
+  assert.match(report.next.command, new RegExp(`--claim-id ${claim.claim_id} --owner dev`));
+});
+
+// El write_set se verificaba al ejecutar y al cerrar, o sea después de escribir.
+// Consultarlo en el momento del edit es lo que evita el trabajo perdido.
+test("next responde el veredicto de write_set para una ruta concreta", async (t) => {
+  const data = await fixture("write-set"); t.after(data.cleanup);
+  await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 300 });
+
+  const dentro = await nextAction({ project: data.root, writePath: "src/app.mjs" });
+  assert.equal(dentro.write.decision, "allow");
+  assert.equal(dentro.write.path, "src/app.mjs");
+
+  const fuera = await nextAction({ project: data.root, writePath: "otro/app.mjs" });
+  assert.equal(fuera.write.decision, "ask");
+  assert.match(fuera.write.reason, /fuera del write_set de UNIT-NEXT/);
+
+  // Sin --write-path el payload no crece: se reinyecta en cada turno.
+  assert.equal((await nextAction({ project: data.root })).write, undefined);
+});
+
+test("el veredicto de escritura nunca deniega y protege el estado del harness", () => {
+  const active = { unit_id: "U", claim: { claim_id: "c" }, write_set: ["src/**"] };
+  // Gobernar .Nilo con el write_set de una unit dejaría al propietario sin poder
+  // registrar nada del propio flujo.
+  assert.equal(writeVerdict(active, ".Nilo/runtime/claims/U.json").decision, "allow");
+  assert.equal(writeVerdict(active, ".claude/settings.json").decision, "allow");
+
+  // Ampliar el alcance es decisión del propietario: se pregunta, no se deniega.
+  for (const caso of [
+    writeVerdict(active, "docs/otro.md"),
+    writeVerdict({ unit_id: "U", claim: null, write_set: ["src/**"] }, "src/app.mjs"),
+    writeVerdict({ unit_id: "U", claim: { claim_id: "c" }, write_set: [] }, "src/app.mjs"),
+    writeVerdict(active, null),
+  ]) {
+    assert.equal(caso.decision, "ask");
+    assert.ok(caso.reason);
+  }
+  assert.equal([...new Set(["allow", "ask"])].includes(writeVerdict(active, "src/a.mjs").decision), true);
+});
+
+// El propietario no quiere llegar nunca a la compactación: el relevo se prepara
+// al 30% y ocurre al 50%.
+test("el veredicto de contexto ordena relevar antes de compactar", () => {
+  assert.equal(contextVerdict({ contextTokens: 10, contextLimit: 100 }).action, "CONTINUE");
+  assert.equal(contextVerdict({ contextTokens: 35, contextLimit: 100 }).action, "PREPARE-HANDOFF");
+  const relevo = contextVerdict({ contextTokens: 60, contextLimit: 100 });
+  assert.equal(relevo.action, "HAND-OFF-NOW");
+  assert.match(relevo.advice, /HANDOFF\.md/);
+  // Sin medición no se inventa un porcentaje.
+  assert.equal(contextVerdict({}).measured, false);
+  assert.equal(contextVerdict({}).estimated_pct, undefined);
+});

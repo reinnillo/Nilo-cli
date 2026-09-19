@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+// Generado por `nilo agents:hooks:sync`; fuente de verdad: .Nilo. No editar.
+//
+// El write_set ya se verificaba al ejecutar y al cerrar, es decir **después** de
+// escribir. Aquí se consulta en el momento del edit, que es cuando la respuesta
+// todavía evita el trabajo perdido.
+//
+// Devuelve `ask`, nunca `deny`: ampliar el alcance de una unit es una decisión
+// del propietario, y un `deny` automático lo dejaría sin poder tocar su propio
+// repositorio cuando trabaja fuera del flujo. El gate hace visible el límite;
+// no suplanta a quien decide.
+//
+// Contrato (verificado contra el esquema de settings.json): JSON por stdin, JSON
+// por stdout, SIEMPRE exit 0. Un gate que falla no puede bloquear la sesión.
+
+import { spawn } from "node:child_process";
+
+function readStdin() {
+  return new Promise((resolve) => {
+    let raw = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { raw += chunk; });
+    process.stdin.on("end", () => resolve(raw));
+    process.stdin.on("error", () => resolve(""));
+    setTimeout(() => resolve(raw), 2_000).unref();
+  });
+}
+
+function runNilo(args, cwd) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, args, { cwd, shell: false, windowsHide: true });
+    let stdout = "";
+    child.stdout?.on("data", (chunk) => { stdout += chunk; });
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 ? stdout : null));
+    setTimeout(() => { child.kill(); resolve(null); }, 10_000).unref();
+  });
+}
+
+const allow = (reason) => JSON.stringify({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason },
+});
+
+const input = JSON.parse((await readStdin()) || "{}");
+const cwd = input.cwd || process.cwd();
+const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+
+// Sin ruta que evaluar no hay nada que decidir, y callar dejaría pasar el edit
+// igual: es más honesto no pronunciarse.
+if (!target) { process.stdout.write(""); process.exit(0); }
+
+const relative = String(target).replaceAll("\\", "/")
+  .replace(`${String(cwd).replaceAll("\\", "/").replace(/\/+$/, "")}/`, "");
+
+const output = await runNilo([String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--write-path", relative], cwd);
+if (!output) {
+  // Nilo no pudo responder. Callar es lo correcto: un gate roto no debe
+  // convertirse en un bloqueo silencioso de todo el trabajo.
+  process.stdout.write("");
+  process.exit(0);
+}
+
+let verdict;
+try { verdict = JSON.parse(output).write; } catch { verdict = null; }
+if (!verdict) { process.stdout.write(""); process.exit(0); }
+if (verdict.decision === "allow") { process.stdout.write(allow(verdict.reason)); process.exit(0); }
+
+process.stdout.write(JSON.stringify({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask",
+    permissionDecisionReason: `Nilo: ${verdict.reason}` },
+}));
+process.exit(0);

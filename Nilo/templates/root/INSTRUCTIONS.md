@@ -20,14 +20,32 @@ usa ese tipo de subagente, cuya configuración fija modelo y esfuerzo.
 ## Preflight anterior a cualquier acción
 
 1. Resuelve la raíz Git que contiene `.Nilo/config.json`.
-2. Ejecuta `storage:run`, `context:build`, `knowledge:doctor`, `execution:doctor`, `connectors:doctor`, `roles:doctor`, `quality:doctor`,
-   `status`, `work:list` y `storage:list --status NEW`.
-3. Lee completos `CONTEXT.md`, `context.lock.json`, `CURRENT.json`, `HANDOFF.md`,
-   `{{DOCS_ROOT}}/DEVELOPMENT_RULES.md`, el prompt del rol y la unit activa.
-4. Antes de editar, muestra el `HARNESS-READY ... role=orchestrator ...` devuelto por `session:start`.
-5. Para modificar debe existir unit, write_set compatible, aceptación, pruebas, gates y claim del rol.
+2. Ejecuta `nilo next`. Devuelve la unit activa, su claim, los bloqueos y **el comando exacto siguiente**.
+   No infieras el siguiente paso de este documento: el que manda es el que devuelve `next`.
+3. Sólo si `next` te lleva a trabajar una unit, lee lo que esa unit necesita: su definición, `HANDOFF.md`,
+   `{{DOCS_ROOT}}/DEVELOPMENT_RULES.md` y el prompt de tu rol. No leas el resto por costumbre.
+4. Diagnósticos completos —`storage:run`, `context:build`, `knowledge:doctor`, `execution:doctor`,
+   `connectors:doctor`, `roles:doctor`, `quality:doctor`, `status`, `work:list`, `storage:list --status NEW`—
+   al abrir sesión, al cerrar una unit, o cuando `next` señale un bloqueo que los pida. No en cada turno.
+5. Antes de editar, muestra el `HARNESS-READY ... role=orchestrator ...` devuelto por `session:start`.
+6. Para modificar debe existir unit, write_set compatible, aceptación, pruebas, gates y claim del rol.
 
 No difieras el preflight hasta el final ni afirmes haber leído archivos que no abriste en esta sesión.
+
+## Contexto de la sesión: relevo antes que compactación
+
+Tu contexto se degrada mucho antes de llenarse, y una compactación pierde precisión justo cuando el trabajo
+ya es largo. **Nunca trabajes hasta la compactación.**
+
+- Vuelve a ejecutar `nilo next` cuando retomes, cuando dudes del estado, y siempre después de un `/clear` o
+  una compactación. Si tu contexto contradice su salida, manda su salida.
+- Delega a subagentes toda lectura o exploración grande: su contexto es suyo y el tuyo se conserva.
+- Al 30% de contexto, empieza a cerrar: no abras frentes nuevos.
+- Al 50%, entrega. Deja el estado en el harness, escribe `HANDOFF.md` y termina la sesión. Retomar con
+  `nilo next` en una sesión limpia rinde más que seguir en una cargada.
+- El proyecto puede automatizar este reanclaje con `nilo agents:hooks:sync --apply`: reinyecta el estado al
+  abrir sesión, en cada turno y antes de compactar, y añade un gate que consulta el write_set al momento de
+  editar. Ese gate pregunta, nunca deniega: ampliar el alcance de una unit sigue siendo decisión del propietario.
 
 El catálogo `.Nilo/roles/catalog.json` define todos los roles. Cada rol tiene prompt canónico y perfiles
 Claude/Codex homónimos. Si falta alguno, permanece `READ_ONLY`; nunca sustituyas silenciosamente un rol.
@@ -65,8 +83,10 @@ paralelas fuera de `.Nilo`.
 
 Toda ejecución externa requiere `execution:plan`, aprobación humana exacta y `execution:run --apply`.
 La aprobación liga ejecutable, argumentos, candidato, working tree, entorno y red; es expirable y de un solo uso.
-No uses shell implícito ni heredes el entorno completo. Si el aislamiento de red no puede demostrarse,
-ejecuta sólo el proceso explícitamente aprobado y registra `network_enforced=false` en su recibo.
+No uses shell implícito ni heredes el entorno completo. Si el aislamiento no puede demostrarse, la ejecución
+local no ocurre: `execution:run` termina en `EXTERNAL-AUTHORITY-REQUIRED` y no existe carril degradado. Comprueba
+el aislamiento con `execution:doctor` o `quality:doctor` antes de comprometer una unit de riesgo alto, y si falta,
+plantea la decisión al propietario al empezar, no al certificar.
 Inventaría herramientas externas con `connectors:list`; connector desconocido, vencido o con drift queda bloqueado.
 
 Preserva cambios ajenos y respeta el write_set. Architect propone stack y arquitectura; product-designer especifica; developer implementa; auditor certifica sin arreglar;
