@@ -120,5 +120,6 @@ producto ni documentación distribuida por este paquete.
 - [Arquitectura del producto](docs/product-architecture.md): fronteras de
   dominios, estado, instalación, flujo de trabajo y garantías que Nilo sí y no
   ofrece.
-- [Delegación de agentes](docs/agent-delegation.md): matriz de modelos,
-  perfiles Claude opt-in, límites de Codex y recuperación de `.claude`.
+- [Delegación de agentes](docs/agent-delegation.md): matriz de modelos, tier
+  efectivo por unit, perfiles Claude opt-in, límites de Codex y recuperación de
+  `.claude`.

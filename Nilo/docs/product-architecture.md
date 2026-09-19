@@ -104,6 +104,42 @@ decisión. Los prompts de todos los roles contienen un protocolo breve de
 `Decisión`, `Impacto`, `Recomiendo`, `Opciones` y `Si no decides ahora`; los
 doctores detectan si ese protocolo desaparece de un prompt instalado.
 
+## El siguiente paso, el reanclaje y los permisos
+
+`next` es la única respuesta a "qué toca ahora": unit activa, claim, ventana de
+ejecución, bloqueos y el comando exacto siguiente, calculado del estado
+persistido y entregado literal. Su tamaño es parte del contrato, porque se
+reinyecta en cada turno. El estado del proyecto no vive en el contexto del
+agente —que se degrada al crecer la sesión y se pierde al compactar—, así que
+reanclarlo cuesta un comando y no depende de lo que el agente recuerde.
+
+`agents:hooks:sync --apply` automatiza ese reanclaje en Claude y hace tres cosas
+distintas, todas explícitas y opt-in: ni `init` ni `upgrade` las crean, porque
+escriben en `.claude`, que es del propietario.
+
+- Reinyecta la salida de `next` al abrir sesión —lo que incluye después de un
+  `/clear`—, en cada turno y antes de compactar, donde el estado viaja dentro del
+  resumen que la compactación va a conservar.
+- Consulta el write-set en el momento del edit, no después de escribir. Ese gate
+  pregunta y nunca deniega: ampliar el alcance de una unit es una decisión del
+  propietario, y un `deny` automático lo dejaría sin poder tocar su propio
+  repositorio cuando trabaja fuera del flujo.
+- Autoriza por adelantado los comandos `nilo` del ciclo. El ciclo de una unit son
+  decenas de comandos encadenados, y un proveedor que pregunta por cada uno
+  produce un flujo que se anuncia autónomo mientras interrumpe al propietario en
+  cada paso, hasta que deja de leer lo que aprueba. Ninguno de los autorizados
+  concede autoridad: cada uno vuelve a comprobar claim, delegación, alcance y
+  aislamiento, y falla cerrado si algo falta. Los que sí la conceden
+  —aislamiento y red, prueba activa L5, capacidades, conocimiento publicado,
+  instalación y migración— quedan fuera a propósito y siguen preguntando uno a
+  uno. La clasificación se declara entera y una prueba la contrasta contra la
+  CLI: un comando nuevo sin clasificar rompe la suite.
+
+Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
+sync no acumula copias de sí mismo. El hook de contexto pasa `--renew-claim`,
+que sólo actúa mientras haya una espera del propietario declarada: correr en
+cada turno suyo es la señal de que la sesión sigue viva.
+
 ## Ejecución y seguridad
 
 Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La aprobación se liga al candidato commiteado entero y, del estado sin commitear, a la superficie que la unit declara: un fichero ajeno a esa superficie no invalida un permiso que nunca dijo cubrirlo, y cuando algo dentro sí cambia el rechazo nombra la ruta en vez de decir que "el working tree cambió". Una aprobación no se renueva sola —una aprobación que se extiende deja de serlo— pero `next` publica la ventana vigente y sus segundos restantes, para que caduque a la vista y no al chocar. El owner habilita el runner Docker con `nilo quality:runner:configure --image REFERENCIA --apply`; acepta etiqueta, digest o image id de una imagen ya presente en la máquina, consulta a Docker para fijar él mismo la referencia inmutable, verifica las capacidades de aislamiento antes de escribir y restablece usuario no privilegiado, rootfs y workspace de sólo lectura, `no-new-privileges` y `cap-drop ALL`. Cuando esa configuración existe, `quality:run` lo selecciona automáticamente y verifica antes de cada operación la imagen local, red `none` y ausencia de inyección de credenciales. El comando de configuración no construye ni descarga imágenes: si la imagen no está local, el registro se rechaza en el acto con `DOCKER-IMAGE-NOT-FOUND` y no deja configuración escrita. Si Docker no está habilitado, la clase local no aislada sólo puede proceder con un grant externo firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Las clases sensitive y release requieren sus propias aprobaciones y límites.
