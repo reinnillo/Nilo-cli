@@ -1,5 +1,33 @@
 # Notas de release
 
+## 5.1.1
+
+Un proyecto con Docker habilitado y fijado moria igual en `code:run:audit` con
+`EXTERNAL-AUTHORITY-REQUIRED`, y con un mensaje que afirmaba que no habia runner
+configurado mientras si lo habia, verificado y habilitado. Simplemente nunca se
+le consultaba.
+
+- `runAcceptanceCommand` llamaba a `runExecutionProposal` sin runner, asi que
+  `authorizeOperation` no veia ninguno y caia al carril de autoridad externa, que
+  la CLI no sabe satisfacer. `quality:run` si lo resolvia con
+  `configuredQualityRunner`; la auditoria no. `execution:run` tenia el mismo
+  agujero por la misma razon.
+- El runner se resuelve ahora dentro de `runExecutionProposal`, de modo que
+  ningun llamante puede olvidarlo. Un `runner` explicito sigue mandando, `null`
+  incluido, asi que el carril sin aislamiento sigue alcanzable.
+- El gate no se puentea. Sin runner habilitado el rechazo es identico, y el
+  runner sigue verificando su imagen y releyendo sus capacidades en cada
+  operacion, fallando cerrado con `DOCKER-RUNNER-CAPABILITY-REGRESSION`.
+- `CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED` mandaba a por un grant firmado que la
+  CLI no sabe emitir, sin nombrar la unica via que un proyecto puede recorrer
+  entero. Ahora deletrea plan, aprobacion y runner.
+
+Todas las pruebas de auditoria existentes inyectan `runCommand`, que se salta el
+camino de proposal y approval entero: por eso el defecto sobrevivio. La
+regresion recorre el camino real, y dos pruebas mas fijan el exito
+(`unit-local-isolated`, `--network none`, sin grant) y la precedencia de un
+runner explicito.
+
 ## 5.1.0
 
 Una unit de riesgo alto con el codigo ya escrito y las pruebas pasando no podia
