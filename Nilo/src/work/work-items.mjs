@@ -215,6 +215,18 @@ export function validateWorkItem(value) {
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
   if (item.human_gate !== null && typeof item.human_gate !== "string") throw new Error("work-item.human_gate debe ser string o null");
+  // Estado de ahora mismo, no definición: por eso no es campo de planificación.
+  // Lo declara quien tiene el claim y está bloqueado esperando al propietario.
+  if (item.awaiting_owner !== undefined && item.awaiting_owner !== null) {
+    const value = item.awaiting_owner;
+    const valido = typeof value === "object" && !Array.isArray(value)
+      && typeof value.question === "string" && value.question.trim().length >= 12
+      && typeof value.asked_by === "string" && Number.isFinite(Date.parse(value.asked_at));
+    if (!valido) throw new Error("work-item.awaiting_owner debe declarar question, asked_by y asked_at");
+  }
+  if (item.owner_decisions !== undefined && !Array.isArray(item.owner_decisions)) {
+    throw new Error("work-item.owner_decisions debe ser una lista");
+  }
   if (item.deliverable !== undefined && item.deliverable !== null && !DELIVERABLES.has(item.deliverable)) {
     throw new Error(`work-item.deliverable desconocido: ${item.deliverable}`);
   }

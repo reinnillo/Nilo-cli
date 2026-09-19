@@ -14,6 +14,7 @@ import { startDashboard } from "#ui/dashboard";
 import { claimPlanningContext, claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
+import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -118,6 +119,13 @@ Uso:
   nilo release --id ID --claim-id UUID --owner OWNER
     ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
   nilo claims [--project PATH]
+  nilo await:owner --id ID --claim-id UUID --owner OWNER --question TEXT [--project PATH]
+    Declara que la unit esta parada esperando una decision del propietario. Esa
+    espera no es del agente: mientras siga abierta, next --renew-claim mantiene
+    vivo el claim y close se niega a cerrar por encima de la pregunta.
+  nilo await:owner:resolve --id ID --claim-id UUID --owner OWNER --decision TEXT [--project PATH]
+    Registra lo que el propietario decidio y reanuda el trabajo. La decision se
+    conserva en la unit: es la prueba de por que el trabajo siguio por donde siguio.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
@@ -299,6 +307,8 @@ function parseArgs(args) {
     else if (arg === "--status") options.status = args[++index];
     else if (arg === "--write-path") options.writePath = args[++index];
     else if (arg === "--renew-claim") options.renewClaim = true;
+    else if (arg === "--question") options.question = args[++index];
+    else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
@@ -749,6 +759,16 @@ export async function runCli(args) {
     const result = await releaseClaim(options);
     await generateCurrent(options.project);
     printJson(result);
+    return;
+  }
+
+  if (command === "await:owner") {
+    printJson(await askOwnerDecision(options));
+    return;
+  }
+
+  if (command === "await:owner:resolve") {
+    printJson(await resolveOwnerDecision(options));
     return;
   }
 

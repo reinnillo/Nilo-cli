@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem } from "#work/claims";
 import { updateWorkItem } from "#work/work-items";
+import { askOwnerDecision } from "#work/owner-decision";
 import { resolveProject } from "#core/paths";
 import { contextVerdict, nextAction, writeVerdict } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -169,4 +170,27 @@ test("un claim de trabajo no se renueva aunque se pida", async (t) => {
   const resultado = await nextAction({ project: data.root, renewClaim: true });
   assert.equal(resultado.active.claim.renewed_while_waiting_for_owner, undefined);
   assert.ok(resultado.active.claim.expires_in_seconds <= 60);
+});
+
+
+// 5.3.0 renovaba sólo el claim del orquestador, así que un auditor parado
+// esperando una decisión del propietario perdía el claim igual: la espera era
+// del propietario y el reloj se lo cobraba al agente.
+test("la espera declarada renueva el claim del rol que esté esperando", async (t) => {
+  const data = await fixture("espera-declarada"); t.after(data.cleanup);
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev-1", role: "developer", ttlSeconds: 60 });
+  await askOwnerDecision({ project: data.root, id: "UNIT-NEXT", claimId: claim.claim_id, owner: "dev-1",
+    question: "¿El criterio 4 se cubre aquí o lo asume la unit de migración?" });
+
+  const renovado = await nextAction({ project: data.root, renewClaim: true });
+  assert.equal(renovado.active.claim.renewed_while_waiting_for_owner, true);
+  assert.ok(renovado.active.claim.expires_in_seconds > 60);
+  assert.equal(renovado.active.claim.role, "developer", "no es sólo cosa del orquestador");
+
+  // Y el paso siguiente es esperar, con la pregunta delante: repetirla cada
+  // turno es lo que hace que el propietario deje de leerlas.
+  assert.match(renovado.next.do, /Esperar la decisión del propietario/);
+  assert.match(renovado.next.why, /criterio 4/);
+  assert.match(renovado.next.command, /await:owner:resolve --id UNIT-NEXT/);
+  assert.equal(renovado.active.awaiting_owner.asked_by, "developer");
 });

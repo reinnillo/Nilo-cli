@@ -40,6 +40,9 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   const claim = (await listClaims(root)).find((entry) => entry.work_item_id === id);
   if (!claim || claim.claim_id !== claimId || claim.owner !== owner) throw new Error("Close requiere claim activo del orquestador");
   if (item.human_gate) throw new Error(`Human gate pendiente: ${item.human_gate}`);
+  // Cerrar con una pregunta abierta es cerrar por encima de una decisión que el
+  // propietario no ha tomado.
+  if (item.awaiting_owner) throw new Error(`CLOSE-OWNER-DECISION-PENDING: ${item.awaiting_owner.question}`);
   // La ventana de migracion es para crear, no para completar. Una unit que
   // nunca se ubico en una fase, sesion y bloque reales no puede llegar a DONE:
   // cerrarla daria por terminado un trabajo que el plan no sabe donde ocurrio.

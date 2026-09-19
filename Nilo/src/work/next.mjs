@@ -183,6 +183,11 @@ export function writeVerdict(active, relativePath) {
  */
 function waitingOnOwner(item, claim) {
   if (!claim || claim.expired) return false;
+  // Declarado en voz alta con `await:owner`: vale para cualquier rol, porque el
+  // que espera no siempre es el orquestador. Un auditor parado hasta que el
+  // propietario decida se ve igual que uno colgado, y sólo él puede decir cuál
+  // de las dos cosas es.
+  if (item.awaiting_owner) return true;
   if (claim.role !== "orchestrator") return false;
   return Boolean(item.human_gate) || item.status === "AWAITING_ORCHESTRATOR";
 }
@@ -210,6 +215,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     const claim = claimFor(claims, target.id);
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
+      awaiting_owner: target.awaiting_owner ?? null,
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds } : null };
     // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
@@ -231,7 +237,14 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
       ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
         command: `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
         why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
-      : unitStep(target, roles, run, claim);
+      : target.awaiting_owner
+        // Repetir la pregunta cada turno es lo que hace que el propietario deje
+        // de leerlas. Mientras siga abierta, el paso es esperar, no volver a
+        // preguntar ni seguir por otro lado.
+        ? { do: "Esperar la decisión del propietario, ya planteada",
+          command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
+          why: target.awaiting_owner.question }
+        : unitStep(target, roles, run, claim);
   }
 
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,

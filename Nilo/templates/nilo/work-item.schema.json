@@ -73,6 +73,16 @@
     },
     "human_gate": { "type": ["string", "null"] },
     "deliverable": { "enum": ["code", "report", null] },
+    "awaiting_owner": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "object", "additionalProperties": false,
+          "required": ["question", "asked_by", "asked_at"],
+          "properties": { "question": { "type": "string", "minLength": 12 },
+            "asked_by": { "type": "string" }, "asked_at": { "type": "string" } } }
+      ]
+    },
+    "owner_decisions": { "type": "array", "items": { "type": "object" } },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }
   },
