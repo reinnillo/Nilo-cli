@@ -1,5 +1,32 @@
 # Notas de release
 
+## 5.4.1
+
+Documentacion, que en este producto es ejecutable: los prompts de rol se
+instalan en el proyecto y un agente los sigue. El contrato del debugger decia
+que entra "despues de tres FAIL de auditoria" y que recibe "los tres reportes",
+cuando el presupuesto son dos rondas y lo declara el run. Eso no es una nota
+desactualizada: es una instruccion equivocada a quien la va a obedecer.
+
+- `debugger`: el presupuesto lo declara el run, la unit llega a BLOCKED para que
+  el la reclame, su vuelta no consume presupuesto, y lo que ya estaba sin
+  commitear cuando se abrio la tarea no es suyo.
+- `developer`: la forma real de la entrega incluye `direct_tests`, y el arnes no
+  los ejecuta. Declarar un verde que no se vio contamina la evidencia de todos
+  los que vienen despues.
+- `planner`: declara `deliverable`, `kind=code` no admite `deliverable=report` y
+  `code:unit:validate` avisa del criterio que la unit se prohibe cumplir.
+- `orchestrator` e `INSTRUCTIONS.md`: la ventana de ejecucion antes de auditar, la
+  espera declarada con `await:owner`, los permisos que escribe `agents:hooks:sync`
+  y el carril local sin aislamiento, que existe con grant firmado y no "no
+  existe".
+- `docs/product-architecture.md` y `docs/agent-delegation.md`: el run como unica
+  autoridad sobre el estado de la unit, la atribucion por ronda, la evidencia
+  exigida en los dos sentidos, la regla del FAIL con deuda encauzada, el tier
+  efectivo por lo que entrega la unit y la vinculacion acotada a su superficie.
+
+Sin cambios de comportamiento: 5.4.1 es 5.4.0 contandose bien.
+
 ## 5.4.0
 
 Tres huecos que 5.3.0 dejo abiertos y que se ven juntos en cuanto una unit se
