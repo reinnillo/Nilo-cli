@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { candidate, dirtyPaths } from "#core/git";
+import { pathMatchesPattern } from "#execution/code-unit";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
@@ -129,8 +130,18 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
     currentFindings.push({ path: entry.path, sha256: sha256(await readFile(underRoot(root, entry.path))) });
   }
   if (JSON.stringify(currentFindings) !== JSON.stringify(body.findings ?? [])) errors.push("set de findings cambio despues de preparar el cierre");
-  const unexpectedDirty = dirtyPaths(root).filter((path) => !path.startsWith(".Nilo/"));
-  if (unexpectedDirty.length) errors.push(`hay cambios de producto sin commit: ${unexpectedDirty.join(", ")}`);
+  // Cerrar exige que lo que la unit prometió tocar esté commiteado: sin eso el
+  // recibo apunta a un candidato que no existe en ningún commit. Lo que la unit
+  // nunca prometió tocar no es asunto suyo: bloquear por una nota del
+  // propietario o por la salida de otra herramienta dejaba la unit sin ruta a
+  // DONE por algo que nadie de la unit hizo. Se dice, no se bloquea.
+  const { item: closing } = await getWorkItem(root, body.work_item_id);
+  const writeSet = closing.write_set ?? [];
+  const dirty = dirtyPaths(root).filter((path) => !path.startsWith(".Nilo/"));
+  const inScope = dirty.filter((path) => writeSet.some((pattern) => pathMatchesPattern(path, pattern)));
+  const outOfScope = dirty.filter((path) => !inScope.includes(path));
+  if (inScope.length) errors.push(`hay cambios de producto sin commit dentro del write-set: ${inScope.join(", ")}`);
+  if (outOfScope.length) warnings.push(`cambios sin commit fuera del write-set de ${body.work_item_id}: ${outOfScope.join(", ")}`);
   if (errors.length || !apply) return { applied: false, valid: errors.length === 0, errors, warnings, proposal: safe };
 
   const runId = `close-${Date.now().toString(36)}`;

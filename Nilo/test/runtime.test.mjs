@@ -575,6 +575,49 @@ test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => 
   assert.equal(result.applied, true, result.errors.join("\n"));
 });
 
+// Un fichero sin commitear que la unit nunca prometió tocar no es trabajo suyo.
+// Bloquear el cierre por él dejaba la unit sin ruta a DONE por algo que nadie de
+// la unit hizo, que es la misma clase de candado circular que ya se evitó en
+// validate --scope integrity.
+test("lo sucio fuera del write-set avisa; lo sucio dentro sigue bloqueando", async (t) => {
+  const { root, cleanup } = await fixture("cierre-arbol-sucio");
+  t.after(cleanup);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  await add(root, "WORK-001", ["src/**"], "medium");
+  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
+  git(root, ["add", "src/feature.js"]);
+  git(root, ["commit", "-m", "candidate"]);
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
+
+  // Una nota del propietario y la salida de otra herramienta: fuera del write-set.
+  await writeFile(join(root, "notas-del-propietario.md"), "recordatorio\n", "utf8");
+  await mkdir(join(root, "scripts"), { recursive: true });
+  await writeFile(join(root, "scripts", "deploy.sh"), "#!/bin/sh\n", "utf8");
+
+  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
+  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
+  const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
+  const preview = await closeProject({ project: root, proposal });
+  assert.equal(preview.valid, true, preview.errors.join("\n"));
+  // No se esconde: queda dicho en el recibo.
+  assert.match(preview.warnings.join("\n"), /fuera del write-set de WORK-001/);
+  assert.match(preview.warnings.join("\n"), /notas-del-propietario\.md/);
+
+  // Lo que la unit sí prometió tocar tiene que estar commiteado: sin eso el
+  // recibo apuntaría a un candidato que no existe en ningún commit.
+  await writeFile(join(root, "src", "a-medias.js"), "export const parcial = true;\n", "utf8");
+  const bloqueado = await closeProject({ project: root, proposal });
+  assert.equal(bloqueado.valid, false);
+  assert.match(bloqueado.errors.join("\n"), /dentro del write-set: src\/a-medias\.js/);
+});
+
 test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (t) => {
   const { root, cleanup } = await fixture("security-passive");
   t.after(cleanup);
