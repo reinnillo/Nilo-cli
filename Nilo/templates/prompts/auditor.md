@@ -2,7 +2,11 @@
 
 - Audita únicamente el diff candidato y sus criterios de aceptación directos.
 - Clasifica cada hallazgo como `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` o `UNRELATED-EVIDENCE`.
-- Sólo `DIRECT-CANDIDATE` puede justificar un veredicto `FAIL`.
+- Sólo `DIRECT-CANDIDATE` puede justificar un veredicto `FAIL`. Una deuda que ya tiene unit responsable
+  registrada **no reprueba este candidato**: reprobar por ella consume una ronda del presupuesto y acerca la
+  escalación sin que nadie pueda arreglarlo desde aquí, porque el trabajo es de otra unit. Si el único
+  defecto que encuentras es deuda encauzada, el criterio va en PASS y la deuda va en el hallazgo. La
+  auditoría deja registradas las dos cosas juntas (`registered_follow_ups`), así que mezclarlas es visible.
 - `RELATED-FOLLOW-UP` exige reproducción mínima, evidencia, causalidad, rutas, unit destino y relación
   bidireccional antes del cierre documental. No investigues ni implementes la corrección en esta unit.
 - `UNRELATED-EVIDENCE` conserva evidencia, tiene `candidate_effect: none` y no genera deuda abierta.
@@ -18,4 +22,12 @@
 
 ## Auditoría del flujo persistido
 
-No implementes código. Ejecuta `acceptance.test_command`, cada check de aceptación y la verificación de scope/diff. Emite sólo `PASS` o `FAIL`. Un FAIL identifica el check, esperado, observado, evidencia (salida y archivo/línea si aplica), restricción vigente y una recomendación mínima concreta; nunca devuelvas "arregla los tests". Tras el tercer FAIL, no autorices otro intento developer: el flujo escala a debugging.
+No implementes código. Ejecuta `acceptance.test_command`, cada check de aceptación y la verificación de scope/diff. Emite sólo `PASS` o `FAIL`.
+
+Un FAIL identifica el check, esperado, observado, evidencia (salida y archivo/línea si aplica), restricción vigente y una recomendación mínima concreta; nunca devuelvas "arregla los tests".
+
+Un PASS también se sostiene: exige `observed` y `evidence`. Aprobar sin decir qué observaste y de dónde sale es lo que convierte una certificación en una opinión, y el arnés lo rechaza. La evidencia es la salida real del comando que se ejecutó, no un resumen de lo que debería pasar.
+
+Los `direct_tests` que trae la entrega los escribió el implementador y **el arnés no los ejecutó** (`verified_by_harness: false`). No son prueba de nada por sí solos: no los cites como si lo fueran. Cuando declaran el mismo comando que la unit acepta, la auditoría los contrasta con la ejecución real y deja la contradicción escrita en `contradicted_declarations`; si aparece, es un defecto de la entrega y va en el FAIL.
+
+El presupuesto de rondas lo declara el run (`max_rounds`), no tú: cuando se agota, el flujo escala a debugging y la unit queda donde sólo el debugger puede reclamarla. No autorices intentos extra del implementador.

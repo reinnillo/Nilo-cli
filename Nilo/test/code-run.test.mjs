@@ -15,6 +15,7 @@ import {
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
 } from "#execution/code-run";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
+import { createFinding } from "#governance/findings";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
@@ -1200,4 +1201,32 @@ test("una declaración contradicha por la ejecución real queda escrita en la au
   assert.equal(contradichas[0].declared_exit_code, 0);
   assert.equal(contradichas[0].observed_exit_code, 1);
   assert.match(contradichas[0].detail, /declaró exit code 0 .* y la ejecución real dio 1/);
+});
+
+
+// Una deuda con unit responsable no es un defecto de este candidato: el
+// veredicto no la lee y verifyFindings no la bloquea. Lo que pasaba es que el
+// auditor, además de registrarla, reprobaba el criterio por ella y consumía una
+// ronda. El arnés no lee intenciones, pero deja las dos cosas en la misma
+// evidencia para que mezclarlas se vea.
+test("la auditoría registra la deuda ya encauzada junto a su veredicto", async (t) => {
+  const data = await fixture("deuda-encauzada"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+
+  // Otra unit se hace responsable de la deuda.
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-DESTINO", goal: "Recoger la deuda que deja la unit de código",
+    risk: "medium", readSet: ["src/**"], writeSet: [".Nilo/docs/DEUDA.md"], acceptance: ["queda recogida"], tests: ["node --version"] });
+  await createFinding({ project: data.root, id: documento.unit_id, findingId: "DEUDA-VECINO",
+    classification: "RELATED-FOLLOW-UP", targetId: "UNIT-DESTINO",
+    summary: "El módulo vecino sigue exportando la firma antigua y no es alcance de esta unit",
+    causality: "El helper nuevo deja al vecino con dos firmas y la vieja ya no tiene quien la mantenga",
+    paths: ["src/vecino.mjs"], evidence: ["src/base.mjs"] });
+
+  const auditada = await auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [aprobado()], runCommand: ejecutorFalso() });
+  assert.equal(auditada.state, "COMPLETED", "la deuda encauzada no reprueba el candidato");
+  const registradas = auditada.rounds.at(-1).audit.registered_follow_ups;
+  assert.equal(registradas.length, 1);
+  assert.equal(registradas[0].target_work_item_id, "UNIT-DESTINO");
 });

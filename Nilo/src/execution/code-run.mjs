@@ -10,6 +10,7 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
+import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 
 /**
@@ -882,6 +883,24 @@ function contradictedDeclarations(entry, unit, command) {
     }));
 }
 
+/**
+ * Deuda ya registrada con unit responsable, en el momento de auditar.
+ *
+ * Un RELATED-FOLLOW-UP con destino registrado no es un defecto de este
+ * candidato: es trabajo de otra unit, y por eso `verifyFindings` no lo trata
+ * como bloqueo ni el veredicto lo lee. Lo que sí pasaba es que el auditor,
+ * además de registrar la deuda, reprobaba el criterio por ella y se consumía
+ * una ronda. El arnés no puede leer la intención del auditor, pero sí puede
+ * dejar las dos cosas juntas en la misma evidencia: un FAIL que convive con
+ * deuda ya encauzada queda a la vista de quien revise la ronda.
+ */
+async function registeredFollowUps(root, unitId) {
+  const findings = await listFindings(root, unitId).catch(() => []);
+  return findings
+    .filter((entry) => entry.finding?.body?.classification === "RELATED-FOLLOW-UP" && entry.finding.body.target_work_item_id)
+    .map((entry) => ({ finding_id: entry.finding.body.finding_id, target_work_item_id: entry.finding.body.target_work_item_id }));
+}
+
 function isInfrastructureOrBindingFailure(failures, commands) {
   const evidence = [
     ...failures.flatMap((failure) => [failure.check, failure.expected, failure.observed, failure.evidence, failure.constraint]),
@@ -1031,6 +1050,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const verification = verifyDiffScope(diff?.changed_paths ?? [], scope);
   if (!verification.ok && !failures.length) failures = scopeFailures(verification, diff, scope);
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
+  const followUps = await registeredFollowUps(root, id);
   const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
   const blocked = !passed && isInfrastructureOrBindingFailure(failures, commands);
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
@@ -1061,6 +1081,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       failures,
       commands,
       contradicted_declarations: contradicted,
+      registered_follow_ups: followUps,
       scope_verification: verification,
       recorded_at: new Date().toISOString(),
     };
