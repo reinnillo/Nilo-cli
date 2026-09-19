@@ -170,6 +170,14 @@ function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "" } = {}) {
   return run;
 }
 
+const aprobado = (check = CHECK) => ({
+  check,
+  status: "PASS",
+  expected: "el modulo exporta normalizar() y devuelve rutas con separador /",
+  observed: "normalizar('a\\\\b') devuelve 'a/b' y normalizar('') devuelve ''",
+  evidence: "node --test test/helper.test.mjs: 2 pass, 0 fail (exit 0)",
+});
+
 const fallo = (check = CHECK) => ({
   check,
   status: "FAIL",
@@ -308,7 +316,7 @@ test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", a
 
   const ejecutor = ejecutorFalso({ exitCode: 0, stdout: "todo verde" });
   const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", model: "modelo-y",
-    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutor });
+    checkResults: [aprobado()], runCommand: ejecutor });
   assert.equal(cerrado.state, "COMPLETED");
 
   const persistido = await readCodeRun(data.root, inicial.unit_id);
@@ -344,7 +352,7 @@ test("cada ronda exige claim y delegacion DISPATCHED del actor y rol exactos ant
   await rawRecordDeveloperRound({ ...developer, ...devBinding });
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
 
-  const audit = { project: data.root, id: inicial.unit_id, agentId: "aud-bound", checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso() };
+  const audit = { project: data.root, id: inicial.unit_id, agentId: "aud-bound", checkResults: [aprobado()], runCommand: ejecutorFalso() };
   await assert.rejects(() => rawAuditRound(audit), /CODE-RUN-ACTOR-BINDING-REQUIRED/);
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
   const auditBinding = await actorBinding(data.root, inicial.unit_id, "aud-bound", "auditor");
@@ -390,7 +398,7 @@ test("un FAIL devuelve la ronda al implementador con diff y reporte, sin la tran
 
   await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
   const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso() });
+    checkResults: [aprobado()], runCommand: ejecutorFalso() });
   assert.equal(cerrado.state, "COMPLETED");
   assert.equal(cerrado.rounds.length, 2);
 });
@@ -494,16 +502,16 @@ test("el auditor rechaza un reporte vago o incompleto", async (t) => {
 
   await assert.rejects(() => auditRound({ ...base, checkResults: [] }),
     new RegExp(`CODE-AUDIT-CHECKS-INCOMPLETE: falta ${CHECK}`));
-  await assert.rejects(() => auditRound({ ...base, checkResults: [{ check: CHECK, status: "PASS" }, { check: "Otro check inventado", status: "PASS" }] }),
+  await assert.rejects(() => auditRound({ ...base, checkResults: [aprobado(), aprobado("Otro check inventado")] }),
     /CODE-AUDIT-CHECKS-INCOMPLETE: sobra Otro check inventado/);
-  await assert.rejects(() => auditRound({ ...base, checkResults: [{ check: CHECK, status: "PASS" }, { check: CHECK, status: "PASS" }] }),
+  await assert.rejects(() => auditRound({ ...base, checkResults: [aprobado(), aprobado()] }),
     new RegExp(`CODE-AUDIT-CHECKS-INCOMPLETE: sobra ${CHECK}`));
 
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING", "ningun rechazo persiste una auditoria");
 
   // Un comando en rojo sin check en FAIL produce igualmente un fallo con evidencia real.
   const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }],
+    checkResults: [aprobado()],
     runCommand: ejecutorFalso({ exitCode: 2, stdout: "", stderr: "AssertionError: esperado 1 y recibido 0" }) });
   const sintetico = fallado.rounds[0].audit.failures[0];
   assert.match(sintetico.observed, /exit code 2/);
@@ -533,7 +541,7 @@ test("infraestructura o binding bloquean la unit sin consumir el reintento", asy
   await entregar(data.root, initial.unit_id, ["src/feature.mjs"]);
   const runner = ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" });
   const blocked = await auditRound({ project: data.root, id: initial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: runner });
+    checkResults: [aprobado()], runCommand: runner });
   assert.equal(blocked.state, "ESCALATED");
   assert.equal(blocked.round, 1);
   assert.equal(blocked.rounds.length, 1);
@@ -548,7 +556,7 @@ test("una falla funcional que menciona network conserva el reintento", async (t)
   await entregar(data.root, initial.unit_id, ["src/feature.mjs"]);
   const runner = ejecutorFalso({ exitCode: 1, stderr: "AssertionError: network validation expected 200 but received 500" });
   const failed = await auditRound({ project: data.root, id: initial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: runner });
+    checkResults: [aprobado()], runCommand: runner });
   assert.equal(failed.state, "DEVELOPING");
   assert.equal(failed.round, 2);
   assert.equal(failed.rounds[0].audit.result, "FAIL");
@@ -560,7 +568,7 @@ test("el log estructurado registra cada transicion y nunca lleva secretos", asyn
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", model: "modelo-y",
-    checkResults: [{ check: CHECK, status: "PASS" }],
+    checkResults: [aprobado()],
     runCommand: ejecutorFalso({ exitCode: 0, stdout: "conectado con api_key=SECRETO123 y token: SECRETO456" }) });
 
   const eventos = await readCodeRunLog(data.root, inicial.unit_id);
@@ -612,7 +620,7 @@ test("la redaccion no deja pasar el token detras de Authorization: Bearer", asyn
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }],
+    checkResults: [aprobado()],
     runCommand: ejecutorFalso({ exitCode: 0, stdout: `${curl}\n${cabecera}`, stderr: cuerpo }) });
 
   const persistido = JSON.stringify(await readCodeRun(data.root, inicial.unit_id));
@@ -803,7 +811,7 @@ test("la redaccion no filtra la credencial de ningun esquema de Authorization", 
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }],
+    checkResults: [aprobado()],
     runCommand: ejecutorFalso({ exitCode: 1,
       stdout: 'curl -H "Authorization: ApiKey k-9f8e7d6c5b4a3210" https://api.example.com',
       stderr: `${digestParametrizado}\nAuthorization: Token sk-live-AbCdEf0123456789XYZ\n${traza}` }) });
@@ -843,7 +851,7 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
   };
 
   const lenta = auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: lento });
+    checkResults: [aprobado()], runCommand: lento });
   await dentro;
 
   const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
@@ -876,7 +884,7 @@ test("un veredicto no puede aterrizar sobre una ronda distinta de la que audito"
 
   // El auditor relee y audita la entrega que ahora esta activa; nada queda bloqueado.
   const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
-    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso() });
+    checkResults: [aprobado()], runCommand: ejecutorFalso() });
   assert.equal(cerrado.state, "COMPLETED");
   assert.equal(cerrado.rounds[1].audit.agent_id, "aud-1");
   assert.equal(cerrado.rounds[1].audit.result, "PASS");
@@ -920,7 +928,7 @@ test("auditoría y debugger usan claims independientes de sus roles", async (t) 
   const audBinding2 = await actorBinding(data.root, unitId, "aud-1", "auditor");
   const tras_audit2 = await rawAuditRound({
     project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
-    checkResults: [{ check: CHECK, status: "PASS" }], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }),
+    checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }),
     ...audBinding2
   });
   assert.equal(tras_audit2.state, "ESCALATED");
@@ -1005,7 +1013,7 @@ test("code:run:audit usa el runner que el proyecto declara, no el carril de auto
   // sabe suministrar.
   await assert.rejects(
     () => auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1",
-      checkResults: [{ check: CHECK, status: "PASS" }], proposal: proposal.path, approval: approval.path }),
+      checkResults: [aprobado()], proposal: proposal.path, approval: approval.path }),
     (error) => {
       assert.doesNotMatch(error.message, /EXTERNAL-AUTHORITY-REQUIRED/);
       assert.match(error.message, /DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE/);
@@ -1139,4 +1147,57 @@ test("la foto del árbol se renueva al abrir cada ronda", async (t) => {
 
   const segunda = await entregar(data.root, documento.unit_id, ["src/feature2.mjs"]);
   assert.deepEqual(segunda.rounds.at(-1).developer.diff.changed_paths, ["src/feature2.mjs"]);
+});
+
+
+// El arnés pedía cinco campos para reprobar y ninguno para aprobar. Pedir rigor
+// sólo al FAIL es lo que deja pasar un "PASS" con cifras que nadie midió.
+test("un PASS también tiene que sostenerse con lo observado y su evidencia", async (t) => {
+  const data = await fixture("pass-con-evidencia"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+  const base = { project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y", runCommand: ejecutorFalso() };
+
+  await assert.rejects(() => auditRound({ ...base, checkResults: [{ check: CHECK, status: "PASS" }] }),
+    /CODE-AUDIT-REPORT-VAGUE: .*un PASS también necesita observed/);
+  await assert.rejects(
+    () => auditRound({ ...base, checkResults: [{ check: CHECK, status: "PASS", observed: "todo correcto y verde", evidence: "ok" }] }),
+    /CODE-AUDIT-REPORT-VAGUE: .*un PASS también necesita evidence/);
+
+  const aceptada = await auditRound({ ...base, checkResults: [aprobado()] });
+  assert.equal(aceptada.state, "COMPLETED");
+  assert.equal(aceptada.rounds.at(-1).audit.checks[0].evidence, "node --test test/helper.test.mjs: 2 pass, 0 fail (exit 0)");
+});
+
+// direct_tests no los ejecuta el arnés. Presentarlos como pruebas invita a
+// darlos por verificados, que es justo como se firma lo que nadie midió.
+test("los direct_tests se guardan como declaración del implementador, no como prueba", async (t) => {
+  const data = await fixture("direct-tests-declarados"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const tras = await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+  const [prueba] = tras.rounds.at(-1).developer.response.direct_tests;
+  assert.equal(prueba.source, "declared-by-developer");
+  assert.equal(prueba.verified_by_harness, false);
+});
+
+// Cuando el implementador declara el mismo comando que la unit acepta, hay con
+// qué contrastarlo: la única ejecución real del ciclo.
+test("una declaración contradicha por la ejecución real queda escrita en la auditoría", async (t) => {
+  const data = await fixture("declaracion-contradicha"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await writeFile(join(data.root, "src", "feature.mjs"), "export const x = 1;\n", "utf8");
+  // El implementador afirma que el comando de aceptación de la unit sale en verde.
+  await recordDeveloperRound({ project: data.root, id: documento.unit_id, agentId: "dev-1", model: "m",
+    response: { summary: "Implementado el helper en src/feature.mjs sin tocar nada mas",
+      files_changed: ["src/feature.mjs"], assumptions: ["La ruta llega como texto"],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v20", stderr: "" }] } });
+
+  // Y la ejecución real dice otra cosa.
+  const auditada = await auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
+  const contradichas = auditada.rounds.at(-1).audit.contradicted_declarations;
+  assert.equal(contradichas.length, 1);
+  assert.equal(contradichas[0].declared_exit_code, 0);
+  assert.equal(contradichas[0].observed_exit_code, 1);
+  assert.match(contradichas[0].detail, /declaró exit code 0 .* y la ejecución real dio 1/);
 });

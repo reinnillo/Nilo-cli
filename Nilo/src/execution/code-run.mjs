@@ -655,6 +655,12 @@ function assertDeveloperResponse(response) {
       stdout: clip(redactSecrets(entry.stdout)),
       stderr: clip(redactSecrets(entry.stderr)),
       result_status: entry.exit_code === 0 ? "PASS" : "FAIL",
+      // El arnés no ejecuta esto: lo escribe el implementador. Presentarlo como
+      // "prueba" invita a que el auditor lo dé por verificado, que es
+      // exactamente como se firma un PASS que nadie midió. Se dice quién lo
+      // declara y que nadie lo comprobó.
+      source: "declared-by-developer",
+      verified_by_harness: false,
     };
   });
   return {
@@ -815,6 +821,18 @@ function normalizeCheckResults(checkResults) {
         throw new Error(`CODE-AUDIT-REPORT-VAGUE: ${check}: recommendation no dice qué cambiar`);
       }
     }
+    // La exigencia era asimétrica: un FAIL tenía que sostenerse con cinco
+    // campos y un PASS no tenía que sostenerse con nada. El arnés pedía rigor
+    // sólo para reprobar, y por ahí entra el "PASS" con cifras que nadie midió.
+    // `evidence` y `observed` son el mínimo que hace verificable un aprobado:
+    // qué se observó y de dónde sale.
+    if (status === "PASS") {
+      for (const field of ["observed", "evidence"]) {
+        if (!usefulText(detail[field], 12)) {
+          throw new Error(`CODE-AUDIT-REPORT-VAGUE: ${check}: un PASS también necesita ${field}`);
+        }
+      }
+    }
     // `check` NO se redacta: `assertCheckCoverage` lo compara por igualdad
     // exacta contra `unit.acceptance.checks`. Los cinco campos de detalle sí,
     // porque son texto libre —`evidence` es donde el auditor pega la salida de
@@ -839,6 +857,29 @@ function commandFailure(command, unit) {
     constraint: `acceptance.test_command declarado por la unit ${unit.id}: ${unit.acceptance.test_command}`,
     recommendation: `reproduce ${unit.acceptance.test_command} en local y corrige lo que señala esa salida antes de volver a entregar`,
   };
+}
+
+/**
+ * Contraste entre lo que el implementador declaró y lo único que se ejecutó.
+ *
+ * `direct_tests` no los corre el arnés, así que por sí solos no prueban nada.
+ * Pero cuando el implementador declara el mismo comando que la unit acepta, hay
+ * con qué contrastarlo: si él dijo que salía en verde y la ejecución real sale
+ * en rojo, eso no es un fallo más de la ronda, es una entrega que afirmó algo
+ * que no comprobó. El auditor tiene que verlo escrito.
+ */
+function contradictedDeclarations(entry, unit, command) {
+  if (!command || !Number.isInteger(command.exit_code)) return [];
+  const declared = entry?.developer?.response?.direct_tests ?? [];
+  const wanted = unit.acceptance.test_command.trim();
+  return declared
+    .filter((test) => test.command.trim() === wanted && test.exit_code !== command.exit_code)
+    .map((test) => ({
+      command: test.command,
+      declared_exit_code: test.exit_code,
+      observed_exit_code: command.exit_code,
+      detail: `el implementador declaró exit code ${test.exit_code} para ${test.command} y la ejecución real dio ${command.exit_code}`,
+    }));
 }
 
 function isInfrastructureOrBindingFailure(failures, commands) {
@@ -989,6 +1030,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // registrado, no contra lo que declare el auditor.
   const verification = verifyDiffScope(diff?.changed_paths ?? [], scope);
   if (!verification.ok && !failures.length) failures = scopeFailures(verification, diff, scope);
+  const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
   const blocked = !passed && isInfrastructureOrBindingFailure(failures, commands);
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
@@ -1018,6 +1060,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       checks,
       failures,
       commands,
+      contradicted_declarations: contradicted,
       scope_verification: verification,
       recorded_at: new Date().toISOString(),
     };
