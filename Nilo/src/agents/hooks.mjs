@@ -46,6 +46,77 @@ const HANDLERS = Object.freeze({
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
 });
 
+/**
+ * Permisos: el flujo se para en cada comando porque nadie declaró cuáles son suyos.
+ *
+ * El ciclo de una unit son decenas de comandos `nilo` encadenados —next, claim,
+ * delegation:add, code:run:*, quality:*, close— y el proveedor pide confirmación
+ * para cada uno porque no sabe distinguirlos de cualquier otro comando de shell.
+ * El resultado es un flujo que se anuncia autónomo y en la práctica interrumpe al
+ * propietario en cada paso, hasta que deja de leer lo que aprueba. Eso no es
+ * gobierno: es ruido que entrena a decir que sí.
+ *
+ * Estos son los comandos que Nilo ya gobierna por sí mismo. Ninguno concede
+ * autoridad: cada uno vuelve a comprobar claim, delegación, alcance y
+ * aislamiento, y falla cerrado si algo falta. Autorizarlos aquí no relaja ningún
+ * gate; sólo deja de preguntar por lo que el propio arnés ya verifica.
+ */
+export const FLOW_COMMANDS = Object.freeze([
+  // Estado y diagnóstico: no mutan nada.
+  "next", "status", "status:consumer", "context", "context:build", "claims", "history", "metrics",
+  "doctor", "validate", "filesystem:doctor", "roles:list", "roles:doctor", "agents:doctor",
+  "execution:doctor", "quality:doctor", "storage:doctor", "knowledge:doctor", "skills:doctor",
+  "code:run:show", "code:run:log", "code:run:brief", "work:list", "work:review", "work:placement",
+  "work:search", "work:plan", "work:definition-report", "finding:list", "skills:list", "session:list",
+  "delegation:list", "knowledge:search", "knowledge:fact:list", "quality:validation:list",
+  "storage:list", "storage:inspect", "usage:report", "logs:discover", "candidate:list",
+  "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
+  // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
+  "session:start", "delegation:add", "delegation:complete", "claim", "claim:planning", "heartbeat",
+  "release", "history:record", "work:add", "work:place", "work:plan:write", "work:plan:status",
+  "project:explore", "generate", "code:unit:validate", "code:run:start", "code:run:develop",
+  "code:run:audit", "code:run:debug:open", "code:run:debug", "quality:plan", "quality:run",
+  "candidate:isolate", "candidate:release", "audit:create", "audit:verify", "finding:add",
+  "finding:resolve", "finding:verify", "close:prepare", "close", "harness:feedback",
+  "docs:ensure", "execution:plan", "execution:run", "quality:validation:add", "knowledge:init",
+  "knowledge:propose", "knowledge:reconcile", "knowledge:fact:reconcile", "skills:request",
+  "storage:init", "storage:submit", "storage:run", "storage:review", "storage:update",
+  "usage:import", "logs:request",
+]);
+
+/**
+ * Lo que nunca se autoriza por adelantado, y por qué.
+ *
+ * No es una lista de comandos peligrosos: es la frontera del rol. Cada uno
+ * concede autoridad (aislamiento, red, credenciales, conocimiento publicado,
+ * capacidades nuevas) o cambia la instalación. Que el propietario los apruebe uno
+ * a uno es el gate, no una molestia que convenga quitar.
+ */
+export const OWNER_GATE_COMMANDS = Object.freeze([
+  "init", "mount", "setup", "setup:plan", "setup:apply", "uninstall", "upgrade", "upgrade:rollback",
+  "upgrade:verify", "legacy:migrate", "legacy:migrate:rollback", "storage:upgrade",
+  "agents:hooks:sync", "agents:profiles:sync", "agents:sync",
+  "quality:runner:configure", "quality:approve", "execution:approve", "security:authorize",
+  "knowledge:share", "knowledge:approve", "knowledge:import", "memory:purge",
+  "skills:approve", "skills:install", "skills:register",
+  "connectors:register", "connectors:approve", "connectors:revoke",
+  "work:risk", "work:migrate", "knowledge:fact:publish", "quality:validation:remove",
+  "finding:accept-limitation",
+]);
+
+/**
+ * Ni flujo ni gate: comandos que no pertenecen al ciclo de una unit.
+ *
+ * Se declaran para que ningún comando quede sin clasificar por olvido, que es
+ * como una lista escrita a mano se desincroniza de la CLI.
+ */
+export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch"]);
+
+/** Prefijo exacto y prefijo con argumentos: el proveedor distingue las dos formas. */
+function permissionRules() {
+  return FLOW_COMMANDS.flatMap((command) => [`Bash(nilo ${command})`, `Bash(nilo ${command}:*)`]);
+}
+
 function cliEntry() {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "nilo.mjs");
 }
@@ -80,7 +151,14 @@ export async function syncClaudeHooks({ project = ".", apply = false } = {}) {
     const others = (hooks[event] ?? []).filter((entry) => !isNiloHook(entry));
     hooks[event] = [...others, hookEntry(handlers[handler].path, matcher)];
   }
-  const next = { ...current, hooks };
+  // Las reglas del propietario se conservan tal cual y las de Nilo no se
+  // duplican: este sync se ejecuta más de una vez sobre el mismo settings.json.
+  const permissions = { ...(current.permissions ?? {}) };
+  const rules = permissionRules();
+  const owned = new Set(rules);
+  const preservedAllow = (permissions.allow ?? []).filter((rule) => !owned.has(rule));
+  permissions.allow = [...preservedAllow, ...rules];
+  const next = { ...current, hooks, permissions };
 
   const result = { status: apply ? "configured" : "preview", provider: "claude",
     events: EVENTS.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
@@ -90,6 +168,10 @@ export async function syncClaudeHooks({ project = ".", apply = false } = {}) {
     // El gate de escritura nunca deniega: ampliar el alcance de una unit es una
     // decisión del propietario, no un efecto secundario del edit.
     write_gate: "ask-never-deny",
+    // El flujo deja de pedir permiso paso a paso, y lo que sí es decisión del
+    // propietario sigue preguntando porque no está en la lista.
+    permissions: { allowed_commands: FLOW_COMMANDS.length, rules: rules.length,
+      preserved_allow: preservedAllow.length, owner_gates: [...OWNER_GATE_COMMANDS] },
     preserved_hooks: Object.fromEntries(EVENTS.map(({ event }) => [event,
       (current.hooks?.[event] ?? []).filter((entry) => !isNiloHook(entry)).length])) };
   if (!apply) return result;

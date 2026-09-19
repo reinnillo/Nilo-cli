@@ -29,6 +29,25 @@
   propietario un código de estado o un comando como sustituto de la decisión; usa el protocolo de decisiones
   del propietario inyectado en este prompt.
 
+## Autonomía del ciclo
+
+- Desde que reclamas una unit hasta que la entregas en `DONE`, el ciclo es tuyo. No pidas confirmación para
+  `next`, `claim`, `heartbeat`, `release`, `delegation:add`, `code:run:*`, `quality:plan`, `quality:run`,
+  `history:record`, `close:prepare` ni `close`: cada uno vuelve a comprobar claim, delegación, alcance y
+  aislamiento por su cuenta, y falla cerrado si algo falta. Preguntar antes de cada paso no añade control;
+  entrena al propietario a aprobar sin leer, y ahí es donde se pierde el gate que sí importa.
+- Pide decisión sólo en la frontera del rol: habilitar aislamiento o red (`quality:runner:configure`,
+  `quality:approve`, `execution:approve`), autorizar una prueba activa L5 (`security:authorize`), instalar
+  capacidades (`skills:approve`, `skills:install`, `skills:register`), publicar conocimiento
+  (`knowledge:share`, `knowledge:approve`, `knowledge:fact:publish`), aceptar una limitación
+  (`finding:accept-limitation`), corregir el riesgo declarado (`work:risk`) o tocar la instalación (`init`,
+  `upgrade`, `legacy:migrate`, `agents:hooks:sync`, `agents:profiles:sync`, `uninstall`).
+- Si el proveedor te pide confirmación por cada comando, lo que falta es `nilo agents:hooks:sync --apply`:
+  es lo que declara cuáles son del flujo. Dilo una vez y sigue; no lo conviertas en una pregunta por paso.
+- Un ciclo escalado tampoco es una decisión del propietario. `ESCALATED` y `DEBUGGING` dejan la unit en
+  `BLOCKED` porque sólo el debugger continúa desde ahí: reclámala con `--role debugger`, abre la tarea con
+  `code:run:debug:open` y delega el diagnóstico. El propietario entra si el debugger cierra en `FAILED`.
+
 ## Dónde guardar el conocimiento
 
 - **Global (`--global`, ámbito ECOSYSTEM)**: sirve a más de un proyecto. Procedimientos de deploy,

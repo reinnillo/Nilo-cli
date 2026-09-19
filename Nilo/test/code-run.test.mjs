@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
-import { addWorkItem, getWorkItem } from "#work/work-items";
+import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
@@ -1012,4 +1012,74 @@ test("code:run:audit usa el runner que el proyecto declara, no el carril de auto
       return true;
     },
   );
+});
+
+// El presupuesto de rondas lo define el run; quién puede reclamar la unit lo
+// decide `item.status`. Mientras cada uno se escribió por su lado, agotar el
+// presupuesto dejaba el run en ESCALATED con la unit en READY: el debugger sólo
+// reclama desde BLOCKED, así que el ciclo se paraba sin rol que lo continuara.
+test("agotar el presupuesto deja la unit donde el debugger sí puede reclamarla", async (t) => {
+  const data = await fixture("escalacion-reclamable"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const unitId = documento.unit_id;
+  const ejecutor = ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" });
+
+  await entregar(data.root, unitId, ["src/feature1.mjs"]);
+  const primera = await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutor });
+  assert.equal(primera.state, "DEVELOPING");
+  assert.equal((await getWorkItem(data.root, unitId)).item.status, "READY",
+    "con rondas por gastar la unit vuelve a quien la implementa");
+
+  await entregar(data.root, unitId, ["src/feature2.mjs"]);
+  const segunda = await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutor });
+  assert.equal(segunda.state, "ESCALATED");
+  assert.equal((await getWorkItem(data.root, unitId)).item.status, "BLOCKED");
+
+  // La prueba real no es el estado escrito, sino que el rol que toca pueda
+  // reclamar la unit por la API pública, sin editar el estado a mano.
+  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
+  const debuggerClaim = await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 });
+  assert.equal(debuggerClaim.role, "debugger");
+  const abierto = await openDebuggingTask({ project: data.root, id: unitId });
+  assert.equal(abierto.state, "DEBUGGING");
+  assert.equal((await getWorkItem(data.root, unitId)).item.status, "IN_PROGRESS",
+    "abrir la depuración no le quita el claim al debugger que ya la reclamó");
+});
+
+// Un presupuesto de una sola ronda escala en el primer FAIL. La regla que movía
+// la unit vivía en `history` y contaba dos ciclos, así que ni siquiera llegaba a
+// mirar el presupuesto del run.
+test("con una sola ronda de presupuesto la escalación también entrega la unit", async (t) => {
+  const data = await fixture("escalacion-una-ronda"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root, maxRounds: 1 });
+  const unitId = documento.unit_id;
+  await entregar(data.root, unitId, ["src/feature1.mjs"]);
+  const auditada = await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
+  assert.equal(auditada.state, "ESCALATED");
+  assert.equal((await getWorkItem(data.root, unitId)).item.status, "BLOCKED");
+  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
+  assert.equal((await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 })).role, "debugger");
+});
+
+// Un proyecto instalado con una versión anterior ya tiene units paradas en esa
+// contradicción: reclamar es donde se nota y donde hay que repararla.
+test("una unit heredada en contradicción con su run se reconcilia al reclamarla", async (t) => {
+  const data = await fixture("reconciliacion-heredada"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const unitId = documento.unit_id;
+  await entregar(data.root, unitId, ["src/feature1.mjs"]);
+  await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
+  await entregar(data.root, unitId, ["src/feature2.mjs"]);
+  await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
+  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
+
+  // Estado tal como lo dejaba la versión anterior: run ESCALATED, unit READY.
+  await updateWorkItem(data.root, unitId, { status: "READY" });
+  const debuggerClaim = await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 });
+  assert.equal(debuggerClaim.previous_status, "BLOCKED", "el run manda sobre el estado heredado de la unit");
 });

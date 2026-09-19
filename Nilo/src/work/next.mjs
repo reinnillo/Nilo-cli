@@ -39,7 +39,7 @@ function claimFor(claims, unitId) {
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId) {
+function codeRunStep(run, unitId, claim) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   if (run.state === "DEVELOPING") {
     return { do: "Delegar la ronda de developer y registrarla",
@@ -52,9 +52,22 @@ function codeRunStep(run, unitId) {
       why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
-    return { do: "Abrir la tarea de depuración y delegarla",
-      command: `nilo code:run:debug:open --id ${unitId}`,
-      why: `code:run está en ${run.state} tras agotar las rondas de auditoría` };
+    // El debugger trabaja con su propio claim: el del auditor no le sirve, y
+    // decir "abre la depuración" sin decir eso deja al orquestador delegando
+    // una tarea que el siguiente comando va a rechazar por binding.
+    if (!claim || claim.expired || claim.role !== "debugger") {
+      return { do: "Reclamar la unit como debugger antes de delegar el diagnóstico",
+        command: `nilo claim --id ${unitId} --owner OWNER --role debugger`,
+        why: `code:run está en ${run.state} tras agotar las rondas de auditoría: sólo el debugger continúa el ciclo` };
+    }
+    if (run.state === "ESCALATED") {
+      return { do: "Abrir la tarea de depuración y delegarla",
+        command: `nilo code:run:debug:open --id ${unitId}`,
+        why: "el dossier de escalación ya existe y el claim de debugger está vivo" };
+    }
+    return { do: "Delegar el diagnóstico y registrarlo",
+      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED`,
+      why: "code:run está en DEBUGGING con la tarea abierta" };
   }
   if (run.state === "COMPLETED") {
     return { do: "Preparar el cierre de la unit",
@@ -65,9 +78,9 @@ function codeRunStep(run, unitId) {
     why: `code:run está en ${run.state}` };
 }
 
-function unitStep(item, roles, run) {
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id);
-  if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id);
+function unitStep(item, roles, run, claim) {
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim);
+  if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id, claim);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo o pedir la decisión al propietario",
       command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED" };
@@ -190,7 +203,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
       ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
         command: `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
         why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
-      : unitStep(target, roles, run);
+      : unitStep(target, roles, run, claim);
   }
 
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,

@@ -64,8 +64,11 @@ Uso:
     Instala hooks de Claude que reinyectan el estado de next al abrir sesion
     (incluido despues de /clear), en cada turno y antes de compactar, para que el
     agente no dependa de lo que recuerde. Anade ademas un gate que consulta el
-    write_set al momento de editar: pregunta, nunca deniega. Opt-in: init y
-    upgrade nunca lo crean.
+    write_set al momento de editar: pregunta, nunca deniega. Y autoriza por
+    adelantado los comandos nilo del ciclo de una unit, para que el flujo no
+    interrumpa al propietario en cada paso; los comandos que conceden autoridad
+    —aislamiento, red, capacidades, conocimiento publicado, instalacion— quedan
+    fuera y siguen preguntando. Opt-in: init y upgrade nunca lo crean.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente

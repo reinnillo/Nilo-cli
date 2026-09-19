@@ -10,6 +10,7 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
+import { unitStatusForRunState } from "#execution/code-run-status";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -277,9 +278,11 @@ async function recordCodeRunHistory(root, document, role, outcome, agentId, evid
     agentId, evidence });
 }
 
-async function synchronizeCodeRunStatus(root, document, status) {
+/** Deja la unit en el estado que el run acaba de decidir. */
+async function synchronizeUnitToRun(root, document) {
   const { item } = await getWorkItem(root, document.unit_id);
-  if (item.status !== status) await updateWorkItem(root, document.unit_id, { status });
+  const status = unitStatusForRunState(document.state, item.status);
+  if (status && item.status !== status) await updateWorkItem(root, document.unit_id, { status });
 }
 
 function normalizeMaxRounds(value) {
@@ -693,7 +696,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`]);
   // Una code unit siempre entra al ciclo developer→auditor, incluso si su
   // riesgo declarado no exigiría auditoría en el flujo genérico de units.
-  await synchronizeCodeRunStatus(root, document, "AWAITING_AUDIT");
+  await synchronizeUnitToRun(root, document);
   return document;
 }
 
@@ -997,16 +1000,23 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const rootAfterAudit = await resolveProject(project);
   await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, "auditor", result, agentId,
     [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}`]);
+  // El veredicto del auditor lo escribe `history` con su propia regla genérica;
+  // en una unit con run abierto manda el run, que es quien conoce el presupuesto.
+  await synchronizeUnitToRun(rootAfterAudit, documentAfterAudit);
   return documentAfterAudit;
 }
 
 export async function openDebuggingTask({ project = ".", id } = {}) {
-  return mutateRun(project, id, async ({ document, log }) => {
-    assertState(document, "ESCALATED", "openDebuggingTask");
-    applyTransition(document, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });
+  const document = await mutateRun(project, id, async ({ document: current, log }) => {
+    assertState(current, "ESCALATED", "openDebuggingTask");
+    applyTransition(current, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });
     log({ event: "open-debug", agent: "debugger", result: "ESCALATED" });
-    return { ...document, dossier: document.escalation };
+    return { ...current, dossier: current.escalation };
   });
+  // Abrir la depuración no puede dejar la unit donde el debugger no la puede
+  // reclamar: es el paso que la entrega a ese rol.
+  await synchronizeUnitToRun(await resolveProject(project), document);
+  return document;
 }
 
 function assertDiagnosis(diagnosis) {
@@ -1094,8 +1104,6 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     return document;
   });
   const root = await resolveProject(project);
-  if (outcome === "AUDITING") await synchronizeCodeRunStatus(root, document, "AWAITING_AUDIT");
-  if (outcome === "FAILED") await synchronizeCodeRunStatus(root, document, "BLOCKED");
-  if (outcome === "COMPLETED") await synchronizeCodeRunStatus(root, document, "AWAITING_ORCHESTRATOR");
+  await synchronizeUnitToRun(root, document);
   return document;
 }

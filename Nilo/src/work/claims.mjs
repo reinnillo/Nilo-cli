@@ -7,6 +7,7 @@ import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { readHistory } from "#work/history";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
+import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
@@ -68,6 +69,25 @@ async function legacyAuditingRun(paths, item) {
   return { run, developer };
 }
 
+/**
+ * El run manda sobre el estado de la unit mientras el ciclo esté abierto.
+ *
+ * Un run ESCALATED con la unit en READY no es una unit lista: es un ciclo que
+ * agotó su presupuesto y sólo el debugger puede continuar, y reclamarla como
+ * developer volvería a gastar rondas sobre el mismo fallo. La reconciliación se
+ * hace aquí, y no sólo al escribir el run, porque un proyecto instalado con una
+ * versión anterior ya tiene units paradas en esa contradicción y ningún rol
+ * podría desbloquearlas sin editar el estado a mano.
+ */
+async function reconcileCodeRunStatus(root, paths, item) {
+  const run = await readJson(join(paths.codeRuns, `${item.id}.json`)).catch(() => null);
+  if (run?.unit_id !== item.id) return item;
+  const status = unitStatusForRunState(run.state, item.status);
+  if (!status || status === item.status) return item;
+  await updateWorkItem(root, item.id, { status });
+  return (await getWorkItem(root, item.id)).item;
+}
+
 async function reconcileLegacyAuditingRun(root, paths, item, role) {
   if (role !== "auditor" || !new Set(["READY", "IN_PROGRESS"]).has(item.status)) return item;
   if (!(await legacyAuditingRun(paths, item))) return item;
@@ -109,7 +129,8 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   return withLock(paths.locks, "control", async () => {
     const active = await activeClaims(paths);
     const { item: current } = await getWorkItem(root, id);
-    const item = await reconcileLegacyAuditingRun(root, paths, current, role);
+    const reconciled = await reconcileCodeRunStatus(root, paths, current);
+    const item = await reconcileLegacyAuditingRun(root, paths, reconciled, role);
     if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
     if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
       throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
