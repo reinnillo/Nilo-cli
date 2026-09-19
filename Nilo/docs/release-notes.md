@@ -1,5 +1,100 @@
 # Notas de release
 
+## 5.3.0
+
+Siete defectos de la misma familia que el runner de Docker y la escalación al
+debugger: el arnés daba por supuesto algo que podia medir, y lo daba por
+supuesto en contra del trabajo.
+
+### Lo que la unit hizo deja de confundirse con lo que habia en el arbol
+
+Una ronda sin rango de commits medía el arbol de trabajo entero contra el
+write-set de la unit. Cualquier fichero ajeno que ya estuviera sin commitear
+-una nota del propietario, la salida de otra herramienta, trabajo en paralelo-
+se le imputaba a la unit, y el auditor ni siquiera llegaba a ejecutar la suite:
+reprobaba por alcance y consumia la ronda. Dos rondas y el run escalaba; el
+debugger chocaba con la misma regla, asi que la unica salida era autorizar
+escribir un fichero que la unit nunca quiso tocar.
+
+- `code:run:start` guarda una foto del arbol sucio -ruta y hash- y la renueva al
+  abrir cada ronda y al abrir la depuracion. El diff descuenta lo que ya estaba
+  ahi y sigue igual, y lo declara en `pre_existing_dirty`. No es un permiso: si
+  la ronda vuelve a tocar ese fichero, el hash cambia y cuenta entero.
+- `close` bloquea solo lo sucio dentro del write-set -sin eso el recibo
+  apuntaria a un candidato que no existe en ningun commit- y lo de fuera queda
+  como advertencia en el recibo.
+- La vinculacion del candidato firmaba un unico hash del repositorio entero, de
+  modo que un fichero ajeno invalidaba una aprobacion que nunca dijo cubrirlo y
+  el rechazo solo podia decir "el working tree cambio". Ahora se firma ruta a
+  ruta, acotada a la superficie que la unit declara, y el rechazo nombra lo que
+  se movio. El commit y el arbol siguen vinculados enteros. `quality:run` tenia
+  el mismo defecto y peor efecto: un log escrito por otra herramienta mientras
+  corria la suite tumbaba el `ok` del informe entero.
+
+### Un PASS tiene que sostenerse
+
+El arnes exigia cinco campos sustantivos para reprobar un criterio y ninguno
+para aprobarlo. Pedir rigor solo al FAIL es por donde entra un "PASS" con cifras
+que nadie midio.
+
+- Un check en PASS exige ahora `observed` y `evidence`.
+- Los `direct_tests` de la entrega los escribe el implementador y el arnes no los
+  ejecuta. Se guardan etiquetados como lo que son (`source: declared-by-developer`,
+  `verified_by_harness: false`) en vez de con la forma de un resultado de prueba.
+- Cuando el implementador declara el mismo comando que la unit acepta -el unico
+  que el arnes si ejecuta, porque lo declara la unit y esta aprobado- la
+  auditoria lo contrasta y deja la contradiccion en `contradicted_declarations`.
+
+Limite declarado: ejecutar el resto de `direct_tests` exigiria correr comandos
+elegidos por el agente en el momento de entregar, sin aprobacion del
+propietario. Eso es justo lo que `execution.mode: approval-required` prohibe, y
+no se ha hecho. Lo que el arnes no ejecuto, lo dice.
+
+### Cada estado tiene quien lo continue
+
+El defecto del debugger de 5.2.0 paso la suite entera. Una prueba recorre ahora
+los estados de work-item y los del ciclo de codigo y exige, para cada uno, al
+menos un rol admitido. Se comprueba por la API publica: la tabla de permisos no
+es lo que se rompe, lo que se rompe es su combinacion con el estado que otro
+modulo escribe.
+
+### El modelo se elige por lo que la unit entrega
+
+El tier de razonamiento se declaraba solo por rol, asi que developer resolvia
+siempre en el tier de ejecucion. Para codigo mecanico es lo correcto; para una
+unit cuya entrega es juicio escrito la dificultad no es de complejidad sino de
+honestidad -separar lo ejecutado de lo leido- y ahi elige mal.
+
+- La unit declara `deliverable: code|report`. Un informe, o un riesgo
+  high/critical/l5, sube el tier de ejecucion a control.
+- El override de rutina de Codex no aplica a una unit que subio de tier.
+- `kind=code` con `deliverable=report` se rechaza al crear la unit: una unit de
+  codigo se certifica ejecutando su `acceptance.test_command`, y un informe no se
+  certifica ejecutando nada.
+
+### Lo demas
+
+- `code:unit:validate` avisa del criterio o la invariante que nombra una ruta
+  fuera del write-set o dentro de `forbidden_paths`. Es advertencia, no error, y
+  un texto que nombra la ruta para decir que no se toca no genera aviso.
+- Un `RELATED-FOLLOW-UP` con unit destino nunca reprobo una ronda por si mismo:
+  `auditRound` no lee findings. Lo que ocurria es que el auditor reprobaba el
+  criterio por esa deuda. La auditoria registra ahora `registered_follow_ups`
+  junto al veredicto y el contrato del auditor lo dice explicitamente.
+- `next --renew-claim` renueva el claim del orquestador mientras la unit espera
+  una decision del propietario: esa espera no es del agente y vencia el TTL,
+  invalidando propuestas de cierre ya preparadas. Lo pide el hook de contexto en
+  cada turno del propietario, nunca el arnes por su cuenta.
+
+### Cambios de comportamiento
+
+- Un check en PASS sin `observed` y `evidence` se rechaza con
+  `CODE-AUDIT-REPORT-VAGUE`.
+- Las aprobaciones de ejecucion emitidas antes de esta version usan el formato de
+  vinculacion anterior y no validan contra el nuevo: vuelve a planificar y
+  aprobar. Caducan en 24 horas como mucho.
+- `close` ya no rechaza por ficheros sucios fuera del write-set de la unit.
+
 ## 5.2.0
 
 Dos defectos del mismo tipo que el runner de Docker de 5.1.1: un hecho con dos
