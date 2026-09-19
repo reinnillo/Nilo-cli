@@ -1,5 +1,57 @@
 # Notas de release
 
+## 5.2.0
+
+Dos defectos del mismo tipo que el runner de Docker de 5.1.1: un hecho con dos
+fuentes de verdad, y un flujo que se declara autonomo sin declararlo donde se
+decide.
+
+### El ciclo escalado se paraba sin rol que lo continuara
+
+Agotar el presupuesto de rondas dejaba el run en `ESCALATED` con la unit en
+`READY`. El debugger solo reclama desde `BLOCKED`, asi que nadie podia continuar
+el ciclo sin editar el estado a mano.
+
+- Quien movia la unit no era el run sino `history`, con una regla propia
+  (`cycles >= 2`) que duplicaba el presupuesto de rondas. Con `--max-rounds 1`
+  escalaba sin llegar a dos ciclos; con el presupuesto por defecto, el segundo
+  FAIL reusaba el `run_id` del primero, se detectaba como duplicado y no
+  actualizaba ni el contador ni el estado. La escalacion nunca llegaba a la unit.
+- `unitStatusForRunState` es ahora la unica traduccion entre el estado del run y
+  el de la unit, y se aplica despues de cada ronda de developer, auditor y
+  debugger, y al abrir la depuracion. El run es quien conoce su presupuesto.
+- `claim` reconcilia con esa misma tabla antes de decidir, de modo que una unit
+  ya parada por una version anterior se desbloquea al reclamarla, sin tocar el
+  estado a mano.
+- La unit cerrada y la que espera retest de seguridad no las gobierna el run: un
+  PASS de una unit l5 sigue yendo a `AWAITING_SECURITY_RETEST`.
+- `next` deja de mandar a `code:run:debug:open` a quien todavia no tiene el claim
+  de debugger: primero nombra el claim que ese paso exige.
+
+### El flujo pedia autorizacion en cada paso
+
+El ciclo de una unit son decenas de comandos `nilo` encadenados, y el proveedor
+preguntaba por cada uno porque nada declaraba cuales son del flujo. No era el
+planner definiendo mal las units ni el orquestador delegando mal: era el arnes,
+que instalaba sus hooks y no sus permisos.
+
+- `agents:hooks:sync --apply` escribe ahora tambien `permissions.allow` con los
+  comandos del ciclo: estado, claims, delegacion, `code:run:*`, quality, findings
+  y cierre. Ninguno concede autoridad: cada uno vuelve a comprobar claim,
+  delegacion, alcance y aislamiento, y falla cerrado si algo falta.
+- Los comandos que si conceden autoridad —aislamiento y red, prueba activa L5,
+  capacidades, conocimiento publicado, aceptar una limitacion, corregir riesgo,
+  instalacion y migracion— quedan fuera a proposito y siguen preguntando uno a
+  uno. La lista se declara entera y una prueba la contrasta con la CLI: un
+  comando nuevo sin clasificar rompe la suite.
+- Las reglas del propietario se conservan y el sync no se duplica al repetirse.
+- El prompt del orchestrator declara la misma frontera: el ciclo hasta `DONE` es
+  suyo, y la pregunta se reserva para la decision que de verdad es del
+  propietario.
+
+El gate de escritura no cambia: sigue preguntando, nunca denegando, cuando una
+edicion cae fuera del write_set de la unit reclamada.
+
 ## 5.1.1
 
 Un proyecto con Docker habilitado y fijado moria igual en `code:run:audit` con
