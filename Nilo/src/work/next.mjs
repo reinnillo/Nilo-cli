@@ -1,6 +1,6 @@
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
-import { listClaims } from "#work/claims";
+import { heartbeatClaim, listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { readCodeRun } from "#execution/code-run";
@@ -171,7 +171,23 @@ export function writeVerdict(active, relativePath) {
     reason: `${path} queda fuera del write_set de ${active.unit_id} (${writeSet.join(", ")}). Ampliar el alcance es una decisión del propietario, no un efecto secundario de la edición.` };
 }
 
-export async function nextAction({ project = ".", contextTokens, contextLimit, writePath } = {}) {
+/**
+ * ¿Esta espera es del propietario y no del agente?
+ *
+ * El TTL de un claim mide cuánto lleva alguien trabajando sin dar señales. Una
+ * unit parada en un gate humano no está en esa situación: no hay nada que el
+ * agente pueda hacer, y sin embargo el reloj corría igual. Cuando vencía, el
+ * claim se archivaba y una propuesta de cierre ya preparada dejaba de valer,
+ * porque `close` exige el claim_id y el owner vivos: había que rehacerla
+ * entera por haber tardado en decidir.
+ */
+function waitingOnOwner(item, claim) {
+  if (!claim || claim.expired) return false;
+  if (claim.role !== "orchestrator") return false;
+  return Boolean(item.human_gate) || item.status === "AWAITING_ORCHESTRATOR";
+}
+
+export async function nextAction({ project = ".", contextTokens, contextLimit, writePath, renewClaim = false } = {}) {
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
@@ -199,7 +215,19 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
     // una opción: se vuelve a reclamar, y `unitStep` termina ahí. El heartbeat
     // sólo tiene sentido mientras el claim sigue vivo pero se está agotando.
-    step = claim && !claim.expired && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS
+    // La renovación la pide quien sabe que la sesión sigue viva —el hook del
+    // proveedor la pide en cada turno del propietario—, nunca el propio
+    // arnés por su cuenta: un claim que se renovara solo sería un claim que
+    // nadie puede recuperar cuando la sesión que lo tomó ya no existe.
+    if (renewClaim && waitingOnOwner(target, claim) && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS) {
+      const renewed = await heartbeatClaim({ project: root, id: target.id, claimId: claim.claim_id, owner: claim.owner })
+        .catch(() => null);
+      if (renewed) {
+        active.claim = { ...claim, expires_in_seconds: Math.floor((Date.parse(renewed.expires_at) - Date.now()) / 1000),
+          renewed_while_waiting_for_owner: true };
+      }
+    }
+    step = claim && !claim.expired && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS && !active.claim?.renewed_while_waiting_for_owner
       ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
         command: `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
         why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }

@@ -57,7 +57,10 @@ const tokens = await estimatedTokens(input.transcript_path);
 // Ruta absoluta al CLI que generó este hook. Se fija en el sync porque `nilo`
 // en PATH es un shim .cmd en Windows y spawn sin shell no lo ejecuta. Si el CLI
 // se reinstala en otro sitio, vuelve a correr `nilo agents:hooks:sync`.
-const args = [String.raw`{{NILO_CLI}}`, "next", "--project", cwd];
+// `--renew-claim` sólo actúa si la unit está esperando una decisión del
+// propietario: este hook corre en cada turno suyo, así que es la señal de que
+// la sesión sigue viva y la espera es de quien decide, no del agente.
+const args = [String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--renew-claim"];
 if (tokens !== null) args.push("--context-tokens", String(tokens), "--context-limit", String(DEFAULT_CONTEXT_LIMIT));
 
 const output = await runNilo(args, cwd);

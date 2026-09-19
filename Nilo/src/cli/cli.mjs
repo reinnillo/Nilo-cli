@@ -69,11 +69,15 @@ Uso:
     interrumpa al propietario en cada paso; los comandos que conceden autoridad
     —aislamiento, red, capacidades, conocimiento publicado, instalacion— quedan
     fuera y siguen preguntando. Opt-in: init y upgrade nunca lo crean.
-  nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH]
+  nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
     y reemplaza inferir el paso desde la documentacion.
     --write-path anade el veredicto del write_set para esa ruta (allow|ask).
+    --renew-claim renueva el claim del orquestador mientras la unit espera una
+    decision del propietario: esa espera no es del agente y no deberia gastar el
+    TTL. Lo pide quien sabe que la sesion sigue viva (el hook del proveedor, en
+    cada turno), nunca el arnes por su cuenta.
   nilo status [--project PATH]
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
@@ -294,6 +298,7 @@ function parseArgs(args) {
     else if (arg === "--observed-at") options.observedAt = args[++index];
     else if (arg === "--status") options.status = args[++index];
     else if (arg === "--write-path") options.writePath = args[++index];
+    else if (arg === "--renew-claim") options.renewClaim = true;
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);

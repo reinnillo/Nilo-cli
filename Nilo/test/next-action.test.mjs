@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem } from "#work/claims";
+import { updateWorkItem } from "#work/work-items";
 import { resolveProject } from "#core/paths";
 import { contextVerdict, nextAction, writeVerdict } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -131,4 +132,41 @@ test("el veredicto de contexto ordena relevar antes de compactar", () => {
   // Sin medición no se inventa un porcentaje.
   assert.equal(contextVerdict({}).measured, false);
   assert.equal(contextVerdict({}).estimated_pct, undefined);
+});
+
+
+// El TTL de un claim mide cuánto lleva alguien trabajando sin dar señales. Una
+// unit parada en un gate humano no está en esa situación: no hay nada que el
+// agente pueda hacer y el reloj corría igual, de modo que tardar en decidir
+// invalidaba una propuesta de cierre ya preparada.
+test("la espera del propietario no gasta el TTL del claim del orquestador", async (t) => {
+  const data = await fixture("espera-del-propietario"); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-ESPERA", goal: "Unit que espera una decision del propietario",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  await updateWorkItem(data.root, "UNIT-ESPERA", { status: "AWAITING_ORCHESTRATOR" });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-ESPERA", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
+
+  // Sin pedirlo, el arnés no renueva nada por su cuenta.
+  const quieto = await nextAction({ project: data.root });
+  assert.equal(quieto.active.claim.renewed_while_waiting_for_owner, undefined);
+  assert.ok(quieto.active.claim.expires_in_seconds <= 60);
+
+  // El hook del proveedor lo pide en cada turno del propietario: es la señal de
+  // que la sesión sigue viva.
+  const renovado = await nextAction({ project: data.root, renewClaim: true });
+  assert.equal(renovado.active.claim.renewed_while_waiting_for_owner, true);
+  assert.ok(renovado.active.claim.expires_in_seconds > 60, "el claim se extendió mientras se espera la decisión");
+  assert.equal(renovado.active.claim.claim_id, claim.claim_id, "se renueva el mismo claim, no se toma otro");
+});
+
+// Renovar sólo cubre la espera del propietario. Un claim de trabajo que se
+// agota es información: alguien lo tomó y no dio señales.
+test("un claim de trabajo no se renueva aunque se pida", async (t) => {
+  const data = await fixture("espera-de-trabajo"); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-TRABAJO", goal: "Unit en curso que nadie ha terminado",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  await claimWorkItem({ project: data.root, id: "UNIT-TRABAJO", owner: "dev", role: "developer", ttlSeconds: 60 });
+  const resultado = await nextAction({ project: data.root, renewClaim: true });
+  assert.equal(resultado.active.claim.renewed_while_waiting_for_owner, undefined);
+  assert.ok(resultado.active.claim.expires_in_seconds <= 60);
 });
