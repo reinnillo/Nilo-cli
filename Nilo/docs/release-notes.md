@@ -1,5 +1,21 @@
 # Notas de release
 
+## 5.4.2
+
+La arquitectura describia el ciclo, los claims y la ejecucion, pero no la pieza
+de la que depende que un agente sepa donde esta: `next` aparecia solo de pasada
+y los hooks del proveedor no aparecian en absoluto. Es justo el subsistema que
+produce el sintoma que el propietario nota -un flujo que se anuncia autonomo y
+pide permiso en cada paso-, asi que no estaba documentado donde se va a buscar.
+
+Una seccion nueva declara las tres cosas distintas que hace
+`agents:hooks:sync`: reinyectar el estado al abrir sesion, en cada turno y antes
+de compactar; consultar el write-set en el momento del edit, preguntando y sin
+denegar nunca; y autorizar por adelantado los comandos del ciclo, dejando fuera
+a proposito los que conceden autoridad.
+
+Sin cambios de comportamiento.
+
 ## 5.4.1
 
 Documentacion, que en este producto es ejecutable: los prompts de rol se
