@@ -568,19 +568,26 @@ function spawnChild(operation, root, { networkOverride, runner } = {}) {
     windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist), stdio: "ignore" });
 }
 
-export async function runExecutionProposal({ project = ".", proposal, approval, apply = false, runner, grant, authority } = {}) {
+export async function runExecutionProposal({ project = ".", proposal, approval, apply = false, runner, runnerOptions, grant, authority } = {}) {
   if (!apply) throw new Error("execution:run requiere --apply");
   const root = await resolveProject(project);
+  // Un proyecto que ya habilitó un runner verificable no debe depender de que
+  // cada camino recuerde pasarlo: `code:run:audit` y `execution:run` no lo
+  // hacían, así que una unit con aislamiento configurado moría igualmente en
+  // EXTERNAL-AUTHORITY-REQUIRED. Resolverlo aquí cubre a todos los llamantes; un
+  // `runner` explícito —incluido `null`— sigue mandando, que es lo que permite a
+  // las pruebas ejercitar el carril sin aislamiento.
+  const selected = runner === undefined ? await configuredQualityRunner(root, undefined, runnerOptions) : runner;
   const proposalValue = await readJson(await confinedPath(root, safeRelativePath(proposal, "proposal")));
   verifyProposalHash(proposalValue);
   if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
   if (proposalValue.project !== root) throw new Error("EXECUTION-PROJECT-MISMATCH");
   const authorization = await authorizeOperation({ root, workItemId: proposalValue.work_item_id, claimId: proposalValue.claim_id,
-    owner: proposalValue.owner, operation: proposalValue.operation, runner, envelope: grant, authority, candidate: proposalValue.candidate });
+    owner: proposalValue.owner, operation: proposalValue.operation, runner: selected, envelope: grant, authority, candidate: proposalValue.candidate });
   if (!approval) {
     if (["sensitive", "release"].includes(proposalValue.operation.execution_class)) throw new Error("EXECUTION-SINGLE-USE-APPROVAL-REQUIRED");
     await verifyExecutable(proposalValue.operation, root);
-    const result = await spawnCaptured(proposalValue.operation, root, { runner });
+    const result = await spawnCaptured(proposalValue.operation, root, { runner: selected });
     const run = { schema_version: "2.1.0", run_id: randomUUID(), proposal_id: proposalValue.proposal_id, authorization,
       result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
     await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), run);
@@ -603,7 +610,7 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
     try {
       current = await transitionApproval(approvalPath, current, "EXECUTING", { execution_started_at: new Date().toISOString() });
       if (proposalValue.operation.execution_class === "sensitive") await authority.consumeGrant(authorization.grant_id);
-      const result = await spawnCaptured(proposalValue.operation, root, { networkOverride: current.network_override, runner });
+      const result = await spawnCaptured(proposalValue.operation, root, { networkOverride: current.network_override, runner: selected });
       const run = { schema_version: "2.0.1", run_id: runId, proposal_id: proposalValue.proposal_id,
         approval_id: current.approval_id, authorization, result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
       await writeJsonAtomic(join(executionPaths(root).runs, `${runId}.json`), run);

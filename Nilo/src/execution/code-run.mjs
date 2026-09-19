@@ -819,8 +819,13 @@ async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval
     result = await runCommand({ root, command: unit.acceptance.test_command, argv });
   } else {
     if (!proposal || !approval) {
-      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: ejecuta nilo execution:plan ... y "
-        + "obtén un grant externo firmado para la operación exacta, o inyecta runCommand");
+      // Mandaba a por un grant firmado que la CLI no sabe emitir, sin nombrar la
+      // única vía que un proyecto puede recorrer entero: habilitar el runner.
+      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: la auditoría ejecuta la aceptación por el gate. "
+        + "Planifica con `nilo execution:plan --work-item-id ID --command ... --claim-id UUID --owner OWNER`, "
+        + "apruébala con `nilo execution:approve --proposal PATH --approved-by OWNER --apply` y pasa ambas rutas "
+        + "con --proposal y --execution-approval. El aislamiento lo aporta el runner que el proyecto habilite con "
+        + "`nilo quality:runner:configure --image REFERENCIA --apply`; comprueba antes `nilo execution:doctor`.");
     }
     const proposalValue = await readJson(underRoot(root, safeRelativePath(proposal, "proposal")));
     const operation = proposalValue?.operation ?? {};

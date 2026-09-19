@@ -14,6 +14,7 @@ import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
 } from "#execution/code-run";
+import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
@@ -964,4 +965,51 @@ test("auditoría y debugger usan claims independientes de sus roles", async (t) 
     const dbgRound = persistido.debug_rounds[0];
     assert.equal(dbgRound.claim_id, debuggerClaim.claim_id);
   }
+});
+
+// El proyecto declara un runner Docker y lo habilita; `code:run:audit` lo
+// ignoraba y llamaba a `runExecutionProposal` sin runner, asi que la operacion
+// caia al carril de autoridad externa y moria con EXTERNAL-AUTHORITY-REQUIRED
+// aunque el aislamiento estuviera configurado y verificado. Todas las demas
+// pruebas de auditoria inyectan `runCommand`, que se salta este camino entero:
+// por eso nadie lo vio.
+test("code:run:audit usa el runner que el proyecto declara, no el carril de autoridad externa", async (t) => {
+  const data = await fixture("audit-runner"); t.after(data.cleanup);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.enabled = true;
+  config.execution.runners.docker.image = `nilo-test@sha256:${"a".repeat(64)}`;
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+
+  const documento = await startPersistedCodeRun({ project: data.root, unit: unidad() });
+  await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
+  assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
+
+  // El claim del auditor tiene que existir antes de planificar: la proposal se
+  // liga a el, y el candidato se captura con el arbol ya entregado.
+  const actor = await actorBinding(data.root, documento.unit_id, "aud-1", "auditor");
+  // `requireExecutionClaim` compara el write_set del claim contra el de la unit;
+  // el claim sintetizado de estas pruebas no lo lleva.
+  const claimPath = join(harnessPaths(data.root).claims, `${documento.unit_id}.json`);
+  const claim = JSON.parse(await readFile(claimPath, "utf8"));
+  await writeFile(claimPath, JSON.stringify({ ...claim, write_set: unidad().scope.write_paths }), "utf8");
+
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
+    command: unidad().acceptance.test_command, claimId: actor.claimId, owner: "aud-1" });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
+    approvedBy: "dueño", apply: true });
+
+  // La imagen fijada no existe en esta maquina, asi que el runner falla cerrado
+  // al verificarla. Ese es justamente el punto: el fallo demuestra que ahora se
+  // consulta al runner en vez de exigir una autoridad externa que la CLI no
+  // sabe suministrar.
+  await assert.rejects(
+    () => auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1",
+      checkResults: [{ check: CHECK, status: "PASS" }], proposal: proposal.path, approval: approval.path }),
+    (error) => {
+      assert.doesNotMatch(error.message, /EXTERNAL-AUTHORITY-REQUIRED/);
+      assert.match(error.message, /DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE/);
+      return true;
+    },
+  );
 });

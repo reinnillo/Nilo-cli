@@ -122,6 +122,62 @@ test("una approval que nacería inutilizable se rechaza al aprobarla, no al ejec
   );
 });
 
+// El runner que el proyecto declara se resuelve dentro de `runExecutionProposal`
+// y no en cada llamante: `code:run:audit` y `execution:run` no lo pasaban, así
+// que un proyecto con aislamiento configurado y verificado moría igualmente en
+// EXTERNAL-AUTHORITY-REQUIRED.
+test("una ejecución resuelve sola el runner que el proyecto habilitó", async (t) => {
+  const data = await fixture("runner-configurado"); t.after(data.cleanup);
+  const digest = "b".repeat(64);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.enabled = true;
+  config.execution.runners.docker.image = `nilo-test@sha256:${digest}`;
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+
+  const calls = [];
+  const invoke = async (executable, args) => {
+    calls.push({ executable, args });
+    const now = new Date().toISOString();
+    return args[0] === "image"
+      ? { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now }
+      : { exit_code: 0, stdout: "v20.0.0", stderr: "", started_at: now, finished_at: now };
+  };
+
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
+    command: "node --version", claimId: data.claim.claim_id, owner: "dev" });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
+    runnerOptions: { invoke } });
+
+  // Sin grant firmado y sin flag: el aislamiento configurado es lo que autoriza.
+  assert.equal(run.authorization.mode, "unit-local-isolated");
+  assert.equal(run.authorization.network_enforced, true);
+  assert.equal(run.result.exit_code, 0);
+  assert.equal(run.result.enforcement.runner, "docker");
+  // La operación corrió dentro del contenedor, no en el host.
+  assert.ok(calls.some((call) => call.args.includes("--network") && call.args.includes("none")));
+});
+
+// Un `runner` explícito sigue mandando sobre el configurado; si no, no habría
+// forma de ejercitar el carril sin aislamiento en un proyecto que lo habilitó.
+test("un runner explícito manda sobre el que el proyecto declara", async (t) => {
+  const data = await fixture("runner-explicito"); t.after(data.cleanup);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.enabled = true;
+  config.execution.runners.docker.image = `nilo-test@sha256:${"c".repeat(64)}`;
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
+    command: "node --version", claimId: data.claim.claim_id, owner: "dev" });
+  await assert.rejects(
+    () => runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: null }),
+    /EXTERNAL-AUTHORITY-REQUIRED/,
+  );
+});
+
 test("cualquier deriva del binario, argumentos o scope invalida el grant local", async (t) => {
   const data = await fixture("drift"); t.after(data.cleanup);
   await mkdir(join(data.root, "src"));
