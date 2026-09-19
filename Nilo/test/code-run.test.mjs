@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { claimWorkItem, releaseClaim } from "#work/claims";
+import { claimWorkItem, heartbeatClaim, releaseClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import {
@@ -16,6 +16,7 @@ import {
 } from "#execution/code-run";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { createFinding } from "#governance/findings";
+import { nextAction } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
@@ -1278,4 +1279,42 @@ test("sin deuda encauzada un FAIL de ronda no exige finding", async (t) => {
   const auditada = await auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
   assert.equal(auditada.rounds.at(-1).audit.result, "FAIL");
+});
+
+
+// La auditoría ejecuta la aceptación por el gate: sin aprobación viva no hay
+// veredicto posible. Eso se descubría al chocar, y el claim y la proposal
+// caducaban mientras el propietario decidía, así que el primer aviso llegaba
+// tarde y costaba una ronda de ida y vuelta.
+test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego la entrega", async (t) => {
+  const data = await fixture("ventana-antes-de-auditar"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+  assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
+
+  // El claim del fixture nace corto y `next` prioriza renovarlo; aquí lo que se
+  // mide es el paso del ciclo, no el heartbeat.
+  await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1", ttlSeconds: 900 });
+
+  const sinVentana = await nextAction({ project: data.root });
+  assert.equal(sinVentana.active.execution_window.ready, false);
+  assert.match(sinVentana.next.do, /Planificar y aprobar la ejecución/);
+  assert.match(sinVentana.next.command, /execution:plan --work-item-id CODE-UNIT-DEMO --command "node --version"/);
+  assert.match(sinVentana.next.why, /no hay aprobación vigente/);
+
+  // En el flujo real quien planifica la ejecución de la aceptación es el
+  // auditor, que es quien tiene la unit en la mano en AWAITING_AUDIT.
+  await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
+  const claim = await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
+    command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
+    approvedBy: "owner", apply: true });
+
+  const conVentana = await nextAction({ project: data.root });
+  assert.equal(conVentana.active.execution_window.ready, true);
+  assert.match(conVentana.next.command, /code:run:audit --id CODE-UNIT-DEMO/);
+  assert.ok(conVentana.next.command.includes(`--proposal ${proposal.path}`), conVentana.next.command);
+  assert.ok(conVentana.next.command.includes(`--execution-approval ${approval.path}`), conVentana.next.command);
+  assert.match(conVentana.next.why, /la aprobación vence en [0-9]+s/);
 });

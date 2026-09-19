@@ -19,7 +19,7 @@ const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", 
 const GENERATED_BINDING_ARTIFACTS = new Set([".Nilo/CURRENT.json", ".Nilo/HANDOFF.md", ".Nilo/context.lock.json", ".Nilo/runtime/**"]);
 const IMMUTABLE_IMAGE = /^(?:[a-z0-9._/-]+@)?sha256:[a-f0-9]{64}$/i;
 
-function executionPaths(root) {
+export function executionPaths(root) {
   const base = join(harnessPaths(root).runtime, "execution");
   return { base, proposals: join(base, "proposals"), approvals: join(base, "approvals"), runs: join(base, "runs") };
 }

@@ -8,6 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem } from "#work/claims";
 import { updateWorkItem } from "#work/work-items";
 import { askOwnerDecision } from "#work/owner-decision";
+import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { resolveProject } from "#core/paths";
 import { contextVerdict, nextAction, writeVerdict } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -193,4 +194,22 @@ test("la espera declarada renueva el claim del rol que esté esperando", async (
   assert.match(renovado.next.why, /criterio 4/);
   assert.match(renovado.next.command, /await:owner:resolve --id UNIT-NEXT/);
   assert.equal(renovado.active.awaiting_owner.asked_by, "developer");
+});
+
+
+// Con la ventana viva, el paso lleva las rutas exactas que code:run:audit exige,
+// y dice cuánto le queda antes de que haya que volver a pedirla.
+test("con la ventana viva, next entrega las rutas de proposal y approval", async (t) => {
+  const data = await fixture("ventana-viva"); t.after(data.cleanup);
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 300 });
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-NEXT",
+    command: "node --version", claimId: claim.claim_id, owner: "dev", expiresInSeconds: 3600 });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
+    approvedBy: "owner", apply: true });
+
+  const report = await nextAction({ project: data.root });
+  assert.equal(report.active.execution_window.ready, true);
+  assert.equal(report.active.execution_window.proposal.path, proposal.path);
+  assert.equal(report.active.execution_window.approval.path, approval.path);
+  assert.ok(report.active.execution_window.approval.expires_in_seconds > 3000);
 });

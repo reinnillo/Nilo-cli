@@ -1,10 +1,13 @@
+import { readdir, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heartbeatClaim, listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { readCodeRun } from "#execution/code-run";
-import { configuredQualityRunner } from "#execution/execution";
+import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
 
 /**
@@ -38,8 +41,56 @@ function claimFor(claims, unitId) {
     expired: !Number.isFinite(remaining) || remaining <= 0 };
 }
 
+/**
+ * Ventana de ejecución vigente de la unit: proposal y approval.
+ *
+ * `code:run:audit` ejecuta la aceptación por el gate, así que sin una
+ * aprobación viva no hay auditoría posible. Eso se descubría al chocar: el
+ * claim y la proposal caducaban mientras el propietario decidía, y el primer
+ * aviso era el error al auditar. Una aprobación no puede renovarse sola -una
+ * aprobación que se extiende deja de serlo- pero sí puede verse venir.
+ *
+ * Nada con más de un día no puede estar vivo: el TTL máximo de una proposal
+ * es 86400s. Filtrar por fecha de fichero evita releer el histórico entero en
+ * cada turno, porque esto se recalcula en cada turno.
+ */
+const EXECUTION_WINDOW_MS = 86_400_000;
+
+async function recentDocuments(directory) {
+  if (!(await exists(directory))) return [];
+  const documents = [];
+  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json"))) {
+    const path = join(directory, name);
+    const info = await stat(path).catch(() => null);
+    if (!info || Date.now() - info.mtimeMs > EXECUTION_WINDOW_MS) continue;
+    const document = await readJson(path).catch(() => null);
+    if (document) documents.push({ path, document });
+  }
+  return documents;
+}
+
+function windowOf(document, path, root) {
+  const remaining = Math.floor((Date.parse(document.expires_at) - Date.now()) / 1000);
+  return { path: relative(root, path).replaceAll("\\", "/"), expires_in_seconds: remaining,
+    expired: !Number.isFinite(remaining) || remaining <= 0 };
+}
+
+async function executionWindow(root, unitId) {
+  const paths = executionPaths(root);
+  const proposals = (await recentDocuments(paths.proposals))
+    .filter((entry) => entry.document.work_item_id === unitId)
+    .sort((left, right) => Date.parse(right.document.created_at) - Date.parse(left.document.created_at));
+  const ids = new Set(proposals.map((entry) => entry.document.proposal_id));
+  const approvals = (await recentDocuments(paths.approvals))
+    .filter((entry) => entry.document.status === "APPROVED" && !entry.document.used_at)
+    .filter((entry) => entry.document.work_item_id === unitId || ids.has(entry.document.proposal_id))
+    .sort((left, right) => Date.parse(right.document.approved_at) - Date.parse(left.document.approved_at));
+  const proposal = proposals[0] ? windowOf(proposals[0].document, proposals[0].path, root) : null;
+  const approval = approvals[0] ? windowOf(approvals[0].document, approvals[0].path, root) : null;
+  return { proposal, approval, ready: Boolean(proposal && !proposal.expired && approval && !approval.expired) };
+}
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim) {
+function codeRunStep(run, unitId, claim, execution) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   if (run.state === "DEVELOPING") {
     return { do: "Delegar la ronda de developer y registrarla",
@@ -47,9 +98,22 @@ function codeRunStep(run, unitId, claim) {
       why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
   }
   if (run.state === "AUDITING") {
+    // La auditoría ejecuta la aceptación por el gate: sin aprobación viva no hay
+    // veredicto posible, y enterarse al chocar cuesta una ronda de ida y vuelta.
+    if (!execution?.ready) {
+      const caducada = execution?.approval?.expired || execution?.proposal?.expired;
+      return { do: "Planificar y aprobar la ejecución de la aceptación antes de auditar",
+        command: `nilo execution:plan --work-item-id ${unitId} --command "${run.unit.acceptance.test_command}" `
+          + "--claim-id UUID --owner OWNER --expires-in 3600",
+        why: caducada
+          ? "la ventana de ejecución caducó mientras se esperaba; una aprobación no se renueva sola, se vuelve a pedir"
+          : "code:run:audit ejecuta la aceptación por el gate y no hay aprobación vigente" };
+    }
     return { do: "Delegar la auditoría y registrar su veredicto",
-      command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
-      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}` };
+      command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH `
+        + `--proposal ${execution.proposal.path} --execution-approval ${execution.approval.path}`,
+      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; la aprobación vence en `
+        + `${execution.approval.expires_in_seconds}s` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
     // El debugger trabaja con su propio claim: el del auditor no le sirve, y
@@ -78,9 +142,9 @@ function codeRunStep(run, unitId, claim) {
     why: `code:run está en ${run.state}` };
 }
 
-function unitStep(item, roles, run, claim) {
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim);
-  if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id, claim);
+function unitStep(item, roles, run, claim, execution) {
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution);
+  if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id, claim, execution);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo o pedir la decisión al propietario",
       command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED" };
@@ -213,9 +277,11 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     const run = await readCodeRun(root, target.id).catch(() => null);
     const roles = requiredRoleStatus(target, await readHistory(root, target.id));
     const claim = claimFor(claims, target.id);
+    const execution = await executionWindow(root, target.id);
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       awaiting_owner: target.awaiting_owner ?? null,
+      execution_window: execution,
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds } : null };
     // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
@@ -244,7 +310,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
         ? { do: "Esperar la decisión del propietario, ya planteada",
           command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
           why: target.awaiting_owner.question }
-        : unitStep(target, roles, run, claim);
+        : unitStep(target, roles, run, claim, execution);
   }
 
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,
