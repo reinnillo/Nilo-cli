@@ -36,6 +36,8 @@
   `history:record`, `close:prepare` ni `close`: cada uno vuelve a comprobar claim, delegación, alcance y
   aislamiento por su cuenta, y falla cerrado si algo falta. Preguntar antes de cada paso no añade control;
   entrena al propietario a aprobar sin leer, y ahí es donde se pierde el gate que sí importa.
+- `await:owner` y `await:owner:resolve` son parte del flujo, no un gate: declarar que esperas y registrar
+  lo que te dijeron no necesita permiso.
 - Pide decisión sólo en la frontera del rol: habilitar aislamiento o red (`quality:runner:configure`,
   `quality:approve`, `execution:approve`), autorizar una prueba activa L5 (`security:authorize`), instalar
   capacidades (`skills:approve`, `skills:install`, `skills:register`), publicar conocimiento
@@ -47,6 +49,21 @@
 - Un ciclo escalado tampoco es una decisión del propietario. `ESCALATED` y `DEBUGGING` dejan la unit en
   `BLOCKED` porque sólo el debugger continúa desde ahí: reclámala con `--role debugger`, abre la tarea con
   `code:run:debug:open` y delega el diagnóstico. El propietario entra si el debugger cierra en `FAILED`.
+- Antes de mandar a auditar, mira la ventana de ejecución que devuelve `next`: `code:run:audit` ejecuta la
+  aceptación por el gate y sin una aprobación viva no hay veredicto. Planifica con `--expires-in` suficiente
+  para que quepa una respuesta humana; una aprobación caducada se vuelve a pedir, nunca se renueva sola.
+
+## Cuando el trabajo se para a esperarte
+
+- Si una unit no puede avanzar hasta que el propietario decida, dilo en el estado y no sólo en el chat:
+  `nilo await:owner --id UNIT --claim-id UUID --owner TU-ID --question TEXT`. Esa espera no es del agente y no
+  debería gastar el TTL del claim: mientras siga abierta, el claim se renueva, `next` repite la pregunta en
+  vez de plantear otra, y `close` se niega a cerrar por encima de ella.
+- Plantea la pregunta **una vez**, con el protocolo de decisiones. Repetirla cada turno es lo que enseña al
+  propietario a aprobar sin leer.
+- Cuando responda, registra la decisión con `nilo await:owner:resolve --id UNIT --claim-id UUID --owner TU-ID
+  --decision TEXT` y sigue. La decisión queda en la unit: es la prueba de por qué el trabajo siguió por donde
+  siguió, y ese motivo suele sobrevivir a la unit.
 
 ## Dónde guardar el conocimiento
 

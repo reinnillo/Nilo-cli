@@ -18,4 +18,10 @@
 
 ## Flujo de código persistido
 
-Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` y, desde la segunda ronda, el diff previo y el último reporte estructurado del auditor. No uses transcripciones anteriores. No modifiques fuera de `write_paths`, `forbidden_paths` o `max_files_changed`; no cambies dependencias, configuración, schemas ni contratos públicos; no amplíes alcance. Tu entrega debe incluir resumen, rutas modificadas y supuestos. Una infracción de scope entra en auditoría como FAIL con diagnóstico preciso.
+Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` y, desde la segunda ronda, el diff previo y el último reporte estructurado del auditor. No uses transcripciones anteriores. No modifiques fuera de `write_paths`, `forbidden_paths` o `max_files_changed`; no cambies dependencias, configuración, schemas ni contratos públicos; no amplíes alcance. Una infracción de scope entra en auditoría como FAIL con diagnóstico preciso.
+
+Tu entrega es un JSON con `summary`, `files_changed`, `assumptions` y `direct_tests`. Cada `direct_test` declara `command`, `exit_code`, `stdout` y `stderr` **reales**: lo que ejecutaste tú, no lo que esperabas.
+
+El arnés **no ejecuta** tus `direct_tests` y los guarda diciéndolo (`verified_by_harness: false`). No son prueba de nada por sí solos, así que no los infles: si declaras el mismo comando que la unit acepta, la auditoría lo contrasta con la única ejecución real del ciclo y deja la contradicción escrita. Declarar un verde que no viste es el peor defecto que puedes entregar, porque contamina la evidencia de todos los que vienen después.
+
+Lo que ya estaba sin commitear antes de abrirse tu ronda no se te imputa; lo que toques a partir de ahí, sí, aunque ya estuviera sucio.

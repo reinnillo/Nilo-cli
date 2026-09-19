@@ -46,6 +46,9 @@ ya es largo. **Nunca trabajes hasta la compactación.**
 - El proyecto puede automatizar este reanclaje con `nilo agents:hooks:sync --apply`: reinyecta el estado al
   abrir sesión, en cada turno y antes de compactar, y añade un gate que consulta el write_set al momento de
   editar. Ese gate pregunta, nunca deniega: ampliar el alcance de una unit sigue siendo decisión del propietario.
+  El mismo comando autoriza por adelantado los comandos `nilo` del ciclo de una unit, para que el flujo no
+  interrumpa al propietario en cada paso; los que conceden autoridad —aislamiento, red, capacidades,
+  conocimiento publicado, instalación— quedan fuera y siguen preguntando uno a uno.
 
 El catálogo `.Nilo/roles/catalog.json` define todos los roles. Cada rol tiene prompt canónico y perfiles
 Claude/Codex homónimos. Si falta alguno, permanece `READ_ONLY`; nunca sustituyas silenciosamente un rol.
@@ -82,11 +85,18 @@ paralelas fuera de `.Nilo`.
 ## Ejecución y cierre
 
 Toda ejecución externa requiere `execution:plan`, aprobación humana exacta y `execution:run --apply`.
-La aprobación liga ejecutable, argumentos, candidato, working tree, entorno y red; es expirable y de un solo uso.
-No uses shell implícito ni heredes el entorno completo. Si el aislamiento no puede demostrarse, la ejecución
-local no ocurre: `execution:run` termina en `EXTERNAL-AUTHORITY-REQUIRED` y no existe carril degradado. Comprueba
-el aislamiento con `execution:doctor` o `quality:doctor` antes de comprometer una unit de riesgo alto, y si falta,
-plantea la decisión al propietario al empezar, no al certificar.
+La aprobación liga ejecutable, argumentos, candidato, entorno y red, y el estado sin commitear de la superficie
+que la unit declara; es expirable y de un solo uso. Un fichero ajeno a esa superficie no la invalida, y cuando
+algo sí cambia el rechazo nombra la ruta. No uses shell implícito ni heredes el entorno completo.
+Si el aislamiento no puede demostrarse, la ejecución local sólo procede con un grant externo firmado que
+autorice la operación exacta; sin él, `execution:run` termina en `EXTERNAL-AUTHORITY-REQUIRED`, y el recibo de
+esa vía declara `network_enforced: false` y la integridad sin verificar. Comprueba el aislamiento con
+`execution:doctor` o `quality:doctor` antes de comprometer una unit de riesgo alto, y si falta, plantea la
+decisión al propietario al empezar, no al certificar.
+
+Si una unit se para porque el propietario todavía no ha decidido, decláralo con `await:owner` y regístralo con
+`await:owner:resolve`. Mientras esa pregunta siga abierta el claim se renueva, `next` la repite en vez de
+plantear otra y `close` no cierra por encima de ella.
 Inventaría herramientas externas con `connectors:list`; connector desconocido, vencido o con drift queda bloqueado.
 
 Preserva cambios ajenos y respeta el write_set. Architect propone stack y arquitectura; product-designer especifica; developer implementa; auditor certifica sin arreglar;
