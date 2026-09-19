@@ -1083,3 +1083,60 @@ test("una unit heredada en contradicción con su run se reconcilia al reclamarla
   const debuggerClaim = await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 });
   assert.equal(debuggerClaim.previous_status, "BLOCKED", "el run manda sobre el estado heredado de la unit");
 });
+
+
+// Un fichero ajeno que ya estaba sin commitear antes de abrir la ronda no lo
+// entregó la unit. Contarlo como suyo la reprobaba por alcance sin que nadie de
+// la unit lo hubiera tocado, y la frecuencia de eso crece con el proyecto.
+test("lo que ya estaba sucio al abrir la ronda no se le imputa a la unit", async (t) => {
+  const data = await fixture("arbol-sucio-previo"); t.after(data.cleanup);
+  // La nota del propietario existe ANTES de abrir el ciclo.
+  await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio\n", "utf8");
+  await mkdir(join(data.root, "scripts"), { recursive: true });
+  await writeFile(join(data.root, "scripts", "deploy.sh"), "#!/bin/sh\n", "utf8");
+
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const tras = await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+  const ronda = tras.rounds.at(-1);
+
+  assert.deepEqual(ronda.developer.diff.changed_paths, ["src/feature.mjs"]);
+  assert.deepEqual(ronda.developer.diff.pre_existing_dirty.sort(),
+    ["notas-del-propietario.md", "scripts/deploy.sh"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+  assert.equal(ronda.pending_scope_failure, undefined);
+  // El descuento se declara, no se esconde: el auditor tiene que poder verlo.
+  assert.ok(ronda.developer.diff.pre_existing_dirty.length);
+});
+
+// El descuento no es un permiso: si la ronda vuelve a tocar ese fichero, el
+// hash cambia y cuenta entero.
+test("volver a tocar un fichero preexistente lo devuelve al alcance de la unit", async (t) => {
+  const data = await fixture("arbol-sucio-tocado"); t.after(data.cleanup);
+  await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio\n", "utf8");
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio editado por la ronda\n", "utf8");
+
+  const tras = await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
+  const ronda = tras.rounds.at(-1);
+  assert.ok(ronda.developer.diff.changed_paths.includes("notas-del-propietario.md"));
+  assert.deepEqual(ronda.developer.diff.pre_existing_dirty, []);
+  assert.equal(ronda.developer.scope_verification.ok, false);
+  assert.equal(ronda.pending_scope_failure.reason, "scope");
+});
+
+// Cada ronda parte de su propio estado: lo que el implementador dejó sin
+// commitear en la ronda anterior es estado de partida de la siguiente, no una
+// entrega nueva que el auditor tenga que volver a juzgar.
+test("la foto del árbol se renueva al abrir cada ronda", async (t) => {
+  const data = await fixture("arbol-sucio-por-ronda"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
+  const tras = await auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
+  assert.equal(tras.state, "DEVELOPING");
+  assert.ok(tras.baseline.entries.some((entry) => entry.path === "src/feature1.mjs"),
+    "la entrega de la ronda anterior ya es estado de partida");
+
+  const segunda = await entregar(data.root, documento.unit_id, ["src/feature2.mjs"]);
+  assert.deepEqual(segunda.rounds.at(-1).developer.diff.changed_paths, ["src/feature2.mjs"]);
+});

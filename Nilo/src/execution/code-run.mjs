@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
-import { candidate, changedPaths, dirtyPaths, git } from "#core/git";
+import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal } from "#execution/execution";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
@@ -27,7 +27,7 @@ import { unitStatusForRunState } from "#execution/code-run-status";
  * intento anterior en vez de leer el diagnóstico.
  */
 
-export const CODE_RUN_SCHEMA_VERSION = "1.0.0";
+export const CODE_RUN_SCHEMA_VERSION = "1.1.0";
 // Una entrega inicial y, como máximo, una corrección automática relacionada.
 // Más iteraciones ocultan un bloqueo operativo como si fuera progreso.
 export const DEFAULT_MAX_ROUNDS = 2;
@@ -356,6 +356,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     const events = [logEvent(document, { event: "create" })];
     document.round = 1;
     applyTransition(document, "start", { actor: "harness", reason: "primera ronda del implementador" });
+    document.baseline = dirtyBaseline(root);
     events.push(logEvent(document, { event: "start" }));
     await writeJsonAtomic(path, document);
     await appendLogEvents(paths, document.unit_id, events);
@@ -522,7 +523,36 @@ function candidateStat(root, base, head, excluded) {
   return git(root, args, { optional: true }) ?? "";
 }
 
-function collectDiff(root, base, head, inputPaths = []) {
+/**
+ * Foto del arbol sucio en el momento de abrir una ronda.
+ *
+ * El diff de una ronda sin rango de commits se mide sobre el arbol de trabajo
+ * entero, asi que cualquier fichero ajeno que ya estuviera sin commitear
+ * -notas del propietario, salida de otra herramienta, trabajo en paralelo- se
+ * le imputaba a la unit y la reprobaba por alcance sin que nadie de la unit lo
+ * hubiera tocado. Guardar ruta y hash al abrir la ronda permite responder la
+ * unica pregunta que importa: lo produjo esta ronda o ya estaba ahi.
+ *
+ * Se guarda el hash, no solo la ruta: si el implementador vuelve a tocar un
+ * fichero que ya estaba sucio, el hash cambia y cuenta entero.
+ */
+export function dirtyBaseline(root) {
+  const entries = workingTreePaths(root)
+    .map((path) => ({ path, sha256: hashWorkingFile(root, path) }))
+    .filter((entry) => entry.sha256);
+  return { taken_at: new Date().toISOString(), entries };
+}
+
+/** Rutas que siguen exactamente como estaban cuando se abrio la ronda. */
+function untouchedSince(root, baseline) {
+  const untouched = new Set();
+  for (const entry of baseline?.entries ?? []) {
+    if (hashWorkingFile(root, entry.path) === entry.sha256) untouched.add(entry.path);
+  }
+  return untouched;
+}
+
+function collectDiff(root, base, head, inputPaths = [], baseline = null) {
   const excludedPaths = cliInputPaths(inputPaths);
   const excluded = new Set(excludedPaths);
   const isolate = (paths) => {
@@ -541,6 +571,7 @@ function collectDiff(root, base, head, inputPaths = []) {
       base,
       head: target,
       ...paths,
+      pre_existing_dirty: [],
       stat: candidateStat(root, base, target, excludedPaths),
     };
   }
@@ -552,13 +583,20 @@ function collectDiff(root, base, head, inputPaths = []) {
   // revertir: la violación quedaría sin ruta. Las altas se toman de
   // `ls-files --others`, que las enumera fichero a fichero.
   const tracked = dirtyPaths(root).filter((path) => !path.endsWith("/"));
-  const paths = isolate([...tracked, ...untracked]);
+  // Lo que ya estaba sucio al abrir la ronda y sigue igual no lo entregó esta
+  // ronda. Se declara aparte en vez de descartarse: el auditor tiene que poder
+  // ver qué se descontó y por qué.
+  const untouched = untouchedSince(root, baseline);
+  const observed = [...new Set([...tracked, ...untracked])];
+  const preExisting = observed.filter((path) => untouched.has(path));
+  const paths = isolate(observed.filter((path) => !untouched.has(path)));
   return {
     mode: "working-tree",
     base: null,
     head: null,
     ...paths,
-    stat: [stat, ...untracked.filter((path) => !excluded.has(path)).map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
+    pre_existing_dirty: preExisting,
+    stat: [stat, ...untracked.filter((path) => !excluded.has(path) && !untouched.has(path)).map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
   };
 }
 
@@ -661,7 +699,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
-    const diff = collectDiff(root, base, head, inputPaths);
+    const diff = collectDiff(root, base, head, inputPaths, document.baseline);
     const deliveryCandidate = await developerCandidate(root, diff);
     const verification = verifyDiffScope(diff.changed_paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
@@ -991,7 +1029,12 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
         actor: agentId,
         reason: blocked ? "infraestructura o binding: bloqueo sin reintento" : `${failures.length} fallo(s) de aceptación`,
       });
-      if (to === "DEVELOPING") current.round = previousRound + 1;
+      if (to === "DEVELOPING") {
+        current.round = previousRound + 1;
+        // Ronda nueva, foto nueva: lo que el implementador dejó sin commitear
+        // en la ronda anterior ya es estado de partida de la siguiente.
+        current.baseline = dirtyBaseline(root);
+      }
       if (to === "ESCALATED") current.escalation = buildEscalation(current);
     }
     log({ event: "audit-round", agent: "auditor", agentId, model, result });
@@ -1007,9 +1050,10 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
 }
 
 export async function openDebuggingTask({ project = ".", id } = {}) {
-  const document = await mutateRun(project, id, async ({ document: current, log }) => {
+  const document = await mutateRun(project, id, async ({ root, document: current, log }) => {
     assertState(current, "ESCALATED", "openDebuggingTask");
     applyTransition(current, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });
+    current.baseline = dirtyBaseline(root);
     log({ event: "open-debug", agent: "debugger", result: "ESCALATED" });
     return { ...current, dossier: current.escalation };
   });
@@ -1078,7 +1122,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       recorded_at: new Date().toISOString(),
     };
     if (outcome === "AUDITING") {
-      const diff = collectDiff(root, base, head, inputPaths);
+      const diff = collectDiff(root, base, head, inputPaths, document.baseline);
       // La autorización amplía el write-set sólo para esta comprobación; queda
       // en el run porque es la única prueba de que alguien la concedió.
       const scope = authorization

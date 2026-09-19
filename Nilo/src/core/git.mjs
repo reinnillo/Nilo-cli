@@ -31,6 +31,30 @@ export function isClean(root) {
   return git(root, ["status", "--porcelain"]) === "";
 }
 
+/**
+ * Rutas sucias del arbol, fichero a fichero.
+ *
+ * `git status --porcelain` colapsa un directorio nuevo entero en su prefijo
+ * (`docs/`), y un prefijo no se puede contrastar contra un write-set ni
+ * revertir. Las altas se toman de `ls-files --others`, que las enumera una a
+ * una.
+ */
+export function workingTreePaths(root) {
+  const untracked = (git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
+    .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
+  const tracked = dirtyPaths(root).filter((path) => !path.endsWith("/"));
+  return [...new Set([...tracked, ...untracked])];
+}
+
+/**
+ * Hash del contenido que el arbol tiene AHORA en esa ruta, o `null` si no
+ * existe. Es lo que permite distinguir "este fichero ya estaba sucio y sigue
+ * igual" de "alguien lo ha vuelto a tocar".
+ */
+export function hashWorkingFile(root, path) {
+  return git(root, ["hash-object", "--", path], { optional: true });
+}
+
 export function dirtyPaths(root) {
   const output = git(root, ["status", "--porcelain"]);
   if (!output) return [];
