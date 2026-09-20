@@ -1,5 +1,77 @@
 # Notas de release
 
+## 5.5.0
+
+Nilo elegia el tier de quien trabaja una unit de codigo por rol, riesgo y
+entregable, y trataba igual cualquier FAIL de auditoria: una prueba fallida por
+un tipo mal declarado, una aceptacion ambigua y un conflicto de arquitectura
+gastaban la misma ronda del developer. Esta version hace explicito el
+enrutamiento y la recuperacion, y deja escrito por que se decidio cada cosa.
+
+Enrutamiento:
+
+- Toda unit `kind=code` nace con un `execution_profile`. El arnes deriva del
+  `code_unit` los archivos, los modulos, el comando y la ruta; el planner declara
+  solo lo semantico (`--deterministic`, `--ambiguity`,
+  `--architecture-dependency` y `--profile-justification`). La ruta es
+  `execution` unicamente para codigo acotado (hasta 3 archivos, un modulo),
+  con aceptacion por comando, ambiguedad baja y sin dependencia de
+  arquitectura; cualquier otra senal, o su ausencia, la lleva a `control` y
+  queda nombrada. Un perfil editado a mano no se lee.
+- `delegation:add` usa esa ruta para el tier y la devuelve, con sus senales y su
+  origen, en `launch_contract.routing`. Al delegar a un planner entrega
+  `planning_projection`: el arbol, las units y las dependencias de su
+  initiative como proyeccion de solo lectura. `next --write-path` pregunta antes
+  de permitir editar `index.json` y `snapshot.json`, que son vistas derivadas.
+- Las units de codigo anteriores no tienen perfil: se enrutan a control hasta
+  que un planner lo declare con el nuevo `work:profile`. No se migran en silencio.
+
+Recuperacion:
+
+- Cada auditoria FAIL o BLOCKED guarda `audit.classification`: una de siete
+  clases (`INFRASTRUCTURE`, `LOCAL_IMPLEMENTATION`, `CROSS_MODULE_REGRESSION`,
+  `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, `ARCHITECTURAL_CONFLICT`,
+  `REPEATED_FAILURE`) con su origen y las referencias a la evidencia. El arnes
+  deriva la infraestructura, el fallo local y la repeticion; el auditor solo
+  declara las clases semanticas con `failure_class`. Una clase reservada al
+  arnes, una clase sobre un check aprobado o dos clases distintas se rechazan
+  antes de ejecutar la suite, y una clase nunca cambia el resultado.
+- La clase decide la transicion. El fallo local y la desviacion dentro del
+  write-set reintentan mientras haya presupuesto; la infraestructura bloquea y
+  anuncia configuracion; un requisito ambiguo, un conflicto de arquitectura o una
+  regresion fuera del alcance escalan aunque quede presupuesto y sin consumir
+  ronda; el fallo repetido abre debugger. Una escalacion que exige decision
+  rechaza `code:run:debug:open` con `CODE-RUN-DECISION-REQUIRED` hasta que exista
+  una decision posterior (`await:owner`), y `next` anticipa cada paso con actor,
+  claim y comando. Tras una vuelta del debugger no se reabren rondas del
+  developer.
+
+Observabilidad y contexto de los agentes:
+
+- `code:run:show` incluye `routing_trace` y `nilo metrics` incluye `routing`:
+  distribucion `execution`/`control`, fallos por clase, reintentos exitosos,
+  escalaciones y bloqueos de infraestructura, por release. La salida es local y
+  no lleva stdout, stderr, diffs, prompts, rutas de archivos ni texto libre de
+  agentes. `next` lleva la ruta y la clase del ultimo fallo.
+- El prompt del planner pasa a ser un contrato operativo con fuentes de verdad,
+  insumos de inspeccion y criterios mecanicos de unit pequena y block coherente;
+  la historia de las migraciones vive ahora en `docs/agent-delegation.md`.
+- `code:run:brief` sigue un orden fijo, falla cerrado si la unit no permite
+  armarlo sin adivinar y prioriza las referencias del contrato al acotar la
+  lectura. Su salida requerida incluia solo tres de los cuatro campos que
+  `code:run:develop` exige: faltaba `direct_tests`, asi que un developer que
+  cumplia el brief era rechazado.
+
+Compatibilidad: los documentos de run 1.1.0 y las units sin perfil se siguen
+leyendo; las metricas existentes no cambian. Los runs nuevos registran
+`nilo_version`. Las units `kind=code` nuevas ya no se crean sin la declaracion
+semantica del perfil.
+
+Fuera de esta version: el runner falso de los tests no prueba aislamiento real,
+asi que el E2E con Docker queda pendiente de una maquina que lo tenga. El
+historial de la unit deduplica el segundo FAIL de una misma ronda; la evidencia
+completa vive en el documento del run.
+
 ## 5.4.3
 
 Un recorrido completo orchestrator, developer, auditor y `DONE` con la CLI real
