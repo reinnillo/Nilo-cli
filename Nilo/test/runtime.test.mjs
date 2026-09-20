@@ -15,6 +15,7 @@ import { executeQualityPlan } from "#quality/quality-executor";
 import { approveQualityExecution } from "#execution/execution";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
 import { closeProject, prepareClose } from "#governance/close";
+import { createDelegation, listDelegations, startAgentSession } from "#agents/agents";
 import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
 import { initializeKnowledge } from "#knowledge/knowledge";
@@ -573,6 +574,52 @@ test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => 
   const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
   const result = await closeProject({ project: root, proposal, apply: true });
   assert.equal(result.applied, true, result.errors.join("\n"));
+});
+
+// Nada completaba las delegaciones: tras DONE seguían DISPATCHED. Cerrar la unit
+// es el primer momento en que ninguna ronda posterior puede necesitarlas.
+test("close --apply completa las delegaciones de la unit y deja las de otro contexto", async (t) => {
+  const { root, cleanup } = await fixture("cierre-delegaciones");
+  t.after(cleanup);
+  git(root, ["init"]);
+  git(root, ["config", "user.email", "harness@example.invalid"]);
+  git(root, ["config", "user.name", "Harness Test"]);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  await add(root, "WORK-001", ["src/**"], "medium");
+  await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-session", supportsSubagents: true });
+  const delegar = (extra) => createDelegation({ project: root, sessionId: "cierre-session", mode: "sequential",
+    skillDecision: { mode: "none", reason: "Sin capacidad adicional." }, ...extra });
+  const developerDelegation = await delegar({ id: "WORK-001", role: "developer", agentId: "dev", objective: "Implementar la unidad WORK-001" });
+  const auditorDelegation = await delegar({ id: "WORK-001", role: "auditor", agentId: "aud", objective: "Auditar la unidad WORK-001" });
+  await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-planning", supportsSubagents: true, planningContext: "INIT-OTRA" });
+  const plannerDelegation = await createDelegation({ project: root, sessionId: "cierre-planning", planningContext: "INIT-OTRA", role: "planner",
+    agentId: "plan", mode: "sequential", objective: "Planificar otra iniciativa", skillDecision: { mode: "none", reason: "Sin capacidad adicional." } });
+
+  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
+  git(root, ["add", "src/feature.js"]);
+  git(root, ["commit", "-m", "candidate"]);
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
+  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
+  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
+  const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
+
+  const before = new Map((await listDelegations(root)).map((entry) => [entry.delegation_id, entry.status]));
+  assert.deepEqual([developerDelegation, auditorDelegation, plannerDelegation].map((entry) => before.get(entry.delegation_id)), ["DISPATCHED", "DISPATCHED", "DISPATCHED"]);
+  await closeProject({ project: root, proposal });
+  assert.ok([...(await listDelegations(root))].every((entry) => entry.status === "DISPATCHED"), "la vista previa no cierra nada");
+
+  const result = await closeProject({ project: root, proposal, apply: true });
+  assert.equal(result.applied, true, result.errors.join("\n"));
+  const after = new Map((await listDelegations(root)).map((entry) => [entry.delegation_id, entry]));
+  for (const delegation of [developerDelegation, auditorDelegation]) {
+    assert.equal(after.get(delegation.delegation_id).status, "COMPLETED");
+    assert.deepEqual(after.get(delegation.delegation_id).evidence, [proposal]);
+  }
+  assert.equal(after.get(plannerDelegation.delegation_id).status, "DISPATCHED");
 });
 
 // Un fichero sin commitear que la unit nunca prometió tocar no es trabajo suyo.

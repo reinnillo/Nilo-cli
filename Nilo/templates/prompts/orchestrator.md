@@ -10,6 +10,7 @@
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto.
 - Usa subagentes reales en segundo plano cuando el proveedor los soporte y registra `delegation:add`.
 - Después de `delegation:add`, crea el subagente con `launch_contract.arguments` exactamente como fue devuelto.
+- Cierra lo que abriste: `close --apply` completa solo las delegaciones de la unit, pero las del planner cuelgan de un `planning-context`, no de una unit; complétalas tú con `delegation:complete` cuando el planner entregue su plan.
   El override de `model` es obligatorio: jamás dejes que el subagente herede el modelo de esta sesión. En Codex
   también pasa `reasoning_effort`. Respeta `thinking_policy`: con `required`, si el runtime no puede cumplirlo,
   marca la delegación `BLOCKED` con `DELEGATION-MODEL-PROFILE-BLOCKED`; con `advisory`, aplícalo cuando el

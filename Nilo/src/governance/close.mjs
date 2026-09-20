@@ -13,6 +13,7 @@ import { generateCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
 import { verifyRequiredRoles } from "#agents/role-requirements";
+import { completeUnitDelegations } from "#agents/agents";
 
 async function latestReceiptHash(paths) {
   if (!(await exists(paths.sessions))) return null;
@@ -150,6 +151,7 @@ export async function closeProject({ project = ".", proposal: proposalPath, appl
   const runId = `close-${Date.now().toString(36)}`;
   await recordHistory({ project: root, id: body.work_item_id, role: "orchestrator", outcome: "PASS", runId, agentId: body.owner, evidence: [safe, ...(body.audit ? [body.audit.path] : [])] });
   await releaseClaim({ project: root, id: body.work_item_id, claimId: body.claim_id, owner: body.owner });
+  await completeUnitDelegations({ project: root, id: body.work_item_id, evidence: [safe] });
   await generateCurrent(root);
   const receiptBody = {
     schema_version: "1.1.0",

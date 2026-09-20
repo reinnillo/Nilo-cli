@@ -259,6 +259,25 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
   return next;
 }
 
+/**
+ * Cierra las delegaciones que una unit dejó abiertas.
+ *
+ * Nada las completaba: tras `DONE` seguían DISPATCHED para siempre. No pueden
+ * cerrarse antes, porque `requireRoundActor` exige DISPATCHED en cada ronda
+ * (reintento tras FAIL, debugger); el cierre de la unit es el primer momento en
+ * que ninguna ronda posterior puede necesitarlas. Las del planner no se barren
+ * aquí: cuelgan de un `planning_context`, no de una unit.
+ */
+export async function completeUnitDelegations({ project = ".", id, evidence = [] } = {}) {
+  assertString(id, "id");
+  const completed = [];
+  for (const delegation of await listDelegations(project)) {
+    if (delegation.work_item_id !== id || delegation.status !== "DISPATCHED") continue;
+    completed.push(await completeDelegation({ project, delegationId: delegation.delegation_id, outcome: "COMPLETED", evidence }));
+  }
+  return completed;
+}
+
 export async function listDelegations(project = ".") {
   const root = await resolveProject(project);
   return readDirectory(agentPaths(root).delegations);
