@@ -89,6 +89,24 @@ async function executionWindow(root, unitId) {
   const approval = approvals[0] ? windowOf(approvals[0].document, approvals[0].path, root) : null;
   return { proposal, approval, ready: Boolean(proposal && !proposal.expired && approval && !approval.expired) };
 }
+/**
+ * La propuesta y la aprobación de ejecución quedan atadas al `claim_id` del
+ * auditor, y el claim (900 s por defecto) caduca antes que la ventana
+ * (`--expires-in`, hasta 24 h). Si el claim vence esperando la aprobación, hay
+ * que replanificar y reaprobar con otro claim. Un heartbeat conserva el
+ * claim_id, así que basta con renovarlo mientras se espera: se avisa antes de
+ * que ocurra, no después.
+ */
+function claimOutlivedByWindow(claim, execution) {
+  if (!claim || claim.expired) return null;
+  const window = execution?.approval && !execution.approval.expired ? execution.approval
+    : execution?.proposal && !execution.proposal.expired ? execution.proposal : null;
+  if (!window || claim.expires_in_seconds >= window.expires_in_seconds) return null;
+  return `al claim le quedan ${claim.expires_in_seconds}s y a la ${execution.approval && window === execution.approval ? "aprobación" : "propuesta"} `
+    + `${window.expires_in_seconds}s: si el claim vence antes, la aprobación queda atada a un claim muerto y hay que replanificar y reaprobar. `
+    + "Renuévalo mientras esperas (nilo heartbeat) o declara la espera con nilo await:owner";
+}
+
 /** Rol que trabaja cada estado del ciclo y reclama la unit en él. */
 const ROLE_OF_STATE = { DEVELOPING: "developer", AUDITING: "auditor" };
 
@@ -119,6 +137,7 @@ function codeRunStep(run, unitId, claim, execution) {
   if (run.state === "AUDITING") {
     // La auditoría ejecuta la aceptación por el gate: sin aprobación viva no hay
     // veredicto posible, y enterarse al chocar cuesta una ronda de ida y vuelta.
+    const outlived = claimOutlivedByWindow(claim, execution);
     if (!execution?.ready) {
       const caducada = execution?.approval?.expired || execution?.proposal?.expired;
       return { do: "Planificar y aprobar la ejecución de la aceptación antes de auditar, con el claim del auditor",
@@ -127,13 +146,14 @@ function codeRunStep(run, unitId, claim, execution) {
         why: caducada
           ? "la ventana de ejecución caducó mientras se esperaba; una aprobación no se renueva sola, se vuelve a pedir"
           : "code:run:audit ejecuta la aceptación por el gate y no hay aprobación vigente; "
-            + "--claim-id y --owner son los del auditor: con el claim del developer falla EXECUTION-CLAIM-ROLE-INVALID" };
+            + "--claim-id y --owner son los del auditor: con el claim del developer falla EXECUTION-CLAIM-ROLE-INVALID"
+            + (outlived ? `; ${outlived}` : "") };
     }
     return { do: "Delegar la auditoría y registrar su veredicto",
       command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH `
         + `--proposal ${execution.proposal.path} --execution-approval ${execution.approval.path}`,
       why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; la aprobación vence en `
-        + `${execution.approval.expires_in_seconds}s` };
+        + `${execution.approval.expires_in_seconds}s${outlived ? `; ${outlived}` : ""}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
     // El debugger trabaja con su propio claim: el del auditor no le sirve, y

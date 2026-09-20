@@ -1114,6 +1114,39 @@ test("tras el PASS del run el auditor aún puede certificar, y sólo él, y sól
     /EXECUTION-CLAIM-REQUIRED/);
 });
 
+// La aprobación de ejecución va atada al claim_id del auditor, que caduca (900 s)
+// antes que la ventana (`--expires-in`, hasta 24 h). Reproducido: con el claim
+// vencido la aprobación deja de servir aunque siga vigente; un heartbeat, en
+// cambio, conserva el claim_id y la aprobación sigue valiendo.
+test("next avisa cuando el claim del auditor vence antes que la aprobación que lo lleva", async (t) => {
+  const data = await fixture("claim-vs-ventana"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const unitId = documento.unit_id;
+  await entregar(data.root, unitId, ["src/feature.mjs"]);
+  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-developer", owner: "dev-1" });
+  const claim = await claimWorkItem({ project: data.root, id: unitId, owner: "aud-1", role: "auditor", ttlSeconds: 600 });
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: unitId,
+    command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
+
+  const esperando = await nextAction({ project: data.root });
+  assert.match(esperando.next.why, /al claim le quedan [0-9]+s y a la propuesta 3[0-9]{3}s/);
+  assert.match(esperando.next.why, /nilo heartbeat/);
+
+  await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
+  assert.match((await nextAction({ project: data.root })).next.why, /a la aprobación 3[0-9]{3}s/);
+
+  // Reproducción: renovar conserva el claim_id, y con él la aprobación sigue sirviendo.
+  const renovado = await heartbeatClaim({ project: data.root, id: unitId, claimId: claim.claim_id, owner: "aud-1", ttlSeconds: 7200 });
+  assert.equal(renovado.claim_id, claim.claim_id);
+  await requireExecutionClaim(data.root, unitId, { claimId: claim.claim_id, owner: "aud-1", role: "auditor" });
+  assert.doesNotMatch((await nextAction({ project: data.root })).next.why, /al claim le quedan/);
+
+  // Reproducción: con el claim vencido la aprobación, aún vigente, ya no sirve.
+  const claimPath = join(harnessPaths(data.root).claims, `${unitId}.json`);
+  await writeFile(claimPath, JSON.stringify({ ...renovado, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
+  await assert.rejects(requireExecutionClaim(data.root, unitId, { claimId: claim.claim_id, owner: "aud-1", role: "auditor" }), /EXECUTION-CLAIM-REQUIRED/);
+});
+
 // El certificado necesita un plan de calidad aprobado y ejecutado: `next` no
 // puede mandar a `audit:create --quality-plan PATH` sin decir de dónde sale PATH.
 test("next explica los prerrequisitos del certificado tras el PASS del run", async (t) => {
