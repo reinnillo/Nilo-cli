@@ -18,6 +18,16 @@ test("--version imprime únicamente la versión del Harness", () => {
   assert.equal(result.stderr, "");
 });
 
+// La ayuda decía que omitir la ubicación "se admite con advertencia"; desde 5.0.0
+// `work:add` la rechaza, y los IDs en minúscula o cortos fallan sin explicación.
+test("la ayuda de work:add describe la ubicación como obligatoria y el formato de sus IDs", () => {
+  const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0);
+  assert.doesNotMatch(result.stdout, /se admite con advertencia UNIT-PLACEMENT-REQUIRED/);
+  assert.match(result.stdout, /se rechaza con UNIT-PLACEMENT-REQUIRED/);
+  assert.match(result.stdout, /MAYUSCULAS, con 3-80 caracteres/);
+});
+
 test("help expone los adaptadores 2.1 y decisión explícita de skills", () => {
   const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);

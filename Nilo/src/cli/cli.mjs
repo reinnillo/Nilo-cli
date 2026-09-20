@@ -86,7 +86,8 @@ Uso:
   nilo work:add --id ID --goal TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--initiative ID] [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative ID --phase ID --phase-title TEXT --session ID
     --session-title TEXT --block ID --block-title TEXT. Los nodos que falten se crean con su titulo.
-    Omitirla se admite con advertencia UNIT-PLACEMENT-REQUIRED; close ya la rechaza.
+    Omitirla se rechaza con UNIT-PLACEMENT-REQUIRED (desde 5.0.0). Los IDs de initiative, fase,
+    sesion y bloque van en MAYUSCULAS, con 3-80 caracteres de A-Z, 0-9, punto, guion y guion bajo.
     [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
     [--deliverable code|report]
       Que entrega la unit. Un informe o analisis (juicio escrito) sube el tier de
