@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { claimWorkItem, heartbeatClaim, releaseClaim } from "#work/claims";
+import { claimWorkItem, heartbeatClaim, releaseClaim, requireExecutionClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import {
@@ -16,6 +16,7 @@ import {
 } from "#execution/code-run";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { createFinding } from "#governance/findings";
+import { createAuditReceipt } from "#governance/audit";
 import { nextAction } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -1072,6 +1073,45 @@ test("con una sola ronda de presupuesto la escalación también entrega la unit"
   assert.equal((await getWorkItem(data.root, unitId)).item.status, "BLOCKED");
   await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
   assert.equal((await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 })).role, "debugger");
+});
+
+// `code:run:audit` da el PASS y entrega la unit al orquestador en el mismo paso,
+// pero el certificado que `close` exige sólo se abría en AWAITING_AUDIT: el PASS
+// cerraba la única puerta que llevaba al certificado. La ventana es del auditor
+// que acaba de dar ese PASS, mientras conserve su claim, y de nadie más.
+test("tras el PASS del run el auditor aún puede certificar, y sólo él, y sólo PASS", async (t) => {
+  const data = await fixture("ventana-de-certificacion"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const unitId = documento.unit_id;
+  await entregar(data.root, unitId, ["src/feature1.mjs"]);
+  const cerrado = await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 0, stdout: "todo verde" }) });
+  assert.equal(cerrado.state, "COMPLETED");
+  assert.equal((await getWorkItem(data.root, unitId)).item.status, "AWAITING_ORCHESTRATOR");
+
+  const certificar = (overrides = {}) => createAuditReceipt({ project: data.root, id: unitId, auditorAgent: "aud-1",
+    verdict: "PASS", runId: "cert-1", qualityPlan: ".Nilo/runtime/quality/plans/none.json", ...overrides });
+
+  // El claim del auditor sirve para ejecutar la calidad que respalda el certificado.
+  const { item } = await getWorkItem(data.root, unitId);
+  const claimPath = join(harnessPaths(data.root).claims, `${unitId}.json`);
+  const claim = JSON.parse(await readFile(claimPath, "utf8"));
+  await writeFile(claimPath, JSON.stringify({ ...claim, write_set: item.write_set }), "utf8");
+  const execution = await requireExecutionClaim(data.root, unitId, { claimId: "claim-auditor", owner: "aud-1", role: "auditor" });
+  assert.equal(execution.claim.role, "auditor");
+
+  // Pasa la puerta de estado: lo que falta es el plan de calidad, no la ventana.
+  await assert.rejects(certificar(), /No existe quality plan/);
+  // El auditor ya dio PASS: un certificado de otro veredicto contradiría el historial.
+  await assert.rejects(certificar({ verdict: "FAIL" }), /AUDIT-CERTIFICATE-VERDICT-MISMATCH/);
+  // Otro auditor no hereda la ventana.
+  await assert.rejects(certificar({ auditorAgent: "aud-2" }), /no espera auditoria/);
+
+  // Soltar el claim la cierra: en adelante la unit es del orquestador.
+  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
+  await assert.rejects(certificar(), /no espera auditoria/);
+  await assert.rejects(requireExecutionClaim(data.root, unitId, { claimId: "claim-auditor", owner: "aud-1", role: "auditor" }),
+    /EXECUTION-CLAIM-REQUIRED/);
 });
 
 // Un proyecto instalado con una versión anterior ya tiene units paradas en esa

@@ -134,6 +134,13 @@ function codeRunStep(run, unitId, claim, execution) {
       why: "code:run está en DEBUGGING con la tarea abierta" };
   }
   if (run.state === "COMPLETED") {
+    // El certificado que `close` exige sólo lo puede firmar el auditor que dio el
+    // PASS mientras conserva su claim; soltarlo antes cierra esa ventana.
+    if (claim && !claim.expired && claim.role === "auditor") {
+      return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
+        command: `nilo audit:create --id ${unitId} --auditor-agent ID --verdict PASS --run-id ID --quality-plan PATH`,
+        why: "code:run terminó en COMPLETED y close exige un audit receipt PASS, que sólo firma el auditor con su claim vivo" };
+    }
     return { do: "Preparar el cierre de la unit",
       command: `nilo close:prepare --id ${unitId} --claim-id UUID --owner OWNER`,
       why: "code:run terminó en COMPLETED" };

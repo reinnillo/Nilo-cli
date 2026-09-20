@@ -5,7 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { readHistory } from "#work/history";
+import { auditorCertificationWindow, readHistory } from "#work/history";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
@@ -260,7 +260,8 @@ export async function requireExecutionClaim(project, id, { claimId, owner, role 
   const claim = await readJson(join(harnessPaths(root).claims, `${item.id}.json`)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) throw new Error("EXECUTION-CLAIM-REQUIRED");
   if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
-  if (claim.work_item_id !== item.id || !(await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
+  const certifying = claim.role === "auditor" && (await auditorCertificationWindow(root, item.id, claim.owner)).ok;
+  if (claim.work_item_id !== item.id || !(certifying || await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
   if (JSON.stringify(claim.write_set) !== JSON.stringify(item.write_set) && claim.write_set.length) throw new Error("EXECUTION-WRITE-SET-DRIFT");
   return { item, claim };
 }

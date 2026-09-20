@@ -128,6 +128,38 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
   });
 }
 
+/**
+ * Ventana de certificación de una unit de código.
+ *
+ * `code:run:audit` da el PASS y la unit pasa a AWAITING_ORCHESTRATOR en el mismo
+ * paso. Pero el certificado que `close` exige (`audit:create`) y la ejecución
+ * que lo respalda (`quality:run`) sólo se abrían en AWAITING_AUDIT, así que el
+ * PASS cerraba la única puerta que llevaba al certificado: el orquestador
+ * recibía una unit que no podía cerrar. Hacerlo antes tampoco servía, porque
+ * `audit:create` registra su propio PASS y entrega la unit al orquestador con el
+ * run aún en AUDITING.
+ *
+ * La ventana existe mientras el auditor que dio ese último PASS conserva su
+ * claim: es el mismo actor, sobre el mismo candidato, terminando el mismo acto.
+ * En cuanto suelta el claim, o el orquestador reclama, se cierra. No abre nada
+ * a otro auditor ni a otro rol, ni permite certificar un veredicto distinto.
+ *
+ * @returns {Promise<{ok: true, claim: object} | {ok: false}>}
+ */
+export async function auditorCertificationWindow(project = ".", id, agentId) {
+  const root = await resolveProject(project);
+  const { item } = await getWorkItem(root, id);
+  if (item.status !== "AWAITING_ORCHESTRATOR") return { ok: false };
+  const history = await readHistory(root, id);
+  const last = history?.events?.at(-1);
+  if (last?.role !== "auditor" || last.outcome !== "PASS" || last.agent_id !== agentId) return { ok: false };
+  const claimPath = join(harnessPaths(root).claims, `${id}.json`);
+  const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
+  if (!claim || claim.role !== "auditor" || claim.owner !== agentId) return { ok: false };
+  if (!(Date.parse(claim.expires_at) > Date.now())) return { ok: false };
+  return { ok: true, claim };
+}
+
 export async function readHistory(project = ".", id) {
   const root = await resolveProject(project);
   const path = join(harnessPaths(root).history, `${id}.json`);

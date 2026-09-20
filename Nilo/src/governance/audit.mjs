@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { candidate } from "#core/git";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { readHistory, recordHistory } from "#work/history";
+import { auditorCertificationWindow, readHistory, recordHistory } from "#work/history";
 import { RETIRED_ROLE_IDS } from "#agents/roles";
 import { getWorkItem } from "#work/work-items";
 import { generateCurrent } from "#work/handoff";
@@ -19,7 +19,14 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (!new Set(["PASS", "FAIL", "BLOCKED"]).has(verdict)) throw new Error("verdict debe ser PASS, FAIL o BLOCKED");
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
-  if (item.status !== "AWAITING_AUDIT") throw new Error(`${id} no espera auditoria`);
+  // Tras el PASS de `code:run:audit` la unit ya está en AWAITING_ORCHESTRATOR y
+  // el veredicto ya está en el historial: lo que falta es sólo el certificado.
+  // Ver `auditorCertificationWindow`: no hay segundo PASS que registrar.
+  const certifyingPass = item.status !== "AWAITING_AUDIT" && (await auditorCertificationWindow(root, id, auditorAgent)).ok;
+  if (item.status !== "AWAITING_AUDIT" && !certifyingPass) throw new Error(`${id} no espera auditoria`);
+  if (certifyingPass && verdict !== "PASS") {
+    throw new Error(`AUDIT-CERTIFICATE-VERDICT-MISMATCH: el auditor ya dio PASS en el ciclo de código; el certificado sólo puede ser PASS, recibió ${verdict}`);
+  }
   const history = await readHistory(root, id);
   const developer = [...(history?.events ?? [])].reverse().find((event) => ["developer", "product-designer", ...RETIRED_ROLE_IDS].includes(event.role));
   if (!developer) throw new Error("No existe ejecución candidata de developer/maintainer");
@@ -96,7 +103,9 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   const path = join(directory, `${runId}.json`);
   if (await exists(path)) throw new Error(`Audit receipt ya existe: ${path}`);
   await writeJsonAtomic(path, receipt);
-  await recordHistory({ project: root, id, role: "auditor", outcome: verdict, runId, agentId: auditorAgent, reason, evidence: [planPath, ...evidence] });
+  if (!certifyingPass) {
+    await recordHistory({ project: root, id, role: "auditor", outcome: verdict, runId, agentId: auditorAgent, reason, evidence: [planPath, ...evidence] });
+  }
   await generateCurrent(root);
   return { path, receipt };
 }
