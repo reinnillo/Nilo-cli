@@ -19,6 +19,9 @@ import { approveExecutionProposal, createExecutionProposal } from "#execution/ex
 import { createFinding } from "#governance/findings";
 import { createAuditReceipt } from "#governance/audit";
 import { nextAction } from "#work/next";
+import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
+import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
+import { decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
@@ -1658,4 +1661,147 @@ test("la clasificacion sobrevive a la escalacion y a un documento 1.1.0 se le le
   const brief = await developerBrief({ project: legacy.root, id: inicial.unit_id });
   assert.equal(brief.prompt.includes("Clase del fallo"), false);
   assert.equal("classification" in brief.context.previous.audit_report, false);
+});
+
+// R3 — la clase decide la transicion: retry, escalamiento o decision del propietario.
+// Un FAIL termina la fase del auditor: suelta su claim, como manda su prompt.
+const soltarAuditor = (data, id) => releaseClaim({ project: data.root, id, claimId: "claim-auditor", owner: "aud-1" });
+async function fallaConClase(data, id, failureClass, { round = 1 } = {}) {
+  for (let ronda = 1; ronda <= round; ronda += 1) await entregar(data.root, id, [`src/feature${ronda}.mjs`]);
+  return audita(data, id, { checkResults: [failureClass ? { ...fallo(), failure_class: failureClass } : fallo()] });
+}
+
+test("cada clase alcanza sólo su estado permitido y no consume ronda cuando no corresponde", async (t) => {
+  const casos = [
+    { clase: undefined, estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
+    { clase: "LOCAL_IMPLEMENTATION", estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
+    { clase: "SPEC_MISMATCH", estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
+    { clase: "AMBIGUOUS_REQUIREMENT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "planner-or-owner-decision", gate: "owner-decision" },
+    { clase: "ARCHITECTURAL_CONFLICT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "architect-decision", gate: "owner-decision" },
+    { clase: "CROSS_MODULE_REGRESSION", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "scope-decision", gate: "owner-decision" },
+  ];
+  for (const caso of casos) {
+    const data = await fixture(`recuperacion-${caso.clase ?? "default"}`.toLowerCase().replaceAll("_", "-")); t.after(data.cleanup);
+    const inicial = await startPersistedCodeRun({ project: data.root });
+    const tras = await fallaConClase(data, inicial.unit_id, caso.clase);
+    const recovery = tras.rounds[0].audit.recovery;
+    assert.equal(tras.state, caso.estado, String(caso.clase));
+    assert.equal(tras.round, caso.ronda, `${caso.clase}: ${caso.estado === "ESCALATED" ? "escalar no consume ronda" : "el reintento abre la ronda siguiente"}`);
+    assert.equal(recovery.action, caso.accion);
+    assert.equal(recovery.route, caso.ruta);
+    assert.equal(recovery.gate, caso.gate ?? null);
+    assert.equal(recovery.consumes_round, caso.consume ?? false);
+    assert.equal(recovery.schema_version, "1.0.0");
+    assert.equal(tras.rounds[0].audit.result, "FAIL", "la politica no cambia el resultado");
+    if (caso.estado === "ESCALATED") {
+      assert.deepEqual(tras.escalation.recovery, recovery, "el dossier lleva la politica");
+      assert.equal(tras.transitions.at(-1).event, "audit-escalate");
+      assert.match(tras.transitions.at(-1).reason, new RegExp(`${caso.clase} → ${caso.ruta}`));
+    }
+  }
+});
+
+test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; el fallo repetido abre debugger", async (t) => {
+  const data = await fixture("recuperacion-infra"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const bloqueado = await audita(data, inicial.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }) });
+  assert.equal(bloqueado.state, "ESCALATED");
+  assert.equal(bloqueado.round, 1);
+  assert.deepEqual([bloqueado.escalation.recovery.route, bloqueado.escalation.recovery.gate, bloqueado.escalation.recovery.consumes_round], ["configuration", "configuration", false]);
+  assert.equal(bloqueado.transitions.at(-1).event, "audit-block");
+  await soltarAuditor(data, inicial.unit_id);
+  // La configuracion se anuncia, no se impone: el debugger puede re-auditar despues.
+  const paso = (await nextAction({ project: data.root })).next;
+  assert.equal(paso.command, "nilo execution:doctor");
+  assert.match(paso.why, /INFRASTRUCTURE \(configuration\)/);
+  assert.match(paso.why, /--role debugger/);
+  assert.equal((await openDebuggingTask({ project: data.root, id: inicial.unit_id })).state, "DEBUGGING");
+
+  const repetido = await fixture("recuperacion-repetido"); t.after(repetido.cleanup);
+  const { id } = await escalar(repetido.root, { maxRounds: 2 });
+  const escalado = await readCodeRun(repetido.root, id);
+  assert.equal(escalado.escalation.recovery.class, "REPEATED_FAILURE");
+  assert.deepEqual([escalado.escalation.recovery.route, escalado.escalation.recovery.gate], ["debugger", null]);
+  assert.equal((await openDebuggingTask({ project: repetido.root, id })).state, "DEBUGGING");
+});
+
+test("una escalacion que exige decision no se abre al debugger hasta que esa decision existe", async (t) => {
+  const data = await fixture("recuperacion-decision"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const id = inicial.unit_id;
+  await fallaConClase(data, id, "AMBIGUOUS_REQUIREMENT");
+  const rechazo = /CODE-RUN-DECISION-REQUIRED: .*AMBIGUOUS_REQUIREMENT \(planner-or-owner-decision\).*planner u owner.*await:owner/;
+  await assert.rejects(() => openDebuggingTask({ project: data.root, id }), rechazo);
+  assert.equal((await readCodeRun(data.root, id)).state, "ESCALATED", "el rechazo no mueve el run");
+
+  // next lo anticipa, paso a paso, con actor, claim y comando.
+  await soltarAuditor(data, id);
+  let paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, /nilo claim --id .* --role orchestrator/);
+  assert.match(paso.do, /orchestrator para pedir la decisión de planner u owner/);
+  assert.match(paso.why, /AMBIGUOUS_REQUIREMENT/);
+  assert.match(paso.why, /CODE-RUN-DECISION-REQUIRED/);
+  const claim = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "orchestrator", ttlSeconds: 300 });
+  paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, /nilo await:owner --id .* --question TEXT/);
+  await askOwnerDecision({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1", question: "¿El helper debe normalizar rutas relativas o solo absolutas?" });
+  paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, /nilo await:owner:resolve/);
+  assert.match(paso.why, /normalizar rutas relativas/);
+  await assert.rejects(() => openDebuggingTask({ project: data.root, id }), rechazo, "una pregunta abierta no es una decision");
+
+  await resolveOwnerDecision({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1", decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
+  await releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1" });
+  paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, /--role debugger/, "con la decision registrada el camino es el del debugger");
+  assert.match(paso.why, /motivo: AMBIGUOUS_REQUIREMENT/);
+  assert.equal((await openDebuggingTask({ project: data.root, id })).state, "DEBUGGING");
+});
+
+test("una decision anterior a la escalacion no la satisface", () => {
+  const item = { awaiting_owner: null, owner_decisions: [{ decided_at: "2026-09-01T10:00:00.000Z" }] };
+  assert.equal(decisionRecorded(item, "2026-09-02T10:00:00.000Z"), false);
+  assert.equal(decisionRecorded(item, "2026-09-01T09:00:00.000Z"), true);
+  assert.equal(decisionRecorded({ ...item, awaiting_owner: { question: "pendiente de responder" } }, "2026-09-01T09:00:00.000Z"), false);
+  assert.equal(decisionRecorded({}, "2026-09-01T09:00:00.000Z"), false);
+});
+
+test("la politica cubre cada clase y nunca reintenta lo que el developer no puede decidir", () => {
+  const de = (clase, opciones = {}) => recoveryFor({ class: clase }, { round: 1, maxRounds: 2, ...opciones });
+  assert.deepEqual(FAILURE_CLASSES.map((clase) => de(clase).class), FAILURE_CLASSES);
+  for (const clase of FAILURE_CLASSES) assert.equal(de(clase).schema_version, "1.0.0");
+  assert.equal(recoveryFor(null, { round: 1, maxRounds: 2 }), null);
+  // Con presupuesto: sólo el fallo local y la desviacion dentro del write-set reintentan.
+  assert.deepEqual(FAILURE_CLASSES.filter((clase) => de(clase).action === "retry"), ["LOCAL_IMPLEMENTATION", "SPEC_MISMATCH"]);
+  // Sin presupuesto ninguna clase reintenta, y las locales pasan al debugger.
+  for (const clase of FAILURE_CLASSES) assert.equal(de(clase, { round: 2 }).action, "escalate", clase);
+  assert.equal(de("LOCAL_IMPLEMENTATION", { round: 2 }).route, "debugger");
+  assert.equal(de("SPEC_MISMATCH", { round: 2 }).route, "debugger");
+  // Una desviacion cuya correccion ya no cabe en el write-set se decide, no se reintenta.
+  const fuera = de("SPEC_MISMATCH", { scopeOk: false });
+  assert.deepEqual([fuera.action, fuera.route, fuera.gate], ["escalate", "scope-decision", "owner-decision"]);
+  // Ninguna clase concede autoridad: la politica sólo elige estado y actor.
+  for (const clase of FAILURE_CLASSES) {
+    assert.deepEqual(Object.keys(de(clase)).sort().filter((key) => !["schema_version", "class", "action", "route", "actor", "gate", "consumes_round", "reason"].includes(key)), []);
+  }
+});
+
+test("tras una vuelta del debugger un fallo local no reabre rondas del developer", async (t) => {
+  const data = await fixture("recuperacion-debug"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await fallaConClase(data, inicial.unit_id, "AMBIGUOUS_REQUIREMENT");
+  await soltarAuditor(data, inicial.unit_id);
+  const claim = await claimWorkItem({ project: data.root, id: inicial.unit_id, owner: "orq-1", role: "orchestrator", ttlSeconds: 300 });
+  await askOwnerDecision({ project: data.root, id: inicial.unit_id, claimId: claim.claim_id, owner: "orq-1", question: "¿Que lectura del requisito es la correcta?" });
+  await resolveOwnerDecision({ project: data.root, id: inicial.unit_id, claimId: claim.claim_id, owner: "orq-1", decision: "La lectura estricta: se rechazan entradas vacias." });
+  await releaseClaim({ project: data.root, id: inicial.unit_id, claimId: claim.claim_id, owner: "orq-1" });
+  await openDebuggingTask({ project: data.root, id: inicial.unit_id });
+  const diagnosis = { cause: "La ambiguedad se resolvio: se rechazan entradas vacias", minimal_reproduction: "ejecutar la prueba con ruta vacia", proposed_change: "validar la entrada antes de normalizar" };
+  await writeFile(join(data.root, "src", "feature-debug.mjs"), "export const debug = 1;\n", "utf8");
+  await recordDebuggerRound({ project: data.root, id: inicial.unit_id, agentId: "dbg-1", outcome: "AUDITING", diagnosis });
+  const otra = await audita(data, inicial.unit_id);
+  assert.equal(otra.state, "ESCALATED", "el presupuesto de rondas no se reabre despues del debugger");
+  assert.equal(otra.debug_rounds.at(-1).audit.recovery.route, "debugger");
+  assert.equal(otra.round, 1);
 });

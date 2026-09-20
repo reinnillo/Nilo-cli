@@ -228,3 +228,28 @@ El auditor no puede declarar `INFRASTRUCTURE` ni `REPEATED_FAILURE`, ni una
 clase sobre un check aprobado, ni dos clases distintas en un mismo veredicto;
 todo eso falla antes de ejecutar la suite. Una clase nunca convierte un FAIL en
 otro resultado. Los documentos de run 1.1.0 se leen sin clasificación.
+
+## Recuperación por clase de fallo
+
+La clase de la auditoría decide la transición (`audit.recovery`, y
+`escalation.recovery` cuando el run escala). Un FAIL ya no vuelve a developer
+sin mirar la causa.
+
+| Clase | Transición | Quién actúa | Gate antes de abrir la depuración |
+|---|---|---|---|
+| `LOCAL_IMPLEMENTATION` | reintento del developer mientras haya presupuesto; luego debugger | developer, luego debugger | — |
+| `SPEC_MISMATCH` | reintento sólo si la corrección cabe en el write-set y hay presupuesto; si no, decisión de alcance | developer o planner/owner | `owner-decision` si sale del write-set |
+| `INFRASTRUCTURE` | bloquea sin consumir ronda | owner/orchestrator (configuración o autoridad) | `configuration`: `next` lo anuncia primero |
+| `AMBIGUOUS_REQUIREMENT` | escala aunque quede presupuesto | planner u owner | `owner-decision` |
+| `ARCHITECTURAL_CONFLICT` | escala | architect u orchestrator | `owner-decision` |
+| `CROSS_MODULE_REGRESSION` | escala | owner u orchestrator (alcance) | `owner-decision` |
+| `REPEATED_FAILURE` | escala | debugger | — |
+
+Escalar no consume ronda. Con gate `owner-decision`, `code:run:debug:open`
+rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que exista una decisión
+registrada con `await:owner` / `await:owner:resolve` posterior a la escalación;
+`next` anticipa cada paso (reclamar como orchestrator, pedir la decisión,
+resolverla, reclamar como debugger). Tras una vuelta del debugger no se reabren
+rondas del developer. La política no cambia write-set, riesgo, aceptación ni
+approvals: sólo elige el siguiente estado y quién actúa; los runs anteriores a
+5.5.0 no llevan política y siguen el camino de siempre.

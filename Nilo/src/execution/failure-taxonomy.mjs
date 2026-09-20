@@ -135,3 +135,77 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
         : "fallo funcional sin clase semántica declarada; corregible dentro del write-set"),
     evidence_refs: scopeBreach ? ["audit.scope_verification"] : failures.map((_, index) => `audit.failures[${index}]`) };
 }
+
+/**
+ * Política de recuperación por clase.
+ *
+ * El FAIL volvía a developer hasta agotar el presupuesto y sólo entonces entraba
+ * el debugger, sin mirar la causa: un type error local y un requisito ambiguo
+ * gastaban el mismo reintento, y un developer recibía otra ronda para decidir lo
+ * que no le corresponde. Aquí la clase decide la transición y quién actúa.
+ *
+ * `gate` es lo que el arnés exige antes de abrir la depuración:
+ *   - `owner-decision`: una decisión registrada (`await:owner`) posterior a la
+ *     escalación. Sin ella el debugger no entra: no se le abre un trabajo cuyo
+ *     bloqueo no es técnico.
+ *   - `configuration`: no bloquea el comando, pero `next` lo anuncia primero,
+ *     porque re-auditar sin configurar el runner repite el mismo bloqueo.
+ *
+ * La política nunca amplía permisos, write-set ni riesgo: sólo elige el
+ * siguiente estado y quién debe actuar en él.
+ */
+export const RECOVERY_SCHEMA_VERSION = "1.0.0";
+
+const DECISION = Object.freeze({
+  AMBIGUOUS_REQUIREMENT: { route: "planner-or-owner-decision", actor: "planner u owner",
+    reason: "la aceptación o el requisito admite más de una lectura: otro reintento del developer sólo elige una al azar" },
+  ARCHITECTURAL_CONFLICT: { route: "architect-decision", actor: "architect u orchestrator",
+    reason: "el cambio choca con una decisión de arquitectura vigente: no se resuelve dentro de la unit" },
+  CROSS_MODULE_REGRESSION: { route: "scope-decision", actor: "owner u orchestrator",
+    reason: "la regresión cae fuera del alcance de la unit: corregirla exige decidir alcance o abrir otra unit" },
+});
+
+/**
+ * Transición que corresponde a una auditoría clasificada.
+ *
+ * `scopeOk` indica que el diff cumplió el write-set: una corrección que ya no
+ * cabe en él no se reintenta, se decide.
+ */
+export function recoveryFor(classification, { round, maxRounds, scopeOk = true }) {
+  if (!classification) return null;
+  const base = { schema_version: RECOVERY_SCHEMA_VERSION, class: classification.class };
+  const budget = round < maxRounds;
+  const retry = { ...base, action: "retry", route: "developer", actor: "developer", gate: null, consumes_round: true };
+  const debuggerRoute = (reason) => ({ ...base, action: "escalate", route: "debugger", actor: "debugger", gate: null, consumes_round: false, reason });
+  switch (classification.class) {
+    case "LOCAL_IMPLEMENTATION":
+      return budget ? { ...retry, reason: "corrección local dentro del write-set y con presupuesto" }
+        : debuggerRoute("el presupuesto de rondas se agotó con un fallo local");
+    case "SPEC_MISMATCH":
+      if (!scopeOk) {
+        return { ...base, action: "escalate", route: "scope-decision", actor: "planner u owner", gate: "owner-decision", consumes_round: false,
+          reason: "la corrección ya no cabe en el write-set: ampliar el alcance es decisión de planificación o del propietario" };
+      }
+      return budget ? { ...retry, reason: "la desviación de la especificación se corrige dentro del write-set y con presupuesto" }
+        : debuggerRoute("el presupuesto de rondas se agotó con una desviación de la especificación");
+    case "INFRASTRUCTURE":
+      return { ...base, action: "escalate", route: "configuration", actor: "owner u orchestrator", gate: "configuration", consumes_round: false,
+        reason: "el candidato no se pudo juzgar: falta configuración o autoridad de ejecución, no una corrección de código" };
+    case "REPEATED_FAILURE":
+      return debuggerRoute("el mismo fallo se repitió: otro reintento del developer no cambia el síntoma");
+    default: {
+      const decision = DECISION[classification.class];
+      if (!decision) throw new Error(`CODE-RUN-RECOVERY-UNKNOWN-CLASS: ${classification.class}`);
+      return { ...base, action: "escalate", route: decision.route, actor: decision.actor, gate: "owner-decision", consumes_round: false, reason: decision.reason };
+    }
+  }
+}
+
+/**
+ * ¿Existe ya la decisión que la escalación exige? Una decisión anterior a la
+ * escalación responde a otra pregunta y no cuenta.
+ */
+export function decisionRecorded(item, escalatedAt) {
+  const since = Date.parse(escalatedAt);
+  return !item.awaiting_owner && (item.owner_decisions ?? []).some((entry) => Date.parse(entry.decided_at) >= since);
+}

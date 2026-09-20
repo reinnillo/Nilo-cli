@@ -12,7 +12,7 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
-import { classifyAudit, declaredFailureClass } from "#execution/failure-taxonomy";
+import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -57,6 +57,8 @@ const EVENT_TARGET = Object.freeze({
   "audit-pass": () => "COMPLETED",
   "audit-fail": ({ round, maxRounds }) => (round < maxRounds ? "DEVELOPING" : "ESCALATED"),
   "audit-block": () => "ESCALATED",
+  // La clase del fallo no admite otro reintento del developer aunque quede presupuesto.
+  "audit-escalate": () => "ESCALATED",
   "open-debug": () => "DEBUGGING",
   "debug-retry": () => "AUDITING",
   "debug-fail": () => "FAILED",
@@ -1157,6 +1159,10 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   ].filter((previous) => previous.audit && previous.entry !== target.entry);
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
     pendingScopeFailure: Boolean(target.entry.pending_scope_failure), previousAudits, declared: declaredClass });
+  // Tras una vuelta del debugger no se reabren rondas del developer: el
+  // presupuesto que importa ya se gastó o se saltó al escalar.
+  const recovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
+    maxRounds: document.max_rounds, scopeOk: verification.ok });
 
   // Una deuda con unit responsable no es un defecto de este candidato, y sin
   // embargo reprobar por ella consume una ronda y acerca la escalación sin que
@@ -1201,15 +1207,22 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       registered_follow_ups: followUps,
       scope_verification: verification,
       classification,
+      recovery,
       recorded_at: new Date().toISOString(),
     };
     if (result === "PASS") {
       applyTransition(current, "audit-pass", { actor: agentId, reason: "aceptación verificada" });
     } else {
       const previousRound = current.round;
-      const to = applyTransition(current, blocked ? "audit-block" : "audit-fail", {
+      // La clase decide la transición. `audit-fail` sigue siendo el evento del
+      // reintento y del agotamiento del presupuesto; `audit-escalate` es el de una
+      // clase que no se arregla con otra ronda del developer aunque quede presupuesto.
+      const event = blocked ? "audit-block"
+        : recovery.action === "retry" || current.round >= current.max_rounds ? "audit-fail" : "audit-escalate";
+      const to = applyTransition(current, event, {
         actor: agentId,
-        reason: blocked ? "infraestructura o binding: bloqueo sin reintento" : `${failures.length} fallo(s) de aceptación`,
+        reason: blocked ? "infraestructura o binding: bloqueo sin reintento"
+          : `${failures.length} fallo(s) de aceptación; ${classification.class} → ${recovery.route}`,
       });
       if (to === "DEVELOPING") {
         current.round = previousRound + 1;
@@ -1217,7 +1230,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
         // en la ronda anterior ya es estado de partida de la siguiente.
         current.baseline = dirtyBaseline(root);
       }
-      if (to === "ESCALATED") current.escalation = buildEscalation(current);
+      if (to === "ESCALATED") current.escalation = { ...buildEscalation(current), recovery };
     }
     log({ event: "audit-round", agent: "auditor", agentId, model, result });
     return current;
@@ -1234,6 +1247,18 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
 export async function openDebuggingTask({ project = ".", id } = {}) {
   const document = await mutateRun(project, id, async ({ root, document: current, log }) => {
     assertState(current, "ESCALATED", "openDebuggingTask");
+    // Una escalación cuyo bloqueo no es técnico no se le abre al debugger: exige
+    // antes la decisión que su clase declara. Los runs anteriores a 5.5.0 no
+    // llevan política y siguen el camino de siempre.
+    const recovery = current.escalation?.recovery;
+    if (recovery?.gate === "owner-decision") {
+      const { item } = await getWorkItem(root, current.unit_id);
+      if (!decisionRecorded(item, current.escalation.created_at)) {
+        throw new Error(`CODE-RUN-DECISION-REQUIRED: ${current.unit_id} escaló por ${recovery.class} (${recovery.route}); `
+          + `${recovery.reason}. Antes de abrir la depuración registra la decisión de ${recovery.actor}: `
+          + `nilo await:owner --id ${current.unit_id} --claim-id UUID --owner OWNER --question TEXT y luego nilo await:owner:resolve --decision TEXT`);
+      }
+    }
     applyTransition(current, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });
     current.baseline = dirtyBaseline(root);
     log({ event: "open-debug", agent: "debugger", result: "ESCALATED" });

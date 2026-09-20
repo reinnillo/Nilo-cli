@@ -9,6 +9,7 @@ import { requiredRoleStatus, requiresCertification } from "#agents/role-requirem
 import { readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
+import { decisionRecorded } from "#execution/failure-taxonomy";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -124,8 +125,48 @@ function handoffStep(run, unitId, claim) {
       + `después: nilo claim --id ${unitId} --owner OWNER --role ${expected}` };
 }
 
+/**
+ * Paso que anuncia la política de recuperación de una escalación clasificada.
+ *
+ * El gate se dice antes de que el agente choque con él: `code:run:debug:open`
+ * rechaza una escalación que exige decisión, y enterarse por el rechazo cuesta
+ * un viaje de ida y vuelta. Devuelve null cuando la ruta es la del debugger de
+ * siempre y no hay nada previo que anunciar.
+ */
+function recoveryStep(run, unitId, claim, item) {
+  const recovery = run.escalation?.recovery;
+  if (!recovery) return null;
+  const because = `${recovery.class} (${recovery.route}): ${recovery.reason}`;
+  const live = claim && !claim.expired;
+  if (recovery.gate === "owner-decision" && !decisionRecorded(item, run.escalation.created_at)) {
+    if (item.awaiting_owner) {
+      return { do: `Esperar la decisión de ${recovery.actor} y registrarla`,
+        command: `nilo await:owner:resolve --id ${unitId} --claim-id UUID --owner OWNER --decision TEXT`,
+        why: `la decisión sigue abierta: "${item.awaiting_owner.question}"; ${because}` };
+    }
+    if (live && claim.role !== "orchestrator") {
+      return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que el orchestrator pida la decisión`,
+        command: `nilo release --id ${unitId} --claim-id UUID --owner ${claim.owner}`, why: because };
+    }
+    if (!live) {
+      return { do: `Reclamar la unit como orchestrator para pedir la decisión de ${recovery.actor}`,
+        command: `nilo claim --id ${unitId} --owner OWNER --role orchestrator`,
+        why: `${because}; no es trabajo del debugger, y code:run:debug:open rechaza la escalación (CODE-RUN-DECISION-REQUIRED) hasta que la decisión exista` };
+    }
+    return { do: `Pedir la decisión de ${recovery.actor} antes de abrir la depuración`,
+      command: `nilo await:owner --id ${unitId} --claim-id UUID --owner OWNER --question TEXT`,
+      why: `${because}; con la decisión registrada, reclama como debugger y abre la depuración` };
+  }
+  if (recovery.gate === "configuration" && !(live && claim.role === "debugger")) {
+    return { do: "Resolver la configuración o la autoridad de ejecución antes de volver a auditar",
+      command: "nilo execution:doctor",
+      why: `${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger` };
+  }
+  return null;
+}
+
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, execution) {
+function codeRunStep(run, unitId, claim, execution, item = null) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -156,13 +197,17 @@ function codeRunStep(run, unitId, claim, execution) {
         + `${execution.approval.expires_in_seconds}s${outlived ? `; ${outlived}` : ""}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
+    const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item) : null;
+    if (recovered) return recovered;
+    const recovery = run.escalation?.recovery;
+    const motivo = recovery ? `; motivo: ${recovery.class} (${recovery.route}): ${recovery.reason}` : "";
     // El debugger trabaja con su propio claim: el del auditor no le sirve, y
     // decir "abre la depuración" sin decir eso deja al orquestador delegando
     // una tarea que el siguiente comando va a rechazar por binding.
     if (!claim || claim.expired || claim.role !== "debugger") {
       return { do: "Reclamar la unit como debugger antes de delegar el diagnóstico",
         command: `nilo claim --id ${unitId} --owner OWNER --role debugger`,
-        why: `code:run está en ${run.state} tras agotar las rondas de auditoría: sólo el debugger continúa el ciclo` };
+        why: `code:run está en ${run.state} tras agotar las rondas de auditoría: sólo el debugger continúa el ciclo${motivo}` };
     }
     if (run.state === "ESCALATED") {
       return { do: "Abrir la tarea de depuración y delegarla",
@@ -191,8 +236,8 @@ function codeRunStep(run, unitId, claim, execution) {
 }
 
 function unitStep(item, roles, run, claim, execution) {
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution);
-  if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id, claim, execution);
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item);
+  if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id, claim, execution, item);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo o pedir la decisión al propietario",
       command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED" };
