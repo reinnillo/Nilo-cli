@@ -20,6 +20,17 @@ import { readHistory } from "#work/history";
 
 const AUDITED_RISKS = new Set(["high", "critical", "l5"]);
 
+/**
+ * Unit que `close` no cierra sin un certificado: la misma regla que aplica
+ * `close`. Todo `kind=code` la cumple aunque su riesgo sea bajo o medio, porque
+ * el ciclo de código termina en `code:run:audit`, que exige el runner aislado.
+ * Los avisos previos (`next`, `quality:doctor`) tienen que usar esta misma
+ * definición o el bloqueo sólo aparece después de haber hecho el trabajo.
+ */
+export function requiresCertification(item) {
+  return item?.kind === "code" || AUDITED_RISKS.has(item?.risk);
+}
+
 /** Superficies del write-set, con las mismas reglas que usa el Quality Plan. */
 export function surfacesForPaths(paths = []) {
   const result = new Set();

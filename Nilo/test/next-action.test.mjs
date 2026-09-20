@@ -11,9 +11,19 @@ import { askOwnerDecision } from "#work/owner-decision";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { resolveProject } from "#core/paths";
 import { contextVerdict, nextAction, writeVerdict } from "#work/next";
+import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
-async function fixture(name, { risk = "medium" } = {}) {
+const CODE_UNIT = Object.freeze({
+  id: "UNIT-NEXT", title: "Anadir el helper de rutas",
+  objective: { outcome: "El helper normaliza las rutas del proyecto", non_goals: ["Tocar el CLI"] },
+  scope: { read_paths: ["src/**"], write_paths: ["src/**"], forbidden_paths: [], max_files_changed: 5 },
+  contract: { inputs: ["Una ruta"], outputs: ["Una funcion normalizar"], invariants: ["Firma publica estable"], edge_cases: ["Ruta vacia"] },
+  implementation_guidance: { required: ["Reutilizar scopedRelativePath"], forbidden: ["Anadir dependencias"], references: ["src/paths.mjs"] },
+  acceptance: { checks: ["La suite termina en verde"], test_command: "node --version" },
+});
+
+async function fixture(name, { risk = "medium", code = false } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-"));
   const created = join(parent, name);
   await mkdir(created);
@@ -23,7 +33,8 @@ async function fixture(name, { risk = "medium" } = {}) {
   git(["add", "."]); git(["commit", "-m", "baseline"]);
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: "UNIT-NEXT", goal: "Trabajar una unidad real",
-    risk, readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+    risk, readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"],
+    ...(code ? { kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" } : {}) });
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
@@ -57,6 +68,33 @@ test("next anuncia el bloqueo de aislamiento de una unit de riesgo alto", async 
   const blocker = report.blockers.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
   assert.match(blocker.detail, /EXTERNAL-AUTHORITY-REQUIRED/);
   assert.match(blocker.command, /quality:runner:configure/);
+});
+
+// `code:run:audit` exige el runner aislado a toda unit de código, sea cual sea su
+// riesgo: avisar sólo a las de riesgo alto dejaba el fallo para después del trabajo.
+test("next anuncia el bloqueo de aislamiento de una unit de código de riesgo medio", async (t) => {
+  const data = await fixture("aislamiento-codigo", { risk: "medium", code: true }); t.after(data.cleanup);
+  const report = await nextAction({ project: data.root });
+  assert.equal(report.isolation_verified, false);
+  const blocker = report.blockers.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
+  assert.ok(blocker, "una unit kind=code medium sin runner debe bloquear");
+  assert.equal(blocker.owner_decision, true);
+  assert.match(blocker.command, /quality:runner:configure/);
+});
+
+test("quality:doctor lista la decisión de aislamiento de una unit de código de riesgo medio", async (t) => {
+  const data = await fixture("doctor-codigo", { risk: "medium", code: true }); t.after(data.cleanup);
+  const report = await qualityDoctor(data.root);
+  assert.equal(report.isolation_verified, false);
+  assert.match(report.warnings.join(" | "), /EXECUTION-ISOLATION-REQUIRED/);
+  const decision = report.owner_decisions.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
+  assert.deepEqual(decision.unit_ids, ["UNIT-NEXT"]);
+});
+
+test("next no bloquea por aislamiento una unit general de riesgo medio", async (t) => {
+  const data = await fixture("sin-aislamiento", { risk: "medium" }); t.after(data.cleanup);
+  const report = await nextAction({ project: data.root });
+  assert.equal(report.blockers.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED"), undefined);
 });
 
 // Un claim vencido deja de existir para el harness: no se renueva, se vuelve a

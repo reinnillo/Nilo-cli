@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heartbeatClaim, listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
-import { requiredRoleStatus } from "#agents/role-requirements";
+import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
 import { readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -182,7 +182,7 @@ async function blockersFor(root, audited) {
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (!isolated && audited.length) {
     blockers.push({ code: "EXECUTION-ISOLATION-REQUIRED",
-      detail: `${audited.length} unit(s) de riesgo alto no podrán certificarse: sin runner de aislamiento, code:run:audit termina en EXTERNAL-AUTHORITY-REQUIRED`,
+      detail: `${audited.length} unit(s) que exigen certificación no podrán certificarse: sin runner de aislamiento, code:run:audit termina en EXTERNAL-AUTHORITY-REQUIRED`,
       command: "nilo quality:runner:configure --image REFERENCIA --apply", owner_decision: true });
   }
   if (!(await exists(harnessPaths(root).config))) {
@@ -268,7 +268,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
   const open = items.filter((item) => item.status !== "DONE");
-  const audited = open.filter((item) => ["high", "critical", "l5"].includes(item.risk));
+  const audited = open.filter(requiresCertification);
 
   // La unit activa es la que alguien reclamó: es el único estado que dice en qué
   // está trabajando esta sesión, y sobrevive a cualquier compactación.

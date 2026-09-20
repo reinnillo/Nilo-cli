@@ -4,8 +4,7 @@ import { buildValidationDag } from "#quality/quality-executor";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { configuredQualityRunner } from "#execution/execution";
 import { listWorkItems } from "#work/work-items";
-
-const AUDITED_RISKS = new Set(["high", "critical", "l5"]);
+import { requiresCertification } from "#agents/role-requirements";
 
 /**
  * El bloqueo que anuncia el doctor debe ser el que va a aparecer al cerrar.
@@ -66,16 +65,16 @@ export async function qualityDoctor(project = ".") {
   }
   if (!(config.quality?.evidence?.environment_allowlist ?? []).length) warnings.push("evidence.environment_allowlist está vacía");
   const units = await listWorkItems(root);
-  const audited = units.filter((item) => item.status !== "DONE" && AUDITED_RISKS.has(item.risk));
+  const audited = units.filter((item) => item.status !== "DONE" && requiresCertification(item));
   if (!validations.length) {
     for (const item of audited) ownerDecisions.push(setupDecision(item));
-    if (ownerDecisions.length) warnings.push(`QUALITY-V2-SETUP-REQUIRED: ${ownerDecisions.length} unit(s) de riesgo alto no tienen validaciones V2`);
+    if (ownerDecisions.length) warnings.push(`QUALITY-V2-SETUP-REQUIRED: ${ownerDecisions.length} unit(s) que exigen certificación no tienen validaciones V2`);
   }
   const runner = await configuredQualityRunner(root).catch(() => null);
   const isolationVerified = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (!isolationVerified && audited.length) {
     ownerDecisions.push(runnerDecision(audited));
-    warnings.push(`EXECUTION-ISOLATION-REQUIRED: ${audited.length} unit(s) de riesgo alto no podrán certificarse; `
+    warnings.push(`EXECUTION-ISOLATION-REQUIRED: ${audited.length} unit(s) que exigen certificación no podrán certificarse; `
       + (runner ? `el runner ${runner.name} no acredita aislamiento completo` : "no hay runner de aislamiento configurado"));
   }
   return { schema_version: "1.5.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
