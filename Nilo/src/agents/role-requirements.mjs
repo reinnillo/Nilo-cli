@@ -50,6 +50,9 @@ export function requiredRolesFor(item) {
   const add = (role, reason) => { if (!required.has(role)) required.set(role, reason); };
 
   if (AUDITED_RISKS.has(item?.risk)) add("auditor", `riesgo ${item.risk} exige certificacion independiente`);
+  // `close` exige el audit receipt a todo kind=code sea cual sea su riesgo: sin
+  // derivarlo aqui, `next` mostraba `required_roles: []` durante todo el ciclo.
+  else if (item?.kind === "code") add("auditor", "kind=code exige certificacion independiente (audit receipt) para cerrar");
   // security-adversary queda fuera del desarrollo diario por decision explicita:
   // se usa en pruebas aisladas. L5 es precisamente ese caso deliberado, y ahi la
   // superficie de seguridad del write-set lo confirma en vez de inventarlo.

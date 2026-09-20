@@ -30,6 +30,19 @@ test("el riesgo bajo no deriva ningun rol y el alto exige auditor", () => {
   assert.deepEqual(names({ risk: "critical", write_set: ["src/**"] }), ["auditor"]);
 });
 
+// `close` exige el audit receipt a todo kind=code: `next` mostraba
+// `required_roles: []` durante todo el ciclo aunque el cierre lo iba a pedir.
+test("kind=code deriva auditor con cualquier riesgo, y sólo bloquea cuando hay candidato", () => {
+  for (const risk of ["docs", "low", "medium"]) assert.deepEqual(names({ kind: "code", risk, write_set: ["src/**"] }), ["auditor"], risk);
+  assert.deepEqual(names({ kind: "general", risk: "medium", write_set: ["docs/**"] }), []);
+  const unit = { kind: "code", risk: "medium", status: "IN_PROGRESS", write_set: ["src/**"] };
+  // Sin candidato es condicional: el punto muerto de planner/architect no reaparece.
+  assert.equal(requiredRoleStatus(unit, { events: [] })[0].status, "CONDITIONAL");
+  assert.equal(requiredRoleStatus(unit, { events: [{ role: "developer", outcome: "COMPLETED" }] })[0].status, "REQUIRED");
+  assert.equal(requiredRoleStatus(unit, { events: [{ role: "developer" }, { role: "auditor", outcome: "PASS" }] })[0].status, "SATISFIED");
+  assert.equal(requiredRoleStatus({ ...unit, risk: "high" }, { events: [] })[0].reason, "riesgo high exige certificacion independiente");
+});
+
 test("l5 deriva security-adversary y la superficie del write-set lo justifica", () => {
   const generic = requiredRolesFor({ risk: "l5", write_set: ["src/**"] });
   assert.deepEqual(generic.map((entry) => entry.role), ["auditor", "security-adversary"]);
