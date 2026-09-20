@@ -2,6 +2,20 @@
 
 Este documento es para quien mantiene la distribución de `nilo-cli`. No define proveedor de paquetes ni automatiza publicación: esa decisión permanece en la organización y requiere aprobación del responsable del release.
 
+## Preflight obligatorio
+
+Antes de crear un tag, comprueba que la cuenta que publicará puede leer y
+escribir en el remoto y administrar releases:
+
+```text
+gh auth status
+git ls-remote --exit-code origin refs/heads/main
+```
+
+Si cualquiera falla, detén el cierre antes de crear o anunciar la release.
+Reautenticar, arreglar permisos o esperar un cambio de acceso no convierte una
+release local en una entrega disponible para consumidores.
+
 ## Preparar el artefacto
 
 Desde la raíz del paquete, con el árbol de trabajo revisado:
@@ -15,6 +29,25 @@ npm run pack:artifact
 El último comando deja el tarball en `../artifacts/`. Calcula su SHA-256 y entrega nombre, versión y checksum juntos. El artefacto es la unidad distribuible; una copia del repositorio o una etiqueta no la reemplazan.
 
 Antes de autorizar la entrega, comprueba que el paquete no contiene pruebas, metadatos de remotos, credenciales ni rutas hacia el producto productor. `verify:package` bloquea esos casos conocidos, pero no certifica el canal con el que luego se comparte el archivo.
+
+## Publicar sin dejar una release incompleta
+
+Una etiqueta, notas publicadas o una release sin activo no son una entrega. Crea
+la release como borrador, adjunta el tarball y verifica la descarga remota antes
+de hacerla visible:
+
+```text
+gh release create vX.Y.Z --draft --title "Nilo X.Y.Z" --notes-file <notas>
+gh release upload vX.Y.Z ../artifacts/nilo-cli-X.Y.Z.tgz
+gh release download vX.Y.Z --pattern nilo-cli-X.Y.Z.tgz --dir <directorio-temporal>
+```
+
+Compara el SHA-256 del archivo descargado con el que calculaste al construir el
+artefacto. Sólo si coinciden publica el borrador como latest. Conserva como
+evidencia el nombre de release, el hash local, el hash descargado y la URL del
+activo. Si falla la subida, descarga o comparación, no anuncies la versión ni
+la marques como cerrada: deja el borrador para corregirlo o elimínalo de forma
+explícita.
 
 ## Acceso de sólo lectura
 
