@@ -1114,6 +1114,23 @@ test("tras el PASS del run el auditor aún puede certificar, y sólo él, y sól
     /EXECUTION-CLAIM-REQUIRED/);
 });
 
+// El certificado necesita un plan de calidad aprobado y ejecutado: `next` no
+// puede mandar a `audit:create --quality-plan PATH` sin decir de dónde sale PATH.
+test("next explica los prerrequisitos del certificado tras el PASS del run", async (t) => {
+  const data = await fixture("prerrequisitos-del-certificado"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const unitId = documento.unit_id;
+  await entregar(data.root, unitId, ["src/feature1.mjs"]);
+  await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 0, stdout: "todo verde" }) });
+  // El claim del fixture nace corto y `next` prioriza renovarlo.
+  await heartbeatClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1", ttlSeconds: 900 });
+  const { next } = await nextAction({ project: data.root });
+  assert.match(next.command, /^nilo audit:create /);
+  for (const paso of ["quality:plan", "quality:approve", "quality:run"]) assert.ok(next.why.includes(paso), `${paso} en: ${next.why}`);
+  assert.ok(next.why.indexOf("quality:plan") < next.why.indexOf("quality:approve") && next.why.indexOf("quality:approve") < next.why.indexOf("quality:run"));
+});
+
 // Un proyecto instalado con una versión anterior ya tiene units paradas en esa
 // contradicción: reclamar es donde se nota y donde hay que repararla.
 test("una unit heredada en contradicción con su run se reconcilia al reclamarla", async (t) => {
@@ -1341,6 +1358,9 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   assert.match(sinVentana.next.do, /Planificar y aprobar la ejecución/);
   assert.match(sinVentana.next.command, /execution:plan --work-item-id CODE-UNIT-DEMO --command "node --version"/);
   assert.match(sinVentana.next.why, /no hay aprobación vigente/);
+  // El comando lleva --claim-id/--owner sin decir de quién: con el del developer falla.
+  assert.match(sinVentana.next.do, /con el claim del auditor/);
+  assert.match(sinVentana.next.why, /EXECUTION-CLAIM-ROLE-INVALID/);
 
   // En el flujo real quien planifica la ejecución de la aceptación es el
   // auditor, que es quien tiene la unit en la mano en AWAITING_AUDIT.

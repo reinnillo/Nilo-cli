@@ -102,12 +102,13 @@ function codeRunStep(run, unitId, claim, execution) {
     // veredicto posible, y enterarse al chocar cuesta una ronda de ida y vuelta.
     if (!execution?.ready) {
       const caducada = execution?.approval?.expired || execution?.proposal?.expired;
-      return { do: "Planificar y aprobar la ejecución de la aceptación antes de auditar",
+      return { do: "Planificar y aprobar la ejecución de la aceptación antes de auditar, con el claim del auditor",
         command: `nilo execution:plan --work-item-id ${unitId} --command "${run.unit.acceptance.test_command}" `
           + "--claim-id UUID --owner OWNER --expires-in 3600",
         why: caducada
           ? "la ventana de ejecución caducó mientras se esperaba; una aprobación no se renueva sola, se vuelve a pedir"
-          : "code:run:audit ejecuta la aceptación por el gate y no hay aprobación vigente" };
+          : "code:run:audit ejecuta la aceptación por el gate y no hay aprobación vigente; "
+            + "--claim-id y --owner son los del auditor: con el claim del developer falla EXECUTION-CLAIM-ROLE-INVALID" };
     }
     return { do: "Delegar la auditoría y registrar su veredicto",
       command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH `
@@ -139,7 +140,8 @@ function codeRunStep(run, unitId, claim, execution) {
     if (claim && !claim.expired && claim.role === "auditor") {
       return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
         command: `nilo audit:create --id ${unitId} --auditor-agent ID --verdict PASS --run-id ID --quality-plan PATH`,
-        why: "code:run terminó en COMPLETED y close exige un audit receipt PASS, que sólo firma el auditor con su claim vivo" };
+        why: "code:run terminó en COMPLETED y close exige un audit receipt PASS, que sólo firma el auditor con su claim vivo; "
+          + "antes, con ese mismo claim: nilo quality:plan, nilo quality:approve y nilo quality:run, cuyo plan es el --quality-plan" };
     }
     return { do: "Preparar el cierre de la unit",
       command: `nilo close:prepare --id ${unitId} --claim-id UUID --owner OWNER`,
