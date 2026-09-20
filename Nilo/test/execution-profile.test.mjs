@@ -118,7 +118,9 @@ test("la ruta control sube el tier del developer sin bajar lo que ya exigen ries
   assert.equal(providerRoleProfile("claude", "developer", { route: "control", risk: "high" }).tier_escalation, "unit-risk");
   // El override de rutina de Codex no puede devolver a Luna una unit que subio de tier.
   assert.equal(providerRoleProfile("codex", "developer", { route: "control" }).model, "gpt-5.6-terra");
+  assert.equal(providerRoleProfile("codex", "developer", { route: "control" }).thinking, "medium");
   assert.equal(providerRoleProfile("codex", "developer", { route: "execution" }).model, "gpt-5.6-luna");
+  assert.equal(providerRoleProfile("codex", "developer", { route: "execution" }).thinking, "medium");
 });
 
 test("work:add exige el perfil de una unit de codigo, lo deriva y lo persiste", async (t) => {

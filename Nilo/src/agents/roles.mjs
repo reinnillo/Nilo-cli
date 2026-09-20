@@ -204,8 +204,11 @@ export function providerRoleProfile(provider, roleId, { escalationCategory, deli
   // tier que se acaba de descartar.
   const override = escalation ? null : ROUTINE_ROLE_MODEL_OVERRIDES[provider]?.[roleId];
   const selected = escalationCategory
-    ? { model: "gpt-5.6-terra", thinking: "max", model_policy: "explicit-escalation" }
+    ? { model: "gpt-5.6-terra", thinking: "medium", model_policy: "explicit-escalation" }
     : override ?? mapping;
+  const thinking = provider === "codex" && roleId === "developer" && selected?.model === "gpt-5.6-terra"
+    ? "medium"
+    : selected?.thinking ?? null;
   return {
     provider,
     role: roleId,
@@ -215,7 +218,7 @@ export function providerRoleProfile(provider, roleId, { escalationCategory, deli
     reasoning_tier: reasoningTier,
     ...(escalation ? { reasoning_tier_base: ROLE_REASONING_TIER[roleId], tier_escalation: escalation } : {}),
     model: selected ? selected.model : null,
-    thinking: selected ? selected.thinking : null,
+    thinking,
     model_policy: selected ? (selected.model_policy ?? "profile-binding") : "no-provider-mapping",
     ...(escalationCategory ? { escalation_category: escalationCategory } : {}),
   };

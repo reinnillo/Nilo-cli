@@ -107,7 +107,7 @@ test("developer y auditor Codex son rutinarios en Luna; Terra requiere una categ
   for (const category of TERRA_ESCALATION_CATEGORIES) {
     const profile = providerRoleProfile("codex", "developer", { escalationCategory: category });
     assert.equal(profile.model, "gpt-5.6-terra", category);
-    assert.equal(profile.thinking, "max", category);
+    assert.equal(profile.thinking, "medium", category);
     assert.equal(profile.model_policy, "explicit-escalation", category);
     assert.equal(profile.escalation_category, category);
   }
