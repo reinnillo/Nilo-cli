@@ -64,6 +64,7 @@ const EVENT_TARGET = Object.freeze({
 const RUN_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const MAX_OUTPUT = 65_536;
 const MAX_READ_FILES = 500;
+const MAX_BRIEF_READ_FILES = 40;
 const IGNORED_DIRECTORIES = new Set([".git", "node_modules"]);
 
 /** Recomendaciones que no dicen nada: el auditor no puede cerrar una ronda con esto. */
@@ -403,22 +404,85 @@ async function allowedReadFiles(root, patterns, limit = MAX_READ_FILES) {
   return { files: matches.sort(), truncated };
 }
 
+/**
+ * Lectura del brief: acotada y priorizada. El recorte alfabético de una lista
+ * larga deja fuera justo lo que el contrato nombra, así que primero van las
+ * referencias de `implementation_guidance`, luego lo que la unit va a
+ * modificar y sólo después el resto del read-set. Nada de esto concede
+ * permisos: `read_paths` sigue siendo el único límite de lectura.
+ */
+export function prioritizeReadFiles(files, unit, limit = MAX_BRIEF_READ_FILES) {
+  const rank = (file) => {
+    if (unit.implementation_guidance.references.some((reference) => pathMatchesPattern(file, reference))) return 0;
+    if (unit.scope.write_paths.some((pattern) => pathMatchesPattern(file, pattern))) return 1;
+    return 2;
+  };
+  const ranked = [...files].sort((left, right) => rank(left) - rank(right) || left.localeCompare(right));
+  return { files: ranked.slice(0, limit), total: files.length, omitted: Math.max(0, files.length - limit) };
+}
+
+/**
+ * El brief se deriva sólo de la unit persistida: si falta algo de lo que el
+ * developer necesita para no adivinar, no se entrega un brief a medias. La
+ * unit la validó `code:unit:validate` al crearse; esto protege a un documento
+ * de run editado o dañado después.
+ */
+function assertBriefComplete(unit) {
+  const missing = [];
+  const filled = (value) => typeof value === "string" && value.trim().length > 0;
+  const listed = (value) => Array.isArray(value) && value.length > 0;
+  if (!filled(unit?.objective?.outcome)) missing.push("objective.outcome");
+  if (!listed(unit?.scope?.write_paths)) missing.push("scope.write_paths");
+  if (!Array.isArray(unit?.scope?.read_paths)) missing.push("scope.read_paths");
+  if (!Number.isInteger(unit?.scope?.max_files_changed)) missing.push("scope.max_files_changed");
+  if (!listed(unit?.contract?.outputs)) missing.push("contract.outputs");
+  if (!listed(unit?.contract?.invariants)) missing.push("contract.invariants");
+  if (!listed(unit?.acceptance?.checks)) missing.push("acceptance.checks");
+  if (!filled(unit?.acceptance?.test_command)) missing.push("acceptance.test_command");
+  const guidance = unit?.implementation_guidance;
+  if (!guidance || !["required", "forbidden", "references"].every((key) => Array.isArray(guidance[key]))) {
+    missing.push("implementation_guidance");
+  }
+  if (missing.length) {
+    throw new Error(`CODE-BRIEF-INCOMPLETE: la unit ${unit?.id ?? "(sin id)"} no permite armar un brief sin adivinar; falta ${missing.join(", ")}`);
+  }
+}
+
+/**
+ * Orden fijo del brief: tarea y resultado, archivos a modificar, lectura,
+ * no-objetivos, contrato, guía, aceptación, salida requerida y, sólo en un
+ * retry, la ronda anterior. Sin transcripciones ni estado global.
+ */
 function renderPrompt(document, context) {
   const { unit } = document;
+  const read = context.allowed_read_files;
   const lines = [
     `# Unit de código ${unit.id} — ronda ${document.round} de ${document.max_rounds}`,
     "",
+    "## Tarea",
     `Título: ${unit.title}`,
     `Resultado esperado: ${unit.objective.outcome}`,
-  ];
-  if (unit.objective.non_goals.length) lines.push(`No objetivos: ${unit.objective.non_goals.join("; ")}`);
-  lines.push(
     "",
-    "## Alcance",
-    `- Lectura permitida: ${unit.scope.read_paths.join(", ")}`,
+    "## Archivos a modificar",
     `- Escritura permitida: ${unit.scope.write_paths.join(", ")}`,
     `- Rutas prohibidas: ${unit.scope.forbidden_paths.join(", ") || "(ninguna adicional)"}`,
     `- Máximo de archivos modificados: ${unit.scope.max_files_changed}`,
+    "",
+    `## Lectura relevante (${read.length}${context.allowed_read_files_omitted ? ` de ${context.allowed_read_files_total}, lista acotada` : ""})`,
+    `- Lectura permitida: ${unit.scope.read_paths.join(", ")}`,
+    ...read.map((file) => `- ${file}`),
+  ];
+  if (context.allowed_read_files_omitted || context.allowed_read_files_truncated) {
+    lines.push("- Hay más archivos legibles que los listados. Si necesitas otro, pide ampliación justificada al orquestador; no lo adivines.");
+  }
+  lines.push(
+    "",
+    "## No objetivos y prohibiciones",
+    `- No objetivos: ${unit.objective.non_goals.join("; ") || "(ninguno declarado)"}`,
+    "- No modificar archivos fuera de write_paths.",
+    "- No cambiar dependencias, configuración, esquema ni contratos públicos.",
+    "- No ampliar el alcance.",
+    "- No declarar éxito sin entregar resumen, archivos modificados y supuestos.",
     "",
     "## Contrato",
     `- Entradas: ${unit.contract.inputs.join("; ") || "(ninguna declarada)"}`,
@@ -435,14 +499,12 @@ function renderPrompt(document, context) {
     ...unit.acceptance.checks.map((check) => `- ${check}`),
     `- Comando de aceptación: ${unit.acceptance.test_command}`,
     "",
-    "## Prohibiciones de esta ronda",
-    "- No modificar archivos fuera de write_paths.",
-    "- No cambiar dependencias, configuración, esquema ni contratos públicos.",
-    "- No ampliar el alcance.",
-    "- No declarar éxito sin entregar resumen, archivos modificados y supuestos.",
-    "",
-    `## Archivos legibles (${context.allowed_read_files.length}${context.allowed_read_files_truncated ? ", lista truncada" : ""})`,
-    ...context.allowed_read_files.map((file) => `- ${file}`),
+    "## Salida requerida",
+    "Devuelve un JSON con estos campos, que `code:run:develop` valida uno por uno:",
+    "- `summary`: qué cambiaste y por qué.",
+    "- `files_changed`: rutas exactas.",
+    "- `assumptions`: supuestos tomados; lista vacía si no tomaste ninguno.",
+    "- `direct_tests`: al menos un comando que ejecutaste, con `command`, `exit_code`, `stdout` y `stderr` reales.",
   );
   if (context.previous) {
     lines.push(
@@ -456,12 +518,6 @@ function renderPrompt(document, context) {
         + `restricción ${failure.constraint}; recomendación ${failure.recommendation}`),
     );
   }
-  lines.push(
-    "",
-    "## Entrega obligatoria",
-    "Devuelve un JSON con `summary` (qué cambiaste y por qué), `files_changed` (rutas exactas) y",
-    "`assumptions` (supuestos tomados; lista vacía si no tomaste ninguno).",
-  );
   return lines.join("\n");
 }
 
@@ -477,7 +533,15 @@ function auditReportOf(round) {
 }
 
 async function buildBrief(root, document) {
-  const read = await allowedReadFiles(root, document.unit.scope.read_paths);
+  assertBriefComplete(document.unit);
+  const scanned = await allowedReadFiles(root, document.unit.scope.read_paths);
+  // Lo que el developer crea tras abrir la ronda no es contexto que se le
+  // entregó: dejarlo en la lista cambiaría el brief entre que se lee y que se
+  // registra, y `prompt_sha256` dejaría de representar lo que recibió.
+  const baselined = new Set((document.baseline?.entries ?? []).map((entry) => entry.path));
+  const created = new Set((git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
+    .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/")).filter((path) => !baselined.has(path)));
+  const read = prioritizeReadFiles(scanned.files.filter((file) => !created.has(file)), document.unit);
   const last = document.rounds.at(-1);
   // Requisito de aislamiento de contexto: sólo diff y reporte, nunca la
   // transcripción ni el prompt de la ronda anterior.
@@ -488,7 +552,9 @@ async function buildBrief(root, document) {
   const context = {
     unit: document.unit,
     allowed_read_files: read.files,
-    allowed_read_files_truncated: read.truncated,
+    allowed_read_files_total: read.total,
+    allowed_read_files_omitted: read.omitted,
+    allowed_read_files_truncated: scanned.truncated,
     previous,
   };
   return { prompt: renderPrompt(document, context), context };

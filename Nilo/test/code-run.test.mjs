@@ -7,11 +7,12 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
+import { sha256 } from "#core/json";
 import { claimWorkItem, heartbeatClaim, releaseClaim, requireExecutionClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import {
-  DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, openDebuggingTask, readCodeRun, readCodeRunLog,
+  DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
 } from "#execution/code-run";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
@@ -1414,4 +1415,72 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   assert.ok(conVentana.next.command.includes(`--proposal ${proposal.path}`), conVentana.next.command);
   assert.ok(conVentana.next.command.includes(`--execution-approval ${approval.path}`), conVentana.next.command);
   assert.match(conVentana.next.why, /la aprobación vence en [0-9]+s/);
+});
+
+// R0 — el brief es el único contexto del developer: orden fijo, sólo lo necesario
+// y salida idéntica a la que `code:run:develop` valida.
+test("el brief sigue un orden fijo y su salida requerida coincide con la que valida develop", async (t) => {
+  const data = await fixture("brief-orden"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const { prompt } = await developerBrief({ project: data.root, id: inicial.unit_id });
+
+  const secciones = ["## Tarea", "## Archivos a modificar", "## Lectura relevante", "## No objetivos y prohibiciones",
+    "## Contrato", "## Guía de implementación", "## Aceptación", "## Salida requerida"];
+  const posiciones = secciones.map((seccion) => prompt.indexOf(seccion));
+  posiciones.forEach((posicion, index) => assert.notEqual(posicion, -1, `falta ${secciones[index]}`));
+  assert.deepEqual([...posiciones].sort((a, b) => a - b), posiciones, "las secciones están fuera de orden");
+  assert.equal(prompt.includes("## Ronda anterior"), false, "la primera ronda no arrastra historia");
+
+  // Cada campo que develop exige está nombrado en la salida requerida.
+  const salida = prompt.slice(prompt.indexOf("## Salida requerida"));
+  for (const campo of Object.keys(respuesta(["src/feature.mjs"]))) assert.match(salida, new RegExp(`\`${campo}\``), `falta ${campo}`);
+  for (const campo of ["command", "exit_code", "stdout", "stderr"]) assert.match(salida, new RegExp(`\`${campo}\``));
+});
+
+test("prompt_sha256 representa exactamente el brief entregado", async (t) => {
+  const data = await fixture("brief-sha"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const { prompt } = await developerBrief({ project: data.root, id: inicial.unit_id });
+  const tras = await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  assert.equal(tras.rounds[0].developer.prompt_sha256, sha256(prompt));
+});
+
+test("el brief prioriza referencias y write-set al acotar la lectura, y pide ampliación en vez de adivinar", async (t) => {
+  const data = await fixture("brief-lectura"); t.after(data.cleanup);
+  for (let index = 0; index < 60; index += 1) {
+    await writeFile(join(data.root, "src", `a-${String(index).padStart(2, "0")}.mjs`), "export {};\n", "utf8");
+  }
+  await writeFile(join(data.root, "src", "zzz-referencia.mjs"), "export {};\n", "utf8");
+  const unit = unidad({ id: "CODE-UNIT-LECTURA", implementation_guidance: { required: ["Reutilizar la referencia"], forbidden: [], references: ["src/zzz-referencia.mjs"] } });
+  const inicial = await startPersistedCodeRun({ project: data.root, unit });
+  const { prompt, context } = await developerBrief({ project: data.root, id: inicial.unit_id });
+  assert.ok(context.allowed_read_files.length <= 40);
+  assert.equal(context.allowed_read_files[0], "src/zzz-referencia.mjs", "la referencia del contrato va primero aunque sea la última alfabéticamente");
+  assert.ok(context.allowed_read_files_omitted > 0);
+  assert.match(prompt, /pide ampliación justificada al orquestador; no lo adivines/);
+
+  const orden = prioritizeReadFiles(["b.mjs", "a.mjs", "src/x.mjs"], unidad({ scope: { ...unidad().scope, write_paths: ["src/**"] },
+    implementation_guidance: { required: [], forbidden: [], references: ["b.mjs"] } }), 2);
+  assert.deepEqual(orden.files, ["b.mjs", "src/x.mjs"]);
+  assert.equal(orden.omitted, 1);
+});
+
+test("el brief falla cerrado si la unit persistida no permite armarlo sin adivinar", async (t) => {
+  const data = await fixture("brief-incompleto"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const file = join(harnessPaths(data.root).codeRuns, `${inicial.unit_id}.json`);
+  const original = JSON.parse(await readFile(file, "utf8"));
+  const casos = {
+    "objective.outcome": (unit) => { unit.objective.outcome = ""; },
+    "scope.write_paths": (unit) => { unit.scope.write_paths = []; },
+    "contract.outputs": (unit) => { unit.contract.outputs = []; },
+    "acceptance.test_command": (unit) => { unit.acceptance.test_command = ""; },
+    "implementation_guidance": (unit) => { delete unit.implementation_guidance; },
+  };
+  for (const [campo, romper] of Object.entries(casos)) {
+    const dañado = structuredClone(original);
+    romper(dañado.unit);
+    await writeFile(file, JSON.stringify(dañado), "utf8");
+    await assert.rejects(() => developerBrief({ project: data.root, id: inicial.unit_id }), new RegExp(`CODE-BRIEF-INCOMPLETE.*${campo.replace(".", "\.")}`));
+  }
 });

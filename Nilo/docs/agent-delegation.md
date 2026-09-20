@@ -144,3 +144,35 @@ aplique la matriz antes de crear cada agente.
 - Un override global de un proveedor puede prevalecer sobre perfiles locales.
   Revísalo en la configuración del proveedor si el modelo observado no
   coincide con `launch_contract`.
+
+## Planificación: árbol semántico y units de código
+
+El prompt del `planner` (`.Nilo/prompts/planner.md`) sólo lleva el contrato
+operativo vigente. Lo que explica cómo se llegó a él vive aquí.
+
+- Desde 5.0.0 toda unit nace ubicada en Initiative → Phase → Session → Block.
+  `UNASSIGNED` dejó de ser un destino de creación y `work:add` rechaza la
+  ubicación omitida con `UNIT-PLACEMENT-REQUIRED`.
+- Las units anteriores a 5.0.0 siguen sin ubicar y `close` las bloquea:
+  consúltalas con `nilo work:placement` y reubícalas con `work:place --apply`.
+- Los ids `<INITIATIVE>-PHASE`, `-SESSION` y `-BLOCK` están reservados como
+  relleno y el CLI los rechaza.
+- Una unit de código se certifica ejecutando su `acceptance.test_command`; por
+  eso `kind: "code"` no admite `deliverable: report`. Una unit de informe
+  resuelta en el tier de ejecución produce un PASS sin ejecución.
+- `code:unit:validate` devuelve `warnings` cuando un criterio de aceptación o
+  una invariante nombra una ruta que el write-set no cubre o que
+  `forbidden_paths` prohíbe.
+
+### Contenido del brief del developer
+
+`nilo code:run:brief` se deriva sólo de la unit persistida y de la evidencia de
+la ronda anterior, en este orden: tarea y resultado, archivos exactos a
+modificar, lectura relevante y acotada, no-objetivos, contrato, guía,
+aceptación y comando, salida requerida y —sólo en un retry— diff y hallazgos
+de la ronda previa. La salida requerida coincide campo por campo con la que
+valida `code:run:develop`: `summary`, `files_changed`, `assumptions` y
+`direct_tests` (`command`, `exit_code`, `stdout`, `stderr` reales). El brief no
+concede lectura ni escritura y no altera el write-set. Cuando la lista de
+lectura excede el límite se prioriza lo que el contrato nombra y el developer
+pide ampliación justificada en vez de adivinar.

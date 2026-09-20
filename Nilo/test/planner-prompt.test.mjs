@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const promptPath = join(root, "templates", "prompts", "planner.md");
+
+test("el prompt del planner es un contrato operativo conciso, sin historia de migraciones", async () => {
+  const prompt = await readFile(promptPath, "utf8");
+  assert.ok(prompt.split(/\s+/).filter(Boolean).length <= 600, "el prompt del planner volvió a crecer");
+  for (const historia of ["UNASSIGNED", "antes de 5.0.0", "nacidas antes"]) {
+    assert.equal(prompt.includes(historia), false, `historia en el prompt: ${historia}`);
+  }
+});
+
+test("el prompt del planner declara el árbol, los insumos de inspección y los criterios de unit y block", async () => {
+  const prompt = await readFile(promptPath, "utf8");
+  assert.match(prompt, /Initiative → Phase → Session → Block → Unit/);
+  assert.match(prompt, /## Fuentes de verdad/);
+  for (const fuente of ["initiative.json", "units/<unit>.json", "code:unit:validate", "index.json", "snapshot.json"]) {
+    assert.ok(prompt.includes(fuente), `falta la fuente de verdad ${fuente}`);
+  }
+  // Insumos mínimos de inspección, en orden.
+  const insumos = ["la initiative y su árbol", "las units existentes con sus dependencias", "la arquitectura", "los conflictos y hallazgos abiertos"];
+  const posiciones = insumos.map((insumo) => prompt.indexOf(insumo));
+  posiciones.forEach((posicion, index) => assert.notEqual(posicion, -1, `falta el insumo: ${insumos[index]}`));
+  assert.deepEqual([...posiciones].sort((a, b) => a - b), posiciones);
+  // Criterios mecánicos, no adjetivos.
+  assert.match(prompt, /write-set explícito, `max_files_changed` acotado, una sola entrega verificable y sus dependencias nombradas/);
+  assert.match(prompt, /misma etapa, resultado esperado y dependencia de coordinación|comparten etapa, resultado esperado y dependencia de coordinación/);
+});
+
+test("cada dato del prompt del planner tiene una única fuente y sólo cita comandos que existen", async () => {
+  const prompt = await readFile(promptPath, "utf8");
+  // El comando de creación aparece una sola vez: no se repite con variantes.
+  assert.equal(prompt.match(/nilo work:add /g).length, 1);
+  // La lista de campos del code_unit vive en un solo lugar.
+  assert.equal(prompt.match(/implementation_guidance \{/g).length, 1);
+
+  const help = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" }).stdout;
+  const known = new Set([...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]));
+  for (const [, command] of prompt.matchAll(/`?nilo ([a-z0-9:_-]+)/g)) assert.ok(known.has(command), `el prompt cita nilo ${command}, que la CLI no tiene`);
+});
