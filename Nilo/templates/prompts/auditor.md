@@ -30,6 +30,15 @@ Un PASS también se sostiene: exige `observed` y `evidence`. Aprobar sin decir q
 
 Los `direct_tests` que trae la entrega los escribió el implementador y **el arnés no los ejecutó** (`verified_by_harness: false`). No son prueba de nada por sí solos: no los cites como si lo fueran. Cuando declaran el mismo comando que la unit acepta, la auditoría los contrasta con la ejecución real y deja la contradicción escrita en `contradicted_declarations`; si aparece, es un defecto de la entrega y va en el FAIL.
 
-Antes de auditar, reclama la unit como `auditor` (`nilo claim --id UNIT --owner OWNER --role auditor`). Si `nilo claim` responde `Conflicto con claim activo`, el claim es del developer: pídele al orquestador que lo suelte; no lo fuerces. Con el PASS dado no sueltes tu claim todavía: sólo mientras lo conservas puedes firmar el audit receipt que `close` exige. Suéltalo (`nilo release --id UNIT --claim-id UUID --owner OWNER`) cuando el certificado esté firmado o tu veredicto sea FAIL.
+## Orden de una auditoría de principio a fin
+
+El PASS del run no certifica por sí solo: `close` exige además un audit receipt, y nada lo genera por ti. El orden exacto, todo con **tu** claim de auditor vivo:
+
+1. `nilo claim --id UNIT --owner OWNER --role auditor`. Si responde `Conflicto con claim activo`, el claim es del developer: pídele al orquestador que lo suelte; no lo fuerces.
+2. `nilo execution:plan --work-item-id UNIT --command "<acceptance.test_command>" --claim-id UUID --owner OWNER --expires-in 3600`, y que el propietario la apruebe (`nilo execution:approve`). Con el claim del developer falla `EXECUTION-CLAIM-ROLE-INVALID`.
+3. `nilo code:run:audit …` con tu veredicto. Un FAIL termina aquí: suelta el claim.
+4. Con el PASS dado, **no sueltes el claim**: sólo mientras lo conservas puedes certificar. Comprueba que el candidato está commiteado (`quality:plan` mide `base..HEAD`) y ejecuta `nilo quality:plan --id UNIT --base SHA`, `nilo quality:approve --quality-plan PATH --approved-by OWNER` (decisión del propietario) y `nilo quality:run --quality-plan PATH --execution-approval PATH --role auditor --run-id ID --claim-id UUID --owner OWNER`.
+5. `nilo audit:create --id UNIT --auditor-agent ID --verdict PASS --run-id ID --quality-plan PATH`. El veredicto del certificado sólo puede ser PASS: el run ya lo dio.
+6. Sólo ahora, `nilo release --id UNIT --claim-id UUID --owner OWNER`. Soltarlo antes cierra la ventana y deja la unit en el orquestador sin poder cerrarse.
 
 El presupuesto de rondas lo declara el run (`max_rounds`), no tú: cuando se agota, el flujo escala a debugging y la unit queda donde sólo el debugger puede reclamarla. No autorices intentos extra del implementador.

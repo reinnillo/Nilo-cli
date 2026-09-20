@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+
+// El certificado que `close` exige no lo genera nadie por sí solo: si el prompt
+// del auditor no da el orden exacto, depende de que el auditor lo descubra.
+test("el prompt del auditor da el orden completo hasta el certificado, y sólo cita comandos que existen", async () => {
+  const prompt = await readFile(join(root, "templates", "prompts", "auditor.md"), "utf8");
+  const order = ["claim --id", "execution:plan", "code:run:audit", "quality:plan", "quality:approve", "quality:run", "audit:create", "release --id"];
+  const positions = order.map((fragment) => prompt.indexOf(`nilo ${fragment}`));
+  positions.forEach((position, index) => assert.notEqual(position, -1, `falta \`nilo ${order[index]}\``));
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, "los pasos están fuera de orden");
+  assert.match(prompt, /no sueltes el claim/);
+
+  const help = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" }).stdout;
+  const known = new Set([...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]));
+  for (const [, command] of prompt.matchAll(/`nilo ([a-z0-9:_-]+)/g)) assert.ok(known.has(command), `el prompt cita nilo ${command}, que la CLI no tiene`);
+});
