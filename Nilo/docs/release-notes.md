@@ -1,5 +1,12 @@
 # Notas de release
 
+## 5.5.2
+
+El developer de Codex ya no solicita esfuerzo `max` al pasar de Luna a Terra.
+Las units rutinarias siguen usando Luna/`medium`; las rutas `control` y las
+categorías explícitas siguen usando Terra, también con `medium`. Ningún otro
+rol cambia de modelo o esfuerzo.
+
 ## 5.5.1
 
 Un E2E aislado de 5.5.0 con la CLI real y Docker mostro que casi ninguna unit
