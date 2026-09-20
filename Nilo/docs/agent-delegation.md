@@ -29,6 +29,10 @@ unit que se delega:
 modo que el override tiene que ser de primera clase —declarado en la unit— y no
 algo que se improvise al delegar.
 
+Para el rol `developer` de Codex, `execution` selecciona Luna y `control` o
+una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
+`medium`: Terra cambia el modelo, no habilita `max` ni `ultra` para developer.
+
 ## Flujo de delegación
 
 1. El orchestrator inicia una sesión con `nilo session:start` e indica el
