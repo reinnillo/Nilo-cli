@@ -12,6 +12,7 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
+import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 
 /**
@@ -342,6 +343,8 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     const document = {
       schema_version: CODE_RUN_SCHEMA_VERSION,
       run_id: runId ?? randomUUID(),
+      // La versión con la que se abrió el run: permite agrupar el enrutamiento por release.
+      nilo_version: VERSION,
       unit_id: validated.id,
       unit: validated,
       unit_sha256: sha256(validated),

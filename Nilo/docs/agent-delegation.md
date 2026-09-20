@@ -253,3 +253,27 @@ resolverla, reclamar como debugger). Tras una vuelta del debugger no se reabren
 rondas del developer. La política no cambia write-set, riesgo, aceptación ni
 approvals: sólo elige el siguiente estado y quién actúa; los runs anteriores a
 5.5.0 no llevan política y siguen el camino de siempre.
+
+## Trazabilidad y métricas del enrutamiento
+
+`nilo code:run:show` devuelve el documento del run y, además, `routing_trace`:
+el perfil de ejecución de la unit, la decisión de tier (`reasoning_tier`,
+escalación por perfil, riesgo o entregable), las delegaciones con su `routing`,
+cada ronda con la clase del fallo, su origen, las referencias a la evidencia y la
+política aplicada, las transiciones y un `outcome` (reintentos, reintento
+exitoso, escalación y su ruta, bloqueo por infraestructura). Con eso un run se
+reconstruye sin leer conversaciones. `nilo next` lleva en `active.code_run` la
+ruta de la unit, la clase de su último fallo y hacia dónde la lleva la política.
+
+`nilo metrics` añade `routing`, con agregados locales: distribución
+`execution`/`control`/`legacy_control` de las units de código, fallos por clase,
+reintentos intentados y exitosos, escalaciones por ruta y bloqueos de
+infraestructura, todo repetido por release en `by_release` (la versión de Nilo
+con la que se abrió el run; los runs anteriores a 5.5.0 quedan en `unknown`).
+
+La salida es local al proyecto (`publishes_outside_project: false`) y sólo lleva
+identificadores, clases, rutas, contadores y los nombres de los checks de la
+propia unit. No incluye stdout, stderr, diffs, prompts, rutas de archivos ni
+texto libre de agentes. Cada dato conserva su procedencia: el perfil observable
+y la ruta los deriva el arnés, lo semántico lo declara el planner y cada clase
+lleva su origen (`derived` o `auditor`).

@@ -10,6 +10,7 @@ import { readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { decisionRecorded } from "#execution/failure-taxonomy";
+import { resolveExecutionRoute } from "#work/execution-profile";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -106,6 +107,20 @@ function claimOutlivedByWindow(claim, execution) {
   return `al claim le quedan ${claim.expires_in_seconds}s y a la ${execution.approval && window === execution.approval ? "aprobación" : "propuesta"} `
     + `${window.expires_in_seconds}s: si el claim vence antes, la aprobación queda atada a un claim muerto y hay que replanificar y reaprobar. `
     + "Renuévalo mientras esperas (nilo heartbeat) o declara la espera con nilo await:owner";
+}
+
+/**
+ * Lo mínimo del enrutamiento que cabe en cada turno: la ruta de la unit, la
+ * clase de su último fallo y hacia dónde lo lleva la política. El detalle y la
+ * evidencia viven en `code:run:show` (`routing_trace`).
+ */
+function routingBrief(run, item) {
+  const audit = run.debug_rounds?.findLast?.((round) => round.audit)?.audit ?? run.rounds?.findLast?.((round) => round.audit)?.audit ?? null;
+  return {
+    route: resolveExecutionRoute(item)?.route ?? null,
+    failure_class: audit?.classification?.class ?? null,
+    recovery: audit?.recovery?.route ?? null,
+  };
 }
 
 /** Rol que trabaja cada estado del ciclo y reclama la unit en él. */
@@ -382,7 +397,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
       awaiting_owner: target.awaiting_owner ?? null,
       execution_window: execution,
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
-      code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds } : null };
+      code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds, ...routingBrief(run, target) } : null };
     // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
     // una opción: se vuelve a reclamar, y `unitStep` termina ahí. El heartbeat
     // sólo tiene sentido mientras el claim sigue vivo pero se está agotando.

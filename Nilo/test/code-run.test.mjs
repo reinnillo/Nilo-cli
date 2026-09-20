@@ -20,6 +20,9 @@ import { createFinding } from "#governance/findings";
 import { createAuditReceipt } from "#governance/audit";
 import { nextAction } from "#work/next";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
+import { buildRunTrace } from "#execution/routing-trace";
+import { collectMetrics } from "#runtime/metrics";
+import { VERSION } from "#core/version";
 import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
 import { decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -1804,4 +1807,182 @@ test("tras una vuelta del debugger un fallo local no reabre rondas del developer
   assert.equal(otra.state, "ESCALATED", "el presupuesto de rondas no se reabre despues del debugger");
   assert.equal(otra.debug_rounds.at(-1).audit.recovery.route, "debugger");
   assert.equal(otra.round, 1);
+});
+
+// R4 — el run se reconstruye sin leer conversaciones y los agregados no filtran datos.
+// El fixture por defecto declara max_files_changed 5 y por eso es control; una unit
+// rutinaria (<= 3 archivos, un modulo, aceptacion por comando) es la que enruta a execution.
+const rutinaria = (id = "CODE-UNIT-RUTINA") => unidad({ id, scope: { ...unidad().scope, max_files_changed: 2 } });
+
+const traza = async (data, id) => {
+  const item = (await getWorkItem(data.root, id)).item;
+  return buildRunTrace(await readCodeRun(data.root, id), { item });
+};
+
+test("un run con reintento exitoso se reconstruye: perfil, tier, clase, politica y transiciones", async (t) => {
+  const data = await fixture("traza-reintento"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root, unit: rutinaria() });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(data, inicial.unit_id);
+  await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+  await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: ejecutorFalso() });
+  const trace = await traza(data, inicial.unit_id);
+
+  assert.equal(trace.schema_version, "1.0.0");
+  assert.equal(trace.nilo_version, VERSION);
+  assert.equal(trace.state, "COMPLETED");
+  assert.equal(trace.profile.route, "execution");
+  assert.equal(trace.profile.source, "declared");
+  assert.equal(trace.profile.scope.max_files_changed, 2);
+  assert.deepEqual(trace.profile.acceptance.commands, ["node --version"]);
+  assert.deepEqual([trace.tier_decision.reasoning_tier, trace.tier_decision.escalation, trace.tier_decision.route], ["execution", null, "execution"]);
+  assert.deepEqual(trace.rounds.map((round) => round.audit.result), ["FAIL", "PASS"]);
+  assert.deepEqual([trace.rounds[0].audit.classification.class, trace.rounds[0].audit.classification.origin], ["LOCAL_IMPLEMENTATION", "derived"]);
+  assert.deepEqual([trace.rounds[0].audit.recovery.action, trace.rounds[0].audit.recovery.route, trace.rounds[0].audit.recovery.consumes_round], ["retry", "developer", true]);
+  assert.deepEqual(trace.rounds[0].audit.failing_checks, [CHECK]);
+  assert.equal(trace.rounds[1].audit.classification, null);
+  assert.deepEqual(trace.transitions.map((entry) => entry.event), ["create", "start", "develop", "audit-fail", "develop", "audit-pass"]);
+  assert.equal(trace.outcome.retries_attempted, 1);
+  assert.equal(trace.outcome.retry_succeeded, true);
+  assert.equal(trace.outcome.escalated, false);
+  assert.deepEqual(trace.outcome.failure_classes, ["LOCAL_IMPLEMENTATION"]);
+});
+
+test("un run escalado o bloqueado por infraestructura conserva la ruta y la clase", async (t) => {
+  const escalado = await fixture("traza-escalado"); t.after(escalado.cleanup);
+  const { id } = await escalar(escalado.root, { maxRounds: 2 });
+  const trace = await traza(escalado, id);
+  assert.deepEqual([trace.outcome.escalated, trace.outcome.escalation_route, trace.outcome.retry_succeeded], [true, "debugger", false]);
+  assert.deepEqual(trace.outcome.failure_classes, ["LOCAL_IMPLEMENTATION", "REPEATED_FAILURE"]);
+  assert.equal(trace.rounds[1].audit.classification.evidence_refs.at(-1), "round-1.audit.failures[0]");
+
+  const infra = await fixture("traza-infra"); t.after(infra.cleanup);
+  const inicial = await startPersistedCodeRun({ project: infra.root });
+  await entregar(infra.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(infra, inicial.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }) });
+  const bloqueado = await traza(infra, inicial.unit_id);
+  assert.equal(bloqueado.outcome.infrastructure_blocked, true);
+  assert.equal(bloqueado.outcome.escalation_route, "configuration");
+});
+
+test("una unit de control o anterior al perfil lo dice en la traza y en la decision de tier", async (t) => {
+  const data = await fixture("traza-control"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const documento = await readCodeRun(data.root, inicial.unit_id);
+  const { item } = await getWorkItem(data.root, inicial.unit_id);
+  const legacy = { ...item };
+  delete legacy.execution_profile;
+  const heredada = buildRunTrace(documento, { item: legacy });
+  assert.deepEqual([heredada.profile.source, heredada.profile.route, heredada.tier_decision.reasoning_tier, heredada.tier_decision.escalation],
+    ["legacy-conservative", "control", "control", "unit-profile"]);
+  const conRiesgo = buildRunTrace(documento, { item: { ...item, risk: "high" } });
+  assert.equal(conRiesgo.tier_decision.escalation, "unit-risk");
+  // Sin unit no hay perfil que inventar.
+  assert.equal(buildRunTrace(documento).profile, null);
+  // Las delegaciones de la unit viajan con su routing; las de otra unit no.
+  const delegaciones = [
+    { work_item_id: inicial.unit_id, delegation_id: "d-1", to_role: "developer", status: "DISPATCHED", model: "haiku",
+      role_profile: { reasoning_tier: "execution" }, launch_contract: { routing: { route: "execution", source: "declared", reasons: ["bounded-scope"], reasoning_tier: "execution" } } },
+    { work_item_id: "OTRA-UNIT", delegation_id: "d-2", to_role: "developer", status: "DISPATCHED", model: "sonnet" },
+  ];
+  const conDelegaciones = buildRunTrace(documento, { item, delegations: delegaciones });
+  assert.deepEqual(conDelegaciones.delegations.map((entry) => [entry.delegation_id, entry.model, entry.reasoning_tier, entry.routing.route]), [["d-1", "haiku", "execution", "execution"]]);
+});
+
+test("la traza y los agregados no llevan salida de comandos, secretos ni texto libre de agentes", async (t) => {
+  const data = await fixture("traza-privacidad"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const respuestaConSecreto = { ...respuesta(["src/feature.mjs"]),
+    summary: "Implementado el helper con la clave sk-live-SECRETO-DEL-AGENTE en el resumen",
+    direct_tests: [{ command: "node --version", exit_code: 0, stdout: "STDOUT-DEL-DEVELOPER password=hunter2", stderr: "STDERR-DEL-DEVELOPER" }] };
+  await writeFile(join(data.root, "src", "feature.mjs"), "export const x = 1;\n", "utf8");
+  await recordDeveloperRound({ project: data.root, id: inicial.unit_id, agentId: "dev-1", response: respuestaConSecreto });
+  await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1",
+    runCommand: ejecutorFalso({ exitCode: 1, stdout: "STDOUT-DE-LA-SUITE token=abc123", stderr: "STDERR-DE-LA-SUITE" }), checkResults: [fallo()] });
+  const trace = JSON.stringify(await traza(data, inicial.unit_id));
+  const metricas = JSON.stringify((await collectMetrics(data.root)).routing);
+  for (const salida of [trace, metricas]) {
+    for (const prohibido of ["STDOUT", "STDERR", "SECRETO", "hunter2", "abc123", "1 test fallido", "src/feature.mjs"]) {
+      assert.equal(salida.includes(prohibido), false, `filtra ${prohibido}`);
+    }
+  }
+});
+
+test("code:run:show incluye la traza y no rompe el documento del run", async (t) => {
+  const data = await fixture("traza-cli"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const salida = spawnSync(process.execPath, [cli, "code:run:show", "--id", inicial.unit_id, "--project", data.root], { encoding: "utf8" });
+  assert.equal(salida.status, 0, salida.stderr);
+  const documento = JSON.parse(salida.stdout);
+  assert.equal(documento.unit_id, inicial.unit_id);
+  assert.equal(documento.rounds.length, 1, "el documento sigue completo");
+  assert.equal(documento.routing_trace.profile.route, "control");
+  assert.match(documento.routing_trace.profile.reasons.join("\n"), /scope-wide/);
+  assert.equal(documento.routing_trace.tier_decision.escalation, "unit-profile");
+  assert.equal(documento.routing_trace.state, "AUDITING");
+});
+
+test("next lleva ruta, clase del ultimo fallo y hacia donde la lleva la politica", async (t) => {
+  const data = await fixture("traza-next"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  assert.deepEqual((await nextAction({ project: data.root })).active.code_run, { state: "DEVELOPING", round: 1, max_rounds: 2, route: "control", failure_class: null, recovery: null });
+  await fallaConClase(data, inicial.unit_id, "ARCHITECTURAL_CONFLICT");
+  const code = (await nextAction({ project: data.root })).active.code_run;
+  assert.deepEqual([code.state, code.failure_class, code.recovery], ["ESCALATED", "ARCHITECTURAL_CONFLICT", "architect-decision"]);
+});
+
+test("los agregados por release cuentan distribucion, fallos, reintentos, escalaciones y bloqueos", async (t) => {
+  const data = await fixture("agregados"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root, unit: rutinaria("CODE-UNIT-AGREGADO") });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(data, inicial.unit_id);
+  await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+  await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: ejecutorFalso() });
+
+  const metricas = await collectMetrics(data.root);
+  assert.equal(metricas.schema_version, "1.5.0");
+  // Lo que ya existia sigue ahi.
+  for (const clave of ["first_pass_acceptance_rate", "cycles_per_work_item", "debugger_escalation_rate", "per_work_item", "result_statuses", "measured_usage"]) {
+    assert.ok(clave in metricas, clave);
+  }
+  const routing = metricas.routing;
+  assert.equal(routing.scope, "local-project");
+  assert.equal(routing.publishes_outside_project, false);
+  assert.equal(routing.trust, "harness-derived");
+  // La unit del fixture es de control (max_files_changed 5) y la del run, rutinaria.
+  assert.deepEqual(routing.route_distribution, { execution: 1, control: 1, legacy_control: 0 });
+  assert.deepEqual(routing.failures_by_class, { LOCAL_IMPLEMENTATION: 1 });
+  assert.deepEqual(routing.retries, { attempted: 1, succeeded: 1 });
+  assert.deepEqual(routing.escalations, { total: 0, by_route: {} });
+  assert.equal(routing.infrastructure_blocks, 0);
+  assert.equal(routing.runs, 1);
+  assert.deepEqual(Object.keys(routing.by_release), [VERSION]);
+  assert.deepEqual(routing.by_release[VERSION].retries, { attempted: 1, succeeded: 1 });
+
+  // Un run anterior a 5.5.0 no registro la version y queda aparte, sin inventarsela.
+  const heredado = await fixture("agregados-heredado"); t.after(heredado.cleanup);
+  const { id } = await escalar(heredado.root, { maxRounds: 2 });
+  const file = join(harnessPaths(heredado.root).codeRuns, `${id}.json`);
+  const documento = JSON.parse(await readFile(file, "utf8"));
+  delete documento.nilo_version;
+  await writeFile(file, JSON.stringify(documento), "utf8");
+  const heredadas = (await collectMetrics(heredado.root)).routing;
+  assert.deepEqual(Object.keys(heredadas.by_release), ["unknown"]);
+  assert.deepEqual(heredadas.escalations, { total: 1, by_route: { debugger: 1 } });
+  assert.deepEqual(heredadas.failures_by_class, { LOCAL_IMPLEMENTATION: 1, REPEATED_FAILURE: 1 });
+  assert.equal(heredadas.retries.attempted, 1);
+  assert.equal(heredadas.retries.succeeded, 0);
+});
+
+test("las metricas de una unit legada de codigo cuentan como control heredado", async (t) => {
+  const data = await fixture("agregados-legado"); t.after(data.cleanup);
+  const { path, item } = await getWorkItem(data.root, unidad().id);
+  const legacy = { ...item };
+  delete legacy.execution_profile;
+  await writeFile(path, JSON.stringify(legacy), "utf8");
+  const routing = (await collectMetrics(data.root)).routing;
+  assert.deepEqual(routing.route_distribution, { execution: 0, control: 0, legacy_control: 1 });
+  assert.equal(routing.runs, 0);
 });

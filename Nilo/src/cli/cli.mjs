@@ -1,8 +1,9 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
+import { buildRunTrace } from "#execution/routing-trace";
 import { syncClaudeHooks } from "#agents/hooks";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback } from "#runtime/harness-feedback";
@@ -1054,7 +1055,11 @@ export async function runCli(args) {
   }
 
   if (command === "code:run:show") {
-    printJson(await readCodeRun(options.project, options.id));
+    const run = await readCodeRun(options.project, options.id);
+    const workspace = await resolveProject(options.project);
+    const item = (await getWorkItem(workspace, options.id).catch(() => null))?.item ?? null;
+    // `routing_trace` reconstruye qué se decidió y por qué sin leer conversaciones.
+    printJson({ ...run, routing_trace: buildRunTrace(run, { item, delegations: await listDelegations(workspace) }) });
     return;
   }
 

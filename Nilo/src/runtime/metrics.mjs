@@ -4,6 +4,8 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readActivityIntervals, readTelemetry, summarizeActivity } from "#runtime/telemetry";
 import { usageReport } from "#runtime/usage";
+import { readRunDocuments, routingAggregates } from "#execution/routing-trace";
+import { listWorkItems } from "#work/work-items";
 
 function sum(values) { return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0); }
 function percentiles(values) {
@@ -48,7 +50,7 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
     };
   }
   return {
-    schema_version: "1.4.0", generated_at: new Date().toISOString(), work_items: workItemIds.length,
+    schema_version: "1.5.0", generated_at: new Date().toISOString(), work_items: workItemIds.length,
     measured_usage: await usageReport(root, { id }),
     observed_timing: summarizeActivity(await readActivityIntervals(root, id)),
     legacy_duration_semantics: "claim-and-operation-elapsed-not-instrumented-agent-activity",
@@ -84,5 +86,8 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
     tokens_by_role: Object.fromEntries([...new Set(roleEvents.map((event) => event.role))].sort().map((role) => [role, sum(roleEvents.filter((event) => event.role === role).map((event) => event.tokens))]).filter(([, value]) => value > 0)),
     cost_by_role: Object.fromEntries([...new Set(roleEvents.map((event) => event.role))].sort().map((role) => [role, sum(roleEvents.filter((event) => event.role === role).map((event) => event.cost))]).filter(([, value]) => value > 0)),
     per_work_item: perWorkItem,
+    // Enrutamiento y recuperación de las units de código: sólo agregados y clases.
+    routing: routingAggregates({ documents: await readRunDocuments(root, { id }),
+      items: (await listWorkItems(root)).filter((item) => !id || item.id === id) }),
   };
 }
