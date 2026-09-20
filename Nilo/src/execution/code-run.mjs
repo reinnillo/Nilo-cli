@@ -12,6 +12,7 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { recordHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
+import { classifyAudit, declaredFailureClass } from "#execution/failure-taxonomy";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -28,7 +29,8 @@ import { unitStatusForRunState } from "#execution/code-run-status";
  * intento anterior en vez de leer el diagnóstico.
  */
 
-export const CODE_RUN_SCHEMA_VERSION = "1.1.0";
+// 1.2.0 añade `audit.classification`; los documentos 1.1.0 se leen sin ella.
+export const CODE_RUN_SCHEMA_VERSION = "1.2.0";
 // Una entrega inicial y, como máximo, una corrección automática relacionada.
 // Más iteraciones ocultan un bloqueo operativo como si fuera progreso.
 export const DEFAULT_MAX_ROUNDS = 2;
@@ -512,6 +514,9 @@ function renderPrompt(document, context) {
       `## Ronda anterior (${context.previous.round})`,
       `- Rutas modificadas: ${context.previous.diff.changed_paths.join(", ") || "(ninguna)"}`,
       `- Resumen del diff: ${context.previous.diff.stat || "(sin stat)"}`,
+      ...(context.previous.audit_report?.classification
+        ? [`- Clase del fallo: ${context.previous.audit_report.classification.class} (${context.previous.audit_report.classification.origin})`]
+        : []),
       "- Reporte del auditor:",
       ...(context.previous.audit_report?.failures ?? []).map((failure) =>
         `  - ${failure.check}: esperado ${failure.expected}; observado ${failure.observed}; evidencia ${failure.evidence}; `
@@ -529,6 +534,8 @@ function auditReportOf(round) {
     checks: round.audit.checks,
     failures: round.audit.failures,
     commands: round.audit.commands,
+    // Ausente en documentos 1.1.0: no se inventa una clase para historia anterior.
+    ...(round.audit.classification ? { classification: round.audit.classification } : {}),
   };
 }
 
@@ -906,6 +913,7 @@ function normalizeCheckResults(checkResults) {
     // un comando— y además se reenvían al implementador en el brief siguiente.
     const record = { check, status };
     for (const field of CHECK_DETAIL_FIELDS) record[field] = redactSecrets(detail[field]);
+    if (status === "FAIL" && entry.failure_class !== undefined && entry.failure_class !== null) record.failure_class = entry.failure_class;
     return record;
   });
 }
@@ -1118,12 +1126,16 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   let checks = [];
   let failures = [];
   let commands = [];
+  let declaredClass = null;
   if (target.entry.pending_scope_failure) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = target.entry.pending_scope_failure.failures;
   } else {
     assertCheckCoverage(unit.acceptance.checks, checkResults);
     checks = normalizeCheckResults(checkResults);
+    // Antes de gastar la suite: una clasificación que no se sostiene no debe
+    // costar una ejecución.
+    declaredClass = declaredFailureClass(checkResults);
     commands = [await runAcceptanceCommand({ root, unit, runCommand, proposal, approval })];
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
@@ -1137,6 +1149,14 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
   const blocked = !passed && isInfrastructureOrBindingFailure(failures, commands);
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
+  // Las auditorías anteriores de esta misma unit, rondas del implementador y
+  // vueltas del debugger: la repetición se mide contra ellas.
+  const previousAudits = [
+    ...document.rounds.map((round) => ({ label: `round-${round.round}`, audit: round.audit, entry: round })),
+    ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
+  ].filter((previous) => previous.audit && previous.entry !== target.entry);
+  const classification = classifyAudit({ result, blocked, failures, commands, verification,
+    pendingScopeFailure: Boolean(target.entry.pending_scope_failure), previousAudits, declared: declaredClass });
 
   // Una deuda con unit responsable no es un defecto de este candidato, y sin
   // embargo reprobar por ella consume una ronda y acerca la escalación sin que
@@ -1180,6 +1200,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       contradicted_declarations: contradicted,
       registered_follow_ups: followUps,
       scope_verification: verification,
+      classification,
       recorded_at: new Date().toISOString(),
     };
     if (result === "PASS") {
@@ -1203,7 +1224,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   });
   const rootAfterAudit = await resolveProject(project);
   await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, "auditor", result, agentId,
-    [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}`]);
+    [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`]);
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;
   // en una unit con run abierto manda el run, que es quien conoce el presupuesto.
   await synchronizeUnitToRun(rootAfterAudit, documentAfterAudit);

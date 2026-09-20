@@ -26,6 +26,8 @@ No implementes código. Ejecuta `acceptance.test_command`, cada check de aceptac
 
 Un FAIL identifica el check, esperado, observado, evidencia (salida y archivo/línea si aplica), restricción vigente y una recomendación mínima concreta; nunca devuelvas "arregla los tests".
 
+El arnés clasifica cada FAIL: deriva `INFRASTRUCTURE` y `REPEATED_FAILURE` de la evidencia y por defecto lo trata como `LOCAL_IMPLEMENTATION`. Añade `failure_class` al check reprobado sólo si el fallo es de otra clase y puedes sostenerlo con esos mismos campos: `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT` o `ARCHITECTURAL_CONFLICT`. Una clase nunca convierte un FAIL en otra cosa, y dos clases distintas en un mismo veredicto se rechazan.
+
 Un PASS también se sostiene: exige `observed` y `evidence`. Aprobar sin decir qué observaste y de dónde sale es lo que convierte una certificación en una opinión, y el arnés lo rechaza. La evidencia es la salida real del comando que se ejecutó, no un resumen de lo que debería pasar.
 
 Los `direct_tests` que trae la entrega los escribió el implementador y **el arnés no los ejecutó** (`verified_by_harness: false`). No son prueba de nada por sí solos: no los cites como si lo fueran. Cuando declaran el mismo comando que la unit acepta, la auditoría los contrasta con la ejecución real y deja la contradicción escrita en `contradicted_declarations`; si aparece, es un defecto de la entrega y va en el FAIL.

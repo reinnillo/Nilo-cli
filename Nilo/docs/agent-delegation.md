@@ -205,3 +205,26 @@ Al delegar planificación (`--planning-context`), la delegación incluye
 proyección de sólo lectura. `index.json` y `snapshot.json` van marcados como
 vistas derivadas y el gate de escritura (`next --write-path`) pregunta antes de
 permitir editarlas.
+
+## Taxonomía de fallos de auditoría
+
+Cada auditoría FAIL o BLOCKED de `code:run:audit` guarda en
+`audit.classification` una clase única, su origen y las referencias a la
+evidencia que la sostiene. El resultado original no se reemplaza: la clase lo
+explica.
+
+| Clase | Origen | Cuándo |
+|---|---|---|
+| `INFRASTRUCTURE` | derivada | la salida del comando identifica infraestructura o binding de forma inequívoca (produce BLOCKED) |
+| `LOCAL_IMPLEMENTATION` | derivada o auditor | fallo funcional o diff fuera del write-set corregible dentro del alcance |
+| `REPEATED_FAILURE` | derivada | el mismo check con el mismo observado ya falló en una auditoría anterior de la unit |
+| `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, `ARCHITECTURAL_CONFLICT` | auditor | el arnés no puede leerlo del código; se declara con `failure_class` en el check FAIL |
+
+Precedencia: infraestructura medida, clase semántica declarada, repetición
+medida y, por último, fallo local. Una repetición pesa más que un
+`LOCAL_IMPLEMENTATION` declarado porque el implementador ya lo intentó.
+
+El auditor no puede declarar `INFRASTRUCTURE` ni `REPEATED_FAILURE`, ni una
+clase sobre un check aprobado, ni dos clases distintas en un mismo veredicto;
+todo eso falla antes de ejecutar la suite. Una clase nunca convierte un FAIL en
+otro resultado. Los documentos de run 1.1.0 se leen sin clasificación.

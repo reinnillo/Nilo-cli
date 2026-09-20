@@ -10,7 +10,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { sha256 } from "#core/json";
 import { claimWorkItem, heartbeatClaim, releaseClaim, requireExecutionClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
-import { recordHistory } from "#work/history";
+import { readHistory, recordHistory } from "#work/history";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
@@ -1483,4 +1483,179 @@ test("el brief falla cerrado si la unit persistida no permite armarlo sin adivin
     await writeFile(file, JSON.stringify(dañado), "utf8");
     await assert.rejects(() => developerBrief({ project: data.root, id: inicial.unit_id }), new RegExp(`CODE-BRIEF-INCOMPLETE.*${campo.replace(".", "\.")}`));
   }
+});
+
+// R2 — cada FAIL o BLOCKED lleva una clase persistida, con origen y evidencia.
+const audita = (data, id, options = {}) => auditRound({ project: data.root, id, agentId: "aud-1", runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }),
+  checkResults: [fallo()], ...options });
+
+test("un FAIL funcional se clasifica LOCAL_IMPLEMENTATION por derivacion y la clase viaja al reintento", async (t) => {
+  const data = await fixture("taxonomia-local"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const tras = await audita(data, inicial.unit_id);
+  const audit = tras.rounds[0].audit;
+  assert.equal(audit.result, "FAIL");
+  assert.equal(audit.classification.class, "LOCAL_IMPLEMENTATION");
+  assert.equal(audit.classification.origin, "derived");
+  assert.equal(audit.classification.schema_version, "1.0.0");
+  assert.deepEqual(audit.classification.evidence_refs, ["audit.failures[0]"]);
+  assert.equal(audit.classification.declared, null);
+  // El resultado original se conserva tal cual: la clase lo explica, no lo reemplaza.
+  assert.equal(audit.failures[0].check, CHECK);
+  assert.equal(tras.schema_version, "1.2.0");
+  const brief = await developerBrief({ project: data.root, id: inicial.unit_id });
+  assert.match(brief.prompt, /Clase del fallo: LOCAL_IMPLEMENTATION \(derived\)/);
+  assert.equal(brief.context.previous.audit_report.classification.class, "LOCAL_IMPLEMENTATION");
+});
+
+test("un PASS no lleva clase", async (t) => {
+  const data = await fixture("taxonomia-pass"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const cerrado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: ejecutorFalso() });
+  assert.equal(cerrado.rounds[0].audit.classification, null);
+});
+
+test("la infraestructura se deriva de la salida del comando; una prueba que solo menciona red o timeout sigue siendo funcional", async (t) => {
+  const data = await fixture("taxonomia-infra"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const funcional = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: "AssertionError: el timeout de la red debe ser 30s, observado 5s" }) });
+  assert.equal(funcional.rounds[0].audit.result, "FAIL");
+  assert.equal(funcional.rounds[0].audit.classification.class, "LOCAL_IMPLEMENTATION");
+
+  const infra = await fixture("taxonomia-infra-2"); t.after(infra.cleanup);
+  const run = await startPersistedCodeRun({ project: infra.root });
+  await entregar(infra.root, run.unit_id, ["src/feature.mjs"]);
+  const bloqueado = await audita(infra, run.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }) });
+  assert.equal(bloqueado.rounds[0].audit.result, "BLOCKED");
+  const clase = bloqueado.rounds[0].audit.classification;
+  assert.equal(clase.class, "INFRASTRUCTURE");
+  assert.equal(clase.origin, "derived");
+  assert.ok(clase.evidence_refs.includes("audit.commands[0]"));
+});
+
+test("una violacion de alcance se clasifica por derivacion sobre el diff, sin depender del auditor", async (t) => {
+  const data = await fixture("taxonomia-alcance"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await mkdir(join(data.root, "docs"), { recursive: true });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "docs/NOTAS.md"]);
+  const tras = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutorFalso() });
+  const clase = tras.rounds[0].audit.classification;
+  assert.equal(clase.class, "LOCAL_IMPLEMENTATION");
+  assert.equal(clase.origin, "derived");
+  assert.deepEqual(clase.evidence_refs, ["audit.scope_verification"]);
+  assert.match(clase.basis, /write-set/);
+});
+
+test("el auditor declara una clase semantica que el arnes no puede deducir, y el resultado sigue siendo FAIL", async (t) => {
+  for (const declared of ["CROSS_MODULE_REGRESSION", "SPEC_MISMATCH", "AMBIGUOUS_REQUIREMENT", "ARCHITECTURAL_CONFLICT"]) {
+    const data = await fixture(`taxonomia-${declared.toLowerCase().replaceAll("_", "-")}`); t.after(data.cleanup);
+    const inicial = await startPersistedCodeRun({ project: data.root });
+    await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+    const tras = await audita(data, inicial.unit_id, { checkResults: [{ ...fallo(), failure_class: declared }] });
+    const audit = tras.rounds[0].audit;
+    assert.equal(audit.result, "FAIL", declared);
+    assert.equal(audit.classification.class, declared);
+    assert.equal(audit.classification.origin, "auditor");
+    assert.deepEqual(audit.classification.declared, { class: declared, checks: [CHECK] });
+    assert.deepEqual(audit.classification.evidence_refs, [`audit.failures[check=${CHECK}]`]);
+    assert.equal(audit.checks[0].failure_class, declared, "la declaracion queda en el check que la sostiene");
+  }
+});
+
+test("una clasificacion invalida, vaga o contradictoria falla cerrado antes de ejecutar la suite", async (t) => {
+  const data = await fixture("taxonomia-rechazos"); t.after(data.cleanup);
+  const otroCheck = "El helper documenta sus casos borde";
+  const dosChecks = unidad({ id: "CODE-UNIT-DOS", acceptance: { checks: [CHECK, otroCheck], test_command: "node --version" } });
+  const inicial = await startPersistedCodeRun({ project: data.root, unit: dosChecks });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const ejecutor = ejecutorFalso({ exitCode: 1 });
+  const intento = (checkResults) => auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutor, checkResults });
+
+  // INFRASTRUCTURE y REPEATED_FAILURE los deriva el arnes: declararlas esconderia un FAIL del candidato.
+  await assert.rejects(() => intento([{ ...fallo(), failure_class: "INFRASTRUCTURE" }, aprobado(otroCheck)]), /CODE-AUDIT-CLASSIFICATION-INVALID.*lo deriva el arn/);
+  await assert.rejects(() => intento([{ ...fallo(), failure_class: "REPEATED_FAILURE" }, aprobado(otroCheck)]), /CODE-AUDIT-CLASSIFICATION-INVALID.*lo deriva el arn/);
+  await assert.rejects(() => intento([{ ...fallo(), failure_class: "OTRA_COSA" }, aprobado(otroCheck)]), /CODE-AUDIT-CLASSIFICATION-INVALID: clase desconocida/);
+  // Una clase sobre un check aprobado no describe ningun fallo.
+  await assert.rejects(() => intento([{ ...aprobado(), failure_class: "SPEC_MISMATCH" }, aprobado(otroCheck)]), /sólo se declara sobre un check FAIL/);
+  // Dos clases distintas para el mismo veredicto.
+  await assert.rejects(() => intento([{ ...fallo(), failure_class: "SPEC_MISMATCH" }, { ...fallo(otroCheck), failure_class: "AMBIGUOUS_REQUIREMENT" }]),
+    /CODE-AUDIT-CLASSIFICATION-CONTRADICTORY/);
+  // Una clase con un FAIL vago sigue rechazandose por vago: la clase no sustituye la evidencia.
+  await assert.rejects(() => intento([{ ...fallo(), failure_class: "SPEC_MISMATCH", recommendation: "arregla el codigo" }, aprobado(otroCheck)]), /CODE-AUDIT-REPORT-VAGUE/);
+  assert.equal(ejecutor.calls.length, 0, "ninguna clasificacion rechazada gasta la suite");
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING", "y el run no se mueve");
+});
+
+test("el mismo fallo en una ronda posterior es REPEATED_FAILURE; un sintoma distinto es progreso", async (t) => {
+  const data = await fixture("taxonomia-repetido"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(data, inicial.unit_id);
+  await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+  const repetido = await audita(data, inicial.unit_id);
+  const clase = repetido.rounds[1].audit.classification;
+  assert.equal(clase.class, "REPEATED_FAILURE");
+  assert.equal(clase.origin, "derived");
+  assert.deepEqual(clase.evidence_refs, ["audit.failures[0]", "round-1.audit.failures[0]"]);
+  assert.match(clase.basis, /round-1/);
+
+  const progreso = await fixture("taxonomia-progreso"); t.after(progreso.cleanup);
+  const corrida = await startPersistedCodeRun({ project: progreso.root });
+  await entregar(progreso.root, corrida.unit_id, ["src/feature.mjs"]);
+  await audita(progreso, corrida.unit_id);
+  await entregar(progreso.root, corrida.unit_id, ["src/feature2.mjs"]);
+  const distinto = await audita(progreso, corrida.unit_id, { checkResults: [{ ...fallo(), observed: "ahora el modulo exporta normalizar() pero devuelve undefined para rutas relativas" }] });
+  assert.equal(distinto.rounds[1].audit.classification.class, "LOCAL_IMPLEMENTATION", "otro observado no es repeticion");
+});
+
+test("la repeticion pesa mas que LOCAL_IMPLEMENTATION declarado, pero no que una clase semantica declarada", async (t) => {
+  const data = await fixture("taxonomia-precedencia"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(data, inicial.unit_id);
+  await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+  const declaraLocal = await audita(data, inicial.unit_id, { checkResults: [{ ...fallo(), failure_class: "LOCAL_IMPLEMENTATION" }] });
+  const local = declaraLocal.rounds[1].audit.classification;
+  assert.equal(local.class, "REPEATED_FAILURE", "el implementador ya lo intento localmente y el sintoma no cambio");
+  assert.deepEqual(local.declared, { class: "LOCAL_IMPLEMENTATION", checks: [CHECK] }, "lo que declaro el auditor no se pierde");
+
+  const ambiguo = await fixture("taxonomia-precedencia-2"); t.after(ambiguo.cleanup);
+  const corrida = await startPersistedCodeRun({ project: ambiguo.root });
+  await entregar(ambiguo.root, corrida.unit_id, ["src/feature.mjs"]);
+  await audita(ambiguo, corrida.unit_id);
+  await entregar(ambiguo.root, corrida.unit_id, ["src/feature2.mjs"]);
+  const declaraSpec = await audita(ambiguo, corrida.unit_id, { checkResults: [{ ...fallo(), failure_class: "AMBIGUOUS_REQUIREMENT" }] });
+  assert.equal(declaraSpec.rounds[1].audit.classification.class, "AMBIGUOUS_REQUIREMENT", "si el requisito es ambiguo, otro reintento local no lo arregla");
+});
+
+test("la clasificacion sobrevive a la escalacion y a un documento 1.1.0 se le lee sin inventarsela", async (t) => {
+  const data = await fixture("taxonomia-escalacion"); t.after(data.cleanup);
+  const { id } = await escalar(data.root, { maxRounds: 2 });
+  const escalado = await readCodeRun(data.root, id);
+  assert.equal(escalado.state, "ESCALATED");
+  assert.deepEqual(escalado.rounds.map((round) => round.audit.classification.class), ["LOCAL_IMPLEMENTATION", "REPEATED_FAILURE"]);
+  assert.deepEqual(escalado.escalation.audit_reports.map((report) => report.classification.class), ["LOCAL_IMPLEMENTATION", "REPEATED_FAILURE"]);
+  // El historial de la unit conserva la clase junto al resultado. Registra un
+  // evento por (run, rol, resultado, ronda) y deduplica el segundo FAIL de la misma
+  // ronda, así que la evidencia completa vive en el documento del run, arriba.
+  const historial = await readHistory(data.root, id);
+  const auditorias = historial.events.filter((entry) => entry.role === "auditor").map((entry) => entry.evidence.join(" "));
+  assert.match(auditorias[0], /= FAIL \(LOCAL_IMPLEMENTATION, derived\)/);
+
+  // Un documento anterior no tiene clasificacion y se sigue leyendo.
+  const legacy = await fixture("taxonomia-legacy"); t.after(legacy.cleanup);
+  const inicial = await startPersistedCodeRun({ project: legacy.root });
+  await entregar(legacy.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(legacy, inicial.unit_id);
+  const file = join(harnessPaths(legacy.root).codeRuns, `${inicial.unit_id}.json`);
+  const documento = JSON.parse(await readFile(file, "utf8"));
+  delete documento.rounds[0].audit.classification;
+  documento.schema_version = "1.1.0";
+  await writeFile(file, JSON.stringify(documento), "utf8");
+  const brief = await developerBrief({ project: legacy.root, id: inicial.unit_id });
+  assert.equal(brief.prompt.includes("Clase del fallo"), false);
+  assert.equal("classification" in brief.context.previous.audit_report, false);
 });

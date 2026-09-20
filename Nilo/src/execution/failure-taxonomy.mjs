@@ -1,0 +1,137 @@
+/**
+ * Taxonomía persistida de fallos de auditoría.
+ *
+ * `code:run:audit` distinguía PASS, FAIL y BLOCKED, pero el motivo de un FAIL
+ * quedaba disperso entre checks, comandos, findings y texto libre. Sin una clase
+ * explícita, un error de tipos local se trataba igual que una aceptación
+ * ambigua o un conflicto de arquitectura, y la transición que sigue (reintento,
+ * bloqueo, decisión) no podía justificarse con evidencia.
+ *
+ * Cada FAIL o BLOCKED recibe exactamente una clase, con su origen:
+ *
+ *   - `derived`: la deduce el arnés de evidencia que él mismo mide (salida del
+ *     comando, diff contra el write-set, historial de rondas).
+ *   - `auditor`: sólo una clase semántica que el arnés no puede leer del código,
+ *     y siempre respaldada por los campos del check (`expected`, `observed`,
+ *     `evidence`, `constraint`, `recommendation`) que un FAIL ya exige.
+ *
+ * La clase explica el resultado; nunca lo cambia. Un FAIL sigue siendo FAIL con
+ * cualquier clase, y sólo la evidencia de infraestructura —que ya producía
+ * BLOCKED— puede darle salida distinta.
+ */
+
+export const FAILURE_TAXONOMY_VERSION = "1.0.0";
+
+export const FAILURE_CLASSES = Object.freeze([
+  "INFRASTRUCTURE",
+  "LOCAL_IMPLEMENTATION",
+  "CROSS_MODULE_REGRESSION",
+  "SPEC_MISMATCH",
+  "AMBIGUOUS_REQUIREMENT",
+  "ARCHITECTURAL_CONFLICT",
+  "REPEATED_FAILURE",
+]);
+
+/**
+ * Lo que un auditor puede declarar. `INFRASTRUCTURE` y `REPEATED_FAILURE` se
+ * derivan: dejarlas declarables permitiría esconder un FAIL del candidato tras
+ * "fue el entorno" o "ya pasó antes" sin que la evidencia lo sostenga.
+ */
+export const DECLARABLE_FAILURE_CLASSES = Object.freeze([
+  "LOCAL_IMPLEMENTATION",
+  "CROSS_MODULE_REGRESSION",
+  "SPEC_MISMATCH",
+  "AMBIGUOUS_REQUIREMENT",
+  "ARCHITECTURAL_CONFLICT",
+]);
+
+const DERIVED_ONLY = Object.freeze(["INFRASTRUCTURE", "REPEATED_FAILURE"]);
+
+/**
+ * Clase que declara el auditor en los checks reprobados. Devuelve null si no
+ * declaró ninguna. Falla cerrado ante una declaración que no puede sostenerse:
+ * una clase reservada al arnés, una clase sobre un check aprobado o dos clases
+ * distintas para el mismo veredicto.
+ */
+export function declaredFailureClass(checkResults) {
+  const declared = [];
+  for (const entry of checkResults) {
+    if (entry?.failure_class === undefined || entry.failure_class === null) continue;
+    const value = entry.failure_class;
+    if (DERIVED_ONLY.includes(value)) {
+      throw new Error(`CODE-AUDIT-CLASSIFICATION-INVALID: ${value} lo deriva el arnés de la evidencia; `
+        + `el auditor declara una de ${DECLARABLE_FAILURE_CLASSES.join(", ")}`);
+    }
+    if (!DECLARABLE_FAILURE_CLASSES.includes(value)) {
+      throw new Error(`CODE-AUDIT-CLASSIFICATION-INVALID: clase desconocida ${JSON.stringify(value)}; `
+        + `las clases son ${FAILURE_CLASSES.join(", ")}`);
+    }
+    if (entry.status === "PASS") {
+      throw new Error(`CODE-AUDIT-CLASSIFICATION-INVALID: ${entry.check}: una clase de fallo sólo se declara sobre un check FAIL`);
+    }
+    declared.push({ check: entry.check, class: value });
+  }
+  if (!declared.length) return null;
+  const classes = [...new Set(declared.map((entry) => entry.class))];
+  if (classes.length > 1) {
+    throw new Error(`CODE-AUDIT-CLASSIFICATION-CONTRADICTORY: los checks reprobados declaran clases distintas `
+      + `(${declared.map((entry) => `${entry.check}=${entry.class}`).join("; ")}); el veredicto tiene una sola clase`);
+  }
+  return { class: classes[0], checks: declared.map((entry) => entry.check) };
+}
+
+/**
+ * ¿Este fallo ya se vio en una auditoría anterior de la misma unit?
+ *
+ * La comparación es exacta —mismo check y mismo observado— porque la misma
+ * etiqueta con un síntoma distinto es progreso, no repetición.
+ */
+function repeatedFrom(failures, previousAudits) {
+  for (const previous of previousAudits) {
+    if (previous.audit?.result !== "FAIL") continue;
+    for (const [index, failure] of failures.entries()) {
+      const match = (previous.audit.failures ?? []).findIndex((entry) => entry.check === failure.check && entry.observed === failure.observed);
+      if (match !== -1) return { label: previous.label, current: index, previous: match };
+    }
+  }
+  return null;
+}
+
+/**
+ * Clase única de una auditoría reprobada o bloqueada, con su origen y las
+ * referencias a la evidencia que la sostiene.
+ *
+ * Precedencia: la infraestructura medida en la salida manda sobre todo; luego la
+ * clase semántica que declara el auditor; luego la repetición medida en el
+ * historial; y por último el fallo local, que es el reintento que el ciclo ya
+ * ofrecía. Una repetición pesa más que un `LOCAL_IMPLEMENTATION` declarado
+ * porque el implementador ya lo intentó localmente y el síntoma no cambió.
+ */
+export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null }) {
+  if (result === "PASS") return null;
+  const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
+  if (blocked) {
+    const refs = [...commands.map((_, index) => `audit.commands[${index}]`), ...failures.map((_, index) => `audit.failures[${index}]`)];
+    return { ...base, class: "INFRASTRUCTURE", origin: "derived",
+      basis: "la evidencia identifica infraestructura o binding de forma inequívoca; el candidato no se puede juzgar", evidence_refs: refs };
+  }
+  if (declared && declared.class !== "LOCAL_IMPLEMENTATION") {
+    return { ...base, class: declared.class, origin: "auditor",
+      basis: `el auditor declara ${declared.class} y lo sostiene con expected, observed, evidence, constraint y recommendation del check`,
+      evidence_refs: declared.checks.map((check) => `audit.failures[check=${check}]`) };
+  }
+  const repeated = repeatedFrom(failures, previousAudits);
+  if (repeated) {
+    return { ...base, class: "REPEATED_FAILURE", origin: "derived",
+      basis: `el mismo check con el mismo observado ya falló en ${repeated.label}`,
+      evidence_refs: [`audit.failures[${repeated.current}]`, `${repeated.label}.audit.failures[${repeated.previous}]`] };
+  }
+  const scopeBreach = pendingScopeFailure || !verification?.ok;
+  return { ...base, class: "LOCAL_IMPLEMENTATION", origin: declared ? "auditor" : "derived",
+    basis: declared
+      ? "el auditor declara LOCAL_IMPLEMENTATION: la corrección cabe en el write-set"
+      : (scopeBreach
+        ? "el diff incumple el write-set: se corrige revirtiendo o acotando el cambio dentro del alcance"
+        : "fallo funcional sin clase semántica declarada; corregible dentro del write-set"),
+    evidence_refs: scopeBreach ? ["audit.scope_verification"] : failures.map((_, index) => `audit.failures[${index}]`) };
+}
