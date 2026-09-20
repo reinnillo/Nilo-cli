@@ -8,6 +8,7 @@ import { startAgentSession, createDelegation, completeDelegation } from "#agents
 import { claimPlanningContext } from "#work/claims";
 import { addWorkItem } from "#work/work-items";
 import { writeWorkPlan } from "#work/work-plan";
+import { validateProject } from "#validation/validate";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-planning-authority-")); const root = join(parent, "project");
@@ -43,4 +44,19 @@ test("el rechazo es cerrado y no materializa workspace", async (t) => {
   await assert.rejects(readFile(join(work, "queue", "INIT-A", "units", "unit-a.json")));
   const after = await Promise.all(["work-plan.json", "index.json", "snapshot.json"].map(async (name) => readFile(join(work, name)).catch(() => null)));
   assert.deepEqual(after, before);
+});
+
+// Un claim de planificación no apunta a una unit (`work_item_id: null`): validate
+// lo trataba como un claim huérfano y fallaba con `claim-work-item: null`.
+test("validate acepta un claim de planificación vivo y sigue rechazando el de una unit inexistente", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const claimsDir = join(data.root, ".Nilo", "runtime", "claims");
+  const viva = await validateProject(data.root);
+  assert.deepEqual(viva.errors.filter((error) => /^claim-/.test(error)), []);
+
+  const claimPath = join(claimsDir, `planning-${data.claim.claim_id}.json`);
+  const claim = JSON.parse(await readFile(claimPath, "utf8"));
+  await writeFile(claimPath, JSON.stringify({ ...claim, work_item_id: "UNIT-FANTASMA", planning_context: undefined }), "utf8");
+  const huerfana = await validateProject(data.root);
+  assert.ok(huerfana.errors.some((error) => error.includes("claim-work-item") && error.includes("UNIT-FANTASMA")), huerfana.errors.join(" | "));
 });

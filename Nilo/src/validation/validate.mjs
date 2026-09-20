@@ -137,8 +137,10 @@ export async function validateProject(project = ".", { scope = "global-health" }
   try {
     const claims = await listClaims(root);
     for (const claim of claims) {
-      check(items.some((item) => item.id === claim.work_item_id), "claim-work-item", claim.work_item_id, errors);
-      check(Date.parse(claim.expires_at) > Date.now(), "claim-expiry", claim.work_item_id, errors);
+      // Un claim de planificación no apunta a una unit: su ancla es el contexto.
+      const planning = claim.work_item_id === null && typeof claim.planning_context === "string";
+      if (!planning) check(items.some((item) => item.id === claim.work_item_id), "claim-work-item", claim.work_item_id, errors);
+      check(Date.parse(claim.expires_at) > Date.now(), "claim-expiry", planning ? `planning:${claim.planning_context}` : claim.work_item_id, errors);
     }
   } catch (error) { errors.push(`claims: ${error.message}`); }
 
