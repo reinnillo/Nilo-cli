@@ -1,5 +1,46 @@
 # Notas de release
 
+## 5.4.3
+
+Un recorrido completo orchestrator, developer, auditor y `DONE` con la CLI real
+llego al final, pero con tramos que solo funcionan sabiendo que hacer. Esta
+version arregla los que eran un fallo y avisa de los que eran silencio.
+
+Fallos:
+
+- El auditor podia dar el PASS del run y, a la vez, quedarse sin ruta al
+  certificado que `close` exige: la unit pasaba a `AWAITING_ORCHESTRATOR` y
+  `audit:create` y `quality:run` solo se abrian en `AWAITING_AUDIT`. Ahora el
+  auditor que dio ese PASS puede certificar mientras conserve su claim; solo el,
+  solo PASS, y soltar el claim cierra la ventana.
+- `next` y `quality:doctor` no avisaban del bloqueo de aislamiento en una unit
+  `kind=code` de riesgo bajo o medio; el `EXTERNAL-AUTHORITY-REQUIRED` llegaba
+  despues del trabajo. Ahora cuenta como certificable toda unit `kind=code`,
+  igual que en `close`.
+- `validate` fallaba con `claim-work-item: null` mientras habia un claim de
+  planificacion abierto.
+- `close --apply` deja completadas las delegaciones de la unit, que quedaban
+  `DISPATCHED` para siempre. Las del planner las completa el orquestador.
+- `required_roles` de una unit `kind=code` deriva el auditor, como el cierre.
+
+Menos silencio:
+
+- `next` dice de quien es el claim en cada paso: manda soltar el del rol
+  anterior antes de reclamar, aclara que `execution:plan` lleva el claim del
+  auditor y lista `quality:plan`, `quality:approve` y `quality:run` antes de
+  `audit:create`. Tambien avisa cuando el claim del auditor vence antes que la
+  aprobacion de ejecucion que lleva atada.
+- El conflicto de claims incluye el comando de `release`, sin revelar el
+  `claim_id` del titular.
+- `quality:plan` nombra las rutas sin commitear cuando esa es la causa de "No hay
+  diff", y el prompt del developer pide el commit antes de entregar.
+- El prompt del auditor da el orden completo hasta el certificado.
+- La ayuda de `work:add` dice que la ubicacion es obligatoria y el formato de
+  sus IDs.
+
+Fuera de esta version, por ser decisiones de diseno: que `code:run:audit` genere
+el certificado por si mismo, y alargar o renovar solo el claim del auditor.
+
 ## 5.4.2
 
 La arquitectura describia el ciclo, los claims y la ejecucion, pero no la pieza
