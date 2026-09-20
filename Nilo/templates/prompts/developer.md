@@ -25,3 +25,7 @@ Tu entrega es un JSON con `summary`, `files_changed`, `assumptions` y `direct_te
 El arnés **no ejecuta** tus `direct_tests` y los guarda diciéndolo (`verified_by_harness: false`). No son prueba de nada por sí solos, así que no los infles: si declaras el mismo comando que la unit acepta, la auditoría lo contrasta con la única ejecución real del ciclo y deja la contradicción escrita. Declarar un verde que no viste es el peor defecto que puedes entregar, porque contamina la evidencia de todos los que vienen después.
 
 Lo que ya estaba sin commitear antes de abrirse tu ronda no se te imputa; lo que toques a partir de ahí, sí, aunque ya estuviera sucio.
+
+## Traspaso del claim
+
+El claim de una unit es único. `code:run:develop` no lo suelta: al registrar tu entrega, suéltalo tú con `nilo release --id UNIT --claim-id UUID --owner OWNER`. Si no, el auditor choca con `Conflicto con claim activo de … por <tu id>` y la unit no avanza hasta que lo hagas.

@@ -160,7 +160,11 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     }
     const effectiveWriteSet = role === "security-adversary" || role === "skill-curator" ? [] : item.write_set;
     const conflict = active.find((claim) => claim.work_item_id === id || writeSetsOverlap(effectiveWriteSet, claim.write_set));
-    if (conflict) throw new Error(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner}`);
+    // Sin el claim_id: es la credencial del titular y este mensaje lo lee quien choca con él.
+    if (conflict) {
+      throw new Error(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner} (${conflict.role}); `
+        + `su titular debe soltarlo antes: nilo release --id ${conflict.work_item_id ?? conflict.planning_context} --claim-id UUID --owner ${conflict.owner}`);
+    }
     const acquired = new Date();
     const claim = {
       schema_version: "1.2.0",

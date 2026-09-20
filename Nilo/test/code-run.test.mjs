@@ -1350,8 +1350,15 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
 
   // El claim del fixture nace corto y `next` prioriza renovarlo; aquí lo que se
-  // mide es el paso del ciclo, no el heartbeat.
+  // mide es el paso del ciclo, no el heartbeat. Y en el flujo real quien
+  // planifica la ejecución es el auditor, que reclama tras soltar el developer.
   await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1", ttlSeconds: 900 });
+  const traspaso = await nextAction({ project: data.root });
+  assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\)/);
+  assert.match(traspaso.next.command, /^nilo release --id CODE-UNIT-DEMO --claim-id UUID --owner dev-1$/);
+  assert.match(traspaso.next.why, /nilo claim --id CODE-UNIT-DEMO --owner OWNER --role auditor/);
+  await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
+  await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
 
   const sinVentana = await nextAction({ project: data.root });
   assert.equal(sinVentana.active.execution_window.ready, false);
@@ -1362,10 +1369,7 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   assert.match(sinVentana.next.do, /con el claim del auditor/);
   assert.match(sinVentana.next.why, /EXECUTION-CLAIM-ROLE-INVALID/);
 
-  // En el flujo real quien planifica la ejecución de la aceptación es el
-  // auditor, que es quien tiene la unit en la mano en AWAITING_AUDIT.
-  await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
-  const claim = await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  const claim = JSON.parse(await readFile(join(harnessPaths(data.root).claims, `${documento.unit_id}.json`), "utf8"));
   const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
     command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
   const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,

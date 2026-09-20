@@ -93,6 +93,19 @@ test("release valida el id de work-item antes de revocar el claim", async (t) =>
   assert.equal((await readdir(paths.recovery).catch(() => [])).some((name) => name.includes("-released.json")), false);
 });
 
+// El mensaje lo lee quien choca, no el titular: debe decir qué hacer y no
+// filtrar el claim_id, que es la credencial con la que se suelta.
+test("el conflicto de claims dice quién lo tiene y cómo soltarlo, sin revelar su claim_id", async (t) => {
+  const data = await fixture("conflicto-de-claims"); t.after(data.cleanup);
+  await addDeveloperUnit(data.root, "CLAIM-001", "medium");
+  const claim = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-1", role: "developer", ttlSeconds: 60 });
+  const error = await claimWorkItem({ project: data.root, id: "CLAIM-001", owner: "developer-2", role: "developer", ttlSeconds: 60 })
+    .then(() => null, (thrown) => thrown);
+  assert.match(error.message, /Conflicto con claim activo de CLAIM-001 por developer-1 \(developer\)/);
+  assert.match(error.message, /nilo release --id CLAIM-001 --claim-id UUID --owner developer-1/);
+  assert.ok(!error.message.includes(claim.claim_id));
+});
+
 test("release libera un claim de planificación sin resolverlo como work-item", async (t) => {
   const data = await fixture("release-planning-claim"); t.after(data.cleanup);
   const claim = await claimPlanningContext({ project: data.root, planningContext: "PLANNING", owner: "planner", ttlSeconds: 60 });

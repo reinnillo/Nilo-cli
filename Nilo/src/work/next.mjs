@@ -89,9 +89,28 @@ async function executionWindow(root, unitId) {
   const approval = approvals[0] ? windowOf(approvals[0].document, approvals[0].path, root) : null;
   return { proposal, approval, ready: Boolean(proposal && !proposal.expired && approval && !approval.expired) };
 }
+/** Rol que trabaja cada estado del ciclo y reclama la unit en él. */
+const ROLE_OF_STATE = { DEVELOPING: "developer", AUDITING: "auditor" };
+
+/**
+ * El claim de una unit es único: el rol que sigue no puede reclamar mientras el
+ * anterior lo conserve, y el error ("Conflicto con claim activo") no dice qué
+ * hacer. Se anuncia el traspaso antes de que el agente choque con él.
+ */
+function handoffStep(run, unitId, claim) {
+  const expected = ROLE_OF_STATE[run.state];
+  if (!expected || !claim || claim.expired || claim.role === expected) return null;
+  return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que ${expected} reclame la unit`,
+    command: `nilo release --id ${unitId} --claim-id UUID --owner ${claim.owner}`,
+    why: `code:run está en ${run.state}, que es trabajo del ${expected}, y el claim vivo de ${claim.role} lo bloquea; `
+      + `después: nilo claim --id ${unitId} --owner OWNER --role ${expected}` };
+}
+
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
 function codeRunStep(run, unitId, claim, execution) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
+  const handoff = handoffStep(run, unitId, claim);
+  if (handoff) return handoff;
   if (run.state === "DEVELOPING") {
     return { do: "Delegar la ronda de developer y registrarla",
       command: `nilo code:run:develop --id ${unitId} ${identity} --response PATH`,

@@ -30,4 +30,6 @@ Un PASS también se sostiene: exige `observed` y `evidence`. Aprobar sin decir q
 
 Los `direct_tests` que trae la entrega los escribió el implementador y **el arnés no los ejecutó** (`verified_by_harness: false`). No son prueba de nada por sí solos: no los cites como si lo fueran. Cuando declaran el mismo comando que la unit acepta, la auditoría los contrasta con la ejecución real y deja la contradicción escrita en `contradicted_declarations`; si aparece, es un defecto de la entrega y va en el FAIL.
 
+Antes de auditar, reclama la unit como `auditor` (`nilo claim --id UNIT --owner OWNER --role auditor`). Si `nilo claim` responde `Conflicto con claim activo`, el claim es del developer: pídele al orquestador que lo suelte; no lo fuerces. Con el PASS dado no sueltes tu claim todavía: sólo mientras lo conservas puedes firmar el audit receipt que `close` exige. Suéltalo (`nilo release --id UNIT --claim-id UUID --owner OWNER`) cuando el certificado esté firmado o tu veredicto sea FAIL.
+
 El presupuesto de rondas lo declara el run (`max_rounds`), no tú: cuando se agota, el flujo escala a debugging y la unit queda donde sólo el debugger puede reclamarla. No autorices intentos extra del implementador.
