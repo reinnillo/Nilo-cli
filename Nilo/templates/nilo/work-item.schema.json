@@ -78,10 +78,11 @@
       "additionalProperties": false,
       "required": ["schema_version", "scope", "acceptance", "ambiguity", "architecture_dependency", "route", "reasons", "justification"],
       "properties": {
-        "schema_version": { "const": "1.0.0" },
+        "schema_version": { "enum": ["1.0.0", "1.1.0"] },
         "scope": { "type": "object", "additionalProperties": false, "required": ["max_files_changed", "modules"],
           "properties": { "max_files_changed": { "type": "integer", "minimum": 1 },
-            "modules": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true } } },
+            "modules": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+            "test_modules": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true } } },
         "acceptance": { "type": "object", "additionalProperties": false, "required": ["deterministic", "commands"],
           "properties": { "deterministic": { "type": "boolean" },
             "commands": { "type": "array", "items": { "type": "string", "minLength": 1 } } } },

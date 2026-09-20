@@ -7,8 +7,9 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { effectiveReasoningTier, providerRoleProfile } from "#agents/roles";
 import { getWorkItem } from "#work/work-items";
-import { assertExecutionProfile, deriveExecutionProfile, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
+import { assertExecutionProfile, deriveExecutionProfile, isTestPath, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
 import { writeVerdict } from "#work/next";
+import { buildRunTrace, routingAggregates } from "#execution/routing-trace";
 import { addAuthorizedWorkItem, declareAuthorizedExecutionProfile, FIXTURE_EXECUTION_PROFILE, updateAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
@@ -48,7 +49,7 @@ test("una unit rutinaria deriva execution y nombra las senales que lo justifican
   assert.match(profile.reasons.join("\n"), /bounded-scope/);
   assert.match(profile.reasons.join("\n"), /deterministic-acceptance/);
   // Lo observable sale del code_unit, no de quien planifica.
-  assert.deepEqual(profile.scope, { max_files_changed: 2, modules: ["src/helpers"] });
+  assert.deepEqual(profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: [] });
   assert.deepEqual(profile.acceptance, { deterministic: true, commands: ["node --test test/helper.test.mjs"] });
 });
 
@@ -128,7 +129,7 @@ test("work:add exige el perfil de una unit de codigo, lo deriva y lo persiste", 
 
   const created = await addAuthorizedWorkItem(unitInput(data.root, "PROFILE-OK"));
   assert.equal(created.execution_profile.route, "execution");
-  assert.deepEqual(created.execution_profile.scope, { max_files_changed: 2, modules: ["src/helpers"] });
+  assert.deepEqual(created.execution_profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: [] });
   assert.equal((await getWorkItem(data.root, "PROFILE-OK")).item.execution_profile.route, "execution");
 
   // Una unit que no es de codigo no tiene perfil que declarar.
@@ -270,4 +271,110 @@ test("los schemas instalados describen el perfil y el routing", async () => {
   assert.ok(work.properties.execution_profile.required.includes("justification"));
   const delegation = JSON.parse(await readFile(new URL("../templates/nilo/delegation.schema.json", import.meta.url), "utf8"));
   assert.deepEqual(delegation.properties.launch_contract.properties.routing.properties.source.enum, ["declared", "legacy-conservative"]);
+});
+
+// 5.5.1 — las pruebas que acompañan al cambio no cuentan como otro módulo.
+test("una unit de producto con su prueba sigue siendo un solo modulo y deriva execution", () => {
+  const profile = derive({ write_paths: ["src/helpers/paths.mjs", "test/helpers/paths.test.mjs"] });
+  assert.equal(profile.schema_version, "1.1.0");
+  assert.deepEqual(profile.scope, { max_files_changed: 2, modules: ["src/helpers"], test_modules: ["test/helpers"] });
+  assert.equal(profile.route, "execution");
+  assert.equal(profile.reasons.some((reason) => /multi-module/.test(reason)), false);
+  // Tambien cuando la prueba vive junto al codigo.
+  const junto = derive({ write_paths: ["src/helpers/paths.mjs", "src/helpers/paths.test.mjs"] });
+  assert.deepEqual(junto.scope.modules, ["src/helpers"]);
+  assert.deepEqual(junto.scope.test_modules, ["src/helpers"]);
+  assert.equal(junto.route, "execution");
+});
+
+test("dos modulos de producto siguen siendo control aunque traigan su prueba", () => {
+  const profile = derive({ write_paths: ["src/helpers/paths.mjs", "src/agents/roles.mjs", "test/helpers/paths.test.mjs"], max_files_changed: 3 });
+  assert.equal(profile.route, "control");
+  assert.deepEqual(profile.scope.modules, ["src/agents", "src/helpers"]);
+  assert.deepEqual(profile.scope.test_modules, ["test/helpers"]);
+  assert.match(profile.reasons.join("\n"), /multi-module: toca 2 módulos \(src\/agents, src\/helpers\)/);
+});
+
+test("una unit solo de pruebas cuenta su modulo en vez de quedarse sin ninguno", () => {
+  const profile = derive({ write_paths: ["test/helpers/paths.test.mjs"], max_files_changed: 1 });
+  assert.deepEqual(profile.scope, { max_files_changed: 1, modules: ["test/helpers"], test_modules: [] });
+  assert.equal(profile.route, "execution");
+  const dos = derive({ write_paths: ["test/helpers/a.test.mjs", "test/agents/b.test.mjs"] });
+  assert.equal(dos.route, "control", "dos areas de prueba distintas siguen siendo dos modulos");
+});
+
+test("que es una ruta de prueba", () => {
+  for (const ruta of ["test/a.mjs", "tests/**", "src/__tests__/a.mjs", "src/a.test.mjs", "src/x/**/*.spec.ts", "src/test"]) {
+    assert.equal(isTestPath(ruta), true, ruta);
+  }
+  for (const ruta of ["src/a.mjs", "src/testing.mjs", "src/latest.mjs", "src/contest/a.mjs", "docs/tests.md.bak", "package.json"]) {
+    assert.equal(isTestPath(ruta), false, ruta);
+  }
+});
+
+test("un perfil 1.0.0 ya persistido se sigue leyendo con la regla original y conserva su ruta", () => {
+  const unit = codeUnit("PROFILE-UNIT", { write_paths: ["src/helpers/paths.mjs", "test/helpers/paths.test.mjs"] });
+  const legacy = deriveExecutionProfile(unit, FIXTURE_EXECUTION_PROFILE, { version: "1.0.0" });
+  assert.equal(legacy.schema_version, "1.0.0");
+  assert.deepEqual(legacy.scope, { max_files_changed: 2, modules: ["src/helpers", "test/helpers"] });
+  assert.equal("test_modules" in legacy.scope, false);
+  assert.equal(legacy.route, "control");
+  assert.doesNotThrow(() => assertExecutionProfile(legacy, unit), "no debe dar EXECUTION-PROFILE-STALE");
+  // La misma unit declarada hoy es rutina.
+  assert.equal(deriveExecutionProfile(unit, FIXTURE_EXECUTION_PROFILE).route, "execution");
+  // Una version que el arnes no conoce no se acepta ni se adivina.
+  assert.throws(() => deriveExecutionProfile(unit, FIXTURE_EXECUTION_PROFILE, { version: "9.9.9" }), /schema_version desconocida/);
+  assert.throws(() => assertExecutionProfile({ ...legacy, schema_version: "9.9.9" }, unit), /schema_version desconocida/);
+  // Y el perfil 1.0.0 tampoco se puede editar a mano.
+  assert.throws(() => assertExecutionProfile({ ...legacy, route: "execution" }, unit), /EXECUTION-PROFILE-STALE/);
+});
+
+test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner la re-declara como 1.1.0", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const scope = { write_paths: ["src/helpers/paths.mjs", "test/helpers/paths.test.mjs"] };
+  await addAuthorizedWorkItem(unitInput(data.root, "V10-UNIT", { scope }));
+  const { path, item } = await getWorkItem(data.root, "V10-UNIT");
+  assert.equal(item.execution_profile.schema_version, "1.1.0");
+  assert.equal(item.execution_profile.route, "execution");
+
+  // Como la dejo 5.5.0: la misma unit con su perfil 1.0.0.
+  const legacy = deriveExecutionProfile(item.code_unit, FIXTURE_EXECUTION_PROFILE, { version: "1.0.0" });
+  await writeFile(path, JSON.stringify({ ...item, execution_profile: legacy }), "utf8");
+  const read = (await getWorkItem(data.root, "V10-UNIT")).item;
+  assert.equal(read.execution_profile.schema_version, "1.0.0", "no se migra en silencio");
+  assert.equal(resolveExecutionRoute(read).route, "control");
+  const before = await delegateDeveloper(data.root, "V10-UNIT");
+  assert.equal(before.model, "sonnet");
+  assert.equal(before.launch_contract.routing.source, "declared");
+
+  await declareAuthorizedExecutionProfile({ project: data.root, id: "V10-UNIT", executionProfile: FIXTURE_EXECUTION_PROFILE });
+  const declared = (await getWorkItem(data.root, "V10-UNIT")).item;
+  assert.equal(declared.execution_profile.schema_version, "1.1.0");
+  assert.equal(declared.execution_profile.route, "execution");
+  assert.equal((await delegateDeveloper(data.root, "V10-UNIT", "codex")).model, "gpt-5.6-luna");
+});
+
+test("un perfil 1.1.0 editado a mano sigue rechazado", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await addAuthorizedWorkItem(unitInput(data.root, "V11-TAMPER", { scope: { write_paths: ["src/helpers/paths.mjs", "src/agents/roles.mjs"] } }));
+  const { path, item } = await getWorkItem(data.root, "V11-TAMPER");
+  assert.equal(item.execution_profile.route, "control");
+  const scope = { ...item.execution_profile.scope, modules: ["src/helpers"] };
+  await writeFile(path, JSON.stringify({ ...item, execution_profile: { ...item.execution_profile, scope, route: "execution" } }), "utf8");
+  await assert.rejects(() => getWorkItem(data.root, "V11-TAMPER"), /EXECUTION-PROFILE-STALE/);
+});
+
+test("la traza, los agregados y la proyeccion leen perfiles de ambas versiones", () => {
+  const unit = codeUnit("TRACE-UNIT", { write_paths: ["src/helpers/paths.mjs", "test/helpers/paths.test.mjs"] });
+  const item = (version) => ({ id: "TRACE-UNIT", kind: "code", risk: "medium", deliverable: null, code_unit: unit,
+    execution_profile: deriveExecutionProfile(unit, FIXTURE_EXECUTION_PROFILE, { version }) });
+  const documento = { unit_id: "TRACE-UNIT", run_id: "r-1", state: "AUDITING", round: 1, max_rounds: 2, rounds: [], debug_rounds: [], transitions: [] };
+  const nuevo = buildRunTrace(documento, { item: item("1.1.0") });
+  const viejo = buildRunTrace(documento, { item: item("1.0.0") });
+  assert.deepEqual([nuevo.profile.route, nuevo.tier_decision.reasoning_tier], ["execution", "execution"]);
+  assert.deepEqual(nuevo.profile.scope.test_modules, ["test/helpers"]);
+  assert.deepEqual([viejo.profile.route, viejo.tier_decision.reasoning_tier], ["control", "control"]);
+  assert.equal("test_modules" in viejo.profile.scope, false);
+  const agregados = routingAggregates({ documents: [documento], items: [item("1.1.0"), { ...item("1.0.0"), id: "TRACE-OLD" }] });
+  assert.deepEqual(agregados.route_distribution, { execution: 1, control: 1, legacy_control: 0 });
 });

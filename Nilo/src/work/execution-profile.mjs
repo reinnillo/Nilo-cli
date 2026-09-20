@@ -24,7 +24,16 @@
 
 import { canonicalJson } from "#core/json";
 
-export const EXECUTION_PROFILE_SCHEMA_VERSION = "1.0.0";
+/**
+ * 1.1.0: las rutas de prueba no cuentan como módulo. 1.0.0 contaba todas las
+ * rutas de escritura, así que una unit con `src/` y su `test/` salía siempre
+ * `multi-module` y casi ninguna llegaba a `execution`. Un perfil persistido
+ * conserva la regla de su versión: cambiarla en silencio habría dejado de
+ * coincidir con lo derivado y cada unit ya creada dejaría de leerse.
+ */
+export const EXECUTION_PROFILE_SCHEMA_VERSION = "1.1.0";
+export const LEGACY_PROFILE_SCHEMA_VERSION = "1.0.0";
+export const SUPPORTED_PROFILE_VERSIONS = Object.freeze([LEGACY_PROFILE_SCHEMA_VERSION, EXECUTION_PROFILE_SCHEMA_VERSION]);
 export const AMBIGUITY_LEVELS = Object.freeze(["low", "medium", "high"]);
 export const EXECUTION_ROUTES = Object.freeze(["execution", "control"]);
 
@@ -48,6 +57,20 @@ export function moduleOf(pattern) {
   // Un último segmento con extensión es un fichero, no un directorio.
   if (fixed.length && fixed.length === segments.length && /\.[^./]+$/.test(fixed.at(-1))) fixed.pop();
   return fixed.slice(0, 2).join("/") || ".";
+}
+
+/**
+ * ¿Es una ruta de prueba? Un segmento `test`, `tests` o `__tests__`, o un
+ * fichero `*.test.*` / `*.spec.*`. Sirve para no contar como otro módulo la
+ * prueba que acompaña al cambio: el límite de módulos mide el acoplamiento entre
+ * partes del producto, no que el cambio traiga su prueba.
+ */
+export function isTestPath(pattern) {
+  const segments = String(pattern).replaceAll("\\", "/").split("/").filter(Boolean);
+  const file = segments.at(-1) ?? "";
+  return segments.slice(0, -1).some((segment) => /^(?:tests?|__tests__)$/.test(segment))
+    || /^(?:tests?|__tests__)$/.test(file)
+    || /\.(?:test|spec)\.[^./]+$/.test(file);
 }
 
 function asBoolean(value, label) {
@@ -113,15 +136,29 @@ const ROUTINE_REASONS = Object.freeze([
  * Perfil completo de una unit de código: lo observable sale del `code_unit`,
  * lo semántico de lo que declara el planner, y la ruta y sus motivos de ambos.
  */
-export function deriveExecutionProfile(codeUnit, semantic) {
+export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION_PROFILE_SCHEMA_VERSION } = {}) {
+  if (!SUPPORTED_PROFILE_VERSIONS.includes(version)) {
+    throw new Error(`EXECUTION-PROFILE-INVALID: schema_version desconocida ${JSON.stringify(version)}`);
+  }
   if (!codeUnit?.scope || !codeUnit?.acceptance) {
     throw new Error("EXECUTION-PROFILE-INVALID: el perfil se deriva de un code_unit persistido");
   }
   const declared = normalizeSemanticProfile(semantic);
-  const modules = [...new Set(codeUnit.scope.write_paths.map(moduleOf))].sort();
+  const unique = (paths) => [...new Set(paths.map(moduleOf))].sort();
+  const writes = codeUnit.scope.write_paths;
+  let scope;
+  if (version === LEGACY_PROFILE_SCHEMA_VERSION) {
+    scope = { max_files_changed: codeUnit.scope.max_files_changed, modules: unique(writes) };
+  } else {
+    const product = writes.filter((path) => !isTestPath(path));
+    const tests = writes.filter(isTestPath);
+    // Una unit sólo de pruebas sigue siendo una unit de un módulo, no de ninguno.
+    scope = { max_files_changed: codeUnit.scope.max_files_changed,
+      modules: unique(product.length ? product : tests), test_modules: product.length ? unique(tests) : [] };
+  }
   const profile = {
-    schema_version: EXECUTION_PROFILE_SCHEMA_VERSION,
-    scope: { max_files_changed: codeUnit.scope.max_files_changed, modules },
+    schema_version: version,
+    scope,
     acceptance: { deterministic: declared.deterministic, commands: [codeUnit.acceptance.test_command] },
     ambiguity: declared.ambiguity,
     architecture_dependency: declared.architecture_dependency,
@@ -145,10 +182,11 @@ export function assertExecutionProfile(profile, codeUnit) {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
     throw new Error("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto");
   }
+  // La regla es la de la versión con la que se declaró el perfil.
   const expected = deriveExecutionProfile(codeUnit, {
     deterministic: profile.acceptance?.deterministic, ambiguity: profile.ambiguity,
     architecture_dependency: profile.architecture_dependency, justification: profile.justification,
-  });
+  }, { version: profile.schema_version });
   if (canonicalJson(expected) !== canonicalJson(profile)) {
     throw new Error("EXECUTION-PROFILE-STALE: execution_profile no coincide con lo que derivan el code_unit y la declaración del planner; "
       + "los valores observables y la ruta no se escriben a mano");

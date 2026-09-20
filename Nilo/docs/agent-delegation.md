@@ -188,7 +188,9 @@ Un perfil editado a mano deja de coincidir con lo derivado y la unit no se lee
 (`EXECUTION-PROFILE-STALE`).
 
 Reglas cerradas, sin puntaje: `execution` sólo si la unit toca como máximo 3
-archivos en un módulo, su aceptación es un comando declarado determinista, la
+archivos en un módulo de producto (las rutas de prueba —un segmento `test`, `tests` o
+`__tests__`, o un fichero `*.test.*` / `*.spec.*`— no cuentan como módulo y se listan
+en `scope.test_modules`; una unit sólo de pruebas cuenta su módulo), su aceptación es un comando declarado determinista, la
 ambigüedad es baja y no depende de arquitectura. Cualquier otra señal, o su
 ausencia, la lleva a `control` y queda nombrada en `reasons`.
 
@@ -277,3 +279,7 @@ propia unit. No incluye stdout, stderr, diffs, prompts, rutas de archivos ni
 texto libre de agentes. Cada dato conserva su procedencia: el perfil observable
 y la ruta los deriva el arnés, lo semántico lo declara el planner y cada clase
 lleva su origen (`derived` o `auditor`).
+
+El perfil lleva `schema_version`. Un perfil `1.0.0` (5.5.0), que contaba todas las
+rutas de escritura como módulos, se sigue leyendo con esa regla y conserva su
+ruta; `work:profile` lo vuelve a declarar como `1.1.0` sin migrar nada en silencio.
