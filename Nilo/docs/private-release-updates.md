@@ -38,16 +38,15 @@ de hacerla visible:
 
 ```text
 gh release create vX.Y.Z --draft --title "Nilo X.Y.Z" --notes-file <notas>
-gh release upload vX.Y.Z ../artifacts/nilo-cli-X.Y.Z.tgz
 gh release download vX.Y.Z --pattern nilo-cli-X.Y.Z.tgz --dir <directorio-temporal>
 ```
 
-Compara el SHA-256 del archivo descargado con el que calculaste al construir el
-artefacto. Sólo si coinciden publica el borrador como latest. Conserva como
-evidencia el nombre de release, el hash local, el hash descargado y la URL del
-activo. Si falla la subida, descarga o comparación, no anuncies la versión ni
-la marques como cerrada: deja el borrador para corregirlo o elimínalo de forma
-explícita.
+Adjunta el tarball al borrador antes de ejecutar la descarga. Compara el
+SHA-256 del archivo descargado con el que calculaste al construir el artefacto.
+Sólo si coinciden publica el borrador como latest. Conserva como evidencia el
+nombre de release, el hash local, el hash descargado y la URL del activo. Si
+falla la carga, descarga o comparación, no anuncies la versión ni la marques
+como cerrada: deja el borrador para corregirlo o elimínalo de forma explícita.
 
 ## Acceso de sólo lectura
 

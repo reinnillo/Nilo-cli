@@ -1,5 +1,12 @@
 # Notas de release
 
+## 5.5.3
+
+El recorrido de releases privados exige comprobar autenticación y acceso remoto
+antes de crear tag o release. La publicación se crea como borrador y sólo se
+marca visible después de subir el tarball, descargarlo desde GitHub y comparar
+su SHA-256 con el archivo construido localmente.
+
 ## 5.5.2
 
 El developer de Codex ya no solicita esfuerzo `max` al pasar de Luna a Terra.
