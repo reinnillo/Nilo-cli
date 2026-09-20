@@ -1,5 +1,28 @@
 # Notas de release
 
+## 5.5.1
+
+Un E2E aislado de 5.5.0 con la CLI real y Docker mostro que casi ninguna unit
+llegaba a la ruta `execution`: una unit corriente que escribe `src/suma.mjs` y
+`test/suma.test.mjs` salia `control` por `multi-module`, porque `src` y `test`
+contaban como dos modulos. El limite de modulos mide el acoplamiento entre partes
+del producto, no que el cambio traiga su prueba.
+
+- Las rutas de prueba (un segmento `test`, `tests` o `__tests__`, o un fichero
+  `*.test.*` / `*.spec.*`) ya no cuentan como modulo del perfil de ejecucion y
+  se listan en `scope.test_modules`. Una unit solo de pruebas cuenta su modulo, y
+  dos modulos de producto, con o sin prueba, siguen siendo `control`. Ninguna
+  otra senal cambia: la prueba sigue contando para `max_files_changed`.
+- El perfil lleva `schema_version` y sube a `1.1.0`. Los perfiles `1.0.0` que dejo
+  5.5.0 se siguen leyendo con la regla original y conservan su ruta: no dan
+  `EXECUTION-PROFILE-STALE` ni se migran en silencio. Una unit con perfil `1.0.0`
+  sigue en `control` hasta que un planner la vuelva a declarar con
+  `nilo work:profile`, que escribe `1.1.0`.
+
+Los tests de 5.5.0 no lo vieron porque su fixture solo escribia en `src/`; los
+nuevos cubren producto con prueba, dos modulos, solo pruebas y la lectura de
+perfiles `1.0.0` ya persistidos.
+
 ## 5.5.0
 
 Nilo elegia el tier de quien trabaja una unit de codigo por rol, riesgo y
