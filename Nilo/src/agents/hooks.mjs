@@ -73,7 +73,7 @@ export const FLOW_COMMANDS = Object.freeze([
   "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
   // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
   "session:start", "delegation:add", "delegation:complete", "claim", "claim:planning", "heartbeat",
-  "release", "history:record", "await:owner", "await:owner:resolve", "work:add", "work:place",
+  "release", "history:record", "await:owner", "await:owner:resolve", "work:add", "work:place", "work:profile",
   "work:plan:write", "work:plan:status",
   "project:explore", "generate", "code:unit:validate", "code:run:start", "code:run:develop",
   "code:run:audit", "code:run:debug:open", "code:run:debug", "quality:plan", "quality:run",

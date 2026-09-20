@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, correctWorkItemRisk, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
 import { syncClaudeHooks } from "#agents/hooks";
 import { requiredRoleStatus } from "#agents/role-requirements";
@@ -95,6 +95,12 @@ Uso:
       mecanico y mal una entrega cuya dificultad es separar lo ejecutado de lo
       leido. kind=code no admite deliverable=report: un informe no se certifica
       ejecutando acceptance.test_command.
+    Perfil de ejecucion (obligatorio con --kind code): el arnes deriva archivos, modulos, comando y ruta del
+    code_unit; el planner declara solo lo semantico, con justificacion.
+    --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false
+    --profile-justification TEXT
+      Rutina (execution) solo si el codigo es acotado (<= 3 archivos, un modulo), su aceptacion es un comando,
+      la ambiguedad es baja y no depende de arquitectura; cualquier otra senal sube a control.
     [--accept TEXT] [--test COMMAND]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
@@ -107,6 +113,8 @@ Uso:
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
   nilo project:explore [--project PATH] [--record]
+  nilo work:profile --id ID --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+    Declara el perfil de ejecucion de una unit de codigo existente (las anteriores a 5.5.0 se enrutan a control hasta entonces).
   nilo work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
@@ -327,6 +335,10 @@ function parseArgs(args) {
     else if (arg === "--activate") options.activate = true;
     else if (arg === "--dynamic") options.dynamic = true;
     else if (arg === "--kind") options.kind = args[++index];
+    else if (arg === "--deterministic") (options.profile ??= {}).deterministic = args[++index];
+    else if (arg === "--ambiguity") (options.profile ??= {}).ambiguity = args[++index];
+    else if (arg === "--architecture-dependency") (options.profile ??= {}).architecture_dependency = args[++index];
+    else if (arg === "--profile-justification") (options.profile ??= {}).justification = args[++index];
     else if (arg === "--deliverable") options.deliverable = args[++index];
     else if (arg === "--code-unit") options.codeUnitPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
@@ -638,7 +650,7 @@ export async function runCli(args) {
   if (command === "work:add") {
     if (options.kind === undefined) throw new Error("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code");
     if (options.codeUnitPath !== undefined) options.codeUnit = await readProjectJson(options.project, options.codeUnitPath, "--code-unit");
-    const item = await addWorkItem(options);
+    const item = await addWorkItem({ ...options, executionProfile: options.profile });
     await generateCurrent(options.project);
     printJson(item);
     return;
@@ -687,6 +699,12 @@ export async function runCli(args) {
 
   if (command === "legacy:migrate") { printJson(await migrateLegacyHarness({ project: options.project, apply: options.apply })); return; }
   if (command === "legacy:migrate:rollback") { printJson(await rollbackLegacyHarnessMigration({ project: options.project, backup: options.backup, apply: options.apply })); return; }
+
+  if (command === "work:profile") {
+    printJson(await declareExecutionProfile({ project: options.project, id: options.id, executionProfile: options.profile,
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext }));
+    return;
+  }
 
   if (command === "work:risk") {
     printJson(await correctWorkItemRisk({ project: options.project, id: options.id, risk: options.risk,

@@ -114,16 +114,21 @@ const DEMANDING_RISKS = new Set(["high", "critical", "l5"]);
  * Sólo sube el tier de ejecución: los demás roles ya están en control o por
  * encima, y bajarlos nunca fue la pregunta.
  */
-export function effectiveReasoningTier(roleId, { deliverable = null, risk = null } = {}) {
+export function effectiveReasoningTier(roleId, { deliverable = null, risk = null, route = null } = {}) {
   const base = ROLE_REASONING_TIER[roleId];
   if (base !== "execution") return base;
   if (deliverable === "report") return "control";
+  // La ruta la deriva el arnés del perfil de la unit (ver `execution-profile`):
+  // sólo sube el tier, nunca lo baja por debajo de lo que exigen el riesgo o el
+  // entregable.
+  if (route === "control") return "control";
   return DEMANDING_RISKS.has(risk) ? "control" : base;
 }
 
-function tierEscalation(roleId, { deliverable = null, risk = null } = {}) {
-  if (ROLE_REASONING_TIER[roleId] === effectiveReasoningTier(roleId, { deliverable, risk })) return null;
-  return deliverable === "report" ? "unit-deliverable" : "unit-risk";
+function tierEscalation(roleId, { deliverable = null, risk = null, route = null } = {}) {
+  if (ROLE_REASONING_TIER[roleId] === effectiveReasoningTier(roleId, { deliverable, risk, route })) return null;
+  if (deliverable === "report") return "unit-deliverable";
+  return DEMANDING_RISKS.has(risk) ? "unit-risk" : "unit-profile";
 }
 
 /**
@@ -182,7 +187,7 @@ function tierMapping(provider, tier) {
   return Object.hasOwn(byTier, tier) ? byTier[tier] : null;
 }
 
-export function providerRoleProfile(provider, roleId, { escalationCategory, deliverable = null, risk = null } = {}) {
+export function providerRoleProfile(provider, roleId, { escalationCategory, deliverable = null, risk = null, route = null } = {}) {
   assertProviderId(provider);
   if (!ROLE_IDS.includes(roleId)) throw new Error(`Rol desconocido: ${roleId}`);
   if (escalationCategory !== undefined) {
@@ -191,8 +196,8 @@ export function providerRoleProfile(provider, roleId, { escalationCategory, deli
     }
     if (provider !== "codex") throw new Error(`TERRA-ESCALATION-PROVIDER-REJECTED provider=${provider}`);
   }
-  const reasoningTier = effectiveReasoningTier(roleId, { deliverable, risk });
-  const escalation = tierEscalation(roleId, { deliverable, risk });
+  const reasoningTier = effectiveReasoningTier(roleId, { deliverable, risk, route });
+  const escalation = tierEscalation(roleId, { deliverable, risk, route });
   const mapping = tierMapping(provider, reasoningTier);
   // El override de rutina existe para el flujo rutinario. Una unit que subió de
   // tier ya no lo es, así que el override no puede devolverla al modelo del

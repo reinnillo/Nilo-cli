@@ -27,6 +27,17 @@
         "on_unavailable": { "const": "DELEGATION-MODEL-PROFILE-BLOCKED" },
         "launcher": { "type": ["string", "null"] },
         "native_profile": { "type": ["string", "null"] },
+        "routing": {
+          "type": "object",
+          "required": ["route", "source", "reasons", "reasoning_tier"],
+          "properties": {
+            "route": { "enum": ["execution", "control"] },
+            "source": { "enum": ["declared", "legacy-conservative"] },
+            "reasons": { "type": "array", "items": { "type": "string" } },
+            "reasoning_tier": { "type": "string" },
+            "tier_escalation": { "type": "string" }
+          }
+        },
         "arguments": { "type": "object" },
         "instruction": { "type": "string", "minLength": 1 }
       }

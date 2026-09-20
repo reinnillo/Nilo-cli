@@ -49,8 +49,10 @@ Un **block es coherente** si sus units comparten etapa, resultado esperado y dep
 
 ## Units de código
 
-`--deliverable code` es código ejecutable; `--deliverable report` es una entrega cuya dificultad es el juicio escrito. De ahí sale el tier de razonamiento de quien la trabaje. Una unit `kind: "code"` no admite `report`: se certifica ejecutando su `acceptance.test_command`, y un informe no se certifica ejecutando nada. Si el trabajo es certificar o documentar, no es una code unit.
+`--deliverable code` es código ejecutable; `report`, una entrega de juicio escrito, y sube el tier de quien la trabaje. `kind: "code"` no admite `report`: se certifica ejecutando su `acceptance.test_command`. Certificar o documentar no es una code unit.
 
 Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"`, asigna `developer` y persiste el `code_unit` completo: `id`, `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. No puede ampliar los sets persistidos y su comando debe figurar en `tests`.
+
+Declara el perfil semántico: `--deterministic`, `--ambiguity low|medium|high`, `--architecture-dependency` y `--profile-justification`; el arnés deriva archivos, módulos, comando y ruta. Es rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), su aceptación es un comando, la ambigüedad es baja y no depende de arquitectura; si no, es `control`. No declares esas señales para abaratar una unit. Una unit anterior a 5.5.0 se completa con `work:profile`.
 
 Corre `code:unit:validate` y corrige los errores antes de delegar. Sus `warnings` señalan una unit que pide lo que ella misma se prohíbe: revísalos también. El flujo de ejecución inicia sólo con `code:run:start --id WORK-ITEM-ID`.

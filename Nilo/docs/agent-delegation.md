@@ -176,3 +176,32 @@ valida `code:run:develop`: `summary`, `files_changed`, `assumptions` y
 concede lectura ni escritura y no altera el write-set. Cuando la lista de
 lectura excede el límite se prioriza lo que el contrato nombra y el developer
 pide ampliación justificada en vez de adivinar.
+
+## Perfil de ejecución y selección de tier
+
+Toda unit `kind=code` nace con un `execution_profile` que explica por qué es
+rutina (`execution`) o control (`control`). Lo observable
+(`scope.max_files_changed`, `scope.modules`, `acceptance.commands` y `route`) lo
+deriva el arnés del `code_unit`; el planner declara sólo lo semántico
+(`deterministic`, `ambiguity`, `architecture_dependency`) con justificación.
+Un perfil editado a mano deja de coincidir con lo derivado y la unit no se lee
+(`EXECUTION-PROFILE-STALE`).
+
+Reglas cerradas, sin puntaje: `execution` sólo si la unit toca como máximo 3
+archivos en un módulo, su aceptación es un comando declarado determinista, la
+ambigüedad es baja y no depende de arquitectura. Cualquier otra señal, o su
+ausencia, la lleva a `control` y queda nombrada en `reasons`.
+
+`delegation:add` resuelve el tier con esa ruta, además del rol, el riesgo y el
+`deliverable`, y la devuelve en `launch_contract.routing` con su origen
+(`declared` o `legacy-conservative`). Una unit de código anterior a 5.5.0 no
+tiene perfil: se enruta a control hasta que un planner lo declare con
+`nilo work:profile`; no se migra en silencio. Los overrides explícitos (Terra
+por categoría de escalación, el modelo de rutina de Codex) siguen siendo
+decisiones separadas en `role_profile`.
+
+Al delegar planificación (`--planning-context`), la delegación incluye
+`planning_projection`: árbol, units, dependencias y ruta de la initiative como
+proyección de sólo lectura. `index.json` y `snapshot.json` van marcados como
+vistas derivadas y el gate de escritura (`next --write-path`) pregunta antes de
+permitir editarlas.

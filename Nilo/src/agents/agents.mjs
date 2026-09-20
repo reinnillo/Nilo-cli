@@ -5,6 +5,8 @@ import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/js
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { getWorkItem, listWorkItems } from "#work/work-items";
+import { resolveExecutionRoute } from "#work/execution-profile";
+import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
 import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
@@ -122,12 +124,15 @@ function assertDelegationModel(profile, requested) {
  * para construir la llamada de lanzamiento; nunca se debe sustituir por el
  * default de la sesión.
  */
-export function delegationLaunchContract(profile, { nativeProfile = false } = {}) {
+export function delegationLaunchContract(profile, { nativeProfile = false, routing = null } = {}) {
   const common = {
     required_model: profile.model,
     required_thinking: profile.thinking,
     default_model_forbidden: true,
     on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED",
+    // Por qué esta unit se lanzó en este tier: la señal que la llevó a
+    // rutina o a control, no sólo el resultado.
+    ...(routing ? { routing } : {}),
   };
   if (profile.provider === "claude") {
     return {
@@ -212,8 +217,16 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
   // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
   // unit entrega y el riesgo que declara cambian qué hace falta para hacerla.
+  const executionRoute = item ? resolveExecutionRoute(item) : null;
   const roleProfile = providerRoleProfile(session.provider, role,
-    { deliverable: item?.deliverable ?? null, risk: item?.risk ?? null });
+    { deliverable: item?.deliverable ?? null, risk: item?.risk ?? null, route: executionRoute?.route ?? null });
+  // La decisión queda escrita con sus señales: el orchestrator no necesita
+  // reconstruir por qué esta unit era rutina o era control.
+  const routing = executionRoute ? {
+    route: executionRoute.route, source: executionRoute.source, reasons: executionRoute.reasons,
+    reasoning_tier: roleProfile.reasoning_tier,
+    ...(roleProfile.tier_escalation ? { tier_escalation: roleProfile.tier_escalation } : {}),
+  } : null;
   const resolvedModel = assertDelegationModel(roleProfile, model);
   const nativeProfile = session.provider === "claude" && await exists(claudeProfilePath(root, role));
   // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.
@@ -236,7 +249,8 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     role_profile: roleProfile,
     model: resolvedModel,
     thinking: roleProfile.thinking,
-    launch_contract: delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { nativeProfile }),
+    launch_contract: delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { nativeProfile, routing }),
+    ...(planningContext === undefined ? {} : { planning_projection: await buildPlanningProjection(root, planningContext) }),
     status: skill.mode === "request" ? "BLOCKED" : "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };

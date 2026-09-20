@@ -1,0 +1,173 @@
+/**
+ * Perfil de ejecución de una unit de código: por qué es rutina o es control.
+ *
+ * El tier de quien trabaja una unit lo decidían el rol, el riesgo y el
+ * `deliverable`; ninguno mira cuánto toca la unit, si su aceptación es
+ * verificable ni si depende de una decisión de arquitectura. Sin eso el
+ * orchestrator recibía un `launch_contract` correcto respecto de la matriz pero
+ * no podía explicar por qué esa unit era rutina.
+ *
+ * El reparto de autoría es deliberado:
+ *
+ *   - Lo **observable** (`max_files_changed`, módulos, comandos, ruta) se deriva
+ *     del `code_unit` persistido. Nadie lo escribe: un ejecutor no puede
+ *     declararse capaz.
+ *   - Lo **semántico** (`deterministic`, `ambiguity`, `architecture_dependency`)
+ *     lo declara el planner, con justificación, porque el arnés no puede leerlo
+ *     del código.
+ *
+ * Las reglas son cerradas y sin puntaje: `execution` sólo para código acotado,
+ * explícito y verificable. Cualquier señal ausente o de mayor complejidad sube
+ * a `control`. Equivocarse hacia control cuesta un modelo más caro; equivocarse
+ * hacia execution cuesta un PASS que nadie midió.
+ */
+
+import { canonicalJson } from "#core/json";
+
+export const EXECUTION_PROFILE_SCHEMA_VERSION = "1.0.0";
+export const AMBIGUITY_LEVELS = Object.freeze(["low", "medium", "high"]);
+export const EXECUTION_ROUTES = Object.freeze(["execution", "control"]);
+
+/** Umbrales de una unit rutinaria. Por encima de cualquiera, la unit es control. */
+export const ROUTINE_LIMITS = Object.freeze({ max_files_changed: 3, modules: 1 });
+
+const SEMANTIC_KEYS = Object.freeze(["deterministic", "ambiguity", "architecture_dependency", "justification"]);
+
+/**
+ * Módulo al que pertenece un patrón de escritura: el prefijo estático de la
+ * ruta, sin el fichero final, limitado a dos segmentos. `src/work/a.mjs` y
+ * `src/work/**` son el mismo módulo (`src/work`); `src/agents/**` es otro.
+ */
+export function moduleOf(pattern) {
+  const segments = String(pattern).replaceAll("\\", "/").split("/").filter(Boolean);
+  const fixed = [];
+  for (const segment of segments) {
+    if (/[*?]/.test(segment)) break;
+    fixed.push(segment);
+  }
+  // Un último segmento con extensión es un fichero, no un directorio.
+  if (fixed.length && fixed.length === segments.length && /\.[^./]+$/.test(fixed.at(-1))) fixed.pop();
+  return fixed.slice(0, 2).join("/") || ".";
+}
+
+function asBoolean(value, label) {
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new Error(`EXECUTION-PROFILE-INVALID: ${label} debe ser true o false`);
+}
+
+/**
+ * Lo que el planner declara. Cada señal es obligatoria: una ausente no se
+ * rellena con un valor cómodo, porque un default cómodo es una unit rutinaria
+ * que nadie evaluó.
+ */
+export function normalizeSemanticProfile(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("EXECUTION-PROFILE-REQUIRED: una unit kind=code exige declarar deterministic, ambiguity, "
+      + "architecture_dependency y justification (work:add --deterministic true|false --ambiguity low|medium|high "
+      + "--architecture-dependency true|false --profile-justification TEXT)");
+  }
+  const unknown = Object.keys(input).filter((key) => !SEMANTIC_KEYS.includes(key));
+  if (unknown.length) throw new Error(`EXECUTION-PROFILE-INVALID: claves desconocidas: ${unknown.join(", ")}`);
+  const missing = SEMANTIC_KEYS.filter((key) => input[key] === undefined || input[key] === null || input[key] === "");
+  if (missing.length) throw new Error(`EXECUTION-PROFILE-INCOMPLETE: falta ${missing.join(", ")}`);
+  if (!AMBIGUITY_LEVELS.includes(input.ambiguity)) {
+    throw new Error(`EXECUTION-PROFILE-INVALID: ambiguity debe ser ${AMBIGUITY_LEVELS.join("|")}`);
+  }
+  if (typeof input.justification !== "string" || input.justification.trim().length < 12) {
+    throw new Error("EXECUTION-PROFILE-INVALID: justification debe explicar la declaración en al menos 12 caracteres");
+  }
+  return {
+    deterministic: asBoolean(input.deterministic, "deterministic"),
+    ambiguity: input.ambiguity,
+    architecture_dependency: asBoolean(input.architecture_dependency, "architecture_dependency"),
+    justification: input.justification.trim(),
+  };
+}
+
+/** Señales que llevan una unit a control; vacío significa rutina. */
+function controlSignals({ scope, acceptance, ambiguity, architecture_dependency: architecture }) {
+  const signals = [];
+  if (scope.max_files_changed > ROUTINE_LIMITS.max_files_changed) {
+    signals.push(`scope-wide: max_files_changed ${scope.max_files_changed} supera ${ROUTINE_LIMITS.max_files_changed}`);
+  }
+  if (scope.modules.length > ROUTINE_LIMITS.modules) {
+    signals.push(`multi-module: toca ${scope.modules.length} módulos (${scope.modules.join(", ")})`);
+  }
+  if (!acceptance.commands.length) signals.push("acceptance-without-command: no hay comando de aceptación");
+  if (!acceptance.deterministic) signals.push("acceptance-not-deterministic: el planner no la declara verificable por comando");
+  if (ambiguity !== "low") signals.push(`ambiguity-${ambiguity}: la especificación no es inequívoca`);
+  if (architecture) signals.push("architecture-dependency: depende de una decisión de arquitectura");
+  return signals;
+}
+
+const ROUTINE_REASONS = Object.freeze([
+  "bounded-scope: escritura acotada a un módulo y pocos archivos",
+  "deterministic-acceptance: la aceptación se decide ejecutando un comando",
+  "explicit-spec: ambigüedad baja",
+  "no-architecture-dependency: no depende de una decisión de arquitectura",
+]);
+
+/**
+ * Perfil completo de una unit de código: lo observable sale del `code_unit`,
+ * lo semántico de lo que declara el planner, y la ruta y sus motivos de ambos.
+ */
+export function deriveExecutionProfile(codeUnit, semantic) {
+  if (!codeUnit?.scope || !codeUnit?.acceptance) {
+    throw new Error("EXECUTION-PROFILE-INVALID: el perfil se deriva de un code_unit persistido");
+  }
+  const declared = normalizeSemanticProfile(semantic);
+  const modules = [...new Set(codeUnit.scope.write_paths.map(moduleOf))].sort();
+  const profile = {
+    schema_version: EXECUTION_PROFILE_SCHEMA_VERSION,
+    scope: { max_files_changed: codeUnit.scope.max_files_changed, modules },
+    acceptance: { deterministic: declared.deterministic, commands: [codeUnit.acceptance.test_command] },
+    ambiguity: declared.ambiguity,
+    architecture_dependency: declared.architecture_dependency,
+  };
+  const signals = controlSignals(profile);
+  return {
+    ...profile,
+    route: signals.length ? "control" : "execution",
+    reasons: signals.length ? signals : [...ROUTINE_REASONS],
+    justification: declared.justification,
+  };
+}
+
+/**
+ * Un perfil persistido debe ser exactamente lo que el code_unit y la
+ * declaración del planner producen. Lo comparan los lectores: si alguien edita
+ * a mano la ruta o los archivos permitidos, el perfil deja de coincidir y la
+ * unit no se lee, en vez de enrutarse por un dato que nadie derivó.
+ */
+export function assertExecutionProfile(profile, codeUnit) {
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
+    throw new Error("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto");
+  }
+  const expected = deriveExecutionProfile(codeUnit, {
+    deterministic: profile.acceptance?.deterministic, ambiguity: profile.ambiguity,
+    architecture_dependency: profile.architecture_dependency, justification: profile.justification,
+  });
+  if (canonicalJson(expected) !== canonicalJson(profile)) {
+    throw new Error("EXECUTION-PROFILE-STALE: execution_profile no coincide con lo que derivan el code_unit y la declaración del planner; "
+      + "los valores observables y la ruta no se escriben a mano");
+  }
+  return profile;
+}
+
+/**
+ * Ruta con la que se delega una unit.
+ *
+ * Una unit que no es de código no tiene perfil y conserva el tier del rol. Una
+ * unit de código anterior a 5.5.0 no tiene perfil y nadie lo ha evaluado: se
+ * enruta a control hasta que un planner lo declare, sin migrar la historia en
+ * silencio y sin bloquear su lectura.
+ */
+export function resolveExecutionRoute(item) {
+  if (item?.kind !== "code") return null;
+  if (!item.execution_profile) {
+    return { route: "control", source: "legacy-conservative", reasons: ["legacy-unit-without-profile: ningún planner declaró su perfil"] };
+  }
+  return { route: item.execution_profile.route, source: "declared", reasons: item.execution_profile.reasons };
+}

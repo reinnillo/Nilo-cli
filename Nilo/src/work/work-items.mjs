@@ -11,6 +11,7 @@ import { normalizePlacement, placementWarning, readInitiativeTree, removeUnitFro
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
+import { assertExecutionProfile, deriveExecutionProfile } from "#work/execution-profile";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -204,6 +205,12 @@ export function validateWorkItem(value) {
   normalizePaths(item.read_set, "work-item.read_set");
   normalizePaths(item.write_set, "work-item.write_set");
   const codeContract = normalizeKindAndCodeUnit(item, { legacy: item.kind === undefined });
+  // Un perfil sólo existe para una unit de código y sólo vale si es lo que el
+  // code_unit y la declaración del planner derivan: la ruta no se escribe a mano.
+  if (item.execution_profile !== undefined && item.execution_profile !== null) {
+    if (item.kind !== "code") throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: execution_profile sólo se admite con kind=code");
+    assertExecutionProfile(item.execution_profile, codeContract.code_unit);
+  }
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");
   normalizeRelations(item.relations ?? []);
@@ -246,7 +253,7 @@ export function validateWorkItem(value) {
 }
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
-  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null,
+  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, session, sessionTitle, block, blockTitle,
   agentId, claimId, delegationId, planningContext = initiativeId ?? DEFAULT_INITIATIVE }) {
   const root = await resolveProject(project);
@@ -264,6 +271,17 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   // al final, cuando el trabajo ya estaba hecho.
   if (!placement) throw new Error(requiredPlacementError(initiativeId));
   if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase, sesion y bloque viven dentro de una initiative; declara --initiative");
+  // Una unit de código nace con su perfil: lo observable se deriva del
+  // code_unit y sólo lo semántico lo declara el planner. Una unit que no es de
+  // código no tiene perfil que declarar.
+  if (kind !== "code" && executionProfile !== undefined) {
+    throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
+  }
+  // Sin code_unit no hay nada que derivar: validateWorkItem rechaza esa unit
+  // con CODE-UNIT-REQUIRED, que es el error que quien la escribe debe ver.
+  const profiled = kind === "code" && codeUnit !== undefined && codeUnit !== null
+    ? { execution_profile: deriveExecutionProfile(validateCodeUnit(codeUnit), executionProfile) }
+    : {};
   const item = validateWorkItem({
     $schema: "../schema/work-item.schema.json",
     schema_version: "1.3.0",
@@ -271,6 +289,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     goal,
     ...(kind === undefined ? {} : { kind }),
     ...(codeUnit === undefined ? {} : { code_unit: codeUnit }),
+    ...profiled,
     deliverable,
     status: "READY",
     risk,
@@ -409,10 +428,19 @@ export async function getWorkItem(root, id) {
     item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
 
-const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "human_gate", "kind", "code_unit", "deliverable"]);
+const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "human_gate", "kind", "code_unit", "deliverable", "execution_profile"]);
 
-export async function updateWorkItem(root, id, update, authority = null) {
+export async function updateWorkItem(root, id, patch, authority = null) {
   const { path, item } = await getWorkItem(root, id);
+  let update = patch;
+  // Cambiar el contrato de una unit con perfil cambia lo observable (archivos,
+  // módulos, comando): el perfil se re-deriva con la misma declaración del
+  // planner en vez de quedar obsoleto o requerir escribirlo a mano.
+  if (update.code_unit !== undefined && item.execution_profile && update.execution_profile === undefined) {
+    update = { ...update, execution_profile: deriveExecutionProfile(validateCodeUnit(update.code_unit), {
+      deterministic: item.execution_profile.acceptance.deterministic, ambiguity: item.execution_profile.ambiguity,
+      architecture_dependency: item.execution_profile.architecture_dependency, justification: item.execution_profile.justification }) };
+  }
   if (Object.keys(update).some((key) => PLANNING_FIELDS.has(key))) {
     await requirePlanningAuthority(root, { ...authority, unitId: item.id, planningContext: authority?.planningContext ?? item.initiative_id ?? DEFAULT_INITIATIVE });
   }
@@ -518,6 +546,23 @@ export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy
   const correction = { from: item.risk, to: risk, corrected_by: correctedBy, reason, corrected_at: now(),
     status_when_corrected: item.status, derived_risk: review.derived_risk };
   return updateWorkItem(root, id, { risk, risk_corrections: [...(item.risk_corrections ?? []), correction] }, { agentId, claimId, delegationId, planningContext });
+}
+
+/**
+ * Declara (o corrige) el perfil de una unit de código ya existente.
+ *
+ * Es la salida para las units anteriores a 5.5.0: sin perfil se enrutan a
+ * control, y esto es lo que un planner usa para dejar una explícita. Reusa la
+ * autoridad de planificación de `work:add`; nadie más puede declarar que una
+ * unit es rutina.
+ */
+export async function declareExecutionProfile({ project = ".", id, executionProfile, agentId, claimId, delegationId, planningContext }) {
+  assertString(id, "id", { pattern: ID });
+  const root = await resolveProject(project);
+  const { item } = await getWorkItem(root, id);
+  if (item.kind !== "code") throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
+  const profile = deriveExecutionProfile(item.code_unit, executionProfile);
+  return updateWorkItem(root, id, { execution_profile: profile }, { agentId, claimId, delegationId, planningContext });
 }
 
 export const workItemConstants = Object.freeze({ risks: [...RISKS], statuses: [...STATUSES] });

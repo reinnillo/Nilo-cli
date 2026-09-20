@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { readJson } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heartbeatClaim, listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
@@ -269,6 +269,12 @@ export function writeVerdict(active, relativePath) {
   const path = String(relativePath).replaceAll("\\", "/");
   // El propio estado del harness no es producto: gobernarlo con el write_set de
   // una unit dejaría al propietario sin poder registrar nada.
+  // Salvo las vistas derivadas: se regeneran desde el árbol y las units, así que
+  // editarlas a mano no cambia el plan y sí lo desincroniza.
+  if (isDerivedView(path)) {
+    return { decision: "ask",
+      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con work:add, work:place o work:plan:write.` };
+  }
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
   if (!active?.claim) {
     return { decision: "ask",

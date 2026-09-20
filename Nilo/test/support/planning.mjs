@@ -1,6 +1,6 @@
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimPlanningContext } from "#work/claims";
-import { addWorkItem, correctWorkItemRisk, getWorkItem, placeWorkItem, updateWorkItem } from "#work/work-items";
+import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, placeWorkItem, updateWorkItem } from "#work/work-items";
 import { writeWorkPlan } from "#work/work-plan";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -43,8 +43,19 @@ export const FIXTURE_PLACEMENT = Object.freeze({
   block: "FIXTURE-BLOQUE", blockTitle: "Bloque de prueba",
 });
 
+/**
+ * Perfil semantico por defecto de los fixtures de codigo: rutina. Desde 5.5.0
+ * una unit kind=code exige declararlo; los tests que verifican otra ruta (o el
+ * rechazo) pasan su propio `executionProfile` o llaman a `addWorkItem`.
+ */
+export const FIXTURE_EXECUTION_PROFILE = Object.freeze({
+  deterministic: true, ambiguity: "low", architecture_dependency: false,
+  justification: "Fixture de prueba: cambio acotado con aceptacion por comando.",
+});
+
 export async function addAuthorizedWorkItem(input) {
-  const { placed = true, ...rest } = input;
+  const { placed = true, ...raw } = input;
+  const rest = raw.kind === "code" && raw.executionProfile === undefined ? { ...raw, executionProfile: FIXTURE_EXECUTION_PROFILE } : raw;
   // `placed: false` es como un test pide el camino que 5.0.0 rechaza: pasar por
   // la misma autoridad de planner y llegar a `work:add` sin ubicacion.
   const value = !placed || rest.phase ? rest : { ...FIXTURE_PLACEMENT, ...rest };
@@ -70,4 +81,9 @@ export async function correctAuthorizedWorkItemRisk(input) {
 export async function updateAuthorizedWorkItem(project, id, update) {
   const { initiative_id: context } = await getWorkItem(project, id);
   return withAuthority(project, context, (identity) => updateWorkItem(project, id, update, identity));
+}
+
+export async function declareAuthorizedExecutionProfile(input) {
+  const { initiative_id: context } = await getWorkItem(input.project, input.id);
+  return withAuthority(input.project, context, (identity) => declareExecutionProfile({ ...input, ...identity, planningContext: context }));
 }
