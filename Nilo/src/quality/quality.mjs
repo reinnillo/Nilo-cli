@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { changedPaths, candidate, git } from "#core/git";
+import { changedPaths, candidate, git, workingTreePaths } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
@@ -314,7 +314,17 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const { item } = await getWorkItem(root, id);
   if (!base) throw new Error("quality:plan requiere --base");
   const changes = changedPaths(root, base, head);
-  if (!changes.length) throw new Error(`No hay diff entre ${base} y ${head}`);
+  if (!changes.length) {
+    // El developer puede entregar con el árbol sin commitear (`code:run` lo
+    // acepta), pero el plan mide `base..head`: sin commit no hay diff que medir.
+    const uncommitted = head === "HEAD" ? workingTreePaths(root).filter((path) => !path.startsWith(".Nilo/")) : [];
+    if (uncommitted.length) {
+      const shown = uncommitted.slice(0, 5).join(", ") + (uncommitted.length > 5 ? `, … (+${uncommitted.length - 5})` : "");
+      throw new Error(`No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
+        + "Haz commit del candidato dentro del write-set de la unit y repite quality:plan.");
+    }
+    throw new Error(`No hay diff entre ${base} y ${head}`);
+  }
   const workspaceGraph = await buildWorkspaceGraph(root);
   const classified = changes.map((change) => {
     const workspace = packageForPath(workspaceGraph, change.path);

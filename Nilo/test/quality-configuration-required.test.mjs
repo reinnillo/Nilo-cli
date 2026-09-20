@@ -139,3 +139,26 @@ test("un plan sin ninguna validacion declarada nombra el vacio en vez de callars
   assert.match(error.message, /unit/);
   assert.match(error.message, /quality:validation:add/);
 });
+
+// `code:run` acepta un candidato sin commitear, pero el plan mide base..HEAD: el
+// error tiene que decir por qué no hay diff en vez de dejar creer que no hubo cambios.
+test("quality:plan explica que el candidato está sin commitear en vez de decir sólo que no hay diff", async (t) => {
+  const { parent, root, base } = await fixture();
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  await addAuthorizedWorkItem({ project: root, id: "WORK-001", goal: "Añadir una función", risk: "medium",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Existe"], tests: ['node -e "process.exit(0)"'] });
+
+  await assert.rejects(buildQualityPlan({ project: root, id: "WORK-001", base }), (error) => {
+    assert.match(error.message, /^No hay diff entre /);
+    assert.doesNotMatch(error.message, /sin commitear/);
+    return true;
+  });
+
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "src", "feature.mjs"), "export const value = 1;\n");
+  await assert.rejects(buildQualityPlan({ project: root, id: "WORK-001", base }), /cambios sin commitear \(src\/feature\.mjs\).*commit del candidato/);
+
+  git(root, ["add", "src/feature.mjs"]); git(root, ["commit", "-m", "feature"]);
+  const { plan } = await buildQualityPlan({ project: root, id: "WORK-001", base });
+  assert.ok(plan.impact_map.some((entry) => entry.path === "src/feature.mjs"));
+});

@@ -26,6 +26,10 @@ El arnés **no ejecuta** tus `direct_tests` y los guarda diciéndolo (`verified_
 
 Lo que ya estaba sin commitear antes de abrirse tu ronda no se te imputa; lo que toques a partir de ahí, sí, aunque ya estuviera sucio.
 
+## Commit del candidato
+
+Antes de entregar, haz commit de tu candidato, sólo con archivos del write-set de la unit. `code:run` acepta un árbol sin commitear, pero el Quality Plan mide `base..HEAD` (sin commit falla con `No hay diff entre … y HEAD`) y `close` exige el write-set commiteado. No mezcles en ese commit nada ajeno a la unit.
+
 ## Traspaso del claim
 
 El claim de una unit es único. `code:run:develop` no lo suelta: al registrar tu entrega, suéltalo tú con `nilo release --id UNIT --claim-id UUID --owner OWNER`. Si no, el auditor choca con `Conflicto con claim activo de … por <tu id>` y la unit no avanza hasta que lo hagas.
