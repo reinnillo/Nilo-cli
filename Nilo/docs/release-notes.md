@@ -1,5 +1,11 @@
 # Notas de release
 
+## 5.6.3
+
+El broker PostgreSQL ahora monta un `PGDATA` temporal escribible aun con rootfs
+de sólo lectura, espera `pg_isready` antes de emitir el lease y limpia
+contenedor y red si el arranque falla. La aceptación se ejecutó con Docker real.
+
 ## 5.6.2
 
 Nilo incorpora un broker propio para PostgreSQL efímero de integración. El host
