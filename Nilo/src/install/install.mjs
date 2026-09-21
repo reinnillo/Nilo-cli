@@ -199,7 +199,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seed
       approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
       classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
       runners: { docker: { enabled: false, executable: "docker", image: null, user: "65534:65534", cpus: 2,
-        memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, rootfs_read_only: true,
+        memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, extra_mounts: [], rootfs_read_only: true,
         no_new_privileges: true, cap_drop_all: true } },
     },
     connectors: {

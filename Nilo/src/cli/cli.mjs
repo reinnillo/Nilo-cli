@@ -152,7 +152,7 @@ Uso:
   nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
     Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
-  nilo quality:runner:configure --image REFERENCIA [--project PATH] --apply
+  nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write] [--project PATH] --apply
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga)
@@ -280,7 +280,7 @@ Reglas de instalacion:
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [], extraMounts: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--dry-run") options.dryRun = true;
@@ -435,6 +435,14 @@ function parseArgs(args) {
     else if (arg === "--network") options.networkPolicy = args[++index];
     else if (arg === "--network-allow") options.networkAllowlist.push(args[++index]);
     else if (arg === "--env-allow") options.environmentAllowlist.push(args[++index]);
+    else if (arg === "--extra-mount") {
+      const value = args[++index] ?? "";
+      const separator = value.lastIndexOf(":");
+      const host_path = value.slice(0, separator);
+      const mode = value.slice(separator + 1);
+      if (separator <= 0 || !["read-only", "read-write"].includes(mode)) throw new Error("--extra-mount requiere RUTA:read-only o RUTA:read-write");
+      options.extraMounts.push({ host_path, read_only: mode === "read-only" });
+    }
     else if (arg === "--allow-unrestricted-network") options.allowUnrestrictedNetwork = true;
     else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`Argumento desconocido: ${arg}`);

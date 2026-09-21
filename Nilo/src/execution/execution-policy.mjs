@@ -16,6 +16,7 @@ export function operationScope(operation) {
     network_policy: operation.network_policy, network_allowlist: operation.network_allowlist,
     execution_class: operation.execution_class, connector_id: operation.connector_id ?? null,
     operation_id: operation.operation_id ?? null, target: operation.target ?? null,
+    external_mounts: operation.external_mounts ?? [],
     release_binding: operation.release_binding ?? null };
 }
 
@@ -87,7 +88,7 @@ function grantOrExplainedRefusal(envelope, authority, kind, runner) {
 
 export async function authorizeOperation({ root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate }) {
   const { claim } = await requireExecutionClaim(root, workItemId, { claimId, owner });
-  await confinedPath(root, operation.cwd);
+  if (!(operation.external_mounts?.length)) await confinedPath(root, operation.cwd);
   const kind = operation.execution_class ?? "sensitive";
   if (!["local", "operational", "sensitive", "release"].includes(kind)) throw new Error("EXECUTION-CLASS-INVALID");
   if (kind === "release") {
@@ -103,6 +104,7 @@ export async function authorizeOperation({ root, workItemId, claimId, owner, ope
   }
   // Only a host-owned runner can make these claims trustworthy. The ordinary
   // in-process CLI explicitly does not provide an adversarial trust boundary.
+  if (operation.external_mounts?.length && runner?.name !== "docker") throw new Error("DOCKER-EXTRA-MOUNT-RUNNER-REQUIRED");
   if (kind === "local" && runner?.enforces_network === true && runner?.isolates_credentials === true && runner?.confines_workspace === true && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist.length) {
     return { mode: "unit-local-isolated", claim_id: claim.claim_id, human_authenticated: false,
       network_enforced: true, enforcement_verified: true };

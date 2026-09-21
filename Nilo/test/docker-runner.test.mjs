@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
@@ -22,6 +22,16 @@ test("Docker runner construye argv sin shell, red y privilegios", () => {
   }
   assert.equal(invocation.args.at(-2), "npm");
   assert.equal(invocation.args.at(-1), "test");
+});
+
+test("Docker runner monta un hermano declarado sin abrir el workspace", () => {
+  const withSibling = structuredClone(config);
+  withSibling.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service", read_only: false }];
+  const external = { ...operation, cwd: "../core-data-service/tests" };
+  const invocation = buildDockerInvocation(withSibling, external, "C:/workspace/project");
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/external/0"));
+  assert.equal(invocation.args[invocation.args.indexOf("--workdir") + 1], "/external/0/tests");
+  assert.throws(() => buildDockerInvocation(config, external, "C:/workspace/project"), /DOCKER-EXTRA-MOUNT-REQUIRED/);
 });
 
 test("Docker runner conecta PostgreSQL sólo por la red interna del lease", () => {
@@ -77,6 +87,18 @@ test("configurar Docker exige apply, digest inmutable y conserva el perfil endur
   const runner = await configuredQualityRunner(root);
   assert.equal(runner.name, "docker");
   assert.equal(runner.confines_workspace, true);
+});
+
+test("configurar Docker valida y persiste mounts hermanos declarados", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-mount-"));
+  const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-sibling-"));
+  t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(sibling, { recursive: true, force: true })]));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker mount" }));
+  const configured = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: relative(root, sibling).replaceAll("\\", "/"), read_only: true }], apply: true, invoke: dockerInspect() });
+  assert.deepEqual(configured.runner.extra_mounts, [{ host_path: `../${basename(sibling)}`, read_only: true }]);
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: "../no-existe", read_only: true }], invoke: dockerInspect() }), /DOCKER-EXTRA-MOUNT-NOT-FOUND/);
 });
 
 // Calcular el digest a mano era el paso más hostil del flujo, y una imagen

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
+import { access, mkdir, open, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -134,8 +134,8 @@ async function operationFromCommand(root, id, command, options = {}) {
   const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
   const resolvedExecutable = projectBinding?.executable ?? await resolveExecutable(parsed.executable, environment);
   const binding = projectBinding ?? await executableBinding(parsed.executable, resolvedExecutable, environment);
-  const cwd = safeRelativePath(options.cwd ?? ".", "cwd") || ".";
-  await confinedPath(root, cwd);
+  const cwd = options.cwd ?? ".";
+  if (typeof cwd !== "string" || !cwd.trim() || isAbsolute(cwd) || /\0/.test(cwd)) throw new Error("cwd debe ser relativa y no vacía");
   const networkPolicy = options.network_policy ?? "deny";
   if (!NETWORK_POLICIES.has(networkPolicy)) throw new Error(`network_policy inválida: ${networkPolicy}`);
   return {
@@ -282,17 +282,65 @@ function containerExecutable(operation) {
   return requested.replace(/\.(cmd|bat|exe|ps1)$/i, "");
 }
 
+// A diferencia de las rutas que Nilo guarda dentro de su proyecto, un mount
+// adicional puede nombrar un hermano con ../.  Nunca aceptamos una absoluta ni
+// una forma ambigua: la comprobación async de configure lo convierte además en
+// un destino canónico antes de dejarlo persistido.
+function extraMountPath(value) {
+  if (typeof value !== "string" || !value.trim() || isAbsolute(value) || /\0/.test(value)) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID");
+  const normalized = value.trim().replaceAll("\\", "/");
+  if (normalized.split("/").some((part) => !part || part === ".")) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID");
+  return normalized;
+}
+
+function configuredExtraMounts(runner, root) {
+  const seen = new Set();
+  return (runner.extra_mounts ?? []).map((entry, index) => {
+    const hostPath = extraMountPath(entry?.host_path);
+    const host = resolve(root, hostPath);
+    const key = process.platform === "win32" ? host.toLowerCase() : host;
+    if (seen.has(key)) throw new Error("DOCKER-EXTRA-MOUNT-DUPLICATE");
+    seen.add(key);
+    if (entry.read_only !== true && entry.read_only !== false) throw new Error("DOCKER-EXTRA-MOUNT-MODE-INVALID");
+    return { host_path: hostPath, host, read_only: entry.read_only, destination: `/external/${index}` };
+  });
+}
+
+function operationContainerCwd(operation, workspace, mounts) {
+  const cwd = operation.cwd ?? ".";
+  const hostCwd = resolve(workspace, cwd);
+  if (hostCwd === workspace || hostCwd.startsWith(`${workspace}${process.platform === "win32" ? "\\" : "/"}`)) {
+    return hostCwd === workspace ? "/workspace" : `/workspace/${relative(workspace, hostCwd).replaceAll("\\", "/")}`;
+  }
+  for (const mount of mounts) {
+    if (hostCwd === mount.host || hostCwd.startsWith(`${mount.host}${process.platform === "win32" ? "\\" : "/"}`)) {
+      return hostCwd === mount.host ? mount.destination : `${mount.destination}/${relative(mount.host, hostCwd).replaceAll("\\", "/")}`;
+    }
+  }
+  throw new Error("DOCKER-EXTRA-MOUNT-REQUIRED");
+}
+
+function externalMountAuthorization(config, root, cwd) {
+  const workspace = resolve(root);
+  const target = resolve(workspace, cwd);
+  if (target === workspace || target.startsWith(`${workspace}${process.platform === "win32" ? "\\" : "/"}`)) return [];
+  const mount = configuredExtraMounts(dockerConfig(config), workspace).find((entry) => target === entry.host || target.startsWith(`${entry.host}${process.platform === "win32" ? "\\" : "/"}`));
+  if (!mount) throw new Error("DOCKER-EXTRA-MOUNT-REQUIRED");
+  return [{ host_path: mount.host_path, read_only: mount.read_only }];
+}
+
 export function buildDockerInvocation(config, operation, root) {
   const runner = dockerConfig(config);
-  const cwd = safeRelativePath(operation.cwd ?? ".", "cwd") || ".";
   const workspace = resolve(root);
-  const containerCwd = cwd === "." ? "/workspace" : `/workspace/${cwd.replaceAll("\\", "/")}`;
+  const mounts = configuredExtraMounts(runner, workspace);
+  const containerCwd = operationContainerCwd(operation, workspace, mounts);
   const service = operation.test_service;
   const serviceArgs = service ? ["--env", `PGHOST=${service.host}`, "--env", `PGPORT=${service.port}`, "--env", `PGUSER=${service.credentials.PGUSER}`, "--env", `PGPASSWORD=${service.credentials.PGPASSWORD}`, "--env", `PGDATABASE=${service.credentials.PGDATABASE}`] : [];
   const args = ["run", "--rm", "--network", service ? service.network : "none", "--read-only", "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges", "--pids-limit", String(runner.pids),
     "--memory", `${runner.memory_mb}m`, "--cpus", String(runner.cpus), "--user", runner.user,
-    "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`, ...serviceArgs,
+    "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`,
+    ...mounts.flatMap((mount) => ["--mount", `type=bind,src=${mount.host},dst=${mount.destination}${mount.read_only ? ",readonly" : ""}`]), ...serviceArgs,
     "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`, "--workdir", containerCwd,
     runner.image, containerExecutable(operation), ...operation.args];
   return { executable: runner.executable, args, cwd: workspace, shell: false, image: runner.image,
@@ -429,13 +477,34 @@ async function resolveImmutableImage(image, invoke) {
     portable: pinned !== imageId };
 }
 
-export async function configureDockerQualityRunner({ project = ".", image, apply = false, invoke = invokeDocker } = {}) {
+async function normalizeExtraMounts(root, entries = []) {
+  if (!Array.isArray(entries)) throw new Error("DOCKER-EXTRA-MOUNTS-INVALID");
+  const normalized = [];
+  const canonical = new Set();
+  for (const entry of entries) {
+    const host_path = extraMountPath(entry?.host_path);
+    const requested = resolve(root, host_path);
+    let target;
+    try { target = await realpath(requested); } catch { throw new Error(`DOCKER-EXTRA-MOUNT-NOT-FOUND: ${host_path}`); }
+    const key = process.platform === "win32" ? target.toLowerCase() : target;
+    if (canonical.has(key)) throw new Error("DOCKER-EXTRA-MOUNT-DUPLICATE");
+    canonical.add(key);
+    const info = await stat(target);
+    if (!info.isDirectory()) throw new Error(`DOCKER-EXTRA-MOUNT-NOT-DIRECTORY: ${host_path}`);
+    if (entry.read_only !== true && entry.read_only !== false) throw new Error("DOCKER-EXTRA-MOUNT-MODE-INVALID");
+    normalized.push({ host_path, read_only: entry.read_only });
+  }
+  return normalized;
+}
+
+export async function configureDockerQualityRunner({ project = ".", image, extraMounts, apply = false, invoke = invokeDocker } = {}) {
   const root = await resolveProject(project);
   const config = await readHarnessConfig(root);
   const current = config?.execution?.runners?.docker ?? {};
   // Antes esto sólo escribía una referencia: aceptaba una imagen inexistente y el
   // primer chequeo real ocurría al auditar, con el trabajo ya hecho.
   const resolved = await resolveImmutableImage(image, invoke);
+  const mounts = await normalizeExtraMounts(root, extraMounts ?? current.extra_mounts ?? []);
   const docker = {
     ...current,
     enabled: true,
@@ -445,6 +514,7 @@ export async function configureDockerQualityRunner({ project = ".", image, apply
     rootfs_read_only: true,
     no_new_privileges: true,
     cap_drop_all: true,
+    extra_mounts: mounts,
   };
   const next = { ...config, execution: { ...config.execution, runners: { ...config.execution?.runners, docker } } };
   dockerConfig(next);
@@ -460,7 +530,7 @@ export async function configureDockerQualityRunner({ project = ".", image, apply
   const path = harnessPaths(root).config;
   const result = { status: apply ? "configured" : "preview", path, runner: { name: "docker", image: docker.image,
     user: docker.user, workspace_read_only: docker.workspace_read_only, rootfs_read_only: docker.rootfs_read_only,
-    no_new_privileges: docker.no_new_privileges, cap_drop_all: docker.cap_drop_all },
+    no_new_privileges: docker.no_new_privileges, cap_drop_all: docker.cap_drop_all, extra_mounts: docker.extra_mounts },
     verification: { requested_image: resolved.requested, image_id: resolved.image_id, repo_digests: resolved.repo_digests,
       capabilities, isolation_verified: true,
       // Un image id sólo existe en esta máquina: otro checkout tiene que repetir
@@ -481,6 +551,9 @@ export async function createExecutionProposal({ project = ".", workItemId, comma
   const operation = await operationFromCommand(root, "command", command, { cwd, network_policy: networkPolicy,
     network_allowlist: networkAllowlist, environment_allowlist: environmentAllowlist,
     execution_class: executionClass, connector_id: connectorId, operation_id: operationId, target });
+  const config = await readHarnessConfig(root);
+  const external_mounts = externalMountAuthorization(config, root, operation.cwd);
+  if (external_mounts.length) operation.external_mounts = external_mounts;
   if (testServiceLeaseId) {
     const lease = await loadPostgresLease(root, testServiceLeaseId, { workItemId, claimId, owner });
     if (networkPolicy !== "allowlist" || !networkAllowlist.includes("postgres:5432")) throw new Error("TEST-SERVICE-ALLOWLIST-REQUIRED");
