@@ -1,5 +1,16 @@
 # Notas de release
 
+## 5.6.2
+
+Nilo incorpora un broker propio para PostgreSQL efímero de integración. El host
+crea una red Docker interna y un lease temporal ligado a la unit, claim y owner;
+el runner de calidad no recibe el socket Docker ni red general y sólo alcanza el
+alias privado `postgres:5432`. Las credenciales se cargan del lease al ejecutar,
+no se guardan en la propuesta de ejecución. También se añade
+`code:run:recover` para reasignar de forma auditable una ronda de developer cuyo
+claim fue liberado, y `next` evita seleccionar units dependientes de una unit
+bloqueada.
+
 ## 5.6.1
 
 Una unit activa puede depender de una unit histórica sólo cuando el JSON de
