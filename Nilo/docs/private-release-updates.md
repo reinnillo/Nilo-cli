@@ -58,7 +58,7 @@ La credencial no se pone en `package.json`, `.npmrc` distribuido, argumentos de 
 
 Comparte con cada consumidor el artefacto y el checksum, y remítelo a [Actualización privada de Nilo](private-organization-updates.md). No pidas que se edite el paquete instalado ni que se conecte el consumidor al repositorio productor.
 
-Si hay un problema, el consumidor debe producir un borrador local con `nilo harness:feedback` y seguir el [triage de feedback](feedback-triage.md). La persona que mantiene el release decide si transfiere el resumen por un canal externo aprobado; Nilo no lo hace.
+Si hay un problema, el consumidor debe producir un borrador local con `nilo harness:feedback` y puede enviarlo con `nilo harness:feedback:publish --id FB-...`; el origen debe ser un remoto GitHub sin credenciales y GitHub CLI debe estar autenticado. Sigue el [triage de feedback](feedback-triage.md).
 
 ## Evidencia de release
 

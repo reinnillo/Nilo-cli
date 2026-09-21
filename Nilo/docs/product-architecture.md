@@ -168,7 +168,7 @@ es un restaurador genérico de archivos.
 
 ## Observabilidad y feedback
 
-Métricas y uso registran datos acotados por proveedor; storage y logs mantienen clasificación y límites. `harness:feedback` genera un borrador local con versiones del launcher y proyecto, salida redactada y una posible unit. El contenido se marca no confiable y no tiene publicación integrada. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
+Métricas y uso registran datos acotados por proveedor; storage y logs mantienen clasificación y límites. `harness:feedback` genera un borrador local con versiones del launcher y proyecto, salida redactada y una posible unit. `harness:feedback:publish --id FB-...` lo envía al issue tracker del producto con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
 
 ## Garantías y no garantías
 

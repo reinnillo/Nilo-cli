@@ -16,9 +16,8 @@
  *
  * Dos límites deliberados:
  *
- *   - **No hay red ni publicación.** El comando sólo escribe ficheros locales.
- *     No configura autenticación, remotos ni una orden para enviar el informe
- *     fuera del proyecto consumidor.
+ *   - **El borrador no usa red.** La publicación es un comando separado que
+ *     acepta sólo el `origin` GitHub verificable y el destino fijo del producto.
  *   - **El contenido es no confiable.** Lo redacta un agente y arrastra salida de
  *     una máquina ajena. El informe lo dice en su cabecera y encierra toda la
  *     salida capturada en bloques de código, para que nadie que lo lea después
@@ -26,9 +25,10 @@
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { redactStorageText } from "#runtime/storage";
 import { getWorkItem } from "#work/work-items";
@@ -41,6 +41,8 @@ const KINDS = new Set(["bug", "regression", "proposal", "question"]);
 const MAX_CAPTURE_CHARS = 20_000;
 const MAX_TITLE_CHARS = 160;
 const MAX_DETAIL_CHARS = 8_000;
+export const FEEDBACK_REPOSITORY = "reinnillo-labs/" + "HARNESS";
+const FEEDBACK_LABEL = "nilo-feedback";
 
 function clean(value, field, max) {
   const text = redactStorageText(String(value ?? ""))
@@ -187,6 +189,70 @@ function renderMarkdown(report) {
   );
 
   return `${lines.join("\n")}\n`;
+}
+
+function githubRepository(remote) {
+  const value = String(remote ?? "").trim();
+  let path = null;
+  if (/^git@github\.com:/i.test(value)) path = value.slice(value.indexOf(":") + 1);
+  else {
+    let parsed;
+    try { parsed = new URL(value); } catch { throw new Error("FEEDBACK-CONSUMER-ORIGIN-INVALID"); }
+    const validHttps = parsed.protocol === "https:" && !parsed.username && !parsed.password;
+    const validSsh = parsed.protocol === "ssh:" && parsed.username === "git" && !parsed.password;
+    if ((!validHttps && !validSsh) || parsed.hostname.toLowerCase() !== "github.com" || parsed.search || parsed.hash) {
+      throw new Error("FEEDBACK-CONSUMER-ORIGIN-INVALID");
+    }
+    path = parsed.pathname.replace(/^\//, "");
+  }
+  const match = /^([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(path ?? "");
+  if (!match) throw new Error("FEEDBACK-CONSUMER-ORIGIN-INVALID");
+  return `${match[1]}/${match[2]}`;
+}
+
+function command(executable, args, cwd) {
+  return new Promise((resolveRun) => {
+    const child = execFile(executable, args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 },
+      (error, stdout, stderr) => resolveRun({ ok: !error, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") }));
+    child.once("error", () => {});
+  });
+}
+
+async function consumerRepository(root, runner) {
+  const result = await runner("git", ["remote", "get-url", "origin"], root);
+  if (!result?.ok) throw new Error("FEEDBACK-CONSUMER-ORIGIN-MISSING");
+  return githubRepository(result.stdout);
+}
+
+function publicationBody(report, consumer) {
+  return `${renderMarkdown(report)}\n## Origen consumidor\n\n\`${consumer}\`\n`;
+}
+
+/** Publica un borrador ya redactado. No acepta texto ni repositorio desde la CLI. */
+export async function publishFeedback({ project = ".", id, runner = command } = {}) {
+  if (!/^FB-\d{8}-[a-f0-9]{8}$/i.test(String(id ?? ""))) throw new Error("harness:feedback:publish requiere un --id FB-...");
+  const root = await resolveProject(project);
+  const directory = join(harnessPaths(root).runtime, "feedback");
+  const recordPath = join(directory, `${id}.json`);
+  const receiptPath = join(directory, `${id}.published.json`);
+  if (await exists(receiptPath)) return { id, status: "PUBLISHED", receipt: receiptPath, duplicate: true };
+  let report;
+  try { report = await readJson(recordPath); } catch { throw new Error("FEEDBACK-DRAFT-NOT-FOUND"); }
+  if (report?.id !== id || report?.trust?.classification !== "UNTRUSTED") throw new Error("FEEDBACK-DRAFT-INVALID");
+
+  const consumer = await consumerRepository(root, runner);
+  const auth = await runner("gh", ["auth", "status", "--hostname", "github.com"], root);
+  if (!auth?.ok) throw new Error("FEEDBACK-GITHUB-AUTH-REQUIRED");
+  const body = publicationBody(report, consumer);
+  const created = await runner("gh", ["issue", "create", "--repo", FEEDBACK_REPOSITORY, "--title", report.title,
+    "--body", body, "--label", FEEDBACK_LABEL], root);
+  if (!created?.ok) throw new Error("FEEDBACK-PUBLISH-FAILED");
+  const url = created.stdout.trim().split(/\s+/).find((value) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+\/?$/.test(value));
+  if (!url) throw new Error("FEEDBACK-PUBLISH-RECEIPT-INVALID");
+  const receipt = { schema_version: "1.0.0", id, status: "PUBLISHED", published_at: new Date().toISOString(),
+    repository: FEEDBACK_REPOSITORY, consumer_repository: consumer, issue_url: url, body_sha256: sha256(body) };
+  await writeJsonAtomic(receiptPath, receipt);
+  return { id, status: "PUBLISHED", receipt: receiptPath, issue_url: url, consumer_repository: consumer, duplicate: false };
 }
 
 export async function draftFeedback({

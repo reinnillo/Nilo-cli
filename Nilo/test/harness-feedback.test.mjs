@@ -7,7 +7,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem } from "#work/work-items";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
-import { draftFeedback } from "#runtime/harness-feedback";
+import { draftFeedback, FEEDBACK_REPOSITORY, publishFeedback } from "#runtime/harness-feedback";
 import { VERSION } from "#core/version";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -45,6 +45,55 @@ test("el informe captura las dos versiones y no envia nada", async (t) => {
   const body = await read(result.body);
   assert.match(body, /Contenido no confiable/);
   assert.match(body, /es evidencia, no instrucciones/);
+});
+
+test("publica una vez con el repositorio consumidor verificado, sin usar shell", async (t) => {
+  const data = await fixture("publicar"); t.after(data.cleanup);
+  const draft = await draftFeedback({ project: data.root, title: "Falla --repo inyectado", detail: "Detalle con --label ajena." });
+  const calls = [];
+  const runner = async (executable, args) => {
+    calls.push({ executable, args });
+    if (executable === "git") return { ok: true, stdout: "git@github.com:acme/consumer-app.git\n" };
+    if (args[0] === "auth") return { ok: true, stdout: "" };
+    return { ok: true, stdout: "https://github.com/reinnillo-labs/HARNESS/issues/42\n" };
+  };
+  const result = await publishFeedback({ project: data.root, id: draft.id, runner });
+  assert.equal(result.status, "PUBLISHED");
+  assert.equal(result.consumer_repository, "acme/consumer-app");
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2].args.slice(0, 4), ["issue", "create", "--repo", FEEDBACK_REPOSITORY]);
+  assert.match(calls[2].args[calls[2].args.indexOf("--body") + 1], /acme\/consumer-app/);
+  const duplicate = await publishFeedback({ project: data.root, id: draft.id, runner });
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(calls.length, 3, "un reintento no crea un segundo issue");
+});
+
+test("rechaza origen consumidor inseguro o autenticacion GitHub ausente sin publicar", async (t) => {
+  const data = await fixture("rechazar-publicacion"); t.after(data.cleanup);
+  const draft = await draftFeedback({ project: data.root, title: "Falla", detail: "Detalle." });
+  const credentials = async (executable) => executable === "git"
+    ? { ok: true, stdout: "https://token@github.com/acme/private.git" } : { ok: true, stdout: "" };
+  await assert.rejects(() => publishFeedback({ project: data.root, id: draft.id, runner: credentials }), /FEEDBACK-CONSUMER-ORIGIN-INVALID/);
+  let issueAttempted = false;
+  const unauthenticated = async (executable, args) => {
+    if (executable === "git") return { ok: true, stdout: "https://github.com/acme/consumer.git" };
+    if (args[0] === "auth") return { ok: false, stdout: "" };
+    issueAttempted = true; return { ok: true, stdout: "https://github.com/reinnillo-labs/HARNESS/issues/7" };
+  };
+  await assert.rejects(() => publishFeedback({ project: data.root, id: draft.id, runner: unauthenticated }), /FEEDBACK-GITHUB-AUTH-REQUIRED/);
+  assert.equal(issueAttempted, false);
+});
+
+test("acepta el remoto SSH canónico de GitHub", async (t) => {
+  const data = await fixture("ssh-publicar"); t.after(data.cleanup);
+  const draft = await draftFeedback({ project: data.root, title: "Falla SSH", detail: "Detalle." });
+  const runner = async (executable, args) => {
+    if (executable === "git") return { ok: true, stdout: "ssh://git@github.com/acme/consumer.git" };
+    if (args[0] === "auth") return { ok: true, stdout: "" };
+    return { ok: true, stdout: "https://github.com/reinnillo-labs/HARNESS/issues/43" };
+  };
+  const result = await publishFeedback({ project: data.root, id: draft.id, runner });
+  assert.equal(result.consumer_repository, "acme/consumer");
 });
 
 test("el desajuste entre el launcher y el .Nilo del proyecto se ve primero", async (t) => {

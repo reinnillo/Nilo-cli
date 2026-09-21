@@ -125,9 +125,8 @@ producto ni documentación distribuida por este paquete.
 
 ## Operación y arquitectura
 
-- [Triage de feedback](docs/feedback-triage.md): clasifica borradores locales,
-  los relaciona con una unit y deja cualquier envío externo a un mantenedor
-  autorizado.
+- [Triage de feedback](docs/feedback-triage.md): publica feedback redactado
+  desde repositorios consumidores identificados y define cómo clasificarlo.
 - [Arquitectura del producto](docs/product-architecture.md): fronteras de
   dominios, estado, instalación, flujo de trabajo y garantías que Nilo sí y no
   ofrece.

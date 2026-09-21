@@ -6,7 +6,7 @@ import { nextAction } from "#work/next";
 import { buildRunTrace } from "#execution/routing-trace";
 import { syncClaudeHooks } from "#agents/hooks";
 import { requiredRoleStatus } from "#agents/role-requirements";
-import { draftFeedback } from "#runtime/harness-feedback";
+import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
@@ -217,7 +217,8 @@ Uso:
   nilo storage:update [--project PATH] --id ID --status STATUS [--scope PROJECT|ECOSYSTEM] [--reason TEXT]
   nilo storage:doctor [--project PATH]
   nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
-    [--command TEXT] [--output-file PATH] [--unit ID] [--repo OWNER/NAME] [--project PATH]
+    [--command TEXT] [--output-file PATH] [--unit ID] [--project PATH]
+  nilo harness:feedback:publish --id FB-... [--project PATH]
   nilo execution:plan --work-item-id ID --command COMMAND --claim-id UUID --owner OWNER [--cwd PATH]
     [--network deny|loopback|allowlist|unrestricted] [--execution-class local|operational|sensitive|release]
     [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432]
@@ -961,6 +962,7 @@ export async function runCli(args) {
   if (command === "storage:review") { printJson(await reviewStorageRecord(options)); return; }
   if (command === "storage:update") { printJson(await updateStorageRecord(options)); return; }
   if (command === "harness:feedback") { printJson(await draftFeedback(options)); return; }
+  if (command === "harness:feedback:publish") { printJson(await publishFeedback(options)); return; }
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "execution:plan") { printJson(await createExecutionProposal(options)); return; }
   if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }

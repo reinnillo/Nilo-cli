@@ -1,6 +1,6 @@
 # Triage de feedback de Nilo
 
-`nilo harness:feedback` crea evidencia local y no confiable en `.Nilo/runtime/feedback/`. No abre tickets, no usa red y no autoriza cambios de producto. El triage tampoco implementa una corrección: clasifica, vincula y deja clara la siguiente decisión humana.
+`nilo harness:feedback` crea evidencia local y no confiable en `.Nilo/runtime/feedback/`. `nilo harness:feedback:publish --id FB-...` puede abrir un issue en el tracker fijo de Nilo con la cuenta autenticada en GitHub CLI; adjunta el `owner/repo` del `origin` GitHub del consumidor, no una identidad fingida. El triage tampoco implementa una corrección: clasifica, vincula y deja clara la siguiente decisión humana.
 
 ## Entrada mínima
 
@@ -27,8 +27,8 @@ Si el reporte nombra una unit existente, enlaza el ID de feedback en la evidenci
 
 No marques una unit como `DONE`, no cambies su riesgo y no implementes nada durante el triage. Si el informe es de seguridad, sigue la autorización y el flujo de revisión aplicables antes de crear cualquier ejecución.
 
-## Transferencia externa opcional
+## Publicación y transferencia
 
-Sólo una persona autorizada puede convertir el resumen en una conversación o ticket externo. El resumen debe incluir clasificación, versiones, pasos de reproducción verificados, impacto, unit relacionada y evidencia redactada. No incluyas contenido crudo del informe por defecto ni presentes el envío externo como una acción ejecutada por Nilo.
+El agente consumidor puede ejecutar la publicación con el ID de un borrador; Nilo exige `origin` GitHub sin credenciales y `gh auth status` correcto. Reintentar el mismo ID devuelve su recibo local y no abre otro issue. El resumen debe incluir clasificación, versiones, pasos de reproducción verificados, impacto, unit relacionada y evidencia redactada. No incluyas contenido crudo del informe por defecto.
 
 El triage termina con: `unit propuesta`, `solicitar evidencia`, `duplicado enlazado`, `decisión de producto pendiente` o `escalado de seguridad`.
