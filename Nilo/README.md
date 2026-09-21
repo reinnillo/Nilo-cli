@@ -5,6 +5,17 @@
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.
 
+## PostgreSQL efímero para integración
+
+Nilo no entrega el socket Docker al runner. El host crea un lease temporal y una red Docker interna; el contenedor de calidad sólo entra a esa red y sólo resuelve `postgres:5432`.
+
+```sh
+nilo test:postgres:provision --id UNIT --claim-id UUID --owner OWNER --ttl 900 --apply
+nilo execution:plan --work-item-id UNIT --command "npm test" --claim-id UUID --owner OWNER --test-service-lease LEASE_UUID --network allowlist --network-allowlist postgres:5432
+```
+
+El lease vence y se elimina con `nilo test:postgres:release --lease-id LEASE_UUID --apply`. Si un claim de developer se liberó antes de registrar una ronda, use `nilo code:run:recover --id UNIT --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`.
+
 ## Distribución de una sola vía
 
 El producto fluye del productor al consumidor mediante un artefacto publicado y
