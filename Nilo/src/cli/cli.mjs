@@ -42,6 +42,7 @@ import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun } from "#execution/code-run";
+import { provisionPostgres, releasePostgres } from "#execution/postgres-service";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
@@ -219,7 +220,7 @@ Uso:
     [--command TEXT] [--output-file PATH] [--unit ID] [--repo OWNER/NAME] [--project PATH]
   nilo execution:plan --work-item-id ID --command COMMAND --claim-id UUID --owner OWNER [--cwd PATH]
     [--network deny|loopback|allowlist|unrestricted] [--execution-class local|operational|sensitive|release]
-    [--expires-in SECONDS]
+    [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432]
     (--expires-in vale 900 por defecto y acota tambien la approval: si la aprueba
      una persona, planifica con margen suficiente para su respuesta)
   nilo execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
@@ -227,6 +228,8 @@ Uso:
     (la approval nunca sobrevive a su proposal: hereda su expires_at)
   nilo execution:run --proposal PATH --approval PATH --apply
   nilo execution:doctor [--project PATH]
+  nilo test:postgres:provision --id ID --claim-id UUID --owner OWNER [--image IMAGE] [--ttl SECONDS] --apply
+  nilo test:postgres:release --lease-id UUID --apply
   nilo filesystem:doctor [--project PATH]
   nilo connectors:register --source ABSOLUTE [--scope PROJECT|ECOSYSTEM]
   nilo connectors:approve --id ID --approved-by OWNER [--expires-in SECONDS] --apply
@@ -419,6 +422,8 @@ function parseArgs(args) {
     else if (arg === "--execution-approval") options.executionApproval = args[++index];
     else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
     else if (arg === "--image") options.image = args[++index];
+    else if (arg === "--lease-id") options.leaseId = args[++index];
+    else if (arg === "--test-service-lease") options.testServiceLeaseId = args[++index];
     else if (arg === "--execution-class") options.executionClass = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
@@ -961,6 +966,8 @@ export async function runCli(args) {
   if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }
   if (command === "execution:run") { printJson(await runExecutionProposal(options)); return; }
   if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
+  if (command === "test:postgres:provision") { printJson(await provisionPostgres({ project: options.project, id: options.id, claimId: options.claimId, owner: options.owner, image: options.image, ttlSeconds: options.ttlSeconds, apply: options.apply })); return; }
+  if (command === "test:postgres:release") { printJson(await releasePostgres({ project: options.project, leaseId: options.leaseId, apply: options.apply })); return; }
   if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "connectors:register") { printJson(await registerConnector({ ...options, source: options.sourcePaths[0] })); return; }
   if (command === "connectors:approve") { printJson(await approveConnector(options)); return; }

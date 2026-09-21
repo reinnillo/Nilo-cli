@@ -24,6 +24,17 @@ test("Docker runner construye argv sin shell, red y privilegios", () => {
   assert.equal(invocation.args.at(-1), "test");
 });
 
+test("Docker runner conecta PostgreSQL sólo por la red interna del lease", () => {
+  const testService = { ...operation, network_policy: "allowlist", network_allowlist: ["postgres:5432"], test_service: {
+    network: "nilo-test-abc", host: "postgres", port: 5432, credentials: { PGUSER: "nilo", PGPASSWORD: "secreto", PGDATABASE: "nilo_test" } } };
+  const invocation = buildDockerInvocation(config, testService, "C:/workspace/project");
+  assert.ok(invocation.args.includes("nilo-test-abc"));
+  assert.ok(invocation.args.includes("PGPASSWORD=secreto"));
+  const capabilities = dockerInvocationCapabilities(invocation);
+  assert.equal(capabilities.enforces_network, true);
+  assert.equal(capabilities.isolates_credentials, true);
+});
+
 test("quality:run elige automáticamente sólo un Docker ya habilitado y fijado", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-default-"));
   t.after(() => rm(root, { recursive: true, force: true }));

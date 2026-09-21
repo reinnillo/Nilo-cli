@@ -13,6 +13,7 @@ import { buildWorkspaceGraph, resolveScopePackage } from "#execution/workspace-g
 import { pathMatchesPattern } from "#execution/code-unit";
 import { getWorkItem } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
+import { loadPostgresLease } from "#execution/postgres-service";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
@@ -286,10 +287,12 @@ export function buildDockerInvocation(config, operation, root) {
   const cwd = safeRelativePath(operation.cwd ?? ".", "cwd") || ".";
   const workspace = resolve(root);
   const containerCwd = cwd === "." ? "/workspace" : `/workspace/${cwd.replaceAll("\\", "/")}`;
-  const args = ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+  const service = operation.test_service;
+  const serviceArgs = service ? ["--env", `PGHOST=${service.host}`, "--env", `PGPORT=${service.port}`, "--env", `PGUSER=${service.credentials.PGUSER}`, "--env", `PGPASSWORD=${service.credentials.PGPASSWORD}`, "--env", `PGDATABASE=${service.credentials.PGDATABASE}`] : [];
+  const args = ["run", "--rm", "--network", service ? service.network : "none", "--read-only", "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges", "--pids-limit", String(runner.pids),
     "--memory", `${runner.memory_mb}m`, "--cpus", String(runner.cpus), "--user", runner.user,
-    "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`,
+    "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`, ...serviceArgs,
     "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`, "--workdir", containerCwd,
     runner.image, containerExecutable(operation), ...operation.args];
   return { executable: runner.executable, args, cwd: workspace, shell: false, image: runner.image,
@@ -339,12 +342,15 @@ export function dockerInvocationCapabilities({ args, image }) {
   const valueAfter = (flag) => { const index = flags.indexOf(flag); return index === -1 ? null : flags[index + 1] ?? null; };
   const mount = valueAfter("--mount") ?? "";
   const workdir = valueAfter("--workdir") ?? "";
-  const networkNone = valueAfter("--network") === "none";
+  const network = valueAfter("--network");
+  const networkNone = network === "none";
+  const testServiceNetwork = /^nilo-test-[a-z0-9-]+$/.test(network ?? "");
   return {
-    enforces_network: networkNone,
+    enforces_network: networkNone || testServiceNetwork,
     // Sin --env/--env-file no entra ninguna credencial, y sin red no puede ir a
     // buscarla a un metadata service.
-    isolates_credentials: networkNone && !flags.some((flag) => CREDENTIAL_FLAGS.has(flag)),
+    isolates_credentials: (networkNone && !flags.some((flag) => CREDENTIAL_FLAGS.has(flag)))
+      || (testServiceNetwork && flags.filter((flag) => CREDENTIAL_FLAGS.has(flag)).every((flag) => flag === "--env")),
     confines_workspace: flags.includes("--read-only")
       && /(^|,)type=bind(,|$)/.test(mount) && /(^|,)dst=\/workspace(,|$)/.test(mount) && /(^|,)readonly(,|$)/.test(mount)
       && (workdir === "/workspace" || workdir.startsWith("/workspace/")),
@@ -467,7 +473,7 @@ export async function configureDockerQualityRunner({ project = ".", image, apply
 
 export async function createExecutionProposal({ project = ".", workItemId, command, cwd = ".", networkPolicy = "deny",
   networkAllowlist = [], environmentAllowlist = [], expiresInSeconds = 900, claimId, owner,
-  executionClass = "local", connectorId, operationId, target } = {}) {
+  executionClass = "local", connectorId, operationId, target, testServiceLeaseId } = {}) {
   const root = await resolveProject(project);
   if (!workItemId?.trim()) throw new Error("execution:plan requiere --work-item-id");
   await requireExecutionClaim(root, workItemId, { claimId, owner });
@@ -475,6 +481,11 @@ export async function createExecutionProposal({ project = ".", workItemId, comma
   const operation = await operationFromCommand(root, "command", command, { cwd, network_policy: networkPolicy,
     network_allowlist: networkAllowlist, environment_allowlist: environmentAllowlist,
     execution_class: executionClass, connector_id: connectorId, operation_id: operationId, target });
+  if (testServiceLeaseId) {
+    const lease = await loadPostgresLease(root, testServiceLeaseId, { workItemId, claimId, owner });
+    if (networkPolicy !== "allowlist" || !networkAllowlist.includes("postgres:5432")) throw new Error("TEST-SERVICE-ALLOWLIST-REQUIRED");
+    operation.test_service = { lease_id: testServiceLeaseId, kind: "postgres", network: lease.network, host: lease.host, port: lease.port, expires_at: lease.expires_at };
+  }
   // La aprobación se vincula a lo que la unit declara suyo. Un fichero ajeno
   // que cambie entre aprobar y ejecutar no invalida un permiso que nunca dijo
   // cubrirlo; el candidato commiteado sigue vinculado entero.
@@ -651,6 +662,12 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
   verifyProposalHash(proposalValue);
   if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
   if (proposalValue.project !== root) throw new Error("EXECUTION-PROJECT-MISMATCH");
+  if (proposalValue.operation.test_service) {
+    const lease = await loadPostgresLease(root, proposalValue.operation.test_service.lease_id, { workItemId: proposalValue.work_item_id,
+      claimId: proposalValue.claim_id, owner: proposalValue.owner });
+    proposalValue.operation = { ...proposalValue.operation, test_service: { ...proposalValue.operation.test_service,
+      network: lease.network, host: lease.host, port: lease.port, credentials: lease.credentials } };
+  }
   const authorization = await authorizeOperation({ root, workItemId: proposalValue.work_item_id, claimId: proposalValue.claim_id,
     owner: proposalValue.owner, operation: proposalValue.operation, runner: selected, envelope: grant, authority, candidate: proposalValue.candidate });
   if (!approval) {
