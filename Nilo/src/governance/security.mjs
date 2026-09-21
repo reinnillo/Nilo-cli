@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
+import { readHistory } from "#work/history";
 import { withLock } from "#core/lock";
 
 const MAX_AUTHORIZATION_MS = 24 * 60 * 60 * 1000;
@@ -86,9 +87,8 @@ export async function verifySecurityAuthorization(project = ".", authorizationPa
 
 export async function verifySecurityRetestPrerequisite(project = ".", id) {
   const root = await resolveProject(project);
-  const historyPath = join(harnessPaths(root).history, `${id}.json`);
-  if (!(await exists(historyPath))) return { ok: false, errors: ["no existe historial de auditoria"] };
-  const history = await readJson(historyPath);
+  const history = await readHistory(root, id);
+  if (!history) return { ok: false, errors: ["no existe historial de auditoria"] };
   const certified = [...(history.events ?? [])].reverse().find((event) => event.role === "auditor" && event.outcome === "PASS");
   return certified
     ? { ok: true, errors: [], auditor_event: certified }

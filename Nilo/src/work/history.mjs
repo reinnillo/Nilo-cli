@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { getWorkItem, newRunId, updateWorkItem } from "#work/work-items";
 import { runtimeTiming } from "#runtime/telemetry";
 import { ROLE_IDS } from "#agents/roles";
+import { archiveDoneWork } from "#work/work-plan";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -78,8 +79,9 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
-    const historyPath = join(paths.history, `${id}.json`);
-    const history = (await exists(historyPath)) ? await readJson(historyPath) : {
+    const historyPath = join(paths.workHistoryEvents, `${id}.json`);
+    const legacyHistoryPath = join(paths.history, `${id}.json`);
+    const history = (await exists(historyPath)) ? await readJson(historyPath) : (await exists(legacyHistoryPath)) ? await readJson(legacyHistoryPath) : {
       schema_version: "1.0.0", work_item_id: id, events: [], counters: { cycles: 0, escalations: 0 },
     };
     const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
@@ -90,7 +92,7 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
     const claim = await readJson(claimPath);
     if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro antes de registrar el resultado");
-    await mkdir(paths.history, { recursive: true });
+    await mkdir(paths.workHistoryEvents, { recursive: true });
     const counters = { ...history.counters };
     if (role === "auditor" && outcome === "FAIL") counters.cycles += 1;
     if (role === "debugger") {
@@ -124,7 +126,8 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
     const next = { ...history, counters, events: [...history.events, event] };
     await writeJsonAtomic(historyPath, next);
     await updateWorkItem(root, id, { status: to });
-    return { duplicate: false, event, history: next };
+    const archive = to === "DONE" ? await archiveDoneWork({ project: root }) : null;
+    return { duplicate: false, event, history: next, archive };
   });
 }
 
@@ -162,6 +165,19 @@ export async function auditorCertificationWindow(project = ".", id, agentId) {
 
 export async function readHistory(project = ".", id) {
   const root = await resolveProject(project);
-  const path = join(harnessPaths(root).history, `${id}.json`);
-  return (await exists(path)) ? readJson(path) : null;
+  const paths = harnessPaths(root); const current = join(paths.workHistoryEvents, `${id}.json`); const legacy = join(paths.history, `${id}.json`);
+  return (await exists(current)) ? readJson(current) : (await exists(legacy)) ? readJson(legacy) : null;
+}
+
+/** Mueve eventos antiguos sin sobrescribir una versión ya migrada. */
+export async function migrateHistoryEvents(project = ".") {
+  const root = await resolveProject(project); const paths = harnessPaths(root); const moved = [];
+  if (!(await exists(paths.history))) return { moved };
+  await mkdir(paths.workHistoryEvents, { recursive: true });
+  for (const name of (await readdir(paths.history)).filter((entry) => entry.endsWith(".json")).sort()) {
+    const source = join(paths.history, name); const destination = join(paths.workHistoryEvents, name);
+    if (await exists(destination)) continue;
+    await rename(source, destination); moved.push(name);
+  }
+  return { moved };
 }

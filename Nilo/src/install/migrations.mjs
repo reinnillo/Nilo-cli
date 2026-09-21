@@ -7,7 +7,8 @@ import { exists, resolveProject, safeRelativePath, underRoot } from "#core/paths
 import { renderRolePrompt, renderTemplate } from "#install/templates";
 import { PRODUCT_NAME, VERSION } from "#core/version";
 import { ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
-import { buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
+import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
+import { migrateHistoryEvents } from "#work/history";
 import { unitFileName, unitLocations } from "#work/unit-storage";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, isHarnessProductRepo } from "#install/install";
 
@@ -590,7 +591,10 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
   const plan = await planUpgrade({ project });
   const publicPlan = Object.fromEntries(Object.entries(plan).filter(([key]) => !key.startsWith("_")));
   if (!apply) return publicPlan;
-  if (plan.idempotent) return { ...publicPlan, applied: true, idempotent: true, backup: null };
+  if (plan.idempotent) {
+    const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
+    return { ...publicPlan, applied: true, idempotent: true, backup: null, history_events: history, archive };
+  }
   await assertQueueSnapshot(plan);
   const { backupRoot } = await createBackup(plan);
   try {
@@ -615,6 +619,8 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     // ajenas: eso es salud del espejo, y bloquear el upgrade por ella deja al
     // proyecto sin poder actualizarse nunca. Se informa en el recibo.
     if (plan.workspace_regenerated) await validateInitiativesWorkspace(plan.project);
+    await migrateHistoryEvents(plan.project);
+    await archiveDoneWork({ project: plan.project });
   } catch (error) {
     await restoreBackup(backupRoot);
     throw new Error(`${error.message}; rollback automático verificado`);

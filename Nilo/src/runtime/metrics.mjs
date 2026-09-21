@@ -23,9 +23,12 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   const histories = [];
-  if (await exists(paths.history)) {
-    const names = (await readdir(paths.history)).filter((name) => name.endsWith(".json") && (!id || name === `${id}.json`)).sort();
-    for (const name of names) histories.push(await readJson(join(paths.history, name)));
+  const historyNames = new Set();
+  for (const directory of [paths.workHistoryEvents, paths.history]) if (await exists(directory)) {
+    for (const name of (await readdir(directory)).filter((name) => name.endsWith(".json") && (!id || name === `${id}.json`)).sort()) {
+      if (historyNames.has(name)) continue;
+      histories.push(await readJson(join(directory, name))); historyNames.add(name);
+    }
   }
   const roleEvents = histories.flatMap((history) => history.events ?? []);
   const validationEvents = await readTelemetry(root, id);

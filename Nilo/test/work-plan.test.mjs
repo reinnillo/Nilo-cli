@@ -7,6 +7,7 @@ import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, reviewWorkItems } from "#work/work-items";
 import { migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
+import { migrateHistoryEvents, readHistory } from "#work/history";
 import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function fixture() {
@@ -66,9 +67,8 @@ test("estado del padre se deriva de sus hijos y persiste sólo en la unit", asyn
   assert.equal(plan.initiatives[0].status, "BLOCKED");
   await setHierarchicalStatus({ project: data.root, id: "UNIT-ONE", status: "DONE" });
   plan = await setHierarchicalStatus({ project: data.root, id: "UNIT-TWO", status: "DONE" });
-  assert.equal(plan.initiatives[0].status, "DONE");
-  const found = await searchWork({ project: data.root, query: "Primera" });
-  assert.equal(found.matches[0].id, "UNIT-ONE");
+  assert.equal(plan.initiatives.length, 0);
+  assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "history", "FIXTURE", "units", "unit-one.json"), "utf8")).status, "DONE");
 });
 
 test("reconciliation recovers only verifiable hierarchy and is idempotent", async (t) => {
@@ -97,4 +97,15 @@ test("reconciliation preserves broken JSON instead of guessing", async (t) => {
   assert.equal(result.applied, false);
   assert.match(result.diagnostics.join("\n"), /WORK-TREE-AMBIGUOUS/);
   assert.equal(await readFile(broken, "utf8"), "{ no-json");
+});
+
+test("history events migrate with legacy read fallback", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const legacy = join(data.root, ".Nilo", "runtime", "history", "UNIT-ONE.json");
+  await mkdir(join(legacy, ".."), { recursive: true });
+  await writeFile(legacy, `${JSON.stringify({ work_item_id: "UNIT-ONE", events: [] })}\n`);
+  assert.equal((await readHistory(data.root, "UNIT-ONE")).work_item_id, "UNIT-ONE");
+  assert.deepEqual((await migrateHistoryEvents(data.root)).moved, ["UNIT-ONE.json"]);
+  assert.equal((await readHistory(data.root, "UNIT-ONE")).work_item_id, "UNIT-ONE");
+  assert.equal(await readFile(join(data.root, ".Nilo", "work", "history", "events", "UNIT-ONE.json"), "utf8"), `${JSON.stringify({ work_item_id: "UNIT-ONE", events: [] })}\n`);
 });

@@ -118,6 +118,7 @@ export function harnessPaths(root) {
     claims: join(harness, "runtime", "claims"),
     codeRuns: join(harness, "runtime", "code-runs"),
     history: join(harness, "runtime", "history"),
+    workHistoryEvents: join(harness, "work", "history", "events"),
     findings: join(harness, "runtime", "findings"),
     telemetry: join(harness, "runtime", "telemetry"),
     validationEvidence: join(harness, "runtime", "quality", "evidence"),

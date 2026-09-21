@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -297,8 +297,9 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   for (const [id, tree] of trees) await writeJsonAtomic(join(paths.queue, id, "initiative.json"), { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...tree });
   await writeJsonAtomic(paths.workPlan, expectedManifest);
   const index = await generateWorkIndex(root);
+  const archive = await archiveDoneWork({ project: root });
   await verifyWorkTree({ project: root });
-  return { ok: true, applied: true, diagnostics: [], actions, index };
+  return { ok: true, applied: true, diagnostics: [], actions, index, archive };
 }
 
 /** Verificación estricta de la representación persistida, no de objetos en memoria. */
@@ -317,6 +318,83 @@ export async function verifyWorkTree({ project = "." } = {}) {
   }
   await validateInitiativesWorkspace(root);
   return { ok: true, initiatives: directories.length, units: expected.size };
+}
+
+function filteredTree(tree, ids) {
+  const copy = JSON.parse(JSON.stringify(tree));
+  for (const phase of copy.phases ?? []) {
+    for (const session of phase.sessions ?? []) {
+      for (const block of session.blocks ?? []) block.units = (block.units ?? []).filter((unit) => ids.has(unit.work_item_id));
+      session.blocks = session.blocks.filter((block) => block.units.length);
+    }
+    phase.sessions = phase.sessions.filter((session) => session.blocks.length);
+  }
+  copy.phases = (copy.phases ?? []).filter((phase) => phase.sessions.length);
+  return copy;
+}
+
+function mergeArchivedTree(existing, incoming) {
+  const output = existing ? JSON.parse(JSON.stringify(existing)) : { ...incoming, phases: [] };
+  for (const phase of incoming.phases ?? []) {
+    let targetPhase = (output.phases ?? []).find((candidate) => candidate.id === phase.id);
+    if (!targetPhase) { output.phases.push(phase); continue; }
+    for (const session of phase.sessions ?? []) {
+      let targetSession = (targetPhase.sessions ?? []).find((candidate) => candidate.id === session.id);
+      if (!targetSession) { targetPhase.sessions.push(session); continue; }
+      for (const block of session.blocks ?? []) {
+        let targetBlock = (targetSession.blocks ?? []).find((candidate) => candidate.id === block.id);
+        if (!targetBlock) { targetSession.blocks.push(block); continue; }
+        const known = new Set((targetBlock.units ?? []).map((unit) => unit.work_item_id));
+        targetBlock.units.push(...(block.units ?? []).filter((unit) => !known.has(unit.work_item_id)));
+      }
+    }
+  }
+  output.status = "DONE";
+  return output;
+}
+
+/**
+ * Archiva cada unit DONE después de que su byte persistido ya declara DONE.
+ * Si un rename falla, el JSON DONE queda intacto en queue y la próxima llamada
+ * reintenta; un destino ya escrito se reconoce por hash y no se duplica.
+ */
+export async function archiveDoneWork({ project = "." } = {}) {
+  const root = await resolveProject(project); const paths = harnessPaths(root); const actions = []; const pending = [];
+  for (const initiativeId of await queueDirectories(paths)) {
+    const source = join(paths.queue, initiativeId); const treePath = join(source, "initiative.json");
+    let tree;
+    try { tree = JSON.parse(await readFile(treePath, "utf8")); }
+    catch (error) { pending.push({ initiative_id: initiativeId, error: `WORK-ARCHIVE-TREE-INVALID: ${error.message}` }); continue; }
+    const local = (await readableQueueUnits(root)).entries.filter((entry) => entry.initiative_id === initiativeId);
+    const done = local.filter((entry) => entry.item.status === "DONE");
+    if (!done.length) continue;
+    try {
+      const references = treeReferences(tree); const doneIds = new Set(done.map((entry) => entry.item.id));
+      if (done.some((entry) => !references.has(entry.item.id))) throw new Error("WORK-ARCHIVE-UNIT-UNREFERENCED");
+      const archiveRoot = join(paths.work, "history", initiativeId); const archiveUnits = join(archiveRoot, "units");
+      await mkdir(archiveUnits, { recursive: true });
+      const archivePath = join(archiveRoot, "initiative.json");
+      const existing = (await exists(archivePath)) ? JSON.parse(await readFile(archivePath, "utf8")) : null;
+      await writeJsonAtomic(archivePath, mergeArchivedTree(existing, filteredTree(tree, doneIds)));
+      for (const entry of done) {
+        const destination = join(archiveUnits, entry.file);
+        if (await exists(destination)) {
+          if (sha256(await readFile(destination)) !== sha256(await readFile(entry.path))) throw new Error(`WORK-ARCHIVE-COLLISION: ${entry.item.id}`);
+          await rm(entry.path, { force: true });
+        } else await rename(entry.path, destination);
+      }
+      const activeIds = new Set(local.filter((entry) => entry.item.status !== "DONE").map((entry) => entry.item.id));
+      if (activeIds.size) await writeJsonAtomic(treePath, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...normalizeTreeStatus(filteredTree(tree, activeIds), new Map(local.filter((entry) => activeIds.has(entry.item.id)).map((entry) => [entry.item.id, entry.item]))) });
+      else await rm(source, { recursive: true, force: false });
+      actions.push({ initiative_id: initiativeId, archived: [...doneIds].sort(), queue_removed: activeIds.size === 0 });
+    } catch (error) { pending.push({ initiative_id: initiativeId, error: error.message }); }
+  }
+  if (actions.length) {
+    const directories = await queueDirectories(paths);
+    await writeJsonAtomic(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories });
+    await generateWorkIndex(root);
+  }
+  return { archived: actions, pending, ok: pending.length === 0 };
 }
 
 const MANIFEST_VERSIONS = new Set(["2.0.0", "3.0.0"]);
@@ -384,6 +462,7 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
   await writeJsonAtomic(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0",
     initiatives: normalized.initiatives.map((initiative) => initiative.id) });
   await generateWorkIndex(root);
+  await archiveDoneWork({ project: root });
   return normalized;
 }
 
@@ -404,4 +483,4 @@ export async function migrateWorkPlan({ project = "." } = {}) {
 }
 
 export async function searchWork({ project = ".", query }) { assertString(query, "query", { min: 2 }); const root = await resolveProject(project); const path = harnessPaths(root).workIndex; const index = (await exists(path)) ? JSON.parse(await readFile(path, "utf8")) : await generateWorkIndex(root); const units = Array.isArray(index.units) ? index.units : Object.values(index.units ?? {}); const q = query.toLowerCase(); const matches = units.filter((x) => `${x.id} ${x.title}`.toLowerCase().includes(q)); const selected = new Set(matches.map((x) => x.id)); const edges = index.edges.filter((x) => selected.has(x.from) || selected.has(x.to)); return { matches, connected: units.filter((x) => edges.some((e) => e.from === x.id || e.to === x.id)), edges }; }
-export async function setHierarchicalStatus({ project = ".", id, status }) { if (!STATUSES.has(status)) throw new Error(`status jerárquico desconocido: ${status}`); const root = await resolveProject(project); const plan = await readWorkPlan(root); const row = rows(plan).find((x) => x.unit.id === id || x.unit.work_item_id === id); if (!row) throw new Error(`Unit inexistente: ${id}`); await updateWorkItem(root, row.unit.work_item_id, { status: status === "ACTIVE" ? "IN_PROGRESS" : status }); return readWorkPlan(root); }
+export async function setHierarchicalStatus({ project = ".", id, status }) { if (!STATUSES.has(status)) throw new Error(`status jerárquico desconocido: ${status}`); const root = await resolveProject(project); const plan = await readWorkPlan(root); const row = rows(plan).find((x) => x.unit.id === id || x.unit.work_item_id === id); if (!row) throw new Error(`Unit inexistente: ${id}`); await updateWorkItem(root, row.unit.work_item_id, { status: status === "ACTIVE" ? "IN_PROGRESS" : status }); if (status === "DONE") await archiveDoneWork({ project: root }); return readWorkPlan(root); }
