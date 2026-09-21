@@ -1,5 +1,19 @@
 # Notas de release
 
+## 5.6.0
+
+El árbol activo ahora se reconcilia contra disco de forma verificable. `work:reconcile`
+previsualiza reparaciones y sólo con `--apply` crea la jerarquía `RECOVERY-*` para
+units recuperables; JSON roto, IDs duplicados o identidades contradictorias quedan
+intactos con diagnóstico. `work:verify` exige igualdad exacta entre `queue/`,
+`work-plan.json`, los árboles de iniciativa y el índice con hashes de los bytes.
+
+Una unit que llega a `DONE` se archiva automáticamente en `.Nilo/work/history/`,
+regenera las vistas y elimina la iniciativa activa sólo cuando no quedan units. Los
+eventos pasan a `.Nilo/work/history/events/` con lectura retrocompatible durante la
+migración. `validate` distingue una reparación pendiente de corrupción bloqueante;
+los comandos de recuperación explícita requieren `--apply`.
+
 ## 5.5.3
 
 El recorrido de releases privados exige comprobar autenticación y acceso remoto
