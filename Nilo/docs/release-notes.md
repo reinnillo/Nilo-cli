@@ -1,5 +1,14 @@
 # Notas de release
 
+## 5.6.1
+
+Una unit activa puede depender de una unit histórica sólo cuando el JSON de
+historial es legible, declara el mismo ID y tiene estado `DONE`. Esa dependencia
+ya no falla falsamente como huérfana al ejecutar `upgrade`, reconciliación o
+verificación del índice. Las units archivadas siguen fuera de `queue/` e
+`index.units`; sólo validan la arista. Un archivo histórico roto, contradictorio
+o no terminal sigue rechazándose como dependencia huérfana.
+
 ## 5.6.0
 
 El árbol activo ahora se reconcilia contra disco de forma verificable. `work:reconcile`

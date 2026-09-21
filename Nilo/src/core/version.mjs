@@ -1,2 +1,2 @@
 export const PRODUCT_NAME = "nilo-cli";
-export const VERSION = "5.6.0";
+export const VERSION = "5.6.1";
