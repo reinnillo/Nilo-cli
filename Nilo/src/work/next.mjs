@@ -376,11 +376,17 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
   const claims = await listClaims(root);
   const open = items.filter((item) => item.status !== "DONE");
   const audited = open.filter(requiresCertification);
+  const byId = new Map(items.map((item) => [item.id, item]));
+  // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
+  // rechazar igual, pero `next` debe ahorrar esa ronda y ofrecer trabajo viable.
+  const blockedDependencies = new Map(open.map((item) => [item.id,
+    (item.depends_on ?? []).filter((dependency) => byId.get(dependency)?.status === "BLOCKED")]).filter(([, dependencies]) => dependencies.length));
+  const eligible = open.filter((item) => !blockedDependencies.has(item.id));
 
   // La unit activa es la que alguien reclamó: es el único estado que dice en qué
   // está trabajando esta sesión, y sobrevive a cualquier compactación.
-  const claimed = open.filter((item) => claims.some((claim) => claim.work_item_id === item.id));
-  const target = claimed[0] ?? open.find((item) => item.status !== "BLOCKED") ?? open[0] ?? null;
+  const claimed = eligible.filter((item) => claims.some((claim) => claim.work_item_id === item.id));
+  const target = claimed[0] ?? eligible.find((item) => item.status !== "BLOCKED") ?? eligible[0] ?? null;
 
   const { blockers, isolation_verified } = await blockersFor(root, audited);
 
@@ -425,12 +431,18 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
           command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
           why: target.awaiting_owner.question }
         : unitStep(target, roles, run, claim, execution);
+  } else if (blockedDependencies.size) {
+    const [dependent, dependencies] = blockedDependencies.entries().next().value;
+    step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
+      command: `nilo history --id ${dependencies[0]}`,
+      why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
   }
 
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,
     authority: "Este payload es el estado real del proyecto. Si tu contexto dice otra cosa, manda este payload.",
     active, next: step, blockers, isolation_verified,
-    open_units: open.length, awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
+    open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
+    awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
     session: contextVerdict({ contextTokens, contextLimit }),
     ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath) } }) };
 }

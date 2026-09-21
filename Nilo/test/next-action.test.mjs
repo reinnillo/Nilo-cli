@@ -51,6 +51,18 @@ test("next nombra la unit reclamada, su claim y el comando exacto siguiente", as
   assert.ok(report.next.why);
 });
 
+test("next omite una unit dependiente mientras su prerequisito está BLOCKED", async (t) => {
+  const data = await fixture("dependencia-bloqueada"); t.after(data.cleanup);
+  await updateWorkItem(data.root, "UNIT-NEXT", { status: "BLOCKED" });
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-DEPENDIENTE", goal: "Esperar el prerequisito bloqueado",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"], dependsOn: ["UNIT-NEXT"] });
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-LIBRE", goal: "Trabajo independiente viable",
+    risk: "medium", readSet: ["lib/**"], writeSet: ["lib/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const report = await nextAction({ project: data.root });
+  assert.equal(report.active.unit_id, "UNIT-LIBRE");
+  assert.deepEqual(report.blocked_dependencies, { "UNIT-DEPENDIENTE": ["UNIT-NEXT"] });
+});
+
 // El payload se reinyecta en cada turno: su tamaño es parte del contrato. Si
 // crece sin control deja de ser barato reanclar al agente y vuelve el problema.
 test("el payload cabe en un turno", async (t) => {
