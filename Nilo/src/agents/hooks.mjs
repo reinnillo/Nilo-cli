@@ -71,6 +71,7 @@ export const FLOW_COMMANDS = Object.freeze([
   "delegation:list", "knowledge:search", "knowledge:fact:list", "quality:validation:list",
   "storage:list", "storage:inspect", "usage:report", "logs:discover", "candidate:list",
   "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
+  "work:verify",
   // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
   "session:start", "delegation:add", "delegation:complete", "claim", "claim:planning", "heartbeat",
   "release", "history:record", "await:owner", "await:owner:resolve", "work:add", "work:place", "work:profile",
@@ -102,6 +103,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   "skills:approve", "skills:install", "skills:register",
   "connectors:register", "connectors:approve", "connectors:revoke",
   "work:risk", "work:migrate", "knowledge:fact:publish", "quality:validation:remove",
+  "work:reconcile", "work:archive", "history:migrate", "work:index:rebuild",
   "finding:accept-limitation",
 ]);
 

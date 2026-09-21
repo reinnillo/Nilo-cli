@@ -5,7 +5,7 @@ import { sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
-import { readWorkPlan } from "#work/work-plan";
+import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
 import { renderHandoff, selectCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
@@ -109,6 +109,12 @@ export async function validateProject(project = ".", { scope = "global-health" }
   const items = [];
   try { items.push(...await listWorkItems(root)); } catch (error) { errors.push(`queue: ${error.message}`); }
   try { await readWorkPlan(root); } catch (error) { errors.push(`work-plan: ${error.message}`); }
+  try {
+    const reconciliation = await reconcileWorkTree({ project: root });
+    if (!reconciliation.ok) errors.push(...reconciliation.diagnostics.map((entry) => `work-tree: ${entry}`));
+    else if (reconciliation.actions.length) warnings.push(`work-tree: reparación pendiente (${reconciliation.actions.map((entry) => entry.action).join(", ")})`);
+    else await verifyWorkTree({ project: root });
+  } catch (error) { errors.push(`work-tree: ${error.message}`); }
   try {
     const initiatives = await unregisteredInitiatives(root);
     errors.push(...initiatives.errors.map((error) => `initiative: ${error}`));

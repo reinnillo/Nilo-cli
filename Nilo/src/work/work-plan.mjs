@@ -293,6 +293,8 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   }
   const expectedManifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories };
   if (canonicalJson(manifest) !== canonicalJson(expectedManifest)) actions.push({ action: "synchronize-manifest", initiatives: directories });
+  try { await validateInitiativesWorkspace(root); }
+  catch (error) { actions.push({ action: "rebuild-index", reason: error.message }); }
   if (!apply) return { ok: true, applied: false, diagnostics: [], actions };
   for (const [id, tree] of trees) await writeJsonAtomic(join(paths.queue, id, "initiative.json"), { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...tree });
   await writeJsonAtomic(paths.workPlan, expectedManifest);
