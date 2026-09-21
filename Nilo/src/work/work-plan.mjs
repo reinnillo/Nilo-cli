@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
-import { unitLocations } from "#work/unit-storage";
+import { unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
@@ -206,6 +206,117 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
     if (unit.status !== entry.item.status) throw new Error(`estado desactualizado en el índice: ${entry.id}`);
   }
   return { ok: true, units: actual.size };
+}
+
+const RECOVERY_TITLES = Object.freeze({ phase: "Recuperación pendiente de reclasificación", session: "Recuperación pendiente de reclasificación", block: "Recuperación pendiente de reclasificación" });
+
+function recoveryBranch(initiativeId, items) {
+  const phase = `${initiativeId}-RECOVERY-PHASE`; const session = `${initiativeId}-RECOVERY-SESSION`; const block = `${initiativeId}-RECOVERY-BLOCK`;
+  const units = items.map((item) => ({ id: `NODE-${item.id}`, title: item.goal ?? item.id, status: unitStatus(item.status ?? "READY"), work_item_id: item.id }));
+  return { id: phase, title: RECOVERY_TITLES.phase, status: derive([{ status: derive([{ status: derive(units) }]) }]), sessions: [{ id: session, title: RECOVERY_TITLES.session, status: derive([{ status: derive(units) }]), blocks: [{ id: block, title: RECOVERY_TITLES.block, status: derive(units), units }] }] };
+}
+
+function treeReferences(tree) {
+  const seen = new Map();
+  for (const phase of tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) for (const unit of block.units ?? []) {
+    if (typeof unit?.work_item_id !== "string") throw new Error("WORK-TREE-INVALID-REFERENCE: una referencia de unit no tiene work_item_id");
+    if (seen.has(unit.work_item_id)) throw new Error(`WORK-TREE-DUPLICATE-UNIT: ${unit.work_item_id}`);
+    seen.set(unit.work_item_id, unit);
+  }
+  return seen;
+}
+
+function normalizeTreeStatus(tree, items) {
+  for (const phase of tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
+    for (const unit of block.units ?? []) unit.status = unitStatus(items.get(unit.work_item_id)?.status ?? unit.status ?? "READY");
+    block.status = derive(block.units ?? []);
+    session.status = derive(session.blocks ?? []);
+    phase.status = derive(phase.sessions ?? []);
+  }
+  tree.status = derive(tree.phases ?? []);
+  return tree;
+}
+
+async function queueDirectories(paths) {
+  if (!(await exists(paths.queue))) return [];
+  return (await readdir(paths.queue, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+}
+
+async function readableQueueUnits(root) {
+  const entries = []; const diagnostics = [];
+  for (const file of await unitFiles(root)) {
+    try {
+      const item = JSON.parse(await readFile(file.path, "utf8"));
+      if (!ID.test(item?.id ?? "")) throw new Error("id ausente o inválido");
+      entries.push({ ...file, item });
+    } catch (error) { diagnostics.push(`WORK-QUEUE-INVALID-JSON: ${file.path}: ${error.message}`); }
+  }
+  const duplicates = entries.filter((entry, index) => entries.findIndex((other) => other.item.id === entry.item.id) !== index);
+  for (const entry of duplicates) diagnostics.push(`WORK-QUEUE-DUPLICATE-ID: ${entry.item.id}`);
+  return { entries, diagnostics: [...new Set(diagnostics)] };
+}
+
+/**
+ * Reconciliación nativa del árbol activo. El preview jamás escribe; --apply
+ * sólo rellena árboles/manifest recuperables y nunca intenta escoger entre
+ * identidades contradictorias.
+ */
+export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
+  const root = await resolveProject(project); const paths = harnessPaths(root); const diagnostics = [];
+  const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root); diagnostics.push(...scan.diagnostics);
+  for (const id of directories) if (!ID.test(id)) diagnostics.push(`WORK-QUEUE-INVALID-INITIATIVE-ID: ${id}`);
+  const byInitiative = new Map(directories.map((id) => [id, []]));
+  for (const entry of scan.entries) byInitiative.get(entry.initiative_id)?.push(entry.item);
+  let manifest = null;
+  try { manifest = JSON.parse(await readFile(paths.workPlan, "utf8")); }
+  catch (error) { diagnostics.push(`WORK-PLAN-INVALID-JSON: ${error.message}`); }
+  if (manifest && (manifest.$schema !== "../schema/work-plan.schema.json" || !MANIFEST_VERSIONS.has(manifest.schema_version) || !Array.isArray(manifest.initiatives))) diagnostics.push("WORK-PLAN-INVALID-SHAPE");
+  const trees = new Map();
+  for (const id of directories) {
+    const path = join(paths.queue, id, "initiative.json");
+    if (!(await exists(path))) { trees.set(id, null); continue; }
+    try {
+      const tree = JSON.parse(await readFile(path, "utf8"));
+      if (tree.id !== id) throw new Error(`identidad ${tree.id ?? "ausente"} contradice directorio ${id}`);
+      treeReferences(tree); trees.set(id, tree);
+    } catch (error) { diagnostics.push(`WORK-TREE-AMBIGUOUS: ${id}: ${error.message}`); }
+  }
+  if (diagnostics.length) return { ok: false, applied: false, diagnostics: diagnostics.sort(), actions: [] };
+  const actions = [];
+  for (const id of directories) {
+    const items = byInitiative.get(id) ?? []; let tree = trees.get(id);
+    if (!tree) { tree = { id, title: `Iniciativa ${id}`, status: "READY", phases: [] }; actions.push({ action: "create-tree", initiative_id: id }); }
+    const present = treeReferences(tree);
+    const missing = items.filter((item) => !present.has(item.id));
+    if (missing.length) { tree.phases = [...(tree.phases ?? []), recoveryBranch(id, missing)]; actions.push({ action: "recover-units", initiative_id: id, units: missing.map((item) => item.id) }); }
+    normalizeTreeStatus(tree, new Map(items.map((item) => [item.id, item]))); trees.set(id, tree);
+  }
+  const expectedManifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories };
+  if (canonicalJson(manifest) !== canonicalJson(expectedManifest)) actions.push({ action: "synchronize-manifest", initiatives: directories });
+  if (!apply) return { ok: true, applied: false, diagnostics: [], actions };
+  for (const [id, tree] of trees) await writeJsonAtomic(join(paths.queue, id, "initiative.json"), { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...tree });
+  await writeJsonAtomic(paths.workPlan, expectedManifest);
+  const index = await generateWorkIndex(root);
+  await verifyWorkTree({ project: root });
+  return { ok: true, applied: true, diagnostics: [], actions, index };
+}
+
+/** Verificación estricta de la representación persistida, no de objetos en memoria. */
+export async function verifyWorkTree({ project = "." } = {}) {
+  const root = await resolveProject(project); const paths = harnessPaths(root); const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root);
+  if (scan.diagnostics.length) throw new Error(scan.diagnostics.sort()[0]);
+  const manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
+  if (manifest.schema_version !== "3.0.0" || canonicalJson(manifest.initiatives) !== canonicalJson(directories)) throw new Error("WORK-PLAN-QUEUE-MISMATCH");
+  const expected = new Set(scan.entries.map((entry) => entry.item.id));
+  for (const id of directories) {
+    const tree = JSON.parse(await readFile(join(paths.queue, id, "initiative.json"), "utf8"));
+    if (tree.id !== id) throw new Error(`WORK-TREE-IDENTITY-MISMATCH: ${id}`);
+    const refs = treeReferences(tree);
+    const local = scan.entries.filter((entry) => entry.initiative_id === id).map((entry) => entry.item.id);
+    if (refs.size !== local.length || local.some((unitId) => !refs.has(unitId))) throw new Error(`WORK-TREE-UNIT-MISMATCH: ${id}`);
+  }
+  await validateInitiativesWorkspace(root);
+  return { ok: true, initiatives: directories.length, units: expected.size };
 }
 
 const MANIFEST_VERSIONS = new Set(["2.0.0", "3.0.0"]);

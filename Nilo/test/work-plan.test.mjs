@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, mkdtemp, mkdir, rename, rm, readFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, rename, rm, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, reviewWorkItems } from "#work/work-items";
-import { migrateWorkPlan, readWorkPlan, searchWork, setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
+import { migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
@@ -69,4 +69,32 @@ test("estado del padre se deriva de sus hijos y persiste sólo en la unit", asyn
   assert.equal(plan.initiatives[0].status, "DONE");
   const found = await searchWork({ project: data.root, query: "Primera" });
   assert.equal(found.matches[0].id, "UNIT-ONE");
+});
+
+test("reconciliation recovers only verifiable hierarchy and is idempotent", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const work = join(data.root, ".Nilo", "work");
+  await unlink(join(work, "queue", "FIXTURE", "initiative.json"));
+  await writeFile(join(work, "work-plan.json"), `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: ["GHOST"] }, null, 2)}\n`);
+  const before = await reconcileWorkTree({ project: data.root });
+  assert.equal(before.applied, false);
+  assert.ok(before.actions.some((action) => action.action === "create-tree"));
+  assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["GHOST"]);
+  const repaired = await reconcileWorkTree({ project: data.root, apply: true });
+  assert.ok(repaired.actions.some((action) => action.action === "recover-units"));
+  assert.equal((await verifyWorkTree({ project: data.root })).units, 2);
+  const tree = JSON.parse(await readFile(join(work, "queue", "FIXTURE", "initiative.json"), "utf8"));
+  assert.equal(tree.phases[0].id, "FIXTURE-RECOVERY-PHASE");
+  assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["FIXTURE"]);
+  assert.deepEqual((await reconcileWorkTree({ project: data.root })).actions, []);
+});
+
+test("reconciliation preserves broken JSON instead of guessing", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const broken = join(data.root, ".Nilo", "work", "queue", "FIXTURE", "initiative.json");
+  await writeFile(broken, "{ no-json");
+  const result = await reconcileWorkTree({ project: data.root, apply: true });
+  assert.equal(result.applied, false);
+  assert.match(result.diagnostics.join("\n"), /WORK-TREE-AMBIGUOUS/);
+  assert.equal(await readFile(broken, "utf8"), "{ no-json");
 });
