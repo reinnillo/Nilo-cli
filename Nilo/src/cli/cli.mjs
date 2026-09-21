@@ -41,7 +41,7 @@ import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
-import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
@@ -260,6 +260,7 @@ Uso:
   nilo code:run:show --id ID [--project PATH]
   nilo code:run:brief --id ID [--project PATH]
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
+  nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
   nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
   nilo code:run:debug:open --id ID [--project PATH]
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
@@ -1090,6 +1091,12 @@ export async function runCli(args) {
       claimId: options.claimId, delegationId: options.delegationId,
       model: options.model, response: response.value, cliInputPaths: [response.relativePath],
       base: options.base, head: options.head }));
+    return;
+  }
+
+  if (command === "code:run:recover") {
+    printJson(await recoverCodeRun({ project: options.project, id: options.id, agentId: options.agentId,
+      claimId: options.claimId, delegationId: options.delegationId, reason: options.reason }));
     return;
   }
 

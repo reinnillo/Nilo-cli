@@ -384,6 +384,31 @@ export async function readCodeRunLog(project = ".", id) {
   return (await readFile(path, "utf8")).split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
 }
 
+/**
+ * Recupera una ronda DEVELOPING cuyo claim original ya se liberó o venció.
+ * No cambia la entrega ni una ronda registrada: deja una transición auditable
+ * que ata el run al claim y la delegación vivos del developer sustituto.
+ */
+export async function recoverCodeRun({ project = ".", id, agentId, claimId, delegationId, reason } = {}) {
+  if (!usefulText(reason, 8)) throw new Error("CODE-RUN-RECOVERY-REASON-REQUIRED: explica por qué se reasigna la ronda");
+  return mutateRun(project, id, async ({ root, paths, document, log }) => {
+    assertState(document, "DEVELOPING", "recoverCodeRun");
+    const { item } = await getWorkItem(root, document.unit_id);
+    const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId,
+      assignedRole: item.assigned_role, requireClaimOwner: true });
+    const previous = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING");
+    const at = new Date().toISOString();
+    document.recoveries ??= [];
+    document.recoveries.push({ at, round: document.round, reason: reason.trim(), previous_developing_transition: previous ?? null,
+      replacement: actor });
+    document.transitions.push({ from: "DEVELOPING", to: "DEVELOPING", event: "recover", actor: agentId,
+      reason: `claim/delegación reasignados: ${reason.trim()}`, at });
+    document.updated_at = at;
+    log({ event: "recover", agent: "developer", agentId, result: "REASSIGNED" });
+    return document;
+  });
+}
+
 /** Ficheros reales que la unit autoriza a leer, sin runtime del arnés ni dependencias. */
 async function allowedReadFiles(root, patterns, limit = MAX_READ_FILES) {
   const matches = [];

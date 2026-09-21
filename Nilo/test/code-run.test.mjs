@@ -13,7 +13,7 @@ import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { readHistory, recordHistory } from "#work/history";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
-  recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, redactSecrets, startCodeRun,
+  recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun,
 } from "#execution/code-run";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { createFinding } from "#governance/findings";
@@ -168,6 +168,24 @@ async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runI
   }
   return startCodeRun({ project, workItemId: unit.id, maxRounds, runId });
 }
+
+test("recover reasigna una ronda developing al claim nuevo y conserva evidencia", async (t) => {
+  const data = await fixture("recover-developer"); t.after(data.cleanup);
+  await startPersistedCodeRun({ project: data.root });
+  const initial = await actorBinding(data.root, unidad().id, "dev-inicial", "developer");
+  await releaseClaim({ project: data.root, id: unidad().id, claimId: initial.claimId, owner: "dev-inicial" });
+  const replacement = await actorBinding(data.root, unidad().id, "dev-nuevo", "developer");
+  const recovered = await recoverCodeRun({ project: data.root, id: unidad().id, agentId: "dev-nuevo",
+    claimId: replacement.claimId, delegationId: replacement.delegationId, reason: "el claim inicial fue liberado antes de registrar la entrega" });
+  assert.equal(recovered.state, "DEVELOPING");
+  assert.equal(recovered.recoveries.at(-1).replacement.agent_id, "dev-nuevo");
+  const response = { summary: "entrega recuperada sin cambios de alcance", files_changed: [], assumptions: [],
+    direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v20", stderr: "" }],
+    started_at: new Date().toISOString(), finished_at: new Date().toISOString() };
+  await rawRecordDeveloperRound({ project: data.root, id: unidad().id, agentId: "dev-nuevo", claimId: replacement.claimId,
+    delegationId: replacement.delegationId, response });
+  assert.equal((await readCodeRun(data.root, unidad().id)).state, "AUDITING");
+});
 
 function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "" } = {}) {
   const calls = [];
