@@ -96,10 +96,28 @@ async function hierarchyRows(paths, items) {
   return [];
 }
 
-function detectCycles(entries) {
-  const ids = new Set(entries.map((entry) => entry.id)); const visiting = new Set(); const visited = new Set();
-  const walk = (id) => { if (visiting.has(id)) throw new Error(`ciclo de dependencias: ${id}`); if (visited.has(id)) return; visiting.add(id); const entry = entries.find((x) => x.id === id); for (const next of entry.item.depends_on ?? []) { if (!ids.has(next)) throw new Error(`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
-  for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!ids.has(relation.work_item_id)) throw new Error(`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
+async function archivedTerminalIds(paths) {
+  const history = join(paths.work, "history"); const ids = new Set();
+  if (!(await exists(history))) return ids;
+  for (const initiative of await readdir(history, { withFileTypes: true })) {
+    if (!initiative.isDirectory() || initiative.name === "events") continue;
+    const units = join(history, initiative.name, "units");
+    if (!(await exists(units))) continue;
+    for (const name of (await readdir(units)).filter((entry) => entry.endsWith(".json"))) {
+      try {
+        const item = JSON.parse(await readFile(join(units, name), "utf8"));
+        if (ID.test(item?.id ?? "") && item.status === "DONE") ids.add(item.id);
+      } catch { /* un archivo histórico ilegible no concede una dependencia */ }
+    }
+  }
+  return ids;
+}
+
+function detectCycles(entries, terminalIds = new Set()) {
+  const ids = new Set(entries.map((entry) => entry.id)); const byId = new Map(entries.map((entry) => [entry.id, entry])); const visiting = new Set(); const visited = new Set();
+  const known = (id) => ids.has(id) || terminalIds.has(id);
+  const walk = (id) => { if (terminalIds.has(id)) return; if (visiting.has(id)) throw new Error(`ciclo de dependencias: ${id}`); if (visited.has(id)) return; visiting.add(id); const entry = byId.get(id); for (const next of entry.item.depends_on ?? []) { if (!known(next)) throw new Error(`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
+  for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!known(relation.work_item_id)) throw new Error(`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
 }
 
 /**
@@ -112,7 +130,7 @@ function detectCycles(entries) {
  */
 export async function buildInitiativesWorkspace(project = ".", snapshot = null) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
-  detectCycles(queue.entries);
+  detectCycles(queue.entries, await archivedTerminalIds(paths));
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item))).map((row) => [row.unit.work_item_id, row]));
   const files = []; const units = [];
   for (const entry of queue.entries) {
@@ -180,7 +198,7 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
   const root = await resolveProject(project); const paths = harnessPaths(root); const expected = snapshot ?? await snapshotQueue(root); const index = JSON.parse(await readFile(paths.workIndex, "utf8"));
   const source = new Set(expected.entries.map((entry) => entry.id)); const actual = new Set(Object.keys(index.units ?? {}));
   if (source.size !== actual.size || [...source].some((id) => !actual.has(id))) throw new Error("work index no tiene igualdad exacta con queue");
-  detectCycles(expected.entries);
+  detectCycles(expected.entries, await archivedTerminalIds(paths));
   const expectedEdges = expected.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]);
   if (canonicalJson(index.edges) !== canonicalJson(expectedEdges)) throw new Error("work index tiene edges distintos a queue");
   const maps = ["initiatives", "phases", "sessions", "blocks"];

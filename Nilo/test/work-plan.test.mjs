@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, reviewWorkItems } from "#work/work-items";
-import { migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { migrateHistoryEvents, readHistory } from "#work/history";
 import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
@@ -108,4 +108,29 @@ test("history events migrate with legacy read fallback", async (t) => {
   assert.deepEqual((await migrateHistoryEvents(data.root)).moved, ["UNIT-ONE.json"]);
   assert.equal((await readHistory(data.root, "UNIT-ONE")).work_item_id, "UNIT-ONE");
   assert.equal(await readFile(join(data.root, ".Nilo", "work", "history", "events", "UNIT-ONE.json"), "utf8"), `${JSON.stringify({ work_item_id: "UNIT-ONE", events: [] })}\n`);
+});
+
+test("active work may depend on a verified DONE unit in history", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await setHierarchicalStatus({ project: data.root, id: "UNIT-ONE", status: "DONE" });
+  const activePath = join(data.root, ".Nilo", "work", "queue", "FIXTURE", "units", "unit-two.json");
+  const active = JSON.parse(await readFile(activePath, "utf8"));
+  active.depends_on = ["UNIT-ONE"];
+  await writeFile(activePath, `${JSON.stringify(active, null, 2)}\n`);
+  const index = await generateWorkIndex(data.root);
+  assert.deepEqual(Object.keys(index.units), ["UNIT-TWO"]);
+  assert.deepEqual(index.edges, [{ from: "UNIT-TWO", to: "UNIT-ONE", type: "DEPENDS_ON" }]);
+  assert.equal((await verifyWorkTree({ project: data.root })).units, 1);
+});
+
+test("history only satisfies dependencies for readable terminal units", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const activePath = join(data.root, ".Nilo", "work", "queue", "FIXTURE", "units", "unit-two.json");
+  const active = JSON.parse(await readFile(activePath, "utf8"));
+  active.depends_on = ["UNIT-GHOST"];
+  await writeFile(activePath, `${JSON.stringify(active, null, 2)}\n`);
+  const historyUnits = join(data.root, ".Nilo", "work", "history", "FIXTURE", "units");
+  await mkdir(historyUnits, { recursive: true });
+  await writeFile(join(historyUnits, "ghost.json"), "{ broken");
+  await assert.rejects(generateWorkIndex(data.root), /depends_on huérfano: UNIT-TWO -> UNIT-GHOST/);
 });
