@@ -236,11 +236,17 @@ async function requireRoundActor(paths, { unitId, agentId, role, claimId, delega
   }
   const claim = await readJson(join(paths.claims, `${unitId}.json`)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
-    throw new Error("CODE-RUN-ACTOR-CLAIM-INACTIVE");
+    const recovery = role === "developer"
+      ? `; recupera la ronda con nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
+      : "";
+    throw new Error(`CODE-RUN-ACTOR-CLAIM-INACTIVE${recovery}`);
   }
   if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole
     || (requireClaimOwner && claim.owner !== agentId)) {
-    throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH");
+    const recovery = role === "developer"
+      ? `; si el claim anterior fue liberado, usa nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
+      : "";
+    throw new Error(`CODE-RUN-ACTOR-CLAIM-MISMATCH${recovery}`);
   }
   const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
   if (!delegation || delegation.status !== "DISPATCHED") throw new Error("CODE-RUN-ACTOR-DELEGATION-INACTIVE");
