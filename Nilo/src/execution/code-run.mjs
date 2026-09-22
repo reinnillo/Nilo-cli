@@ -15,6 +15,7 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { externalMountDiagnostics } from "#execution/mount-scope";
+import { requiresCertification } from "#agents/role-requirements";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -1354,6 +1355,18 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId,
       assignedRole: item.assigned_role, claimRole: "debugger", requireClaimOwner: true });
+    // `COMPLETED` deja la unit en AWAITING_ORCHESTRATOR, y `close` le exige un
+    // recibo que sólo se firma tras un PASS o tras el carril INFRASTRUCTURE. Fuera
+    // de ese carril el run quedaría cerrado sin forma de certificarse: se rechaza
+    // antes de escribir la vuelta y se señala la salida que sí la tiene.
+    const recoveryClass = document.escalation?.recovery?.class ?? null;
+    if (outcome === "COMPLETED" && requiresCertification(item) && recoveryClass !== "INFRASTRUCTURE") {
+      throw new Error(`CODE-DEBUG-COMPLETED-UNCERTIFIABLE: ${document.unit_id} escaló por ${recoveryClass ?? "una clase sin registrar"}; `
+        + "cerrar con COMPLETED la dejaría sin ruta al audit receipt que close exige. Usa --outcome AUDITING para reabrir la "
+        + "auditoría sobre el diff corregido, o FAILED si no hay corrección. Si la causa es del entorno (un mount externo que "
+        + "falta), configúralo antes con nilo quality:runner:configure --image REFERENCIA --extra-mount RUTA:read-write --apply "
+        + "y reaudita con AUDITING");
+    }
     const entry = {
       index: document.debug_rounds.length + 1,
       agent_id: agentId,

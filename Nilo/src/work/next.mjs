@@ -11,7 +11,7 @@ import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { decisionRecorded } from "#execution/failure-taxonomy";
 import { resolveExecutionRoute } from "#work/execution-profile";
-import { externalMountDiagnostics } from "#execution/mount-scope";
+import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -184,7 +184,7 @@ function recoveryStep(run, unitId, claim, item) {
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, execution, item = null) {
+function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = []) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -226,6 +226,17 @@ function codeRunStep(run, unitId, claim, execution, item = null) {
     const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item) : null;
     if (recovered) return recovered;
     const recovery = run.escalation?.recovery;
+    // Un run escalado antes de 5.11.0 por un mount que falta quedó como fallo
+    // repetido y no se reclasifica. Reauditar sin el mount repite el síntoma: la
+    // configuración va antes que cualquier vuelta del debugger.
+    const unitDeficits = mountDeficits.filter((entry) => entry.unit_id === unitId);
+    if (recovery?.class !== "INFRASTRUCTURE" && unitDeficits.length) {
+      return { do: "Configurar el mount externo que falta antes de volver a auditar",
+        command: `nilo quality:runner:configure --image REPO@sha256:DIGEST ${unitDeficits.map(mountFlagFor).join(" ")} --apply`,
+        why: `code:run está en ${run.state} por ${recovery?.class ?? "un fallo"}, pero la superficie de la unit no está montada en el runner `
+          + `(${unitDeficits.map((entry) => `${entry.code} ${entry.path}`).join("; ")}); con el mount, `
+          + `nilo code:run:debug --id ${unitId} --outcome AUDITING reabre la auditoría` };
+    }
     const motivo = recovery ? `; motivo: ${recovery.class} (${recovery.route}): ${recovery.reason}` : "";
     // El debugger trabaja con su propio claim: el del auditor no le sirve, y
     // decir "abre la depuración" sin decir eso deja al orquestador delegando
@@ -240,9 +251,11 @@ function codeRunStep(run, unitId, claim, execution, item = null) {
         command: `nilo code:run:debug:open --id ${unitId}`,
         why: "el dossier de escalación ya existe y el claim de debugger está vivo" };
     }
+    const certifiable = recovery?.class === "INFRASTRUCTURE" || (item && !requiresCertification(item));
     return { do: "Delegar el diagnóstico y registrarlo",
-      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED`,
-      why: "code:run está en DEBUGGING con la tarea abierta" };
+      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome ${certifiable ? "AUDITING|FAILED|COMPLETED" : "AUDITING|FAILED"}`,
+      why: `code:run está en DEBUGGING con la tarea abierta${certifiable ? ""
+        : "; COMPLETED no aplica: fuera del carril INFRASTRUCTURE dejaría la unit sin audit receipt posible, AUDITING reabre la auditoría"}` };
   }
   if (run.state === "COMPLETED") {
     // El certificado que `close` exige sólo lo puede firmar el auditor que dio el
@@ -261,8 +274,8 @@ function codeRunStep(run, unitId, claim, execution, item = null) {
     why: `code:run está en ${run.state}` };
 }
 
-function unitStep(item, roles, run, claim, execution) {
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item);
+function unitStep(item, roles, run, claim, execution, mountDeficits = []) {
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits);
   if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id, claim, execution, item);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo o pedir la decisión al propietario",
@@ -445,7 +458,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
         ? { do: "Esperar la decisión del propietario, ya planteada",
           command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
           why: target.awaiting_owner.question }
-        : unitStep(target, roles, run, claim, execution);
+        : unitStep(target, roles, run, claim, execution, mountDeficits);
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,

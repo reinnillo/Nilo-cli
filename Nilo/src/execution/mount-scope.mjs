@@ -57,6 +57,11 @@ export function mountScopeDeficits(root, config, items) {
   return deficits;
 }
 
+/** `--extra-mount` que cubriría el déficit; la ruta es la parte estática del patrón. */
+export function mountFlagFor(deficit) {
+  return `--extra-mount ${staticPath(deficit.path)}:${deficit.mode === "write" ? "read-write" : "read-only"}`;
+}
+
 export async function externalMountDiagnostics(root, items) {
   return mountScopeDeficits(root, await readHarnessConfig(root), items);
 }

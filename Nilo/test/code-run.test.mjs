@@ -11,7 +11,7 @@ import { candidate } from "#core/git";
 import { sha256 } from "#core/json";
 import { claimWorkItem, heartbeatClaim, releaseClaim, requireExecutionClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
-import { readHistory, recordHistory } from "#work/history";
+import { auditorCertificationWindow, readHistory, recordHistory } from "#work/history";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun,
@@ -2115,4 +2115,70 @@ test("con el mount completo el mismo FAIL sigue local y luego repetido, y un PAS
   assert.equal(pass.rounds[0].audit.result, "PASS");
   assert.equal(pass.rounds[0].audit.classification, null);
   assert.equal("mount_scope_deficits" in pass.rounds[0].audit, false);
+});
+
+const diagnostico = { cause: "El helper no exporta normalizar y la suite lo importa", minimal_reproduction: "node --test test/helper.test.mjs importa undefined",
+  proposed_change: "exportar normalizar desde src/fix.mjs y repetir la auditoría" };
+
+test("un REPEATED_FAILURE rechaza COMPLETED sin escribir y AUDITING reabre la certificación normal", async (t) => {
+  const data = await fixture("debug-completed-incertificable"); t.after(data.cleanup);
+  const { id } = await escalar(data.root, { maxRounds: 2 });
+  assert.equal((await readCodeRun(data.root, id)).escalation.recovery.class, "REPEATED_FAILURE");
+  await soltarAuditor(data, id);
+  await openDebuggingTask({ project: data.root, id });
+  await claimWorkItem({ project: data.root, id, owner: "dbg-1", role: "debugger", ttlSeconds: 900 });
+  const paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, /--outcome AUDITING\|FAILED$/, "next no ofrece COMPLETED fuera del carril INFRASTRUCTURE");
+  assert.match(paso.why, /COMPLETED no aplica/);
+
+  await assert.rejects(recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "COMPLETED", diagnosis: diagnostico }),
+    /CODE-DEBUG-COMPLETED-UNCERTIFIABLE: .*REPEATED_FAILURE.*--outcome AUDITING/);
+  const intacto = await readCodeRun(data.root, id);
+  assert.equal(intacto.state, "DEBUGGING");
+  assert.equal(intacto.debug_rounds.length, 0, "el rechazo no escribe la vuelta");
+  assert.equal(intacto.transitions.at(-1).event, "open-debug", "ni la transición");
+
+  await writeFile(join(data.root, "src", "fix.mjs"), "export const normalizar = (p) => p;\n", "utf8");
+  const reabierto = await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis: diagnostico });
+  assert.equal(reabierto.state, "AUDITING");
+  await releaseClaim({ project: data.root, id, claimId: "claim-debugger", owner: "dbg-1" });
+  const cerrado = await auditRound({ project: data.root, id, agentId: "aud-2", checkResults: [aprobado()], runCommand: ejecutorFalso() });
+  assert.equal(cerrado.state, "COMPLETED");
+  const ventana = await auditorCertificationWindow(data.root, id, "aud-2");
+  assert.deepEqual([ventana.ok, ventana.source], [true, "code-run-audit-pass"]);
+});
+
+test("el carril INFRASTRUCTURE sigue ofreciendo COMPLETED al debugger", async (t) => {
+  const data = await fixture("debug-completed-infra"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(data, inicial.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }) });
+  await soltarAuditor(data, inicial.unit_id);
+  await openDebuggingTask({ project: data.root, id: inicial.unit_id });
+  await claimWorkItem({ project: data.root, id: inicial.unit_id, owner: "dbg-1", role: "debugger", ttlSeconds: 900 });
+  assert.match((await nextAction({ project: data.root })).next.command, /--outcome AUDITING\|FAILED\|COMPLETED$/);
+  const hecho = await recordDebuggerRound({ project: data.root, id: inicial.unit_id, agentId: "dbg-1", outcome: "COMPLETED", diagnosis: diagnostico });
+  assert.equal(hecho.state, "COMPLETED");
+});
+
+test("un REPEATED_FAILURE con un mount externo que falta antepone la configuración en next", async (t) => {
+  const data = await fixture("repetido-sin-mount"); t.after(data.cleanup);
+  const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: false }] });
+  for (const ronda of [1, 2]) {
+    await entregar(data.root, inicial.unit_id, [`src/feature${ronda}.mjs`]);
+    await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
+  }
+  const escalado = await readCodeRun(data.root, inicial.unit_id);
+  assert.equal(escalado.escalation.recovery.class, "REPEATED_FAILURE");
+  // Como el run del informe: persistido como fallo repetido, y el mount no está.
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.extra_mounts = [];
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+  await soltarAuditor(data, inicial.unit_id);
+  await claimWorkItem({ project: data.root, id: inicial.unit_id, owner: "dbg-1", role: "debugger", ttlSeconds: 900 });
+  const paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, /^nilo quality:runner:configure .*--extra-mount \.\.\/core-data-service\/database:read-write --apply$/);
+  assert.match(paso.why, /REPEATED_FAILURE.*EXTERNAL-MOUNT-REQUIRED \.\.\/core-data-service\/database\/\*\*.*--outcome AUDITING/);
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).escalation.recovery.class, "REPEATED_FAILURE", "no se reclasifica");
 });
