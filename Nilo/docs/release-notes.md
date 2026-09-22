@@ -1,5 +1,17 @@
 # Notas de release
 
+## 5.8.0
+
+`nilo harness:feedback:publish` permite enviar un borrador local al tracker fijo
+del producto tras verificar el remoto GitHub del consumidor y la autenticación
+de GitHub CLI. El informe conserva la clasificación de contenido no confiable,
+redacta secretos y persiste un recibo local para evitar duplicados.
+
+La creación del issue ya no depende de que exista el label opcional
+`nilo-feedback`: se crea primero el issue y se intenta etiquetar después sin
+convertir en fallo una publicación lograda. Si GitHub rechaza la creación, el
+mensaje conserva una causa saneada y acotada.
+
 ## 5.7.0
 
 El runner Docker admite repositorios hermanos sólo cuando se declaran como

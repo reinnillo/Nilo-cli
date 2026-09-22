@@ -1,9 +1,18 @@
-# Nilo 5.7.0
+# Nilo 5.8.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.
+
+## Feedback de instalaciones consumidoras
+
+`nilo harness:feedback` conserva un borrador local marcado como evidencia no
+confiable. `nilo harness:feedback:publish --id FB-...` publica ese borrador en
+el tracker fijo del producto sólo después de validar el remoto `origin` GitHub
+del consumidor y la autenticación de GitHub CLI. El issue se crea aun si el
+label opcional `nilo-feedback` no existe; el etiquetado se intenta después y no
+invalida una publicación ya confirmada.
 
 ## PostgreSQL efímero para integración
 
