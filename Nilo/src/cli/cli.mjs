@@ -33,7 +33,7 @@ import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKno
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
-import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, runExecutionProposal } from "#execution/execution";
+import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, rebindExecutionApproval, runExecutionProposal } from "#execution/execution";
 import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "#agents/connectors";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
@@ -227,6 +227,8 @@ Uso:
   nilo execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
     --apply
     (la approval nunca sobrevive a su proposal: hereda su expires_at)
+  nilo execution:rebind --proposal PATH --approval PATH --claim-id UUID --owner OWNER
+    --approved-by OWNER --reason TEXT --apply
   nilo execution:run --proposal PATH --approval PATH --apply
   nilo execution:doctor [--project PATH]
   nilo test:postgres:provision --id ID --claim-id UUID --owner OWNER [--image IMAGE] [--ttl SECONDS] --apply
@@ -974,6 +976,7 @@ export async function runCli(args) {
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "execution:plan") { printJson(await createExecutionProposal(options)); return; }
   if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }
+  if (command === "execution:rebind") { printJson(await rebindExecutionApproval(options)); return; }
   if (command === "execution:run") { printJson(await runExecutionProposal(options)); return; }
   if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "test:postgres:provision") { printJson(await provisionPostgres({ project: options.project, id: options.id, claimId: options.claimId, owner: options.owner, image: options.image, ttlSeconds: options.ttlSeconds, apply: options.apply })); return; }

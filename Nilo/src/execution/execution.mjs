@@ -547,7 +547,7 @@ export async function createExecutionProposal({ project = ".", workItemId, comma
   executionClass = "local", connectorId, operationId, target, testServiceLeaseId } = {}) {
   const root = await resolveProject(project);
   if (!workItemId?.trim()) throw new Error("execution:plan requiere --work-item-id");
-  await requireExecutionClaim(root, workItemId, { claimId, owner });
+  const { claim } = await requireExecutionClaim(root, workItemId, { claimId, owner });
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > 86400) throw new Error("expires-in debe estar entre 60 y 86400");
   const operation = await operationFromCommand(root, "command", command, { cwd, network_policy: networkPolicy,
     network_allowlist: networkAllowlist, environment_allowlist: environmentAllowlist,
@@ -567,7 +567,7 @@ export async function createExecutionProposal({ project = ".", workItemId, comma
   if (executionClass === "release") operation.release_binding = releaseBinding(root, operation, candidateBinding);
   const createdAt = new Date();
   const body = { schema_version: "2.0.0", proposal_id: randomUUID(), project: root, work_item_id: workItemId,
-    candidate: candidateBinding, claim_id: claimId, owner, operation, created_at: createdAt.toISOString(),
+    candidate: candidateBinding, claim_id: claimId, owner, claim_role: claim.role, operation, created_at: createdAt.toISOString(),
     expires_at: new Date(createdAt.getTime() + expiresInSeconds * 1000).toISOString(), status: "PROPOSED" };
   const proposal = { ...body, proposal_sha256: sha256(body) };
   const paths = executionPaths(root);
@@ -620,6 +620,60 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
 function verifyApprovalHash(approval) {
   const { approval_sha256, ...body } = approval;
   if (sha256(body) !== approval_sha256) throw new Error("execution approval modificada");
+}
+
+/**
+ * Reata una autorización humana viva a la identidad vigente equivalente.
+ *
+ * La aprobación no se vuelve transferible: sólo cambia el binding de claim
+ * dentro de la misma proposal, con el mismo aprobador humano confirmándolo.
+ * Cualquier fallo entre ambos documentos deja hashes que no coinciden y por
+ * tanto falla cerrado al ejecutar.
+ */
+export async function rebindExecutionApproval({ project = ".", proposal, approval, claimId, owner,
+  approvedBy, reason, apply = false } = {}) {
+  if (!proposal) throw new Error("execution:rebind requiere --proposal");
+  if (!approval) throw new Error("execution:rebind requiere --approval");
+  if (!approvedBy?.trim()) throw new Error("execution:rebind requiere --approved-by");
+  if (!reason?.trim() || reason.trim().length < 8) throw new Error("EXECUTION-REBIND-REASON-REQUIRED");
+  const root = await resolveProject(project);
+  const proposalPath = underRoot(root, safeRelativePath(proposal, "proposal"));
+  const approvalPath = underRoot(root, safeRelativePath(approval, "approval"));
+  const lock = await acquireApprovalLock(approvalPath);
+  try {
+    const [proposalValue, approvalValue] = await Promise.all([readJson(proposalPath), readJson(approvalPath)]);
+    verifyProposalHash(proposalValue); verifyApprovalHash(approvalValue);
+    if (proposalValue.project !== root) throw new Error("EXECUTION-PROJECT-MISMATCH");
+    if (approvalValue.proposal_sha256 !== proposalValue.proposal_sha256) throw new Error("approval no corresponde a proposal");
+    // Los documentos anteriores a este contrato no fijaban el rol. Reatarlos
+    // convertiría una laguna de versión en una transferencia de autoridad.
+    if (typeof proposalValue.claim_role !== "string" || !proposalValue.claim_role) throw new Error("EXECUTION-REBIND-ROLE-BINDING-REQUIRED");
+    if (approvalValue.status !== "APPROVED" || approvalValue.used_at) await rejectOrReconcileApproval(approvalPath, approvalValue, "approval");
+    if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()
+      || !Number.isFinite(Date.parse(approvalValue.expires_at)) || Date.parse(approvalValue.expires_at) <= Date.now()) throw new Error("EXECUTION-REBIND-EXPIRED");
+    if (approvalValue.approved_by !== approvedBy.trim()) throw new Error("EXECUTION-REBIND-APPROVER-MISMATCH");
+    if (!bindingMatches(root, proposalValue.candidate)) throw new Error(`EXECUTION-REBIND-CANDIDATE-DRIFT: ${bindingDrift(root, proposalValue.candidate)}`);
+    const { claim } = await requireExecutionClaim(root, proposalValue.work_item_id, { claimId, owner, role: proposalValue.claim_role });
+    if (claim.claim_id === proposalValue.claim_id && claim.owner === proposalValue.owner) throw new Error("EXECUTION-REBIND-NOT-NEEDED");
+    const at = new Date().toISOString();
+    const transition = { at, kind: "claim_rebind", reason: reason.trim(), authorized_by: approvedBy.trim(),
+      previous_proposal_sha256: proposalValue.proposal_sha256,
+      previous_binding: { claim_id: proposalValue.claim_id, owner: proposalValue.owner, role: proposalValue.claim_role },
+      next_binding: { claim_id: claim.claim_id, owner: claim.owner, role: claim.role } };
+    const nextProposalBody = { ...proposalValue, claim_id: claim.claim_id, owner: claim.owner, claim_role: claim.role,
+      rebindings: [...(proposalValue.rebindings ?? []), transition] };
+    delete nextProposalBody.proposal_sha256;
+    const nextProposal = { ...nextProposalBody, proposal_sha256: sha256(nextProposalBody) };
+    const nextApprovalBody = { ...approvalValue, proposal_sha256: nextProposal.proposal_sha256,
+      rebindings: [...(approvalValue.rebindings ?? []), transition] };
+    delete nextApprovalBody.approval_sha256;
+    const nextApproval = { ...nextApprovalBody, approval_sha256: sha256(nextApprovalBody) };
+    if (!apply) return { applied: false, proposal: nextProposal, approval: nextApproval, transition };
+    await writeJsonAtomic(proposalPath, nextProposal);
+    await writeJsonAtomic(approvalPath, nextApproval);
+    return { applied: true, proposal: nextProposal, approval: nextApproval, transition,
+      proposal_path: relative(root, proposalPath).replaceAll("\\", "/"), approval_path: relative(root, approvalPath).replaceAll("\\", "/") };
+  } finally { await releaseApprovalLock(lock); }
 }
 
 async function rejectOrReconcileApproval(path, approval, label) {

@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem } from "#work/work-items";
-import { claimWorkItem } from "#work/claims";
-import { approveExecutionProposal, createExecutionProposal, executionDoctor, runExecutionProposal } from "#execution/execution";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { approveExecutionProposal, createExecutionProposal, executionDoctor, rebindExecutionApproval, runExecutionProposal } from "#execution/execution";
 import { authorizeOperation, operationScope } from "#execution/execution-policy";
 import { canonicalJson, sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
@@ -120,6 +120,28 @@ test("una approval que nacería inutilizable se rechaza al aprobarla, no al ejec
     () => approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño" }),
     /EXECUTION-APPROVAL-WINDOW-TOO-SHORT[\s\S]*--expires-in/,
   );
+});
+
+test("reatar conserva la aprobación humana y sólo acepta un claim equivalente vigente", async (t) => {
+  const data = await fixture("rebind"); t.after(data.cleanup);
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
+    command: "node --version", claimId: data.claim.claim_id, owner: data.claim.owner });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño", apply: true });
+  await releaseClaim({ project: data.root, id: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: data.claim.owner });
+  const replacement = await claimWorkItem({ project: data.root, id: "UNIT-LOCAL", owner: "dev-2", role: "developer", ttlSeconds: 300 });
+  await assert.rejects(() => rebindExecutionApproval({ project: data.root, proposal: proposal.path, approval: approval.path,
+    claimId: replacement.claim_id, owner: replacement.owner, approvedBy: "otra-persona", reason: "rotación legítima", apply: true }), /EXECUTION-REBIND-APPROVER-MISMATCH/);
+  const rebound = await rebindExecutionApproval({ project: data.root, proposal: proposal.path, approval: approval.path,
+    claimId: replacement.claim_id, owner: replacement.owner, approvedBy: "dueño", reason: "rotación legítima del claim", apply: true });
+  assert.equal(rebound.proposal.claim_id, replacement.claim_id);
+  assert.equal(rebound.approval.approved_by, "dueño");
+  assert.equal(rebound.approval.expires_at, approval.expires_at);
+  assert.equal(rebound.transition.previous_proposal_sha256, proposal.proposal_sha256);
+  assert.deepEqual(rebound.transition.previous_binding, { claim_id: data.claim.claim_id, owner: "dev", role: "developer" });
+  assert.deepEqual(rebound.transition.next_binding, { claim_id: replacement.claim_id, owner: "dev-2", role: "developer" });
+  const signed = signedGrant({ root: data.root, claim: replacement, operation: rebound.proposal.operation, candidate: rebound.proposal.candidate });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true, ...signed });
+  assert.equal(run.result.exit_code, 0);
 });
 
 // El runner que el proyecto declara se resuelve dentro de `runExecutionProposal`
