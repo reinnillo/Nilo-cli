@@ -1,7 +1,10 @@
 import { readHarnessConfig } from "#install/install";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { readWorkPlan } from "#work/work-plan";
 import { listWorkItems } from "#work/work-items";
+import { archivedUnitLocations } from "#work/unit-storage";
 
 const CONSUMER_STATUS_SCHEMA_VERSION = "1.0.0";
 const UNIT_STATUSES = ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"];
@@ -22,6 +25,18 @@ function statusCounts(items) { return Object.fromEntries(UNIT_STATUSES.map((stat
 function publicUnit(item) { return { id: item.id, status: item.status, depends_on: ordered(item.depends_on ?? []) }; }
 function invalid() { throw new ConsumerStatusError("STATUS_SOURCE_INVALID"); }
 function inconsistent() { throw new ConsumerStatusError("STATUS_SOURCE_INCONSISTENT"); }
+
+async function archivedInitiatives(root) {
+  const history = join(harnessPaths(root).work, "history");
+  if (!(await exists(history))) return [];
+  const result = [];
+  for (const entry of await readdir(history, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    try { result.push(JSON.parse(await readFile(join(history, entry.name, "initiative.json"), "utf8"))); }
+    catch { invalid(); }
+  }
+  return result;
+}
 
 function deriveInitiatives(plan, unitById) {
   const consumed = new Set();
@@ -48,14 +63,15 @@ export async function buildConsumerStatus(project = ".") {
   try { root = await resolveProject(project); }
   catch { throw new ConsumerStatusError("HARNESS_NOT_INSTALLED"); }
   if (!(await exists(harnessPaths(root).config))) throw new ConsumerStatusError("HARNESS_NOT_INSTALLED");
-  let config; let plan; let rawItems;
-  try { [config, plan, rawItems] = await Promise.all([readHarnessConfig(root), readWorkPlan(root), listWorkItems(root)]); }
+  let config; let plan; let rawItems; let archived; let archivedPlans;
+  try { [config, plan, rawItems, archived, archivedPlans] = await Promise.all([readHarnessConfig(root), readWorkPlan(root), listWorkItems(root), archivedUnitLocations(root), archivedInitiatives(root)]); }
   catch (error) { if (error instanceof ConsumerStatusError) throw error; invalid(); }
-  const units = ordered(rawItems.map(publicUnit), (left, right) => left.id.localeCompare(right.id));
+  const allItems = [...rawItems, ...[...archived.values()].map((location) => location.item)];
+  const units = ordered(allItems.map(publicUnit), (left, right) => left.id.localeCompare(right.id));
   if (new Set(units.map((unit) => unit.id)).size !== units.length) inconsistent();
   if (units.some((unit) => !UNIT_STATUSES.includes(unit.status))) invalid();
-  const unitById = new Map(rawItems.map((item) => [item.id, item]));
-  const initiatives = deriveInitiatives(plan, unitById);
+  const unitById = new Map(allItems.map((item) => [item.id, item]));
+  const initiatives = deriveInitiatives({ initiatives: [...plan.initiatives, ...archivedPlans] }, unitById);
   const planned = new Set(initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.units.map((unit) => unit.id))));
   for (const id of unitById.keys()) if (!planned.has(id)) inconsistent();
   const dependencies = ordered(units.flatMap((unit) => unit.depends_on.map((to) => {

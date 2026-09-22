@@ -159,6 +159,28 @@ export async function unitLocations(root) {
   return locations;
 }
 
+/** Units terminales archivadas: siguen siendo identidad canónica consultable. */
+export async function archivedUnitLocations(root) {
+  const history = join(harnessPaths(root).work, "history");
+  if (!(await exists(history))) return new Map();
+  const locations = new Map();
+  for (const initiative of await readdir(history, { withFileTypes: true })) {
+    if (!initiative.isDirectory()) continue;
+    const units = join(history, initiative.name, "units");
+    if (!(await exists(units))) continue;
+    for (const file of (await readdir(units)).filter((entry) => entry.endsWith(".json")).sort()) {
+      const path = join(units, file);
+      let item;
+      try { item = JSON.parse(await readFile(path, "utf8")); } catch { continue; }
+      if (typeof item?.id !== "string" || item.status !== "DONE") continue;
+      if (locations.has(item.id)) throw new Error(`Dos archivos históricos declaran la misma unit: ${item.id}`);
+      locations.set(item.id, { initiative_id: initiative.name, file, path, item,
+        relative_path: relative(harnessPaths(root).work, path).replaceAll("\\", "/"), archived: true });
+    }
+  }
+  return locations;
+}
+
 export async function ensureInitiative(root, initiativeId) {
   const directory = join(initiativeDirectory(root, assertInitiativeId(initiativeId)), "units");
   await mkdir(directory, { recursive: true });

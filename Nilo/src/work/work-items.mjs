@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
-import { ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
+import { archivedUnitLocations, ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
 import { normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
@@ -422,7 +422,7 @@ export async function getWorkItem(root, id) {
   assertString(id, "id", { pattern: ID });
   // La identidad es el campo `id` del fichero, no su nombre: renombrarlo no
   // pierde la unit.
-  const location = (await unitLocations(root)).get(id);
+  const location = (await unitLocations(root)).get(id) ?? (await archivedUnitLocations(root)).get(id);
   if (!location) throw new Error(`Work-item inexistente: ${id}`);
   return { path: location.path, initiative_id: location.initiative_id,
     item: await validatePathScope(root, validateWorkItem(location.item)) };

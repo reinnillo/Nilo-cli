@@ -69,6 +69,7 @@ test("estado del padre se deriva de sus hijos y persiste sólo en la unit", asyn
   plan = await setHierarchicalStatus({ project: data.root, id: "UNIT-TWO", status: "DONE" });
   assert.equal(plan.initiatives.length, 0);
   assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "history", "FIXTURE", "units", "unit-one.json"), "utf8")).status, "DONE");
+  assert.equal((await getWorkItem(data.root, "UNIT-ONE")).item.status, "DONE");
 });
 
 test("reconciliation recovers only verifiable hierarchy and is idempotent", async (t) => {
