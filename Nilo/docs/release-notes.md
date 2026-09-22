@@ -1,5 +1,14 @@
 # Notas de release
 
+## 5.9.0
+
+`quality:plan --diff-project RUTA` permite certificar una unit cuyo cambio vive
+en un repositorio hermano. La ruta debe ser un repositorio Git existente: Nilo
+la registra junto con el repo de gobierno, calcula allí el diff y ejecuta allí
+las validaciones. Aprobación, corrida y recibo conservan y vuelven a verificar
+esa misma identidad, sin inferir repositorios desde el `write_set` ni mezclar
+diffs.
+
 ## 5.8.0
 
 `nilo harness:feedback:publish` permite enviar un borrador local al tracker fijo
