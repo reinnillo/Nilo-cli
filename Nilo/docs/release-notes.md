@@ -1,5 +1,19 @@
 # Notas de release
 
+## 5.11.0
+
+Una auditoría reprobada cuya superficie declarada no está montada en el runner
+se clasifica ahora `BLOCKED/INFRASTRUCTURE`, con los déficits de mount como
+evidencia. Antes, el ENOENT de un fichero de un repositorio hermano pasaba por
+fallo local y después por `REPEATED_FAILURE`. El debugger ya no puede cerrar
+con `COMPLETED` un run que no esté en el carril `INFRASTRUCTURE`, porque la unit
+quedaría sin audit receipt posible; `AUDITING` reabre la auditoría, y `next`
+pide configurar primero el mount que falta. Un Quality Plan
+`CONFIGURATION_REQUIRED` nombra ahora quién resuelve el hueco: el architect
+propone la validación, el propietario la decide con `await:owner` y sólo
+entonces se registra. `next` conduce esa secuencia desde el plan del head
+vigente. Nilo sigue sin inventar, registrar ni ejecutar el comando de prueba.
+
 ## 5.10.1
 
 Los contratos externos ahora se anclan a los blobs del commit observado y
