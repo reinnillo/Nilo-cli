@@ -1,5 +1,13 @@
 # Notas de release
 
+## 5.10.0
+
+Las units de integración pueden enlazar evidencia inmutable de contratos de
+servicios externos. La evidencia fija fuente, revisión declarada, rutas leídas,
+operación, respuesta, identidad, autorización y límite de red; una referencia
+de servicio o aspecto ajeno se rechaza antes de planificar. Esto no garantiza
+que un proveedor no cambie después de la observación.
+
 ## 5.9.5
 
 La recuperación `INFRASTRUCTURE → debugger → COMPLETED` ahora permite que un
