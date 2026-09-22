@@ -1,5 +1,12 @@
 # Notas de release
 
+## 5.9.5
+
+La recuperación `INFRASTRUCTURE → debugger → COMPLETED` ahora permite que un
+auditor reclame la unit mediante el comando normal de claims. La excepción se
+limita a ese terminal persistido; otros estados `AWAITING_ORCHESTRATOR` siguen
+reservados al orquestador.
+
 ## 5.9.4
 
 `audit:create` reconoce la recuperación terminal de infraestructura sólo cuando
