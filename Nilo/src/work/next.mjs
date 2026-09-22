@@ -11,6 +11,7 @@ import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { decisionRecorded } from "#execution/failure-taxonomy";
 import { resolveExecutionRoute } from "#work/execution-profile";
+import { externalMountDiagnostics } from "#execution/mount-scope";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -389,6 +390,10 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
   const target = claimed[0] ?? eligible.find((item) => item.status !== "BLOCKED") ?? eligible[0] ?? null;
 
   const { blockers, isolation_verified } = await blockersFor(root, audited);
+  const mountDeficits = await externalMountDiagnostics(root, audited);
+  for (const deficit of mountDeficits) blockers.push({ ...deficit, owner_decision: true,
+    command: "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply",
+    detail: deficit.mode === "write" ? "El mount declarado es de sólo lectura para una ruta del write_set." : "La ruta externa no tiene mount declarado." });
 
   let active = null;
   let step = { do: "Registrar la primera unit de trabajo", command: "nilo work:add --id ID --goal TEXT --kind code|general",

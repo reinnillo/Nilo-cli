@@ -3,6 +3,7 @@ import { access, mkdir, open, readFile, readdir, realpath, rm, stat } from "node
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { externalMountDiagnostics } from "#execution/mount-scope";
 import { candidate, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { configurationRequiredError } from "#core/errors";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -11,7 +12,7 @@ import { requireExecutionClaim } from "#work/claims";
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildWorkspaceGraph, resolveScopePackage } from "#execution/workspace-graph";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { getWorkItem } from "#work/work-items";
+import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
 
@@ -799,6 +800,8 @@ export async function executionDoctor(project = ".") {
   const paths = executionPaths(root);
   const errors = [];
   const warnings = [];
+  const items = await listWorkItems(root);
+  const mountDeficits = await externalMountDiagnostics(root, items.filter((item) => item.status !== "DONE"));
   let proposals = 0;
   let approvals = 0;
   for (const [directory, kind] of [[paths.proposals, "proposal"], [paths.approvals, "approval"]]) {
@@ -824,8 +827,9 @@ export async function executionDoctor(project = ".") {
       + "Configura el aislamiento con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply` "
       + "o provee un broker externo de autoridad.");
   }
+  for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}`);
   return { ok: errors.length === 0, mode: "approval-required", isolation_verified: isolated,
-    runner: runner?.name ?? null, proposals, approvals, errors, warnings };
+    runner: runner?.name ?? null, proposals, approvals, errors, warnings, owner_decisions: mountDeficits };
 }
 
 function validationsInPlan(plan) {

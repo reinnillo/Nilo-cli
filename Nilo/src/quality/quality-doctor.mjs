@@ -5,6 +5,7 @@ import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { configuredQualityRunner } from "#execution/execution";
 import { listWorkItems } from "#work/work-items";
 import { requiresCertification } from "#agents/role-requirements";
+import { externalMountDiagnostics } from "#execution/mount-scope";
 
 /**
  * El bloqueo que anuncia el doctor debe ser el que va a aparecer al cerrar.
@@ -66,6 +67,15 @@ export async function qualityDoctor(project = ".") {
   if (!(config.quality?.evidence?.environment_allowlist ?? []).length) warnings.push("evidence.environment_allowlist está vacía");
   const units = await listWorkItems(root);
   const audited = units.filter((item) => item.status !== "DONE" && requiresCertification(item));
+  const mountDeficits = await externalMountDiagnostics(root, audited);
+  for (const deficit of mountDeficits) {
+    const write = deficit.mode === "write";
+    ownerDecisions.push({ ...deficit, decision: write ? "Declarar este mount como escribible o reducir el write_set." : "Declarar este mount de sólo lectura.",
+      impact: `La unit no puede certificarse: ${deficit.path} queda fuera del proyecto y del aislamiento declarado.`,
+      recommendation: "Usar quality:runner:configure con extra_mounts; Nilo no descubre ni modifica repositorios hermanos.",
+      if_undecided: "La ejecución se bloqueará antes de invocar Docker." });
+  }
+  if (mountDeficits.length) warnings.push(`EXTERNAL-MOUNT-REQUIRED: ${mountDeficits.length} ruta(s) externa(s) requieren decisión del propietario`);
   if (!validations.length) {
     for (const item of audited) ownerDecisions.push(setupDecision(item));
     if (ownerDecisions.length) warnings.push(`QUALITY-V2-SETUP-REQUIRED: ${ownerDecisions.length} unit(s) que exigen certificación no tienen validaciones V2`);

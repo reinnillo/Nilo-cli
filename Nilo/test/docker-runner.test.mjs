@@ -6,6 +6,7 @@ import { basename, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
+import { mountScopeDeficits } from "#execution/mount-scope";
 
 const digest = "a".repeat(64);
 const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image: `harness-test@sha256:${digest}`,
@@ -32,6 +33,23 @@ test("Docker runner monta un hermano declarado sin abrir el workspace", () => {
   assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/external/0"));
   assert.equal(invocation.args[invocation.args.indexOf("--workdir") + 1], "/external/0/tests");
   assert.throws(() => buildDockerInvocation(config, external, "C:/workspace/project"), /DOCKER-EXTRA-MOUNT-REQUIRED/);
+});
+
+test("el diagnóstico exige el mount y el modo mínimo para scopes externos", () => {
+  const root = "C:/workspace/project";
+  const item = { id: "SIBLING", read_set: ["../core-data-service/src/**"], write_set: ["../core-data-service/src/result.mjs"] };
+  assert.deepEqual(mountScopeDeficits(root, config, [item]).map(({ code, mode, path }) => ({ code, mode, path })), [
+    { code: "EXTERNAL-MOUNT-REQUIRED", mode: "read", path: "../core-data-service/src/**" },
+    { code: "EXTERNAL-MOUNT-REQUIRED", mode: "write", path: "../core-data-service/src/result.mjs" },
+  ]);
+  const readOnly = structuredClone(config);
+  readOnly.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service", read_only: true }];
+  assert.deepEqual(mountScopeDeficits(root, readOnly, [item]).map(({ code, mode }) => ({ code, mode })), [
+    { code: "EXTERNAL-MOUNT-WRITE-REQUIRED", mode: "write" },
+  ]);
+  const writable = structuredClone(readOnly);
+  writable.execution.runners.docker.extra_mounts[0].read_only = false;
+  assert.deepEqual(mountScopeDeficits(root, writable, [item]), []);
 });
 
 test("Docker runner conecta PostgreSQL sólo por la red interna del lease", () => {
