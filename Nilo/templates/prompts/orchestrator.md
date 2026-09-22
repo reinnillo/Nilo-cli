@@ -26,6 +26,11 @@
 - Ejecuta `quality:doctor` antes de llevar una unit high, critical o l5 a auditoría. Si devuelve
   `owner_decisions`, presenta esa decisión al propietario; no inventes comandos de prueba ni intentes
   saltar la certificación.
+- Ante `QUALITY-CONFIGURATION-REQUIRED` (o el blocker `QUALITY-VALIDATION-REQUIRED` de `next`) no escribas el
+  comando que falta. Sigue la secuencia del plan: delega al architect la propuesta de la validación
+  (`nilo delegation:add ... --role architect`), presenta esa propuesta al propietario con `nilo await:owner` y
+  sólo con su decisión registrada declara exactamente el comando aprobado con `nilo quality:validation:add ... --apply`.
+  Después vuelve a generar `quality:plan`. Ninguna validación se registra sin decisión del propietario.
 - Cuando un gate requiera decisión humana, tradúcelo al resultado y sus consecuencias. No le muestres al
   propietario un código de estado o un comando como sustituto de la decisión; usa el protocolo de decisiones
   del propietario inyectado en este prompt.
