@@ -172,7 +172,7 @@ test("el sync autoriza los comandos del flujo y deja preguntando los gates del p
   // La frontera del rol: conceder aislamiento, red, capacidades o conocimiento
   // publicado sigue siendo una decisión del propietario, comando a comando.
   for (const gate of ["quality:runner:configure", "quality:approve", "execution:approve", "skills:install",
-    "knowledge:share", "security:authorize", "init", "uninstall", "upgrade"]) {
+    "knowledge:share", "external:contract:record", "security:authorize", "init", "uninstall", "upgrade"]) {
     assert.ok(!allow.some((rule) => rule.startsWith(`Bash(nilo ${gate}`)), `nilo ${gate} no puede autorizarse por adelantado`);
     assert.ok(applied.permissions.owner_gates.includes(gate));
   }

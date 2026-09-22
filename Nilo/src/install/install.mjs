@@ -335,6 +335,7 @@ export async function buildInstallPlan({
         content: await renderTemplate("nilo/code-unit.schema.json", context),
         kind: "harness",
       },
+      { path: join(root, ".Nilo", "schema", "external-service-contract.schema.json"), content: await renderTemplate("nilo/external-service-contract.schema.json", context), kind: "harness" },
       {
         path: join(root, ".Nilo", "schema", "work-plan.schema.json"),
         content: await renderTemplate("nilo/work-plan.schema.json", context),

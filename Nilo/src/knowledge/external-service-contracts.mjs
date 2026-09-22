@@ -1,0 +1,80 @@
+import { access, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { exists, resolveProject } from "#core/paths";
+import { discoverKnowledge } from "#knowledge/knowledge";
+
+const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+const REVISION = /^[0-9a-f]{40,64}$/i;
+
+function fail(message) { throw new Error(`EXTERNAL-SERVICE-CONTRACT-INVALID: ${message}`); }
+function strings(value, label, { min = 0 } = {}) {
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !entry.trim())) fail(`${label} debe ser una lista de textos no vacíos`);
+  const result = [...new Set(value.map((entry) => entry.trim()))].sort();
+  if (result.length < min) fail(`${label} exige al menos ${min} entrada${min === 1 ? "" : "s"}`);
+  return result;
+}
+function childOf(root, target) {
+  const child = relative(root, target);
+  return child && !child.startsWith("..") && !isAbsolute(child);
+}
+function immutableDocument(contract) {
+  const { contract_sha256, ...unsigned } = contract;
+  return sha256(canonicalJson(unsigned));
+}
+
+export async function validateExternalServiceContract(project, value, { checkFiles = true } = {}) {
+  const root = await resolveProject(project);
+  const contract = assertObject(value, "external-service-contract");
+  if (contract.schema_version !== "1.0.0") fail(`schema_version desconocida: ${contract.schema_version}`);
+  assertString(contract.id, "external-service-contract.id", { pattern: ID });
+  const source = assertObject(contract.source, "external-service-contract.source");
+  assertString(source.id, "external-service-contract.source.id", { pattern: ID });
+  assertString(source.root, "external-service-contract.source.root");
+  if (!REVISION.test(source.revision ?? "")) fail("source.revision debe ser un SHA o digest hexadecimal");
+  const discovery = await discoverKnowledge(root);
+  const ecosystem = resolve(root, discovery.config.ecosystem_root ?? ".");
+  const sourceRoot = resolve(root, source.root);
+  if (!childOf(ecosystem, sourceRoot) || sourceRoot === root) fail("source.root debe nombrar un servicio hermano dentro del ecosistema, no la raíz de gobierno");
+  const paths = strings(contract.observed_paths, "observed_paths", { min: 1 });
+  const observations = assertObject(contract.observations, "external-service-contract.observations");
+  for (const key of ["operation", "request_response", "identity", "authorization", "network"]) {
+    const observation = assertObject(observations[key], `observations.${key}`);
+    assertString(observation.detail, `observations.${key}.detail`, { min: 3 });
+    if (!paths.includes(observation.source_path)) fail(`observations.${key}.source_path debe estar en observed_paths`);
+  }
+  assertString(contract.observed_at, "external-service-contract.observed_at", { min: 10 });
+  if (!Number.isFinite(Date.parse(contract.observed_at))) fail("observed_at debe ser ISO válido");
+  if (checkFiles) for (const path of paths) {
+    const target = resolve(sourceRoot, path);
+    if (!childOf(sourceRoot, target)) fail(`observed_paths sale de source.root: ${path}`);
+    try { await access(target, constants.R_OK); } catch { fail(`observed_paths no existe o no es legible: ${path}`); }
+  }
+  const normalized = { ...contract, observed_paths: paths, source: { ...source, root: relative(root, sourceRoot).replaceAll("\\", "/") } };
+  const digest = immutableDocument(normalized);
+  if (contract.contract_sha256 !== undefined && contract.contract_sha256 !== digest) fail("contract_sha256 no coincide; la evidencia fue mutada");
+  return { ...normalized, contract_sha256: digest };
+}
+
+export async function recordExternalServiceContract({ project = ".", contract } = {}) {
+  const root = await resolveProject(project);
+  const valid = await validateExternalServiceContract(root, contract);
+  const directory = join(root, ".Nilo", "knowledge", "external-contracts");
+  const path = join(directory, `${valid.id}.json`);
+  if (await exists(path)) {
+    const existing = await readJson(path);
+    if (existing.contract_sha256 !== valid.contract_sha256) throw new Error(`EXTERNAL-SERVICE-CONTRACT-IMMUTABLE: ${valid.id} ya existe; crea un ID nuevo para otra revisión`);
+    return existing;
+  }
+  await writeJsonAtomic(path, valid);
+  return valid;
+}
+
+export async function readExternalServiceContract({ project = ".", id } = {}) {
+  if (!ID.test(id ?? "")) fail("id inválido");
+  const root = await resolveProject(project);
+  const path = join(root, ".Nilo", "knowledge", "external-contracts", `${id}.json`);
+  if (!(await exists(path))) throw new Error(`EXTERNAL-SERVICE-CONTRACT-NOT-FOUND: ${id}`);
+  return validateExternalServiceContract(root, await readJson(path));
+}

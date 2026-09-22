@@ -326,6 +326,7 @@ async function buildTargets(discovery, config) {
     target(discovery.project, ".Nilo/schema/agent-session.schema.json", await renderTemplate("nilo/agent-session.schema.json", context)),
     target(discovery.project, ".Nilo/schema/delegation.schema.json", await renderTemplate("nilo/delegation.schema.json", context)),
     target(discovery.project, ".Nilo/schema/code-unit.schema.json", await renderTemplate("nilo/code-unit.schema.json", context)),
+    target(discovery.project, ".Nilo/schema/external-service-contract.schema.json", await renderTemplate("nilo/external-service-contract.schema.json", context)),
     target(discovery.project, ".Nilo/schema/work-item.schema.json", await renderTemplate("nilo/work-item.schema.json", context)),
     target(discovery.project, ".Nilo/schema/work-plan.schema.json", await renderTemplate("nilo/work-plan.schema.json", context)),
     target(discovery.project, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),

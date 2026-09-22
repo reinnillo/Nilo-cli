@@ -65,6 +65,7 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
     "consumer-status.schema.json": "consumer-status-1.0.0",
     "current.schema.json": "current-1.0.0",
     "delegation.schema.json": "delegation-1.0.0",
+    "external-service-contract.schema.json": "external-service-contract-1.0.0",
     "execution-approval.schema.json": "execution-approval-2.0.1",
     "execution-proposal.schema.json": "execution-proposal-2.0.0",
     "finding-verification.schema.json": "finding-verification-1.0.0",

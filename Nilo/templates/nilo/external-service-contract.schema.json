@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nilo:schema:external-service-contract-1.0.0",
+  "title": "Nilo external service contract evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "source", "observed_paths", "observations", "observed_at", "contract_sha256"],
+  "properties": {"schema_version":{"const":"1.0.0"},"id":{"type":"string"},"source":{"type":"object"},"observed_paths":{"type":"array","minItems":1,"items":{"type":"string"}},"observations":{"type":"object"},"observed_at":{"type":"string","format":"date-time"},"contract_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}
+}

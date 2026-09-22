@@ -44,6 +44,7 @@ import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } fro
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun } from "#execution/code-run";
 import { provisionPostgres, releasePostgres } from "#execution/postgres-service";
 import { reviewCodeUnit } from "#execution/code-unit";
+import { readExternalServiceContract, recordExternalServiceContract } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { resolveProject, resolveRepositoryRoot, safeRelativePath, underRoot } from "#core/paths";
@@ -262,6 +263,8 @@ Uso:
   nilo close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
   nilo close --proposal PATH [--apply]
   nilo code:unit:validate --unit PATH [--project PATH]
+  nilo external:contract:record --contract PATH [--project PATH]
+  nilo external:contract:show --id ID [--project PATH]
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
   nilo code:run:show --id ID [--project PATH]
   nilo code:run:brief --id ID [--project PATH]
@@ -359,6 +362,7 @@ function parseArgs(args) {
     else if (arg === "--profile-justification") (options.profile ??= {}).justification = args[++index];
     else if (arg === "--deliverable") options.deliverable = args[++index];
     else if (arg === "--code-unit") options.codeUnitPath = args[++index];
+    else if (arg === "--contract") options.contractPath = args[++index];
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--docs-profile") options.docsProfile = args[++index];
     else if (arg === "--id") options.id = args[++index];
@@ -1086,6 +1090,12 @@ export async function runCli(args) {
     printJson({ ...review.unit, warnings: review.warnings });
     return;
   }
+
+  if (command === "external:contract:record") {
+    printJson(await recordExternalServiceContract({ project: options.project, contract: await readProjectJson(options.project, options.contractPath, "--contract") }));
+    return;
+  }
+  if (command === "external:contract:show") { printJson(await readExternalServiceContract({ project: options.project, id: options.id })); return; }
 
   if (command === "code:run:start") {
     printJson(await startCodeRun({ project: options.project, workItemId: options.id, unitPath: options.unit, maxRounds: options.maxRounds }));
