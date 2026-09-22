@@ -44,7 +44,7 @@ import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } fro
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun } from "#execution/code-run";
 import { provisionPostgres, releasePostgres } from "#execution/postgres-service";
 import { reviewCodeUnit } from "#execution/code-unit";
-import { readExternalServiceContract, recordExternalServiceContract } from "#knowledge/external-service-contracts";
+import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { resolveProject, resolveRepositoryRoot, safeRelativePath, underRoot } from "#core/paths";
@@ -1084,6 +1084,7 @@ export async function runCli(args) {
   if (command === "code:unit:validate") {
     const review = reviewCodeUnit(await readProjectJson(options.project, options.unit, "unit"));
     if (!review.ok) throw new Error(`CODE-UNIT-INVALID: ${review.errors.join("; ")}`);
+    await validateExternalContractsForUnit({ project: options.project, unit: review.unit });
     // La advertencia se imprime con la unit, no en vez de ella: una unit que
     // nadie puede satisfacer se ve antes de delegarla, no al chocar el
     // implementador con su propio alcance.
