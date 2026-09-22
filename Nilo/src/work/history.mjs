@@ -144,23 +144,44 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
  *
  * La ventana existe mientras el auditor que dio ese último PASS conserva su
  * claim: es el mismo actor, sobre el mismo candidato, terminando el mismo acto.
+ * También cubre una recuperación excepcional: un run escalado por
+ * INFRASTRUCTURE que el debugger cerró. En ese carril el debugger no equivale a
+ * un PASS; sólo permite que un auditor con claim vivo presente después una
+ * Quality Run V2 independiente, que `audit:create` valida por separado.
  * En cuanto suelta el claim, o el orquestador reclama, se cierra. No abre nada
  * a otro auditor ni a otro rol, ni permite certificar un veredicto distinto.
  *
  * @returns {Promise<{ok: true, claim: object} | {ok: false}>}
  */
+export async function infrastructureDebugCompleted(root, id) {
+  const runPath = join(harnessPaths(root).codeRuns, `${id}.json`);
+  const run = (await exists(runPath)) ? await readJson(runPath) : null;
+  const debug = run?.debug_rounds?.at(-1);
+  const terminal = run?.transitions?.at(-1);
+  return run?.state === "COMPLETED"
+    && run?.escalation?.recovery?.class === "INFRASTRUCTURE"
+    && debug?.outcome === "COMPLETED"
+    && terminal?.event === "debug-complete"
+    && terminal?.actor === debug.agent_id;
+}
+
 export async function auditorCertificationWindow(project = ".", id, agentId) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
   if (item.status !== "AWAITING_ORCHESTRATOR") return { ok: false };
-  const history = await readHistory(root, id);
-  const last = history?.events?.at(-1);
-  if (last?.role !== "auditor" || last.outcome !== "PASS" || last.agent_id !== agentId) return { ok: false };
   const claimPath = join(harnessPaths(root).claims, `${id}.json`);
   const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
   if (!claim || claim.role !== "auditor" || claim.owner !== agentId) return { ok: false };
   if (!(Date.parse(claim.expires_at) > Date.now())) return { ok: false };
-  return { ok: true, claim };
+  const history = await readHistory(root, id);
+  const last = history?.events?.at(-1);
+  if (last?.role === "auditor" && last.outcome === "PASS" && last.agent_id === agentId) {
+    return { ok: true, claim, source: "code-run-audit-pass" };
+  }
+  // El historial sólo registra los hitos de rol; el terminal del debugger vive
+  // en el code-run. No se infiere desde AWAITING_ORCHESTRATOR ni desde texto.
+  if (!(await infrastructureDebugCompleted(root, id))) return { ok: false };
+  return { ok: true, claim, source: "infrastructure-debug-complete" };
 }
 
 export async function readHistory(project = ".", id) {

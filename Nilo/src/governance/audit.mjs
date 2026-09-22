@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { candidate } from "#core/git";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { auditorCertificationWindow, readHistory, recordHistory } from "#work/history";
+import { auditorCertificationWindow, infrastructureDebugCompleted, readHistory, recordHistory } from "#work/history";
 import { RETIRED_ROLE_IDS } from "#agents/roles";
 import { getWorkItem } from "#work/work-items";
 import { generateCurrent } from "#work/handoff";
@@ -22,7 +22,9 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   // Tras el PASS de `code:run:audit` la unit ya está en AWAITING_ORCHESTRATOR y
   // el veredicto ya está en el historial: lo que falta es sólo el certificado.
   // Ver `auditorCertificationWindow`: no hay segundo PASS que registrar.
-  const certifyingPass = item.status !== "AWAITING_AUDIT" && (await auditorCertificationWindow(root, id, auditorAgent)).ok;
+  const certificationWindow = item.status !== "AWAITING_AUDIT"
+    ? await auditorCertificationWindow(root, id, auditorAgent) : { ok: false };
+  const certifyingPass = certificationWindow.ok;
   if (item.status !== "AWAITING_AUDIT" && !certifyingPass) throw new Error(`${id} no espera auditoria`);
   if (certifyingPass && verdict !== "PASS") {
     throw new Error(`AUDIT-CERTIFICATE-VERDICT-MISMATCH: el auditor ya dio PASS en el ciclo de código; el certificado sólo puede ser PASS, recibió ${verdict}`);
@@ -93,6 +95,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     verdict,
     quality_plan: { path: planPath, sha256: sha256(await readFile(planAbsolute)) },
     quality_run: qualityRun,
+    certification_source: certificationWindow.source ?? "awaiting-audit",
     validation_scope: "candidate-diff-and-direct-acceptance-only",
     global_health_effect: "none",
     findings: findingEntries,
@@ -122,6 +125,10 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
   const warnings = [];
   if (receipt.body_sha256 !== sha256(receipt.body)) errors.push("body_sha256 no coincide");
   if (id && receipt.body.work_item_id !== id) errors.push("work_item_id no coincide");
+  if (receipt.body.certification_source === "infrastructure-debug-complete"
+    && !(await infrastructureDebugCompleted(root, receipt.body.work_item_id))) {
+    errors.push("la recuperación INFRASTRUCTURE del debugger ya no sostiene la certificación");
+  }
   const actual = candidate(root, head);
   if (receipt.body.candidate.commit_sha !== actual.commit_sha || receipt.body.candidate.tree_sha !== actual.tree_sha) errors.push("candidato Git cambió después de la auditoría");
   const plan = underRoot(root, receipt.body.quality_plan.path);

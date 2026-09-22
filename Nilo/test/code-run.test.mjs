@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
+import { candidate } from "#core/git";
 import { sha256 } from "#core/json";
 import { claimWorkItem, heartbeatClaim, releaseClaim, requireExecutionClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
@@ -17,7 +18,7 @@ import {
 } from "#execution/code-run";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { createFinding } from "#governance/findings";
-import { createAuditReceipt } from "#governance/audit";
+import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
 import { nextAction } from "#work/next";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { buildRunTrace } from "#execution/routing-trace";
@@ -1137,6 +1138,46 @@ test("tras el PASS del run el auditor aún puede certificar, y sólo él, y sól
   await assert.rejects(certificar(), /no espera auditoria/);
   await assert.rejects(requireExecutionClaim(data.root, unitId, { claimId: "claim-auditor", owner: "aud-1", role: "auditor" }),
     /EXECUTION-CLAIM-REQUIRED/);
+});
+
+test("un debugger sólo reabre la certificación tras recuperación INFRASTRUCTURE y Quality Run V2 PASS", async (t) => {
+  const data = await fixture("certificacion-infra-debug"); t.after(data.cleanup);
+  const initial = await startPersistedCodeRun({ project: data.root });
+  const unitId = initial.unit_id;
+  await entregar(data.root, unitId, ["src/feature1.mjs"]);
+  const escalado = await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
+    checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }) });
+  assert.equal(escalado.escalation.recovery.class, "INFRASTRUCTURE");
+  await soltarAuditor(data, unitId);
+  await openDebuggingTask({ project: data.root, id: unitId });
+  await recordDebuggerRound({ project: data.root, id: unitId, agentId: "dbg-1", outcome: "COMPLETED",
+    diagnosis: { cause: "El runner aislado ya tiene su mount correcto", minimal_reproduction: "la conexión rechazada ocurría en el runner", proposed_change: "reconfigurar el runner y repetir calidad independiente" } });
+  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-debugger", owner: "dbg-1" });
+
+  const paths = harnessPaths(data.root);
+  const auditorClaim = { claim_id: "claim-auditor-v2", work_item_id: unitId, owner: "aud-2", role: "auditor",
+    acquired_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
+  await writeFile(join(paths.claims, `${unitId}.json`), JSON.stringify(auditorClaim), "utf8");
+  const planPath = ".Nilo/runtime/quality/plans/infra-v2.json";
+  const planAbsolute = join(data.root, ...planPath.split("/"));
+  await mkdir(join(paths.runtime, "quality", "plans"), { recursive: true });
+  await mkdir(join(paths.runtime, "quality", "runs", unitId), { recursive: true });
+  const current = candidate(data.root);
+  const plan = { schema_version: "2.0.0", work_item_id: unitId, validation_scope: "candidate-diff-and-direct-acceptance-only", status: "READY", head: current };
+  await writeFile(planAbsolute, JSON.stringify(plan), "utf8");
+  const run = { ok: true, results: [], candidate: current, binding_unchanged: true, agent_id: "aud-2", role: "auditor",
+    work_item_id: unitId, quality_plan_sha256: sha256(await readFile(planAbsolute)) };
+  await writeFile(join(paths.runtime, "quality", "runs", unitId, "infra-v2.json"), JSON.stringify(run), "utf8");
+
+  const receipt = await createAuditReceipt({ project: data.root, id: unitId, auditorAgent: "aud-2", verdict: "PASS", runId: "infra-v2", qualityPlan: planPath });
+  assert.equal(receipt.receipt.body.certification_source, "infrastructure-debug-complete");
+  const runPath = join(paths.codeRuns, `${unitId}.json`);
+  const altered = JSON.parse(await readFile(runPath, "utf8"));
+  altered.escalation.recovery.class = "LOCAL_IMPLEMENTATION";
+  await writeFile(runPath, JSON.stringify(altered), "utf8");
+  const verified = await verifyAuditReceipt(data.root, receipt.path.slice(data.root.length + 1).replaceAll("\\", "/"), { id: unitId });
+  assert.match(verified.errors.join("\n"), /recuperación INFRASTRUCTURE/);
+  await assert.rejects(createAuditReceipt({ project: data.root, id: unitId, auditorAgent: "aud-2", verdict: "PASS", runId: "infra-v2-other", qualityPlan: planPath }), /no espera auditoria/);
 });
 
 // La aprobación de ejecución va atada al claim_id del auditor, que caduca (900 s)
