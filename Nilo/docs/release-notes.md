@@ -1,5 +1,13 @@
 # Notas de release
 
+## 5.9.2
+
+`quality:run` ya separa la raíz de gobierno de la raíz que aporta el diff.
+Los claims, grants, conectores y controles de release se validan en el proyecto
+que contiene `.Nilo`; el runner conserva el repositorio hermano como su raíz de
+ejecución. Así, una aprobación de calidad multi-repo no falla buscando la unit
+en el repositorio del diff.
+
 ## 5.9.1
 
 Se corrige el parser de CLI: `quality:plan --diff-project RUTA` ahora llega al
