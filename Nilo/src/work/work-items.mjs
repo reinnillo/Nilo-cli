@@ -12,6 +12,7 @@ import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile } from "#work/execution-profile";
+import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -313,6 +314,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     created_at: now(),
     updated_at: now(),
   });
+  await validateExternalContractsForUnit({ project: root, unit: item.code_unit });
   await validatePathScope(root, item);
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
   // Quality Plan lee su aceptacion y el gate de auditoria lee su riesgo.

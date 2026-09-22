@@ -55,7 +55,7 @@ function braceAlternatives(pattern) {
 }
 
 const SHAPE = Object.freeze({
-  "": ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"],
+  "": ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance", "external_contract_refs"],
   objective: ["outcome", "non_goals"],
   scope: ["read_paths", "write_paths", "forbidden_paths", "max_files_changed"],
   contract: ["inputs", "outputs", "invariants", "edge_cases"],
@@ -267,6 +267,25 @@ function reviewAcceptance(acceptance, errors) {
   return { checks, test_command: command };
 }
 
+function reviewExternalContracts(value, errors) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) { errors.push("external_contract_refs debe ser una lista"); return []; }
+  const refs = [];
+  value.forEach((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { errors.push(`external_contract_refs[${index}] debe ser un objeto`); return; }
+    const allowed = ["service_id", "contract_id", "required_aspects"];
+    for (const key of Object.keys(entry)) if (!allowed.includes(key)) errors.push(`external_contract_refs[${index}].${key} es una clave desconocida`);
+    const service = typeof entry.service_id === "string" && UNIT_ID.test(entry.service_id) ? entry.service_id : null;
+    const contract = typeof entry.contract_id === "string" && UNIT_ID.test(entry.contract_id) ? entry.contract_id : null;
+    if (!service) errors.push(`external_contract_refs[${index}].service_id inválido`);
+    if (!contract) errors.push(`external_contract_refs[${index}].contract_id inválido`);
+    const aspects = textListAt(entry.required_aspects, `external_contract_refs[${index}].required_aspects`, 1, errors);
+    if (service && contract) refs.push({ service_id: service, contract_id: contract, required_aspects: aspects });
+  });
+  for (const duplicate of repeated(refs.map((ref) => `${ref.service_id}/${ref.contract_id}`))) errors.push(`external_contract_refs repite la referencia: ${duplicate}`);
+  return refs;
+}
+
 /**
  * Revisa una unit de código sin lanzar. Devuelve la unit normalizada sólo
  * cuando no queda ningún error: media unit normalizada es peor que ninguna.
@@ -353,6 +372,7 @@ export function reviewCodeUnit(value) {
 
   const guidance = reviewGuidance(root.implementation_guidance, errors);
   const acceptance = reviewAcceptance(root.acceptance, errors);
+  const externalContracts = reviewExternalContracts(root.external_contract_refs, errors);
 
   if (errors.length) return { ok: false, errors, unit: null };
   const unit = {
@@ -363,6 +383,7 @@ export function reviewCodeUnit(value) {
     contract,
     implementation_guidance: guidance,
     acceptance,
+    ...(externalContracts === undefined ? {} : { external_contract_refs: externalContracts }),
   };
   return { ok: true, errors, warnings: unfulfillableExpectations(unit), unit };
 }

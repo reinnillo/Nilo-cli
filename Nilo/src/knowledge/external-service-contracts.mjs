@@ -78,3 +78,15 @@ export async function readExternalServiceContract({ project = ".", id } = {}) {
   if (!(await exists(path))) throw new Error(`EXTERNAL-SERVICE-CONTRACT-NOT-FOUND: ${id}`);
   return validateExternalServiceContract(root, await readJson(path));
 }
+
+export async function validateExternalContractsForUnit({ project = ".", unit } = {}) {
+  const refs = unit?.external_contract_refs ?? [];
+  const contracts = [];
+  for (const ref of refs) {
+    const contract = await readExternalServiceContract({ project, id: ref.contract_id });
+    if (contract.source.id !== ref.service_id) throw new Error(`EXTERNAL-CONTRACT-SERVICE-MISMATCH: ${ref.contract_id} no pertenece a ${ref.service_id}`);
+    for (const aspect of ref.required_aspects) if (!Object.hasOwn(contract.observations, aspect)) throw new Error(`EXTERNAL-CONTRACT-COVERAGE-MISSING: ${ref.contract_id} no observa ${aspect}`);
+    contracts.push({ contract_id: contract.id, service_id: contract.source.id, contract_sha256: contract.contract_sha256, limits: contract.observations });
+  }
+  return contracts;
+}
