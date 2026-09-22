@@ -1155,9 +1155,8 @@ test("un debugger sólo reabre la certificación tras recuperación INFRASTRUCTU
   await releaseClaim({ project: data.root, id: unitId, claimId: "claim-debugger", owner: "dbg-1" });
 
   const paths = harnessPaths(data.root);
-  const auditorClaim = { claim_id: "claim-auditor-v2", work_item_id: unitId, owner: "aud-2", role: "auditor",
-    acquired_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
-  await writeFile(join(paths.claims, `${unitId}.json`), JSON.stringify(auditorClaim), "utf8");
+  const auditorClaim = await claimWorkItem({ project: data.root, id: unitId, owner: "aud-2", role: "auditor", ttlSeconds: 60 });
+  assert.equal(auditorClaim.role, "auditor");
   const planPath = ".Nilo/runtime/quality/plans/infra-v2.json";
   const planAbsolute = join(data.root, ...planPath.split("/"));
   await mkdir(join(paths.runtime, "quality", "plans"), { recursive: true });
@@ -1177,6 +1176,8 @@ test("un debugger sólo reabre la certificación tras recuperación INFRASTRUCTU
   await writeFile(runPath, JSON.stringify(altered), "utf8");
   const verified = await verifyAuditReceipt(data.root, receipt.path.slice(data.root.length + 1).replaceAll("\\", "/"), { id: unitId });
   assert.match(verified.errors.join("\n"), /recuperación INFRASTRUCTURE/);
+  await releaseClaim({ project: data.root, id: unitId, claimId: auditorClaim.claim_id, owner: "aud-2" });
+  await assert.rejects(claimWorkItem({ project: data.root, id: unitId, owner: "aud-2", role: "auditor", ttlSeconds: 60 }), /no puede reclamar.*AWAITING_ORCHESTRATOR/);
   await assert.rejects(createAuditReceipt({ project: data.root, id: unitId, auditorAgent: "aud-2", verdict: "PASS", runId: "infra-v2-other", qualityPlan: planPath }), /no espera auditoria/);
 });
 

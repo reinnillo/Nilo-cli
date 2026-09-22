@@ -5,7 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { auditorCertificationWindow, readHistory } from "#work/history";
+import { auditorCertificationWindow, infrastructureDebugCompleted, readHistory } from "#work/history";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
@@ -114,7 +114,9 @@ async function allowedRole(root, item, role, owner) {
     return Boolean(legacy && legacy.developer.agent_id !== owner);
   }
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
-  if (status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
+  if (status === "AWAITING_ORCHESTRATOR") {
+    return role === "orchestrator" || (role === "auditor" && await infrastructureDebugCompleted(root, item.id));
+  }
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
 }
