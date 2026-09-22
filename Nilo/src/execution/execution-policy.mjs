@@ -86,19 +86,19 @@ function grantOrExplainedRefusal(envelope, authority, kind, runner) {
   }
 }
 
-export async function authorizeOperation({ root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate }) {
-  const { claim } = await requireExecutionClaim(root, workItemId, { claimId, owner });
-  if (!(operation.external_mounts?.length)) await confinedPath(root, operation.cwd);
+export async function authorizeOperation({ root, governanceRoot = root, executionRoot = root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate }) {
+  const { claim } = await requireExecutionClaim(governanceRoot, workItemId, { claimId, owner });
+  if (!(operation.external_mounts?.length)) await confinedPath(executionRoot, operation.cwd);
   const kind = operation.execution_class ?? "sensitive";
   if (!["local", "operational", "sensitive", "release"].includes(kind)) throw new Error("EXECUTION-CLASS-INVALID");
   if (kind === "release") {
-    const release = validateReleaseOperation(root, operation, candidate);
+    const release = validateReleaseOperation(governanceRoot, operation, candidate);
     return { mode: "release-owner-approval-required", claim_id: claim.claim_id, human_authenticated: false, release };
   }
   let connector = null;
   if (kind !== "local") {
     if (!operation.connector_id || !operation.operation_id || !operation.target) throw new Error("EXECUTION-CONNECTOR-TARGET-REQUIRED");
-    connector = await requireActiveConnector(root, operation.connector_id, operation.operation_id);
+    connector = await requireActiveConnector(governanceRoot, operation.connector_id, operation.operation_id);
     if (!connector.entry.descriptor.endpoints.includes(operation.target)) throw new Error("CONNECTOR-TARGET-MISMATCH");
     if (kind === "operational" && connector.operation.type !== "read") throw new Error("OPERATIONAL-READ-ONLY");
   }
@@ -110,7 +110,7 @@ export async function authorizeOperation({ root, workItemId, claimId, owner, ope
       network_enforced: true, enforcement_verified: true };
   }
   const grant = grantOrExplainedRefusal(envelope, authority, kind, runner);
-  if (grant.project !== root || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");
+  if (grant.project !== governanceRoot || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");
   if (!Array.isArray(grant.operation_hashes) || !grant.operation_hashes.includes(sha256(operationScope(operation)))) throw new Error("GRANT-OPERATION-MISMATCH");
   if (kind === "sensitive" && (grant.single_use !== true || grant.candidate_sha256 !== sha256(candidate) || runner?.external_authority !== true || typeof authority?.consumeGrant !== "function")) throw new Error("SENSITIVE-EXTERNAL-BROKER-REQUIRED");
   // El carril no aislado sólo existe bajo un grant firmado cuyo hash cubre esta

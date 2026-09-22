@@ -997,7 +997,7 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     // que este carril nunca obtiene la ejecucion sin aislamiento.
     const modes = [];
     for (const operation of approval.operations) {
-      modes.push((await authorizeOperation({ root: diffRoot, workItemId: approval.work_item_id,
+      modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: diffRoot, workItemId: approval.work_item_id,
         claimId, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
     }
     return { root: diffRoot, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
@@ -1021,7 +1021,7 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     const modes = [];
     for (const operation of approval.operations) {
       await verifyExecutable(operation, diffRoot);
-      modes.push((await authorizeOperation({ root: diffRoot, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
+      modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: diffRoot, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
         operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
     }
     const reserved = await transitionApproval(approvalPath, approval, "RESERVED", {

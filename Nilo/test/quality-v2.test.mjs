@@ -11,7 +11,7 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { buildQualityPlan } from "#quality/quality";
 import { buildValidationDag, executeQualityPlan } from "#quality/quality-executor";
-import { approveQualityExecution } from "#execution/execution";
+import { approveQualityExecution, loadQualityExecutionApproval } from "#execution/execution";
 import { validateProject } from "#validation/validate";
 import { collectMetrics } from "#runtime/metrics";
 import { qualityDoctor } from "#quality/quality-doctor";
@@ -142,6 +142,48 @@ test("Quality Plan V2 es determinista para el mismo candidato", async (t) => {
   const second = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base, environment: "test" })).plan;
   assert.deepEqual(second, first);
   assert.equal(first.schema_version, "2.0.0");
+});
+
+test("quality:run autoriza en gobierno y ejecuta el diff de un repositorio hermano", async (t) => {
+  const data = await fixture("quality-sibling-governance", [{ id: "unit", category: "unit", scope: ".", command: PASS }]);
+  t.after(data.cleanup);
+  const service = join(dirname(data.root), "service");
+  await mkdir(service);
+  git(service, ["init", "--initial-branch=main"]);
+  git(service, ["config", "user.email", "harness@example.invalid"]);
+  git(service, ["config", "user.name", "Harness Test"]);
+  await writeFile(join(service, "service.mjs"), "export const value = 0;\n");
+  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "base"]);
+  const serviceBase = git(service, ["rev-parse", "HEAD"]);
+  await writeFile(join(service, "service.mjs"), "export const value = 1;\n");
+  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "candidate"]);
+  const knowledgePath = join(data.root, ".Nilo", "knowledge", "config.json");
+  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
+  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
+  await writeFile(knowledgePath, `${JSON.stringify(knowledge, null, 2)}\n`);
+  await addAuthorizedWorkItem({ project: data.root, id: "WORK-001", goal: "Cambiar el servicio hermano", risk: "low",
+    readSet: ["../service/**"], writeSet: ["../service/**"], acceptance: ["El servicio queda validado"], tests: [PASS] });
+  const claim = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  const { plan, path } = await buildQualityPlan({ project: data.root, diffProject: service, id: "WORK-001", base: serviceBase });
+  const planPath = relative(data.root, path).replaceAll("\\", "/");
+  const runnerRoots = [];
+  const baseRunner = trustedFixtureRunner();
+  const runner = { ...baseRunner, run: async (operation, executionRoot) => {
+    runnerRoots.push(executionRoot);
+    return baseRunner.run(operation, executionRoot);
+  } };
+
+  const ephemeral = await loadQualityExecutionApproval({ project: data.root, qualityPlan: planPath, runId: "sibling-ephemeral",
+    runner, claimId: claim.claim_id, owner: claim.owner });
+  assert.equal(ephemeral.ephemeral, true);
+  assert.equal(ephemeral.root, service);
+  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
+    apply: true, claimId: claim.claim_id, owner: claim.owner });
+  const run = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "sibling-persisted",
+    executionApproval: approval.path, executionRunner: runner, claimId: claim.claim_id, owner: claim.owner });
+  assert.equal(plan.diff_project.governance_root, data.root);
+  assert.equal(run.ok, true);
+  assert.deepEqual(runnerRoots, [service]);
 });
 
 test("Quality reserva antes del runner, registra fallo cerrado y no permite repetición", async (t) => {
