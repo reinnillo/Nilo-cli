@@ -21,8 +21,13 @@ export function configurationRequiredError(plan) {
     const why = entry.required_by.map((reason) => reason.reason).join("; ");
     const paths = entry.triggering_paths.slice(0, 5).join(", ");
     lines.push(`  ${entry.category}: ${why}.`
-      + (paths ? ` Disparada por: ${paths}${entry.triggering_paths.length > 5 ? ", ..." : ""}.` : "")
-      + ` Declarala con: ${entry.declare_with}`);
+      + (paths ? ` Disparada por: ${paths}${entry.triggering_paths.length > 5 ? ", ..." : ""}.` : ""));
+    // Nilo no inventa el comando: lo propone el architect, lo decide el
+    // propietario y sólo después se registra. Un plan anterior a 5.11.0 no trae
+    // la secuencia y conserva la plantilla de siempre.
+    if (entry.owner_path?.length) {
+      entry.owner_path.forEach((step, index) => lines.push(`    ${index + 1}. ${step.actor}: ${step.command}`));
+    } else lines.push(`    Declarala con: ${entry.declare_with}`);
   }
   for (const alternative of remediation?.alternatives ?? []) lines.push(`  ${alternative}`);
   if (!remediation) lines.push("  Vuelve a generar el plan con quality:plan para obtener la remediacion detallada.");

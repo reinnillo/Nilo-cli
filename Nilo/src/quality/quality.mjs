@@ -214,20 +214,53 @@ export function requiredQualityCategories(surfaces, risk, acceptance = []) {
  * alternativa legítima de corregir un riesgo declarado por encima de su impacto
  * real.
  */
-function remediationFor({ missingCategories, reasons, classified, effectiveRisk, declaredRisk, derivedRisk, scope, hasRequired }) {
+/**
+ * Objetivo de la delegación que propone una validación. Es también la clave con
+ * la que `next` reconoce esa delegación: una categoría, una propuesta.
+ */
+export function validationProposalObjective(category, paths = []) {
+  const where = paths.length ? paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", ..." : "") : "el diff del candidato";
+  return `Proponer la validación ${category} para ${where}: comando real, infraestructura, fixtures y límites`;
+}
+
+export function isValidationProposal(objective, category) {
+  return typeof objective === "string" && objective.startsWith(`Proponer la validación ${category} para `);
+}
+
+/**
+ * Quién resuelve el hueco y en qué orden. El comando de prueba sólo lo conoce el
+ * proyecto: el architect lo propone sobre el stack real, el propietario decide y
+ * sólo entonces se registra. Nilo no ejecuta ni registra nada de esta secuencia.
+ */
+function ownerPathFor(id, category, paths, declareWith) {
+  return [
+    { step: "propose", actor: "architect",
+      command: `nilo delegation:add --session-id ID --id ${id} --role architect --agent-id ID `
+        + `--objective "${validationProposalObjective(category, paths)}"` },
+    { step: "decide", actor: "owner",
+      command: `nilo await:owner --id ${id} --claim-id UUID --owner OWNER `
+        + `--question "¿Apruebas la validación ${category} que propone el architect (comando, infraestructura, fixtures y límites)?"` },
+    { step: "register", actor: "orchestrator", command: declareWith },
+  ];
+}
+
+function remediationFor({ workItemId, missingCategories, reasons, classified, effectiveRisk, declaredRisk, derivedRisk, scope, hasRequired }) {
   const categories = missingCategories.map((category) => {
     const why = reasons.filter((entry) => entry.category === category);
     const triggeringSurfaces = [...new Set(why.flatMap((entry) => entry.surfaces))].sort();
     const paths = triggeringSurfaces.length
       ? classified.filter((change) => change.surfaces.some((surface) => triggeringSurfaces.includes(surface)))
       : classified.filter((change) => change.level === effectiveRisk);
+    const triggeringPaths = [...new Set(paths.map((change) => change.path))].sort();
+    const declareWith = `nilo quality:validation:add --id ${category}-1 --category ${category} --scope ${scope}`
+      + ' --command "<comando aprobado por el propietario>" --apply';
     return {
       category,
       required_by: why.map(({ trigger, reason }) => ({ trigger, reason })),
       triggering_surfaces: triggeringSurfaces,
-      triggering_paths: [...new Set(paths.map((change) => change.path))].sort(),
-      declare_with: `nilo quality:validation:add --id ${category}-1 --category ${category} --scope ${scope}`
-        + ' --command "<comando real del proyecto>" --apply',
+      triggering_paths: triggeringPaths,
+      declare_with: declareWith,
+      owner_path: ownerPathFor(workItemId, category, triggeringPaths, declareWith),
     };
   });
   const alternatives = [];
@@ -420,7 +453,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     ...buckets,
     required_categories: requiredCategories, missing_required_categories: missingCategories,
     remediation: ready ? null : remediationFor({
-      missingCategories, reasons: categoryReasons, classified, effectiveRisk,
+      workItemId: id, missingCategories, reasons: categoryReasons, classified, effectiveRisk,
       declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),
       hasRequired: Boolean(buckets.required.length),
     }),

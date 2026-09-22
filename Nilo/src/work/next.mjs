@@ -12,6 +12,9 @@ import { pathMatchesPattern } from "#execution/code-unit";
 import { decisionRecorded } from "#execution/failure-taxonomy";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
+import { candidate } from "#core/git";
+import { listDelegations } from "#agents/agents";
+import { isValidationProposal } from "#quality/quality";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -183,6 +186,50 @@ function recoveryStep(run, unitId, claim, item) {
   return null;
 }
 
+/**
+ * Un plan `CONFIGURATION_REQUIRED` persistido deja la unit sin paso siguiente:
+ * `audit:create` lo rechaza y nadie tiene el comando que falta. El hueco se
+ * conduce desde el estado persistido —delegación al architect, decisión del
+ * propietario, registro— y no desde lo que recuerde el prompt. Sólo cuenta el
+ * plan de esta unit y del head vigente: uno obsoleto describe otro candidato.
+ */
+async function qualityGapFor(root, item) {
+  const path = join(harnessPaths(root).runtime, "quality", "plans", `${item.id}.json`);
+  if (!(await exists(path))) return null;
+  const plan = await readJson(path).catch(() => null);
+  if (plan?.status !== "CONFIGURATION_REQUIRED" || plan.work_item_id !== item.id) return null;
+  let head;
+  try { head = candidate(plan.diff_project?.root ?? root); } catch { return null; }
+  if (plan.head?.commit_sha !== head.commit_sha) return null;
+  const entry = (plan.remediation?.missing_categories ?? []).find((value) => value.owner_path?.length === 3);
+  if (!entry) return null;
+  const [propose, decide, register] = entry.owner_path;
+  const missing = plan.missing_required_categories ?? [entry.category];
+  const why = `el Quality Plan de ${item.id} está en CONFIGURATION_REQUIRED para el head vigente: falta ${missing.join(", ")} `
+    + `(${entry.required_by.map((reason) => reason.reason).join("; ")}); Nilo no inventa el comando de prueba`;
+  const proposals = (await listDelegations(root).catch(() => []))
+    .filter((entry_) => entry_.work_item_id === item.id && entry_.to_role === "architect" && isValidationProposal(entry_.objective, entry.category));
+  const proposed = proposals.filter((entry_) => entry_.status === "COMPLETED")
+    .sort((a, b) => Date.parse(a.completed_at) - Date.parse(b.completed_at)).at(-1);
+  const open = proposals.find((entry_) => entry_.status === "DISPATCHED");
+  let step;
+  if (!proposed && open) {
+    step = { do: `Recibir la propuesta del architect para ${entry.category} y cerrar su delegación`,
+      command: `nilo delegation:complete --delegation-id ${open.delegation_id} --outcome COMPLETED --evidence TEXT`, why };
+  } else if (!proposed) {
+    step = { do: `Delegar al architect la propuesta de la validación ${entry.category}`, command: propose.command, why };
+  } else if (!(item.owner_decisions ?? []).some((decision) => Date.parse(decision.decided_at) >= Date.parse(proposed.completed_at))) {
+    step = { do: `Pedir al propietario que decida la validación ${entry.category} propuesta`, command: decide.command,
+      why: `${why}; la propuesta del architect ya existe y ninguna validación se registra sin esa decisión` };
+  } else {
+    step = { do: `Registrar la validación ${entry.category} que aprobó el propietario`, command: register.command,
+      why: `${why}; el propietario ya decidió: registra exactamente el comando aprobado y vuelve a generar quality:plan` };
+  }
+  return { step, blocker: { code: "QUALITY-VALIDATION-REQUIRED", unit_id: item.id, categories: missing,
+    detail: `El Quality Plan no es ejecutable: falta ${missing.join(", ")} y el comando lo decide el propietario.`,
+    command: step.command, owner_decision: true } };
+}
+
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
 function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = []) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
@@ -274,8 +321,9 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
     why: `code:run está en ${run.state}` };
 }
 
-function unitStep(item, roles, run, claim, execution, mountDeficits = []) {
+function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null) {
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits);
+  if (qualityGap) return qualityGap.step;
   if (run?.state === "COMPLETED" && item.status !== "DONE") return codeRunStep(run, item.id, claim, execution, item);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo o pedir la decisión al propietario",
@@ -426,6 +474,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     const roles = requiredRoleStatus(target, await readHistory(root, target.id));
     const claim = claimFor(claims, target.id);
     const execution = await executionWindow(root, target.id);
+    const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
+    if (qualityGap) blockers.push(qualityGap.blocker);
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       awaiting_owner: target.awaiting_owner ?? null,
@@ -458,7 +508,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
         ? { do: "Esperar la decisión del propietario, ya planteada",
           command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
           why: target.awaiting_owner.question }
-        : unitStep(target, roles, run, claim, execution, mountDeficits);
+        : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap);
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
