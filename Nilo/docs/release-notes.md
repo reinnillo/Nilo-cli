@@ -1,5 +1,12 @@
 # Notas de release
 
+## 5.9.3
+
+Los `extra_mounts` del runner Docker conservan la raíz del proyecto que posee
+`config.json` cuando `quality:run` ejecuta un candidato aislado. El workspace,
+el directorio de trabajo y el proceso siguen siendo el worktree candidato; sólo
+las rutas relativas de mounts externos se resuelven desde gobierno.
+
 ## 5.9.2
 
 `quality:run` ya separa la raíz de gobierno de la raíz que aporta el diff.
