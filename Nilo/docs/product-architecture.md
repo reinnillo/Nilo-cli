@@ -81,6 +81,20 @@ sin resolverlo como work-item. Quien reciba un error de `release` puede tratar
 el claim como todavía activo, salvo que haya expirado por separado y haya sido
 recuperado por el runtime.
 
+Una proposal de ejecución aprobada liga su hash, candidato, operación y claim
+al momento de decidir. `execution:rebind` no es una renovación ni un permiso
+general de transferencia: con claim vigente de la misma unit y rol, el mismo
+humano que aprobó confirma el cambio de identidad. Conserva ambos bindings en
+una transición inmutable y recalcula los hashes derivados sin alargar la
+expiración. Un claim vencido exige replanificar; cambiar unit, rol, candidato,
+operación o aprobador falla cerrado.
+
+El runner Docker monta `/workspace` de sólo lectura y sólo puede exponer un
+repositorio hermano declarado como `extra_mounts`. La configuración valida
+rutas relativas canónicas y modo de acceso, pero no descubre repositorios ni
+los monta por iniciativa propia. Los doctores reportan mount ausente o modo
+insuficiente antes de ejecutar.
+
 ## Delegación y modelos de agentes
 
 El perfil de un rol no es evidencia de que el proveedor haya lanzado el modelo

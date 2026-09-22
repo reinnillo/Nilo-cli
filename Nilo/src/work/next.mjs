@@ -90,7 +90,9 @@ async function executionWindow(root, unitId) {
     .sort((left, right) => Date.parse(right.document.approved_at) - Date.parse(left.document.approved_at));
   const proposal = proposals[0] ? windowOf(proposals[0].document, proposals[0].path, root) : null;
   const approval = approvals[0] ? windowOf(approvals[0].document, approvals[0].path, root) : null;
-  return { proposal, approval, ready: Boolean(proposal && !proposal.expired && approval && !approval.expired) };
+  return { proposal, approval, binding: proposals[0]?.document
+    ? { claim_id: proposals[0].document.claim_id, owner: proposals[0].document.owner, role: proposals[0].document.claim_role ?? null }
+    : null, ready: Boolean(proposal && !proposal.expired && approval && !approval.expired) };
 }
 /**
  * La propuesta y la aprobación de ejecución quedan atadas al `claim_id` del
@@ -195,16 +197,24 @@ function codeRunStep(run, unitId, claim, execution, item = null) {
     // La auditoría ejecuta la aceptación por el gate: sin aprobación viva no hay
     // veredicto posible, y enterarse al chocar cuesta una ronda de ida y vuelta.
     const outlived = claimOutlivedByWindow(claim, execution);
-    if (!execution?.ready) {
+    if (!execution?.ready || !claim || claim.expired) {
       const caducada = execution?.approval?.expired || execution?.proposal?.expired;
       return { do: "Planificar y aprobar la ejecución de la aceptación antes de auditar, con el claim del auditor",
         command: `nilo execution:plan --work-item-id ${unitId} --command "${run.unit.acceptance.test_command}" `
           + "--claim-id UUID --owner OWNER --expires-in 3600",
-        why: caducada
+        why: !claim || claim.expired
+          ? "el claim del auditor venció; una aprobación no se puede transferir desde un claim muerto, reclama de nuevo, replanifica y pide aprobación"
+          : caducada
           ? "la ventana de ejecución caducó mientras se esperaba; una aprobación no se renueva sola, se vuelve a pedir"
           : "code:run:audit ejecuta la aceptación por el gate y no hay aprobación vigente; "
             + "--claim-id y --owner son los del auditor: con el claim del developer falla EXECUTION-CLAIM-ROLE-INVALID"
             + (outlived ? `; ${outlived}` : "") };
+    }
+    if (execution.binding?.claim_id !== claim.claim_id || execution.binding?.owner !== claim.owner || execution.binding?.role !== claim.role) {
+      return { do: "Pedir al mismo humano que aprobó reatar la aprobación al claim vigente equivalente",
+        command: `nilo execution:rebind --proposal ${execution.proposal.path} --approval ${execution.approval.path} `
+          + "--claim-id UUID --owner OWNER --approved-by OWNER --reason TEXT --apply",
+        why: "el claim auditor vigente tiene otra identidad; rebind conserva candidato, operación y vencimiento, y no sirve para cambiar ninguno" };
     }
     return { do: "Delegar la auditoría y registrar su veredicto",
       command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH `

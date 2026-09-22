@@ -11,11 +11,13 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 // del auditor no da el orden exacto, depende de que el auditor lo descubra.
 test("el prompt del auditor da el orden completo hasta el certificado, y sólo cita comandos que existen", async () => {
   const prompt = await readFile(join(root, "templates", "prompts", "auditor.md"), "utf8");
-  const order = ["claim --id", "execution:plan", "code:run:audit", "quality:plan", "quality:approve", "quality:run", "audit:create", "release --id"];
+  const order = ["claim --id", "execution:plan", "execution:rebind", "code:run:audit", "quality:plan", "quality:approve", "quality:run", "audit:create", "release --id"];
   const positions = order.map((fragment) => prompt.indexOf(`nilo ${fragment}`));
   positions.forEach((position, index) => assert.notEqual(position, -1, `falta \`nilo ${order[index]}\``));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "los pasos están fuera de orden");
   assert.match(prompt, /no sueltes el claim/);
+  assert.match(prompt, /--owner AGENT_ID/);
+  assert.match(prompt, /no extiende vencimientos/);
 
   const help = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" }).stdout;
   const known = new Set([...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]));
