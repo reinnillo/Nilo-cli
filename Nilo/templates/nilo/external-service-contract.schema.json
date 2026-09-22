@@ -4,6 +4,6 @@
   "title": "Nilo external service contract evidence",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "id", "source", "observed_paths", "observations", "observed_at", "contract_sha256"],
-  "properties": {"schema_version":{"const":"1.0.0"},"id":{"type":"string"},"source":{"type":"object"},"observed_paths":{"type":"array","minItems":1,"items":{"type":"string"}},"observations":{"type":"object"},"observed_at":{"type":"string","format":"date-time"},"contract_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}
+  "required": ["schema_version", "id", "source", "observed_paths", "observed_path_sha256", "observations", "observed_at", "expires_at", "contract_sha256"],
+  "properties": {"schema_version":{"const":"1.0.0"},"id":{"type":"string"},"source":{"type":"object"},"observed_paths":{"type":"array","minItems":1,"items":{"type":"string"}},"observed_path_sha256":{"type":"object"},"observations":{"type":"object"},"observed_at":{"type":"string","format":"date-time"},"expires_at":{"type":"string","format":"date-time"},"contract_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}
 }

@@ -4,9 +4,12 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { discoverKnowledge } from "#knowledge/knowledge";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const REVISION = /^[0-9a-f]{40,64}$/i;
+const run = promisify(execFile);
 
 function fail(message) { throw new Error(`EXTERNAL-SERVICE-CONTRACT-INVALID: ${message}`); }
 function strings(value, label, { min = 0 } = {}) {
@@ -22,6 +25,10 @@ function childOf(root, target) {
 function immutableDocument(contract) {
   const { contract_sha256, ...unsigned } = contract;
   return sha256(canonicalJson(unsigned));
+}
+async function git(root, args) {
+  try { return (await run("git", ["-C", root, ...args], { encoding: "buffer" })).stdout; }
+  catch { fail(`source.revision no es un commit resoluble: ${args.at(-1)}`); }
 }
 
 export async function validateExternalServiceContract(project, value, { checkFiles = true } = {}) {
@@ -46,12 +53,22 @@ export async function validateExternalServiceContract(project, value, { checkFil
   }
   assertString(contract.observed_at, "external-service-contract.observed_at", { min: 10 });
   if (!Number.isFinite(Date.parse(contract.observed_at))) fail("observed_at debe ser ISO válido");
-  if (checkFiles) for (const path of paths) {
-    const target = resolve(sourceRoot, path);
-    if (!childOf(sourceRoot, target)) fail(`observed_paths sale de source.root: ${path}`);
-    try { await access(target, constants.R_OK); } catch { fail(`observed_paths no existe o no es legible: ${path}`); }
+  assertString(contract.expires_at, "external-service-contract.expires_at", { min: 10 });
+  if (!Number.isFinite(Date.parse(contract.expires_at))) fail("expires_at debe ser ISO válido");
+  if (Date.parse(contract.expires_at) <= Date.now()) throw new Error(`EXTERNAL-SERVICE-CONTRACT-EXPIRED: ${contract.id}`);
+  const pathHashes = {};
+  if (checkFiles) {
+    await git(sourceRoot, ["cat-file", "-e", `${source.revision}^{commit}`]);
+    for (const path of paths) {
+      const target = resolve(sourceRoot, path);
+      if (!childOf(sourceRoot, target)) fail(`observed_paths sale de source.root: ${path}`);
+      const bytes = await git(sourceRoot, ["show", `${source.revision}:${path}`]);
+      pathHashes[path] = sha256(bytes);
+      if (contract.observed_path_sha256?.[path] && contract.observed_path_sha256[path] !== pathHashes[path]) fail(`observed_paths fue mutada en la revisión: ${path}`);
+    }
   }
-  const normalized = { ...contract, observed_paths: paths, source: { ...source, root: relative(root, sourceRoot).replaceAll("\\", "/") } };
+  if (contract.observed_path_sha256 !== undefined && (typeof contract.observed_path_sha256 !== "object" || paths.some((path) => !REVISION.test(contract.observed_path_sha256[path] ?? "") || !pathHashes[path]))) fail("observed_path_sha256 debe cubrir cada ruta observada");
+  const normalized = { ...contract, observed_paths: paths, observed_path_sha256: pathHashes, source: { ...source, root: relative(root, sourceRoot).replaceAll("\\", "/") } };
   const digest = immutableDocument(normalized);
   if (contract.contract_sha256 !== undefined && contract.contract_sha256 !== digest) fail("contract_sha256 no coincide; la evidencia fue mutada");
   return { ...normalized, contract_sha256: digest };
