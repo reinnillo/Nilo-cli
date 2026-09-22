@@ -166,11 +166,12 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const plan = await readJson(underRoot(root, planPath));
   if (plan.schema_version !== "2.0.0") throw new Error("quality:run requiere Quality Plan V2");
   if (plan.status !== "READY" || plan.missing_required_categories?.length) throw configurationRequiredError(plan);
-  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y este arbol de trabajo esta en ${candidate(root).commit_sha}. Aisla el candidato sin mover HEAD con `+`nilo candidate:isolate --head ${plan.head.commit_sha} --apply` + ` y repite la operacion con --project sobre la ruta devuelta.`);
+  const diffRoot = plan.diff_project?.root ?? root;
+  if (canonicalJson(plan.head) !== canonicalJson(candidate(diffRoot))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y el repo de diff está en ${candidate(diffRoot).commit_sha}`);
   // La corrida se vincula a la superficie de la unit. Un fichero ajeno escrito
   // mientras corre la suite -un log, la salida de otra herramienta- no dice
   // nada sobre este candidato y marcaba el informe entero como no aislado.
-  const observedBinding = gitBinding(root, { scopePaths: await unitScopePaths(root, plan.work_item_id) });
+  const observedBinding = gitBinding(diffRoot);
   if (typeof runId !== "string" || !runId.trim()) throw new Error("quality:run requiere --run-id");
   if (role !== "auditor" && additionalJustifications.length) throw new Error("Sólo Auditor puede solicitar validaciones adicionales");
   const selected = expandSelection(plan, additionalJustifications);
@@ -311,8 +312,8 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     await consumeQualityExecutionApproval(executionContext, runId, { uncertain: uncertain || Boolean(stopError) });
     if (stopError) throw stopError;
   }
-  const bindingUnchanged = bindingMatches(root, observedBinding);
-  const report = { schema_version: "1.4.0", candidate: plan.head, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
+  const bindingUnchanged = bindingMatches(diffRoot, observedBinding);
+  const report = { schema_version: "1.4.0", candidate: plan.head, diff_project: plan.diff_project ?? null, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
     agent_id: executionContext.approval.owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
     // El auditor tiene que poder distinguir un PASS aislado de uno que no lo

@@ -951,23 +951,24 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const plan = JSON.parse(planBytes.toString("utf8"));
   await requireExecutionClaim(root, plan.work_item_id, { claimId, owner });
   if (plan.status !== "READY") throw configurationRequiredError(plan);
-  if (canonicalJson(plan.head) !== canonicalJson(candidate(root))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y este arbol de trabajo esta en ${candidate(root).commit_sha}. Aisla el candidato sin mover HEAD con `+`nilo candidate:isolate --head ${plan.head.commit_sha} --apply` + ` y repite la operacion con --project sobre la ruta devuelta.`);
+  const diffRoot = plan.diff_project?.root ?? root;
+  if (canonicalJson(plan.head) !== canonicalJson(candidate(diffRoot))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y el repo de diff está en ${candidate(diffRoot).commit_sha}`);
   const operations = [];
-  const workspaceGraph = await buildWorkspaceGraph(root);
+  const workspaceGraph = await buildWorkspaceGraph(diffRoot);
   for (const validation of validationsInPlan(plan)) {
-    const cwdFor = (command) => resolveOperationCwd(root, workspaceGraph, { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd, command });
-    operations.push(await operationFromCommand(root, `validation:${validation.id}`, validation.command, {
+    const cwdFor = (command) => resolveOperationCwd(diffRoot, workspaceGraph, { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd, command });
+    operations.push(await operationFromCommand(diffRoot, `validation:${validation.id}`, validation.command, {
       cwd: await cwdFor(validation.command), network_policy: validation.network_policy ?? "deny",
       network_allowlist: validation.network_allowlist ?? [], environment_allowlist: validation.environment_allowlist ?? [],
     }));
     if (validation.service) {
       const service = validation.service;
       if (!operations.some((entry) => entry.id === `service:${service.id}:start`)) {
-        operations.push(await operationFromCommand(root, `service:${service.id}:start`, service.start_command, {
+        operations.push(await operationFromCommand(diffRoot, `service:${service.id}:start`, service.start_command, {
           cwd: await cwdFor(service.start_command), network_policy: service.network_policy ?? "loopback" }));
       }
       if (service.stop_command && !operations.some((entry) => entry.id === `service:${service.id}:stop`)) {
-        operations.push(await operationFromCommand(root, `service:${service.id}:stop`, service.stop_command, {
+        operations.push(await operationFromCommand(diffRoot, `service:${service.id}:stop`, service.stop_command, {
           cwd: await cwdFor(service.stop_command), network_policy: service.network_policy ?? "loopback" }));
       }
     }
@@ -975,7 +976,7 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const approvedAt = new Date();
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), kind: "QUALITY-PLAN", work_item_id: plan.work_item_id,
     quality_plan: relative(root, planPath).replaceAll("\\", "/"), quality_plan_sha256: sha256(planBytes),
-    candidate: bindingFor(root, await unitScopePaths(root, plan.work_item_id)),
+    candidate: bindingFor(diffRoot), governance_candidate: bindingFor(root, await unitScopePaths(root, plan.work_item_id)), diff_project: plan.diff_project ?? null,
     claim_id: claimId, owner, operations, approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
     expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString(),
     network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
@@ -991,14 +992,15 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
   const root = await resolveProject(project);
   if (!executionApproval) {
     const { approval } = await approveQualityExecution({ project: root, qualityPlan, approvedBy: "unit-policy", claimId, owner });
+    const diffRoot = approval.diff_project?.root ?? root;
     // Sin aprobacion persistida no hay concesion del propietario que leer, asi
     // que este carril nunca obtiene la ejecucion sin aislamiento.
     const modes = [];
     for (const operation of approval.operations) {
-      modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id,
+      modes.push((await authorizeOperation({ root: diffRoot, workItemId: approval.work_item_id,
         claimId, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
     }
-    return { root, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
+    return { root: diffRoot, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
       operations: new Map(approval.operations.map((entry) => [entry.id, entry])) };
   }
   const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
@@ -1012,19 +1014,20 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     if (approval.status !== "APPROVED" || approval.used_at) await rejectOrReconcileApproval(approvalPath, approval, "quality execution approval");
     if (Date.parse(approval.expires_at) <= Date.now()) throw new Error("quality execution approval expirada");
     if (sha256(await readFile(planPath)) !== approval.quality_plan_sha256) throw new Error("Quality Plan cambió después de aprobación");
-    if (!bindingMatches(root, approval.candidate)) {
-      throw new Error(`candidato o working tree cambió después de aprobación: ${bindingDrift(root, approval.candidate)}`);
+    const diffRoot = approval.diff_project?.root ?? root;
+    if (!bindingMatches(diffRoot, approval.candidate)) {
+      throw new Error(`candidato o working tree del repo de diff cambió después de aprobación: ${bindingDrift(diffRoot, approval.candidate)}`);
     }
     const modes = [];
     for (const operation of approval.operations) {
-      await verifyExecutable(operation, root);
-      modes.push((await authorizeOperation({ root, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
+      await verifyExecutable(operation, diffRoot);
+      modes.push((await authorizeOperation({ root: diffRoot, workItemId: approval.work_item_id, claimId: approval.claim_id, owner: approval.owner,
         operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
     }
     const reserved = await transitionApproval(approvalPath, approval, "RESERVED", {
       run_id: runId, reserved_at: new Date().toISOString(), used_at: new Date().toISOString(),
     });
-    return { root, approval: reserved, approvalPath, approvalLock: lock, executing: false,
+    return { root: diffRoot, approval: reserved, approvalPath, approvalLock: lock, executing: false,
       authorization_modes: [...new Set(modes)].sort(),
       operations: new Map(reserved.operations.map((entry) => [entry.id, entry])) };
   } catch (error) { await releaseApprovalLock(lock); throw error; }

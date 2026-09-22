@@ -38,13 +38,14 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (plan.work_item_id !== id) throw new Error("El quality plan pertenece a otro work-item");
   if (plan.validation_scope !== "candidate-diff-and-direct-acceptance-only") throw new Error("Quality plan sin alcance candidato formal");
   if (plan.status !== "READY") throw new Error(`Quality plan no ejecutable: ${plan.status}`);
+  const diffRoot = plan.diff_project?.root ?? root;
   let qualityRun = null;
   if (plan.schema_version === "2.0.0") {
     const runPath = `.Nilo/runtime/quality/runs/${id}/${runId}.json`;
     const runAbsolute = underRoot(root, runPath);
     if (!(await exists(runAbsolute))) throw new Error(`Quality Plan V2 requiere ejecución: ${runPath}`);
     const run = await readJson(runAbsolute);
-    const currentCandidate = candidate(root, head);
+    const currentCandidate = candidate(diffRoot, head);
     if (sha256(plan.head) !== sha256(currentCandidate) || sha256(run.candidate) !== sha256(currentCandidate)) throw new Error(`AUDIT-PLAN-RUN-CANDIDATE-MISMATCH: el plan/run auditan ${plan.head.commit_sha} y este arbol de trabajo esta en ${currentCandidate.commit_sha}. Aisla el candidato sin mover HEAD con `+`nilo candidate:isolate --head ${plan.head.commit_sha} --apply` + ` y repite la auditoria con --project sobre la ruta devuelta.`);
     if (run.binding_unchanged !== true || run.agent_id !== auditorAgent) throw new Error("AUDIT-RUN-IDENTITY-OR-BINDING-MISMATCH");
     if (run.role !== "auditor" || run.work_item_id !== id || run.quality_plan_sha256 !== sha256(await readFile(planAbsolute))) {
@@ -59,6 +60,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (!findingReport.ok) throw new Error(`Findings invalidos: ${findingReport.errors.join("; ")}`);
   const findingEntries = [];
   const auditedCandidate = candidate(root, head);
+  const auditedDiffCandidate = candidate(diffRoot, head);
   for (const entry of findingReport.findings) {
     findingEntries.push({
       path: entry.path,
@@ -84,6 +86,8 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     work_item_id: id,
     run_id: runId,
     candidate: auditedCandidate,
+    diff_project: plan.diff_project ?? null,
+    diff_candidate: auditedDiffCandidate,
     developer: { agent_id: developer.agent_id, run_id: developer.run_id },
     auditor: { agent_id: auditorAgent },
     verdict,
@@ -122,12 +126,16 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
   if (receipt.body.candidate.commit_sha !== actual.commit_sha || receipt.body.candidate.tree_sha !== actual.tree_sha) errors.push("candidato Git cambió después de la auditoría");
   const plan = underRoot(root, receipt.body.quality_plan.path);
   if (!(await exists(plan)) || sha256(await readFile(plan)) !== receipt.body.quality_plan.sha256) errors.push("quality plan ausente o modificado");
+  const planValue = await exists(plan) ? await readJson(plan) : null;
+  const diffRoot = receipt.body.diff_project?.root ?? planValue?.diff_project?.root ?? root;
+  const diffActual = candidate(diffRoot, head);
+  if (receipt.body.diff_candidate && sha256(receipt.body.diff_candidate) !== sha256(diffActual)) errors.push("candidato del repo de diff cambió después de la auditoría");
   if (receipt.body.quality_run) {
     const run = underRoot(root, receipt.body.quality_run.path);
     if (!(await exists(run)) || sha256(await readFile(run)) !== receipt.body.quality_run.sha256) errors.push("quality run ausente o modificado");
     else {
       const value = await readJson(run);
-      if (sha256(value.candidate) !== sha256(actual) || value.agent_id !== receipt.body.auditor.agent_id || value.binding_unchanged !== true) errors.push("quality run candidato/identidad/binding no coincide");
+      if (sha256(value.candidate) !== sha256(diffActual) || value.agent_id !== receipt.body.auditor.agent_id || value.binding_unchanged !== true) errors.push("quality run candidato/identidad/binding no coincide");
       const passed = qualityRunPassed(value);
       if (receipt.body.verdict === "PASS" && !passed) errors.push("PASS no corresponde a Quality Run exitoso");
       if (receipt.body.verdict !== "PASS" && passed) errors.push(`${receipt.body.verdict} no corresponde a Quality Run fallido o bloqueado`);
