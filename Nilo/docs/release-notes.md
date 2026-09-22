@@ -1,5 +1,12 @@
 # Notas de release
 
+## 5.10.1
+
+Los contratos externos ahora se anclan a los blobs del commit observado y
+registran el SHA-256 de cada ruta. También requieren vencimiento: una evidencia
+caducada o una revisión inexistente bloquea la planificación antes de escribir
+la unit.
+
 ## 5.10.0
 
 Las units de integración pueden enlazar evidencia inmutable de contratos de
