@@ -35,6 +35,17 @@ test("Docker runner monta un hermano declarado sin abrir el workspace", () => {
   assert.throws(() => buildDockerInvocation(config, external, "C:/workspace/project"), /DOCKER-EXTRA-MOUNT-REQUIRED/);
 });
 
+test("Docker resuelve mounts desde gobierno y mantiene el worktree aislado como workspace", () => {
+  const withSibling = structuredClone(config);
+  withSibling.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service/app/routers", read_only: false }];
+  const governanceRoot = "C:/workspace/governance";
+  const isolatedRoot = "C:/workspace/governance/.git/nilo-candidates/candidate";
+  const invocation = buildDockerInvocation(withSibling, operation, isolatedRoot, governanceRoot);
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\governance\\.git\\nilo-candidates\\candidate,dst=/workspace,readonly"));
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service\\app\\routers,dst=/external/0"));
+  assert.equal(invocation.cwd, "C:\\workspace\\governance\\.git\\nilo-candidates\\candidate");
+});
+
 test("el diagnóstico exige el mount y el modo mínimo para scopes externos", () => {
   const root = "C:/workspace/project";
   const item = { id: "SIBLING", read_set: ["../core-data-service/src/**"], write_set: ["../core-data-service/src/result.mjs"] };

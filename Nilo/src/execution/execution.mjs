@@ -330,10 +330,13 @@ function externalMountAuthorization(config, root, cwd) {
   return [{ host_path: mount.host_path, read_only: mount.read_only }];
 }
 
-export function buildDockerInvocation(config, operation, root) {
+// `workspaceRoot` is the candidate that Docker runs. `mountRoot` is the
+// project that owns config.json, so persisted relative extra_mounts retain
+// their meaning even when the candidate is an isolated worktree.
+export function buildDockerInvocation(config, operation, workspaceRoot, mountRoot = workspaceRoot) {
   const runner = dockerConfig(config);
-  const workspace = resolve(root);
-  const mounts = configuredExtraMounts(runner, workspace);
+  const workspace = resolve(workspaceRoot);
+  const mounts = configuredExtraMounts(runner, resolve(mountRoot));
   const containerCwd = operationContainerCwd(operation, workspace, mounts);
   const service = operation.test_service;
   const serviceArgs = service ? ["--env", `PGHOST=${service.host}`, "--env", `PGPORT=${service.port}`, "--env", `PGUSER=${service.credentials.PGUSER}`, "--env", `PGPASSWORD=${service.credentials.PGPASSWORD}`, "--env", `PGDATABASE=${service.credentials.PGDATABASE}`] : [];
@@ -414,15 +417,15 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
   const capabilities = dockerInvocationCapabilities(buildInvocation(config, CAPABILITY_PROBE, "."));
   return {
     name: "docker", ...capabilities,
-    async run(operation, root) {
+    async run(operation, workspaceRoot, mountRoot = workspaceRoot) {
       if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
-      const invocation = buildInvocation(config, operation, root);
+      const invocation = buildInvocation(config, operation, workspaceRoot, mountRoot);
       // La invocación real puede diferir de la sonda; una capacidad declarada
       // que esta corrida no cumple falla cerrado en vez de firmar un recibo.
       const observed = dockerInvocationCapabilities(invocation);
       const regressed = Object.keys(capabilities).filter((name) => capabilities[name] && !observed[name]);
       if (regressed.length) throw new Error(`DOCKER-RUNNER-CAPABILITY-REGRESSION: ${regressed.sort().join(", ")}`);
-      const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: root, shell: false });
+      const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: workspaceRoot, shell: false });
       const imageId = inspected.stdout.trim();
       if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
       const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
@@ -744,11 +747,11 @@ function operationForRunner(operation, runner) {
   return { ...operation, ...localInvocation(operation) };
 }
 
-function spawnCaptured(operation, root, { networkOverride, runner } = {}) {
+function spawnCaptured(operation, root, { networkOverride, runner, governanceRoot = root } = {}) {
   if (operation.network_policy === "unrestricted" && networkOverride !== "unrestricted") {
     throw new Error("network unrestricted no fue aprobada");
   }
-  if (runner?.enforces_network) return runner.run(operationForRunner(operation, runner), root);
+  if (runner?.enforces_network) return runner.run(operationForRunner(operation, runner), root, governanceRoot);
   const enforcement = operation.network_policy === "unrestricted" || networkOverride === "unrestricted"
     ? { network_enforced: false, network_policy: "unrestricted", status: "NOT-REQUESTED" }
     : { network_enforced: false, network_policy: operation.network_policy, status: "UNVERIFIED",
@@ -1000,7 +1003,7 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
       modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: diffRoot, workItemId: approval.work_item_id,
         claimId, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
     }
-    return { root: diffRoot, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
+    return { root: diffRoot, governanceRoot: root, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
       operations: new Map(approval.operations.map((entry) => [entry.id, entry])) };
   }
   const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
@@ -1027,7 +1030,7 @@ export async function loadQualityExecutionApproval({ project = ".", qualityPlan,
     const reserved = await transitionApproval(approvalPath, approval, "RESERVED", {
       run_id: runId, reserved_at: new Date().toISOString(), used_at: new Date().toISOString(),
     });
-    return { root: diffRoot, approval: reserved, approvalPath, approvalLock: lock, executing: false,
+    return { root: diffRoot, governanceRoot: root, approval: reserved, approvalPath, approvalLock: lock, executing: false,
       authorization_modes: [...new Set(modes)].sort(),
       operations: new Map(reserved.operations.map((entry) => [entry.id, entry])) };
   } catch (error) { await releaseApprovalLock(lock); throw error; }
@@ -1039,7 +1042,8 @@ export async function runQualityOperation(context, id, runner) {
   await confinedPath(context.root, operation.cwd);
   await verifyExecutable(operation, context.root);
   await markQualityExecutionStarted(context);
-  const result = await spawnCaptured(operation, context.root, { networkOverride: context.approval.network_override, runner });
+  const result = await spawnCaptured(operation, context.root, { networkOverride: context.approval.network_override, runner,
+    governanceRoot: context.governanceRoot });
   return { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" };
 }
 

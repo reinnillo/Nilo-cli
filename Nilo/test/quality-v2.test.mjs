@@ -168,9 +168,11 @@ test("quality:run autoriza en gobierno y ejecuta el diff de un repositorio herma
   const planPath = relative(data.root, path).replaceAll("\\", "/");
   const runnerRoots = [];
   const baseRunner = trustedFixtureRunner();
-  const runner = { ...baseRunner, run: async (operation, executionRoot) => {
+  const runnerGovernanceRoots = [];
+  const runner = { ...baseRunner, run: async (operation, executionRoot, governanceRoot) => {
     runnerRoots.push(executionRoot);
-    return baseRunner.run(operation, executionRoot);
+    runnerGovernanceRoots.push(governanceRoot);
+    return baseRunner.run(operation, executionRoot, governanceRoot);
   } };
 
   const ephemeral = await loadQualityExecutionApproval({ project: data.root, qualityPlan: planPath, runId: "sibling-ephemeral",
@@ -184,6 +186,7 @@ test("quality:run autoriza en gobierno y ejecuta el diff de un repositorio herma
   assert.equal(plan.diff_project.governance_root, data.root);
   assert.equal(run.ok, true);
   assert.deepEqual(runnerRoots, [service]);
+  assert.deepEqual(runnerGovernanceRoots, [data.root]);
 });
 
 test("Quality reserva antes del runner, registra fallo cerrado y no permite repetición", async (t) => {
