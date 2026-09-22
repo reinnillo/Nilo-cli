@@ -60,12 +60,36 @@ test("publica una vez con el repositorio consumidor verificado, sin usar shell",
   const result = await publishFeedback({ project: data.root, id: draft.id, runner });
   assert.equal(result.status, "PUBLISHED");
   assert.equal(result.consumer_repository, "acme/consumer-app");
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   assert.deepEqual(calls[2].args.slice(0, 4), ["issue", "create", "--repo", FEEDBACK_REPOSITORY]);
+  assert.equal(calls[2].args.includes("--label"), false);
   assert.match(calls[2].args[calls[2].args.indexOf("--body") + 1], /acme\/consumer-app/);
+  assert.deepEqual(calls[3].args, ["issue", "edit", result.issue_url, "--add-label", "nilo-feedback"]);
   const duplicate = await publishFeedback({ project: data.root, id: draft.id, runner });
   assert.equal(duplicate.duplicate, true);
-  assert.equal(calls.length, 3, "un reintento no crea un segundo issue");
+  assert.equal(calls.length, 4, "un reintento no crea un segundo issue");
+});
+
+test("publica aunque el tracker rechace el label y muestra el error real de creación", async (t) => {
+  const data = await fixture("label-ausente"); t.after(data.cleanup);
+  const draft = await draftFeedback({ project: data.root, title: "Falla label", detail: "Detalle." });
+  const labelMissing = async (executable, args) => {
+    if (executable === "git") return { ok: true, stdout: "https://github.com/acme/consumer.git" };
+    if (args[0] === "auth") return { ok: true, stdout: "" };
+    if (args[1] === "edit") return { ok: false, stderr: "label 'nilo-feedback' not found" };
+    return { ok: true, stdout: "https://github.com/reinnillo-labs/HARNESS/issues/44\n" };
+  };
+  const published = await publishFeedback({ project: data.root, id: draft.id, runner: labelMissing });
+  assert.equal(published.status, "PUBLISHED");
+
+  const failingDraft = await draftFeedback({ project: data.root, title: "Falla crear", detail: "Detalle." });
+  const creationFailed = async (executable, args) => {
+    if (executable === "git") return { ok: true, stdout: "https://github.com/acme/consumer.git" };
+    if (args[0] === "auth") return { ok: true, stdout: "" };
+    return { ok: false, stderr: "GraphQL: permission denied" };
+  };
+  await assert.rejects(() => publishFeedback({ project: data.root, id: failingDraft.id, runner: creationFailed }),
+    /FEEDBACK-PUBLISH-FAILED: GraphQL: permission denied/);
 });
 
 test("rechaza origen consumidor inseguro o autenticacion GitHub ausente sin publicar", async (t) => {

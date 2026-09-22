@@ -41,6 +41,7 @@ const KINDS = new Set(["bug", "regression", "proposal", "question"]);
 const MAX_CAPTURE_CHARS = 20_000;
 const MAX_TITLE_CHARS = 160;
 const MAX_DETAIL_CHARS = 8_000;
+const MAX_PUBLISH_ERROR_CHARS = 1_000;
 export const FEEDBACK_REPOSITORY = "reinnillo-labs/" + "HARNESS";
 const FEEDBACK_LABEL = "nilo-feedback";
 
@@ -228,6 +229,15 @@ function publicationBody(report, consumer) {
   return `${renderMarkdown(report)}\n## Origen consumidor\n\n\`${consumer}\`\n`;
 }
 
+function publishFailure(stderr) {
+  const detail = redactStorageText(String(stderr ?? ""))
+    .normalize("NFC")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .trim()
+    .slice(0, MAX_PUBLISH_ERROR_CHARS);
+  return new Error(detail ? `FEEDBACK-PUBLISH-FAILED: ${detail}` : "FEEDBACK-PUBLISH-FAILED");
+}
+
 /** Publica un borrador ya redactado. No acepta texto ni repositorio desde la CLI. */
 export async function publishFeedback({ project = ".", id, runner = command } = {}) {
   if (!/^FB-\d{8}-[a-f0-9]{8}$/i.test(String(id ?? ""))) throw new Error("harness:feedback:publish requiere un --id FB-...");
@@ -245,10 +255,13 @@ export async function publishFeedback({ project = ".", id, runner = command } = 
   if (!auth?.ok) throw new Error("FEEDBACK-GITHUB-AUTH-REQUIRED");
   const body = publicationBody(report, consumer);
   const created = await runner("gh", ["issue", "create", "--repo", FEEDBACK_REPOSITORY, "--title", report.title,
-    "--body", body, "--label", FEEDBACK_LABEL], root);
-  if (!created?.ok) throw new Error("FEEDBACK-PUBLISH-FAILED");
+    "--body", body], root);
+  if (!created?.ok) throw publishFailure(created?.stderr);
   const url = created.stdout.trim().split(/\s+/).find((value) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+\/?$/.test(value));
   if (!url) throw new Error("FEEDBACK-PUBLISH-RECEIPT-INVALID");
+  // El feedback ya existe; un tracker sin este label no puede convertir un envío
+  // válido en fallo. Tampoco exponemos el stderr: el recibo no necesita esa señal.
+  await runner("gh", ["issue", "edit", url, "--add-label", FEEDBACK_LABEL], root);
   const receipt = { schema_version: "1.0.0", id, status: "PUBLISHED", published_at: new Date().toISOString(),
     repository: FEEDBACK_REPOSITORY, consumer_repository: consumer, issue_url: url, body_sha256: sha256(body) };
   await writeJsonAtomic(receiptPath, receipt);
