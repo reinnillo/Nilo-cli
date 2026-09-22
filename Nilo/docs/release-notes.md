@@ -1,5 +1,11 @@
 # Notas de release
 
+## 5.9.1
+
+Se corrige el parser de CLI: `quality:plan --diff-project RUTA` ahora llega al
+planificador de calidad. 5.9.0 ya contenía el motor de diff multi-repo, pero
+rechazaba el flag público como argumento desconocido.
+
 ## 5.9.0
 
 `quality:plan --diff-project RUTA` permite certificar una unit cuyo cambio vive
