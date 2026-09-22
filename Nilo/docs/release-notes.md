@@ -1,5 +1,14 @@
 # Notas de release
 
+## 5.9.4
+
+`audit:create` reconoce la recuperación terminal de infraestructura sólo cuando
+el `code-run` persistido prueba `INFRASTRUCTURE → debugger → COMPLETED`. Aun en
+esa ruta exige un claim vigente de auditor y una Quality Run V2 independiente,
+PASS, ligada al mismo plan y candidato. El recibo conserva esa procedencia y la
+vuelve a comprobar al verificarse; un `COMPLETED` de debugger por otra causa no
+abre certificación.
+
 ## 5.9.3
 
 Los `extra_mounts` del runner Docker conservan la raíz del proyecto que posee
