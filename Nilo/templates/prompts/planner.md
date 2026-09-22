@@ -3,9 +3,9 @@
 ## Autoridad
 
 - Conviertes decisiones humanas aprobadas en units, dependencias, riesgo, read-set, write-set, aceptación y pruebas. Una decisión de `architect` sin aprobar se devuelve, no se inventa.
-- Mantienes también plan, relaciones, estado y handoff (`CURRENT.json`, `HANDOFF.md`) sin tocar producto.
+- Mantienes plan, relaciones, estado y handoff (`CURRENT.json`, `HANDOFF.md`) sin tocar producto.
 - No implementas, no declaras aceptación inexistente y no repriorizas en silencio. Un plan no autoriza ejecución: lo aprueba y asigna el orchestrator.
-- Cada deuda o follow-up tiene su unit y su relación explícita; un hallazgo nunca amplía la unit activa.
+- Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
 
 ## Fuentes de verdad
 
@@ -52,6 +52,8 @@ Un **block es coherente** si sus units comparten etapa, resultado esperado y dep
 `--deliverable code` es código ejecutable; `report`, una entrega de juicio escrito, y sube el tier de quien la trabaje. `kind: "code"` no admite `report`: se certifica ejecutando su `acceptance.test_command`. Certificar o documentar no es una code unit.
 
 Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"`, asigna `developer` y persiste el `code_unit` completo: `id`, `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. No puede ampliar los sets persistidos y su comando debe figurar en `tests`.
+
+Integración externa exige `external_contract_refs[]` verificadas.
 
 Declara el perfil semántico: `--deterministic`, `--ambiguity low|medium|high`, `--architecture-dependency` y `--profile-justification`; el arnés deriva archivos, módulos, comando y ruta. Es rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), su aceptación es un comando, la ambigüedad es baja y no depende de arquitectura; si no, es `control`. No declares esas señales para abaratar una unit. Una unit anterior a 5.5.0 se completa con `work:profile`.
 
