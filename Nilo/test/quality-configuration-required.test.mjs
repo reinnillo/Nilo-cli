@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { configurationRequiredError } from "#core/errors";
@@ -189,4 +190,33 @@ test("quality:plan liga el diff de un repositorio hermano sin inferirlo", async 
   assert.equal(plan.diff_project.governance_root, root);
   assert.deepEqual(plan.changed_files, [{ status: "M", path: "service.mjs" }]);
   await assert.rejects(buildQualityPlan({ project: root, diffProject: parent, id: "WORK-001", base: serviceBase }), /QUALITY-DIFF-PROJECT-INVALID/);
+});
+
+test("la CLI entrega --diff-project al planificador de un repositorio hermano", async (t) => {
+  const { parent, root } = await fixture([
+    { id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' },
+  ]);
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const service = join(parent, "service");
+  await mkdir(service); git(service, ["init", "--initial-branch=main"]);
+  git(service, ["config", "user.email", "harness@example.invalid"]); git(service, ["config", "user.name", "Harness Test"]);
+  await writeFile(join(service, "service.mjs"), "export const value = 0;\n");
+  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "base"]);
+  const serviceBase = git(service, ["rev-parse", "HEAD"]);
+  await writeFile(join(service, "service.mjs"), "export const value = 1;\n");
+  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "feature"]);
+  const knowledgePath = join(root, ".Nilo", "knowledge", "config.json");
+  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
+  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
+  await writeFile(knowledgePath, `${JSON.stringify(knowledge, null, 2)}\n`);
+  await addAuthorizedWorkItem({ project: root, id: "WORK-CLI", goal: "Cambiar el servicio hermano", risk: "low",
+    readSet: ["../service/**"], writeSet: ["../service/**"], acceptance: ["Existe"], tests: ['node -e "process.exit(0)"'] });
+
+  const binary = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [binary, "quality:plan", "--project", root, "--id", "WORK-CLI",
+    "--base", serviceBase, "--diff-project", service], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.plan.diff_project.root, service);
+  assert.deepEqual(output.plan.changed_files, [{ status: "M", path: "service.mjs" }]);
 });

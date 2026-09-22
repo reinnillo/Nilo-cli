@@ -392,6 +392,7 @@ function parseArgs(args) {
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--base") options.base = args[++index];
     else if (arg === "--head") options.head = args[++index];
+    else if (arg === "--diff-project") options.diffProject = args[++index];
     else if (arg === "--behavior") options.behavior = args[++index];
     else if (arg === "--environment") options.environment = args[++index];
     else if (arg === "--fixture") options.fixture = args[++index];
