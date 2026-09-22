@@ -1,5 +1,16 @@
 # Notas de release
 
+## 5.7.0
+
+El runner Docker admite repositorios hermanos sólo cuando se declaran como
+`extra_mounts` relativos, canónicos y de mínimo privilegio; los doctores detectan
+antes de ejecutar el mount ausente o el modo de acceso insuficiente.
+
+Una aprobación de ejecución puede reatarse al claim vigente equivalente mediante
+`execution:rebind`, con confirmación del mismo humano que aprobó. La transición
+conserva los bindings, candidato y operación, no extiende vencimientos y falla
+cerrado ante cualquier cambio de identidad, rol o contenido autorizado.
+
 ## 5.6.3
 
 El broker PostgreSQL ahora monta un `PGDATA` temporal escribible aun con rootfs
