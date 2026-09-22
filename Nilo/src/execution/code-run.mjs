@@ -14,6 +14,7 @@ import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
+import { externalMountDiagnostics } from "#execution/mount-scope";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -1183,7 +1184,12 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const followUps = await registeredFollowUps(root, id);
   const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
-  const blocked = !passed && isInfrastructureOrBindingFailure(failures, commands);
+  // Un ENOENT de un fichero del repo hermano no se distingue por su texto de un
+  // fallo del candidato, pero el arnés sí sabe si la superficie declarada de la
+  // unit está montada en el runner. Sin ese mount la evidencia no juzga el
+  // candidato: es infraestructura, medida aquí y no leída del stderr.
+  const mountDeficits = passed ? [] : await externalMountDiagnostics(root, [item]);
+  const blocked = !passed && (mountDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
   // Las auditorías anteriores de esta misma unit, rondas del implementador y
   // vueltas del debugger: la repetición se mide contra ellas.
@@ -1192,7 +1198,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
     ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
   ].filter((previous) => previous.audit && previous.entry !== target.entry);
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
-    pendingScopeFailure: Boolean(target.entry.pending_scope_failure), previousAudits, declared: declaredClass });
+    pendingScopeFailure: Boolean(target.entry.pending_scope_failure), previousAudits, declared: declaredClass, mountDeficits });
   // Tras una vuelta del debugger no se reabren rondas del developer: el
   // presupuesto que importa ya se gastó o se saltó al escalar.
   const recovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
@@ -1242,6 +1248,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       scope_verification: verification,
       classification,
       recovery,
+      ...(mountDeficits.length ? { mount_scope_deficits: mountDeficits } : {}),
       recorded_at: new Date().toISOString(),
     };
     if (result === "PASS") {

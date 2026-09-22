@@ -2046,3 +2046,73 @@ test("las metricas de una unit legada de codigo cuentan como control heredado", 
   assert.deepEqual(routing.route_distribution, { execution: 0, control: 0, legacy_control: 1 });
   assert.equal(routing.runs, 0);
 });
+
+// #38: el write-set de la unit incluye un repo hermano que el runner no monta.
+// El ENOENT de ese fichero no se distingue por su texto de un fallo del
+// candidato; el déficit de mount, en cambio, lo mide el arnés.
+const ENOENT_HERMANO = "Error: ENOENT: no such file or directory, open '/workspace/core-data-service/database/schema.sql'";
+
+async function unitConHermano(data, { mounts } = {}) {
+  const unit = unidad({ id: "CODE-UNIT-HERMANO" });
+  const knowledgePath = join(data.root, ".Nilo", "knowledge", "config.json");
+  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
+  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
+  await writeFile(knowledgePath, `${JSON.stringify(knowledge)}
+`, "utf8");
+  await addAuthorizedWorkItem({ project: data.root, id: unit.id, goal: "Desarrollar la unit con superficie en el repo hermano",
+    kind: "code", codeUnit: unit, risk: "medium", readSet: unit.scope.read_paths,
+    writeSet: [...unit.scope.write_paths, "../core-data-service/database/**"], acceptance: unit.acceptance.checks,
+    tests: [unit.acceptance.test_command], assignedRole: "developer" });
+  if (mounts) {
+    const configPath = join(data.root, ".Nilo", "config.json");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    config.execution ??= {}; config.execution.runners ??= {}; config.execution.runners.docker ??= {};
+    config.execution.runners.docker.extra_mounts = mounts;
+    await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+  }
+  return startPersistedCodeRun({ project: data.root, unit });
+}
+
+test("un FAIL con la superficie externa sin montar se deriva INFRASTRUCTURE con los déficits como evidencia", async (t) => {
+  const data = await fixture("mount-faltante"); t.after(data.cleanup);
+  const inicial = await unitConHermano(data);
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const bloqueado = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
+  const audit = bloqueado.rounds[0].audit;
+  assert.equal(audit.result, "BLOCKED");
+  assert.equal(bloqueado.state, "ESCALATED");
+  assert.equal(bloqueado.round, 1, "no consume ronda");
+  assert.deepEqual([audit.classification.class, audit.classification.origin], ["INFRASTRUCTURE", "derived"]);
+  assert.deepEqual(audit.mount_scope_deficits.map((entry) => [entry.code, entry.mode, entry.path]),
+    [["EXTERNAL-MOUNT-REQUIRED", "write", "../core-data-service/database/**"]]);
+  assert.deepEqual(audit.classification.evidence_refs, ["audit.mount_scope_deficits[0]"]);
+  assert.match(audit.classification.basis, /no está montada en el runner.*EXTERNAL-MOUNT-REQUIRED write \.\.\/core-data-service\/database/);
+  assert.deepEqual([bloqueado.escalation.recovery.route, bloqueado.escalation.recovery.gate], ["configuration", "configuration"]);
+
+  // Un mount de sólo lectura no cubre una ruta de escritura.
+  const lectura = await fixture("mount-solo-lectura"); t.after(lectura.cleanup);
+  const corrida = await unitConHermano(lectura, { mounts: [{ host_path: "../core-data-service", read_only: true }] });
+  await entregar(lectura.root, corrida.unit_id, ["src/feature.mjs"]);
+  const soloLectura = await audita(lectura, corrida.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
+  assert.equal(soloLectura.rounds[0].audit.mount_scope_deficits[0].code, "EXTERNAL-MOUNT-WRITE-REQUIRED");
+});
+
+test("con el mount completo el mismo FAIL sigue local y luego repetido, y un PASS con déficit sigue PASS", async (t) => {
+  const data = await fixture("mount-completo"); t.after(data.cleanup);
+  const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: false }] });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const primera = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
+  assert.equal(primera.rounds[0].audit.classification.class, "LOCAL_IMPLEMENTATION");
+  assert.equal("mount_scope_deficits" in primera.rounds[0].audit, false, "sin déficit el documento no cambia");
+  await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+  const segunda = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
+  assert.equal(segunda.rounds[1].audit.classification.class, "REPEATED_FAILURE");
+
+  const aprobada = await fixture("mount-faltante-pass"); t.after(aprobada.cleanup);
+  const corrida = await unitConHermano(aprobada);
+  await entregar(aprobada.root, corrida.unit_id, ["src/feature.mjs"]);
+  const pass = await audita(aprobada, corrida.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso() });
+  assert.equal(pass.rounds[0].audit.result, "PASS");
+  assert.equal(pass.rounds[0].audit.classification, null);
+  assert.equal("mount_scope_deficits" in pass.rounds[0].audit, false);
+});

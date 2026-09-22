@@ -101,15 +101,22 @@ function repeatedFrom(failures, previousAudits) {
  * Clase única de una auditoría reprobada o bloqueada, con su origen y las
  * referencias a la evidencia que la sostiene.
  *
- * Precedencia: la infraestructura medida en la salida manda sobre todo; luego la
+ * Precedencia: la infraestructura medida por el arnés —un mount externo que
+ * falta para la superficie de la unit, o la salida del comando— manda sobre todo; luego la
  * clase semántica que declara el auditor; luego la repetición medida en el
  * historial; y por último el fallo local, que es el reintento que el ciclo ya
  * ofrecía. Una repetición pesa más que un `LOCAL_IMPLEMENTATION` declarado
  * porque el implementador ya lo intentó localmente y el síntoma no cambió.
  */
-export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null }) {
+export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null, mountDeficits = [] }) {
   if (result === "PASS") return null;
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
+  if (blocked && mountDeficits.length) {
+    const named = mountDeficits.map((entry) => `${entry.code} ${entry.mode} ${entry.path}`).join("; ");
+    return { ...base, class: "INFRASTRUCTURE", origin: "derived",
+      basis: `la superficie declarada de la unit no está montada en el runner (${named}); el candidato no se puede juzgar`,
+      evidence_refs: mountDeficits.map((_, index) => `audit.mount_scope_deficits[${index}]`) };
+  }
   if (blocked) {
     const refs = [...commands.map((_, index) => `audit.commands[${index}]`), ...failures.map((_, index) => `audit.failures[${index}]`)];
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
