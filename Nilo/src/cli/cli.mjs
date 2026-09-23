@@ -241,7 +241,7 @@ Uso:
     Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
     Sin --execution-approval, las validaciones van por el carril unit-policy: sólo con un runner que aísle
     red, credenciales y workspace, y con --claim-id/--owner del claim vivo.
-  nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write] [--scratch RUTA] [--project PATH] --apply
+  nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write|ephemeral] [--scratch RUTA] [--project PATH] --apply
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
@@ -250,7 +250,10 @@ Uso:
      proyecto se rechaza porque abriría el candidato del host al contenedor.
      --scratch RUTA monta un tmpfs vacío y descartable en /workspace/RUTA para la
      caché de una herramienta; las de node_modules (.vite-temp, .vite, .vitest,
-     .cache) van siempre. Los mounts y scratch se suman a los ya configurados)
+     .cache) van siempre. RUTA:ephemeral (o .:ephemeral para todo el proyecto)
+     monta una copia escribible de ese directorio que se borra al terminar, para
+     herramientas que escriben junto a su configuración. Los mounts y scratch se
+     suman a los ya configurados)
   nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]
@@ -582,8 +585,8 @@ function parseArgs(args) {
       const separator = value.lastIndexOf(":");
       const host_path = value.slice(0, separator);
       const mode = value.slice(separator + 1);
-      if (separator <= 0 || !["read-only", "read-write"].includes(mode)) throw new Error("--extra-mount requiere RUTA:read-only o RUTA:read-write");
-      options.extraMounts.push({ host_path, read_only: mode === "read-only" });
+      if (separator <= 0 || !["read-only", "read-write", "ephemeral"].includes(mode)) throw new Error("--extra-mount requiere RUTA:read-only, RUTA:read-write o RUTA:ephemeral");
+      options.extraMounts.push(mode === "ephemeral" ? { host_path, read_only: false, mode } : { host_path, read_only: mode === "read-only" });
     }
     else if (arg === "--scratch") options.scratchPaths.push(args[++index]);
     else if (arg === "--limit") options.limit = Number(args[++index]);

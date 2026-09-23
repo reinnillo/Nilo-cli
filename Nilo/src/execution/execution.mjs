@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, open, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -245,7 +245,10 @@ const insidePath = (path, base) => path === base || path.startsWith(`${base}${pr
  */
 function configuredExtraMounts(runner, root, workspace = root) {
   const seen = new Set();
+  // Las copias efímeras (W4) no son mounts del host: las monta cada ejecución.
+  // La posición fija el /external/N, así que se omiten después de numerar.
   return (runner.extra_mounts ?? []).map((entry, index) => {
+    if (entry?.mode === "ephemeral") return null;
     const hostPath = extraMountPath(entry?.host_path);
     const governanceHost = resolve(root, hostPath);
     const key = process.platform === "win32" ? governanceHost.toLowerCase() : governanceHost;
@@ -258,7 +261,7 @@ function configuredExtraMounts(runner, root, workspace = root) {
       return { host_path: hostPath, host: resolve(workspace, inner), read_only: entry.read_only, destination: `/workspace/${inner}`, inner: true };
     }
     return { host_path: hostPath, host: governanceHost, read_only: entry.read_only, destination: `/external/${index}` };
-  });
+  }).filter(Boolean);
 }
 
 function operationContainerCwd(operation, workspace, mounts) {
@@ -284,10 +287,29 @@ function externalMountAuthorization(config, root, cwd) {
   return [{ host_path: mount.host_path, read_only: mount.read_only }];
 }
 
+/**
+ * El workspace y sus copias efímeras (W4). Una copia se monta read-write en su
+ * ruta y, encima, en sólo lectura lo que se dejó fuera de ella (node_modules,
+ * .git, .Nilo): se ve como en el host y no se puede escribir. Si la copia es la
+ * del proyecto entero (`.`), sustituye al bind de sólo lectura de /workspace.
+ */
+function ephemeralMountArgs(workspace, ephemeral) {
+  const whole = ephemeral.find((entry) => entry.path === ".");
+  const args = ["--mount", whole ? `type=bind,src=${whole.source},dst=/workspace` : `type=bind,src=${workspace},dst=/workspace,readonly`];
+  for (const entry of [...ephemeral].sort((left, right) => left.path.localeCompare(right.path))) {
+    const destination = entry.path === "." ? "/workspace" : `/workspace/${entry.path}`;
+    if (entry.path !== ".") args.push("--mount", `type=bind,src=${entry.source},dst=${destination}`);
+    for (const excluded of entry.excluded) {
+      args.push("--mount", `type=bind,src=${join(entry.original, excluded)},dst=${destination}/${excluded},readonly`);
+    }
+  }
+  return args;
+}
+
 // `workspaceRoot` is the candidate that Docker runs. `mountRoot` is the
 // project that owns config.json, so persisted relative extra_mounts retain
 // their meaning even when the candidate is an isolated worktree.
-export function buildDockerInvocation(config, operation, workspaceRoot, mountRoot = workspaceRoot, { scratch = [] } = {}) {
+export function buildDockerInvocation(config, operation, workspaceRoot, mountRoot = workspaceRoot, { scratch = [], ephemeral = [] } = {}) {
   const runner = dockerConfig(config);
   const workspace = resolve(workspaceRoot);
   const mounts = configuredExtraMounts(runner, resolve(mountRoot), workspace);
@@ -297,7 +319,7 @@ export function buildDockerInvocation(config, operation, workspaceRoot, mountRoo
   const args = ["run", "--rm", "--network", service ? service.network : "none", "--read-only", "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges", "--pids-limit", String(runner.pids),
     "--memory", `${runner.memory_mb}m`, "--cpus", String(runner.cpus), "--user", runner.user,
-    "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`,
+    ...ephemeralMountArgs(workspace, ephemeral),
     ...mounts.flatMap((mount) => ["--mount", `type=bind,src=${mount.host},dst=${mount.destination}${mount.read_only ? ",readonly" : ""}`]), ...serviceArgs,
     "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`,
     // Cachés de herramientas (W3): memoria del contenedor, nunca el host.
@@ -455,6 +477,60 @@ async function prepareScratch(workspaceRoot, runner, operation) {
   return { paths, skipped };
 }
 
+// Lo que nunca se copia: se monta encima, en sólo lectura, desde el original.
+const EPHEMERAL_EXCLUDED_AT_ROOT = new Set([".git", ".Nilo"]);
+
+/**
+ * Copias escribibles de directorios del candidato (W4), para herramientas que
+ * escriben junto a su configuración: Vite 4 deja `vite.config.js.timestamp-*`
+ * al lado de la config y moría con EROFS (#42). La copia vive fuera del
+ * proyecto, bajo \`os.tmpdir()/nilo-ephemeral-*\`, sin node_modules, .git ni
+ * .Nilo (que se montan del original en sólo lectura), y se borra al terminar:
+ * lo que escriba el contenedor nunca llega al host.
+ */
+async function prepareEphemeral(workspaceRoot, runner) {
+  const declared = (runner.extra_mounts ?? []).filter((entry) => entry?.mode === "ephemeral");
+  if (!declared.length) return { entries: [], cleanup: async () => {} };
+  const workspace = resolve(workspaceRoot);
+  // Una copia del proyecto entero ya contiene cualquier subdirectorio.
+  const paths = declared.some((entry) => entry.host_path === ".") ? ["."]
+    : [...new Set(declared.map((entry) => extraMountPath(entry.host_path)))].sort();
+  const base = await mkdtemp(join(tmpdir(), EPHEMERAL_PREFIX));
+  const cleanup = () => rm(base, { recursive: true, force: true });
+  try {
+    const entries = [];
+    for (const [index, path] of paths.entries()) {
+      const original = path === "." ? workspace : resolve(workspace, path);
+      if (!insidePath(original, workspace) || !(await isDirectory(original))) {
+        throw new Error(`DOCKER-EPHEMERAL-NOT-FOUND: ${path} no es un directorio de este candidato`);
+      }
+      const source = join(base, String(index));
+      const excluded = [];
+      await cp(original, source, { recursive: true, verbatimSymlinks: true, filter: (from) => {
+        const inner = relative(original, from).replaceAll("\\", "/");
+        if (!inner) return true;
+        const name = basename(from);
+        if (name === "node_modules" || (!inner.includes("/") && EPHEMERAL_EXCLUDED_AT_ROOT.has(name))) {
+          excluded.push(inner);
+          return false;
+        }
+        return true;
+      } });
+      // Los puntos de montaje de lo excluido, para montarlo del original encima.
+      for (const inner of excluded) {
+        const target = join(source, inner);
+        if ((await stat(join(original, inner))).isDirectory()) await mkdir(target, { recursive: true });
+        else { await mkdir(dirname(target), { recursive: true }); await writeFile(target, ""); }
+      }
+      entries.push({ path, original, source, excluded: excluded.sort() });
+    }
+    return { entries, cleanup };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
 // Invocación representativa para leer las capacidades antes de tener operación.
 const CAPABILITY_PROBE = Object.freeze({ executable: "node", requested_executable: "node", args: [], cwd: ".", network_policy: "deny" });
 
@@ -466,37 +542,46 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
     async run(operation, workspaceRoot, mountRoot = workspaceRoot) {
       if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
       const scratch = await prepareScratch(workspaceRoot, runner, operation);
-      const invocation = buildInvocation(config, operation, workspaceRoot, mountRoot, { scratch: scratch.paths });
-      // La invocación real puede diferir de la sonda; una capacidad declarada
-      // que esta corrida no cumple falla cerrado en vez de firmar un recibo.
-      const observed = dockerInvocationCapabilities(invocation);
-      const regressed = Object.keys(capabilities).filter((name) => capabilities[name] && !observed[name]);
-      if (regressed.length) throw new Error(`DOCKER-RUNNER-CAPABILITY-REGRESSION: ${regressed.sort().join(", ")}`);
-      const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: workspaceRoot, shell: false });
-      const imageId = inspected.stdout.trim();
-      if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
-      // Defensa en profundidad: con el workspace confinado el host no cambia, y
-      // si cambió (un mount mal declarado, alguien editando mientras corría) la
-      // evidencia ya no habla de este candidato.
-      let before = null;
-      try { before = gitBinding(workspaceRoot); } catch { before = null; }
-      const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
-      if (before && !bindingMatches(workspaceRoot, before)) {
-        throw new Error(`DOCKER-RUN-MUTATED-CANDIDATE: el candidato cambió durante la ejecución en Docker (${bindingDrift(workspaceRoot, before)}); `
-          + "la evidencia no se firma. Repite la ejecución sin tocar el árbol de trabajo mientras corre.");
+      const ephemeral = await prepareEphemeral(workspaceRoot, runner);
+      try {
+        return await runPrepared(operation, workspaceRoot, mountRoot, scratch, ephemeral.entries);
+      } finally {
+        await ephemeral.cleanup();
       }
-      const mounts = mountsOf(invocation.args);
-      const tmpfs = invocation.args.flatMap((flag, index) => flag === "--tmpfs" ? [invocation.args[index + 1].split(":")[0]] : []);
-      return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
-        image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true,
-        // Lo que esta invocación hizo, no un valor fijo.
-        workspace_read_only: mounts.find((mount) => mount.dst === "/workspace")?.readonly === true,
-        scratch_paths: tmpfs.filter(underWorkspace), scratch_skipped: scratch.skipped,
-        ephemeral_paths: mounts.filter((mount) => underWorkspace(mount.dst) && isEphemeralSource(mount.src)).map((mount) => mount.dst),
-        cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
-        limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
     },
   };
+
+  async function runPrepared(operation, workspaceRoot, mountRoot, scratch, ephemeral) {
+    const invocation = buildInvocation(config, operation, workspaceRoot, mountRoot, { scratch: scratch.paths, ephemeral });
+    // La invocación real puede diferir de la sonda; una capacidad declarada
+    // que esta corrida no cumple falla cerrado en vez de firmar un recibo.
+    const observed = dockerInvocationCapabilities(invocation);
+    const regressed = Object.keys(capabilities).filter((name) => capabilities[name] && !observed[name]);
+    if (regressed.length) throw new Error(`DOCKER-RUNNER-CAPABILITY-REGRESSION: ${regressed.sort().join(", ")}`);
+    const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: workspaceRoot, shell: false });
+    const imageId = inspected.stdout.trim();
+    if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
+    // Defensa en profundidad: con el workspace confinado el host no cambia, y
+    // si cambió (un mount mal declarado, alguien editando mientras corría) la
+    // evidencia ya no habla de este candidato.
+    let before = null;
+    try { before = gitBinding(workspaceRoot); } catch { before = null; }
+    const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
+    if (before && !bindingMatches(workspaceRoot, before)) {
+      throw new Error(`DOCKER-RUN-MUTATED-CANDIDATE: el candidato cambió durante la ejecución en Docker (${bindingDrift(workspaceRoot, before)}); `
+        + "la evidencia no se firma. Repite la ejecución sin tocar el árbol de trabajo mientras corre.");
+    }
+    const mounts = mountsOf(invocation.args);
+    const tmpfs = invocation.args.flatMap((flag, index) => flag === "--tmpfs" ? [invocation.args[index + 1].split(":")[0]] : []);
+    return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
+      image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true,
+      // Lo que esta invocación hizo, no un valor fijo.
+      workspace_read_only: mounts.find((mount) => mount.dst === "/workspace")?.readonly === true,
+      scratch_paths: tmpfs.filter(underWorkspace), scratch_skipped: scratch.skipped,
+      ephemeral_paths: mounts.filter((mount) => underWorkspace(mount.dst) && isEphemeralSource(mount.src)).map((mount) => mount.dst),
+      cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
+      limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
+  }
 }
 
 export async function configuredQualityRunner(project, name, options = {}) {
@@ -543,12 +628,35 @@ async function resolveImmutableImage(image, invoke) {
     portable: pinned !== imageId };
 }
 
+/**
+ * Una copia efímera (W4) es de un directorio del propio proyecto, o de todo él
+ * con `.`. Se guarda relativa al proyecto porque se copia del candidato que
+ * corre, que puede ser un worktree aislado y no el árbol principal.
+ */
+async function normalizeEphemeral(project, value, canonical) {
+  const requested = value === "." ? project : resolve(project, extraMountPath(value));
+  let target;
+  try { target = await realpath(requested); } catch { throw new Error(`DOCKER-EXTRA-MOUNT-NOT-FOUND: ${value}`); }
+  if (!insidePath(target, project)) {
+    throw new Error(`DOCKER-EPHEMERAL-OUTSIDE-PROJECT: ${value} está fuera del proyecto; una copia efímera sólo se hace de un directorio del candidato`);
+  }
+  if (!(await isDirectory(target))) throw new Error(`DOCKER-EXTRA-MOUNT-NOT-DIRECTORY: ${value}`);
+  const key = process.platform === "win32" ? target.toLowerCase() : target;
+  if (canonical.has(key)) throw new Error("DOCKER-EXTRA-MOUNT-DUPLICATE");
+  canonical.add(key);
+  return { host_path: relative(project, target).replaceAll("\\", "/") || ".", read_only: false, mode: "ephemeral" };
+}
+
 async function normalizeExtraMounts(root, entries = []) {
   if (!Array.isArray(entries)) throw new Error("DOCKER-EXTRA-MOUNTS-INVALID");
   const normalized = [];
   const canonical = new Set();
   const project = await realpath(root);
   for (const entry of entries) {
+    if (entry?.mode === "ephemeral") {
+      normalized.push(await normalizeEphemeral(project, entry.host_path, canonical));
+      continue;
+    }
     const host_path = extraMountPath(entry?.host_path);
     const requested = resolve(root, host_path);
     let target;

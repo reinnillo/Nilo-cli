@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -437,4 +437,90 @@ test("configurar suma --scratch y --extra-mount a lo que ya había", async (t) =
     scratchPaths: ["../fuera"], invoke: dockerInspect() }), /DOCKER-SCRATCH-PATH-INVALID/);
   await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     scratchPaths: ["."], invoke: dockerInspect() }), /DOCKER-SCRATCH-PATH-INVALID/);
+});
+
+async function proyectoVite(t) {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, ".gitignore"), "node_modules/\n");
+  await mkdir(join(root, "rrhh-web", "src"), { recursive: true });
+  await mkdir(join(root, "rrhh-web", "node_modules", "vite"), { recursive: true });
+  await writeFile(join(root, "rrhh-web", "vite.config.js"), "export default {};\n");
+  await writeFile(join(root, "rrhh-web", "src", "app.js"), "export const app = 1;\n");
+  await writeFile(join(root, "rrhh-web", "node_modules", "vite", "index.js"), "module.exports = {};\n");
+  const git = (args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  return root;
+}
+
+const mountsIn = (args) => args.flatMap((flag, index) => flag === "--mount" ? [args[index + 1]] : []);
+const srcOf = (mount) => /src=([^,]+)/.exec(mount)[1];
+
+test("una copia efímera deja escribir junto a la config sin tocar el host y se borra (#42)", async (t) => {
+  const root = await proyectoVite(t);
+  const ephemeral = structuredClone(config);
+  ephemeral.execution.runners.docker.extra_mounts = [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }];
+  const now = () => new Date().toISOString();
+  let copy = null; let args = null;
+  const runner = createDockerQualityRunner(ephemeral, { invoke: async (executable, argv) => {
+    if (argv[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now(), finished_at: now() };
+    args = argv;
+    copy = srcOf(mountsIn(argv).find((mount) => mount.endsWith("dst=/workspace/rrhh-web")));
+    // Lo que haría Vite 4 dentro del contenedor.
+    await writeFile(join(copy, "vite.config.js.timestamp-1727-b.mjs"), "export default {};\n");
+    assert.equal(await readFile(join(copy, "src", "app.js"), "utf8"), "export const app = 1;\n");
+    await assert.rejects(readFile(join(copy, "node_modules", "vite", "index.js")), /ENOENT/, "node_modules no se copia");
+    return { exit_code: 0, stdout: "ok", stderr: "", started_at: now(), finished_at: now() };
+  } });
+  const npm = { requested_executable: "npm", executable: "npm", args: ["--prefix", "rrhh-web", "test"], cwd: ".", network_policy: "deny" };
+  const result = await runner.run(npm, root);
+  const mounts = mountsIn(args);
+  assert.ok(mounts.includes(`type=bind,src=${root},dst=/workspace,readonly`));
+  assert.ok(mounts.includes(`type=bind,src=${join(root, "rrhh-web", "node_modules")},dst=/workspace/rrhh-web/node_modules,readonly`));
+  assert.ok(args.includes(`/workspace/rrhh-web/node_modules/.vite-temp:rw,nosuid,size=${config.execution.runners.docker.tmpfs_mb}m`));
+  assert.equal(result.enforcement.capabilities.confines_workspace, true);
+  assert.deepEqual(result.enforcement.ephemeral_paths, ["/workspace/rrhh-web"]);
+  await assert.rejects(readFile(join(root, "rrhh-web", "vite.config.js.timestamp-1727-b.mjs")), /ENOENT/, "el host no cambia");
+  await assert.rejects(readdir(copy), /ENOENT/, "la copia se borra");
+});
+
+test("la copia efímera se borra aunque la ejecución falle, y . copia el proyecto entero", async (t) => {
+  const root = await proyectoVite(t);
+  const whole = structuredClone(config);
+  whole.execution.runners.docker.extra_mounts = [{ host_path: ".", read_only: false, mode: "ephemeral" }, { host_path: "rrhh-web", read_only: false, mode: "ephemeral" }];
+  let copy = null; let args = null;
+  const runner = createDockerQualityRunner(whole, { invoke: async (executable, argv) => {
+    const now = new Date().toISOString();
+    if (argv[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now };
+    args = argv;
+    copy = srcOf(mountsIn(argv).find((mount) => mount.endsWith("dst=/workspace")));
+    throw new Error("docker se cayó");
+  } });
+  await assert.rejects(runner.run({ ...operation, cwd: "." }, root), /docker se cayó/);
+  await assert.rejects(readdir(copy), /ENOENT/);
+  const mounts = mountsIn(args);
+  // La copia sustituye al bind de sólo lectura; .git y node_modules llegan del original en sólo lectura.
+  assert.ok(mounts.includes(`type=bind,src=${copy},dst=/workspace`));
+  assert.ok(mounts.includes(`type=bind,src=${join(root, ".git")},dst=/workspace/.git,readonly`));
+  assert.ok(mounts.includes(`type=bind,src=${join(root, "rrhh-web", "node_modules")},dst=/workspace/rrhh-web/node_modules,readonly`));
+  assert.equal(mounts.some((mount) => mount.endsWith("dst=/workspace/rrhh-web")), false, "el proyecto entero ya lo contiene");
+  assert.equal(dockerInvocationCapabilities({ args, image: config.execution.runners.docker.image }).confines_workspace, true);
+});
+
+test("configurar acepta RUTA:ephemeral dentro del proyecto y la rechaza fuera", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-configure-"));
+  const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-sibling-"));
+  t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(sibling, { recursive: true, force: true })]));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker ephemeral" }));
+  await mkdir(join(root, "rrhh-web"));
+  const configured = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }, { host_path: ".", read_only: false, mode: "ephemeral" }],
+    invoke: dockerInspect() });
+  assert.deepEqual(configured.runner.extra_mounts, [
+    { host_path: "rrhh-web", read_only: false, mode: "ephemeral" }, { host_path: ".", read_only: false, mode: "ephemeral" }]);
+  assert.equal(configured.verification.capabilities.confines_workspace, true);
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: relative(root, sibling).replaceAll("\\", "/"), read_only: false, mode: "ephemeral" }], invoke: dockerInspect() }),
+  /DOCKER-EPHEMERAL-OUTSIDE-PROJECT/);
 });
