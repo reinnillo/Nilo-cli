@@ -88,7 +88,7 @@ test("release valida el id de work-item antes de revocar el claim", async (t) =>
   await mkdir(paths.claims, { recursive: true });
   await writeFile(claimPath, JSON.stringify(claim));
 
-  await assert.rejects(releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: claim.owner }), /id tiene formato invalido/);
+  await assert.rejects(releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: claim.owner }), /id tiene formato inválido: .* \(esperado: MAYÚSCULAS, 3-80 caracteres/);
   await access(claimPath);
   assert.equal((await readdir(paths.recovery).catch(() => [])).some((name) => name.includes("-released.json")), false);
 });

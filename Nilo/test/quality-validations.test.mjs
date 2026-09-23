@@ -65,7 +65,7 @@ test("el comando rechaza categoria, duplicado y mutacion sin --apply", async (t)
   await assert.rejects(addQualityValidation({ project: root, id: "e2e-web", ...E2E }), /requiere --apply/);
   await assert.rejects(addQualityValidation({ project: root, id: "e2e-web", ...E2E, category: "smoke", apply: true }),
     /Categoria desconocida/);
-  await assert.rejects(addQualityValidation({ project: root, id: "E2E-Web", ...E2E, apply: true }), /formato invalido/);
+  await assert.rejects(addQualityValidation({ project: root, id: "E2E-Web", ...E2E, apply: true }), /formato inválido: E2E-Web \(esperado: minúsculas/);
   await assert.rejects(addQualityValidation({ project: root, id: "e2e-web", ...E2E, costClass: "enorme", apply: true }),
     /estimated_cost_class desconocido/);
 

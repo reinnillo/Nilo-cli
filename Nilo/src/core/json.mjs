@@ -41,9 +41,32 @@ export function assertObject(value, label) {
   return value;
 }
 
-export function assertString(value, label, { min = 1, pattern } = {}) {
-  if (typeof value !== "string" || value.trim().length < min) throw new Error(`${label} debe ser texto no vacio`);
-  if (pattern && !pattern.test(value)) throw new Error(`${label} tiene formato invalido: ${value}`);
+/**
+ * Formato legible de cada patrón de identificador. Un error que sólo dice
+ * "formato inválido" obliga a leer el código para saber qué se esperaba.
+ */
+const FORMATS = new Map();
+
+/** Registra la descripción de un patrón y lo devuelve, para declararlo en una línea. */
+export function describedPattern(pattern, description) {
+  FORMATS.set(pattern, description);
+  return pattern;
+}
+
+/** Identificador de units, fases, findings y contratos: el mismo en todos los módulos. */
+export const UPPER_ID = describedPattern(/^[A-Z0-9][A-Z0-9._-]{2,79}$/,
+  "MAYÚSCULAS, 3-80 caracteres de A-Z, 0-9, punto, guion o guion bajo");
+/** Identificador de skills y conectores. */
+export const LOWER_ID = describedPattern(/^[a-z0-9][a-z0-9._-]{2,79}$/,
+  "minúsculas, 3-80 caracteres de a-z, 0-9, punto, guion o guion bajo");
+
+export function assertString(value, label, { min = 1, pattern, format = FORMATS.get(pattern) } = {}) {
+  const length = typeof value === "string" ? value.trim().length : 0;
+  if (!length) throw new Error(`${label} debe ser texto no vacío${min > 1 ? ` (mínimo ${min} caracteres)` : ""}`);
+  if (length < min) throw new Error(`${label} necesita al menos ${min} caracteres (tiene ${length})`);
+  if (pattern && !pattern.test(value)) {
+    throw new Error(`${label} tiene formato inválido: ${value} (esperado: ${format ?? `el patrón ${pattern.source}`})`);
+  }
   return value;
 }
 

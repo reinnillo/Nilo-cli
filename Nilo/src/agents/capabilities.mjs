@@ -1,13 +1,13 @@
 import { cp, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import { assertString, readJson, writeJsonAtomic } from "#core/json";
+import { LOWER_ID, assertString, readJson, writeJsonAtomic } from "#core/json";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { assertProviderId } from "#agents/roles";
 
-const ID = /^[a-z0-9][a-z0-9._-]{2,79}$/;
+const ID = LOWER_ID;
 const SCOPES = new Set(["PROJECT", "ECOSYSTEM"]);
 const RISK_PATTERNS = [
   ["network-download", /\b(curl|wget|Invoke-WebRequest|fetch\s*\(|https?:\/\/)/i],

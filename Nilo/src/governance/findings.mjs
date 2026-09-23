@@ -1,12 +1,12 @@
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { blobAt, candidate, isAncestor, isClean } from "#core/git";
 import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { withLock } from "#core/lock";
 
-const FINDING_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
 
 function openLifecycle() {

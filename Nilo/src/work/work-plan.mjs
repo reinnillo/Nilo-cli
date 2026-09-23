@@ -1,12 +1,12 @@
 import { mkdir, readFile, writeFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 
-const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+const ID = UPPER_ID;
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
 const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";

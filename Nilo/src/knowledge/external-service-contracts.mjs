@@ -1,13 +1,13 @@
 import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+const ID = UPPER_ID;
 const REVISION = /^[0-9a-f]{40,64}$/i;
 const run = promisify(execFile);
 

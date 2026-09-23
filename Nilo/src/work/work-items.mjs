@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { assertObject, assertString, assertStringArray, readJson, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, assertObject, assertString, assertStringArray, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -71,7 +71,7 @@ function addOversizeSignals(baseReview, item) {
 /** Iniciativa por defecto de una unit creada sin agrupacion explicita. */
 export const DEFAULT_INITIATIVE = "UNASSIGNED";
 
-const ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
+const ID = UPPER_ID;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
 /**

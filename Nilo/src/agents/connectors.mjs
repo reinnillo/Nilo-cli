@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { LOWER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { exists, resolveProject } from "#core/paths";
 
-const ID = /^[a-z0-9][a-z0-9._-]{2,79}$/;
+const ID = LOWER_ID;
 const SCOPES = new Set(["PROJECT", "ECOSYSTEM"]);
 const OPERATION_TYPES = new Set(["read", "write", "network", "shell", "iam", "secret", "destructive"]);
 

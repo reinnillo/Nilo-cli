@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { parseCommand } from "#execution/execution";
-import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { assertString, describedPattern, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath } from "#core/paths";
 import { coverageDeclaration } from "#quality/quality-coverage";
 import { withLock } from "#core/lock";
 
-const VALIDATION_ID = /^[a-z0-9][a-z0-9._-]+$/;
+const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
+  "minúsculas, 2 o más caracteres de a-z, 0-9, punto, guion o guion bajo");
 const MANAGED_CONFIG = ".Nilo/config.json";
 
 // Mirrors templates/nilo/config.schema.json. Kept as an explicit list so a
