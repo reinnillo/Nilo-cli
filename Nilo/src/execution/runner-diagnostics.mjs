@@ -4,7 +4,8 @@ import { posix } from "node:path";
  * Fallos del runner aislado que no dicen nada del candidato.
  *
  * Un executable que la imagen no trae (#44) o una herramienta que escribe en el
- * workspace montado en sólo lectura (#45, #42) fallaban igual con cualquier
+ * workspace montado en sólo lectura (#45, #42) o donde el usuario no-root del
+ * runner no tiene permiso (#49) fallaban igual con cualquier
  * código: se clasificaban como LOCAL_IMPLEMENTATION, gastaban las rondas y
  * escalaban al debugger con la recomendación genérica de reproducir en local.
  *
@@ -22,14 +23,34 @@ function executableMissing(command, executable) {
   return new RegExp(`Cannot find module ['"]?${WORKSPACE}/${escaped}['"]?`).test(`${command.stderr ?? ""}\n${command.stdout ?? ""}`);
 }
 
-function readOnlyPaths(command) {
+/**
+ * Rutas que la herramienta no pudo escribir: `EROFS` (mount de sólo lectura) o
+ * `EACCES` (el `runner.user` no-root sin permiso, #49). Node deja la ruta
+ * relativa si así se la pidieron: es relativa al cwd del contenedor.
+ */
+function unwritablePaths(command) {
   const output = `${command.stderr ?? ""}\n${command.stdout ?? ""}`;
-  const paths = [...output.matchAll(/EROFS:[^\n']*'([^']+)'/g)].map((match) => match[1]);
-  return [...new Set(paths)];
+  const cwd = command.enforcement.cwd ?? WORKSPACE;
+  const found = new Map();
+  for (const [, errno, path] of output.matchAll(/\b(EROFS|EACCES):[^\n']*'([^']+)'/g)) {
+    const absolute = posix.resolve(cwd, path);
+    if (!found.has(absolute)) found.set(absolute, errno);
+  }
+  return [...found].map(([path, errno]) => ({ path, errno }));
 }
 
+const within = (path, parent) => path === parent || path.startsWith(`${parent}/`);
+
 /** Qué hacer con una ruta que la herramienta no pudo escribir. */
-function writableRemedy(path, image) {
+function writableRemedy(path, image, enforcement) {
+  // Un scratch o una copia efímera ya montados no se arreglan declarándolos
+  // otra vez: si aun así no se puede escribir, son los permisos del runner.
+  const mounted = [...(enforcement.scratch_paths ?? []), ...(enforcement.ephemeral_paths ?? [])].find((parent) => within(path, parent));
+  if (mounted) {
+    return { remedy: "runner-permissions", path: posix.relative(WORKSPACE, mounted), command: null,
+      detail: `${mounted} ya está montado escribible y el usuario del runner (${enforcement.user ?? "runner.user"}) no puede escribir en ${path}: `
+        + "es un fallo de permisos del runner aislado; ningún cambio del código lo arregla" };
+  }
   const configure = (flag) => `nilo quality:runner:configure --image ${image} ${flag} --apply`;
   if (path !== WORKSPACE && !path.startsWith(`${WORKSPACE}/`)) {
     return { remedy: "tool-temp-dir", command: null,
@@ -60,8 +81,9 @@ export function runnerDiagnostics(command) {
       command: `nilo quality:runner:configure --image IMAGEN_CON_${executable.toUpperCase().replace(/[^A-Z0-9]/g, "_")} --apply`,
       detail: `la imagen ${image} no trae ${executable}: registra una imagen que lo incluya; ningún cambio del código lo arregla` });
   }
-  for (const path of readOnlyPaths(command)) {
-    diagnostics.push({ code: "RUNNER-READ-ONLY-PATH", written_path: path, image, ...writableRemedy(path, image) });
+  for (const { path, errno } of unwritablePaths(command)) {
+    diagnostics.push({ code: errno === "EROFS" ? "RUNNER-READ-ONLY-PATH" : "RUNNER-PERMISSION-DENIED", written_path: path, image,
+      ...writableRemedy(path, image, command.enforcement) });
   }
   return diagnostics;
 }

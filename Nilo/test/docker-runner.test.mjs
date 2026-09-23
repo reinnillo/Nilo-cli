@@ -587,6 +587,34 @@ test("el diagnóstico del runner reconoce las salidas literales de #44, #45 y #4
   assert.deepEqual(run(["npm", "test"], "AssertionError: expected read-only file system"), []);
 });
 
+test("el diagnóstico del runner reconoce EACCES como infraestructura (#49)", () => {
+  const image = `node@sha256:${digest}`;
+  const run = (stderr, enforcement = {}, exit_code = 1) => runnerDiagnostics({ argv: ["npm", "test"], exit_code, stdout: "", stderr,
+    enforcement: { runner: "docker", image, user: "65534:65534", cwd: "/workspace", ...enforcement } });
+  // El caso del issue: los tests pasan y Vitest muere al guardar su caché en un scratch ya montado.
+  const mounted = run("Error: EACCES: permission denied, mkdir '/workspace/rrhh-web/node_modules/.vite/vitest'",
+    { cwd: "/workspace/rrhh-web", scratch_paths: ["/workspace/rrhh-web/node_modules/.vite"] });
+  assert.equal(mounted.length, 1);
+  assert.deepEqual([mounted[0].code, mounted[0].written_path, mounted[0].remedy, mounted[0].command],
+    ["RUNNER-PERMISSION-DENIED", "/workspace/rrhh-web/node_modules/.vite/vitest", "runner-permissions", null]);
+  // Lo mismo dentro de una copia efímera ya montada.
+  assert.equal(run("EACCES: permission denied, open '/workspace/rrhh-web/vite.config.js.timestamp-1-a.mjs'",
+    { ephemeral_paths: ["/workspace/rrhh-web"] })[0].remedy, "runner-permissions");
+  // Sin montar, el remedio es el de EROFS.
+  const unmounted = run("Error: EACCES: permission denied, mkdir '/workspace/node_modules/.vite/vitest'");
+  assert.deepEqual([unmounted[0].code, unmounted[0].remedy, unmounted[0].path], ["RUNNER-PERMISSION-DENIED", "scratch", "node_modules/.vite"]);
+  // Una ruta relativa es relativa al cwd del contenedor, no algo fuera de /workspace.
+  const relativePath = run("Error: EACCES: permission denied, mkdir 'node_modules/.vite/vitest'", { cwd: "/workspace/rrhh-web" });
+  assert.deepEqual([relativePath[0].written_path, relativePath[0].path], ["/workspace/rrhh-web/node_modules/.vite/vitest", "rrhh-web/node_modules/.vite"]);
+  // EROFS conserva su código y la misma ruta no se diagnostica dos veces.
+  assert.deepEqual(run("EROFS: read-only file system, open '/workspace/x/a'\nEROFS: read-only file system, open '/workspace/x/a'").map((entry) => entry.code),
+    ["RUNNER-READ-ONLY-PATH"]);
+  // Sin firma literal, con exit 0 o fuera de Docker no hay diagnóstico.
+  assert.deepEqual(run("AssertionError: expected permission denied"), []);
+  assert.deepEqual(run("EACCES: permission denied, mkdir '/workspace/x'", {}, 0), []);
+  assert.deepEqual(runnerDiagnostics({ argv: ["npm"], exit_code: 1, stderr: "EACCES: permission denied, mkdir '/workspace/x'", enforcement: null }), []);
+});
+
 test("configurar avisa si la imagen no trae el executable que declaran las units activas (#44)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-executables-"));
   t.after(() => rm(root, { recursive: true, force: true }));
