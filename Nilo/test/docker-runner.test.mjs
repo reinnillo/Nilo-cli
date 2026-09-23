@@ -21,8 +21,21 @@ test("Docker runner construye argv sin shell, red y privilegios", () => {
   for (const required of ["ALL", "no-new-privileges", "--pids-limit", "--memory", "--cpus", "--user", "--mount", "--tmpfs", "--workdir"]) {
     assert.ok(invocation.args.includes(required), required);
   }
-  assert.equal(invocation.args.at(-2), "npm");
-  assert.equal(invocation.args.at(-1), "test");
+  // El executable es el entrypoint y tras la imagen sólo van sus argumentos (#44).
+  assert.equal(invocation.args[invocation.args.indexOf("--entrypoint") + 1], "npm");
+  assert.deepEqual(invocation.args.slice(invocation.args.indexOf(config.execution.runners.docker.image) + 1), ["test"]);
+});
+
+test("el entrypoint de la imagen no reinterpreta el executable declarado (#44)", () => {
+  const bun = { requested_executable: "bun", executable: "bun", args: ["run", "test"], cwd: ".", network_policy: "deny" };
+  const invocation = buildDockerInvocation(config, bun, "C:/workspace/project");
+  const image = invocation.args.indexOf(config.execution.runners.docker.image);
+  assert.deepEqual(invocation.args.slice(invocation.args.indexOf("--entrypoint"), invocation.args.indexOf("--entrypoint") + 2), ["--entrypoint", "bun"]);
+  assert.ok(invocation.args.indexOf("--entrypoint") < image);
+  assert.deepEqual(invocation.args.slice(image + 1), ["run", "test"]);
+  // El entrypoint es una flag de docker: no cuenta como credencial ni afloja nada.
+  assert.deepEqual(dockerInvocationCapabilities(invocation),
+    { enforces_network: true, isolates_credentials: true, confines_workspace: true });
 });
 
 test("Docker runner monta un hermano declarado sin abrir el workspace", () => {
@@ -187,6 +200,7 @@ test("Docker adapter sólo usa imagen local pinned y emite recibo verificable", 
   assert.equal(result.enforcement.verified_local_image, true);
   assert.equal(result.enforcement.shell, false);
   assert.equal(result.enforcement.workspace_read_only, true);
+  assert.equal(result.enforcement.entrypoint_overridden, true);
   assert.match(result.enforcement.invocation_sha256, /^[a-f0-9]{64}$/);
 });
 

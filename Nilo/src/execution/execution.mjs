@@ -285,7 +285,12 @@ export function buildDockerInvocation(config, operation, workspaceRoot, mountRoo
     "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`,
     ...mounts.flatMap((mount) => ["--mount", `type=bind,src=${mount.host},dst=${mount.destination}${mount.read_only ? ",readonly" : ""}`]), ...serviceArgs,
     "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`, "--workdir", containerCwd,
-    runner.image, containerExecutable(operation), ...operation.args];
+    // El executable declarado va como entrypoint: con él tras la imagen, el
+    // ENTRYPOINT de ésta lo interpretaba (`node:*` convertía `bun run test` en
+    // `node bun run test`, #44) y un executable ausente se disfrazaba de fallo
+    // del candidato. Así Docker ejecuta exactamente lo declarado o dice que no existe.
+    "--entrypoint", containerExecutable(operation),
+    runner.image, ...operation.args];
   return { executable: runner.executable, args, cwd: workspace, shell: false, image: runner.image,
     limits: { cpus: runner.cpus, memory_mb: runner.memory_mb, pids: runner.pids, tmpfs_mb: runner.tmpfs_mb } };
 }
@@ -369,7 +374,7 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
       if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
       const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
       return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
-        image_id: imageId, capabilities: observed, network: "none", shell: false, rootfs_read_only: true, workspace_read_only: true,
+        image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true, workspace_read_only: true,
         cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
         limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
     },

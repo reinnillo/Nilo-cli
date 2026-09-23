@@ -2586,7 +2586,8 @@ test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni 
   assert.equal(auditado.state, "COMPLETED");
   // Sólo corrió la aceptación declarada, dentro del contenedor y sin red.
   const ejecucion = calls.find((args) => args[0] === "run");
-  assert.deepEqual(ejecucion.slice(-2), ["node", "--version"]);
+  assert.equal(ejecucion[ejecucion.indexOf("--entrypoint") + 1], "node");
+  assert.deepEqual(ejecucion.slice(-1), ["--version"]);
   assert.equal(ejecucion[ejecucion.indexOf("--network") + 1], "none");
   const aprobaciones = join(harnessPaths(data.root).runtime, "execution", "approvals");
   await assert.rejects(readFile(join(aprobaciones, "x.json")), /ENOENT/, "el carril no escribe aprobaciones");
