@@ -315,10 +315,10 @@ test("las capacidades miran todos los mounts: sólo un bind efímero o un tmpfs 
   const withFlags = (...extra) => ({ image, args: [...args.slice(0, at), ...extra, ...args.slice(at)] });
   const confined = (candidate) => dockerInvocationCapabilities(candidate).confines_workspace;
   // Un segundo bind read-write que aterriza en el proyecto lo abre, aunque el primero sea readonly.
-  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\workspace\project\web,dst=/workspace/web")), false);
+  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\\workspace\\project\\web,dst=/workspace/web")), false);
   // En sólo lectura, o fuera de /workspace, no.
-  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\workspace\project\web,dst=/workspace/web,readonly")), true);
-  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\workspace\sibling,dst=/external/0")), true);
+  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\\workspace\\project\\web,dst=/workspace/web,readonly")), true);
+  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\\workspace\\sibling,dst=/external/0")), true);
   // Un tmpfs bajo /workspace es memoria del contenedor, no el host.
   assert.equal(confined(withFlags("--tmpfs", "/workspace/node_modules/.vite-temp:rw,nosuid,size=64m")), true);
   // Una copia efímera de Nilo sí puede montarse read-write; cualquier otro directorio temporal no.
@@ -350,4 +350,36 @@ test("una ejecución que cambia el candidato en el host falla cerrada y no firma
   assert.equal(result.enforcement.workspace_read_only, true);
   assert.deepEqual(result.enforcement.scratch_paths, []);
   assert.deepEqual(result.enforcement.ephemeral_paths, []);
+});
+
+test("un mount extra dentro del proyecto aterriza en su ruta bajo /workspace y el hermano en /external (#42, #45)", () => {
+  const mixed = structuredClone(config);
+  mixed.execution.runners.docker.extra_mounts = [
+    { host_path: "../core-data-service", read_only: true },
+    { host_path: "../project/rrhh-web/public", read_only: true },
+  ];
+  const invocation = buildDockerInvocation(mixed, { ...operation, cwd: "rrhh-web/public" }, "C:/workspace/project");
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/external/0,readonly"));
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\project\\rrhh-web\\public,dst=/workspace/rrhh-web/public,readonly"));
+  assert.equal(invocation.args[invocation.args.indexOf("--workdir") + 1], "/workspace/rrhh-web/public");
+  assert.equal(dockerInvocationCapabilities(invocation).confines_workspace, true);
+  // Sobre un worktree aislado, el origen interno es el del candidato, no el del proyecto de gobierno.
+  const isolated = buildDockerInvocation(mixed, operation, "C:/workspace/project/.git/nilo-candidates/c1", "C:/workspace/project");
+  assert.ok(isolated.args.includes("type=bind,src=C:\\workspace\\project\\.git\\nilo-candidates\\c1\\rrhh-web\\public,dst=/workspace/rrhh-web/public,readonly"));
+  // Uno read-write dentro del proyecto, si alguien lo escribe a mano, deja de acreditar el confinamiento.
+  mixed.execution.runners.docker.extra_mounts[1].read_only = false;
+  assert.equal(dockerInvocationCapabilities(buildDockerInvocation(mixed, operation, "C:/workspace/project")).confines_workspace, false);
+});
+
+test("configurar rechaza un mount read-write dentro del proyecto y propone scratch o ephemeral (#45)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-inner-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker inner" }));
+  await mkdir(join(root, "node_modules", ".vite-temp"), { recursive: true });
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: "node_modules/.vite-temp", read_only: false }], invoke: dockerInspect() }),
+  /DOCKER-EXTRA-MOUNT-INSIDE-WORKSPACE-WRITABLE: .*--scratch RUTA.*RUTA:ephemeral/);
+  const readOnly = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: "node_modules/.vite-temp", read_only: true }], invoke: dockerInspect() });
+  assert.deepEqual(readOnly.runner.extra_mounts, [{ host_path: "node_modules/.vite-temp", read_only: true }]);
 });

@@ -244,7 +244,10 @@ Uso:
   nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write] [--project PATH] --apply
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
-     La imagen debe existir ya en esta maquina: Nilo no construye ni descarga)
+     La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
+     Un --extra-mount hermano (../repo) se monta en /external/N; uno dentro del
+     proyecto, en su ruta bajo /workspace y sólo read-only: read-write dentro del
+     proyecto se rechaza porque abriría el candidato del host al contenedor)
   nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]

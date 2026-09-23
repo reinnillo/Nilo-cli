@@ -234,16 +234,30 @@ function extraMountPath(value) {
   return normalized;
 }
 
-function configuredExtraMounts(runner, root) {
+const insidePath = (path, base) => path === base || path.startsWith(`${base}${process.platform === "win32" ? "\\" : "/"}`);
+
+/**
+ * Un mount hermano (`../x`) va a `/external/N`. Uno dentro del proyecto va a su
+ * propia ruta bajo `/workspace`, que es donde la herramienta lo busca: antes
+ * también iba a `/external/N` y no tenía ningún efecto (#45). Su origen es el
+ * del candidato que corre, no el del proyecto de gobierno: montar el directorio
+ * del árbol principal sobre un worktree aislado sustituiría el candidato.
+ */
+function configuredExtraMounts(runner, root, workspace = root) {
   const seen = new Set();
   return (runner.extra_mounts ?? []).map((entry, index) => {
     const hostPath = extraMountPath(entry?.host_path);
-    const host = resolve(root, hostPath);
-    const key = process.platform === "win32" ? host.toLowerCase() : host;
+    const governanceHost = resolve(root, hostPath);
+    const key = process.platform === "win32" ? governanceHost.toLowerCase() : governanceHost;
     if (seen.has(key)) throw new Error("DOCKER-EXTRA-MOUNT-DUPLICATE");
     seen.add(key);
     if (entry.read_only !== true && entry.read_only !== false) throw new Error("DOCKER-EXTRA-MOUNT-MODE-INVALID");
-    return { host_path: hostPath, host, read_only: entry.read_only, destination: `/external/${index}` };
+    if (insidePath(governanceHost, root)) {
+      const inner = relative(root, governanceHost).replaceAll("\\", "/");
+      if (!inner) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID");
+      return { host_path: hostPath, host: resolve(workspace, inner), read_only: entry.read_only, destination: `/workspace/${inner}`, inner: true };
+    }
+    return { host_path: hostPath, host: governanceHost, read_only: entry.read_only, destination: `/external/${index}` };
   });
 }
 
@@ -276,7 +290,7 @@ function externalMountAuthorization(config, root, cwd) {
 export function buildDockerInvocation(config, operation, workspaceRoot, mountRoot = workspaceRoot) {
   const runner = dockerConfig(config);
   const workspace = resolve(workspaceRoot);
-  const mounts = configuredExtraMounts(runner, resolve(mountRoot));
+  const mounts = configuredExtraMounts(runner, resolve(mountRoot), workspace);
   const containerCwd = operationContainerCwd(operation, workspace, mounts);
   const service = operation.test_service;
   const serviceArgs = service ? ["--env", `PGHOST=${service.host}`, "--env", `PGPORT=${service.port}`, "--env", `PGUSER=${service.credentials.PGUSER}`, "--env", `PGPASSWORD=${service.credentials.PGPASSWORD}`, "--env", `PGDATABASE=${service.credentials.PGDATABASE}`] : [];
@@ -476,11 +490,21 @@ async function normalizeExtraMounts(root, entries = []) {
   if (!Array.isArray(entries)) throw new Error("DOCKER-EXTRA-MOUNTS-INVALID");
   const normalized = [];
   const canonical = new Set();
+  const project = await realpath(root);
   for (const entry of entries) {
     const host_path = extraMountPath(entry?.host_path);
     const requested = resolve(root, host_path);
     let target;
     try { target = await realpath(requested); } catch { throw new Error(`DOCKER-EXTRA-MOUNT-NOT-FOUND: ${host_path}`); }
+    // Un mount read-write dentro del proyecto dejaría que una prueba reescriba el
+    // candidato, o su .git, que después corre sin aislamiento. La escritura que
+    // una herramienta necesita se da sin tocar el host.
+    if (insidePath(target, project) && entry.read_only === false) {
+      throw new Error(`DOCKER-EXTRA-MOUNT-INSIDE-WORKSPACE-WRITABLE: ${host_path} está dentro del proyecto y un mount read-write `
+        + "abriría el candidato del host al contenedor. Para cachés de herramientas usa --scratch RUTA (tmpfs vacío y descartable); "
+        + "si la herramienta escribe junto a su configuración, usa --extra-mount RUTA:ephemeral (copia escribible que se descarta).");
+    }
+    if (target === project) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID: el proyecto ya es /workspace");
     const key = process.platform === "win32" ? target.toLowerCase() : target;
     if (canonical.has(key)) throw new Error("DOCKER-EXTRA-MOUNT-DUPLICATE");
     canonical.add(key);
