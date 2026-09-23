@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { resolveProject } from "#core/paths";
 import { setOwnerProfile } from "#governance/owner-profile";
-import { applyGitIdentity, gitIdentityBlockers, guardGitIdentity, installGitHooks, normalizeRemote, resolveGitAccount, showGitIdentity } from "#install/git-identity";
+import { applyGitIdentity, checkGitIdentity, gitIdentityBlockers, guardGitIdentity, installGitHooks, normalizeRemote, resolveGitAccount, showGitIdentity } from "#install/git-identity";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { syncClaudeHooks } from "#agents/hooks";
 import { startAgentSession } from "#agents/agents";
@@ -260,4 +260,51 @@ test("harness:feedback:publish ejecuta gh con el GH_TOKEN de la cuenta del repo"
   const receipt = JSON.parse(await readFile(published.receipt, "utf8"));
   assert.equal(receipt.published_as, "alex-work");
   assert.doesNotMatch(JSON.stringify(receipt), /gho_TRABAJO/);
+});
+
+// G4: los commits sin publicar con otra identidad se detectan y se corrigen; los publicados no se tocan.
+async function repoConHistoria(t, { withUpstream = true } = {}) {
+  const { parent, root } = await repoConGlobalAjeno(t);
+  const remote = join(parent, "remoto.git");
+  execFileSync("git", ["init", "-q", "--bare", remote]);
+  gitIn(root, ["remote", "set-url", "origin", remote]);
+  // Con un remoto local no hay regla por remoto: la cuenta del repo se fija en el proyecto.
+  await setOwnerProfile({ project: root, scope: "project", field: "git_account", value: "trabajo", apply: true });
+  const commit = async (name) => { await writeFile(join(root, `${name}.md`), `${name}\n`, "utf8"); gitIn(root, ["add", `${name}.md`]); gitIn(root, ["commit", "-q", "-m", name]); };
+  await commit("publicado");
+  gitIn(root, ["push", "-q", ...(withUpstream ? ["-u"] : []), "origin", "HEAD:refs/heads/main"]);
+  const publishedSha = gitIn(root, ["rev-parse", "HEAD"]).trim();
+  await commit("local-1");
+  await commit("local-2");
+  return { root, publishedSha };
+}
+
+test("git:identity:check lista los commits sin publicar con otra identidad y --apply los corrige sin tocar lo publicado", async (t) => {
+  const { root, publishedSha } = await repoConHistoria(t);
+  const preview = await checkGitIdentity({ project: root });
+  assert.equal(preview.status, "preview");
+  assert.match(preview.criterion, /^upstream /);
+  assert.equal(preview.commits.length, 2);
+  assert.ok(preview.commits.every((commit) => commit.author === "Alex Personal <alex@personal.invalid>"));
+  assert.deepEqual(preview.published_foreign.map((commit) => commit.sha), [publishedSha], "lo publicado se informa");
+
+  // Un cambio sin commitear en un fichero versionado lo perdería el rebase: se rechaza.
+  await writeFile(join(root, "local-2.md"), "sin commitear\n", "utf8");
+  await assert.rejects(checkGitIdentity({ project: root, apply: true }), /GIT-IDENTITY-CHECK-DIRTY-TREE/);
+  gitIn(root, ["checkout", "--", "local-2.md"]);
+
+  const fixed = await checkGitIdentity({ project: root, apply: true });
+  assert.equal(fixed.status, "fixed");
+  assert.equal(fixed.rewritten, 2);
+  assert.deepEqual(gitIn(root, ["log", "--format=%an <%ae>|%cn <%ce>", "origin/main..HEAD"]).trim().split("\n"),
+    ["Alex Work <alex@work.invalid>|Alex Work <alex@work.invalid>", "Alex Work <alex@work.invalid>|Alex Work <alex@work.invalid>"]);
+  assert.equal(gitIn(root, ["rev-parse", "HEAD~2"]).trim(), publishedSha, "el commit publicado sigue siendo el mismo");
+  assert.equal((await checkGitIdentity({ project: root })).status, "clean");
+});
+
+test("sin upstream se usa lo que ningún remoto alcanza", async (t) => {
+  const { root } = await repoConHistoria(t, { withUpstream: false });
+  const preview = await checkGitIdentity({ project: root });
+  assert.equal(preview.criterion, "alcanzabilidad desde los remotos");
+  assert.equal(preview.commits.length, 2);
 });

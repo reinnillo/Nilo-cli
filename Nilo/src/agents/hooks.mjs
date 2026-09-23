@@ -112,7 +112,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   // autorizar su escritura por adelantado anularía el único gate que lo protege.
   "owner:show", "owner:set", "owner:key:init", "owner:sign", "owner:revoke",
   // Escribe en .git/config del propietario: la cuenta de cada repo la decide él.
-  "git:identity:apply", "git:hooks:install",
+  "git:identity:apply", "git:hooks:install", "git:identity:check",
 ]);
 
 /**

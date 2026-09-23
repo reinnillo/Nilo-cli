@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -391,4 +391,59 @@ export async function gitIdentityBlockers(project = ".") {
   return [{ code: "GIT-IDENTITY-MISMATCH", account: resolution.alias,
     detail: `el repo espera ${resolution.account.login} (${resolution.reason}) y está configurado distinto: ${mismatches.map((entry) => `${entry.key}=${entry.observed ?? "sin valor"}`).join(", ")}`,
     command: "nilo git:identity:apply --apply", owner_decision: true }];
+}
+
+function commitsIn(root, account, range) {
+  const output = git(root, ["log", "--reverse", "--format=%H%x09%an%x09%ae%x09%cn%x09%ce", ...range], { optional: true }) ?? "";
+  return output.split(/\r?\n/).filter(Boolean).map((line) => {
+    const [sha, authorName, authorEmail, committerName, committerEmail] = line.split("\t");
+    return { sha, author: `${authorName} <${authorEmail}>`, committer: `${committerName} <${committerEmail}>`,
+      foreign: !sameIdentity(account, authorName, authorEmail) || !sameIdentity(account, committerName, committerEmail) };
+  });
+}
+
+/**
+ * `git:identity:check` (G4): los commits sin publicar cuyo autor o committer no
+ * es la cuenta del repo, y cómo corregirlos. Sin publicar es `@{upstream}..HEAD`
+ * o, sin upstream, lo que ningún remoto alcanza. Lo publicado se informa y no
+ * se toca: reescribirlo cambiaría la historia de otros.
+ */
+export async function checkGitIdentity({ project = ".", apply = false } = {}) {
+  const resolution = await resolveGitAccount(project);
+  if (resolution.status !== "resolved") {
+    throw new Error(`GIT-IDENTITY-${resolution.status === "ambiguous" ? "AMBIGUOUS" : "UNASSIGNED"}: ${resolution.reason}`);
+  }
+  const { root, account } = resolution;
+  const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { optional: true });
+  const criterion = upstream ? `upstream ${upstream}` : "alcanzabilidad desde los remotos";
+  const range = upstream ? [`${upstream}..HEAD`] : ["HEAD", "--not", "--remotes"];
+  const unpublished = commitsIn(root, account, range);
+  const foreign = unpublished.filter((commit) => commit.foreign).map(({ foreign: _, ...commit }) => commit);
+  const pending = new Set(unpublished.map((commit) => commit.sha));
+  const published = commitsIn(root, account, ["-50", "HEAD"]).filter((commit) => commit.foreign && !pending.has(commit.sha))
+    .map(({ foreign: _, ...commit }) => commit);
+  const expected = `${account.name} <${account.email}>`;
+  const base = unpublished.length ? git(root, ["rev-parse", "--verify", "--quiet", `${unpublished[0].sha}^`], { optional: true }) : null;
+  const exec = 'test "$(git log -1 --format="%ae|%an|%ce|%cn")" = "$NILO_EXPECTED_IDENTITY" || git commit --amend --no-edit --reset-author';
+  const summary = { project: root, account: resolution.alias, expected, criterion, commits: foreign,
+    published_foreign: published, ...(published.length ? { published_note: "ya publicados: se informan y no se tocan" } : {}) };
+  if (!foreign.length) return { status: "clean", ...summary };
+  const proposal = `GIT_AUTHOR_NAME/EMAIL y GIT_COMMITTER_NAME/EMAIL = ${expected}; git rebase ${base ?? "--root"} --exec '${exec}'`;
+  if (!apply) return { status: "preview", ...summary, proposal, apply_with: "nilo git:identity:check --apply" };
+  if (git(root, ["status", "--porcelain", "--untracked-files=no"])) {
+    throw new Error("GIT-IDENTITY-CHECK-DIRTY-TREE: el árbol tiene cambios sin commitear; commitéalos o guárdalos antes de reescribir los commits");
+  }
+  // La identidad va por entorno, no por texto en el --exec: vale para las
+  // enmiendas y para cada commit que el rebase reaplica, y no hay que citarla.
+  const env = { ...process.env, GIT_AUTHOR_NAME: account.name, GIT_AUTHOR_EMAIL: account.email,
+    GIT_COMMITTER_NAME: account.name, GIT_COMMITTER_EMAIL: account.email,
+    NILO_EXPECTED_IDENTITY: `${account.email}|${account.name}|${account.email}|${account.name}` };
+  try {
+    execFileSync("git", ["rebase", "-q", ...(base ? [base] : ["--root"]), "--exec", exec], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  } catch (error) {
+    git(root, ["rebase", "--abort"], { optional: true });
+    throw new Error(`GIT-IDENTITY-CHECK-REBASE-FAILED: el rebase no terminó y se abortó; la historia sigue como estaba: ${String(error.stderr ?? error.message).trim()}`);
+  }
+  const remaining = commitsIn(root, account, range).filter((commit) => commit.foreign);
+  return { status: remaining.length ? "partial" : "fixed", ...summary, rewritten: foreign.length, remaining: remaining.map(({ foreign: _, ...commit }) => commit) };
 }

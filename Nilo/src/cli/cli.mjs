@@ -8,7 +8,7 @@ import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
-import { applyGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
+import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -116,6 +116,10 @@ Uso:
     Opt-in: instala pre-commit y pre-push donde Git los busca (core.hooksPath si existe, como husky) y
     encadena el hook que ya hubiera, sin sustituirlo. Bloquean un commit o un push cuyo autor, committer o
     credencial no es la cuenta del repo, con el comando que lo arregla. Sin perfil no bloquean nada.
+  nilo git:identity:check [--project PATH] [--apply]
+    Lista los commits sin publicar (@{upstream}..HEAD o, sin upstream, los que ningun remoto alcanza) cuyo
+    autor o committer no es la cuenta del repo, y propone corregirlos con un rebase que los reescribe con esa
+    identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
   nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
@@ -844,6 +848,7 @@ export async function runCli(args) {
   if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
   if (command === "git:identity:apply") { printJson(await applyGitIdentity(options)); return; }
   if (command === "git:hooks:install") { printJson(await installGitHooks(options)); return; }
+  if (command === "git:identity:check") { printJson(await checkGitIdentity(options)); return; }
   if (command === "git:identity:guard") {
     let stdin = "";
     if (options.hook === "pre-push") for await (const chunk of process.stdin) stdin += chunk;
