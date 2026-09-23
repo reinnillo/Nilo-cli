@@ -11,7 +11,9 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 // del auditor no da el orden exacto, depende de que el auditor lo descubra.
 test("el prompt del auditor da el orden completo hasta el certificado, y sólo cita comandos que existen", async () => {
   const prompt = await readFile(join(root, "templates", "prompts", "auditor.md"), "utf8");
-  const order = ["claim --id", "execution:plan", "execution:rebind", "code:run:audit", "quality:plan", "quality:approve", "quality:run", "audit:create", "release --id"];
+  // Desde 5.12.0 el orden es uno más la excepción: code:run:audit certifica el PASS,
+  // y la vía con aprobación humana y la certificación separada van después, como excepción.
+  const order = ["claim --id", "code:run:audit", "execution:plan", "execution:rebind", "quality:plan", "quality:approve", "quality:run", "audit:create", "release --id"];
   const positions = order.map((fragment) => prompt.indexOf(`nilo ${fragment}`));
   positions.forEach((position, index) => assert.notEqual(position, -1, `falta \`nilo ${order[index]}\``));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "los pasos están fuera de orden");

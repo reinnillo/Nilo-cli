@@ -5,7 +5,10 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
-import { parseCommand, runExecutionProposal, runUnitLocalOperation } from "#execution/execution";
+import { configuredQualityRunner, parseCommand, runExecutionProposal, runUnitLocalOperation } from "#execution/execution";
+import { buildQualityPlan } from "#quality/quality";
+import { executeQualityPlan } from "#quality/quality-executor";
+import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
@@ -383,6 +386,9 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     document.round = 1;
     applyTransition(document, "start", { actor: "harness", reason: "primera ronda del implementador" });
     document.baseline = dirtyBaseline(root);
+    // Desde dónde se mide el candidato al certificarlo: el plan de calidad mide
+    // base..HEAD y una entrega sobre el árbol no recuerda de qué commit partió.
+    document.base_commit = git(root, ["rev-parse", "--verify", "HEAD"], { optional: true });
     events.push(logEvent(document, { event: "start" }));
     await writeJsonAtomic(path, document);
     await appendLogEvents(paths, document.unit_id, events);
@@ -1072,6 +1078,7 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
   const argv = [parsed.executable, ...parsed.args];
   let result;
   let authorizationMode = null;
+  let executionRunId = null;
   if (typeof runCommand === "function") {
     result = await runCommand({ root, command: unit.acceptance.test_command, argv });
   } else if (!proposal && !approval) {
@@ -1085,6 +1092,7 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
     }
     result = run.result;
     authorizationMode = run.authorization.mode;
+    executionRunId = run.run_id;
   } else {
     if (!proposal || !approval) {
       throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: --proposal y --execution-approval van juntas; "
@@ -1110,6 +1118,7 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
     ...runtimeTiming(startedAt, result?.finished_at ?? new Date().toISOString()),
     enforcement: result?.enforcement ?? null,
     ...(authorizationMode ? { authorization_mode: authorizationMode } : {}),
+    ...(executionRunId ? { execution_run_id: executionRunId } : {}),
   };
 }
 
@@ -1176,6 +1185,75 @@ function buildEscalation(document) {
     ],
     scope_authorization: null,
   };
+}
+
+/** De qué commit parte el candidato que juzgó el PASS: el que el plan de calidad mide hasta HEAD. */
+function certificationBase(document, entry) {
+  const diff = entry?.diff ?? entry?.developer?.diff;
+  if (diff?.mode === "commit-range" && diff.base) return diff.base;
+  return entry?.developer?.candidate?.base?.commit_sha ?? document.base_commit ?? null;
+}
+
+const relativeTo = (root, path) => path.slice(root.length + 1).replaceAll("\\", "/");
+
+/**
+ * El PASS certifica en el mismo comando (C2, 5.12.0).
+ *
+ * Tras el PASS quedaban cuatro comandos más bajo el TTL del claim del auditor
+ * —quality:plan, quality:approve, quality:run y audit:create—, y si el claim
+ * vencía entre medias la firma quedaba pendiente (#40). Aquí se recorren con el
+ * mismo claim y sin pedir nada: el plan del candidato, su ejecución por el
+ * carril automático del runner aislado y el recibo, reutilizando la aceptación
+ * como evidencia cuando una validación requerida es exactamente esa ejecución.
+ *
+ * Lo que exige al propietario —un plan CONFIGURATION_REQUIRED, una operación
+ * fuera del carril, un candidato sin commitear— no se fuerza: el PASS se
+ * conserva, la certificación queda PENDING con su motivo, y la ventana de 5.11.1
+ * con los comandos separados sigue siendo la salida.
+ */
+async function certifyPass({ root, id, agentId, claimId, document, entry, executionRunId, runner, runnerOptions }) {
+  const pending = (code, detail) => ({ status: "PENDING", code, detail, attempted_at: new Date().toISOString() });
+  const changed = (entry?.diff ?? entry?.developer?.diff)?.changed_paths ?? [];
+  const dirty = new Set(workingTreePaths(root));
+  const uncommitted = changed.filter((path) => dirty.has(path));
+  if (uncommitted.length) {
+    return pending("CERTIFICATION-CANDIDATE-UNCOMMITTED", `el candidato tiene cambios sin commitear (${uncommitted.slice(0, 5).join(", ")}): `
+      + "el plan de calidad mide base..HEAD. Commitea el candidato dentro del write_set y certifica con quality:plan, quality:run y audit:create");
+  }
+  const base = certificationBase(document, entry);
+  if (!base) return pending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA");
+  let plan;
+  try { plan = await buildQualityPlan({ project: root, id, base }); }
+  catch (error) { return pending("CERTIFICATION-PLAN-FAILED", error.message); }
+  const planPath = relativeTo(root, plan.path);
+  if (plan.plan.status !== "READY") {
+    return { ...pending("QUALITY-CONFIGURATION-REQUIRED", `el Quality Plan de ${id} no es ejecutable (${plan.plan.status}): `
+      + `falta ${(plan.plan.missing_required_categories ?? []).join(", ") || "una validación requerida"}`), quality_plan: planPath };
+  }
+  const runId = `certificacion-${document.run_id}-${document.round}`.replace(/[^A-Za-z0-9._-]/g, "-");
+  let report;
+  try {
+    const executionRunner = runner === undefined ? await configuredQualityRunner(root, undefined, runnerOptions) : runner;
+    report = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
+      executionRunner: executionRunner ?? undefined, claimId, owner: agentId, acceptanceRunId: executionRunId });
+  } catch (error) {
+    return { ...pending("CERTIFICATION-APPROVAL-REQUIRED", `las validaciones requeridas no caben en el carril automático: ${error.message}`),
+      quality_plan: planPath };
+  }
+  const reused = report.results.filter((result) => result.reused_from === "acceptance").map((result) => result.id);
+  if (!report.ok) {
+    return { ...pending("CERTIFICATION-QUALITY-RUN-FAILED", `la Quality Run ${runId} no terminó en verde: `
+      + report.results.filter((result) => !["PASS", "CACHED"].includes(result.result_status)).map((result) => `${result.id}=${result.result_status}`).join(", ")),
+      quality_plan: planPath, quality_run: report.path };
+  }
+  let receipt;
+  try { receipt = await createAuditReceipt({ project: root, id, auditorAgent: agentId, verdict: "PASS", runId, qualityPlan: planPath }); }
+  catch (error) { return { ...pending("CERTIFICATION-RECEIPT-FAILED", error.message), quality_plan: planPath, quality_run: report.path }; }
+  // Con el recibo emitido el trabajo del auditor terminó: el claim pasa al
+  // orquestador, igual que code:run:develop suelta el del developer.
+  await releaseClaim({ project: root, id, claimId, owner: agentId }).catch(() => null);
+  return { status: "CERTIFIED", receipt: relativeTo(root, receipt.path), quality_plan: planPath, quality_run: report.path,
+    reused_from_acceptance: reused, certified_at: new Date().toISOString() };
 }
 
 export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand, proposal, approval,
@@ -1325,7 +1403,17 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;
   // en una unit con run abierto manda el run, que es quien conoce el presupuesto.
   await synchronizeUnitToRun(rootAfterAudit, documentAfterAudit);
-  return documentAfterAudit;
+  if (result !== "PASS") return documentAfterAudit;
+  const judged = auditTarget(documentAfterAudit).entry;
+  const certification = await certifyPass({ root: rootAfterAudit, id, agentId, claimId, document: documentAfterAudit, entry: judged,
+    executionRunId: commands[0]?.execution_run_id ?? null, runner, runnerOptions });
+  // Se anota sobre la entrega que juzgó el PASS: es la evidencia de por qué la
+  // unit quedó certificada o de qué le falta.
+  return mutateRun(project, id, async ({ document: current }) => {
+    const target = auditTarget(current).entry;
+    if (target?.audit?.recorded_at === judged?.audit?.recorded_at) target.audit.certification = certification;
+    return current;
+  });
 }
 
 export async function openDebuggingTask({ project = ".", id } = {}) {

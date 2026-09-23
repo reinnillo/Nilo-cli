@@ -865,8 +865,10 @@ export async function runUnitLocalOperation({ project = ".", workItemId, command
     envelope: grant, authority, candidate: candidateBinding });
   await verifyExecutable(operation, root);
   const result = await spawnCaptured(operation, root, { runner: selected });
+  // La operación y el candidato se conservan enteros: son lo que permite a la
+  // certificación reconocer que una validación requerida es esta misma ejecución.
   const run = { schema_version: "2.1.0", run_id: randomUUID(), lane: "unit-policy", work_item_id: workItemId,
-    operation_sha256: sha256(operation), candidate: candidateBinding, authorization,
+    operation, operation_sha256: sha256(operation), candidate: candidateBinding, authorization,
     result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
   await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), run);
   return run;

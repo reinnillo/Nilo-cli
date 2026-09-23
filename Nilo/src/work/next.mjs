@@ -333,7 +333,15 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
   return null;
 }
 
-const CERTIFY_WITH_CLAIM = "con ese claim: nilo quality:plan, nilo quality:approve y nilo quality:run, cuyo plan es el --quality-plan";
+const CERTIFY_WITH_CLAIM = "con ese claim: nilo quality:plan, nilo quality:approve (sobra si el runner aislado cubre las validaciones) "
+  + "y nilo quality:run, cuyo plan es el --quality-plan";
+
+/** Por qué la certificación que intentó code:run:audit con el PASS quedó pendiente (C2). */
+function automaticCertification(run) {
+  const audits = [...(run?.rounds ?? []), ...(run?.debug_rounds ?? [])].map((entry) => entry.audit).filter((audit) => audit?.result === "PASS");
+  const last = audits.sort((left, right) => Date.parse(left.recorded_at) - Date.parse(right.recorded_at)).at(-1);
+  return last?.certification ?? null;
+}
 
 function releaseFor(unitId, claim, next, why) {
   return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que ${next} continúe`,
@@ -352,10 +360,12 @@ function closingStep(item, run, claim, certification) {
   // El certificado que `close` exige sólo lo firma el auditor que dio el PASS.
   // Si su claim venció, la firma sigue pendiente y es él quien vuelve (#40).
   if (pending?.ok) {
+    const automatic = automaticCertification(run);
+    const stalled = automatic?.status === "PENDING" ? `; code:run:audit intentó certificar y quedó PENDING (${automatic.code}): ${automatic.detail}` : "";
     if (live && claim.role === "auditor" && claim.owner === pending.agent_id) {
       return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
         command: `nilo audit:create --id ${unitId} --auditor-agent ${claim.owner} --verdict PASS --run-id ID --quality-plan PATH`,
-        why: `close exige un audit receipt PASS, que sólo firma el auditor que dio el PASS; antes, ${CERTIFY_WITH_CLAIM}` };
+        why: `close exige un audit receipt PASS, que sólo firma el auditor que dio el PASS; antes, ${CERTIFY_WITH_CLAIM}${stalled}` };
     }
     if (live) {
       return releaseFor(unitId, claim, pending.agent_id, `la certificación del PASS de ${pending.agent_id} quedó pendiente y el claim vivo `

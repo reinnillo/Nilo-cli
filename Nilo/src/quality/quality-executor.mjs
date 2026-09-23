@@ -158,8 +158,32 @@ function expandSelection(plan, additional) {
   return [...selected.values()];
 }
 
+/** La ejecución de la aceptación por el carril unit-policy, si es de esta unit. */
+async function acceptanceExecution(root, runId, workItemId) {
+  if (!runId) return null;
+  const run = await readJson(join(harnessPaths(root).runtime, "execution", "runs", `${runId}.json`)).catch(() => null);
+  return run?.lane === "unit-policy" && run.work_item_id === workItemId && run.operation && run.candidate ? run : null;
+}
+
+const SAME_EXECUTION_KEYS = Object.freeze(["requested_executable", "executable", "executable_sha256", "npm_cli", "nilo_cli", "args", "cwd",
+  "environment_sha256", "environment_allowlist", "network_policy", "network_allowlist"]);
+
+/**
+ * ¿Esta validación requerida es exactamente la aceptación que el auditor ya
+ * ejecutó? Mismo ejecutable, argumentos, cwd, entorno y red, sobre el mismo
+ * commit y sin nada sin commitear en la superficie de la unit. Una validación
+ * con cobertura o servicio no se reutiliza: su prueba es otra cosa que el exit code.
+ */
+function isAcceptanceExecution(acceptance, operation, validation, plan, diffRoot, root) {
+  if (!acceptance || validation.coverage || validation.service || diffRoot !== root) return false;
+  if (acceptance.result?.exit_code !== 0) return false;
+  const bound = acceptance.candidate;
+  if (bound.commit_sha !== plan.head.commit_sha || bound.tree_sha !== plan.head.tree_sha || (bound.working_tree_entries ?? []).length) return false;
+  return SAME_EXECUTION_KEYS.every((key) => canonicalJson(acceptance.operation[key] ?? null) === canonicalJson(operation[key] ?? null));
+}
+
 export async function executeQualityPlan({ project = ".", qualityPlan, role = "developer", runId, additionalJustifications = [], budgetJustification = null,
-  executionApproval, executionRunner, executionRunnerName = null, claimId, owner, grant, authority }) {
+  executionApproval, executionRunner, executionRunnerName = null, claimId, owner, grant, authority, acceptanceRunId = null }) {
   if (!new Set(["developer", "auditor"]).has(role)) throw new Error("quality:run role debe ser developer o auditor");
   const root = await resolveProject(project);
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
@@ -185,6 +209,8 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const effectiveRunner = executionRunner ?? await configuredQualityRunner(root, executionRunnerName);
   const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId,
     runner: effectiveRunner, claimId, owner, grant, authority });
+  // Sólo el auditor reutiliza su propia aceptación: un developer no hereda evidencia de auditoría ni al revés.
+  const acceptance = role === "auditor" ? await acceptanceExecution(root, acceptanceRunId, plan.work_item_id) : null;
   const expectedRole = role === "auditor" ? "auditor" : null;
   const { requireExecutionClaim } = await import("#work/claims");
   await requireExecutionClaim(root, plan.work_item_id, { claimId: executionContext.approval.claim_id, owner: executionContext.approval.owner, role: expectedRole });
@@ -243,6 +269,20 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
             const previous = await readJson(evidencePath);
             if (reusableEvidence(previous, identity.sha256, { role })) { result = previous; reused = true; }
           }
+          if (!result && isAcceptanceExecution(acceptance, operation, validation, plan, diffRoot, root)) {
+            // La aceptación que el auditor acaba de ejecutar es esta validación:
+            // repetirla gastaría la suite otra vez para obtener la misma evidencia.
+            const outcome = acceptance.result;
+            result = {
+              schema_version: "1.5.0", identity: identity.body, identity_sha256: identity.sha256,
+              candidate_observed: plan.head, role, validation_id: id, category: validation.category, scope: validation.scope,
+              command: validation.command, exit_code: outcome.exit_code, result_status: "PASS", retry_count: 0, coverage: null,
+              enforcement: outcome.enforcement ?? null, cache: "unknown", stdout: outcome.stdout, stderr: outcome.stderr,
+              ...runtimeTiming(outcome.started_at, outcome.finished_at),
+              reused_from: "acceptance", acceptance_run_id: acceptance.run_id,
+            };
+            await writeJsonAtomic(evidencePath, result);
+          }
           if (!result) {
             // Un recibo de cobertura viejo dejaría pasar el gate aunque esta
             // corrida no cubriera nada, así que se borra antes de ejecutar.
@@ -298,7 +338,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
         e2e_count: validation.category === "e2e" && !reused ? 1 : 0, ...timing,
       });
       return { id, exit_code: result.exit_code, result_status: reused ? "CACHED" : result.result_status, retry_count: result.retry_count ?? 0,
-        reused, enforcement: result.enforcement ?? null, evidence: safeRelativePath(evidencePath.slice(root.length + 1)), duration_ms: timing.duration_ms };
+        reused, ...(!duplicatedInThisRun && result.reused_from ? { reused_from: result.reused_from } : {}), enforcement: result.enforcement ?? null, evidence: safeRelativePath(evidencePath.slice(root.length + 1)), duration_ms: timing.duration_ms };
     }));
     results.push(...layerResults);
     for (const result of layerResults) resultById.set(result.id, result);

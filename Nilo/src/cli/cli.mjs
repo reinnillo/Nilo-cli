@@ -163,8 +163,10 @@ Uso:
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--diff-project PATH] [--behavior ID] [--environment ID] [--fixture ID]
-  nilo quality:run --quality-plan PATH --execution-approval PATH --role developer|auditor --run-id ID [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
+  nilo quality:run --quality-plan PATH [--execution-approval PATH] --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
     Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
+    Sin --execution-approval, las validaciones van por el carril unit-policy: sólo con un runner que aísle
+    red, credenciales y workspace, y con --claim-id/--owner del claim vivo.
   nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write] [--project PATH] --apply
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
