@@ -15,6 +15,7 @@ import { auditorCertificationWindow, readHistory, recordHistory } from "#work/hi
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun,
+  completionLeavesNoCertification, reopenCodeRun, uncertifiableCompletion,
 } from "#execution/code-run";
 import { approveExecutionProposal, approveQualityExecution, createExecutionProposal } from "#execution/execution";
 import { buildQualityPlan } from "#quality/quality";
@@ -2284,4 +2285,157 @@ test("un REPEATED_FAILURE con un mount externo que falta antepone la configuraci
   assert.match(paso.command, /^nilo quality:runner:configure .*--extra-mount \.\.\/core-data-service\/database:read-write --apply$/);
   assert.match(paso.why, /REPEATED_FAILURE.*EXTERNAL-MOUNT-REQUIRED \.\.\/core-data-service\/database\/\*\*.*--outcome AUDITING/);
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).escalation.recovery.class, "REPEATED_FAILURE", "no se reclasifica");
+});
+
+/**
+ * #41: así quedaba un REPEATED_FAILURE cerrado con `code:run:debug --outcome
+ * COMPLETED` antes de 5.11.0. Hoy ese cierre se rechaza, así que se escribe el
+ * documento como lo dejó la versión anterior.
+ */
+async function completadoIncertificable(data) {
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = ["unit", "integration", "build"].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  const base = gitEn(data.root, ["rev-parse", "HEAD"]);
+  const { id } = await escalar(data.root, { maxRounds: 2 });
+  await soltarAuditor(data, id);
+  await openDebuggingTask({ project: data.root, id });
+  const path = join(harnessPaths(data.root).codeRuns, `${id}.json`);
+  const run = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(run.escalation.recovery.class, "REPEATED_FAILURE");
+  const at = new Date().toISOString();
+  run.debug_rounds.push({ index: 1, agent_id: "dbg-1", claim_id: "claim-debugger", delegation_id: "delegation-debugger-dbg-1", model: null,
+    diagnosis: diagnostico, outcome: "COMPLETED", scope_authorization: null, diff: null, scope_verification: null, scope_used: null, audit: null, recorded_at: at });
+  run.transitions.push({ from: "DEBUGGING", to: "COMPLETED", event: "debug-complete", actor: "dbg-1", reason: diagnostico.cause, at });
+  run.state = "COMPLETED"; run.updated_at = at;
+  await writeFile(path, JSON.stringify(run), "utf8");
+  await updateWorkItem(data.root, id, { status: "AWAITING_ORCHESTRATOR" });
+  return { id, base, runPath: path };
+}
+
+test("un COMPLETED sin ruta a la certificación se reabre hacia depuración y llega a DONE (#41)", async (t) => {
+  const data = await fixture("reopen-41"); t.after(data.cleanup);
+  const { id, base, runPath } = await completadoIncertificable(data);
+  await assert.rejects(claimWorkItem({ project: data.root, id, owner: "aud-9", role: "auditor", ttlSeconds: 900 }), /no puede reclamar/);
+  assert.equal((await nextAction({ project: data.root })).next.command, `nilo claim --id ${id} --owner OWNER --role orchestrator`);
+
+  const orchestrator = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "orchestrator", ttlSeconds: 900 });
+  assert.equal((await nextAction({ project: data.root })).next.command, `nilo code:run:reopen --id ${id} --agent-id orq-1 --claim-id UUID --reason TEXT`);
+  const antes = await readFile(runPath, "utf8");
+  await assert.rejects(reopenCodeRun({ project: data.root, id, agentId: "orq-2", claimId: orchestrator.claim_id, reason: "el cierre anterior no deja firmar" }),
+    /^Error: CODE-RUN-REOPEN-CLAIM-INVALID/);
+  assert.equal(await readFile(runPath, "utf8"), antes, "el rechazo no escribe");
+
+  const reabierto = await reopenCodeRun({ project: data.root, id, agentId: "orq-1", claimId: orchestrator.claim_id,
+    reason: "debug-complete con REPEATED_FAILURE no deja audit receipt posible" });
+  assert.equal(reabierto.state, "DEBUGGING");
+  assert.deepEqual(Object.fromEntries(["from", "to", "event", "actor", "nilo_version", "issue"].map((key) => [key, reabierto.transitions.at(-1)[key]])),
+    { from: "COMPLETED", to: "DEBUGGING", event: "reopen-uncertifiable", actor: "orq-1", nilo_version: VERSION, issue: "#41" });
+  assert.equal(reabierto.debug_rounds.length, 1, "el diagnóstico anterior se conserva");
+  assert.equal(reabierto.rounds.length, 2, "las rondas anteriores se conservan");
+  assert.equal((await getWorkItem(data.root, id)).item.status, "BLOCKED");
+  assert.throws(() => nextState("COMPLETED", "open-debug"), /CODE-RUN-ILLEGAL-TRANSITION/, "la máquina de estados no se abre en general");
+
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo release --id .* --owner orq-1$/);
+  await releaseClaim({ project: data.root, id, claimId: orchestrator.claim_id, owner: "orq-1" });
+  const debuggerClaim = await claimWorkItem({ project: data.root, id, owner: "dbg-2", role: "debugger", ttlSeconds: 900 });
+  assert.match((await nextAction({ project: data.root })).next.command, /--outcome AUDITING\|FAILED$/);
+  await writeFile(join(data.root, "src", "fix.mjs"), "export const normalizar = (p) => p;\n", "utf8");
+  await rawRecordDebuggerRound({ project: data.root, id, agentId: "dbg-2", claimId: debuggerClaim.claim_id,
+    delegationId: await dispatchDelegation(data.root, id, "dbg-2", "debugger"), outcome: "AUDITING", diagnosis: diagnostico });
+  await releaseClaim({ project: data.root, id, claimId: debuggerClaim.claim_id, owner: "dbg-2" });
+
+  const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-2", role: "auditor", ttlSeconds: 900 });
+  const cerrado = await rawAuditRound({ project: data.root, id, agentId: "aud-2", claimId: auditor.claim_id,
+    delegationId: await dispatchDelegation(data.root, id, "aud-2", "auditor"), checkResults: [aprobado()], runCommand: ejecutorFalso() });
+  assert.equal(cerrado.state, "COMPLETED");
+  gitEn(data.root, ["add", "src"]); gitEn(data.root, ["commit", "-m", "candidato corregido"]);
+
+  const plan = await buildQualityPlan({ project: data.root, id, base });
+  const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
+    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-2" });
+  await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-41",
+    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-2" });
+  const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-2", verdict: "PASS", runId: "cert-41", qualityPlan: planPath });
+  await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-2" });
+  const cierre = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "orchestrator", ttlSeconds: 900 });
+  const prepared = await prepareClose({ project: data.root, id, claimId: cierre.claim_id, owner: "orq-1",
+    auditReceipt: receipt.path.slice(data.root.length + 1).replaceAll("\\", "/") });
+  const closed = await closeProject({ project: data.root, proposal: prepared.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
+  assert.equal(closed.applied, true, closed.errors.join("\n"));
+  assert.equal((await getWorkItem(data.root, id)).item.status, "DONE");
+});
+
+// Comprobado antes de implementar R1: code:run:start sí saca a la unit de ese
+// estado, pero archiva el run con el diagnóstico y abre una ronda nueva del
+// developer. Es una salida, no la corrección.
+test("code:run:start sobre el COMPLETED de #41 archiva el diagnóstico y repite la ronda del developer", async (t) => {
+  const data = await fixture("start-41"); t.after(data.cleanup);
+  const { id } = await completadoIncertificable(data);
+  const nuevo = await startPersistedCodeRun({ project: data.root });
+  assert.deepEqual([nuevo.state, nuevo.round, nuevo.debug_rounds.length], ["DEVELOPING", 1, 0]);
+  const archivo = nuevo.transitions[0].reason.split("archive/")[1];
+  assert.ok(archivo, "el run anterior se archiva");
+  const archived = JSON.parse(await readFile(join(harnessPaths(data.root).codeRuns, "archive", archivo), "utf8"));
+  assert.equal(archived.debug_rounds[0].diagnosis.cause, diagnostico.cause);
+  assert.equal(archived.unit_id, id);
+});
+
+test("code:run:reopen sólo reabre el COMPLETED que no deja certificar, y rechaza lo demás sin escribir", async (t) => {
+  const reabrir = async (data, id, owner = "orq-1") => {
+    const claim = await claimWorkItem({ project: data.root, id, owner, role: "orchestrator", ttlSeconds: 900 });
+    const runPath = join(harnessPaths(data.root).codeRuns, `${id}.json`);
+    const antes = await readFile(runPath, "utf8");
+    const error = await reopenCodeRun({ project: data.root, id, agentId: owner, claimId: claim.claim_id, reason: "intento de reabrir un run que no aplica" })
+      .then(() => null, (value) => value);
+    assert.equal(await readFile(runPath, "utf8"), antes, "un rechazo no escribe el run");
+    return error?.message ?? "";
+  };
+
+  const pass = await fixture("reopen-audit-pass"); t.after(pass.cleanup);
+  await passSinCertificar(pass, unidad().id);
+  await releaseClaim({ project: pass.root, id: unidad().id, claimId: "claim-auditor", owner: "aud-1" });
+  assert.match(await reabrir(pass, unidad().id), /^CODE-RUN-REOPEN-NOT-APPLICABLE: .*terminó por audit-pass/);
+
+  const infra = await fixture("reopen-infra"); t.after(infra.cleanup);
+  const inicial = await startPersistedCodeRun({ project: infra.root });
+  await entregar(infra.root, inicial.unit_id, ["src/feature.mjs"]);
+  await audita(infra, inicial.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }) });
+  await soltarAuditor(infra, inicial.unit_id);
+  await openDebuggingTask({ project: infra.root, id: inicial.unit_id });
+  await recordDebuggerRound({ project: infra.root, id: inicial.unit_id, agentId: "dbg-1", outcome: "COMPLETED", diagnosis: diagnostico });
+  await releaseClaim({ project: infra.root, id: inicial.unit_id, claimId: "claim-debugger", owner: "dbg-1" });
+  assert.match(await reabrir(infra, inicial.unit_id), /^CODE-RUN-REOPEN-NOT-APPLICABLE: .*carril INFRASTRUCTURE/);
+
+  const fallido = await fixture("reopen-failed"); t.after(fallido.cleanup);
+  const { id: failedId } = await escalar(fallido.root, { maxRounds: 2 });
+  await soltarAuditor(fallido, failedId);
+  await openDebuggingTask({ project: fallido.root, id: failedId });
+  await recordDebuggerRound({ project: fallido.root, id: failedId, agentId: "dbg-1", outcome: "FAILED", diagnosis: diagnostico });
+  await releaseClaim({ project: fallido.root, id: failedId, claimId: "claim-debugger", owner: "dbg-1" });
+  assert.match(await reabrir(fallido, failedId), /^CODE-RUN-REOPEN-NOT-APPLICABLE: .*está en FAILED/);
+
+  const recibo = await fixture("reopen-recibo"); t.after(recibo.cleanup);
+  const { id: reciboId } = await completadoIncertificable(recibo);
+  const audits = join(harnessPaths(recibo.root).runtime, "audits", reciboId);
+  await mkdir(audits, { recursive: true });
+  await writeFile(join(audits, "previo.json"), JSON.stringify({ body: { work_item_id: reciboId, verdict: "PASS", run_id: "previo",
+    created_at: new Date().toISOString() } }), "utf8");
+  assert.match(await reabrir(recibo, reciboId), /^CODE-RUN-REOPEN-NOT-APPLICABLE: .*ya tiene un audit receipt PASS/);
+
+  const ajeno = await fixture("reopen-claim-ajeno"); t.after(ajeno.cleanup);
+  const { id: ajenoId } = await completadoIncertificable(ajeno);
+  await actorBinding(ajeno.root, ajenoId, "aud-1", "auditor");
+  await assert.rejects(reopenCodeRun({ project: ajeno.root, id: ajenoId, agentId: "aud-1", claimId: "claim-auditor", reason: "un auditor intenta reabrir" }),
+    /^Error: CODE-RUN-REOPEN-CLAIM-INVALID/);
+
+  // Una unit que no exige recibo puede cerrar tras debug-complete: no hay nada que reabrir.
+  assert.equal(completionLeavesNoCertification({ kind: "general", risk: "medium" }, "REPEATED_FAILURE"), false);
+  assert.equal(completionLeavesNoCertification({ kind: "code", risk: "medium" }, "INFRASTRUCTURE"), false);
+  assert.equal(completionLeavesNoCertification({ kind: "general", risk: "critical" }, "REPEATED_FAILURE"), true);
+  const sinRecibo = await uncertifiableCompletion(ajeno.root, await readCodeRun(ajeno.root, ajenoId),
+    { id: ajenoId, kind: "general", risk: "low", status: "AWAITING_ORCHESTRATOR" });
+  assert.match(sinRecibo.detail, /no exige audit receipt/);
 });

@@ -9,7 +9,7 @@ import { parseCommand, runExecutionProposal } from "#execution/execution";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { contentFingerprint, recordHistory } from "#work/history";
+import { contentFingerprint, passReceiptFor, recordHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
@@ -67,6 +67,14 @@ const EVENT_TARGET = Object.freeze({
   "debug-fail": () => "FAILED",
   "debug-complete": () => "COMPLETED",
 });
+
+/**
+ * Única salida de un estado terminal, fuera de LEGAL_TRANSITIONS a propósito:
+ * `nextState` sigue sin conocer ninguna transición desde COMPLETED, y este
+ * evento sólo lo emite `reopenCodeRun` cuando `uncertifiableCompletion` lo
+ * demuestra (#41).
+ */
+const REOPEN_EVENT = "reopen-uncertifiable";
 
 const RUN_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const MAX_OUTPUT = 65_536;
@@ -1341,6 +1349,81 @@ function assertScopeAuthorization(authorization) {
   };
 }
 
+/**
+ * ¿Cerrar la depuración con COMPLETED deja la unit sin audit receipt posible?
+ *
+ * `close` exige el recibo a toda unit que `requiresCertification`, y fuera del
+ * carril INFRASTRUCTURE nadie puede firmarlo después de un `debug-complete`.
+ * Es el predicado con el que `recordDebuggerRound` rechaza ese cierre desde
+ * 5.11.0 y con el que `reopenCodeRun` reabre los que ya estaban persistidos.
+ */
+export function completionLeavesNoCertification(item, recoveryClass) {
+  return requiresCertification(item) && recoveryClass !== "INFRASTRUCTURE";
+}
+
+/**
+ * Run ya cerrado sin ruta a la certificación: el estado que 5.11.0 impide
+ * crear, pero que los runs persistidos antes conservan (#41). Sólo lo es un
+ * COMPLETED por `debug-complete` que cumple el predicado, con la unit en manos
+ * del orquestador y sin recibo PASS posterior a la apertura del run.
+ *
+ * @returns {Promise<{ok: true} | {ok: false, detail: string}>}
+ */
+export async function uncertifiableCompletion(root, run, item) {
+  const terminal = run?.transitions?.at(-1);
+  const recoveryClass = run?.escalation?.recovery?.class ?? null;
+  if (run?.state !== "COMPLETED") return { ok: false, detail: `el run de ${item.id} está en ${run?.state ?? "ningún estado"}, no en COMPLETED` };
+  if (terminal?.event !== "debug-complete") {
+    return { ok: false, detail: `el run de ${item.id} terminó por ${terminal?.event ?? "un evento sin registrar"}, no por debug-complete` };
+  }
+  if (!completionLeavesNoCertification(item, recoveryClass)) {
+    return { ok: false, detail: recoveryClass === "INFRASTRUCTURE"
+      ? `${item.id} cerró por el carril INFRASTRUCTURE, que sí admite certificación`
+      : `${item.id} no exige audit receipt para cerrar` };
+  }
+  if (item.status !== "AWAITING_ORCHESTRATOR") return { ok: false, detail: `${item.id} está en ${item.status}, no en AWAITING_ORCHESTRATOR` };
+  const receipt = await passReceiptFor(root, item.id, { run_id: null, recorded_at: run.created_at });
+  if (receipt) return { ok: false, detail: `${item.id} ya tiene un audit receipt PASS (${receipt})` };
+  return { ok: true };
+}
+
+/**
+ * Reabre hacia DEBUGGING un run que `uncertifiableCompletion` demuestra sin
+ * ruta a DONE. No toca rondas ni diagnóstico: añade la transición con su
+ * motivo, actor, versión e issue, y deja la unit donde el debugger la reclama.
+ * La autoridad es el claim del orchestrator: es el rol que tiene la unit en
+ * AWAITING_ORCHESTRATOR, y no se delega.
+ */
+export async function reopenCodeRun({ project = ".", id, agentId, claimId, reason } = {}) {
+  if (!usefulText(agentId, 1) || !usefulText(claimId, 1)) {
+    throw new Error("CODE-RUN-REOPEN-CLAIM-INVALID: faltan --agent-id o --claim-id del orchestrator");
+  }
+  if (!usefulText(reason, 12)) {
+    throw new Error("CODE-RUN-REOPEN-REASON-REQUIRED: --reason necesita al menos 12 caracteres que expliquen por qué se reabre");
+  }
+  const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
+    const claim = await readJson(join(paths.claims, `${document.unit_id}.json`)).catch(() => null);
+    if (!claim || !(Date.parse(claim.expires_at) > Date.now()) || claim.work_item_id !== document.unit_id
+      || claim.claim_id !== claimId || claim.owner !== agentId || claim.role !== "orchestrator") {
+      throw new Error(`CODE-RUN-REOPEN-CLAIM-INVALID: code:run:reopen exige el claim vivo de orchestrator de ${agentId} sobre ${document.unit_id}`);
+    }
+    const { item } = await getWorkItem(root, document.unit_id);
+    const verdict = await uncertifiableCompletion(root, document, item);
+    if (!verdict.ok) throw new Error(`CODE-RUN-REOPEN-NOT-APPLICABLE: ${verdict.detail}; no se escribió nada`);
+    const at = new Date().toISOString();
+    document.transitions.push({ from: "COMPLETED", to: "DEBUGGING", event: REOPEN_EVENT, actor: agentId,
+      reason: reason.trim(), nilo_version: VERSION, issue: "#41", at });
+    document.state = "DEBUGGING";
+    document.updated_at = at;
+    // Foto nueva, como al abrir la depuración: el diff que se reaudite es el de esta vuelta.
+    document.baseline = dirtyBaseline(root);
+    log({ event: REOPEN_EVENT, agent: "orchestrator", agentId, result: "DEBUGGING" });
+    return document;
+  });
+  await synchronizeUnitToRun(await resolveProject(project), document);
+  return document;
+}
+
 export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
   scopeAuthorization, base, head, cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
@@ -1359,7 +1442,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     // de ese carril el run quedaría cerrado sin forma de certificarse: se rechaza
     // antes de escribir la vuelta y se señala la salida que sí la tiene.
     const recoveryClass = document.escalation?.recovery?.class ?? null;
-    if (outcome === "COMPLETED" && requiresCertification(item) && recoveryClass !== "INFRASTRUCTURE") {
+    if (outcome === "COMPLETED" && completionLeavesNoCertification(item, recoveryClass)) {
       throw new Error(`CODE-DEBUG-COMPLETED-UNCERTIFIABLE: ${document.unit_id} escaló por ${recoveryClass ?? "una clase sin registrar"}; `
         + "cerrar con COMPLETED la dejaría sin ruta al audit receipt que close exige. Usa --outcome AUDITING para reabrir la "
         + "auditoría sobre el diff corregido, o FAILED si no hay corrección. Si la causa es del entorno (un mount externo que "

@@ -55,6 +55,9 @@
 - Un ciclo escalado tampoco es una decisión del propietario. `ESCALATED` y `DEBUGGING` dejan la unit en
   `BLOCKED` porque sólo el debugger continúa desde ahí: reclámala con `--role debugger`, abre la tarea con
   `code:run:debug:open` y delega el diagnóstico. El propietario entra si el debugger cierra en `FAILED`.
+- Un run `COMPLETED` por el debugger fuera del carril `INFRASTRUCTURE` (anterior a 5.11.0) no deja firmar el
+  audit receipt: con tu claim, `nilo code:run:reopen --id UNIT --agent-id TU-ID --claim-id UUID --reason TEXT`
+  lo devuelve a `DEBUGGING` sin tocar su evidencia, y el debugger reabre la auditoría con `--outcome AUDITING`.
 - Antes de mandar a auditar, mira la ventana de ejecución que devuelve `next`: `code:run:audit` ejecuta la
   aceptación por el gate y sin una aprobación viva no hay veredicto. Planifica con `--expires-in` suficiente
   para que quepa una respuesta humana; una aprobación caducada se vuelve a pedir, nunca se renueva sola.

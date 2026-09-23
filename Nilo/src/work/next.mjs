@@ -6,7 +6,7 @@ import { listWorkItems } from "#work/work-items";
 import { heartbeatClaim, listClaims } from "#work/claims";
 import { pendingCertification, readHistory } from "#work/history";
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
-import { readCodeRun } from "#execution/code-run";
+import { completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { decisionRecorded } from "#execution/failure-taxonomy";
@@ -130,7 +130,7 @@ function routingBrief(run, item) {
 }
 
 /** Rol que trabaja cada estado del ciclo y reclama la unit en él. */
-const ROLE_OF_STATE = { DEVELOPING: "developer", AUDITING: "auditor" };
+const ROLE_OF_STATE = { DEVELOPING: "developer", AUDITING: "auditor", DEBUGGING: "debugger" };
 
 /**
  * El claim de una unit es único: el rol que sigue no puede reclamar mientras el
@@ -298,7 +298,7 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
         command: `nilo code:run:debug:open --id ${unitId}`,
         why: "el dossier de escalación ya existe y el claim de debugger está vivo" };
     }
-    const certifiable = recovery?.class === "INFRASTRUCTURE" || (item && !requiresCertification(item));
+    const certifiable = item && !completionLeavesNoCertification(item, recovery?.class ?? null);
     return { do: "Delegar el diagnóstico y registrarlo",
       command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome ${certifiable ? "AUDITING|FAILED|COMPLETED" : "AUDITING|FAILED"}`,
       why: `code:run está en DEBUGGING con la tarea abierta${certifiable ? ""
@@ -336,6 +336,24 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
       return { do: "Preparar el cierre con el audit receipt emitido",
         command: `nilo close:prepare --id ${unitId} --claim-id UUID --owner ${claim.owner} --audit-receipt ${pending.receipt}`,
         why: "code:run terminó en COMPLETED y el PASS ya tiene su audit receipt" };
+    }
+    // #41: un debug-complete fuera del carril INFRASTRUCTURE no deja firma posible.
+    if (certification?.uncertifiable?.ok) {
+      if (live && claim.role !== "orchestrator") {
+        return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que el orchestrator reabra la depuración`,
+          command: `nilo release --id ${unitId} --claim-id UUID --owner ${claim.owner}`,
+          why: "el run cerró sin ruta a la certificación y sólo el orchestrator puede reabrirlo" };
+      }
+      if (!live) {
+        return { do: "Reclamar la unit como orchestrator para reabrir la depuración",
+          command: `nilo claim --id ${unitId} --owner OWNER --role orchestrator`,
+          why: "el run cerró por debug-complete sin ruta a la certificación; después: nilo code:run:reopen" };
+      }
+      return { do: "Reabrir la depuración: el run cerró sin ruta a la certificación",
+        command: `nilo code:run:reopen --id ${unitId} --agent-id ${claim.owner} --claim-id UUID --reason TEXT`,
+        why: `code:run terminó en COMPLETED por debug-complete con ${run.escalation?.recovery?.class ?? "una clase sin registrar"}: `
+          + "close exige un audit receipt PASS que nadie puede firmar tras ese cierre; code:run:reopen lo devuelve a DEBUGGING "
+          + `y el debugger reabre la auditoría con nilo code:run:debug --id ${unitId} --outcome AUDITING` };
     }
     if (live && claim.role === "auditor") {
       return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
@@ -507,7 +525,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
     if (qualityGap) blockers.push(qualityGap.blocker);
     const certification = run?.state === "COMPLETED" && target.status === "AWAITING_ORCHESTRATOR"
-      ? { pending: await pendingCertification(root, target.id) } : null;
+      ? { pending: await pendingCertification(root, target.id), uncertifiable: await uncertifiableCompletion(root, run, target) } : null;
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       awaiting_owner: target.awaiting_owner ?? null,
