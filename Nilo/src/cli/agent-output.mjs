@@ -99,12 +99,14 @@ function codeRun(value) {
   };
 }
 
-/** El brief ya es lo que el developer lee: se entrega el prompt y lo que se omitió. */
+/**
+ * El brief ya está acotado para quien lo lee. Del de developer sobra el
+ * contexto, que repite el prompt: queda lo que dice si la lectura se recortó.
+ */
 function brief(value) {
-  if (!value?.prompt) return value;
-  const context = value.context ?? {};
-  return { prompt: value.prompt, ...pick(context, ["allowed_read_files_total", "allowed_read_files_omitted", "allowed_read_files_truncated"]),
-    ...(value.omitted ? { omitted: value.omitted } : {}), ...(value.outlines ? { outlines: value.outlines } : {}) };
+  if (!value?.prompt || !value.context) return value;
+  const { context, ...rest } = value;
+  return { ...rest, ...pick(context, ["allowed_read_files_total", "allowed_read_files_omitted", "allowed_read_files_truncated"]) };
 }
 
 function qualityPlan(value) {

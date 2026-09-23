@@ -1,0 +1,172 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
+import { createDelegation, startAgentSession } from "#agents/agents";
+import { auditRound, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { DEFAULT_BRIEF_BUDGETS, roleBrief } from "#agents/briefs";
+import { buildProjectIndex } from "#knowledge/project-index";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
+
+process.env.NILO_HOME = join(tmpdir(), `nilo-home-briefs-${process.pid}`);
+
+const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+const UNIT = "UNIT-BRIEF";
+const CHECK = "La suite del helper termina en verde";
+const CODE_UNIT = Object.freeze({
+  id: UNIT, title: "Normalizar rutas en base",
+  objective: { outcome: "base exporta normalizar", non_goals: ["Tocar lib"] },
+  scope: { read_paths: ["src/**", "test/**"], write_paths: ["src/**"], forbidden_paths: [], max_files_changed: 5 },
+  contract: { inputs: ["Una ruta"], outputs: ["Una funcion normalizar"], invariants: ["Firma publica estable"], edge_cases: ["Ruta vacia"] },
+  implementation_guidance: { required: ["Reutilizar base"], forbidden: ["Anadir dependencias"], references: ["src/base.mjs"] },
+  acceptance: { checks: [CHECK], test_command: "node --version" },
+});
+const FAIL = { check: CHECK, status: "FAIL", expected: "la suite termina con exit 0",
+  observed: "normalizar no existe y la suite falla", evidence: "src/base.mjs:1 no exporta normalizar; node --test salió con 1",
+  constraint: "contract.outputs exige normalizar", recommendation: "exporta normalizar desde src/base.mjs" };
+
+const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+async function proyecto() {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-briefs-"));
+  const created = join(parent, "briefs");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Briefs" }));
+  const files = {
+    "src/base.mjs": "export function base(ruta) {\n  return ruta;\n}\n",
+    "src/uso.mjs": "import { base } from \"./base.mjs\";\nexport const usar = () => base(\"x\");\n",
+    "test/base.test.mjs": "import { base } from \"../src/base.mjs\";\n",
+    "lib/fuera.mjs": "export function fueraDelAlcance() {}\n",
+    "src/secrets.mjs": "export function claveMaestra() {}\n",
+    "src/config.mjs": "export const conexion = 1;\n// password = \"supersecreta123\"\n",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(created, path)), { recursive: true });
+    await writeFile(join(created, path), content, "utf8");
+  }
+  const root = await resolveProject(created);
+  await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Normalizar rutas en el modulo base", risk: "medium",
+    readSet: CODE_UNIT.scope.read_paths, writeSet: CODE_UNIT.scope.write_paths, acceptance: [CHECK], tests: ["node --version"],
+    kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" });
+  git(root, ["init"]); git(root, ["config", "user.email", "h@e.invalid"]); git(root, ["config", "user.name", "H"]);
+  git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
+  await buildProjectIndex({ project: root });
+  const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true, workItemId: UNIT });
+  return { root, session, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+async function actuar(data, role, owner) {
+  const vivo = (await listClaims(data.root)).find((claim) => claim.work_item_id === UNIT);
+  if (vivo) await releaseClaim({ project: data.root, id: UNIT, claimId: vivo.claim_id, owner: vivo.owner });
+  const claim = await claimWorkItem({ project: data.root, id: UNIT, owner, role, ttlSeconds: 900 });
+  const delegation = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role, agentId: owner,
+    objective: `Trabajar la unit como ${role} en la prueba de briefs`, skillDecision: { mode: "none", reason: "Sin capacidades extra." } });
+  return { claimId: claim.claim_id, delegationId: delegation.delegation_id, delegation };
+}
+
+async function entregar(data, round) {
+  const actor = await actuar(data, "developer", "dev-brief");
+  await writeFile(join(data.root, "src", "base.mjs"), `export function base(ruta) {\n  return ruta; // ronda ${round}\n}\n`, "utf8");
+  await recordDeveloperRound({ project: data.root, id: UNIT, agentId: "dev-brief", ...actor, response: { summary: `Ronda ${round} sobre src/base.mjs`,
+    files_changed: ["src/base.mjs"], assumptions: [], direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+}
+
+async function reprobar(data) {
+  const actor = await actuar(data, "auditor", "aud-brief");
+  return auditRound({ project: data.root, id: UNIT, agentId: "aud-brief", ...actor, checkResults: [FAIL],
+    runCommand: async () => ({ exit_code: 1, stdout: "", stderr: "1 prueba fallida", started_at: new Date().toISOString(),
+      finished_at: new Date().toISOString(), enforcement: null }) });
+}
+
+/** Ningún brief cita lo sensible ni lo que la unit no deja leer. */
+function assertAcotado(brief) {
+  const text = JSON.stringify(brief);
+  assert.doesNotMatch(text, /supersecreta123/);
+  assert.doesNotMatch(text, /claveMaestra|src\/secrets\.mjs/, "un fichero sensible por nombre no aparece");
+  assert.doesNotMatch(text, /fueraDelAlcance|lib\/fuera\.mjs/, "nada fuera de read_paths");
+  assert.ok(brief.budget.bytes <= brief.budget.limit, `${brief.role}: ${brief.budget.bytes} bytes > ${brief.budget.limit}`);
+}
+
+test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", async (t) => {
+  const data = await proyecto(); t.after(data.cleanup);
+
+  const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
+  assert.equal(planner.position.block.id, "FIXTURE-BLOQUE");
+  assert.deepEqual(planner.candidate_paths.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", dependents: 2 });
+  assertAcotado(planner);
+
+  const architect = await roleBrief({ project: data.root, role: "architect", id: UNIT });
+  assert.ok(architect.stack);
+  assert.deepEqual(architect.external_contracts, []);
+  assert.deepEqual(architect.affected_modules.find((entry) => entry.module === "src"), { module: "src", files: 2, used_by: ["test"] }, "lo sensible no cuenta: no está en el índice");
+  assertAcotado(architect);
+
+  const actor = await actuar(data, "developer", "dev-brief");
+  assert.equal(actor.delegation.brief_command, `nilo brief --role developer --id ${UNIT}`, "el subagente pide su propio contexto");
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
+  assert.match(developer.prompt, /## Salida requerida/);
+  assert.deepEqual(developer.outlines.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", symbols: ["function base 1-3"] });
+  assertAcotado({ ...developer, prompt: "" });
+  assert.ok(developer.budget.bytes <= DEFAULT_BRIEF_BUDGETS.developer);
+
+  await entregar(data, 1);
+  const auditor = await roleBrief({ project: data.root, role: "auditor", id: UNIT });
+  assert.deepEqual(auditor.candidate.changed_paths, ["src/base.mjs"]);
+  assert.deepEqual(auditor.checks, [CHECK]);
+  assert.equal(auditor.acceptance_command, "node --version");
+  assert.deepEqual(auditor.related_tests, ["test/base.test.mjs"]);
+  assert.deepEqual(auditor.direct_tests, [{ command: "node --version", exit_code: 0, verified: false }], "declaración del implementador, no prueba");
+  assertAcotado(auditor);
+
+  await reprobar(data);
+  await entregar(data, 2);
+  await reprobar(data);
+  assert.equal((await readCodeRun(data.root, UNIT)).state, "ESCALATED");
+  const debuggerBrief = await roleBrief({ project: data.root, role: "debugger", id: UNIT });
+  assert.equal(debuggerBrief.failed_rounds.length, 2);
+  assert.equal(debuggerBrief.failed_rounds[0].failures[0].check, CHECK);
+  assert.ok(debuggerBrief.classification);
+  assert.deepEqual(debuggerBrief.line_ranges, ["src/base.mjs:1"]);
+  assertAcotado(debuggerBrief);
+});
+
+test("un presupuesto corto quita secciones y declara cómo pedirlas", async (t) => {
+  const data = await proyecto(); t.after(data.cleanup);
+  const corto = await roleBrief({ project: data.root, role: "planner", id: UNIT, budget: 200 });
+  assert.equal(corto.candidate_paths, undefined);
+  assert.deepEqual(corto.omitted.find((entry) => entry.section === "candidate_paths"), { section: "candidate_paths", reason: "presupuesto", how: "nilo related PATH" });
+  await assert.rejects(() => roleBrief({ project: data.root, role: "auditor", id: UNIT }), /BRIEF-NOT-APPLICABLE/);
+  await assert.rejects(() => roleBrief({ project: data.root, role: "orchestrator", id: UNIT }), /--role debe ser/);
+});
+
+test("code:run:brief sigue siendo el brief de developer, y el modo agente quita el contexto repetido", async (t) => {
+  const data = await proyecto(); t.after(data.cleanup);
+  await actuar(data, "developer", "dev-brief");
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  const nilo = (args, env = {}) => JSON.parse(execFileSync(process.execPath, [CLI, ...args, "--project", data.root],
+    { encoding: "utf8", env: { ...process.env, NILO_AGENT: "", ...env } }));
+  const sinEdad = ({ index, ...rest }) => rest;
+  const alias = nilo(["code:run:brief", "--id", UNIT]);
+  assert.deepEqual(sinEdad(alias), sinEdad(nilo(["brief", "--role", "developer", "--id", UNIT])));
+  assert.ok(alias.context.allowed_read_files.includes("src/base.mjs"), "quien leía el JSON de code:run:brief conserva el contexto");
+  const agente = nilo(["brief", "--role", "developer", "--id", UNIT], { NILO_AGENT: "1" });
+  assert.equal(agente.context, undefined);
+  assert.equal(agente.prompt, alias.prompt);
+});
+
+test("sin índice construido el brief sale igual y lo declara", async (t) => {
+  const data = await proyecto(); t.after(data.cleanup);
+  await rm(join(data.root, ".Nilo", "runtime", "index"), { recursive: true, force: true });
+  const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
+  assert.deepEqual(planner.index, { available: false, how: "nilo index" });
+  assert.equal(planner.candidate_paths, undefined);
+  assert.ok(planner.position);
+  await assert.rejects(() => readFile(join(data.root, ".Nilo", "runtime", "index", "meta.json")), "el brief no construye el índice");
+});

@@ -20,6 +20,7 @@ import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { externalMountDiagnostics } from "#execution/mount-scope";
 import { requiresCertification } from "#agents/role-requirements";
+import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -450,7 +451,10 @@ async function allowedReadFiles(root, patterns, limit = MAX_READ_FILES) {
       if (entry.isDirectory()) {
         if (IGNORED_DIRECTORIES.has(entry.name) || relativePath === ".Nilo/runtime") continue;
         pending.push(relativePath);
-      } else if (entry.isFile() && patterns.some((pattern) => pathMatchesPattern(relativePath, pattern))) {
+      } else if (entry.isFile() && patterns.some((pattern) => pathMatchesPattern(relativePath, pattern))
+        // Un brief no señala al developer un .env o una clave aunque read_paths
+        // los cubra: si los necesita, que lo pida con motivo.
+        && !relativePath.split("/").some((segment) => SURVEY_SENSITIVE_NAMES.test(segment))) {
         if (matches.length >= limit) { truncated = true; break; }
         matches.push(relativePath);
       }

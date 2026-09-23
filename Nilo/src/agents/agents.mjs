@@ -12,7 +12,7 @@ import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { connectorDoctor } from "#agents/connectors";
-import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile } from "#agents/roles";
+import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile } from "#agents/roles";
 import { resolveSkillDecision } from "#agents/capabilities";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -259,7 +259,10 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   };
   await mkdir(paths.delegations, { recursive: true });
   await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
-  return delegation;
+  // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
+  return id !== undefined && BRIEF_ROLES.includes(role)
+    ? { ...delegation, brief_command: `nilo brief --role ${role} --id ${id}` }
+    : delegation;
 }
 
 export async function completeDelegation({ project = ".", delegationId, outcome, evidence = [] } = {}) {

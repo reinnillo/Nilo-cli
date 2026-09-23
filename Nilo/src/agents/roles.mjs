@@ -69,6 +69,9 @@ export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "d
  */
 export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== "orchestrator"));
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
+
+/** Roles con brief propio (`nilo brief`): lo que cada uno necesita en su momento del ciclo. */
+export const BRIEF_ROLES = Object.freeze(["developer", "auditor", "debugger", "planner", "architect"]);
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
 
 /**

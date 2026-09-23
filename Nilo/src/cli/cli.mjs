@@ -5,6 +5,7 @@ import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecution
 import { nextAction } from "#work/next";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
+import { roleBrief } from "#agents/briefs";
 import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
@@ -346,7 +347,15 @@ Uso:
   nilo external:contract:show --id ID [--project PATH]
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
   nilo code:run:show --id ID [--project PATH]
-  nilo code:run:brief --id ID [--project PATH]
+  nilo code:run:brief --id ID [--budget BYTES] [--project PATH]
+    Alias de brief --role developer.
+  nilo brief --role developer|auditor|debugger|planner|architect --id ID [--budget BYTES] [--project PATH]
+    Lo que ese rol necesita ahora de la unit, acotado a BYTES: developer, el prompt de la ronda y los esquemas
+    de simbolos de lo que lee; auditor, el candidato, los checks, la aceptacion, las pruebas relacionadas y los
+    direct_tests como no verificados; debugger, rondas fallidas, clase, hipotesis y rangos de linea; planner,
+    posicion en el arbol, units relacionadas y rutas candidatas con sus dependientes; architect, stack,
+    contratos externos y modulos afectados. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
+    dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
   nilo code:run:reopen --id ID --agent-id ID --claim-id ID --reason TEXT
@@ -560,6 +569,7 @@ function parseArgs(args) {
       options.extraMounts.push({ host_path, read_only: mode === "read-only" });
     }
     else if (arg === "--limit") options.limit = Number(args[++index]);
+    else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else throw new Error(`Argumento desconocido: ${arg}`);
   }
@@ -1404,8 +1414,15 @@ export async function runCli(args) {
     return;
   }
 
+  // Alias del brief de developer: el mismo prompt que registra develop, más
+  // los esquemas de lo que tiene que leer.
   if (command === "code:run:brief") {
-    printJson(await developerBrief({ project: options.project, id: options.id }));
+    printJson(await roleBrief({ project: options.project, role: "developer", id: options.id, budget: options.budget }));
+    return;
+  }
+
+  if (command === "brief") {
+    printJson(await roleBrief({ project: options.project, role: options.role, id: options.id, budget: options.budget }));
     return;
   }
 
