@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { claimWorkItem } from "#work/claims";
+import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
+import { syncClaudeHooks } from "#agents/hooks";
+import { describeCliError, EXIT_CODES } from "#cli/cli";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
+
+const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+
+async function fixture(name) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-json-errors-"));
+  const created = join(parent, name);
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Errores" }));
+  const git = (args) => execFileSync("git", args, { cwd: created, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  const home = join(parent, "home");
+  process.env.NILO_HOME = home;
+  const root = await resolveProject(created);
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-ERR", goal: "Unit para ejercitar los errores de la CLI",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const run = (args, env = {}) => {
+    const result = spawnSync(process.execPath, [CLI, ...args, "--project", root], { encoding: "utf8",
+      env: { ...process.env, NILO_HOME: home, NILO_JSON_ERRORS: "", ...env } });
+    return { status: result.status, stderr: result.stderr.trim(), stdout: result.stdout };
+  };
+  const json = (args, env) => {
+    const result = run([...args, "--json-errors"], env);
+    return { ...result, error: JSON.parse(result.stderr).error };
+  };
+  return { root, run, json, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+test("un argumento que falta sale como JSON con lo que falta y código 2", async (t) => {
+  const data = await fixture("argumento"); t.after(data.cleanup);
+  const { status, error } = data.json(["claim", "--id", "UNIT-ERR", "--owner", "dev"]);
+  assert.equal(status, EXIT_CODES.usage);
+  assert.deepEqual(Object.keys(error).sort(), ["code", "fix", "message", "missing"]);
+  assert.deepEqual(error.missing, ["--role"]);
+  assert.equal(error.code, "CLI-USAGE");
+  assert.equal(data.run(["reclamar"]).status, EXIT_CODES.usage, "un comando desconocido también es uso");
+});
+
+test("un gate sale con su código estable y código 3", async (t) => {
+  const data = await fixture("gate"); t.after(data.cleanup);
+  const { status, error } = data.json(["execution:plan", "--work-item-id", "UNIT-ERR", "--command", "node --version", "--claim-id", "x", "--owner", "dev"]);
+  assert.equal(status, EXIT_CODES.gate);
+  assert.equal(error.code, "EXECUTION-CLAIM-REQUIRED");
+  assert.deepEqual(error.missing, []);
+});
+
+test("un conflicto de claim sale con código 4, en JSON y en texto", async (t) => {
+  const data = await fixture("claim"); t.after(data.cleanup);
+  await claimWorkItem({ project: data.root, id: "UNIT-ERR", owner: "dev", role: "developer", ttlSeconds: 300 });
+  const conflicto = ["claim", "--id", "UNIT-ERR", "--owner", "otro", "--role", "developer"];
+  const { status, error } = data.json(conflicto);
+  assert.equal(status, EXIT_CODES.claim);
+  assert.equal(error.code, "CLAIM-CONFLICT");
+  assert.match(error.message, /Conflicto con claim activo/);
+  // Sin flag, la salida de texto no cambia; sólo el código de salida es por clase.
+  const texto = data.run(conflicto);
+  assert.equal(texto.status, EXIT_CODES.claim);
+  assert.match(texto.stderr, /^ERROR: Conflicto con claim activo/);
+  // La variable de entorno es la misma vía que usan los hooks de Claude.
+  const porEntorno = data.run(conflicto, { NILO_JSON_ERRORS: "1" });
+  assert.equal(JSON.parse(porEntorno.stderr).error.code, "CLAIM-CONFLICT");
+});
+
+test("EXTERNAL-AUTHORITY-REQUIRED sale como gate, con el comando que lo arregla", async (t) => {
+  const data = await fixture("autoridad"); t.after(data.cleanup);
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-ERR", owner: "dev", role: "developer", ttlSeconds: 300 });
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-ERR", command: "node --version",
+    claimId: claim.claim_id, owner: "dev" });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño", apply: true });
+  const { status, error } = data.json(["execution:run", "--proposal", proposal.path, "--approval", approval.path, "--apply"]);
+  assert.equal(status, EXIT_CODES.gate);
+  assert.equal(error.code, "EXTERNAL-AUTHORITY-REQUIRED");
+  assert.equal(error.fix, "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply");
+});
+
+test("la clase se deriva del mensaje: infraestructura y el resto", () => {
+  assert.equal(describeCliError(new Error("DOCKER-RUNNER-UNAVAILABLE: no se pudo ejecutar docker")).exit_code, EXIT_CODES.infrastructure);
+  assert.equal(describeCliError(new Error("git rev-parse fallo: not a git repository")).exit_code, EXIT_CODES.infrastructure);
+  const otro = describeCliError(new Error("algo que ninguna clase reconoce"));
+  assert.deepEqual([otro.code, otro.exit_code], ["ERROR", EXIT_CODES.other]);
+  const conCodigo = Object.assign(new Error("mensaje"), { code: "UNIT-PLACEMENT-REQUIRED" });
+  assert.equal(describeCliError(conCodigo).code, "UNIT-PLACEMENT-REQUIRED", "error.code manda sobre el prefijo");
+});
+
+test("agents:hooks:sync activa el modo JSON para los agentes y conserva el env del propietario", async (t) => {
+  const data = await fixture("hooks"); t.after(data.cleanup);
+  await mkdir(join(data.root, ".claude"), { recursive: true });
+  await writeFile(join(data.root, ".claude", "settings.json"), JSON.stringify({ env: { MI_VARIABLE: "1" } }), "utf8");
+  const result = await syncClaudeHooks({ project: data.root, apply: true });
+  assert.equal(result.json_errors, true);
+  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
+  assert.deepEqual(settings.env, { MI_VARIABLE: "1", NILO_JSON_ERRORS: "1" });
+});

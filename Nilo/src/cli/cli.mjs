@@ -313,6 +313,12 @@ Uso:
   nilo code:run:log --id ID [--project PATH]
   nilo uninstall --project PATH [--apply]
 
+Errores:
+  En texto, ERROR: ... en stderr. Con --json-errors o NILO_JSON_ERRORS=1, una linea JSON en stderr:
+  {"error":{"code":"...","message":"...","missing":["--flag"],"fix":null|"nilo ..."}}.
+  Codigo de salida por clase, en los dos modos: 2 uso o argumentos, 3 gate o autorizacion,
+  4 conflicto de claim, 5 infraestructura, 1 el resto.
+
 Reglas de instalacion:
   - crea solamente archivos faltantes;
   - nunca sobrescribe documentacion o configuracion existente;
@@ -325,6 +331,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
+  "--json-errors": "jsonErrors",
 });
 
 function parseArgs(args) {
@@ -538,6 +545,73 @@ export function checkCliCommand(command) {
     for (const group of contract.oneOf) if (!group.some((flag) => present.has(flag))) errors.push(`falta una de ${group.map((flag) => `--${flag}`).join(" | ")}`);
   }
   return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Errores para agentes (E1): el código, lo que falta y el comando que lo arregla.
+ *
+ * Un agente que sólo recibe `ERROR: <prosa>` tiene que leerla para saber si le
+ * falta una flag, si chocó con un gate o si otro tiene el claim, y cada lectura
+ * es un intento más. La clase decide el código de salida en los dos modos; el
+ * JSON sólo se emite si se pide, para que la salida de texto no cambie.
+ */
+export const EXIT_CODES = Object.freeze({ usage: 2, gate: 3, claim: 4, infrastructure: 5, other: 1 });
+
+const USAGE_ERROR = /Argumento desconocido|Comando desconocido|sin valor|requiere --|debe ser texto|debe ser relativa|debe ser una ruta|debe ser una lista|debe ser un objeto|formato inválido|necesita al menos|WORK-ITEM-KIND-REQUIRED|--extra-mount requiere/;
+const CLAIM_ERROR = /Conflicto con claim activo|CLAIM-CONFLICT|ACTOR-CLAIM-(?:MISMATCH|INACTIVE)|EXECUTION-CLAIM-IDENTITY-MISMATCH|no tiene claim activo|no pertenece al claim activo/;
+const INFRASTRUCTURE_ERROR = /^(?:DOCKER-|TEST-SERVICE-|RUNNER-)|git .* fallo|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
+const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|ISOLATION|AUTHORIZ|FORBIDDEN|OWNER-|CERTIFICATION-|EXECUTION-CLAIM-|CLOSE-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT|no espera auditoria|Human gate|requiere --apply/;
+
+function missingFlags(args) {
+  const [name, ...rest] = args.filter((arg) => arg !== "--json-errors");
+  const contract = usageContracts().get(name);
+  if (!contract) return [];
+  const present = new Set(rest.filter((arg) => arg.startsWith("--")).map((arg) => arg.slice(2)));
+  return [...contract.required.filter((flag) => !present.has(flag)).map((flag) => `--${flag}`),
+    ...contract.oneOf.filter((group) => !group.some((flag) => present.has(flag))).map((group) => group.map((flag) => `--${flag}`).join("|"))];
+}
+
+/** El comando que el propio mensaje propone, si propone uno: entre backticks o tras "nilo". */
+function fixFrom(message) {
+  const quoted = /`(nilo [^`]+)`/.exec(message)?.[1];
+  if (quoted) return quoted.trim();
+  const start = message.search(/\bnilo [a-z][a-z0-9:-]*/);
+  if (start === -1) return null;
+  const tokens = message.slice(start).split(/\s+/);
+  const command = tokens.slice(0, 2);
+  for (let index = 2; index < tokens.length; index += 1) {
+    const token = tokens[index].replace(/[,;.)]+$/, "");
+    const previous = command.at(-1);
+    if (token.startsWith("--")) command.push(token);
+    else if (previous.startsWith("--") && !Object.hasOwn(BOOLEAN_FLAGS, previous) && token) command.push(token);
+    else break;
+    if (tokens[index] !== token) break;
+  }
+  return command.join(" ");
+}
+
+export function describeCliError(error, args = []) {
+  const message = error instanceof Error ? error.message : String(error);
+  const missing = missingFlags(args);
+  const klass = USAGE_ERROR.test(message) || (missing.length && !GATE_ERROR.test(message)) ? "usage"
+    : CLAIM_ERROR.test(message) ? "claim"
+      : INFRASTRUCTURE_ERROR.test(message) ? "infrastructure"
+        : GATE_ERROR.test(message) ? "gate" : "other";
+  const code = error?.code && typeof error.code === "string" && !/^E[A-Z]+$/.test(error.code) ? error.code
+    : /^([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+)(?::|$)/.exec(message)?.[1]
+      ?? { usage: "CLI-USAGE", claim: "CLAIM-CONFLICT", infrastructure: "INFRASTRUCTURE", gate: "GATE", other: "ERROR" }[klass];
+  return { code, message, missing, fix: fixFrom(message), class: klass, exit_code: EXIT_CODES[klass] };
+}
+
+/** Frontera de la CLI: escribe el error en el modo pedido y fija el código de salida. */
+export function reportCliError(error, args = [], { stream = process.stderr, env = process.env } = {}) {
+  const report = describeCliError(error, args);
+  if (args.includes("--json-errors") || env.NILO_JSON_ERRORS === "1") {
+    const { code, message, missing, fix } = report;
+    stream.write(`${JSON.stringify({ error: { code, message, missing, fix } })}\n`);
+  } else stream.write(`ERROR: ${report.message}\n`);
+  process.exitCode = report.exit_code;
+  return report;
 }
 
 function printJson(value) {
@@ -1270,8 +1344,5 @@ export async function main(args = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
-  });
+  main().catch((error) => reportCliError(error, process.argv.slice(2)));
 }

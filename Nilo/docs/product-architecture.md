@@ -196,6 +196,10 @@ es un restaurador genérico de archivos.
 
 `uninstall` empieza como preview y preserva cualquier archivo modificado. La eliminación no es una vía para borrar documentación humana ni evidencia ajena.
 
+## Errores de la CLI
+
+Un error sale como `ERROR: ...` en stderr, como siempre. Con `--json-errors` o `NILO_JSON_ERRORS=1` sale como una línea JSON, `{"error":{"code","message","missing","fix"}}`: el código estable (el de `publicError` o el prefijo `CÓDIGO:` del mensaje), las flags obligatorias que faltan según la línea de uso de la ayuda y el comando `nilo ...` que el propio mensaje propone. `agents:hooks:sync` activa ese modo en el `env` de `.claude/settings.json`, así que los agentes de Claude leen errores estructurados sin interpretar prosa. El código de salida es por clase en los dos modos: 2 uso o argumentos, 3 gate o autorización, 4 conflicto de claim, 5 infraestructura y 1 el resto.
+
 ## Observabilidad y feedback
 
 Métricas y uso registran datos acotados por proveedor; storage y logs mantienen clasificación y límites. `harness:feedback` genera un borrador local con versiones del launcher y proyecto, salida redactada y una posible unit. `harness:feedback:publish --id FB-...` lo envía al issue tracker del producto con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
