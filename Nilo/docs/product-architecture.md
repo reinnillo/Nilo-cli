@@ -23,7 +23,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 | `execution` | Propuestas, grants, aislamiento y flujo developer–auditor–debugger. |
 | `quality` | Planes de calidad, validaciones, justificaciones y recibos de ejecución. |
 | `governance` | Hallazgos, seguridad, auditoría y cierre verificable. |
-| `runtime` | Logs, uso, métricas, storage y borradores de feedback locales. |
+| `runtime` | Logs, uso, métricas y storage. El feedback no se guarda aquí: va por issue. |
 | `validation` | Doctor, integridad del proyecto, filesystem y payload distribuible. |
 | `ui` | Estado para consumidor y dashboard local. |
 
@@ -228,7 +228,7 @@ Nilo no alterna la cuenta global de `gh` ni de Git: `gh auth switch` afecta a to
 
 `nilo git:identity:apply --apply` (sin `--apply`, preview) escribe esa cuenta en `.git/config` del repo con `git config --local` y nada más: autor, clave de firma si existe y `commit.gpgsign` sólo si la cuenta lo pide. Con `https`, un helper de credencial para `https://github.com` que primero reinicia la lista con un helper vacío —así anula los de los ámbitos global y de sistema— y después entrega `username=LOGIN` y el token que `gh auth token --user LOGIN` tiene para esa cuenta, además de `credential.https://github.com.username`. Con `ssh`, `core.sshCommand` con la clave de la cuenta e `IdentitiesOnly=yes`. Aplicarlo dos veces deja las mismas claves. Nunca ejecuta `gh auth switch` ni escribe `--global`; si `gh` no tiene sesión con ese login, no escribe el helper y dice que el propietario ejecute `! gh auth login`.
 
-Para cuando se olvida, hay guardas. `nilo git:hooks:install --apply` (opt-in) instala `pre-commit` y `pre-push` donde Git los busca —`core.hooksPath` si existe, como el de husky— y encadena el hook que ya hubiera en vez de sustituirlo: `pre-commit` compara el autor efectivo con la cuenta del repo, y `pre-push` revisa el autor y el committer de cada commit que sale y que la credencial de `https://github.com` esté atada a esa cuenta. Si algo no coincide, bloquean con el comando que lo arregla. `agents:hooks:sync` añade la misma comprobación como `PreToolUse` de Claude sobre `Bash` ante `git commit`, `git push` y `gh`, y `next` y `session:start` publican `GIT-IDENTITY-MISMATCH` o `GIT-IDENTITY-UNASSIGNED`. `harness:feedback:publish` ejecuta `gh` con el `GH_TOKEN` de la cuenta del repo. Sin cuentas en el perfil, ninguna guarda bloquea nada.
+Para cuando se olvida, hay guardas. `nilo git:hooks:install --apply` (opt-in) instala `pre-commit` y `pre-push` donde Git los busca —`core.hooksPath` si existe, como el de husky— y encadena el hook que ya hubiera en vez de sustituirlo: `pre-commit` compara el autor efectivo con la cuenta del repo, y `pre-push` revisa el autor y el committer de cada commit que sale y que la credencial de `https://github.com` esté atada a esa cuenta. Si algo no coincide, bloquean con el comando que lo arregla. `agents:hooks:sync` añade la misma comprobación como `PreToolUse` de Claude sobre `Bash` ante `git commit`, `git push` y `gh`, y `next` y `session:start` publican `GIT-IDENTITY-MISMATCH` o `GIT-IDENTITY-UNASSIGNED`. `harness:feedback` ejecuta `gh` con el `GH_TOKEN` de la cuenta del repo. Sin cuentas en el perfil, ninguna guarda bloquea nada.
 
 Lo que ya se commiteó con la cuenta equivocada lo encuentra `nilo git:identity:check`: los commits sin publicar —`@{upstream}..HEAD` o, sin upstream, los que ningún remoto alcanza— cuyo autor o committer no es la cuenta del repo. Propone reescribirlos con un rebase que les pone esa identidad y sólo lo aplica con `--apply` y sin cambios sin commitear en ficheros versionados; si el rebase falla, lo aborta y la historia queda como estaba. Los commits ya publicados se informan y nunca se reescriben.
 
@@ -262,7 +262,7 @@ Un error sale como `ERROR: ...` en stderr, como siempre. Con `--json-errors` o `
 
 ## Observabilidad y feedback
 
-Métricas y uso registran datos acotados por proveedor; storage y logs mantienen clasificación y límites. `harness:feedback` genera un borrador local con versiones del launcher y proyecto, salida redactada y una posible unit. `harness:feedback:publish --id FB-...` lo envía al issue tracker del producto con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
+Métricas y uso registran datos acotados por proveedor; storage y logs mantienen clasificación y límites. `harness:feedback` redacta un informe con versiones del launcher y proyecto, salida redactada y una posible unit, y abre el issue en el tracker del producto en el mismo paso, con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. No guarda nada en el proyecto: el issue es el único canal y el único registro. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
 
 ## Garantías y no garantías
 

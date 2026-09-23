@@ -17,5 +17,5 @@ if (args[0] === "auth" && args[1] === "token") {
   process.stderr.write(`no oauth token found for ${user}\n`);
   process.exit(1);
 }
-if (args[0] === "issue" && args[1] === "create") process.stdout.write("https://github.com/owner/repo/issues/1\n");
+if (args[0] === "issue" && args[1] === "create") process.stdout.write("https://github.com/reinnillo-labs/HARNESS/issues/1\n");
 process.exit(0);

@@ -196,6 +196,24 @@ async function filesUnder(root, relativeDirectory) {
 }
 
 /**
+ * 5.14.0: el feedback es sólo por issue y no se guarda en el proyecto. Los
+ * borradores que dejó `harness:feedback` antes se retiran, pero la preview los
+ * nombra (ID, título y si llegaron a publicarse) para que el propietario vea qué
+ * se descarta antes de aceptarlo; el backup del upgrade permite recuperarlos.
+ */
+async function legacyFeedbackDrafts(root) {
+  const files = await filesUnder(root, ".Nilo/runtime/feedback");
+  const drafts = [];
+  for (const file of files.filter((entry) => /\/FB-[^/]+\.json$/.test(entry.relative_path) && !entry.relative_path.endsWith(".published.json"))) {
+    const record = await readJson(file.path).catch(() => null);
+    const id = file.relative_path.split("/").at(-1).replace(/\.json$/, "");
+    drafts.push({ id, title: typeof record?.title === "string" ? record.title : null,
+      published: files.some((entry) => entry.relative_path.endsWith(`/${id}.published.json`)) });
+  }
+  return { retirements: files, drafts };
+}
+
+/**
  * 2.2.0: la unit deja de vivir en `.Nilo/queue/<ID>.json` y pasa a vivir
  * dentro de la jerarquia, en `.Nilo/work/queue/<INICIATIVA>/units/<slug>.json`.
  *
@@ -453,7 +471,8 @@ export async function planUpgrade({ project = "." } = {}) {
     for (const file of workspace.files) targets.push(target(discovery.project, `.Nilo/work/${file.path}`, file.content, "runtime-state"));
   }
   const workspaceRegenerated = true;
-  const retirements = [...await retiredRoleFiles(discovery.project), ...storage.retirements];
+  const feedback = await legacyFeedbackDrafts(discovery.project);
+  const retirements = [...await retiredRoleFiles(discovery.project), ...storage.retirements, ...feedback.retirements];
   const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".Nilo/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo", "manifest.json"))) {
@@ -473,7 +492,7 @@ export async function planUpgrade({ project = "." } = {}) {
   }
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
-  return { ...planBody, workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
+  return { ...planBody, ...(feedback.drafts.length ? { discarded_feedback_drafts: feedback.drafts } : {}), workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -614,7 +633,7 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     for (const item of plan._retirements ?? []) await rm(item.path, { force: true });
     // Borrar los ficheros deja el directorio vacío en pie, y "eliminar el queue"
     // significa que deje de existir. Sólo se retira si ya no queda nada dentro.
-    for (const legacy of [".Nilo/queue", ".Nilo/work/initiatives"]) {
+    for (const legacy of [".Nilo/queue", ".Nilo/work/initiatives", ".Nilo/runtime/feedback"]) {
       const directory = join(plan.project, legacy);
       if (!(await exists(directory))) continue;
       if ((await filesUnder(plan.project, legacy)).length) continue;

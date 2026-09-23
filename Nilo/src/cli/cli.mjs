@@ -14,7 +14,7 @@ import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
-import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
+import { removedPublish, sendFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
@@ -318,7 +318,8 @@ Uso:
   nilo storage:doctor [--project PATH]
   nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--project PATH]
-  nilo harness:feedback:publish --id FB-... [--project PATH]
+    Abre el issue en el tracker de Nilo en un solo paso, con la cuenta Git de este repo. No guarda nada
+    en el proyecto: el issue es el único registro. Si gh falla, nada queda a medias; repite el comando.
   nilo execution:plan --work-item-id ID --command COMMAND --claim-id UUID --owner OWNER [--cwd PATH]
     [--network deny|loopback|allowlist|unrestricted] [--execution-class local|operational|sensitive|release]
     [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432]
@@ -1306,8 +1307,8 @@ export async function runCli(args) {
   if (command === "storage:inspect") { printJson(await inspectStorageRecord(options)); return; }
   if (command === "storage:review") { printJson(await reviewStorageRecord(options)); return; }
   if (command === "storage:update") { printJson(await updateStorageRecord(options)); return; }
-  if (command === "harness:feedback") { printJson(await draftFeedback(options)); return; }
-  if (command === "harness:feedback:publish") { printJson(await publishFeedback(options)); return; }
+  if (command === "harness:feedback") { printJson(await sendFeedback(options)); return; }
+  if (command === "harness:feedback:publish") removedPublish();
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "execution:plan") { printJson(await createExecutionProposal(options)); return; }
   if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }

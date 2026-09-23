@@ -11,7 +11,7 @@ import { applyGitIdentity, checkGitIdentity, gitIdentityBlockers, guardGitIdenti
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { syncClaudeHooks } from "#agents/hooks";
 import { startAgentSession } from "#agents/agents";
-import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
+import { sendFeedback } from "#runtime/harness-feedback";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 const FAKE_GH = fileURLToPath(new URL("./support/fake-gh.mjs", import.meta.url));
@@ -245,21 +245,19 @@ test("sin perfil las guardas no bloquean nada; con él, next y session:start pub
   assert.deepEqual(await gitIdentityBlockers(root), []);
 });
 
-test("harness:feedback:publish ejecuta gh con el GH_TOKEN de la cuenta del repo", async (t) => {
+test("harness:feedback ejecuta gh con el GH_TOKEN de la cuenta del repo", async (t) => {
   const { parent, root } = await repoConGlobalAjeno(t);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Feedback" }));
   process.env.FAKE_GH_LOG = join(parent, "gh.log");
   t.after(() => { delete process.env.FAKE_GH_LOG; });
-  const draft = await draftFeedback({ project: root, title: "Algo falla al auditar", detail: "El detalle del fallo observado al auditar la unit" });
-  const published = await publishFeedback({ project: root, id: draft.id });
+  const published = await sendFeedback({ project: root, title: "Algo falla al auditar", detail: "El detalle del fallo observado al auditar la unit" });
   assert.equal(published.status, "PUBLISHED");
   const calls = (await readFile(process.env.FAKE_GH_LOG, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
   assert.deepEqual(calls[0].args, ["auth", "token", "--user", "alex-work"]);
   const create = calls.find((call) => call.args[0] === "issue" && call.args[1] === "create");
   assert.equal(create.gh_token, "gho_TRABAJO", "el issue sale con la cuenta del repo, no con la activa");
-  const receipt = JSON.parse(await readFile(published.receipt, "utf8"));
-  assert.equal(receipt.published_as, "alex-work");
-  assert.doesNotMatch(JSON.stringify(receipt), /gho_TRABAJO/);
+  assert.equal(published.published_as, "alex-work");
+  assert.doesNotMatch(JSON.stringify(published), /gho_TRABAJO/);
 });
 
 // G4: los commits sin publicar con otra identidad se detectan y se corrigen; los publicados no se tocan.

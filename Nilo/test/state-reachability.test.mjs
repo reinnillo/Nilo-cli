@@ -17,7 +17,7 @@ import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { closeProject, prepareClose } from "#governance/close";
-import { draftFeedback } from "#runtime/harness-feedback";
+import { sendFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
 import { recordRoleOutcome } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -508,7 +508,11 @@ test("un estado que ninguna regla reconoce publica NO-PATH-TO-DONE con el feedba
   assert.equal(payload.next.command, blocker.command);
   const { name, flags } = parsear(payload.next.command);
   assert.equal(name, "harness:feedback");
-  const draft = await draftFeedback({ project: root, title: flags.title, detail: flags.detail, kind: flags.kind, unit: flags.unit });
-  assert.match(draft.report?.id ?? draft.id, /^FB-/);
+  // El paso abre el issue tal cual lo emite next; gh y git simulados responden como el tracker.
+  const tracker = async (executable, args) => executable === "git" ? { ok: true, stdout: "https://github.com/acme/consumer.git" }
+    : args[1] === "create" ? { ok: true, stdout: "https://github.com/reinnillo-labs/HARNESS/issues/9" } : { ok: true, stdout: "" };
+  const sent = await sendFeedback({ project: root, title: flags.title, detail: flags.detail, kind: flags.kind, unit: flags.unit, runner: tracker });
+  assert.match(sent.id, /^FB-/);
+  assert.equal(sent.status, "PUBLISHED");
   assert.match(flags.detail, /run_state=PENDING/);
 });

@@ -32,4 +32,4 @@
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`).
 - Una validación que falta no la escribes tú (guía `quality-gap`); sin aislamiento demostrable, la decisión
   va al principio (guía `no-isolation`); dónde guardar lo aprendido, guía `knowledge-placement`; un fallo del
-  propio arnés se redacta con `harness:feedback` (guía `harness-feedback`).
+  propio arnés se reporta con `harness:feedback`, que abre el issue en el tracker de Nilo (guía `harness-feedback`).

@@ -1,34 +1,34 @@
 /**
- * Feedback local del arnés: del proyecto que lo ejecuta a su propio registro
- * de evidencia.
+ * Feedback del arnés: del proyecto que lo ejecuta al tracker de Nilo, por issue.
  *
- * Hasta ahora no existía ningún canal. Todo lo que un agente puede producir
- * —`finding:add`, `storage:submit`, `knowledge:share`— se queda dentro del
- * `.Nilo` de su proyecto o, como mucho, en el `_governance` de su ecosistema.
- * Este comando conserva el mismo límite: un informe local, versionado y con
- * salida literal, sin canal incorporado hacia el producto productor.
+ * El issue es el único canal y el único registro. `harness:feedback` redacta el
+ * informe en memoria y lo publica en el mismo comando; no deja nada en el
+ * proyecto. Todo lo que sigue a un informe —otra solución, evidencia nueva, la
+ * respuesta del mantenedor— va como comentario en ese mismo issue, en ambos
+ * sentidos. Antes el informe se quedaba como borrador en `.Nilo/runtime/feedback/`
+ * hasta que alguien lo publicaba con otro comando, y muchos no salían de ahí.
  *
- * El caso que motivó esto es exacto. Un agente redactó un informe correcto sobre
- * un punto muerto de `planner`/`architect` y lo tituló "Nilo 2.5.0",
- * que es justo la versión donde ya estaba arreglado: había leído la versión del
- * launcher y no la del `.Nilo` del proyecto. Por eso este comando captura las
- * dos y marca el desajuste como lo primero que se ve.
+ * El caso que motivó capturar versiones es exacto. Un agente redactó un informe
+ * correcto sobre un punto muerto de `planner`/`architect` y lo tituló "Nilo
+ * 2.5.0", que es justo la versión donde ya estaba arreglado: había leído la
+ * versión del launcher y no la del `.Nilo` del proyecto. Por eso se capturan las
+ * dos y el desajuste es lo primero que se ve.
  *
- * Dos límites deliberados:
+ * Límites deliberados:
  *
- *   - **El borrador no usa red.** La publicación es un comando separado que
- *     acepta sólo el `origin` GitHub verificable y el destino fijo del producto.
+ *   - **Destino fijo.** Sólo el tracker de Nilo, con el `owner/repo` verificable
+ *     del `origin` GitHub del consumidor y la cuenta Git de este repo.
  *   - **El contenido es no confiable.** Lo redacta un agente y arrastra salida de
  *     una máquina ajena. El informe lo dice en su cabecera y encierra toda la
  *     salida capturada en bloques de código, para que nadie que lo lea después
- *     —persona o modelo— trate esa salida como instrucciones.
+ *     —persona o modelo— trate esa salida como instrucciones. Lo mismo vale, en
+ *     la otra dirección, para los comentarios que se leen del issue.
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { redactStorageText } from "#runtime/storage";
 import { getWorkItem } from "#work/work-items";
@@ -45,6 +45,7 @@ const MAX_DETAIL_CHARS = 8_000;
 const MAX_PUBLISH_ERROR_CHARS = 1_000;
 export const FEEDBACK_REPOSITORY = "reinnillo-labs/" + "HARNESS";
 const FEEDBACK_LABEL = "nilo-feedback";
+const ISSUE_URL = /^https:\/\/github\.com\/reinnillo-labs\/HARNESS\/issues\/(\d+)\/?$/;
 
 function clean(value, field, max) {
   const text = redactStorageText(String(value ?? ""))
@@ -212,7 +213,7 @@ function githubRepository(remote) {
   return `${match[1]}/${match[2]}`;
 }
 
-function command(executable, args, cwd, env = process.env) {
+function runProcess(executable, args, cwd, env = process.env) {
   // gh pasa por el mismo lanzador que la identidad Git: respeta NILO_GH_PATH.
   if (executable === "gh") return runGh(args, { cwd, env });
   return new Promise((resolveRun) => {
@@ -245,6 +246,7 @@ function publicationBody(report, consumer) {
   return `${renderMarkdown(report)}\n## Origen consumidor\n\n\`${consumer}\`\n`;
 }
 
+/** Un fallo de publicación: el motivo real, redactado, y que nada quedó guardado. */
 function publishFailure(stderr) {
   const detail = redactStorageText(String(stderr ?? ""))
     .normalize("NFC")
@@ -254,64 +256,19 @@ function publishFailure(stderr) {
   return new Error(detail ? `FEEDBACK-PUBLISH-FAILED: ${detail}` : "FEEDBACK-PUBLISH-FAILED");
 }
 
-/** Publica un borrador ya redactado. No acepta texto ni repositorio desde la CLI. */
-export async function publishFeedback({ project = ".", id, runner = command } = {}) {
-  if (!/^FB-\d{8}-[a-f0-9]{8}$/i.test(String(id ?? ""))) throw new Error("harness:feedback:publish requiere un --id FB-...");
-  const root = await resolveProject(project);
-  const directory = join(harnessPaths(root).runtime, "feedback");
-  const recordPath = join(directory, `${id}.json`);
-  const receiptPath = join(directory, `${id}.published.json`);
-  if (await exists(receiptPath)) return { id, status: "PUBLISHED", receipt: receiptPath, duplicate: true };
-  let report;
-  try { report = await readJson(recordPath); } catch { throw new Error("FEEDBACK-DRAFT-NOT-FOUND"); }
-  if (report?.id !== id || report?.trust?.classification !== "UNTRUSTED") throw new Error("FEEDBACK-DRAFT-INVALID");
+const NOTHING_SAVED = " Nada se guardó en el proyecto: repite el mismo comando cuando se resuelva.";
 
-  const consumer = await consumerRepository(root, runner);
-  // G3: gh sale con la cuenta dueña del repo, no con la que esté activa en la
-  // máquina. Sin cuentas en el perfil, gh usa su sesión como siempre.
-  const identity = await repositoryGhIdentity(root, runner);
-  const auth = await runner("gh", ["auth", "status", "--hostname", "github.com"], root, identity.env);
-  if (!auth?.ok) throw new Error("FEEDBACK-GITHUB-AUTH-REQUIRED");
-  const body = publicationBody(report, consumer);
-  const created = await runner("gh", ["issue", "create", "--repo", FEEDBACK_REPOSITORY, "--title", report.title,
-    "--body", body], root, identity.env);
-  if (!created?.ok) throw publishFailure(created?.stderr);
-  const url = created.stdout.trim().split(/\s+/).find((value) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+\/?$/.test(value));
-  if (!url) throw new Error("FEEDBACK-PUBLISH-RECEIPT-INVALID");
-  // El feedback ya existe; un tracker sin este label no puede convertir un envío
-  // válido en fallo. Tampoco exponemos el stderr: el recibo no necesita esa señal.
-  await runner("gh", ["issue", "edit", url, "--add-label", FEEDBACK_LABEL], root, identity.env);
-  const receipt = { schema_version: "1.0.0", id, status: "PUBLISHED", published_at: new Date().toISOString(),
-    repository: FEEDBACK_REPOSITORY, consumer_repository: consumer, issue_url: url, body_sha256: sha256(body),
-    published_as: identity.login };
-  await writeJsonAtomic(receiptPath, receipt);
-  return { id, status: "PUBLISHED", receipt: receiptPath, issue_url: url, consumer_repository: consumer, duplicate: false };
-}
-
-export async function draftFeedback({
-  project = ".",
-  title,
-  detail,
-  kind = "bug",
-  command = null,
-  outputFile = null,
-  unit = null,
-} = {}) {
+/** El informe en memoria. Nunca se escribe en el proyecto: el issue es su único registro. */
+async function buildReport(root, { title, detail, kind, command, outputFile, unit }) {
   if (!KINDS.has(kind)) throw new Error(`tipo inválido: ${kind}. Usa uno de ${[...KINDS].join(", ")}`);
-  const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-
   const launcher = VERSION;
   const installed = await projectVersion(root);
-  const report = {
-    schema_version: "1.0.0",
+  return {
+    schema_version: "2.0.0",
     id: `FB-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().slice(0, 8)}`,
     kind,
     title: clean(title, "--title", MAX_TITLE_CHARS),
     detail: clean(detail, "--detail", MAX_DETAIL_CHARS),
-    // Igual que un registro de storage: es evidencia de origen ajeno, y quien la
-    // lea después tiene que saberlo sin tener que deducirlo.
-    trust: { classification: "UNTRUSTED", origin: "agent", reviewed_by: null, reviewed_at: null },
     environment: {
       launcher_version: launcher,
       project_version: installed,
@@ -329,20 +286,52 @@ export async function draftFeedback({
     unit: await unitSnapshot(root, unit),
     created_at: new Date().toISOString(),
   };
+}
 
-  const directory = join(paths.runtime, "feedback");
-  await mkdir(directory, { recursive: true });
-  const recordPath = join(directory, `${report.id}.json`);
-  const bodyPath = join(directory, `${report.id}.md`);
-  await writeJsonAtomic(recordPath, report);
-  await writeFile(bodyPath, renderMarkdown(report), "utf8");
+/** Quién publica y desde dónde: el origen GitHub del consumidor y la cuenta de este repo. */
+async function publisher(root, runner) {
+  const consumer = await consumerRepository(root, runner);
+  // G3: gh sale con la cuenta dueña del repo, no con la que esté activa en la
+  // máquina. Sin cuentas en el perfil, gh usa su sesión como siempre.
+  const identity = await repositoryGhIdentity(root, runner);
+  const auth = await runner("gh", ["auth", "status", "--hostname", "github.com"], root, identity.env);
+  if (!auth?.ok) throw new Error("FEEDBACK-GITHUB-AUTH-REQUIRED: gh no tiene sesión en github.com; el propietario la abre con ! gh auth login.");
+  return { consumer, identity };
+}
 
-  return {
-    id: report.id,
-    status: "DRAFTED",
-    record: recordPath,
-    body: bodyPath,
-    version_mismatch: report.environment.version_mismatch,
-    note: "Redactado localmente. harness:feedback no usa red, credenciales, remotos ni publica el informe.",
-  };
+/**
+ * Redacta el informe y abre el issue en el tracker de Nilo, en un solo paso.
+ *
+ * El issue es el único canal y el único registro: no se escribe nada en el
+ * proyecto. Lo que siga —otra solución, evidencia nueva, la respuesta del
+ * mantenedor— va como comentario en ese issue (`harness:feedback:comment`).
+ */
+export async function sendFeedback({ project = ".", title, detail, kind = "bug", command = null, outputFile = null, unit = null,
+  runner = runProcess } = {}) {
+  const root = await resolveProject(project);
+  const report = await buildReport(root, { title, detail, kind, command, outputFile, unit });
+  try {
+    const { consumer, identity } = await publisher(root, runner);
+    const body = publicationBody(report, consumer);
+    const created = await runner("gh", ["issue", "create", "--repo", FEEDBACK_REPOSITORY, "--title", report.title,
+      "--body", body], root, identity.env);
+    if (!created?.ok) throw publishFailure(created?.stderr);
+    const url = created.stdout.trim().split(/\s+/).find((value) => ISSUE_URL.test(value));
+    if (!url) throw new Error("FEEDBACK-PUBLISH-RECEIPT-INVALID: gh no devolvió la URL del issue");
+    // El issue ya existe; un tracker sin este label no puede convertir un envío
+    // válido en fallo. Tampoco exponemos el stderr: no hace falta esa señal.
+    await runner("gh", ["issue", "edit", url, "--add-label", FEEDBACK_LABEL], root, identity.env);
+    return { id: report.id, status: "PUBLISHED", issue_url: url, issue: Number(ISSUE_URL.exec(url)[1]),
+      repository: FEEDBACK_REPOSITORY, consumer_repository: consumer, published_as: identity.login,
+      version_mismatch: report.environment.version_mismatch, body_sha256: sha256(body),
+      follow_up: `nilo harness:feedback:show --issue ${ISSUE_URL.exec(url)[1]}` };
+  } catch (error) {
+    throw new Error(`${error.message}${/[.!?]$/.test(error.message) ? "" : "."}${NOTHING_SAVED}`);
+  }
+}
+
+/** `harness:feedback:publish` ya no tiene borrador que publicar. */
+export function removedPublish() {
+  throw new Error("FEEDBACK-PUBLISH-REMOVED: ya no hay borradores locales. nilo harness:feedback redacta y abre el issue "
+    + "en un solo paso; para añadir algo a un informe existente usa nilo harness:feedback:comment --issue N.");
 }

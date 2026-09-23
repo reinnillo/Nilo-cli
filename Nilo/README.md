@@ -37,12 +37,13 @@ push con la cuenta equivocada, y `git:identity:check` corrige los commits sin pu
 
 ## Feedback de instalaciones consumidoras
 
-`nilo harness:feedback` conserva un borrador local marcado como evidencia no
-confiable. `nilo harness:feedback:publish --id FB-...` publica ese borrador en
-el tracker fijo del producto sólo después de validar el remoto `origin` GitHub
-del consumidor y la autenticación de GitHub CLI. El issue se crea aun si el
-label opcional `nilo-feedback` no existe; el etiquetado se intenta después y no
-invalida una publicación ya confirmada.
+El issue es el único canal de feedback. `nilo harness:feedback` redacta el
+informe, marcado como evidencia no confiable, y abre el issue en el tracker fijo
+del producto en el mismo paso, después de validar el remoto `origin` GitHub del
+consumidor y la autenticación de GitHub CLI. No guarda nada en el proyecto: si la
+publicación falla, no queda nada a medias y se repite el comando. El issue se crea
+aun si el label opcional `nilo-feedback` no existe; el etiquetado se intenta
+después y no invalida una publicación ya confirmada.
 
 ## PostgreSQL efímero para integración
 

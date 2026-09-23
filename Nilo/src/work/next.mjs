@@ -448,8 +448,8 @@ function closingStep(item, run, claim, certification) {
 }
 
 /**
- * Lo que ninguna regla reconoce se publica como bloqueo, con el borrador de
- * feedback listo. Un paso genérico escondía el callejón hasta que fallaba
+ * Lo que ninguna regla reconoce se publica como bloqueo, con el comando que
+ * abre el issue de feedback listo. Un paso genérico escondía el callejón hasta que fallaba
  * `close:prepare`; así se ve y se reporta en el acto.
  */
 function noPathToDone(item, run, claim) {
