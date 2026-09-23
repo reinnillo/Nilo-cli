@@ -415,6 +415,10 @@ test("las cachés de node_modules reciben un tmpfs escribible en la raíz y en e
   }
   assert.ok(tmpfs.includes("/tmp"));
   assert.equal(tmpfs.includes("/workspace/coverage"), false);
+  // Sin modo explícito, runc copia el del directorio del host y el runner.user no-root no escribe (#48).
+  const scratchOptions = run.flatMap((flag, index) => flag === "--tmpfs" && run[index + 1].startsWith("/workspace/") ? [run[index + 1]] : []);
+  assert.ok(scratchOptions.length > 0);
+  for (const options of scratchOptions) assert.ok(options.endsWith(",mode=1777"), options);
   assert.deepEqual(result.enforcement.scratch_skipped, [{ path: "coverage", reason: "Git no la ignora y Nilo no crea directorios del proyecto" }]);
   // Los puntos de montaje ignorados se crean vacíos; el candidato no cambia.
   assert.ok((await readFile(join(root, ".gitignore"), "utf8")).includes("node_modules"));
@@ -480,7 +484,7 @@ test("una copia efímera deja escribir junto a la config sin tocar el host y se 
   const mounts = mountsIn(args);
   assert.ok(mounts.includes(`type=bind,src=${root},dst=/workspace,readonly`));
   assert.ok(mounts.includes(`type=bind,src=${join(root, "rrhh-web", "node_modules")},dst=/workspace/rrhh-web/node_modules,readonly`));
-  assert.ok(args.includes(`/workspace/rrhh-web/node_modules/.vite-temp:rw,nosuid,size=${config.execution.runners.docker.tmpfs_mb}m`));
+  assert.ok(args.includes(`/workspace/rrhh-web/node_modules/.vite-temp:rw,nosuid,size=${config.execution.runners.docker.tmpfs_mb}m,mode=1777`));
   assert.equal(result.enforcement.capabilities.confines_workspace, true);
   assert.deepEqual(result.enforcement.ephemeral_paths, ["/workspace/rrhh-web"]);
   await assert.rejects(readFile(join(root, "rrhh-web", "vite.config.js.timestamp-1727-b.mjs")), /ENOENT/, "el host no cambia");

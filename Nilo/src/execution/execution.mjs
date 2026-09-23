@@ -322,8 +322,11 @@ export function buildDockerInvocation(config, operation, workspaceRoot, mountRoo
     ...ephemeralMountArgs(workspace, ephemeral),
     ...mounts.flatMap((mount) => ["--mount", `type=bind,src=${mount.host},dst=${mount.destination}${mount.read_only ? ",readonly" : ""}`]), ...serviceArgs,
     "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`,
-    // Cachés de herramientas (W3): memoria del contenedor, nunca el host.
-    ...scratch.flatMap((path) => ["--tmpfs", `/workspace/${path}:rw,nosuid,size=${runner.tmpfs_mb}m`]),
+    // Cachés de herramientas (W3): memoria del contenedor, nunca el host. El
+    // modo va explícito y al final: si el punto de montaje existe, runc antepone
+    // el modo del directorio del host (0755, dueño root en el tmpfs) y el
+    // runner.user no-root fallaba con EACCES (#48). El último mode= gana.
+    ...scratch.flatMap((path) => ["--tmpfs", `/workspace/${path}:rw,nosuid,size=${runner.tmpfs_mb}m,mode=1777`]),
     "--workdir", containerCwd,
     // El executable declarado va como entrypoint: con él tras la imagen, el
     // ENTRYPOINT de ésta lo interpretaba (`node:*` convertía `bun run test` en
