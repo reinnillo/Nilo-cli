@@ -45,6 +45,12 @@ una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
    con `DELEGATION-MODEL-PROFILE-BLOCKED` cuando el runtime no puede cumplirlo;
    `advisory` se aplica sólo si el launcher lo expone y jamás bloquea por sí
    solo. Registrarla no demuestra que haya sido ejecutada con el modelo correcto.
+5. La respuesta trae también `brief_command` (`nilo brief --role ROL --id UNIT`):
+   el subagente pide con él su propio contexto y el orchestrator no le copia el
+   suyo. En modo agente (`NILO_AGENT=1`), `launch_contract` lleva un código
+   estable (`LAUNCH-NATIVE-PROFILE`, `LAUNCH-AGENT-EXACT-MODEL`,
+   `LAUNCH-SPAWN-AGENT-EXACT` o `LAUNCH-NO-ADAPTER`) en vez del texto de
+   instrucción, que explica la guía `delegation-launch`.
 
 Claude Agent genérico recibe el modelo como argumento pero no expone un
 parámetro de esfuerzo; por eso sus contratos usan `thinking_policy: advisory`.
@@ -179,7 +185,19 @@ valida `code:run:develop`: `summary`, `files_changed`, `assumptions` y
 `direct_tests` (`command`, `exit_code`, `stdout`, `stderr` reales). El brief no
 concede lectura ni escritura y no altera el write-set. Cuando la lista de
 lectura excede el límite se prioriza lo que el contrato nombra y el developer
-pide ampliación justificada en vez de adivinar.
+pide ampliación justificada en vez de adivinar. Con el índice construido, la
+ronda fija al abrirse el orden de lo que rodea a lo que se escribe (sus imports,
+sus pruebas y sus importadores), y así `prompt_sha256` sigue siendo el del brief
+entregado. La lista no señala ficheros con nombre sensible.
+
+`code:run:brief` es el alias del brief de developer de `nilo brief`, que añade
+los esquemas de símbolos de lo que se lee. Los demás roles tienen el suyo:
+auditor (candidato, checks, aceptación, pruebas relacionadas y `direct_tests`
+marcados como no verificados), debugger (rondas fallidas, clase, hipótesis y
+rangos de línea), planner (posición en el árbol, units relacionadas y rutas
+candidatas con sus dependientes) y architect (stack, contratos externos y
+módulos afectados). Cada brief tiene presupuesto en bytes y declara lo que
+omitió y cómo pedirlo.
 
 ## Perfil de ejecución y selección de tier
 

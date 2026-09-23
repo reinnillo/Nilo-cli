@@ -1,9 +1,20 @@
-# Nilo 5.12.0
+# Nilo 5.13.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.
+
+## Contexto justo a tiempo e índice del proyecto
+
+Cada agente recibe sólo lo que necesita cuando lo necesita. El hook de contexto reinyecta el estado sólo si
+cambió; el adaptador ocupa 1,6 KB y los prompts de rol son su núcleo, con el procedimiento en guías que `next`
+nombra y `nilo guide TEMA` imprime. Con `NILO_AGENT=1` la salida de los comandos del ciclo es compacta, y
+`nilo brief --role ROL --id UNIT` da a cada rol su contexto acotado.
+
+`nilo index` construye un índice derivado del proyecto —definiciones, imports, encabezados y pruebas por
+lenguaje, sin contenido ni ficheros sensibles— y `nilo find|outline|related|where` responden `ruta:línea` en
+torno a 100 ms sobre 10.000 ficheros. `nilo mcp` sirve esas lecturas como herramientas MCP de sólo lectura.
 
 ## Perfil del propietario, cuenta Git por repo y certificación sin papeleo
 
@@ -147,7 +158,8 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 - `await:owner` declara que el trabajo espera una decisión del propietario: esa espera no gasta el TTL del
   claim, `next` repite la pregunta en vez de plantear otra y `close` no cierra por encima de ella.
 - `agents:hooks:sync --apply` instala los hooks de reanclaje y autoriza por adelantado los comandos del
-  ciclo, para que el flujo no pida permiso paso a paso; los que conceden autoridad quedan fuera.
+  ciclo, para que el flujo no pida permiso paso a paso; los que conceden autoridad quedan fuera. Reinyecta el
+  estado sólo cuando cambia, refresca el índice tras cada edición y, con `--mcp`, registra `nilo mcp`.
 - `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
   contexto de planificación y no representa una unit. `nilo claims` muestra
   su `release_id`; usa ese `planning_context` con `heartbeat` o `release`, sin

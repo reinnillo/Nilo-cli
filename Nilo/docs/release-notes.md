@@ -1,5 +1,55 @@
 # Notas de release
 
+## 5.13.0
+
+Cada agente recibe sólo lo que necesita, en el momento en que lo necesita. El
+hook de contexto ya no reinyecta el estado en cada turno: guarda por sesión una
+huella del `next` compacto y, si no cambió, inyecta una línea; al abrir sesión,
+tras `/clear` y antes de compactar lo entrega completo, y ante cualquier fallo
+de su caché también. `next --compact` (o `NILO_AGENT=1`, que ahora exportan los
+hooks) es JSON de una línea sin ruta absoluta ni textos fijos, y los comandos
+del ciclo devuelven en ese modo sólo identificadores, rutas y resultado, con
+`ref` al documento completo: `delegation:add` baja más de un 60% y
+`code:run:show` más de un 70%, y una prueba recorre el ciclo entero hasta DONE
+usando sólo la salida compacta. Sin la variable, la salida no cambia; `--full`
+la restaura.
+
+El adaptador `CLAUDE.md`/`AGENTS.md` pasa de 8,1 KB a 1,6 KB, y los prompts de
+orchestrator y auditor quedan en su núcleo (3,0 y 1,2 KB). El procedimiento de
+cada momento del ciclo vive en guías bajo `.Nilo/guides` —certificación, relevo
+del claim, cierre, depuración, lanzamiento de subagentes, feedback del arnés,
+dónde guardar el conocimiento, falta de aislamiento, espera del propietario y
+hueco de calidad—: `next` nombra la que el paso necesita y `nilo guide TEMA` la
+imprime. Adaptador más prompt, el orchestrator arranca con 6,1 KB en vez de
+21,4 KB. `roles:doctor` exige las guías y `upgrade` las instala, junto con el
+adaptador y los prompts nuevos, con su preview. `nilo brief --role ROL --id UNIT`
+da a developer, auditor, debugger, planner y architect lo que necesitan de la
+unit, acotado por presupuesto, sin contenido de ficheros ni rutas fuera de su
+alcance; `code:run:brief` sigue como alias del de developer y `delegation:add`
+devuelve `brief_command`. Una tabla única de presupuestos, verificada por
+prueba, fija el techo de cada pieza.
+
+`nilo index` construye un índice derivado del proyecto en `.Nilo/runtime/index`:
+definiciones con su rango, imports resueltos a rutas del repo, encabezados,
+scripts y el mapa prueba↔fuente para JS/TS, Python, Go, Rust, Java, C#, PHP,
+Ruby y Markdown, sin dependencias ni ejecutar nada, excluyendo `.Nilo`, lo
+ignorado, binarios y sensibles, y sin guardar contenido. `nilo find`, `outline`,
+`related` y `where` responden `ruta:línea` con la edad del índice, y toda
+consulta refresca antes lo que cambió. Con índice, la lectura priorizada del
+developer pone primero lo que rodea a lo que escribe (fijada al abrir la ronda)
+y `code:unit:validate` avisa de rutas inexistentes, radio de impacto y
+aceptaciones que no ejecutan las pruebas relacionadas. `agents:hooks:sync`
+añade un hook que refresca el fichero editado y autoriza las consultas, que son
+de sólo lectura. `nilo mcp` sirve por stdio esas lecturas como herramientas MCP
+tipadas, sin mutaciones, y `agents:hooks:sync --mcp` lo registra en `.mcp.json`.
+
+Rendimiento medido en la máquina de desarrollo (Windows, 10.000 ficheros
+commiteados): construcción del índice 1,8 s (objetivo 15 s), refresco tras
+editar un fichero 118 ms (objetivo 300 ms), comprobación sin cambios 102 ms y
+`find` con refresco incluido 112 ms (objetivo 150 ms). El índice es JSONL con
+una cabecera aparte: sólo se reescribe cuando algo cambia, y con git un fichero
+limpio cuyo blob coincide no necesita ni un `stat`.
+
 ## 5.12.0
 
 El propietario tiene ahora un perfil en dos niveles: `~/.nilo/OWNER.md` (o

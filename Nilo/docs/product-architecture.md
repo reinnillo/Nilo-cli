@@ -140,8 +140,11 @@ distintas, todas explícitas y opt-in: ni `init` ni `upgrade` las crean, porque
 escriben en `.claude`, que es del propietario.
 
 - Reinyecta la salida de `next` al abrir sesión —lo que incluye después de un
-  `/clear`—, en cada turno y antes de compactar, donde el estado viaja dentro del
-  resumen que la compactación va a conservar.
+  `/clear`— y antes de compactar, donde el estado viaja dentro del resumen que la
+  compactación va a conservar. En los turnos intermedios sólo la reinyecta si el
+  estado cambió: guarda por `session_id` una huella del `next` compacto sin lo que
+  cambia con el reloj, y un turno sin cambios recibe una línea. Ante cualquier
+  fallo de esa caché inyecta el estado completo, nunca menos.
 - Consulta el write-set en el momento del edit, no después de escribir. Ese gate
   pregunta: ampliar el alcance de una unit es una decisión del propietario, y un
   `deny` automático lo dejaría sin poder tocar su propio repositorio cuando
@@ -163,6 +166,51 @@ Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
 sync no acumula copias de sí mismo. El hook de contexto pasa `--renew-claim`,
 que sólo actúa mientras haya una espera del propietario declarada: correr en
 cada turno suyo es la señal de que la sesión sigue viva.
+
+## Contexto justo a tiempo
+
+Cada pieza que entra en la ventana de un agente tiene un techo en bytes,
+declarado en una única tabla de `test/context-budget.test.mjs`; subirlo exige
+editarla con su motivo.
+
+- **Adaptador y prompts.** `CLAUDE.md`/`AGENTS.md` sólo llevan lo que toda sesión
+  necesita: rol inicial, preflight de `next`, fuentes de verdad y el protocolo de
+  decisiones. Cada prompt de rol es su núcleo —autoridad, límites, contrato del
+  catálogo y protocolo de decisiones, que `roles:doctor` exige—. El
+  procedimiento de un momento del ciclo vive en `.Nilo/guides/<tema>.md`; `next`
+  lo nombra en `guide` cuando el estado lo pide y `nilo guide TEMA` lo imprime.
+  `roles:doctor` falla si falta una guía que `next` puede nombrar.
+- **Salida para agentes.** Con `NILO_AGENT=1` (lo exportan los hooks) o
+  `--compact`, la salida es JSON de una línea, y los comandos del ciclo devuelven
+  identificadores, rutas y resultado más `ref` al documento completo. `--full` y
+  la salida sin variable no cambian.
+- **Briefs.** `nilo brief --role ROL --id UNIT` arma, desde el estado persistido
+  y el índice, lo que cada rol necesita ahora, acotado por presupuesto y con lo
+  omitido declarado. Sólo cita rutas, símbolos y rangos dentro del alcance de la
+  unit; nunca contenido. `delegation:add` devuelve `brief_command` para que el
+  subagente pida su propio contexto.
+
+## Índice del proyecto
+
+`nilo index` construye en `.Nilo/runtime/index/` un índice derivado y
+descartable: por fichero, lenguaje, tamaño, fecha, hash, definiciones de nivel
+superior con su rango, imports, encabezados y términos, nunca contenido. Se
+construye por código, sin IA, red ni ejecución del proyecto; lista lo que git
+conoce más lo nuevo no ignorado y excluye `.Nilo`, binarios, ficheros grandes y
+sensibles. Toda consulta refresca antes lo que cambió —con git, un fichero limpio
+cuyo blob coincide ni se mira— y declara la edad del índice y sus límites; el
+hook de edición refresca además el fichero tocado. `find`, `outline`, `related`
+y `where` responden `ruta:línea` con una línea leída del disco, marcada como dato
+no confiable. Con índice, cada ronda del developer fija al abrirse su lectura
+priorizada (lo que importa lo que escribe, sus pruebas y sus importadores), y
+`code:unit:validate` avisa de rutas inexistentes, radio de impacto y una
+aceptación que no ejecuta las pruebas relacionadas.
+
+`nilo mcp` sirve por stdio, sin red, las mismas lecturas (`next`, `brief`,
+`guide` y las consultas del índice) como herramientas MCP con esquemas tipados.
+No expone mutaciones, ejecución ni aprobaciones, y el proyecto se fija al
+arrancar. `agents:hooks:sync --mcp` lo registra en `.mcp.json`, opt-in y con
+preview.
 
 ## Perfil del propietario
 
