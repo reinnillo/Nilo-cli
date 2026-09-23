@@ -171,15 +171,17 @@ export async function syncClaudeHooks({ project = ".", apply = false } = {}) {
   const preservedAllow = (permissions.allow ?? []).filter((rule) => !owned.has(rule));
   permissions.allow = [...preservedAllow, ...rules];
   // Los agentes leen errores estructurados (E1): código, lo que falta y el
-  // comando que lo arregla, en vez de prosa que interpretar. El resto del env
-  // del propietario se conserva.
-  const next = { ...current, hooks, permissions, env: { ...(current.env ?? {}), NILO_JSON_ERRORS: "1" } };
+  // comando que lo arregla, en vez de prosa que interpretar. Y salida compacta
+  // (X3): identificadores, rutas y resultado, con ref al documento completo.
+  // La sesión y sus subagentes heredan este env; el resto del del propietario
+  // se conserva.
+  const next = { ...current, hooks, permissions, env: { ...(current.env ?? {}), NILO_JSON_ERRORS: "1", NILO_AGENT: "1" } };
 
   const result = { status: apply ? "configured" : "preview", provider: "claude",
     events: EVENTS.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
     handlers: Object.fromEntries(Object.entries(handlers).map(([name, entry]) => [name, relative(root, entry.path).replaceAll("\\", "/")])),
     settings: relative(root, settingsPath).replaceAll("\\", "/"),
-    cli: cliEntry(), policy: "explicit-sync-only", json_errors: true,
+    cli: cliEntry(), policy: "explicit-sync-only", json_errors: true, agent_output: "compact",
     // El gate de escritura pregunta: ampliar el alcance de una unit es una
     // decisión del propietario, no un efecto secundario del edit. La única
     // denegación es el perfil del propietario, que sólo cambia con owner:set.

@@ -2,7 +2,8 @@ import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
-import { compactNext, nextAction } from "#work/next";
+import { nextAction } from "#work/next";
+import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
@@ -343,6 +344,12 @@ Uso:
   nilo code:run:log --id ID [--project PATH]
   nilo uninstall --project PATH [--apply]
 
+Salida para agentes:
+  Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
+  delegation:add, claim, heartbeat, session:start, code:run:*, quality:plan|run|approve y execution:plan|approve|run
+  devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.
+  launch_contract lleva un codigo estable (LAUNCH-*) en vez del texto de instruccion. --full devuelve la salida de siempre.
+
 Errores:
   En texto, ERROR: ... en stderr. Con --json-errors o NILO_JSON_ERRORS=1, una linea JSON en stderr:
   {"error":{"code":"...","message":"...","missing":["--flag"],"fix":null|"nilo ..."}}.
@@ -656,18 +663,16 @@ export function reportCliError(error, args = [], { stream = process.stderr, env 
   return report;
 }
 
-function printJson(value) {
-  console.log(JSON.stringify(value, null, 2));
-}
-
 /**
- * Salida para agentes: la pide `--compact` o el entorno que fijan los hooks
- * (`NILO_AGENT=1`), y `--full` la anula. Sin ninguno de los dos, la salida es
- * la de siempre, que es la que lee un humano.
+ * Comando en curso y si su salida es para un agente (X3). Se fija una vez al
+ * entrar en runCli para que cada `printJson` proyecte sin que cada comando
+ * tenga que saberlo.
  */
-function compactOutput(options, env = process.env) {
-  if (options.full) return false;
-  return Boolean(options.compact) || env.NILO_AGENT === "1";
+let output = { command: null, agent: false };
+
+function printJson(value) {
+  if (output.agent) console.log(JSON.stringify(projectForAgent(output.command, value)));
+  else console.log(JSON.stringify(value, null, 2));
 }
 
 // Las entradas de la capa de código son ficheros JSON del propio proyecto: se
@@ -744,6 +749,7 @@ export async function runCli(args) {
   }
 
   const { command, options } = parseArgs(args);
+  output = { command, agent: agentMode(options) };
   if (options.help || command === "help") {
     console.log(help);
     return;
@@ -882,9 +888,7 @@ export async function runCli(args) {
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "next") {
-    const payload = await nextAction(options);
-    if (compactOutput(options)) console.log(JSON.stringify(compactNext(payload)));
-    else printJson(payload);
+    printJson(await nextAction(options));
     return;
   }
 

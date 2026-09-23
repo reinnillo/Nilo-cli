@@ -103,5 +103,6 @@ test("agents:hooks:sync activa el modo JSON para los agentes y conserva el env d
   const result = await syncClaudeHooks({ project: data.root, apply: true });
   assert.equal(result.json_errors, true);
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
-  assert.deepEqual(settings.env, { MI_VARIABLE: "1", NILO_JSON_ERRORS: "1" });
+  assert.deepEqual(settings.env, { MI_VARIABLE: "1", NILO_JSON_ERRORS: "1", NILO_AGENT: "1" });
+  assert.equal(result.agent_output, "compact");
 });
