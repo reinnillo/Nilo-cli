@@ -5,6 +5,7 @@ import { blobAt, candidate, isAncestor, isClean } from "#core/git";
 import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { withLock } from "#core/lock";
+import { requireApprover } from "#governance/owner-profile";
 
 const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
@@ -263,11 +264,11 @@ export async function acceptFindingLimitation({
 }) {
   assertString(id, "id", { pattern: FINDING_ID });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
-  assertString(approvedBy, "approved-by", { min: 1 });
   assertString(reason, "reason", { min: 12 });
   if (!apply) throw new Error("finding:accept-limitation requiere --apply");
   if (!evidence.length) throw new Error("finding:accept-limitation requiere evidencia");
   const root = await resolveProject(project);
+  const approver = await requireApprover(root, approvedBy, "approved-by debe ser texto no vacío");
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const findingPath = join(harness.findings, id, `${findingId}.json`);
@@ -290,7 +291,8 @@ export async function acceptFindingLimitation({
       status: "ACCEPTED_LIMITATION",
       resolution: null,
       acceptance: {
-        approved_by: approvedBy,
+        approved_by: approver.id,
+        approver,
         accepted_at: new Date().toISOString(),
         reason,
         evidence: acceptanceEvidence.map(({ path, sha256: digest }) => ({ path, sha256: digest })),

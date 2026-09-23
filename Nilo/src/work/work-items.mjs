@@ -13,6 +13,7 @@ import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
+import { requireApprover } from "#governance/owner-profile";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -536,10 +537,11 @@ export async function reportWorkDefinition(project = ".") {
 export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy, reason, agentId, claimId, delegationId, planningContext }) {
   assertString(id, "id", { pattern: ID });
   assertString(risk, "risk");
-  assertString(correctedBy, "corrected-by", { min: 2 });
   assertString(reason, "reason", { min: 12 });
   if (!RISKS.has(risk)) throw new Error(`work-item.risk desconocido: ${risk}`);
   const root = await resolveProject(project);
+  const corrector = await requireApprover(root, correctedBy, "corrected-by debe ser texto no vacío");
+  assertString(corrector.id, "corrected-by", { min: 2 });
   const { item } = await getWorkItem(root, id);
   if (item.risk === risk) throw new Error(`${id} ya está declarado ${risk}`);
 
@@ -547,7 +549,7 @@ export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy
   const lowering = review.blocking.some((entry) => entry.includes("por debajo"));
   if (lowering) throw new Error(`RISK-CORRECTION-BELOW-SCOPE: ${review.blocking.find((entry) => entry.includes("por debajo"))}`);
 
-  const correction = { from: item.risk, to: risk, corrected_by: correctedBy, reason, corrected_at: now(),
+  const correction = { from: item.risk, to: risk, corrected_by: corrector.id, corrector, reason, corrected_at: now(),
     status_when_corrected: item.status, derived_risk: review.derived_risk };
   return updateWorkItem(root, id, { risk, risk_corrections: [...(item.risk_corrections ?? []), correction] }, { agentId, claimId, delegationId, planningContext });
 }

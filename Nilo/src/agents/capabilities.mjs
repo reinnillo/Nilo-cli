@@ -6,6 +6,7 @@ import { discoverKnowledge } from "#knowledge/knowledge";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { assertProviderId } from "#agents/roles";
+import { requireApprover } from "#governance/owner-profile";
 
 const ID = LOWER_ID;
 const SCOPES = new Set(["PROJECT", "ECOSYSTEM"]);
@@ -99,8 +100,8 @@ export async function registerSkill({ project = ".", id, source, version, provid
 export async function approveSkill({ project = ".", id, approvedBy, apply = false } = {}) {
   if (!apply) throw new Error("skills:approve requiere --apply");
   assertString(id, "id", { pattern: ID });
-  assertString(approvedBy, "approved-by");
   const root = await resolveProject(project);
+  const approver = await requireApprover(root, approvedBy, "approved-by debe ser texto no vacío");
   const proposalPath = join(root, ".Nilo", "capabilities", "proposals", `${id}.json`);
   if (!(await exists(proposalPath))) throw new Error(`Propuesta de skill inexistente: ${id}`);
   const proposal = await readJson(proposalPath);
@@ -110,10 +111,10 @@ export async function approveSkill({ project = ".", id, approvedBy, apply = fals
   const catalogRoot = capabilityRoot(discovery, proposal.scope);
   const { path, catalog } = await loadCatalog(catalogRoot, proposal.scope);
   if (catalog.entries.some((entry) => entry.skill_id === id && entry.status === "ACTIVE")) throw new Error(`Skill ya activa: ${id}`);
-  const entry = { ...proposal, status: "ACTIVE", approved_by: approvedBy, approved_at: new Date().toISOString() };
+  const entry = { ...proposal, status: "ACTIVE", approved_by: approver.id, approver, approved_at: new Date().toISOString() };
   await mkdir(catalogRoot, { recursive: true });
   await writeJsonAtomic(path, { ...catalog, entries: [...catalog.entries, entry] });
-  await writeJsonAtomic(proposalPath, { ...proposal, status: "APPROVED", approved_by: approvedBy, approved_at: entry.approved_at });
+  await writeJsonAtomic(proposalPath, { ...proposal, status: "APPROVED", approved_by: approver.id, approver, approved_at: entry.approved_at });
   return entry;
 }
 

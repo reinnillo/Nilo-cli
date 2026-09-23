@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { LOWER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { exists, resolveProject } from "#core/paths";
+import { requireApprover } from "#governance/owner-profile";
 
 const ID = LOWER_ID;
 const SCOPES = new Set(["PROJECT", "ECOSYSTEM"]);
@@ -76,15 +77,16 @@ async function findConnector(root, id) {
 
 export async function approveConnector({ project = ".", id, approvedBy, expiresInSeconds = 7_776_000, apply = false } = {}) {
   if (!apply) throw new Error("connectors:approve requiere --apply");
-  assertString(id, "id", { pattern: ID }); assertString(approvedBy, "approved-by");
+  assertString(id, "id", { pattern: ID });
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 3600 || expiresInSeconds > 31_536_000) throw new Error("expires-in fuera de rango");
   const root = await resolveProject(project);
+  const approver = await requireApprover(root, approvedBy, "approved-by debe ser texto no vacío");
   const { location, entry } = await findConnector(root, id);
   const bytes = await readFile(entry.source);
   if (sha256(bytes) !== entry.source_sha256) throw new Error("fuente del connector cambió desde la revisión");
   validateDescriptor(JSON.parse(bytes.toString("utf8")));
   const approvedAt = new Date();
-  const next = { ...entry, status: "ACTIVE", approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
+  const next = { ...entry, status: "ACTIVE", approved_by: approver.id, approver, approved_at: approvedAt.toISOString(),
     review_expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString() };
   location.catalog.entries = location.catalog.entries.map((candidate) => candidate.connector_id === id ? next : candidate);
   await writeJsonAtomic(location.path, location.catalog);
@@ -93,10 +95,11 @@ export async function approveConnector({ project = ".", id, approvedBy, expiresI
 
 export async function revokeConnector({ project = ".", id, approvedBy, reason, apply = false } = {}) {
   if (!apply) throw new Error("connectors:revoke requiere --apply");
-  assertString(approvedBy, "approved-by"); assertString(reason, "reason", { min: 8 });
+  assertString(reason, "reason", { min: 8 });
   const root = await resolveProject(project);
+  const approver = await requireApprover(root, approvedBy, "approved-by debe ser texto no vacío");
   const { location, entry } = await findConnector(root, id);
-  const next = { ...entry, status: "REVOKED", revoked_by: approvedBy.trim(), revoked_at: new Date().toISOString(), revoke_reason: reason.trim() };
+  const next = { ...entry, status: "REVOKED", revoked_by: approver.id, revoker: approver, revoked_at: new Date().toISOString(), revoke_reason: reason.trim() };
   location.catalog.entries = location.catalog.entries.map((candidate) => candidate.connector_id === id ? next : candidate);
   await writeJsonAtomic(location.path, location.catalog);
   return next;

@@ -9,6 +9,7 @@ import { ownerDecisionBlock, ROLE_IDS } from "#agents/roles";
 // `unit-storage` solo depende de rutas y JSON. No se puede usar `work-items`
 // aqui: ese modulo importa este, y el ciclo romperia la carga.
 import { unitLocations } from "#work/unit-storage";
+import { resolveApprover } from "#governance/owner-profile";
 
 const MODES = new Set(["standalone", "ecosystem"]);
 const FORBIDDEN_BASENAMES = new Set(["/", ".", "..", "home", "alexander", ".claude", "projects"]);
@@ -501,7 +502,7 @@ export async function proposeKnowledge({ project = ".", source, scope = "PROJECT
   return { ...proposal, path };
 }
 
-export async function approveKnowledge({ project = ".", proposal, apply = false } = {}) {
+export async function approveKnowledge({ project = ".", proposal, approvedBy, apply = false } = {}) {
   if (!apply) throw new Error("knowledge:approve requiere --apply");
   if (!proposal) throw new Error("knowledge:approve requiere --proposal");
   const discovery = await discoverKnowledge(project);
@@ -549,6 +550,9 @@ export async function approveKnowledge({ project = ".", proposal, apply = false 
   await writeJsonAtomic(catalogTarget.path, catalog);
   value.status = "APPROVED";
   value.approved_at = new Date().toISOString();
+  // Nunca exigió aprobador: con flag o perfil queda registrado, sin ellos sigue como antes.
+  const approver = await resolveApprover(discovery.project, approvedBy);
+  if (approver) { value.approved_by = approver.id; value.approver = approver; }
   value.published = destination;
   await writeJsonAtomic(proposalPath, value);
   return { ok: true, proposal: value.id, published: destination, entry };

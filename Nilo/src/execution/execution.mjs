@@ -15,6 +15,7 @@ import { pathMatchesPattern } from "#execution/code-unit";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
+import { requireApprover } from "#governance/owner-profile";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
@@ -587,8 +588,8 @@ function verifyProposalHash(proposal) {
 export async function approveExecutionProposal({ project = ".", proposal, approvedBy, apply = false,
   allowUnrestrictedNetwork = false } = {}) {
   if (!proposal) throw new Error("execution:approve requiere --proposal");
-  if (!approvedBy?.trim()) throw new Error("execution:approve requiere --approved-by");
   const root = await resolveProject(project);
+  const approver = await requireApprover(root, approvedBy, "execution:approve requiere --approved-by");
   const proposalPath = underRoot(root, safeRelativePath(proposal, "proposal"));
   const value = await readJson(proposalPath);
   verifyProposalHash(value);
@@ -609,7 +610,7 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
       + "`nilo execution:plan ... --expires-in SEGUNDOS` dando margen a la respuesta humana.");
   }
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), proposal_id: value.proposal_id,
-    proposal_sha256: value.proposal_sha256, approved_by: approvedBy.trim(), approved_at: new Date().toISOString(),
+    proposal_sha256: value.proposal_sha256, approved_by: approver.id, approver, approved_at: new Date().toISOString(),
     expires_at: value.expires_at, single_use: true, network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
     status: "APPROVED", used_at: null, run_id: null };
   const approval = { ...body, approval_sha256: sha256(body) };
@@ -637,9 +638,9 @@ export async function rebindExecutionApproval({ project = ".", proposal, approva
   approvedBy, reason, apply = false } = {}) {
   if (!proposal) throw new Error("execution:rebind requiere --proposal");
   if (!approval) throw new Error("execution:rebind requiere --approval");
-  if (!approvedBy?.trim()) throw new Error("execution:rebind requiere --approved-by");
   if (!reason?.trim() || reason.trim().length < 8) throw new Error("EXECUTION-REBIND-REASON-REQUIRED");
   const root = await resolveProject(project);
+  const approver = await requireApprover(root, approvedBy, "execution:rebind requiere --approved-by");
   const proposalPath = underRoot(root, safeRelativePath(proposal, "proposal"));
   const approvalPath = underRoot(root, safeRelativePath(approval, "approval"));
   const lock = await acquireApprovalLock(approvalPath);
@@ -654,12 +655,12 @@ export async function rebindExecutionApproval({ project = ".", proposal, approva
     if (approvalValue.status !== "APPROVED" || approvalValue.used_at) await rejectOrReconcileApproval(approvalPath, approvalValue, "approval");
     if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()
       || !Number.isFinite(Date.parse(approvalValue.expires_at)) || Date.parse(approvalValue.expires_at) <= Date.now()) throw new Error("EXECUTION-REBIND-EXPIRED");
-    if (approvalValue.approved_by !== approvedBy.trim()) throw new Error("EXECUTION-REBIND-APPROVER-MISMATCH");
+    if (approvalValue.approved_by !== approver.id) throw new Error("EXECUTION-REBIND-APPROVER-MISMATCH");
     if (!bindingMatches(root, proposalValue.candidate)) throw new Error(`EXECUTION-REBIND-CANDIDATE-DRIFT: ${bindingDrift(root, proposalValue.candidate)}`);
     const { claim } = await requireExecutionClaim(root, proposalValue.work_item_id, { claimId, owner, role: proposalValue.claim_role });
     if (claim.claim_id === proposalValue.claim_id && claim.owner === proposalValue.owner) throw new Error("EXECUTION-REBIND-NOT-NEEDED");
     const at = new Date().toISOString();
-    const transition = { at, kind: "claim_rebind", reason: reason.trim(), authorized_by: approvedBy.trim(),
+    const transition = { at, kind: "claim_rebind", reason: reason.trim(), authorized_by: approver.id, approver,
       previous_proposal_sha256: proposalValue.proposal_sha256,
       previous_binding: { claim_id: proposalValue.claim_id, owner: proposalValue.owner, role: proposalValue.claim_role },
       next_binding: { claim_id: claim.claim_id, owner: claim.owner, role: claim.role } };
@@ -944,11 +945,12 @@ async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: decla
   return candidatePath;
 }
 
-export async function approveQualityExecution({ project = ".", qualityPlan, approvedBy, apply = false,
+export async function approveQualityExecution({ project = ".", qualityPlan, approvedBy, approver: presetApprover = null, apply = false,
   expiresInSeconds = 900, allowUnrestrictedNetwork = false, claimId, owner } = {}) {
   if (!qualityPlan) throw new Error("quality:approve requiere --quality-plan");
-  if (!approvedBy?.trim()) throw new Error("quality:approve requiere --approved-by");
   const root = await resolveProject(project);
+  // El carril efímero no lo aprueba nadie: lo concede la política de la unit.
+  const approver = presetApprover ?? await requireApprover(root, approvedBy, "quality:approve requiere --approved-by");
   const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
   const planBytes = await readFile(planPath);
   const plan = JSON.parse(planBytes.toString("utf8"));
@@ -980,7 +982,7 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), kind: "QUALITY-PLAN", work_item_id: plan.work_item_id,
     quality_plan: relative(root, planPath).replaceAll("\\", "/"), quality_plan_sha256: sha256(planBytes),
     candidate: bindingFor(diffRoot), governance_candidate: bindingFor(root, await unitScopePaths(root, plan.work_item_id)), diff_project: plan.diff_project ?? null,
-    claim_id: claimId, owner, operations, approved_by: approvedBy.trim(), approved_at: approvedAt.toISOString(),
+    claim_id: claimId, owner, operations, approved_by: approver.id, approver, approved_at: approvedAt.toISOString(),
     expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString(),
     network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
     single_use: true, status: "APPROVED", used_at: null, run_id: null };
@@ -994,7 +996,8 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
 export async function loadQualityExecutionApproval({ project = ".", qualityPlan, executionApproval, runId, runner, grant, authority, claimId, owner } = {}) {
   const root = await resolveProject(project);
   if (!executionApproval) {
-    const { approval } = await approveQualityExecution({ project: root, qualityPlan, approvedBy: "unit-policy", claimId, owner });
+    const { approval } = await approveQualityExecution({ project: root, qualityPlan, claimId, owner,
+      approver: { id: "unit-policy", source: "unit-policy", profile_sha256: null } });
     const diffRoot = approval.diff_project?.root ?? root;
     // Sin aprobacion persistida no hay concesion del propietario que leer, asi
     // que este carril nunca obtiene la ejecucion sin aislamiento.

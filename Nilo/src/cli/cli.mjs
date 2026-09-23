@@ -83,6 +83,8 @@ Uso:
     Unica via de escritura del perfil: conserva la prosa y registra el hash del frontmatter. VALOR se
     lee como JSON si lo es (null borra el campo) y CLAVE admite puntos (accounts.trabajo). Sin --field
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
+    Con perfil, --approved-by y --corrected-by se pueden omitir: toman el id del propietario y la
+    aprobacion registra su origen (approver.source: flag|owner-profile).
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
@@ -129,7 +131,7 @@ Uso:
   nilo project:explore [--project PATH] [--record]
   nilo work:profile --id ID --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     Declara el perfil de ejecucion de una unit de codigo existente (las anteriores a 5.5.0 se enrutan a control hasta entonces).
-  nilo work:risk --id ID --risk LEVEL --corrected-by OWNER --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+  nilo work:risk --id ID --risk LEVEL [--corrected-by OWNER] --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
@@ -167,7 +169,7 @@ Uso:
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga)
-  nilo quality:approve --quality-plan PATH --approved-by OWNER [--allow-unrestricted-network]
+  nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]
   nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
@@ -184,7 +186,7 @@ Uso:
   nilo knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
   nilo knowledge:share --file PATH --title TEXT [--global] [--kind KIND] [--project PATH]
   nilo knowledge:propose --project PATH --source ABSOLUTE --scope ECOSYSTEM|PROJECT [--kind KIND] [--title TEXT]
-  nilo knowledge:approve --project PATH --proposal PATH --apply
+  nilo knowledge:approve --project PATH --proposal PATH [--approved-by OWNER] --apply
   nilo knowledge:search --project PATH --query TEXT
   nilo knowledge:survey --project PATH [--max-files N]
   nilo knowledge:reconcile --project PATH
@@ -208,7 +210,7 @@ Uso:
   nilo roles:doctor [--project PATH]
   nilo skills:request --id ID --need TEXT --provider claude|codex|any [--work-item-id ID]
   nilo skills:register --id ID --source ABSOLUTE --version VERSION --provider PROVIDER --scope PROJECT|ECOSYSTEM [--permission NAME]
-  nilo skills:approve --id ID --approved-by OWNER --apply
+  nilo skills:approve --id ID [--approved-by OWNER] --apply
   nilo skills:install --id ID --target ABSOLUTE --apply
   nilo skills:list [--project PATH]
   nilo skills:doctor [--project PATH]
@@ -235,19 +237,19 @@ Uso:
     [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432]
     (--expires-in vale 900 por defecto y acota tambien la approval: si la aprueba
      una persona, planifica con margen suficiente para su respuesta)
-  nilo execution:approve --proposal PATH --approved-by OWNER [--allow-unrestricted-network]
+  nilo execution:approve --proposal PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
     (la approval nunca sobrevive a su proposal: hereda su expires_at)
   nilo execution:rebind --proposal PATH --approval PATH --claim-id UUID --owner OWNER
-    --approved-by OWNER --reason TEXT --apply
+    [--approved-by OWNER] --reason TEXT --apply
   nilo execution:run --proposal PATH --approval PATH --apply
   nilo execution:doctor [--project PATH]
   nilo test:postgres:provision --id ID --claim-id UUID --owner OWNER [--image IMAGE] [--ttl SECONDS] --apply
   nilo test:postgres:release --lease-id UUID --apply
   nilo filesystem:doctor [--project PATH]
   nilo connectors:register --source ABSOLUTE [--scope PROJECT|ECOSYSTEM]
-  nilo connectors:approve --id ID --approved-by OWNER [--expires-in SECONDS] --apply
-  nilo connectors:revoke --id ID --approved-by OWNER --reason TEXT --apply
+  nilo connectors:approve --id ID [--approved-by OWNER] [--expires-in SECONDS] --apply
+  nilo connectors:revoke --id ID [--approved-by OWNER] --reason TEXT --apply
   nilo connectors:list [--project PATH]
   nilo connectors:doctor [--project PATH]
   nilo memory:audit --source ABSOLUTE [--source ABSOLUTE]
@@ -265,7 +267,7 @@ Uso:
   nilo finding:list --id ID [--project PATH]
   nilo finding:verify --id ID [--project PATH]
   nilo finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
-  nilo finding:accept-limitation --id ID --finding-id ID --approved-by OWNER --reason TEXT --evidence PATH --apply
+  nilo finding:accept-limitation --id ID --finding-id ID [--approved-by OWNER] --reason TEXT --evidence PATH --apply
   nilo security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
   nilo security:verify --security-authorization PATH [--id ID]
   nilo audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]

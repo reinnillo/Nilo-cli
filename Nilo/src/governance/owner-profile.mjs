@@ -346,6 +346,40 @@ export function projectProfileTemplate() {
 }
 
 /**
+ * Quién aprueba: la flag si la hay, si no el propietario del perfil.
+ *
+ * `--approved-by` era un texto libre que el agente escribía por el propietario.
+ * Con perfil, omitirla toma su `id` y la aprobación registra de dónde salió:
+ * `{ id, source: "flag"|"owner-profile", profile_sha256 }`. Una flag distinta
+ * del propietario del perfil se acepta, pero queda escrita tal cual, junto al
+ * propietario que el perfil declaraba. Un perfil en deriva no aporta identidad.
+ *
+ * @returns {Promise<null | {id: string, source: string, profile_sha256: string|null, profile_owner?: string}>}
+ */
+export async function resolveApprover(project, flag) {
+  const profile = await loadOwnerProfile(project).catch(() => null);
+  const owner = profile?.effective.id ?? null;
+  if (typeof flag === "string" && flag.trim()) {
+    const id = flag.trim();
+    return { id, source: "flag", profile_sha256: profile?.profile_sha256 ?? null,
+      ...(owner && owner !== id ? { profile_owner: owner } : {}) };
+  }
+  if (!owner) return null;
+  return { id: owner, source: "owner-profile", profile_sha256: profile.profile_sha256 };
+}
+
+/** `resolveApprover` o el error de siempre, con la vía para no volver a escribir la flag. */
+export async function requireApprover(project, flag, missingMessage) {
+  const approver = await resolveApprover(project, flag);
+  if (approver) return approver;
+  const profile = await loadOwnerProfile(project).catch(() => null);
+  const hint = profile?.drift.length
+    ? `; el perfil del propietario está en deriva (${profile.drift.map((entry) => entry.scope).join(", ")}) y no aporta identidad hasta reconfirmarlo con nilo owner:set --scope ${profile.drift[0].scope} --apply`
+    : "; o declara al propietario una vez con nilo owner:set --scope user --field id --value ID --apply";
+  throw new Error(`${missingMessage}${hint}`);
+}
+
+/**
  * Bloqueos que `next` publica por el perfil. Un perfil en deriva no rompe
  * nada: desactiva lo que dependía de él y lo dice.
  */
