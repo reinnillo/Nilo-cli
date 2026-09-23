@@ -167,8 +167,8 @@ test("la CLI escribe y muestra el perfil con --field y --value", async (t) => {
   const data = await fixture("cli"); t.after(data.cleanup);
   const env = { ...process.env, NILO_HOME: data.home };
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [CLI, ...args, "--project", data.root], { encoding: "utf8", env }));
-  const written = run("owner:set", "--scope", "user", "--field", "accounts.trabajo", "--value", '{"login":"alex-work","transport":"https"}', "--apply");
+  const written = run("owner:set", "--scope", "user", "--field", "accounts.trabajo", "--value", '{"login":"alex-work","name":"Alex","email":"alex@work.invalid","transport":"https"}', "--apply");
   assert.equal(written.status, "updated");
   const shown = run("owner:show");
-  assert.deepEqual(shown.effective.accounts, { trabajo: { login: "alex-work", transport: "https" } });
+  assert.deepEqual(shown.effective.accounts, { trabajo: { login: "alex-work", name: "Alex", email: "alex@work.invalid", transport: "https" } });
 });

@@ -71,7 +71,7 @@ export const FLOW_COMMANDS = Object.freeze([
   "delegation:list", "knowledge:search", "knowledge:fact:list", "quality:validation:list",
   "storage:list", "storage:inspect", "usage:report", "logs:discover", "candidate:list",
   "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
-  "work:verify",
+  "work:verify", "git:identity:show",
   // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
   "session:start", "delegation:add", "delegation:complete", "claim", "claim:planning", "heartbeat",
   "release", "history:record", "await:owner", "await:owner:resolve", "work:add", "work:place", "work:profile",

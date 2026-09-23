@@ -8,6 +8,7 @@ import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
+import { showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -100,6 +101,10 @@ Uso:
     corra con esa firma queda network_enforced: false y UNVERIFIED. En Claude Code: ! nilo owner:sign --id ID
   nilo owner:revoke --grant-id ID --apply
     Revoca un grant firmado por el propietario antes de que venza.
+  nilo git:identity:show [--project PATH]
+    Que cuenta de GitHub es duena de este repo y por que (git_account del proyecto, o la primera regla del
+    perfil de usuario por remoto, ruta o defecto), la configuracion efectiva con su ambito y si gh tiene
+    sesion para ese login. Nunca imprime tokens.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
@@ -821,6 +826,7 @@ export async function runCli(args) {
   // y por eso es lo primero que perdía al crecer o compactarse la sesión.
   if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
+  if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
   if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
   // La passphrase no tiene flag: initOwnerKey y ownerSign la piden por terminal.
   if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }

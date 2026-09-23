@@ -94,9 +94,57 @@ export function validateStandingApprovals(value) {
   return value;
 }
 
+/**
+ * Cuentas Git del propietario (G1): alias → cuenta, y reglas ordenadas que
+ * dicen qué cuenta es dueña de cada repo. Sin tokens: la credencial sigue en el
+ * llavero de `gh` o de SSH, y aquí sólo se nombra qué login la tiene.
+ */
+const ACCOUNT_ALIAS = /^[a-z0-9][a-z0-9._-]{1,31}$/;
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const ACCOUNT_FIELDS = new Set(["login", "name", "email", "signing_key", "sign_commits", "transport", "ssh_key", "host"]);
+
+export function validateGitAccounts(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("OWNER-GIT-ACCOUNT-INVALID: accounts es un objeto alias → cuenta");
+  for (const [alias, account] of Object.entries(value)) {
+    const at = `accounts.${alias}`;
+    if (!ACCOUNT_ALIAS.test(alias)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: el alias ${alias} debe ser 2-32 caracteres en minúsculas`);
+    if (!account || typeof account !== "object" || Array.isArray(account)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at} debe ser un objeto`);
+    for (const key of Object.keys(account)) if (!ACCOUNT_FIELDS.has(key)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.${key} no existe`);
+    if (typeof account.login !== "string" || !GITHUB_LOGIN.test(account.login)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.login debe ser un login de GitHub`);
+    if (typeof account.name !== "string" || !account.name.trim()) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.name es el autor de los commits`);
+    if (typeof account.email !== "string" || !EMAIL.test(account.email)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.email es el correo de los commits`);
+    if (!["https", "ssh"].includes(account.transport ?? "https")) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.transport es https o ssh`);
+    if (account.transport === "ssh" && (typeof account.ssh_key !== "string" || !account.ssh_key.trim())) {
+      throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.ssh_key es la ruta a la clave SSH de esa cuenta`);
+    }
+    if (account.sign_commits !== undefined && typeof account.sign_commits !== "boolean") throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.sign_commits es true o false`);
+    if (account.sign_commits === true && !account.signing_key) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.sign_commits exige signing_key`);
+  }
+  return value;
+}
+
+export function validateGitRules(value, frontmatter = {}) {
+  if (!Array.isArray(value)) throw new Error("OWNER-GIT-RULE-INVALID: rules es una lista ordenada; gana la primera que coincide");
+  value.forEach((rule, index) => {
+    const at = `rules[${index}]`;
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at} debe ser un objeto`);
+    for (const key of Object.keys(rule)) if (!["account", "remote", "path", "default"].includes(key)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.${key} no existe`);
+    if (!Object.hasOwn(frontmatter.accounts ?? {}, rule.account)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.account ${JSON.stringify(rule.account)} no está en accounts`);
+    const selectors = ["remote", "path", "default"].filter((key) => rule[key] !== undefined);
+    if (selectors.length !== 1) throw new Error(`OWNER-GIT-RULE-INVALID: ${at} declara exactamente uno de remote, path o default`);
+    if (rule.default !== undefined && rule.default !== true) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.default sólo puede ser true`);
+    for (const key of ["remote", "path"]) {
+      if (rule[key] !== undefined && (typeof rule[key] !== "string" || !rule[key].trim())) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.${key} es un patrón`);
+    }
+  });
+  return value;
+}
+
 /** Validadores de campo con reglas propias, además de los campos admitidos y la ausencia de secretos. */
 const FIELD_VALIDATORS = new Map([
   ["project:standing_approvals", validateStandingApprovals],
+  ["user:accounts", validateGitAccounts],
+  ["user:rules", validateGitRules],
 ]);
 
 export function ownerHome(environment = process.env) {
@@ -295,6 +343,9 @@ export function validateProfileFrontmatter(scope, frontmatter) {
   }
   if (frontmatter.id !== undefined && (typeof frontmatter.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/.test(frontmatter.id))) {
     throw new Error("OWNER-PROFILE-ID-INVALID: id debe ser 2-64 caracteres de letras, dígitos, punto, guion o guion bajo");
+  }
+  if (frontmatter.git_account !== undefined && frontmatter.git_account !== null && (typeof frontmatter.git_account !== "string" || !ACCOUNT_ALIAS.test(frontmatter.git_account))) {
+    throw new Error("OWNER-PROFILE-GIT-ACCOUNT-INVALID: git_account es el alias de una cuenta del perfil de usuario");
   }
   if (frontmatter.owner !== undefined && frontmatter.owner !== null && (typeof frontmatter.owner !== "string" || !frontmatter.owner.trim())) {
     throw new Error("OWNER-PROFILE-OWNER-INVALID: owner es el alias del propietario en el perfil de usuario");
