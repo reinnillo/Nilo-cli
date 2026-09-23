@@ -19,6 +19,7 @@ import { createAuditReceipt } from "#governance/audit";
 import { closeProject, prepareClose } from "#governance/close";
 import { draftFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
+import { recordRoleOutcome } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
@@ -269,7 +270,8 @@ async function ejecutar(root, command) {
   }
   if (name === "history:record") {
     if (flags.role !== "auditor") { await escribir(root, "entrega"); commitearSiHaceFalta(root); }
-    return recordHistory({ project: root, id: flags.id, role: flags.role, outcome: flags.outcome.split("|")[0],
+    // Lo mismo que hace la CLI: la regla de certificación va antes del registro (C3).
+    return recordRoleOutcome({ project: root, id: flags.id, role: flags.role, outcome: flags.outcome.split("|")[0],
       agentId: flags["agent-id"], runId: `entrega-${Date.now()}`, evidence: ["entrega registrada por el conductor"] });
   }
   if (name === "audit:create") {
@@ -453,6 +455,21 @@ const COMBINACIONES = [
     await reclamar(root, "developer");
     await ejecutar(root, `nilo history:record --id ${UNIT} --role developer --outcome COMPLETED --agent-id ${ACTORS.developer}`);
   }, { kind: "general", risk: "high" }],
+  // C3: el PASS del auditor por history:record dejaba la unit sin recibo posible
+  // (NO-PATH-TO-DONE). Ahora se rechaza sin escribir y el ciclo sigue por audit:create.
+  ["general high en AWAITING_AUDIT tras rechazar el PASS del auditor por history:record", "DONE", async (root) => {
+    await reclamar(root, "developer");
+    await ejecutar(root, `nilo history:record --id ${UNIT} --role developer --outcome COMPLETED --agent-id ${ACTORS.developer}`);
+    await reclamar(root, "auditor");
+    await assert.rejects(ejecutar(root, `nilo history:record --id ${UNIT} --role auditor --outcome PASS --agent-id ${ACTORS.auditor}`),
+      /^Error: HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: .*nilo audit:create/);
+    assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT", "el rechazo no escribe nada");
+  }, { kind: "general", risk: "high" }],
+  ["code AWAITING_AUDIT: el PASS del auditor por history:record también se rechaza", "DONE", async (root) => {
+    await entregar(root); await reclamar(root, "auditor");
+    await assert.rejects(ejecutar(root, `nilo history:record --id ${UNIT} --role auditor --outcome PASS --agent-id ${ACTORS.auditor}`),
+      /HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: .*code:run:audit/);
+  }],
 ];
 
 // En orden: la primera combinación recorre el ciclo entero y deja demostrados

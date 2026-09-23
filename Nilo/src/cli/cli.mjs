@@ -8,7 +8,7 @@ import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
-import { requiredRoleStatus } from "#agents/role-requirements";
+import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
@@ -176,6 +176,8 @@ Uso:
     Registra lo que el propietario decidio y reanuda el trabajo. La decision se
     conserva en la unit: es la prueba de por que el trabajo siguio por donde siguio.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
+    Un PASS del auditor sobre una unit que exige audit receipt (kind=code o riesgo high/critical/l5) se
+    rechaza sin escribir con HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: va por audit:create o code:run:audit.
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--diff-project PATH] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH [--execution-approval PATH] --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
@@ -923,7 +925,7 @@ export async function runCli(args) {
   }
 
   if (command === "history:record") {
-    const result = await recordHistory(options);
+    const result = await recordRoleOutcome(options);
     await generateCurrent(options.project);
     printJson(result);
     return;

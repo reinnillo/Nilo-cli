@@ -1,4 +1,6 @@
-import { readHistory } from "#work/history";
+import { readHistory, recordHistory } from "#work/history";
+import { getWorkItem } from "#work/work-items";
+import { resolveProject } from "#core/paths";
 
 /**
  * Roles que una unit obliga a hacer participar, derivados de lo que la unit ya
@@ -29,6 +31,30 @@ const AUDITED_RISKS = new Set(["high", "critical", "l5"]);
  */
 export function requiresCertification(item) {
   return item?.kind === "code" || AUDITED_RISKS.has(item?.risk);
+}
+
+/**
+ * `history:record` con la regla de certificación delante (C3, 5.12.0).
+ *
+ * Un PASS del auditor registrado a mano sobre una unit que exige recibo la
+ * llevaba a AWAITING_ORCHESTRATOR sin audit receipt: `close:prepare` lo exige y
+ * nadie podía firmarlo, porque ese PASS no deja huella del candidato para la
+ * ventana de certificación. Se rechaza antes de escribir y se remite a
+ * `audit:create`, que registra el mismo PASS junto con su recibo. `audit:create`
+ * y `code:run:audit` siguen escribiendo su evento por su propia vía.
+ */
+export async function recordRoleOutcome(options) {
+  if (options.role === "auditor" && options.outcome === "PASS") {
+    const root = await resolveProject(options.project ?? ".");
+    const { item } = await getWorkItem(root, options.id);
+    if (requiresCertification(item)) {
+      throw new Error(`HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: ${options.id} exige audit receipt para cerrar (${item.kind === "code" ? "kind=code" : `riesgo ${item.risk}`}), `
+        + "y un PASS registrado con history:record no deja firmarlo. No se escribió nada: registra el PASS con su recibo mediante "
+        + `nilo audit:create --id ${options.id} --auditor-agent ${options.agentId ?? "AGENT_ID"} --verdict PASS --run-id ID --quality-plan PATH`
+        + (item.kind === "code" ? ", o con nilo code:run:audit si la unit tiene ciclo de código" : ""));
+    }
+  }
+  return recordHistory(options);
 }
 
 /** Superficies del write-set, con las mismas reglas que usa el Quality Plan. */
