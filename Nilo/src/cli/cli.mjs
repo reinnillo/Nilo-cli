@@ -13,6 +13,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
+import { buildProjectIndex } from "#knowledge/project-index";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
@@ -134,6 +135,11 @@ Uso:
     cada turno), nunca el arnes por su cuenta.
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
+  nilo index [--project PATH] [--rebuild] [--max-files N] [--max-file-bytes N]
+    Construye o refresca el indice del proyecto en .Nilo/runtime/index: ficheros de git (o del arbol sin git),
+    lenguaje, tamano, fecha, sha256, simbolos, imports y encabezados. Nunca guarda contenido ni indexa .Nilo,
+    lo ignorado por .gitignore, binarios, ficheros de mas de 512 KB ni sensibles (.env, claves, credenciales).
+    Es derivado: toda consulta refresca antes lo que cambio y declara la edad del indice y sus limites.
   nilo status [--project PATH]
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
@@ -368,7 +374,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
 });
 
 function parseArgs(args) {
@@ -433,6 +439,7 @@ function parseArgs(args) {
     else if (arg === "--label") options.label = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
+    else if (arg === "--max-file-bytes") options.maxFileBytes = Number(args[++index]);
     else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
     else if (arg === "--response") options.response = args[++index];
     else if (arg === "--check-results") options.checkResults = args[++index];
@@ -886,6 +893,11 @@ export async function runCli(args) {
   if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }
   if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds })); return; }
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
+
+  if (command === "index") {
+    printJson(await buildProjectIndex({ project: options.project, rebuild: options.rebuild, maxFiles: options.maxFiles, maxFileBytes: options.maxFileBytes }));
+    return;
+  }
 
   if (command === "next") {
     printJson(await nextAction(options));

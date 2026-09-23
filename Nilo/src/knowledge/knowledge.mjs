@@ -32,7 +32,7 @@ function knowledgeRoot(project) { return join(project, ".Nilo", "knowledge"); }
 
 const SURVEY_EXTENSIONS = new Set([".md", ".txt", ".sql", ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", ".yml", ".yaml", ".toml", ".sh"]);
 const SURVEY_SKIP_DIRECTORIES = new Set([".git", ".svn", ".claude", ".codex", ".agents", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", ".output", "__pycache__", ".pytest_cache", ".venv", "venv", "storage", "uploads", "volumes"]);
-const SURVEY_SENSITIVE_NAMES = /(^|[._-])(\.env|id_rsa|id_ed25519|credentials?|secrets?|private[_-]?key|cookies?|tokens?)([._-]|$)/i;
+export const SURVEY_SENSITIVE_NAMES = /(^|[._-])(\.env|id_rsa|id_ed25519|credentials?|secrets?|private[_-]?key|cookies?|tokens?)([._-]|$)/i;
 const SURVEY_CATEGORIES = {
   identity_permissions: /\b(permission|permissions|permiso|permisos|role|roles|rol|auth|authz|rbac|zitadel|scope|scopes|tenant)\b/i,
   architecture: /\b(architecture|arquitectura|microservice|microservicio|service boundary|domain owner|dueño del dominio)\b/i,
@@ -67,7 +67,7 @@ function taskCategories(text) {
   return [...new Set(result)];
 }
 
-function containsSensitiveMaterial(text) {
+export function containsSensitiveMaterial(text) {
   return /-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text)
     || /\b(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*["']?[^\s"']{8,}/i.test(text)
     || /\b(?:postgres(?:ql)?|mysql|mongodb):\/\/[^\s/:]+:[^\s@]+@/i.test(text)

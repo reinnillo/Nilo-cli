@@ -75,6 +75,8 @@ export const FLOW_COMMANDS = Object.freeze([
   "storage:list", "storage:inspect", "usage:report", "logs:discover", "candidate:list",
   "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
   "work:verify", "git:identity:show",
+  // Índice del proyecto: derivado y descartable, sólo escribe .Nilo/runtime/index.
+  "index",
   // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
   "session:start", "delegation:add", "delegation:complete", "claim", "claim:planning", "heartbeat",
   "release", "history:record", "await:owner", "await:owner:resolve", "work:add", "work:place", "work:profile",
