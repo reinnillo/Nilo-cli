@@ -8,6 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
 import { mountScopeDeficits } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 const digest = "a".repeat(64);
 const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image: `harness-test@sha256:${digest}`,
@@ -547,4 +548,40 @@ test("el diagnóstico del runner reconoce las salidas literales de #44, #45 y #4
   assert.deepEqual(runnerDiagnostics({ argv: ["bun"], exit_code: 127, stderr: "executable file not found", enforcement: null }), []);
   assert.deepEqual(run(["npm", "test"], "EROFS: read-only file system, open '/workspace/x'", 0), []);
   assert.deepEqual(run(["npm", "test"], "AssertionError: expected read-only file system"), []);
+});
+
+test("configurar avisa si la imagen no trae el executable que declaran las units activas (#44)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-executables-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker executables" }));
+  const unit = { id: "RE-ORG-MENSAJE-DILUCION-001", title: "Mensaje de dilucion",
+    objective: { outcome: "La participacion muestra el mensaje de dilucion", non_goals: ["Tocar el backend"] },
+    scope: { read_paths: ["src/**"], write_paths: ["src/**"], forbidden_paths: [], max_files_changed: 3 },
+    contract: { inputs: ["La participacion"], outputs: ["El mensaje"], invariants: ["No cambia la API"], edge_cases: ["Participacion cero"] },
+    implementation_guidance: { required: ["Usar el componente existente"], forbidden: ["Dependencias nuevas"], references: ["src/app.tsx"] },
+    acceptance: { checks: ["El mensaje aparece con la dilucion"], test_command: "bun run test" } };
+  await addAuthorizedWorkItem({ project: root, id: unit.id, goal: "Mostrar el mensaje de dilucion de la participacion", kind: "code", codeUnit: unit,
+    risk: "low", readSet: unit.scope.read_paths, writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
+    tests: [unit.acceptance.test_command], assignedRole: "developer" });
+  const probes = [];
+  const invoke = (answer) => async (executable, args) => {
+    const now = new Date().toISOString();
+    if (args[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}|\n`, stderr: "", started_at: now, finished_at: now };
+    probes.push(args);
+    return { exit_code: answer, stdout: answer === 0 ? "/usr/local/bin/bun\n" : "", stderr: "", started_at: now, finished_at: now };
+  };
+  const missing = await configureDockerQualityRunner({ project: root, image: `node@sha256:${digest}`, invoke: invoke(1) });
+  assert.deepEqual(missing.verification.executables, [{ executable: "bun", units: [unit.id], resolved: false }]);
+  assert.match(missing.warnings[0], /^DOCKER-IMAGE-EXECUTABLE-MISSING: la imagen no trae bun, que declaran RE-ORG-MENSAJE-DILUCION-001/);
+  // Se pregunta aislado y con el nombre como argumento, nunca dentro del script.
+  const probe = probes[0];
+  assert.deepEqual(probe.slice(probe.indexOf("--entrypoint"), probe.indexOf("--entrypoint") + 2), ["--entrypoint", "sh"]);
+  assert.deepEqual(probe.slice(-4), ["-c", "command -v \"$1\"", "sh", "bun"]);
+  assert.equal(probe[probe.indexOf("--network") + 1], "none");
+  const present = await configureDockerQualityRunner({ project: root, image: `oven/bun@sha256:${digest}`, invoke: invoke(0) });
+  assert.equal(present.verification.executables[0].resolved, true);
+  assert.equal(present.warnings, undefined);
+  const noShell = await configureDockerQualityRunner({ project: root, image: `distroless@sha256:${digest}`, invoke: invoke(127) });
+  assert.equal(noShell.verification.executables[0].resolved, null);
+  assert.match(noShell.warnings[0], /^DOCKER-IMAGE-EXECUTABLE-UNVERIFIED: .*sin sh/);
 });

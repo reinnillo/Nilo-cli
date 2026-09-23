@@ -682,6 +682,45 @@ async function normalizeExtraMounts(root, entries = []) {
 }
 
 /**
+ * ¿Trae la imagen los executables que las units activas declaran? (#44)
+ *
+ * Una imagen `node:*` sin `bun` para una unit con `bun run test` sólo se
+ * descubría al auditar, gastando rondas. Aquí se pregunta a la imagen con el
+ * mismo aislamiento que la ejecución real, y el nombre va como argumento de
+ * `sh`, nunca interpolado en el script. Sin `sh` en la imagen no se puede
+ * saber: `resolved: null`, y se dice.
+ */
+async function imageExecutables(root, docker, invoke) {
+  const units = new Map();
+  for (const item of await listWorkItems(root)) {
+    if (item.status === "DONE") continue;
+    const command = item.code_unit?.acceptance?.test_command;
+    if (!command) continue;
+    let executable;
+    try { executable = containerExecutable({ requested_executable: parseCommand(command).executable }); } catch { continue; }
+    units.set(executable, [...(units.get(executable) ?? []), item.id]);
+  }
+  const results = [];
+  for (const [executable, ids] of [...units].sort(([left], [right]) => left.localeCompare(right))) {
+    const probe = await invoke(docker.executable ?? "docker", ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+      "--security-opt", "no-new-privileges", "--user", docker.user, "--entrypoint", "sh", docker.image,
+      "-c", "command -v \"$1\"", "sh", executable], {});
+    // `command -v` sale con 1 si no lo encuentra; cualquier otra cosa (sin sh,
+    // un error de Docker) deja la pregunta sin respuesta.
+    results.push({ executable, units: ids, resolved: probe.exit_code === 0 ? true : probe.exit_code === 1 ? false : null });
+  }
+  return results;
+}
+
+function executableWarnings(executables) {
+  return executables.filter((entry) => entry.resolved !== true).map((entry) => entry.resolved === false
+    ? `DOCKER-IMAGE-EXECUTABLE-MISSING: la imagen no trae ${entry.executable}, que declaran ${entry.units.join(", ")}; `
+      + "su aceptación fallará en el runner. Registra una imagen que lo incluya."
+    : `DOCKER-IMAGE-EXECUTABLE-UNVERIFIED: no se pudo comprobar ${entry.executable} (${entry.units.join(", ")}) en la imagen; `
+      + "sin sh en ella no hay forma de preguntarlo.");
+}
+
+/**
  * Rutas del proyecto que el contenedor puede escribir en un tmpfs vacío (W3).
  * Son relativas, sin `..` y nunca el proyecto entero: un tmpfs en /workspace
  * ocultaría el candidato. No se exige que existan: el punto de montaje se crea
@@ -740,6 +779,7 @@ export async function configureDockerQualityRunner({ project = ".", image, extra
     throw new Error(`DOCKER-RUNNER-CAPABILITY-INCOMPLETE: la configuración no acredita ${missing.join(", ")}, `
       + "así que la ejecución local seguiría exigiendo autoridad externa.");
   }
+  const executables = await imageExecutables(root, docker, invoke);
   const path = harnessPaths(root).config;
   const result = { status: apply ? "configured" : "preview", path, runner: { name: "docker", image: docker.image,
     user: docker.user, workspace_read_only: docker.workspace_read_only, rootfs_read_only: docker.rootfs_read_only,
@@ -749,7 +789,8 @@ export async function configureDockerQualityRunner({ project = ".", image, extra
       capabilities, isolation_verified: true,
       // Un image id sólo existe en esta máquina: otro checkout tiene que repetir
       // el registro. Decirlo aquí evita descubrirlo al auditar en otra parte.
-      portable: resolved.portable },
+      portable: resolved.portable, executables },
+    ...(executableWarnings(executables).length ? { warnings: executableWarnings(executables) } : {}),
   };
   if (apply) await writeJsonAtomic(path, next);
   return result;
