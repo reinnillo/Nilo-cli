@@ -86,7 +86,21 @@ function grantOrExplainedRefusal(envelope, authority, kind, runner) {
   }
 }
 
-export async function authorizeOperation({ root, governanceRoot = root, executionRoot = root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate }) {
+/**
+ * Un servicio de prueba con lease sólo es alcanzable por la red interna que el
+ * runner monta para él, y sus credenciales vienen del lease: el aislamiento lo
+ * sigue imponiendo el runner. Lo que no hace es concederse solo: la red
+ * allowlist exige que alguien la haya aprobado (una persona o una regla
+ * permanente del propietario), y el carril efímero sin aprobación nunca entra.
+ */
+function isolatedTestService(operation, runner, approved) {
+  return approved === true && runner?.name === "docker" && runner?.enforces_network === true && runner?.isolates_credentials === true
+    && runner?.confines_workspace === true && operation.network_policy === "allowlist" && Boolean(operation.test_service)
+    && JSON.stringify(operation.network_allowlist ?? []) === JSON.stringify(["postgres:5432"])
+    && !(operation.environment_allowlist ?? []).length;
+}
+
+export async function authorizeOperation({ root, governanceRoot = root, executionRoot = root, workItemId, claimId, owner, operation, runner, envelope, authority, candidate, approved = false }) {
   const { claim } = await requireExecutionClaim(governanceRoot, workItemId, { claimId, owner });
   if (!(operation.external_mounts?.length)) await confinedPath(executionRoot, operation.cwd);
   const kind = operation.execution_class ?? "sensitive";
@@ -108,6 +122,10 @@ export async function authorizeOperation({ root, governanceRoot = root, executio
   if (kind === "local" && runner?.enforces_network === true && runner?.isolates_credentials === true && runner?.confines_workspace === true && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist.length) {
     return { mode: "unit-local-isolated", claim_id: claim.claim_id, human_authenticated: false,
       network_enforced: true, enforcement_verified: true };
+  }
+  if (kind === "local" && isolatedTestService(operation, runner, approved)) {
+    return { mode: "unit-local-isolated", claim_id: claim.claim_id, human_authenticated: false,
+      network_enforced: true, enforcement_verified: true, network: "test-service" };
   }
   const grant = grantOrExplainedRefusal(envelope, authority, kind, runner);
   if (grant.project !== governanceRoot || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");

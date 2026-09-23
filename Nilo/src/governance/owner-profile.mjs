@@ -44,12 +44,60 @@ const FIELDS = Object.freeze({
 });
 const RESERVED_FIELDS = new Set(["schema_version", "signing_public_key"]);
 
-/** Validadores adicionales de campo, registrados por los módulos que los usan (aprobaciones, cuentas Git). */
-const FIELD_VALIDATORS = new Map();
+/**
+ * Aprobaciones permanentes del proyecto: reglas cerradas que Nilo evalúa por
+ * código, nunca por interpretación. Una regla sólo puede cubrir ejecución
+ * local, con red cerrada o con destinos concretos, y hasta un riesgo acotado.
+ * Lo que la regla no puede declarar se rechaza al escribirla, no al usarla.
+ */
+const RISK_ORDER = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"]);
+const STANDING_MAX_RISKS = new Set(["docs", "low", "medium", "high"]);
+const STANDING_NETWORKS = new Set(["deny", "loopback", "allowlist"]);
+const STANDING_COMMANDS = new Set(["acceptance", "required-validations"]);
+const STANDING_FIELDS = new Set(["id", "execution_class", "network", "network_allowlist", "environment_allowlist", "max_risk", "commands", "reason"]);
+const HOST_PORT = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}:[0-9]{1,5}$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
-export function registerOwnerFieldValidator(scope, field, validate) {
-  FIELD_VALIDATORS.set(`${scope}:${field}`, validate);
+export function validateStandingApprovals(value) {
+  if (!Array.isArray(value)) throw new Error("OWNER-STANDING-APPROVAL-INVALID: standing_approvals debe ser una lista de reglas");
+  const ids = new Set();
+  value.forEach((rule, index) => {
+    const at = `standing_approvals[${index}]`;
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at} debe ser un objeto`);
+    for (const key of Object.keys(rule)) if (!STANDING_FIELDS.has(key)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.${key} no existe`);
+    if (typeof rule.id !== "string" || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(rule.id)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.id debe ser 2-64 caracteres en minúsculas`);
+    if (ids.has(rule.id)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.id repetido: ${rule.id}`);
+    ids.add(rule.id);
+    // Por código, nunca: una regla no sustituye la aprobación de lo sensible,
+    // de un release ni de la red abierta. Se rechaza con su nombre.
+    if (rule.execution_class !== "local") {
+      throw new Error(`OWNER-STANDING-APPROVAL-FORBIDDEN: ${at}.execution_class ${JSON.stringify(rule.execution_class)}: sólo local; sensitive, operational y release siguen pidiendo aprobación humana`);
+    }
+    if (!STANDING_NETWORKS.has(rule.network)) {
+      throw new Error(`OWNER-STANDING-APPROVAL-FORBIDDEN: ${at}.network ${JSON.stringify(rule.network)}: sólo deny, loopback o allowlist; unrestricted sigue pidiendo aprobación humana`);
+    }
+    const hosts = rule.network_allowlist ?? [];
+    if (!Array.isArray(hosts) || hosts.some((host) => typeof host !== "string" || !HOST_PORT.test(host))) {
+      throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.network_allowlist admite sólo destinos concretos HOST:PUERTO, sin comodines`);
+    }
+    if (rule.network === "allowlist" && !hosts.length) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.network allowlist exige network_allowlist`);
+    if (rule.network !== "allowlist" && hosts.length) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.network_allowlist sólo va con network allowlist`);
+    const names = rule.environment_allowlist ?? [];
+    if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || !ENV_NAME.test(name))) {
+      throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.environment_allowlist admite sólo nombres concretos de variables`);
+    }
+    if (!STANDING_MAX_RISKS.has(rule.max_risk)) {
+      throw new Error(`OWNER-STANDING-APPROVAL-FORBIDDEN: ${at}.max_risk ${JSON.stringify(rule.max_risk)}: una regla cubre hasta high; critical y l5 piden aprobación humana`);
+    }
+    if (!STANDING_COMMANDS.has(rule.commands)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.commands debe ser acceptance o required-validations`);
+  });
+  return value;
 }
+
+/** Validadores de campo con reglas propias, además de los campos admitidos y la ausencia de secretos. */
+const FIELD_VALIDATORS = new Map([
+  ["project:standing_approvals", validateStandingApprovals],
+]);
 
 export function ownerHome(environment = process.env) {
   return resolve(environment.NILO_HOME?.trim() || join(homedir(), ".nilo"));
@@ -393,4 +441,33 @@ export async function ownerProfileBlockers(project = ".") {
     blockers.push({ code: warning.split(":")[0], detail: warning, command: "nilo owner:show", owner_decision: true });
   }
   return blockers;
+}
+
+/**
+ * La regla permanente que cubre esta operación, o null.
+ *
+ * Se evalúa por código contra el perfil confirmado: con el perfil en deriva o
+ * un alias desconocido no hay reglas. Nunca cubre otra clase que `local`, ni
+ * red `unrestricted`, ni una unit de riesgo mayor que el de la regla; y los
+ * destinos de red y las variables de entorno de la operación tienen que estar
+ * todos en la regla. `commandKind` dice qué operación es: la aceptación de la
+ * unit o una validación requerida de su Quality Plan.
+ */
+export function matchStandingApproval(profile, { operation, item, commandKind }) {
+  if (!profile?.standing_approvals_active || !operation) return null;
+  if (operation.execution_class !== "local" || operation.network_policy === "unrestricted") return null;
+  const risk = RISK_ORDER.indexOf(item?.risk);
+  if (risk === -1) return null;
+  return profile.effective.standing_approvals.find((rule) => rule.commands === commandKind
+    && rule.execution_class === "local"
+    && RISK_ORDER.indexOf(rule.max_risk) >= risk
+    && rule.network === operation.network_policy
+    && (operation.network_allowlist ?? []).every((host) => (rule.network_allowlist ?? []).includes(host))
+    && (operation.environment_allowlist ?? []).every((name) => (rule.environment_allowlist ?? []).includes(name))) ?? null;
+}
+
+/** Aprobador de una regla permanente: `policy:<regla>@<sha del perfil del proyecto>`. */
+export function standingApprover(profile, rule) {
+  const hash = profile.project.sha256;
+  return { id: `policy:${rule.id}@${hash.slice(0, 12)}`, source: "standing-approval", rule_id: rule.id, profile_sha256: hash };
 }

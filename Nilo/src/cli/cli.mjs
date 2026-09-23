@@ -85,6 +85,10 @@ Uso:
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
     Con perfil, --approved-by y --corrected-by se pueden omitir: toman el id del propietario y la
     aprobacion registra su origen (approver.source: flag|owner-profile).
+    Aprobaciones permanentes: --scope project --field standing_approvals --value '[{"id":"pg",
+    "execution_class":"local","network":"allowlist","network_allowlist":["postgres:5432"],
+    "max_risk":"medium","commands":"acceptance"}]'. execution:plan crea la aprobacion de lo que encaja,
+    firmada por policy:<regla>@<sha>; nunca cubren sensitive, release, unrestricted ni critical/l5.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente

@@ -8,7 +8,7 @@
     "approved_by": { "type": "string", "minLength": 1 }, "approved_at": { "type": "string", "format": "date-time" },
     "approver": { "type": "object", "required": ["id", "source"], "properties": { "id": { "type": "string", "minLength": 1 },
       "source": { "enum": ["flag", "owner-profile", "unit-policy", "standing-approval"] }, "profile_sha256": { "type": ["string", "null"] },
-      "profile_owner": { "type": "string" }, "rule_id": { "type": "string" } } },
+      "profile_owner": { "type": "string" }, "rule_id": { "type": "string" }, "rule_ids": { "type": "array", "items": { "type": "string" } } } },
     "expires_at": { "type": "string", "format": "date-time" }, "single_use": { "const": true },
     "status": { "enum": ["APPROVED", "RESERVED", "EXECUTING", "CONSUMED", "FAILED_UNCERTAIN"] }, "used_at": { "type": ["string", "null"], "format": "date-time" },
     "run_id": { "type": ["string", "null"] }, "reserved_at": { "type": "string", "format": "date-time" },
