@@ -8,7 +8,7 @@ import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
-import { applyGitIdentity, gitCredential, showGitIdentity } from "#install/git-identity";
+import { applyGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -112,6 +112,12 @@ Uso:
     Nunca ejecuta gh auth switch. Si gh no tiene sesion para ese login, dice que ejecutar (! gh auth login).
   nilo git:credential --login LOGIN --action get|store|erase
     Helper de credencial que instala git:identity:apply; lo invoca Git, no el agente.
+  nilo git:hooks:install [--project PATH] [--apply]
+    Opt-in: instala pre-commit y pre-push donde Git los busca (core.hooksPath si existe, como husky) y
+    encadena el hook que ya hubiera, sin sustituirlo. Bloquean un commit o un push cuyo autor, committer o
+    credencial no es la cuenta del repo, con el comando que lo arregla. Sin perfil no bloquean nada.
+  nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--project PATH]
+    La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
@@ -374,6 +380,7 @@ function parseArgs(args) {
     else if (arg === "--field") options.field = args[++index];
     else if (arg === "--from") options.from = args[++index];
     else if (arg === "--login") options.login = args[++index];
+    else if (arg === "--hook") options.hook = args[++index];
     else if (arg === "--supersedes") options.supersedes = args[++index];
     else if (arg === "--start") options.start = args[++index];
     else if (arg === "--end") options.end = args[++index];
@@ -836,6 +843,19 @@ export async function runCli(args) {
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
   if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
   if (command === "git:identity:apply") { printJson(await applyGitIdentity(options)); return; }
+  if (command === "git:hooks:install") { printJson(await installGitHooks(options)); return; }
+  if (command === "git:identity:guard") {
+    let stdin = "";
+    if (options.hook === "pre-push") for await (const chunk of process.stdin) stdin += chunk;
+    const verdict = await guardGitIdentity({ project: options.project, hook: options.hook, stdin, command: options.command ?? "" });
+    // El hook de Claude lee el veredicto; los de Git sólo miran el código de salida.
+    if (options.hook === "claude") printJson(verdict);
+    if (!verdict.ok) {
+      process.stderr.write(`ERROR: GIT-IDENTITY-MISMATCH: ${verdict.reasons.join("; ")}. Arréglalo con ${verdict.fix}\n`);
+      process.exitCode = EXIT_CODES.gate;
+    }
+    return;
+  }
   // Protocolo de helper de Git: la salida son pares clave=valor, no JSON.
   if (command === "git:credential") { await gitCredential({ login: options.login, action: options.action }); return; }
   if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }

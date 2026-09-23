@@ -23,7 +23,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -39,11 +39,14 @@ const EVENTS = Object.freeze([
   { event: "UserPromptSubmit", handler: "context" },
   { event: "PreCompact", handler: "context" },
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit" },
+  // Identidad Git (G3): antes de git commit, git push y gh.
+  { event: "PreToolUse", handler: "git", matcher: "Bash" },
 ]);
 
 const HANDLERS = Object.freeze({
   context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs" },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
+  git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
 });
 
 /**
@@ -109,7 +112,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   // autorizar su escritura por adelantado anularía el único gate que lo protege.
   "owner:show", "owner:set", "owner:key:init", "owner:sign", "owner:revoke",
   // Escribe en .git/config del propietario: la cuenta de cada repo la decide él.
-  "git:identity:apply",
+  "git:identity:apply", "git:hooks:install",
 ]);
 
 /**
@@ -118,7 +121,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
  * Se declaran para que ningún comando quede sin clasificar por olvido, que es
  * como una lista escrita a mano se desincroniza de la CLI.
  */
-export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential"]);
+export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential", "git:identity:guard"]);
 
 /** Prefijo exacto y prefijo con argumentos: el proveedor distingue las dos formas. */
 function permissionRules() {
@@ -153,11 +156,12 @@ export async function syncClaudeHooks({ project = ".", apply = false } = {}) {
 
   const current = (await exists(settingsPath)) ? await readJson(settingsPath) : {};
   const hooks = { ...(current.hooks ?? {}) };
-  for (const { event, handler, matcher } of EVENTS) {
-    // Se conservan los hooks del propietario y se reemplaza sólo el de Nilo, para
-    // que un segundo sync no acumule copias.
+  // Se conservan los hooks del propietario y se reemplazan sólo los de Nilo,
+  // para que un segundo sync no acumule copias. Un evento puede llevar varios
+  // de Nilo (PreToolUse: escritura y Git), así que se agrupan por evento.
+  for (const event of new Set(EVENTS.map((entry) => entry.event))) {
     const others = (hooks[event] ?? []).filter((entry) => !isNiloHook(entry));
-    hooks[event] = [...others, hookEntry(handlers[handler].path, matcher)];
+    hooks[event] = [...others, ...EVENTS.filter((entry) => entry.event === event).map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher))];
   }
   // Las reglas del propietario se conservan tal cual y las de Nilo no se
   // duplican: este sync se ejecuta más de una vez sobre el mismo settings.json.

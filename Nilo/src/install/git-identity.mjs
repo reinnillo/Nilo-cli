@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,9 +82,10 @@ export async function resolveGitAccount(project = ".") {
   const profile = await loadOwnerProfile(root);
   const accounts = profile.effective.accounts ?? {};
   const rules = profile.effective.rules ?? [];
+  // Sin cuentas no se consulta nada más: next lo pregunta en cada turno.
+  if (!Object.keys(accounts).length) return { root, remotes: [], status: "no-profile", account: null, alias: null, reason: "el perfil de usuario no declara cuentas Git" };
   const remotes = repositoryRemotes(root);
   const base = { root, remotes };
-  if (!Object.keys(accounts).length) return { ...base, status: "no-profile", account: null, alias: null, reason: "el perfil de usuario no declara cuentas Git" };
   const pick = (alias, reason, extra = {}) => ({ ...base, status: "resolved", alias, account: accounts[alias], reason, ...extra });
   const pinned = profile.effective.git_account;
   if (pinned) {
@@ -255,4 +257,138 @@ export async function gitCredential({ login, action, output = process.stdout } =
   if (!token) return { action, provided: false };
   output.write(`username=${login}\npassword=${token}\n`);
   return { action, provided: true };
+}
+
+const ZERO = /^0+$/;
+
+function authorIdent(root) {
+  const ident = git(root, ["var", "GIT_AUTHOR_IDENT"], { optional: true }) ?? "";
+  const match = /^(.*) <([^>]*)>/.exec(ident);
+  return match ? { name: match[1], email: match[2] } : null;
+}
+
+function sameIdentity(account, name, email) {
+  return (email ?? "").toLowerCase() === account.email.toLowerCase() && name === account.name;
+}
+
+/** Commits que saldrían con un push y cuyo autor o committer no es la cuenta. */
+function foreignCommits(root, account, range) {
+  const output = git(root, ["log", "--format=%H%x09%an%x09%ae%x09%cn%x09%ce", ...range], { optional: true }) ?? "";
+  return output.split(/\r?\n/).filter(Boolean).map((line) => {
+    const [sha, authorName, authorEmail, committerName, committerEmail] = line.split("\t");
+    return { sha, author: `${authorName} <${authorEmail}>`, committer: `${committerName} <${committerEmail}>`,
+      ok: sameIdentity(account, authorName, authorEmail) && sameIdentity(account, committerName, committerEmail) };
+  }).filter((commit) => !commit.ok).map(({ ok, ...commit }) => commit);
+}
+
+function unpublishedRange(root) {
+  const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { optional: true });
+  return upstream ? [`${upstream}..HEAD`] : ["HEAD", "--not", "--remotes"];
+}
+
+/**
+ * Guarda de identidad (G3): lo que `pre-commit`, `pre-push` y el hook de Claude
+ * comprueban antes de que salga algo con la cuenta equivocada. Sin cuentas en
+ * el perfil, o sin una cuenta resuelta para el repo, no bloquea nada.
+ */
+export async function guardGitIdentity({ project = ".", hook, stdin = "", command = "" } = {}) {
+  const resolution = await resolveGitAccount(project);
+  if (resolution.status !== "resolved") {
+    return { ok: true, hook, status: resolution.status, reason: resolution.reason, blocked: [] };
+  }
+  const { root, account } = resolution;
+  const reasons = [];
+  const effective = effectiveGitIdentity(root);
+  const checksCommit = hook === "pre-commit" || (hook === "claude" && /\bgit\b[^;&|]*\bcommit\b/.test(command));
+  const checksPush = hook === "pre-push" || (hook === "claude" && /\bgit\b[^;&|]*\bpush\b/.test(command));
+  const checksGh = hook === "claude" && /(?:^|[\s;&|(])gh\s/.test(command);
+  if (checksCommit) {
+    const author = authorIdent(root);
+    if (!author || !sameIdentity(account, author.name, author.email)) {
+      reasons.push(`el autor efectivo es ${author ? `${author.name} <${author.email}>` : "desconocido"} y la cuenta del repo es ${account.name} <${account.email}>`);
+    }
+  }
+  if (checksPush) {
+    const ranges = hook === "pre-push"
+      ? String(stdin).split(/\r?\n/).map((line) => line.trim().split(/\s+/)).filter((parts) => parts.length === 4 && !ZERO.test(parts[1]))
+        .map(([, local, , remote]) => (ZERO.test(remote) ? [local, "--not", "--remotes"] : [`${remote}..${local}`]))
+      : [unpublishedRange(root)];
+    const foreign = ranges.flatMap((range) => foreignCommits(root, account, range));
+    if (foreign.length) reasons.push(`${foreign.length} commit(s) sin publicar no son de ${account.name} <${account.email}>: ${foreign.slice(0, 3).map((entry) => entry.sha.slice(0, 7)).join(", ")}; corrígelos con nilo git:identity:check --apply`);
+    if ((account.transport ?? "https") === "https") {
+      const helpers = effective.credential_helpers.filter((entry) => entry.scope === "local").map((entry) => entry.value);
+      if (effective.credential_username?.value !== account.login || !helpers.some((value) => value.includes(`--login ${account.login} `))) {
+        reasons.push(`la credencial de https://github.com no está atada a ${account.login}: el push usaría la cuenta activa de gh o del sistema`);
+      }
+    }
+  }
+  if (checksGh) {
+    const active = await runGh(["config", "get", "-h", "github.com", "user"], { cwd: root });
+    const login = active.ok ? active.stdout.trim() : null;
+    if (login && login !== account.login && !/\bGH_TOKEN=/.test(command)) {
+      reasons.push(`gh usaría la cuenta activa ${login} y la del repo es ${account.login}: antepón GH_TOKEN="$(gh auth token --user ${account.login})"`);
+    }
+  }
+  const ok = reasons.length === 0;
+  return { ok, hook, status: "resolved", account: resolution.alias, login: account.login, reasons,
+    ...(ok ? {} : { fix: "nilo git:identity:apply --apply" }) };
+}
+
+const HOOK_MARKER = "nilo-git-identity-guard";
+
+function hookScript(name) {
+  const node = process.execPath.replaceAll("\\", "/");
+  const cli = cliEntry().replaceAll("\\", "/");
+  return [
+    "#!/bin/sh",
+    `# ${HOOK_MARKER}: generado por nilo git:hooks:install. Comprueba que lo que sale es de la cuenta del repo`,
+    "# y después ejecuta el hook que ya había, conservado como <hook>.nilo-chained.",
+    'input=""',
+    ...(name === "pre-push" ? ['input="$(cat)"'] : []),
+    `printf '%s\n' "$input" | "${node}" "${cli}" git:identity:guard --hook ${name} --project "$(git rev-parse --show-toplevel)" || exit 1`,
+    'chained="$0.nilo-chained"',
+    'if [ -f "$chained" ]; then',
+    `  printf '%s\n' "$input" | "$chained" "$@"`,
+    "  exit $?",
+    "fi",
+    "exit 0",
+    "",
+  ].join("\n");
+}
+
+/**
+ * `git:hooks:install` (opt-in): instala `pre-commit` y `pre-push` donde Git los
+ * busca —`core.hooksPath` si lo hay, como el de husky— y encadena el hook que
+ * ya existiera, sin sustituirlo.
+ */
+export async function installGitHooks({ project = ".", apply = false } = {}) {
+  const root = await resolveProject(project);
+  const directory = resolve(root, git(root, ["rev-parse", "--git-path", "hooks"]));
+  const plan = [];
+  for (const name of ["pre-commit", "pre-push"]) {
+    const path = resolve(directory, name);
+    const current = await readFile(path, "utf8").catch(() => null);
+    const ours = current?.includes(HOOK_MARKER) ?? false;
+    plan.push({ hook: name, path, chains: current !== null && !ours ? `${path}.nilo-chained` : (ours ? "(ya instalado)" : null) });
+    if (!apply) continue;
+    await mkdir(directory, { recursive: true });
+    if (current !== null && !ours) await rename(path, `${path}.nilo-chained`);
+    await writeFile(path, hookScript(name), "utf8");
+    await chmod(path, 0o755).catch(() => {});
+  }
+  return { status: apply ? "installed" : "preview", project: root, hooks_directory: directory, hooks: plan };
+}
+
+/** Bloqueos de identidad que publican `next` y `session:start`. Sin cuentas, ninguno. */
+export async function gitIdentityBlockers(project = ".") {
+  const resolution = await resolveGitAccount(project).catch(() => null);
+  if (!resolution || resolution.status === "no-profile") return [];
+  if (resolution.status !== "resolved") {
+    return [{ code: "GIT-IDENTITY-UNASSIGNED", detail: resolution.reason, command: "nilo git:identity:show", owner_decision: true }];
+  }
+  const mismatches = identityMismatches(resolution.account, effectiveGitIdentity(resolution.root));
+  if (!mismatches.length) return [];
+  return [{ code: "GIT-IDENTITY-MISMATCH", account: resolution.alias,
+    detail: `el repo espera ${resolution.account.login} (${resolution.reason}) y está configurado distinto: ${mismatches.map((entry) => `${entry.key}=${entry.observed ?? "sin valor"}`).join(", ")}`,
+    command: "nilo git:identity:apply --apply", owner_decision: true }];
 }

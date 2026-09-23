@@ -35,6 +35,7 @@ import { getWorkItem } from "#work/work-items";
 import { readHistory } from "#work/history";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { VERSION } from "#core/version";
+import { resolveGitAccount, runGh } from "#install/git-identity";
 
 const KINDS = new Set(["bug", "regression", "proposal", "question"]);
 /** Suficiente para un stack trace o una salida de `validate`; no para un log entero. */
@@ -211,12 +212,27 @@ function githubRepository(remote) {
   return `${match[1]}/${match[2]}`;
 }
 
-function command(executable, args, cwd) {
+function command(executable, args, cwd, env = process.env) {
+  // gh pasa por el mismo lanzador que la identidad Git: respeta NILO_GH_PATH.
+  if (executable === "gh") return runGh(args, { cwd, env });
   return new Promise((resolveRun) => {
-    const child = execFile(executable, args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 },
+    const child = execFile(executable, args, { cwd, env, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 },
       (error, stdout, stderr) => resolveRun({ ok: !error, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") }));
     child.once("error", () => {});
   });
+}
+
+/** El GH_TOKEN de la cuenta del repo, pedido a gh para ese login; nunca se guarda ni se imprime. */
+async function repositoryGhIdentity(root, runner) {
+  const resolution = await resolveGitAccount(root).catch(() => null);
+  if (resolution?.status !== "resolved") return { login: null, env: process.env };
+  const login = resolution.account.login;
+  const token = await runner("gh", ["auth", "token", "--user", login], root);
+  if (!token?.ok || !token.stdout.trim()) {
+    throw new Error("FEEDBACK-GITHUB-AUTH-REQUIRED: gh no tiene sesión para " + login
+      + ", la cuenta de este repo; el propietario la abre con ! gh auth login");
+  }
+  return { login, env: { ...process.env, GH_TOKEN: token.stdout.trim() } };
 }
 
 async function consumerRepository(root, runner) {
@@ -251,19 +267,23 @@ export async function publishFeedback({ project = ".", id, runner = command } = 
   if (report?.id !== id || report?.trust?.classification !== "UNTRUSTED") throw new Error("FEEDBACK-DRAFT-INVALID");
 
   const consumer = await consumerRepository(root, runner);
-  const auth = await runner("gh", ["auth", "status", "--hostname", "github.com"], root);
+  // G3: gh sale con la cuenta dueña del repo, no con la que esté activa en la
+  // máquina. Sin cuentas en el perfil, gh usa su sesión como siempre.
+  const identity = await repositoryGhIdentity(root, runner);
+  const auth = await runner("gh", ["auth", "status", "--hostname", "github.com"], root, identity.env);
   if (!auth?.ok) throw new Error("FEEDBACK-GITHUB-AUTH-REQUIRED");
   const body = publicationBody(report, consumer);
   const created = await runner("gh", ["issue", "create", "--repo", FEEDBACK_REPOSITORY, "--title", report.title,
-    "--body", body], root);
+    "--body", body], root, identity.env);
   if (!created?.ok) throw publishFailure(created?.stderr);
   const url = created.stdout.trim().split(/\s+/).find((value) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+\/?$/.test(value));
   if (!url) throw new Error("FEEDBACK-PUBLISH-RECEIPT-INVALID");
   // El feedback ya existe; un tracker sin este label no puede convertir un envío
   // válido en fallo. Tampoco exponemos el stderr: el recibo no necesita esa señal.
-  await runner("gh", ["issue", "edit", url, "--add-label", FEEDBACK_LABEL], root);
+  await runner("gh", ["issue", "edit", url, "--add-label", FEEDBACK_LABEL], root, identity.env);
   const receipt = { schema_version: "1.0.0", id, status: "PUBLISHED", published_at: new Date().toISOString(),
-    repository: FEEDBACK_REPOSITORY, consumer_repository: consumer, issue_url: url, body_sha256: sha256(body) };
+    repository: FEEDBACK_REPOSITORY, consumer_repository: consumer, issue_url: url, body_sha256: sha256(body),
+    published_as: identity.login };
   await writeJsonAtomic(receiptPath, receipt);
   return { id, status: "PUBLISHED", receipt: receiptPath, issue_url: url, consumer_repository: consumer, duplicate: false };
 }

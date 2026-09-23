@@ -1,13 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { resolveProject } from "#core/paths";
 import { setOwnerProfile } from "#governance/owner-profile";
-import { applyGitIdentity, normalizeRemote, resolveGitAccount, showGitIdentity } from "#install/git-identity";
+import { applyGitIdentity, gitIdentityBlockers, guardGitIdentity, installGitHooks, normalizeRemote, resolveGitAccount, showGitIdentity } from "#install/git-identity";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { syncClaudeHooks } from "#agents/hooks";
+import { startAgentSession } from "#agents/agents";
+import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 const FAKE_GH = fileURLToPath(new URL("./support/fake-gh.mjs", import.meta.url));
 
@@ -171,4 +176,88 @@ test("sin sesión de gh para la cuenta del repo no se escribe el helper y se dic
   const personal = await repo(parent, "personal/diario", { origin: "git@github.com:alex/diario.git" });
   await applyGitIdentity({ project: personal, apply: true });
   assert.match(localValues(personal, "core.sshCommand")[0], /^ssh -i ".*\/\.ssh\/id_personal" -o IdentitiesOnly=yes$/);
+});
+
+// G3: guardas para cuando se olvida.
+test("un commit con el autor equivocado se bloquea con el comando de arreglo, y tras apply pasa", async (t) => {
+  const { root } = await repoConGlobalAjeno(t);
+  const installed = await installGitHooks({ project: root, apply: true });
+  assert.deepEqual(installed.hooks.map((entry) => entry.hook), ["pre-commit", "pre-push"]);
+  await writeFile(join(root, "a.md"), "a\n", "utf8");
+  gitIn(root, ["add", "a.md"]);
+  assert.throws(() => gitIn(root, ["commit", "-q", "-m", "con la cuenta equivocada"]), (error) => {
+    assert.match(String(error.stderr), /GIT-IDENTITY-MISMATCH: el autor efectivo es Alex Personal <alex@personal\.invalid>/);
+    assert.match(String(error.stderr), /nilo git:identity:apply --apply/);
+    return true;
+  });
+  await applyGitIdentity({ project: root, apply: true });
+  gitIn(root, ["commit", "-q", "-m", "con la cuenta del repo"]);
+  assert.equal(gitIn(root, ["log", "-1", "--format=%ae"]).trim(), "alex@work.invalid");
+});
+
+test("un core.hooksPath existente (como husky) sigue ejecutándose, encadenado", async (t) => {
+  const { root } = await repoConGlobalAjeno(t);
+  await mkdir(join(root, ".hooks"), { recursive: true });
+  await writeFile(join(root, ".hooks", "pre-commit"), "#!/bin/sh\necho encadenado > \"$(git rev-parse --show-toplevel)/encadenado.txt\"\n", { encoding: "utf8", mode: 0o755 });
+  gitIn(root, ["config", "--local", "core.hooksPath", ".hooks"]);
+  const installed = await installGitHooks({ project: root, apply: true });
+  assert.match(installed.hooks[0].chains, /pre-commit\.nilo-chained$/);
+  await applyGitIdentity({ project: root, apply: true });
+  await writeFile(join(root, "b.md"), "b\n", "utf8");
+  gitIn(root, ["add", "b.md"]); gitIn(root, ["commit", "-q", "-m", "b"]);
+  assert.equal((await readFile(join(root, "encadenado.txt"), "utf8")).trim(), "encadenado");
+  // Reinstalar no encadena el propio hook sobre sí mismo.
+  assert.equal((await installGitHooks({ project: root, apply: true })).hooks[0].chains, "(ya instalado)");
+});
+
+test("el hook de Claude deniega git push con la cuenta equivocada y calla con la del repo", async (t) => {
+  const { root } = await repoConGlobalAjeno(t);
+  await syncClaudeHooks({ project: root, apply: true });
+  const handler = join(root, ".Nilo", "hooks", "claude-git-guard.mjs");
+  const run = (command) => new Promise((resolveRun) => {
+    const child = execFile(process.execPath, [handler], { cwd: root, env: process.env }, (error, stdout) => resolveRun({ error, stdout }));
+    child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", cwd: root, tool_input: { command } }));
+  });
+  const denied = await run("git push origin main");
+  assert.equal(denied.error, null, "un hook nunca rompe la sesión");
+  const decision = JSON.parse(denied.stdout).hookSpecificOutput;
+  assert.equal(decision.permissionDecision, "deny");
+  assert.match(decision.permissionDecisionReason, /credencial de https:\/\/github\.com no está atada a alex-work/);
+  assert.match(decision.permissionDecisionReason, /nilo git:identity:apply --apply/);
+  assert.equal((await run("ls -la")).stdout, "", "lo que no es git commit, git push ni gh no se evalúa");
+  await applyGitIdentity({ project: root, apply: true });
+  assert.equal((await run("git push origin main")).stdout, "");
+});
+
+test("sin perfil las guardas no bloquean nada; con él, next y session:start publican el desajuste", async (t) => {
+  const { parent, root } = await repoConGlobalAjeno(t);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Identidad" }));
+  const blockers = (await nextAction({ project: root })).blockers.filter((entry) => entry.code.startsWith("GIT-IDENTITY"));
+  assert.deepEqual(blockers.map((entry) => [entry.code, entry.command]), [["GIT-IDENTITY-MISMATCH", "nilo git:identity:apply --apply"]]);
+  const session = await startAgentSession({ project: root, provider: "codex" });
+  assert.equal(session.blockers[0].code, "GIT-IDENTITY-MISMATCH");
+  await applyGitIdentity({ project: root, apply: true });
+  assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code.startsWith("GIT-IDENTITY")), false);
+
+  process.env.NILO_HOME = join(parent, "sin-perfil");
+  gitIn(root, ["config", "--local", "user.name", "Cualquiera"]);
+  assert.equal((await guardGitIdentity({ project: root, hook: "pre-commit" })).ok, true);
+  assert.deepEqual(await gitIdentityBlockers(root), []);
+});
+
+test("harness:feedback:publish ejecuta gh con el GH_TOKEN de la cuenta del repo", async (t) => {
+  const { parent, root } = await repoConGlobalAjeno(t);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Feedback" }));
+  process.env.FAKE_GH_LOG = join(parent, "gh.log");
+  t.after(() => { delete process.env.FAKE_GH_LOG; });
+  const draft = await draftFeedback({ project: root, title: "Algo falla al auditar", detail: "El detalle del fallo observado al auditar la unit" });
+  const published = await publishFeedback({ project: root, id: draft.id });
+  assert.equal(published.status, "PUBLISHED");
+  const calls = (await readFile(process.env.FAKE_GH_LOG, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(calls[0].args, ["auth", "token", "--user", "alex-work"]);
+  const create = calls.find((call) => call.args[0] === "issue" && call.args[1] === "create");
+  assert.equal(create.gh_token, "gho_TRABAJO", "el issue sale con la cuenta del repo, no con la activa");
+  const receipt = JSON.parse(await readFile(published.receipt, "utf8"));
+  assert.equal(receipt.published_as, "alex-work");
+  assert.doesNotMatch(JSON.stringify(receipt), /gho_TRABAJO/);
 });

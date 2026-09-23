@@ -10,6 +10,7 @@ import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
 import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
+import { gitIdentityBlockers } from "#install/git-identity";
 import { connectorDoctor } from "#agents/connectors";
 import { assertProviderId, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile } from "#agents/roles";
 import { resolveSkillDecision } from "#agents/capabilities";
@@ -87,6 +88,8 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   await writeJsonAtomic(destination, session);
   return {
     ...session,
+    // Lo que va a bloquear un commit o un push se dice al abrir la sesión, no al chocar.
+    blockers: await gitIdentityBlockers(root),
     acknowledgement: `HARNESS-READY project=${root} mode=${session.knowledge_mode} role=orchestrator unit=${session.work_item_id ?? "none"} status=${session.work_item_status ?? "READY"} risk=${session.risk ?? "none"} conflicts=${session.conflicts} runtime=${session.status}`,
   };
 }

@@ -17,6 +17,7 @@ import { listAgentSessions, listDelegations } from "#agents/agents";
 import { isValidationProposal } from "#quality/quality";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
+import { gitIdentityBlockers } from "#install/git-identity";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -636,6 +637,7 @@ async function blockersFor(root, audited) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
   }
   blockers.push(...await ownerProfileBlockers(root));
+  blockers.push(...await gitIdentityBlockers(root));
   return { blockers, isolation_verified: isolated };
 }
 
