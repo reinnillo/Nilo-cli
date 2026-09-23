@@ -291,7 +291,35 @@ function unpublishedRange(root) {
  * comprueban antes de que salga algo con la cuenta equivocada. Sin cuentas en
  * el perfil, o sin una cuenta resuelta para el repo, no bloquea nada.
  */
+const FEEDBACK_TRACKER = "reinnillo-labs/" + "HARNESS";
+
+/**
+ * El tracker de Nilo sólo recibe informes y comentarios por `harness:feedback`.
+ *
+ * Abrir un issue o comentarlo a mano con `gh` contra él (#43 se abrió así)
+ * llega sin versiones, sin redacción de secretos y sin la cabecera de contenido
+ * no confiable. Se redirige al comando equivalente; otros repos y las lecturas
+ * (`gh issue list`, `gh issue view`) no se tocan.
+ */
+export function feedbackChannelBypass(command = "") {
+  const match = /(?:^|[\s;&|(])gh\s+issue\s+(create|comment)\b[^;&|]*/.exec(command);
+  if (!match) return null;
+  const tracker = FEEDBACK_TRACKER.replace("/", "\\/");
+  const byFlag = new RegExp(`(?:--repo|-R)(?:=|\\s+)["']?(?:https:\\/\\/github\\.com\\/)?${tracker}(?:\\.git)?["']?(?=\\s|$)`, "i");
+  const byUrl = new RegExp(`github\\.com\\/${tracker}\\/issues\\/\\d+`, "i");
+  if (!byFlag.test(match[0]) && !byUrl.test(match[0])) return null;
+  const create = match[1] === "create";
+  const reason = create
+    ? "los informes al tracker de Nilo se abren con harness:feedback, que captura versiones, redacta secretos y marca el contenido como no confiable"
+    : "los comentarios en el tracker de Nilo van con harness:feedback:comment, que añade versiones, redacta secretos y sólo comenta informes propios";
+  const fix = create ? "nilo harness:feedback --title TEXT --detail TEXT" : "nilo harness:feedback:comment --issue N --body TEXT";
+  return { code: "FEEDBACK-CHANNEL-REQUIRED", reasons: [reason], fix, message: `Nilo: ${reason}. Usa \`${fix}\`.` };
+}
+
 export async function guardGitIdentity({ project = ".", hook, stdin = "", command = "" } = {}) {
+  // Antes que la identidad: vale aunque el proyecto no tenga cuentas en el perfil.
+  const bypass = hook === "claude" ? feedbackChannelBypass(command) : null;
+  if (bypass) return { ok: false, hook, status: "feedback-channel", ...bypass };
   const resolution = await resolveGitAccount(project);
   if (resolution.status !== "resolved") {
     return { ok: true, hook, status: resolution.status, reason: resolution.reason, blocked: [] };

@@ -6,6 +6,9 @@
 // propietario. Un commit o un push con la cuenta equivocada no se deshace
 // quitando el hook después; se evita aquí.
 //
+// También redirige a `harness:feedback` un issue o un comentario abierto a mano
+// con `gh` contra el tracker de Nilo: el feedback sólo va por esos comandos.
+//
 // Sólo se pronuncia cuando hay una cuenta resuelta y no coincide: entonces
 // deniega con el comando que lo arregla. Sin perfil, sin cuentas o si Nilo no
 // responde, calla. Contrato: JSON por stdin, JSON por stdout, SIEMPRE exit 0.
@@ -48,6 +51,7 @@ if (!verdict || verdict.ok !== false) { process.stdout.write(""); process.exit(0
 
 process.stdout.write(JSON.stringify({
   hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
-    permissionDecisionReason: `Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\` (lo aprueba el propietario).` },
+    permissionDecisionReason: verdict.message
+      ?? `Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\` (lo aprueba el propietario).` },
 }));
 process.exit(0);

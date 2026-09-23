@@ -949,7 +949,7 @@ export async function runCli(args) {
     // El hook de Claude lee el veredicto; los de Git sólo miran el código de salida.
     if (options.hook === "claude") printJson(verdict);
     if (!verdict.ok) {
-      process.stderr.write(`ERROR: GIT-IDENTITY-MISMATCH: ${verdict.reasons.join("; ")}. Arréglalo con ${verdict.fix}\n`);
+      process.stderr.write(`ERROR: ${verdict.code ?? "GIT-IDENTITY-MISMATCH"}: ${verdict.reasons.join("; ")}. Arréglalo con ${verdict.fix}\n`);
       process.exitCode = EXIT_CODES.gate;
     }
     return;
