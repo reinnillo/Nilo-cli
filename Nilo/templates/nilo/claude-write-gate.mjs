@@ -5,10 +5,14 @@
 // escribir. Aquí se consulta en el momento del edit, que es cuando la respuesta
 // todavía evita el trabajo perdido.
 //
-// Devuelve `ask`, nunca `deny`: ampliar el alcance de una unit es una decisión
-// del propietario, y un `deny` automático lo dejaría sin poder tocar su propio
+// Devuelve `ask`: ampliar el alcance de una unit es una decisión del
+// propietario, y un `deny` automático lo dejaría sin poder tocar su propio
 // repositorio cuando trabaja fuera del flujo. El gate hace visible el límite;
 // no suplanta a quien decide.
+//
+// La única excepción es el perfil del propietario (OWNER.md y su confirmación):
+// ahí `next` responde `deny`, porque un archivo que el agente puede editar no
+// sería autoridad. Sólo cambia con `nilo owner:set`, que pregunta siempre.
 //
 // Contrato (verificado contra el esquema de settings.json): JSON por stdin, JSON
 // por stdout, SIEMPRE exit 0. Un gate que falla no puede bloquear la sesión.
@@ -66,7 +70,7 @@ if (!verdict) { process.stdout.write(""); process.exit(0); }
 if (verdict.decision === "allow") { process.stdout.write(allow(verdict.reason)); process.exit(0); }
 
 process.stdout.write(JSON.stringify({
-  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask",
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: verdict.decision === "deny" ? "deny" : "ask",
     permissionDecisionReason: `Nilo: ${verdict.reason}` },
 }));
 process.exit(0);

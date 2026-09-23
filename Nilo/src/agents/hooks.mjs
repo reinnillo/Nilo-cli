@@ -105,6 +105,9 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   "work:risk", "work:migrate", "knowledge:fact:publish", "quality:validation:remove",
   "work:reconcile", "work:archive", "history:migrate", "work:index:rebuild",
   "finding:accept-limitation",
+  // El perfil del propietario es su identidad y sus permisos de antemano:
+  // autorizar su escritura por adelantado anularía el único gate que lo protege.
+  "owner:show", "owner:set",
 ]);
 
 /**
@@ -168,9 +171,10 @@ export async function syncClaudeHooks({ project = ".", apply = false } = {}) {
     handlers: Object.fromEntries(Object.entries(handlers).map(([name, entry]) => [name, relative(root, entry.path).replaceAll("\\", "/")])),
     settings: relative(root, settingsPath).replaceAll("\\", "/"),
     cli: cliEntry(), policy: "explicit-sync-only",
-    // El gate de escritura nunca deniega: ampliar el alcance de una unit es una
-    // decisión del propietario, no un efecto secundario del edit.
-    write_gate: "ask-never-deny",
+    // El gate de escritura pregunta: ampliar el alcance de una unit es una
+    // decisión del propietario, no un efecto secundario del edit. La única
+    // denegación es el perfil del propietario, que sólo cambia con owner:set.
+    write_gate: "ask; deny-owner-profile",
     // El flujo deja de pedir permiso paso a paso, y lo que sí es decisión del
     // propietario sigue preguntando porque no está en la lista.
     permissions: { allowed_commands: FLOW_COMMANDS.length, rules: rules.length,

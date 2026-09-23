@@ -45,7 +45,8 @@ ya es largo. **Nunca trabajes hasta la compactación.**
   `nilo next` en una sesión limpia rinde más que seguir en una cargada.
 - El proyecto puede automatizar este reanclaje con `nilo agents:hooks:sync --apply`: reinyecta el estado al
   abrir sesión, en cada turno y antes de compactar, y añade un gate que consulta el write_set al momento de
-  editar. Ese gate pregunta, nunca deniega: ampliar el alcance de una unit sigue siendo decisión del propietario.
+  editar. Ese gate pregunta: ampliar el alcance de una unit sigue siendo decisión del propietario. Sólo deniega
+  editar el perfil del propietario (`OWNER.md`), que únicamente cambia con `nilo owner:set`.
   El mismo comando autoriza por adelantado los comandos `nilo` del ciclo de una unit, para que el flujo no
   interrumpa al propietario en cada paso; los que conceden autoridad —aislamiento, red, capacidades,
   conocimiento publicado, instalación— quedan fuera y siguen preguntando uno a uno.

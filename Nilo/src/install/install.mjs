@@ -9,6 +9,7 @@ import { PRODUCT_NAME, VERSION } from "#core/version";
 import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { exploreProject } from "#knowledge/exploration";
 import { importKnowledge } from "#knowledge/knowledge";
+import { projectProfileTemplate } from "#governance/owner-profile";
 
 // Auto-test del propio repositorio del Harness. Categoría `harness`, no `e2e`:
 // una categoría es una obligación de cobertura del Quality Plan, y declararla
@@ -313,6 +314,13 @@ export async function buildInstallPlan({
       {
         path: join(root, ".Nilo", "HANDOFF.md"),
         content: await renderTemplate("nilo/HANDOFF.md", context),
+        kind: "runtime-state",
+      },
+      // Plantilla sin datos personales: sin frontmatter propio, Nilo se comporta
+      // como sin perfil. Sólo owner:set la rellena.
+      {
+        path: join(root, ".Nilo", "OWNER.md"),
+        content: projectProfileTemplate(),
         kind: "runtime-state",
       },
       {

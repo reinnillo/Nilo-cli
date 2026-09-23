@@ -5,6 +5,7 @@ import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem,
 import { nextAction } from "#work/next";
 import { buildRunTrace } from "#execution/routing-trace";
 import { syncClaudeHooks } from "#agents/hooks";
+import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -69,11 +70,19 @@ Uso:
     Instala hooks de Claude que reinyectan el estado de next al abrir sesion
     (incluido despues de /clear), en cada turno y antes de compactar, para que el
     agente no dependa de lo que recuerde. Anade ademas un gate que consulta el
-    write_set al momento de editar: pregunta, nunca deniega. Y autoriza por
+    write_set al momento de editar: pregunta, y solo deniega editar el perfil del
+    propietario (OWNER.md), que unicamente cambia con owner:set. Y autoriza por
     adelantado los comandos nilo del ciclo de una unit, para que el flujo no
     interrumpa al propietario en cada paso; los comandos que conceden autoridad
     —aislamiento, red, capacidades, conocimiento publicado, instalacion— quedan
     fuera y siguen preguntando. Opt-in: init y upgrade nunca lo crean.
+  nilo owner:show [--project PATH]
+    Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
+    proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift) y nunca secretos.
+  nilo owner:set --scope user|project [--field CLAVE --value VALOR] --apply [--project PATH]
+    Unica via de escritura del perfil: conserva la prosa y registra el hash del frontmatter. VALOR se
+    lee como JSON si lo es (null borra el campo) y CLAVE admite puntos (accounts.trabajo). Sin --field
+    reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
@@ -314,6 +323,7 @@ function parseArgs(args) {
     else if (arg === "--skill-reason") options.skillReason = args[++index];
     else if (arg === "--skill-id") options.skillId = args[++index];
     else if (arg === "--value") options.value = args[++index];
+    else if (arg === "--field") options.field = args[++index];
     else if (arg === "--supersedes") options.supersedes = args[++index];
     else if (arg === "--start") options.start = args[++index];
     else if (arg === "--end") options.end = args[++index];
@@ -697,6 +707,8 @@ export async function runCli(args) {
   // `next` responde la única pregunta que el agente tenía que inferir de prosa,
   // y por eso es lo primero que perdía al crecer o compactarse la sesión.
   if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
+  if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
+  if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
 
   if (command === "next") {
     printJson(await nextAction(options));

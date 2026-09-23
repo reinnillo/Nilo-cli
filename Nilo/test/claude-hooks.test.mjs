@@ -172,7 +172,8 @@ test("el sync autoriza los comandos del flujo y deja preguntando los gates del p
   // La frontera del rol: conceder aislamiento, red, capacidades o conocimiento
   // publicado sigue siendo una decisión del propietario, comando a comando.
   for (const gate of ["quality:runner:configure", "quality:approve", "execution:approve", "skills:install",
-    "knowledge:share", "external:contract:record", "security:authorize", "init", "uninstall", "upgrade"]) {
+    "knowledge:share", "external:contract:record", "security:authorize", "init", "uninstall", "upgrade",
+    "owner:show", "owner:set"]) {
     assert.ok(!allow.some((rule) => rule.startsWith(`Bash(nilo ${gate}`)), `nilo ${gate} no puede autorizarse por adelantado`);
     assert.ok(applied.permissions.owner_gates.includes(gate));
   }
@@ -212,4 +213,8 @@ test("la lista de permisos corresponde con los comandos reales de la CLI", async
   const sinClasificar = [...commands].filter((command) => !clasificados.has(command));
   assert.deepEqual(sinClasificar, [], "todo comando nuevo se clasifica: flujo, gate del propietario o fuera del ciclo");
   for (const fuera of OUT_OF_FLOW_COMMANDS) assert.ok(commands.has(fuera), `nilo ${fuera} ya no existe en la CLI`);
+  // El perfil del propietario concede autoridad: ningún owner:* se autoriza por adelantado.
+  const owner = [...commands].filter((command) => command.startsWith("owner:"));
+  assert.ok(owner.length >= 2);
+  for (const command of owner) assert.ok(OWNER_GATE_COMMANDS.includes(command), `nilo ${command} tiene que preguntar siempre`);
 });

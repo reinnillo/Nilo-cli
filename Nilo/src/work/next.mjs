@@ -15,6 +15,7 @@ import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations } from "#agents/agents";
 import { isValidationProposal } from "#quality/quality";
+import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -588,6 +589,7 @@ async function blockersFor(root, audited) {
   if (!(await exists(harnessPaths(root).config))) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
   }
+  blockers.push(...await ownerProfileBlockers(root));
   return { blockers, isolation_verified: isolated };
 }
 
@@ -623,9 +625,16 @@ export function contextVerdict({ contextTokens, contextLimit } = {}) {
  * haber escrito. Exponerlo aquí permite que el gate del proveedor lo consulte en
  * el momento del edit, que es cuando la respuesta todavía sirve.
  */
-export function writeVerdict(active, relativePath) {
+export function writeVerdict(active, relativePath, root = null) {
   if (!relativePath) return { decision: "ask", reason: "no se pudo determinar la ruta a escribir" };
   const path = String(relativePath).replaceAll("\\", "/");
+  // La única denegación: el perfil del propietario es su identidad y sus
+  // permisos de antemano. Un archivo que el agente puede editar no sería
+  // autoridad, así que sólo owner:set lo cambia, y eso pregunta siempre.
+  if (isOwnerAuthorityPath(path, root)) {
+    return { decision: "deny",
+      reason: `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`, que el propietario aprueba comando a comando.` };
+  }
   // El propio estado del harness no es producto: gobernarlo con el write_set de
   // una unit dejaría al propietario sin poder registrar nada.
   // Salvo las vistas derivadas: se regeneran desde el árbol y las units, así que
@@ -759,5 +768,5 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
     session: contextVerdict({ contextTokens, contextLimit }),
-    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath) } }) };
+    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root) } }) };
 }

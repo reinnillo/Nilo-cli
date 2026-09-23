@@ -139,9 +139,11 @@ escriben en `.claude`, que es del propietario.
   `/clear`—, en cada turno y antes de compactar, donde el estado viaja dentro del
   resumen que la compactación va a conservar.
 - Consulta el write-set en el momento del edit, no después de escribir. Ese gate
-  pregunta y nunca deniega: ampliar el alcance de una unit es una decisión del
-  propietario, y un `deny` automático lo dejaría sin poder tocar su propio
-  repositorio cuando trabaja fuera del flujo.
+  pregunta: ampliar el alcance de una unit es una decisión del propietario, y un
+  `deny` automático lo dejaría sin poder tocar su propio repositorio cuando
+  trabaja fuera del flujo. La única denegación es el perfil del propietario
+  (`OWNER.md` y su confirmación en `.Nilo/runtime`): un archivo que el agente
+  puede editar no sería autoridad, así que sólo cambia con `nilo owner:set`.
 - Autoriza por adelantado los comandos `nilo` del ciclo. El ciclo de una unit son
   decenas de comandos encadenados, y un proveedor que pregunta por cada uno
   produce un flujo que se anuncia autónomo mientras interrumpe al propietario en
@@ -157,6 +159,12 @@ Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
 sync no acumula copias de sí mismo. El hook de contexto pasa `--renew-claim`,
 que sólo actúa mientras haya una espera del propietario declarada: correr en
 cada turno suyo es la señal de que la sesión sigue viva.
+
+## Perfil del propietario
+
+El propietario tiene un perfil en dos niveles. `~/.nilo/OWNER.md` (o `NILO_HOME`) guarda su identidad, sus cuentas Git, la clave pública con la que firma y sus valores por defecto. `.Nilo/OWNER.md`, que se commitea, sólo referencia su alias (`owner`), fija la cuenta Git del repo y declara las aprobaciones permanentes del proyecto; no lleva correos, claves ni tokens. El formato es un frontmatter JSON entre `---`, que Nilo lee, seguido de prosa libre, que Nilo conserva. Nilo no guarda secretos: los tokens siguen en el llavero de `gh` o de SSH.
+
+Un archivo que el agente puede editar no es autoridad. Por eso sólo `nilo owner:set` escribe el perfil, y queda fuera del auto-allow de `agents:hooks:sync`; el write-gate de Claude deniega editar cualquiera de los dos `OWNER.md`; y Nilo registra el hash de cada frontmatter. Si cambia por fuera de `owner:set`, el nivel queda en deriva (`OWNER-PROFILE-DRIFT` en `next`) y no aporta ni identidad ni aprobaciones permanentes hasta que `nilo owner:set --scope NIVEL --apply` lo reconfirme. Sin perfil, o con la plantilla vacía que crea `init`, todo se comporta como si no existiera.
 
 ## Ejecución y seguridad
 
