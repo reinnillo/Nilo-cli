@@ -307,3 +307,47 @@ test("el recibo registra las capacidades observadas en esa corrida", async () =>
   assert.deepEqual(result.enforcement.capabilities,
     { enforces_network: true, isolates_credentials: true, confines_workspace: true });
 });
+
+test("las capacidades miran todos los mounts: sólo un bind efímero o un tmpfs escriben bajo /workspace (#42)", () => {
+  const invocation = buildDockerInvocation(config, operation, "C:/workspace/project");
+  const { args, image } = invocation;
+  const at = args.indexOf(image);
+  const withFlags = (...extra) => ({ image, args: [...args.slice(0, at), ...extra, ...args.slice(at)] });
+  const confined = (candidate) => dockerInvocationCapabilities(candidate).confines_workspace;
+  // Un segundo bind read-write que aterriza en el proyecto lo abre, aunque el primero sea readonly.
+  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\workspace\project\web,dst=/workspace/web")), false);
+  // En sólo lectura, o fuera de /workspace, no.
+  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\workspace\project\web,dst=/workspace/web,readonly")), true);
+  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\workspace\sibling,dst=/external/0")), true);
+  // Un tmpfs bajo /workspace es memoria del contenedor, no el host.
+  assert.equal(confined(withFlags("--tmpfs", "/workspace/node_modules/.vite-temp:rw,nosuid,size=64m")), true);
+  // Una copia efímera de Nilo sí puede montarse read-write; cualquier otro directorio temporal no.
+  const ephemeral = join(tmpdir(), "nilo-ephemeral-abc", "web");
+  assert.equal(confined(withFlags("--mount", `type=bind,src=${ephemeral},dst=/workspace/web`)), true);
+  assert.equal(confined(withFlags("--mount", `type=bind,src=${join(tmpdir(), "otra-cosa", "web")},dst=/workspace/web`)), false);
+  assert.equal(confined(withFlags("--mount", "type=volume,src=datos,dst=/workspace/web")), false);
+});
+
+test("una ejecución que cambia el candidato en el host falla cerrada y no firma recibo", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-mutated-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "product.txt"), "initial\n");
+  const git = (args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  const now = () => new Date().toISOString();
+  const runner = createDockerQualityRunner(config, { invoke: async (executable, args) => {
+    if (args[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now(), finished_at: now() };
+    await writeFile(join(root, "product.txt"), "cambiado por la prueba\n");
+    return { exit_code: 0, stdout: "ok", stderr: "", started_at: now(), finished_at: now() };
+  } });
+  await assert.rejects(runner.run({ ...operation, cwd: "." }, root), /DOCKER-RUN-MUTATED-CANDIDATE: .*product\.txt/);
+  // Sin cambios, el recibo informa lo que hizo la invocación.
+  git(["checkout", "--", "product.txt"]);
+  const quiet = createDockerQualityRunner(config, { invoke: async (executable, args) => ({ exit_code: 0,
+    stdout: args[0] === "image" ? `sha256:${digest}\n` : "ok", stderr: "", started_at: now(), finished_at: now() }) });
+  const result = await quiet.run({ ...operation, cwd: "." }, root);
+  assert.equal(result.enforcement.workspace_read_only, true);
+  assert.deepEqual(result.enforcement.scratch_paths, []);
+  assert.deepEqual(result.enforcement.ephemeral_paths, []);
+});

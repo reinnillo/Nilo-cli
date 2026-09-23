@@ -3,6 +3,7 @@ import { access, mkdir, open, readFile, readdir, realpath, rm, stat } from "node
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 import { externalMountDiagnostics } from "#execution/mount-scope";
 import { candidate, git } from "#core/git";
 import { configurationRequiredError } from "#core/errors";
@@ -308,6 +309,32 @@ function invokeDocker(executable, args, options = {}) {
   });
 }
 
+/**
+ * Raíz de las copias efímeras escribibles (W4). Un bind read-write bajo
+ * /workspace sólo mantiene el confinamiento si su origen es una copia que Nilo
+ * crea aquí y descarta al terminar: el proyecto del host nunca es escribible.
+ */
+export const EPHEMERAL_PREFIX = "nilo-ephemeral-";
+
+export function isEphemeralSource(source) {
+  if (!source) return false;
+  const path = relative(resolve(tmpdir()), resolve(source));
+  if (!path || path.startsWith("..") || isAbsolute(path)) return false;
+  return path.split(/[\\/]/)[0].startsWith(EPHEMERAL_PREFIX);
+}
+
+function mountSpec(value) {
+  const spec = {};
+  for (const part of String(value).split(",")) {
+    const index = part.indexOf("=");
+    if (index === -1) spec[part] = true; else spec[part.slice(0, index)] = part.slice(index + 1);
+  }
+  return spec;
+}
+
+const mountsOf = (args) => args.flatMap((flag, index) => flag === "--mount" ? [mountSpec(args[index + 1])] : []);
+const underWorkspace = (destination) => destination === "/workspace" || String(destination ?? "").startsWith("/workspace/");
+
 // Flags que meterían credenciales del host dentro del contenedor.
 const CREDENTIAL_FLAGS = new Set(["--env", "-e", "--env-file"]);
 
@@ -336,7 +363,12 @@ export function dockerInvocationCapabilities({ args, image }) {
   if (boundary === -1) throw new Error("DOCKER-INVOCATION-IMAGE-NOT-FOUND");
   const flags = args.slice(0, boundary);
   const valueAfter = (flag) => { const index = flags.indexOf(flag); return index === -1 ? null : flags[index + 1] ?? null; };
-  const mount = valueAfter("--mount") ?? "";
+  // Todos los mounts, no sólo el primero (#42): un segundo bind read-write que
+  // aterrice en /workspace abre el proyecto del host aunque el primero sea readonly.
+  const mounts = mountsOf(flags);
+  const workspaceMount = mounts.find((mount) => mount.dst === "/workspace");
+  const writableIntoWorkspace = mounts.some((mount) => underWorkspace(mount.dst) && !mount.readonly
+    && !(mount.type === "bind" && isEphemeralSource(mount.src)));
   const workdir = valueAfter("--workdir") ?? "";
   const network = valueAfter("--network");
   const networkNone = network === "none";
@@ -347,9 +379,9 @@ export function dockerInvocationCapabilities({ args, image }) {
     // buscarla a un metadata service.
     isolates_credentials: (networkNone && !flags.some((flag) => CREDENTIAL_FLAGS.has(flag)))
       || (testServiceNetwork && flags.filter((flag) => CREDENTIAL_FLAGS.has(flag)).every((flag) => flag === "--env")),
-    confines_workspace: flags.includes("--read-only")
-      && /(^|,)type=bind(,|$)/.test(mount) && /(^|,)dst=\/workspace(,|$)/.test(mount) && /(^|,)readonly(,|$)/.test(mount)
-      && (workdir === "/workspace" || workdir.startsWith("/workspace/")),
+    confines_workspace: flags.includes("--read-only") && workspaceMount?.type === "bind"
+      && (workspaceMount.readonly === true || isEphemeralSource(workspaceMount.src)) && !writableIntoWorkspace
+      && underWorkspace(workdir),
   };
 }
 
@@ -372,9 +404,24 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
       const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: workspaceRoot, shell: false });
       const imageId = inspected.stdout.trim();
       if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
+      // Defensa en profundidad: con el workspace confinado el host no cambia, y
+      // si cambió (un mount mal declarado, alguien editando mientras corría) la
+      // evidencia ya no habla de este candidato.
+      let before = null;
+      try { before = gitBinding(workspaceRoot); } catch { before = null; }
       const result = await invoke(invocation.executable, invocation.args, { cwd: invocation.cwd, shell: false });
+      if (before && !bindingMatches(workspaceRoot, before)) {
+        throw new Error(`DOCKER-RUN-MUTATED-CANDIDATE: el candidato cambió durante la ejecución en Docker (${bindingDrift(workspaceRoot, before)}); `
+          + "la evidencia no se firma. Repite la ejecución sin tocar el árbol de trabajo mientras corre.");
+      }
+      const mounts = mountsOf(invocation.args);
+      const tmpfs = invocation.args.flatMap((flag, index) => flag === "--tmpfs" ? [invocation.args[index + 1].split(":")[0]] : []);
       return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
-        image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true, workspace_read_only: true,
+        image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true,
+        // Lo que esta invocación hizo, no un valor fijo.
+        workspace_read_only: mounts.find((mount) => mount.dst === "/workspace")?.readonly === true,
+        scratch_paths: tmpfs.filter(underWorkspace),
+        ephemeral_paths: mounts.filter((mount) => underWorkspace(mount.dst) && isEphemeralSource(mount.src)).map((mount) => mount.dst),
         cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
         limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
     },
