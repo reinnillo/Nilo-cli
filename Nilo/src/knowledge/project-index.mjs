@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { SURVEY_SENSITIVE_NAMES, containsSensitiveMaterial } from "#knowledge/knowledge";
 import { extractFile, isTestPath, tokenize } from "#knowledge/index-extractors";
+import { pathMatchesPattern } from "#execution/code-unit";
 
 /**
  * Índice del proyecto (5.13.0).
@@ -744,4 +745,87 @@ export async function whereSymbol({ project = ".", symbol, limit, ...options } =
     references_scope: "importadores de la definición y ficheros que nombran el símbolo entre sus términos",
     ...(truncated ? { limited: { limit: limitOf(limit ?? MAX_REFERENCES) } } : {}),
   });
+}
+
+// --- el índice al servicio de las units (K4) ----------------------------------
+
+/** Un patrón sin comodines nombra un fichero concreto. */
+function literalPath(pattern) {
+  return !/[*?[\]{}]/.test(pattern);
+}
+
+function matchesAny(path, patterns) {
+  return patterns.some((pattern) => pathMatchesPattern(path, pattern));
+}
+
+/** Sólo si el índice ya existe: ni un brief ni una validación lo construyen como efecto secundario. */
+async function builtIndex(project) {
+  const root = await resolveProject(project);
+  try { await stat(indexPaths(root).meta); } catch { return null; }
+  return refreshProjectIndex({ project: root }).catch(() => null);
+}
+
+/**
+ * Lo que rodea a lo que la unit va a escribir, en el orden en que conviene
+ * leerlo: lo que esos ficheros importan, sus pruebas y quien los importa. Sin
+ * índice construido devuelve `null` y la lectura sigue como siempre.
+ */
+export async function relatedReadPaths({ project = ".", writePatterns = [] } = {}) {
+  const index = await builtIndex(project);
+  if (!index) return null;
+  const graph = projectGraph(index);
+  const written = indexedRecords(index).map((record) => record.path).filter((path) => matchesAny(path, writePatterns));
+  const ordered = [];
+  const add = (path) => { if (!ordered.includes(path) && !written.includes(path)) ordered.push(path); };
+  for (const path of written) for (const target of graph.imports.get(path) ?? []) add(target);
+  for (const path of written) for (const test of graph.tests.get(path) ?? []) add(test);
+  for (const path of written) for (const importer of graph.importers.get(path) ?? []) add(importer);
+  return ordered.slice(0, 200);
+}
+
+const CREATION = /\b(?:cre[ae]\w*|nuev[oa]s?|new|add\w*|añad\w*|introduc\w*)\b/i;
+const TEST_RUNNER = /(?:^|\s)(?:node\s+--test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+test|npx\s+(?:jest|vitest|mocha)|jest|vitest|mocha|pytest|go\s+test|cargo\s+test|rspec|phpunit|dotnet\s+test|mvn\s+test|gradle\w*\s+test)\b/;
+
+/**
+ * Advertencias de `code:unit:validate` que sólo el índice puede dar. Son
+ * avisos: nada de lo que hoy pasa se convierte en error.
+ */
+export async function unitIndexWarnings({ project = ".", unit } = {}) {
+  const index = await builtIndex(project);
+  if (!index || !unit?.scope) return [];
+  const warnings = [];
+  const writePatterns = unit.scope.write_paths ?? [];
+  const files = new Set(indexedRecords(index).map((record) => record.path));
+  const intent = [unit.objective?.outcome, ...(unit.contract?.outputs ?? []), ...(unit.implementation_guidance?.required ?? [])]
+    .filter((text) => typeof text === "string");
+  for (const pattern of writePatterns.filter(literalPath)) {
+    const exists = files.has(pattern) || [...files].some((path) => path.startsWith(`${pattern.replace(/\/+$/, "")}/`));
+    if (exists) continue;
+    const declared = intent.some((text) => text.includes(pattern) && CREATION.test(text));
+    if (!declared) warnings.push(`write_paths: ${pattern} no existe en el proyecto y la unit no declara que lo crea; si es nuevo, dilo en objective o contract.outputs`);
+  }
+  const graph = projectGraph(index);
+  const written = [...files].filter((path) => matchesAny(path, writePatterns));
+  const outside = new Set();
+  // Las pruebas que lo importan no son radio de impacto: son las relacionadas, y tienen su propio aviso.
+  for (const path of written) {
+    for (const importer of graph.importers.get(path) ?? []) if (!matchesAny(importer, writePatterns) && !isTestPath(importer)) outside.add(importer);
+  }
+  if (outside.size) {
+    const list = [...outside].sort();
+    warnings.push(`radio de impacto: ${list.length} fichero(s) fuera de write_paths importan lo que la unit cambia `
+      + `(${list.slice(0, 5).join(", ")}${list.length > 5 ? ", …" : ""}); un cambio de firma los rompe sin que la unit pueda arreglarlos`);
+  }
+  const related = [...new Set(written.flatMap((path) => graph.tests.get(path) ?? []))].sort();
+  const command = unit.acceptance?.test_command ?? "";
+  if (related.length) {
+    const named = command.split(/\s+/).filter((token) => /[\/]|\.(?:test|spec)\.|_test\.|test_/.test(token)).map((token) => token.replace(/^["']|["']$/g, "").replaceAll("\\", "/"));
+    const runsRelated = named.length ? named.some((token) => related.some((test) => test === token || test.startsWith(`${token.replace(/\/+$/, "")}/`)))
+      : TEST_RUNNER.test(command);
+    if (!runsRelated) {
+      warnings.push(`acceptance.test_command (${command}) no ejecuta ninguna de las pruebas relacionadas con write_paths `
+        + `(${related.slice(0, 5).join(", ")}${related.length > 5 ? ", …" : ""})`);
+    }
+  }
+  return warnings;
 }

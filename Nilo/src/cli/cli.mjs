@@ -14,7 +14,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
-import { buildProjectIndex, findInProject, outlineFile, relatedToFile, whereSymbol } from "#knowledge/project-index";
+import { buildProjectIndex, findInProject, outlineFile, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
@@ -1390,7 +1390,10 @@ export async function runCli(args) {
     // La advertencia se imprime con la unit, no en vez de ella: una unit que
     // nadie puede satisfacer se ve antes de delegarla, no al chocar el
     // implementador con su propio alcance.
-    printJson({ ...review.unit, warnings: review.warnings });
+    // Con índice, además: rutas que no existen, radio de impacto y una
+    // aceptación que no ejecuta las pruebas de lo que se cambia. Son avisos.
+    const indexed = await unitIndexWarnings({ project: options.project, unit: review.unit });
+    printJson({ ...review.unit, warnings: [...review.warnings, ...indexed] });
     return;
   }
 

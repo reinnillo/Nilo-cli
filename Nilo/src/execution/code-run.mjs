@@ -21,6 +21,7 @@ import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } fr
 import { externalMountDiagnostics } from "#execution/mount-scope";
 import { requiresCertification } from "#agents/role-requirements";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
+import { relatedReadPaths } from "#knowledge/project-index";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -387,6 +388,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     document.round = 1;
     applyTransition(document, "start", { actor: "harness", reason: "primera ronda del implementador" });
     document.baseline = dirtyBaseline(root);
+    await freezeReadPriority(root, document, validated);
     // Desde dónde se mide el candidato al certificarlo: el plan de calidad mide
     // base..HEAD y una entrega sobre el árbol no recuerda de qué commit partió.
     document.base_commit = git(root, ["rev-parse", "--verify", "HEAD"], { optional: true });
@@ -470,13 +472,17 @@ async function allowedReadFiles(root, patterns, limit = MAX_READ_FILES) {
  * modificar y sólo después el resto del read-set. Nada de esto concede
  * permisos: `read_paths` sigue siendo el único límite de lectura.
  */
-export function prioritizeReadFiles(files, unit, limit = MAX_BRIEF_READ_FILES) {
+export function prioritizeReadFiles(files, unit, limit = MAX_BRIEF_READ_FILES, related = []) {
+  // Con índice, entre lo que se va a modificar y el resto va lo que lo rodea:
+  // lo que importa, sus pruebas y quien lo importa, en ese orden.
+  const near = new Map((related ?? []).map((path, position) => [path, position]));
   const rank = (file) => {
     if (unit.implementation_guidance.references.some((reference) => pathMatchesPattern(file, reference))) return 0;
     if (unit.scope.write_paths.some((pattern) => pathMatchesPattern(file, pattern))) return 1;
-    return 2;
+    return near.has(file) ? 2 : 3;
   };
-  const ranked = [...files].sort((left, right) => rank(left) - rank(right) || left.localeCompare(right));
+  const ranked = [...files].sort((left, right) => rank(left) - rank(right)
+    || (near.get(left) ?? 0) - (near.get(right) ?? 0) || left.localeCompare(right));
   return { files: ranked.slice(0, limit), total: files.length, omitted: Math.max(0, files.length - limit) };
 }
 
@@ -605,7 +611,8 @@ async function buildBrief(root, document) {
   const baselined = new Set((document.baseline?.entries ?? []).map((entry) => entry.path));
   const created = new Set((git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
     .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/")).filter((path) => !baselined.has(path)));
-  const read = prioritizeReadFiles(scanned.files.filter((file) => !created.has(file)), document.unit);
+  const read = prioritizeReadFiles(scanned.files.filter((file) => !created.has(file)), document.unit, MAX_BRIEF_READ_FILES,
+    document.read_priority ?? []);
   const last = document.rounds.at(-1);
   // Requisito de aislamiento de contexto: sólo diff y reporte, nunca la
   // transcripción ni el prompt de la ronda anterior.
@@ -667,6 +674,19 @@ function candidateStat(root, base, head, excluded) {
  * Se guarda el hash, no solo la ruta: si el implementador vuelve a tocar un
  * fichero que ya estaba sucio, el hash cambia y cuenta entero.
  */
+/**
+ * El orden de lectura que da el índice se fija al abrir la ronda, igual que la
+ * foto del árbol: si se recalculara al registrar la entrega, un import que el
+ * developer añade cambiaría el brief, y `prompt_sha256` dejaría de ser el del
+ * brief que recibió. Sin índice construido no se escribe nada y la lectura se
+ * prioriza como siempre.
+ */
+async function freezeReadPriority(root, document, unit) {
+  const related = await relatedReadPaths({ project: root, writePatterns: unit.scope.write_paths }).catch(() => null);
+  if (related) document.read_priority = related;
+  else delete document.read_priority;
+}
+
 export function dirtyBaseline(root) {
   const entries = workingTreePaths(root)
     .map((path) => ({ path, sha256: hashWorkingFile(root, path) }))
@@ -1397,6 +1417,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
         // Ronda nueva, foto nueva: lo que el implementador dejó sin commitear
         // en la ronda anterior ya es estado de partida de la siguiente.
         current.baseline = dirtyBaseline(root);
+        await freezeReadPriority(root, current, current.unit);
       }
       if (to === "ESCALATED") current.escalation = { ...buildEscalation(current), recovery };
     }
