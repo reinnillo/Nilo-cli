@@ -1,5 +1,25 @@
 # Notas de release
 
+## 5.14.1
+
+Resuelve #46 y #47, dos seguimientos de 5.14.0.
+
+- **El cierre ve el candidato del code-run (#46).** `close:prepare` decidía si
+  la unit era auditable mirando sólo el historial. Si ese historial había
+  perdido el evento `developer` (#43), eximía la unit y descartaba en silencio
+  el `--audit-receipt` PASS que `audit:create` ya sabía emitir desde el
+  code-run. Ahora `audit:create`, el cierre, `next`, `work:list` y el feedback
+  comparten un único lector: hay candidato si hay un evento de rol candidato en
+  el historial o una entrega en el code-run. Además, un `--audit-receipt`
+  pasado explícitamente se verifica y se adjunta siempre; si es inválido, el
+  cierre falla con el motivo.
+- **La copia efímera es escribible por el usuario del runner (#47).**
+  `--extra-mount RUTA:ephemeral` copiaba conservando el dueño y el modo del
+  host, y el contenedor, que corre como `runner.user` (65534 por defecto), no
+  podía escribir: Vite fallaba con `EACCES`. Tras copiar, Nilo da `a+rwX` a la
+  copia sin seguir enlaces simbólicos. La copia sigue bajo un `mkdtemp` con
+  modo `0700` y se borra al terminar. No hace falta cambiar `runner.user`.
+
 ## 5.14.0
 
 El runner Docker ya puede certificar proyectos reales. Resuelve los issues #42,
