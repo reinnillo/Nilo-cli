@@ -93,6 +93,7 @@ Uso:
     Omitirla se rechaza con UNIT-PLACEMENT-REQUIRED (desde 5.0.0). Los IDs de initiative, fase,
     sesion y bloque van en MAYUSCULAS, con 3-80 caracteres de A-Z, 0-9, punto, guion y guion bajo.
     [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
+      Con --kind code el rol es developer aunque se omita --assigned-role; otro rol se rechaza.
     [--deliverable code|report]
       Que entrega la unit. Un informe o analisis (juicio escrito) sube el tier de
       razonamiento de quien la trabaje: el tier de ejecucion resuelve bien codigo

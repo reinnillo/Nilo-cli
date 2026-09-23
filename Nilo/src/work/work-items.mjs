@@ -299,7 +299,9 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     acceptance,
     tests,
     relations: [],
-    assigned_role: assignedRole,
+    // developer es el único rol válido para kind=code: exigirlo explícito sólo
+    // añadía un rechazo. Un rol distinto declarado sigue rechazándose.
+    assigned_role: assignedRole ?? (kind === "code" ? "developer" : null),
     depends_on: [...new Set(dependsOn)].sort(),
     security: risk === "l5" ? {
       level: "L5",

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, validateWorkItem } from "#work/work-items";
+import { requiredRoleStatus } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
@@ -103,4 +104,17 @@ test("deliverable sólo admite lo que el arnés sabe distinguir", () => {
     /work-item.deliverable desconocido: pdf/);
   // Una unit que no lo declara no cambia de comportamiento.
   assert.equal(validateWorkItem({ ...base("SIN-DELIVERABLE"), tests: ["node --test test/code-unit-work-items.test.mjs"], kind: "code", code_unit: codeUnit("SIN-DELIVERABLE") }).deliverable, undefined);
+});
+
+// developer es el único rol válido para kind=code: rechazar su omisión con
+// CODE-UNIT-ROLE-MISMATCH no protegía nada.
+test("work:add kind=code sin --assigned-role asigna developer, y otro rol declarado se sigue rechazando", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const unit = (id) => ({ project: data.root, id, goal: "Persistir unit de código con el rol derivado", risk: "medium", kind: "code",
+    codeUnit: codeUnit(id), readSet: ["src/**"], writeSet: ["src/work-items.mjs"], acceptance: ["El contrato se conserva"],
+    tests: ["node --test test/code-unit-work-items.test.mjs"] });
+  const item = await addAuthorizedWorkItem(unit("CODE-SIN-ROL"));
+  assert.equal(item.assigned_role, "developer");
+  assert.deepEqual(requiredRoleStatus(item, null).map((entry) => [entry.role, entry.status]), [["auditor", "CONDITIONAL"]]);
+  await assert.rejects(addAuthorizedWorkItem({ ...unit("CODE-AUDITOR"), assignedRole: "auditor" }), /CODE-UNIT-ROLE-MISMATCH/);
 });

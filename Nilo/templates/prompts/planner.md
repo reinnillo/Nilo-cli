@@ -51,7 +51,7 @@ Un **block es coherente** si sus units comparten etapa, resultado esperado y dep
 
 `--deliverable code` es código ejecutable; `report`, una entrega de juicio escrito, y sube el tier de quien la trabaje. `kind: "code"` no admite `report`: se certifica ejecutando su `acceptance.test_command`. Certificar o documentar no es una code unit.
 
-Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"`, asigna `developer` y persiste el `code_unit` completo: `id`, `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. No puede ampliar los sets persistidos y su comando debe figurar en `tests`.
+Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"` (su rol es `developer`, implícito) y persiste el `code_unit` completo: `id`, `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. No puede ampliar los sets persistidos y su comando debe figurar en `tests`.
 
 Integración externa exige `external_contract_refs[]` verificadas.
 

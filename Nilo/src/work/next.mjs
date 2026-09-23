@@ -532,7 +532,7 @@ async function firstUnitStep(root, claims) {
     + `--planning-context ${context} --initiative ${context} --phase ID --phase-title TEXT --session ID --session-title TEXT --block ID --block-title TEXT`;
   return { do: "Registrar la primera unit de trabajo",
     command: `nilo work:add --id ID --goal TEXT --kind general ${tail}`,
-    alternatives: [`nilo work:add --id ID --goal TEXT --kind code --code-unit PATH --assigned-role developer --deterministic true|false `
+    alternatives: [`nilo work:add --id ID --goal TEXT --kind code --code-unit PATH --deterministic true|false `
       + `--ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT ${tail}`],
     prerequisites,
     why: "no hay units abiertas; work:add exige la autoridad del planner (claim de planificación y delegación del orchestrator) "
