@@ -3,6 +3,8 @@ import { requireExecutionClaim } from "#work/claims";
 import { requireActiveConnector } from "#agents/connectors";
 import { confinedPath } from "#core/paths";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
+import { GRANT_ISSUER } from "#governance/owner-signature";
+import { bindingDrift, bindingMatches } from "#execution/candidate-binding";
 import { basename } from "node:path";
 import { git } from "#core/git";
 
@@ -82,7 +84,8 @@ function grantOrExplainedRefusal(envelope, authority, kind, runner) {
     throw new Error(`EXTERNAL-AUTHORITY-REQUIRED: ${cause}. Una ejecución local sólo se certifica por dos vías: `
       + "configurar un runner verificable con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply` "
       + "(exige Docker y una imagen fijada por digest), o un broker externo que provea la clave pública de autoridad. "
-      + "La CLI no expone ninguna flag para suministrar esa clave: sin runner verificable no hay veredicto local.");
+      + "La CLI no expone ninguna flag para suministrar esa clave; la única autoridad local es la firma del propietario "
+      + "con su passphrase (`nilo owner:sign --id UNIT`), que autoriza sin aislar y deja la ejecución UNVERIFIED.");
   }
 }
 
@@ -129,6 +132,12 @@ export async function authorizeOperation({ root, governanceRoot = root, executio
   }
   const grant = grantOrExplainedRefusal(envelope, authority, kind, runner);
   if (grant.project !== governanceRoot || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");
+  // La firma del propietario cubre un candidato concreto: si se movió, firmó otra cosa.
+  const ownerSigned = grant.issuer === GRANT_ISSUER;
+  if (ownerSigned && (!grant.candidate_binding || !bindingMatches(executionRoot, grant.candidate_binding))) {
+    throw new Error(`GRANT-CANDIDATE-MISMATCH: la firma del propietario cubre otro candidato (${grant.candidate_binding ? bindingDrift(executionRoot, grant.candidate_binding) : "sin vinculación"}); `
+      + `vuelve a firmar con nilo owner:sign --id ${workItemId}`);
+  }
   if (!Array.isArray(grant.operation_hashes) || !grant.operation_hashes.includes(sha256(operationScope(operation)))) throw new Error("GRANT-OPERATION-MISMATCH");
   if (kind === "sensitive" && (grant.single_use !== true || grant.candidate_sha256 !== sha256(candidate) || runner?.external_authority !== true || typeof authority?.consumeGrant !== "function")) throw new Error("SENSITIVE-EXTERNAL-BROKER-REQUIRED");
   // El carril no aislado sólo existe bajo un grant firmado cuyo hash cubre esta
@@ -137,6 +146,9 @@ export async function authorizeOperation({ root, governanceRoot = root, executio
     && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist?.length)) {
     throw new Error("NETWORK-ISOLATION-REQUIRED");
   }
+  // Sólo la firma del propietario con passphrase cuenta como autenticación
+  // humana; una clave del mismo usuario sin ella no, y el recibo lo dice.
   return { mode: kind === "local" ? "local-explicit-unisolated" : kind, grant_id: grant.id, connector: connector?.receipt ?? null,
-    human_authenticated: false, authority: "host-supplied-key; same-user-key-is-not-human-authentication" };
+    human_authenticated: ownerSigned && grant.authentication === "passphrase",
+    authority: ownerSigned ? "owner-passphrase-signature" : "host-supplied-key; same-user-key-is-not-human-authentication" };
 }

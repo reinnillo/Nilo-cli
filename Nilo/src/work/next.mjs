@@ -16,6 +16,7 @@ import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations } from "#agents/agents";
 import { isValidationProposal } from "#quality/quality";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
+import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -233,7 +234,7 @@ async function qualityGapFor(root, item) {
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null, { isolated = false } = {}) {
+function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null, { isolated = false, signature = null } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -270,12 +271,31 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
           why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el runner verificado aísla red, credenciales `
             + "y workspace, así que la aceptación va por el carril unit-policy sin proposal ni aprobación" };
       }
-      // Sin runner verificable ni una aprobación ya dada, planificar y aprobar
-      // tampoco concede la ejecución: se pedía la firma y después se chocaba.
-      return { do: "Habilitar el aislamiento antes de auditar: sin runner verificable la aceptación no se puede ejecutar",
-        command: "nilo quality:runner:configure --image REFERENCIA --apply",
-        why: "code:run:audit ejecuta la aceptación por el gate y este proyecto no tiene runner que aísle red, credenciales y "
-          + "workspace; no se pide ninguna aprobación antes porque sin aislamiento tampoco concedería la ejecución",
+      // Sin runner, la firma del propietario sobre este candidato (O4) es la
+      // única autoridad del carril local: autoriza sin aislar, y lo dice.
+      if (signature?.valid) {
+        return { do: "Delegar la auditoría y registrar su veredicto: la firma del propietario autoriza el carril local sin aislamiento",
+          command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
+          why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el grant ${signature.grant_id} del propietario cubre este candidato; `
+            + "lo que corra queda network_enforced: false y UNVERIFIED en el recibo" };
+      }
+      // Sin runner verificable ni firma, planificar y aprobar tampoco concede la
+      // ejecución: se pedía la aprobación y después se chocaba. La decisión es
+      // del propietario y va antes que cualquier otra aprobación.
+      const configure = "nilo quality:runner:configure --image REFERENCIA --apply";
+      if (!signature?.key) {
+        return { do: "Habilitar el aislamiento o que el propietario cree su clave de firma: sin runner verificable la aceptación no se puede ejecutar",
+          command: "nilo owner:key:init --apply", terminal: "! nilo owner:key:init --apply", alternatives: [configure],
+          why: "este proyecto no tiene runner que aísle red, credenciales y workspace. El propietario elige: habilitar Docker "
+            + `(${configure}) o crear una vez su clave (passphrase por terminal) y firmar este candidato con nilo owner:sign --id ${unitId}, `
+            + "que autoriza sin aislar y deja la ejecución UNVERIFIED. No se pide ninguna aprobación antes porque no concedería la ejecución",
+          owner_decision: true };
+      }
+      return { do: "Habilitar el aislamiento o que el propietario firme el carril local de este candidato",
+        command: `nilo owner:sign --id ${unitId}`, terminal: `! nilo owner:sign --id ${unitId}`, alternatives: [configure],
+        why: `sin runner que aísle red, credenciales y workspace, la aceptación sólo corre bajo la firma del propietario (passphrase por terminal)`
+          + (signature.reason && signature.reason !== "sin grants para esta unit" ? `; la firma que había no sirve: ${signature.reason}` : "")
+          + "; lo que corra queda network_enforced: false y UNVERIFIED. No se pide ninguna aprobación antes porque no concedería la ejecución",
         owner_decision: true };
     }
     if (execution.binding?.claim_id !== claim.claim_id || execution.binding?.owner !== claim.owner || execution.binding?.role !== claim.role) {
@@ -554,6 +574,14 @@ async function firstUnitStep(root, claims) {
       + "los valores que ya existan llegan escritos" };
 }
 
+/** Sin aislamiento, ¿tiene el propietario clave y hay una firma vigente para este candidato y este auditor? */
+async function signatureFor(root, item, run, claim, isolated) {
+  if (isolated || run?.state !== "AUDITING" || !claim || claim.expired) return null;
+  const key = Boolean(await ownerAuthority(root).catch(() => null));
+  const current = key ? await currentOwnerGrant(root, item.id, claim.owner).catch(() => null) : null;
+  return { key, valid: Boolean(current?.envelope), grant_id: current?.grant_id ?? null, reason: current?.reason ?? null };
+}
+
 /** El último claim de la unit, si lo último que le pasó fue vencer (y no soltarse). */
 async function lastExpiredClaim(root, unitId) {
   const recovery = harnessPaths(root).recovery;
@@ -596,7 +624,7 @@ async function blockersFor(root, audited) {
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (!isolated && audited.length) {
     blockers.push({ code: "EXECUTION-ISOLATION-REQUIRED",
-      detail: `${audited.length} unit(s) que exigen certificación no podrán certificarse: sin runner de aislamiento, code:run:audit termina en EXTERNAL-AUTHORITY-REQUIRED`,
+      detail: `${audited.length} unit(s) que exigen certificación no podrán certificarse aisladas: sin runner de aislamiento, code:run:audit termina en EXTERNAL-AUTHORITY-REQUIRED salvo bajo la firma del propietario (nilo owner:sign), que deja la ejecución UNVERIFIED`,
       command: "nilo quality:runner:configure --image REFERENCIA --apply", owner_decision: true });
   }
   if (!(await exists(harnessPaths(root).config))) {
@@ -759,7 +787,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
           command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
           why: target.awaiting_owner.question, owner_decision: true }
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
-          claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified });
+          claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
+            signature: await signatureFor(root, target, run, claim, isolation_verified) });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);

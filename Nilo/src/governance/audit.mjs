@@ -42,6 +42,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (plan.status !== "READY") throw new Error(`Quality plan no ejecutable: ${plan.status}`);
   const diffRoot = plan.diff_project?.root ?? root;
   let qualityRun = null;
+  let executionIsolation = null;
   if (plan.schema_version === "2.0.0") {
     const runPath = `.Nilo/runtime/quality/runs/${id}/${runId}.json`;
     const runAbsolute = underRoot(root, runPath);
@@ -57,6 +58,11 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     if (verdict === "PASS" && !passed) throw new Error("PASS requiere Quality Run auditor exitoso");
     if (verdict !== "PASS" && passed) throw new Error(`${verdict} requiere Quality Run auditor fallido o bloqueado`);
     qualityRun = { path: runPath, sha256: sha256(await readFile(runAbsolute)) };
+    // El recibo dice si lo que certifica corrió aislado: un PASS sin aislamiento
+    // demostrable (la firma del propietario, O4) no vale lo mismo, y el auditor
+    // y el cierre tienen que verlo sin abrir la Quality Run.
+    executionIsolation = { isolation_verified: run.enforcement?.isolation_verified ?? null,
+      authorization_modes: run.enforcement?.authorization_modes ?? [] };
   }
   const findingReport = await verifyFindings(root, id, { allowOpenDirect: verdict !== "PASS", head });
   if (!findingReport.ok) throw new Error(`Findings invalidos: ${findingReport.errors.join("; ")}`);
@@ -95,6 +101,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     verdict,
     quality_plan: { path: planPath, sha256: sha256(await readFile(planAbsolute)) },
     quality_run: qualityRun,
+    execution_isolation: executionIsolation,
     certification_source: certificationWindow.source ?? "awaiting-audit",
     validation_scope: "candidate-diff-and-direct-acceptance-only",
     global_health_effect: "none",

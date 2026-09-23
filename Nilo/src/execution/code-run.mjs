@@ -1069,6 +1069,8 @@ function unitPolicyRefusal(error, workItemId) {
   return new Error(`CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: la aceptación de ${workItemId} no tiene carril automático (${cause}). `
     + "Con un runner que aísle red, credenciales y workspace, code:run:audit la ejecuta sin proposal ni aprobación: "
     + "habilítalo con `nilo quality:runner:configure --image REFERENCIA --apply` (comprueba antes `nilo execution:doctor`). "
+    + `Sin Docker, el propietario puede firmar el carril local sin aislamiento de este candidato con \`! nilo owner:sign --id ${workItemId}\` `
+    + "(passphrase por terminal; lo que corra queda UNVERIFIED). "
     + "La vía con `nilo execution:plan` + `nilo execution:approve` y --proposal/--execution-approval sigue existiendo, "
     + "pero sin runner verificable tampoco concede la ejecución.");
 }

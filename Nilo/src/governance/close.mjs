@@ -14,6 +14,7 @@ import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
 import { verifyRequiredRoles } from "#agents/role-requirements";
 import { completeUnitDelegations } from "#agents/agents";
+import { ISOLATION_LIMITATION_FINDING } from "#governance/owner-signature";
 
 async function latestReceiptHash(paths) {
   if (!(await exists(paths.sessions))) return null;
@@ -63,6 +64,7 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     throw new Error(`Cierre rechazado por roles obligatorios sin participacion: ${roles.missing.map((entry) => `${entry.role} (${entry.reason})`).join("; ")}`);
   }
   let audit = null;
+  let isolation = null;
   // La obligacion de auditoria depende de que exista un candidato auditable, no
   // solo del riesgo. Una unit de `planner` o `architect` entrega una propuesta y
   // va directa a AWAITING_ORCHESTRATOR: el auditor no puede reclamarla nunca, y
@@ -83,6 +85,17 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}`);
     if (result.receipt.body.verdict !== "PASS") throw new Error(`Audit verdict no es PASS: ${result.receipt.body.verdict}`);
     audit = { path: safeRelativePath(auditReceipt), body_sha256: result.receipt.body_sha256 };
+    isolation = result.receipt.body.execution_isolation ?? null;
+    // Sin aislamiento verificado, una unit de riesgo alto sólo cierra si el
+    // propietario aceptó esa limitación por escrito. Por defecto, sí se exige.
+    if (isolation?.isolation_verified === false && ["high", "critical", "l5"].includes(item.risk)
+      && !findingReport.findings.some((entry) => entry.finding.body.finding_id === ISOLATION_LIMITATION_FINDING
+        && entry.finding.lifecycle?.status === "ACCEPTED_LIMITATION")) {
+      throw new Error(`CLOSE-ISOLATION-LIMITATION-REQUIRED: ${id} es ${item.risk} y su certificación corrió sin aislamiento `
+        + `(${isolation.authorization_modes.join(", ") || "sin modo registrado"}). Para cerrarla, el propietario acepta esa limitación con un `
+        + `finding ${ISOLATION_LIMITATION_FINDING} (nilo finding:add ... --classification DIRECT-CANDIDATE y nilo finding:accept-limitation) `
+        + "antes de la auditoría, o se certifica de nuevo con un runner aislado.");
+    }
   }
   const body = {
     schema_version: "1.1.0",
@@ -94,6 +107,8 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     // El cierre dice por que no hay auditoria en vez de omitirla en silencio.
     audit_exemption: audit ? null : (auditable ? null : "unit-sin-candidato-auditable"),
     audit,
+    // El cierre refleja cómo corrió lo que certifica: aislado o sólo firmado.
+    execution_isolation: isolation,
     findings,
     finding_warnings: findingReport.warnings,
     validation_scope: "candidate-diff-and-direct-acceptance-only",

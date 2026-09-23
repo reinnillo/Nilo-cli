@@ -342,6 +342,12 @@ export async function setOwnerProfile({ project = ".", scope, field, value, appl
   const root = await resolveProject(project);
   const current = await readProfileLevel(scope, root);
   if (current.error) throw new Error(`OWNER-PROFILE-UNREADABLE: ${current.error}; corrige el archivo a mano y reconfirma con owner:set`);
+  // Escribir un campo sobre un nivel en deriva reconfirmaría a la vez lo que
+  // cambió a mano sin que nadie lo revisara. Primero se revisa y reconfirma.
+  if (field !== undefined && current.state === "drift") {
+    throw new Error(`OWNER-PROFILE-DRIFT: ${current.path} cambió por fuera de owner:set; revísalo y reconfírmalo con `
+      + `nilo owner:set --scope ${scope} --apply antes de cambiar ${field}`);
+  }
   const frontmatter = structuredClone(current.frontmatter);
   frontmatter.schema_version ??= OWNER_PROFILE_SCHEMA_VERSION;
   if (field !== undefined) {

@@ -6,6 +6,8 @@ import { nextAction } from "#work/next";
 import { buildRunTrace } from "#execution/routing-trace";
 import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
+import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
+import { ownerSign } from "#execution/owner-grant";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -89,6 +91,15 @@ Uso:
     "execution_class":"local","network":"allowlist","network_allowlist":["postgres:5432"],
     "max_risk":"medium","commands":"acceptance"}]'. execution:plan crea la aprobacion de lo que encaja,
     firmada por policy:<regla>@<sha>; nunca cubren sensitive, release, unrestricted ni critical/l5.
+  nilo owner:key:init --apply [--project PATH]
+    Crea una vez el par ed25519 del propietario: la privada cifrada con una passphrase que se pide por
+    terminal (nunca por argumento, entorno ni stdin) en ~/.nilo/keys/, y la publica en el perfil de usuario.
+  nilo owner:sign --id ID [--expires-in SECONDS] [--project PATH]
+    Firma, con la passphrase por terminal, el carril local sin aislamiento de UN candidato: la aceptacion
+    y, si el candidato esta commiteado, las validaciones de su Quality Plan, ligadas al claim vivo. Lo que
+    corra con esa firma queda network_enforced: false y UNVERIFIED. En Claude Code: ! nilo owner:sign --id ID
+  nilo owner:revoke --grant-id ID --apply
+    Revoca un grant firmado por el propietario antes de que venza.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
@@ -719,6 +730,10 @@ export async function runCli(args) {
   if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
   if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
+  // La passphrase no tiene flag: initOwnerKey y ownerSign la piden por terminal.
+  if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }
+  if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds })); return; }
+  if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "next") {
     printJson(await nextAction(options));

@@ -4,22 +4,24 @@ import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { externalMountDiagnostics } from "#execution/mount-scope";
-import { candidate, git, hashWorkingFile, workingTreePaths } from "#core/git";
+import { candidate, git } from "#core/git";
 import { configurationRequiredError } from "#core/errors";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
 import { requireExecutionClaim } from "#work/claims";
+import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries } from "#execution/candidate-binding";
+
+export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries };
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildWorkspaceGraph, resolveScopePackage } from "#execution/workspace-graph";
-import { pathMatchesPattern } from "#execution/code-unit";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
 import { loadOwnerProfile, matchStandingApproval, requireApprover, standingApprover } from "#governance/owner-profile";
+import { currentOwnerGrant } from "#governance/owner-signature";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
-const GENERATED_BINDING_ARTIFACTS = new Set([".Nilo/CURRENT.json", ".Nilo/HANDOFF.md", ".Nilo/context.lock.json", ".Nilo/runtime/**"]);
 const IMMUTABLE_IMAGE = /^(?:[a-z0-9._/-]+@)?sha256:[a-f0-9]{64}$/i;
 
 export function executionPaths(root) {
@@ -130,7 +132,7 @@ function sanitizedEnvironment(allowlist = []) {
   return environment;
 }
 
-async function operationFromCommand(root, id, command, options = {}) {
+export async function operationFromCommand(root, id, command, options = {}) {
   const parsed = parseCommand(command);
   const environment = sanitizedEnvironment(options.environment_allowlist ?? []);
   const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
@@ -190,44 +192,6 @@ function releaseBinding(root, operation, candidateBinding) {
   return null;
 }
 
-function isGeneratedBindingArtifact(path) {
-  return [...GENERATED_BINDING_ARTIFACTS].some((pattern) => (pattern.endsWith("/**")
-    ? path.startsWith(pattern.slice(0, -2))
-    : path === pattern));
-}
-
-/**
- * Estado sin commitear del árbol, fichero a fichero.
- *
- * Antes se firmaba un único hash de `status + diff + staged + untracked` de
- * todo el repositorio. Con eso el rechazo sólo podía decir "el working tree
- * cambió" —sin nombrar qué— y cualquier fichero ajeno a la unit invalidaba una
- * aprobación que nunca dijo cubrirlo. Por ruta y contenido se pueden hacer las
- * dos cosas: acotar la vinculación a lo que la unit declara y nombrar
- * exactamente qué se movió.
- */
-export function workingTreeEntries(root, scopePaths = null) {
-  const paths = workingTreePaths(root)
-    .filter((path) => !isGeneratedBindingArtifact(path))
-    .filter((path) => !scopePaths || scopePaths.some((pattern) => pathMatchesPattern(path, pattern)))
-    .sort();
-  if (paths.length > 1000) throw new Error("working tree excede el límite de 1000 archivos sin commitear");
-  return paths.map((path) => ({ path, sha256: hashWorkingFile(root, path) ?? "deleted" }));
-}
-
-/**
- * Vinculación del candidato: commit, árbol y estado sin commitear.
- *
- * `scopePaths` acota únicamente la parte sin commitear. El commit y el árbol
- * siguen siendo del repositorio entero: si el candidato se mueve, la aprobación
- * deja de valer, y eso no se negocia.
- */
-export function gitBinding(root, { scopePaths = null } = {}) {
-  const current = candidate(root);
-  return { ...current, working_tree_sha256: sha256(workingTreeEntries(root, scopePaths)),
-    working_tree_scope: scopePaths ? [...scopePaths].sort() : null };
-}
-
 /**
  * Superficie declarada de la unit: lo que dice que va a leer y a escribir.
  *
@@ -240,32 +204,6 @@ export async function unitScopePaths(root, workItemId) {
   const { item } = await getWorkItem(root, workItemId).catch(() => ({ item: null }));
   const paths = [...(item?.read_set ?? []), ...(item?.write_set ?? [])];
   return paths.length ? [...new Set(paths)] : null;
-}
-
-/** Vinculación con el detalle que permite explicar un rechazo. */
-export function bindingFor(root, scopePaths) {
-  return { ...gitBinding(root, { scopePaths }), working_tree_entries: workingTreeEntries(root, scopePaths) };
-}
-
-export function bindingMatches(root, recorded) {
-  const observed = gitBinding(root, { scopePaths: recorded?.working_tree_scope ?? null });
-  return observed.commit_sha === recorded?.commit_sha
-    && observed.tree_sha === recorded?.tree_sha
-    && observed.working_tree_sha256 === recorded?.working_tree_sha256;
-}
-
-/** Qué se movió entre lo aprobado y lo que hay ahora, para que el rechazo sirva. */
-export function bindingDrift(root, recorded) {
-  const current = candidate(root);
-  if (current.commit_sha !== recorded?.commit_sha || current.tree_sha !== recorded?.tree_sha) {
-    return `el candidato pasó de ${recorded?.commit_sha} a ${current.commit_sha}`;
-  }
-  const scope = recorded?.working_tree_scope ?? null;
-  const before = new Map((recorded?.working_tree_entries ?? []).map((entry) => [entry.path, entry.sha256]));
-  const after = new Map(workingTreeEntries(root, scope).map((entry) => [entry.path, entry.sha256]));
-  const moved = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path));
-  if (moved.length) return `cambió sin commitear ${moved.join(", ")}`;
-  return scope ? `cambió algo dentro de ${scope.join(", ")}` : "cambió el árbol de trabajo";
 }
 
 function dockerConfig(config) {
@@ -905,8 +843,11 @@ export async function runUnitLocalOperation({ project = ".", workItemId, command
   const selected = runner === undefined ? await configuredQualityRunner(root, undefined, runnerOptions) : runner;
   const operation = await operationFromCommand(root, "acceptance", command, { cwd: ".", network_policy: "deny" });
   const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
+  // Sin runner aislado, la única autoridad para el carril local es la firma
+  // del propietario sobre este candidato (O4). Un grant explícito sigue mandando.
+  const signed = grant === undefined && authority === undefined ? await currentOwnerGrant(root, workItemId, owner) : null;
   const authorization = await authorizeOperation({ root, workItemId, claimId, owner, operation, runner: selected,
-    envelope: grant, authority, candidate: candidateBinding });
+    envelope: grant ?? signed?.envelope, authority: authority ?? signed?.authority, candidate: candidateBinding });
   await verifyExecutable(operation, root);
   const result = await spawnCaptured(operation, root, { runner: selected });
   // La operación y el candidato se conservan enteros: son lo que permite a la
@@ -1077,11 +1018,14 @@ async function ephemeralQualityContext({ root, qualityPlan, runner, grant, autho
     approver: { id: "unit-policy", source: "unit-policy", profile_sha256: null } });
   const diffRoot = approval.diff_project?.root ?? root;
   // Sin aprobacion persistida no hay concesion del propietario que leer, asi
-  // que este carril nunca obtiene la ejecucion sin aislamiento.
+  // que este carril sólo obtiene la ejecucion sin aislamiento con la firma del
+  // propietario sobre este candidato y estas operaciones (O4).
+  const signed = grant === undefined && authority === undefined ? await currentOwnerGrant(root, approval.work_item_id, owner) : null;
   const modes = [];
   for (const operation of approval.operations) {
     modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: diffRoot, workItemId: approval.work_item_id,
-      claimId, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
+      claimId, owner, operation, runner, envelope: grant ?? signed?.envelope, authority: authority ?? signed?.authority,
+      candidate: approval.candidate })).mode);
   }
   return { root: diffRoot, governanceRoot: root, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
     operations: new Map(approval.operations.map((entry) => [entry.id, entry])) };

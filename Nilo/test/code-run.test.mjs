@@ -32,6 +32,10 @@ import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
 import { decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
+// El perfil del propietario de esta máquina no entra en la prueba: sin clave ni
+// firma, next y el carril local se comportan como en un proyecto sin perfil.
+process.env.NILO_HOME = join(tmpdir(), `nilo-home-code-run-${process.pid}`);
+
 // Cada llamada de ronda necesita una identidad viva del actor. Los artefactos
 // se escriben como lo haría la capa de claims/delegations; estas pruebas son
 // del ciclo de código, no de la creación de esas credenciales.
@@ -1199,9 +1203,11 @@ test("next avisa cuando el claim del auditor vence antes que la aprobación que 
   const proposal = await createExecutionProposal({ project: data.root, workItemId: unitId,
     command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
 
-  // Sin runner, una proposal sin aprobar no es una vía: next no pide aprobarla (C1, 5.12.0).
+  // Sin runner, una proposal sin aprobar no es una vía: next no pide aprobarla (C1, 5.12.0);
+  // la decisión es del propietario: aislar con Docker o firmar el carril local (O4).
   const esperando = await nextAction({ project: data.root });
-  assert.equal(esperando.next.command, "nilo quality:runner:configure --image REFERENCIA --apply");
+  assert.equal(esperando.next.command, "nilo owner:key:init --apply");
+  assert.deepEqual(esperando.next.alternatives, ["nilo quality:runner:configure --image REFERENCIA --apply"]);
 
   await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
   const aprobada = (await nextAction({ project: data.root })).next;
@@ -2538,7 +2544,8 @@ test("sin runner, code:run:audit falla sin haber pedido antes ninguna aprobació
 
   const paso = (await nextAction({ project: data.root })).next;
   assert.doesNotMatch(paso.command, /execution:(plan|approve)/, "sin runner, una aprobación tampoco concedería la ejecución");
-  assert.equal(paso.command, "nilo quality:runner:configure --image REFERENCIA --apply");
+  assert.equal(paso.command, "nilo owner:key:init --apply");
+  assert.equal(paso.terminal, "! nilo owner:key:init --apply");
   assert.equal(paso.owner_decision, true);
 
   await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,

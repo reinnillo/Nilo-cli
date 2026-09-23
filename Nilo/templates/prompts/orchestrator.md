@@ -103,8 +103,11 @@
   `nilo quality:runner:configure --image REFERENCIA --apply`, que acepta etiqueta, digest o image id de una imagen
   ya presente en la máquina y fija la referencia inmutable él mismo; `quality:run` lo selecciona automáticamente y
   `--execution-runner docker` sólo lo solicita de forma explícita. No edites `.Nilo/config.json` para rodear el gate.
-- La salida requiere un grant externo firmado que cubra la operación exacta. Pídelo; no lo asumas ni lo
-  concedas tú, y no toques `.Nilo/config.json` para rodearla.
+- Sin Docker, la salida es la firma del propietario: `nilo owner:key:init --apply` una vez y
+  `nilo owner:sign --id UNIT` por candidato, las dos en **su** terminal (en Claude Code, con el prefijo `!`),
+  porque piden una passphrase que sólo él conoce y que no se acepta por argumento ni stdin. Pídesela; nunca la
+  firmes tú ni la simules, y no toques `.Nilo/config.json` ni `~/.nilo` para rodearla. En una unit `high` o
+  `critical`, además, el propietario acepta la limitación `ISOLATION-UNVERIFIED` antes de la auditoría.
 - Esa corrida queda marcada `network_enforced: false` y `isolation_verified: false` en el informe. El auditor
   tiene que verlo: un PASS sin aislamiento demostrable no vale lo mismo que uno aislado, y decirlo es parte
   del veredicto.
