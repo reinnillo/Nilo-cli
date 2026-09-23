@@ -1,5 +1,18 @@
 # Notas de release
 
+## 5.14.2
+
+Resuelve #48, un seguimiento de #45 y #47.
+
+- **Las cachés automáticas son escribibles por el usuario del runner (#48).**
+  El tmpfs que Nilo monta en `node_modules/.vite-temp`, `.vite`, `.vitest`,
+  `.cache` y en cada ruta de `--scratch` no llevaba modo. Si el directorio ya
+  existía en el host, Docker le daba su modo (`0755`, dueño root dentro del
+  contenedor) y el contenedor, que corre como `runner.user` (65534 por
+  defecto), fallaba con `EACCES`, así que Vite no podía empaquetar su config.
+  Ahora esos tmpfs se montan con `mode=1777`, como `/tmp`. No hace falta
+  declarar `--extra-mount RUTA:ephemeral` ni cambiar `runner.user`.
+
 ## 5.14.1
 
 Resuelve #46 y #47, dos seguimientos de 5.14.0.
