@@ -5,7 +5,7 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
-import { parseCommand, runExecutionProposal } from "#execution/execution";
+import { parseCommand, runExecutionProposal, runUnitLocalOperation } from "#execution/execution";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
@@ -1052,21 +1052,43 @@ function isInfrastructureOrBindingFailure(failures, commands) {
   return /\b(infraestructura|infrastructure|binding|ECONN(?:REFUSED|RESET|ABORTED)|E(?:ADDRINUSE|AI_AGAIN|HOSTUNREACH|NETUNREACH|NCONNRESET|NOTFOUND|PIPE|TIMEDOUT|NOSPC)|spawn\s+(?:ENOENT|EACCES|EPERM))\b/i.test(evidence);
 }
 
-async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval }) {
+/**
+ * Sin proposal ni approval, la aceptación va por el carril `unit-policy`: la
+ * operación se construye desde la unit persistida, así que ningún otro comando
+ * puede entrar por aquí. Si el carril no se concede, el error lo dice antes de
+ * que nadie haya pedido una aprobación que tampoco iba a servir.
+ */
+function unitPolicyRefusal(error, workItemId) {
+  const cause = String(error.message).replace(/^EXTERNAL-AUTHORITY-REQUIRED: /, "").split(". Una ejecución local")[0];
+  return new Error(`CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: la aceptación de ${workItemId} no tiene carril automático (${cause}). `
+    + "Con un runner que aísle red, credenciales y workspace, code:run:audit la ejecuta sin proposal ni aprobación: "
+    + "habilítalo con `nilo quality:runner:configure --image REFERENCIA --apply` (comprueba antes `nilo execution:doctor`). "
+    + "La vía con `nilo execution:plan` + `nilo execution:approve` y --proposal/--execution-approval sigue existiendo, "
+    + "pero sin runner verificable tampoco concede la ejecución.");
+}
+
+async function runAcceptanceCommand({ root, workItemId, unit, runCommand, proposal, approval, claimId, owner, runner, runnerOptions }) {
   const parsed = parseCommand(unit.acceptance.test_command);
   const argv = [parsed.executable, ...parsed.args];
   let result;
+  let authorizationMode = null;
   if (typeof runCommand === "function") {
     result = await runCommand({ root, command: unit.acceptance.test_command, argv });
+  } else if (!proposal && !approval) {
+    let run;
+    try {
+      run = await runUnitLocalOperation({ project: root, workItemId, command: unit.acceptance.test_command,
+        claimId, owner, runner, runnerOptions });
+    } catch (error) {
+      if (/^EXTERNAL-AUTHORITY-REQUIRED/.test(error.message)) throw unitPolicyRefusal(error, workItemId);
+      throw error;
+    }
+    result = run.result;
+    authorizationMode = run.authorization.mode;
   } else {
     if (!proposal || !approval) {
-      // Mandaba a por un grant firmado que la CLI no sabe emitir, sin nombrar la
-      // única vía que un proyecto puede recorrer entero: habilitar el runner.
-      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: la auditoría ejecuta la aceptación por el gate. "
-        + "Planifica con `nilo execution:plan --work-item-id ID --command ... --claim-id UUID --owner OWNER`, "
-        + "apruébala con `nilo execution:approve --proposal PATH --approved-by OWNER --apply` y pasa ambas rutas "
-        + "con --proposal y --execution-approval. El aislamiento lo aporta el runner que el proyecto habilite con "
-        + "`nilo quality:runner:configure --image REFERENCIA --apply`; comprueba antes `nilo execution:doctor`.");
+      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: --proposal y --execution-approval van juntas; "
+        + "sin ninguna de las dos, code:run:audit usa el carril unit-policy del runner aislado.");
     }
     const proposalValue = await readJson(underRoot(root, safeRelativePath(proposal, "proposal")));
     const operation = proposalValue?.operation ?? {};
@@ -1074,7 +1096,9 @@ async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval
       throw new Error(`CODE-AUDIT-COMMAND-MISMATCH: la proposal ejecuta ${[operation.requested_executable, ...(operation.args ?? [])].join(" ")} `
         + `y la unit declara ${unit.acceptance.test_command}`);
     }
-    result = (await runExecutionProposal({ project: root, proposal, approval, apply: true })).result;
+    const run = await runExecutionProposal({ project: root, proposal, approval, apply: true, runner, runnerOptions });
+    result = run.result;
+    authorizationMode = run.authorization?.mode ?? null;
   }
   const startedAt = result?.started_at ?? new Date().toISOString();
   return {
@@ -1085,6 +1109,7 @@ async function runAcceptanceCommand({ root, unit, runCommand, proposal, approval
     stderr: clip(redactSecrets(result?.stderr ?? "")),
     ...runtimeTiming(startedAt, result?.finished_at ?? new Date().toISOString()),
     enforcement: result?.enforcement ?? null,
+    ...(authorizationMode ? { authorization_mode: authorizationMode } : {}),
   };
 }
 
@@ -1153,7 +1178,8 @@ function buildEscalation(document) {
   };
 }
 
-export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand, proposal, approval } = {}) {
+export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand, proposal, approval,
+  runner, runnerOptions } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
   // Se comprueba antes de ejecutar la aceptación: un actor ajeno no puede
@@ -1185,7 +1211,8 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
     // Antes de gastar la suite: una clasificación que no se sostiene no debe
     // costar una ejecución.
     declaredClass = declaredFailureClass(checkResults);
-    commands = [await runAcceptanceCommand({ root, unit, runCommand, proposal, approval })];
+    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, proposal, approval,
+      claimId, owner: agentId, runner, runnerOptions })];
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
   }

@@ -845,6 +845,33 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
   } finally { await releaseApprovalLock(lock); }
 }
 
+/**
+ * Carril `unit-policy` de una operación de la unit, sin proposal ni approval.
+ *
+ * `quality:run` ya concedía este carril efímero a sus validaciones cuando el
+ * runner verificado aísla red, credenciales y workspace; `code:run:audit`, en
+ * cambio, exigía siempre proposal y aprobación humana para ejecutar el único
+ * comando que la unit ya declara. La operación se construye aquí, no se recibe:
+ * clase `local`, red `deny`, sin entorno heredado y el comando que se le pase,
+ * que el llamante toma de la unit persistida. Sin aislamiento verificable la
+ * autorización falla antes de ejecutar nada y sin haber pedido aprobación.
+ */
+export async function runUnitLocalOperation({ project = ".", workItemId, command, claimId, owner, runner, runnerOptions, grant, authority } = {}) {
+  const root = await resolveProject(project);
+  const selected = runner === undefined ? await configuredQualityRunner(root, undefined, runnerOptions) : runner;
+  const operation = await operationFromCommand(root, "acceptance", command, { cwd: ".", network_policy: "deny" });
+  const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
+  const authorization = await authorizeOperation({ root, workItemId, claimId, owner, operation, runner: selected,
+    envelope: grant, authority, candidate: candidateBinding });
+  await verifyExecutable(operation, root);
+  const result = await spawnCaptured(operation, root, { runner: selected });
+  const run = { schema_version: "2.1.0", run_id: randomUUID(), lane: "unit-policy", work_item_id: workItemId,
+    operation_sha256: sha256(operation), candidate: candidateBinding, authorization,
+    result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
+  await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), run);
+  return run;
+}
+
 async function transitionApproval(path, approval, status, fields = {}) {
   const next = { ...approval, ...fields, status };
   delete next.approval_sha256;

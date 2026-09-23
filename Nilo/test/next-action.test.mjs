@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -339,8 +339,14 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
   assert.doesNotMatch(sinClaim.why, /venci/);
 
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  // Con el runner aislado el paso es auditar directamente (C1, 5.12.0), con el claim vivo escrito.
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.enabled = true;
+  config.execution.runners.docker.image = `nilo-test@sha256:${"e".repeat(64)}`;
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   const vivo = (await nextAction({ project: data.root })).next;
-  assert.match(vivo.command, new RegExp(`^nilo execution:plan .*--claim-id ${claim.claim_id} --owner aud-1 `));
+  assert.match(vivo.command, new RegExp(`^nilo code:run:audit --id UNIT-NEXT --agent-id ID --claim-id ${claim.claim_id} `));
 
   const claimPath = join(harnessPaths(data.root).claims, "UNIT-NEXT.json");
   await writeFile(claimPath, JSON.stringify({ ...claim, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");

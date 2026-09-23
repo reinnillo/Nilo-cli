@@ -1199,12 +1199,14 @@ test("next avisa cuando el claim del auditor vence antes que la aprobación que 
   const proposal = await createExecutionProposal({ project: data.root, workItemId: unitId,
     command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
 
+  // Sin runner, una proposal sin aprobar no es una vía: next no pide aprobarla (C1, 5.12.0).
   const esperando = await nextAction({ project: data.root });
-  assert.match(esperando.next.why, /al claim le quedan [0-9]+s y a la propuesta 3[0-9]{3}s/);
-  assert.match(esperando.next.why, /nilo heartbeat/);
+  assert.equal(esperando.next.command, "nilo quality:runner:configure --image REFERENCIA --apply");
 
   await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
-  assert.match((await nextAction({ project: data.root })).next.why, /a la aprobación 3[0-9]{3}s/);
+  const aprobada = (await nextAction({ project: data.root })).next;
+  assert.match(aprobada.why, /al claim le quedan [0-9]+s y a la aprobación 3[0-9]{3}s/);
+  assert.match(aprobada.why, /nilo heartbeat/);
 
   // Reproducción: renovar conserva el claim_id, y con él la aprobación sigue sirviendo.
   const renovado = await heartbeatClaim({ project: data.root, id: unitId, claimId: claim.claim_id, owner: "aud-1", ttlSeconds: 7200 });
@@ -1597,14 +1599,11 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
   await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
 
+  // Sin runner no se pide una aprobación que tampoco concedería la ejecución (C1, 5.12.0).
   const sinVentana = await nextAction({ project: data.root });
   assert.equal(sinVentana.active.execution_window.ready, false);
-  assert.match(sinVentana.next.do, /Planificar y aprobar la ejecución/);
-  assert.match(sinVentana.next.command, /execution:plan --work-item-id CODE-UNIT-DEMO --command "node --version"/);
-  assert.match(sinVentana.next.why, /no hay aprobación vigente/);
-  // El comando lleva --claim-id/--owner sin decir de quién: con el del developer falla.
-  assert.match(sinVentana.next.do, /con el claim del auditor/);
-  assert.match(sinVentana.next.why, /EXECUTION-CLAIM-ROLE-INVALID/);
+  assert.match(sinVentana.next.do, /Habilitar el aislamiento/);
+  assert.doesNotMatch(sinVentana.next.command, /execution:plan/);
 
   const claim = JSON.parse(await readFile(join(harnessPaths(data.root).claims, `${documento.unit_id}.json`), "utf8"));
   const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
@@ -2471,4 +2470,103 @@ test("code:run:reopen sólo reabre el COMPLETED que no deja certificar, y rechaz
   const sinRecibo = await uncertifiableCompletion(ajeno.root, await readCodeRun(ajeno.root, ajenoId),
     { id: ajenoId, kind: "general", risk: "low", status: "AWAITING_ORCHESTRATOR" });
   assert.match(sinRecibo.detail, /no exige audit receipt/);
+});
+
+// C1 (5.12.0): con el runner aislado, la auditoría no pide proposal ni aprobación.
+const DIGEST_FALSO = "d".repeat(64);
+
+async function habilitarRunnerFalso(root) {
+  const configPath = join(root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.enabled = true;
+  config.execution.runners.docker.image = `nilo-test@sha256:${DIGEST_FALSO}`;
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+  const calls = [];
+  const invoke = async (executable, args) => {
+    calls.push(args);
+    const now = new Date().toISOString();
+    return args[0] === "image"
+      ? { exit_code: 0, stdout: `sha256:${DIGEST_FALSO}\n`, stderr: "", started_at: now, finished_at: now }
+      : { exit_code: 0, stdout: "v20.0.0", stderr: "", started_at: now, finished_at: now };
+  };
+  return { runnerOptions: { invoke }, calls };
+}
+
+/** Claim de auditor como lo deja `claim`: con el write_set de la unit, que el gate de ejecución compara. */
+async function auditorConWriteSet(root, id, agentId = "aud-1") {
+  const actor = await actorBinding(root, id, agentId, "auditor");
+  const claimPath = join(harnessPaths(root).claims, `${id}.json`);
+  const claim = JSON.parse(await readFile(claimPath, "utf8"));
+  await writeFile(claimPath, JSON.stringify({ ...claim, write_set: unidad().scope.write_paths }), "utf8");
+  return actor;
+}
+
+test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni aprobación (unit-local-isolated)", async (t) => {
+  const data = await fixture("audit-unit-policy"); t.after(data.cleanup);
+  const { runnerOptions, calls } = await habilitarRunnerFalso(data.root);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
+  const actor = await auditorConWriteSet(data.root, documento.unit_id);
+  await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: actor.claimId, owner: "aud-1", ttlSeconds: 900 });
+
+  // next ya no manda a planificar ni a aprobar: manda auditar.
+  const paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, /^nilo code:run:audit --id CODE-UNIT-DEMO /);
+  assert.doesNotMatch(paso.command, /--proposal|--execution-approval/);
+
+  const auditado = await rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
+    checkResults: [aprobado()], runnerOptions });
+  const comando = auditado.rounds.at(-1).audit.commands[0];
+  assert.equal(comando.authorization_mode, "unit-local-isolated");
+  assert.equal(comando.exit_code, 0);
+  assert.equal(comando.enforcement.runner, "docker");
+  assert.equal(auditado.state, "COMPLETED");
+  // Sólo corrió la aceptación declarada, dentro del contenedor y sin red.
+  const ejecucion = calls.find((args) => args[0] === "run");
+  assert.deepEqual(ejecucion.slice(-2), ["node", "--version"]);
+  assert.equal(ejecucion[ejecucion.indexOf("--network") + 1], "none");
+  const aprobaciones = join(harnessPaths(data.root).runtime, "execution", "approvals");
+  await assert.rejects(readFile(join(aprobaciones, "x.json")), /ENOENT/, "el carril no escribe aprobaciones");
+});
+
+test("sin runner, code:run:audit falla sin haber pedido antes ninguna aprobación", async (t) => {
+  const data = await fixture("audit-sin-runner"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
+  const actor = await auditorConWriteSet(data.root, documento.unit_id);
+  await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: actor.claimId, owner: "aud-1", ttlSeconds: 900 });
+
+  const paso = (await nextAction({ project: data.root })).next;
+  assert.doesNotMatch(paso.command, /execution:(plan|approve)/, "sin runner, una aprobación tampoco concedería la ejecución");
+  assert.equal(paso.command, "nilo quality:runner:configure --image REFERENCIA --apply");
+  assert.equal(paso.owner_decision, true);
+
+  await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
+    checkResults: [aprobado()], runner: null }), (error) => {
+    assert.match(error.message, /^CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: la aceptación de CODE-UNIT-DEMO no tiene carril automático/);
+    assert.match(error.message, /no hay runner de aislamiento configurado/);
+    assert.match(error.message, /quality:runner:configure/);
+    return true;
+  });
+  assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING", "un rechazo no escribe veredicto");
+});
+
+test("la vía con --proposal/--execution-approval sigue funcionando y registra su modo", async (t) => {
+  const data = await fixture("audit-proposal"); t.after(data.cleanup);
+  const { runnerOptions } = await habilitarRunnerFalso(data.root);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
+  const actor = await auditorConWriteSet(data.root, documento.unit_id);
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
+    command: unidad().acceptance.test_command, claimId: actor.claimId, owner: "aud-1" });
+  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño", apply: true });
+
+  // Una sola de las dos rutas no es ninguna vía.
+  await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
+    checkResults: [aprobado()], proposal: proposal.path, runnerOptions }), /van juntas/);
+
+  const auditado = await rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
+    checkResults: [aprobado()], proposal: proposal.path, approval: approval.path, runnerOptions });
+  assert.equal(auditado.rounds.at(-1).audit.commands[0].authorization_mode, "unit-local-isolated");
+  assert.equal(auditado.state, "COMPLETED");
 });

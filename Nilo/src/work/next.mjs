@@ -233,7 +233,7 @@ async function qualityGapFor(root, item) {
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null) {
+function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null, { isolated = false } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -256,24 +256,27 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
       return { do: "Reclamar la unit como auditor",
         command: `nilo claim --id ${unitId} --owner ${vencido ? expired.owner : "OWNER"} --role auditor`,
         why: vencido
-          ? `el claim del auditor ${expired.owner} venció; una aprobación no se transfiere desde un claim muerto: `
-            + "reclama de nuevo, replanifica la ejecución y pide aprobación"
-          : "code:run está en AUDITING y no hay claim de auditor; el auditor tiene que ser otro agente que el developer, "
-            + "y con su claim planifica y pide aprobar la ejecución de la aceptación" };
+          ? `el claim del auditor ${expired.owner} venció; una aprobación no se transfiere desde un claim muerto: reclama de nuevo`
+          : "code:run está en AUDITING y no hay claim de auditor; el auditor tiene que ser otro agente que el developer" };
     }
-    // La auditoría ejecuta la aceptación por el gate: sin aprobación viva no hay
-    // veredicto posible, y enterarse al chocar cuesta una ronda de ida y vuelta.
     const outlived = claimOutlivedByWindow(claim, execution);
     if (!execution?.ready) {
-      const caducada = execution?.approval?.expired || execution?.proposal?.expired;
-      return { do: "Planificar y aprobar la ejecución de la aceptación antes de auditar, con el claim del auditor",
-        command: `nilo execution:plan --work-item-id ${unitId} --command "${run.unit.acceptance.test_command}" `
-          + "--claim-id UUID --owner OWNER --expires-in 3600",
-        why: caducada
-          ? "la ventana de ejecución caducó mientras se esperaba; una aprobación no se renueva sola, se vuelve a pedir"
-          : "code:run:audit ejecuta la aceptación por el gate y no hay aprobación vigente; "
-            + "--claim-id y --owner son los del auditor: con el claim del developer falla EXECUTION-CLAIM-ROLE-INVALID"
-            + (outlived ? `; ${outlived}` : "") };
+      // El carril unit-policy (C1): con el runner aislado la aceptación se
+      // ejecuta sin proposal ni aprobación. Pedirlas antes era gastar la
+      // atención del propietario en una firma que no hacía falta.
+      if (isolated) {
+        return { do: "Delegar la auditoría y registrar su veredicto: el runner aislado ejecuta la aceptación",
+          command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
+          why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el runner verificado aísla red, credenciales `
+            + "y workspace, así que la aceptación va por el carril unit-policy sin proposal ni aprobación" };
+      }
+      // Sin runner verificable ni una aprobación ya dada, planificar y aprobar
+      // tampoco concede la ejecución: se pedía la firma y después se chocaba.
+      return { do: "Habilitar el aislamiento antes de auditar: sin runner verificable la aceptación no se puede ejecutar",
+        command: "nilo quality:runner:configure --image REFERENCIA --apply",
+        why: "code:run:audit ejecuta la aceptación por el gate y este proyecto no tiene runner que aísle red, credenciales y "
+          + "workspace; no se pide ninguna aprobación antes porque sin aislamiento tampoco concedería la ejecución",
+        owner_decision: true };
     }
     if (execution.binding?.claim_id !== claim.claim_id || execution.binding?.owner !== claim.owner || execution.binding?.role !== claim.role) {
       return { do: "Pedir al mismo humano que aprobó reatar la aprobación al claim vigente equivalente",
@@ -433,8 +436,8 @@ function noPathToDone(item, run, claim) {
   };
 }
 
-function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null, certification = null, expired = null) {
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits, expired);
+function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null, certification = null, expired = null, context = {}) {
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits, expired, context);
   if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
   if (item.status === "AWAITING_ORCHESTRATOR") return closingStep(item, run, claim, certification);
@@ -746,7 +749,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
           command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
           why: target.awaiting_owner.question, owner_decision: true }
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
-          claim ? null : await lastExpiredClaim(root, target.id));
+          claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);

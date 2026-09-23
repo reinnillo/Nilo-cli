@@ -169,6 +169,10 @@ async function proyecto(parent, name, { kind = "code", risk = "medium" } = {}) {
   const configPath = join(created, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.quality.validations = ["unit", "integration", "build"].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
+  // Runner aislado declarado: el conductor pone el ejecutor, pero next tiene que
+  // ver el aislamiento para mandar a auditar sin aprobación (C1, 5.12.0).
+  config.execution.runners.docker.enabled = true;
+  config.execution.runners.docker.image = `nilo-test@sha256:${"f".repeat(64)}`;
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit que tiene que poder llegar a DONE", risk,

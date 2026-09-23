@@ -95,6 +95,9 @@
 - Comprueba el aislamiento con `execution:doctor` o `quality:doctor` **antes** de comprometer una unit de riesgo
   alto: ambos devuelven `isolation_verified`. Si es `false`, el bloqueo ya existe y la decisión del owner va al
   principio, no al certificar.
+- Con `isolation_verified: true`, la auditoría de una unit de código no necesita `execution:plan` ni
+  `execution:approve`: `code:run:audit` ejecuta la aceptación por el carril `unit-policy`. No pidas esas
+  aprobaciones al propietario; sin runner tampoco sirven, porque la ejecución sigue sin concederse.
 - Si `quality:run` muere con `EXTERNAL-AUTHORITY-REQUIRED`, el proyecto no tiene runner Docker habilitado con una imagen
   local fijada ni broker externo. No es un fallo de la unit. Sólo el owner debe habilitar ese runner con
   `nilo quality:runner:configure --image REFERENCIA --apply`, que acepta etiqueta, digest o image id de una imagen

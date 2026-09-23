@@ -287,6 +287,8 @@ Uso:
     sin audit receipt posible (#41). Exige el claim vivo del orchestrator; cualquier otro run
     se rechaza con CODE-RUN-REOPEN-NOT-APPLICABLE sin escribir nada.
   nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
+    Con un runner que aisla red, credenciales y workspace, la aceptacion va por el carril unit-policy:
+    sin proposal ni aprobacion. --proposal/--execution-approval sigue siendo la via con aprobacion humana.
   nilo code:run:debug:open --id ID [--project PATH]
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
   nilo code:run:log --id ID [--project PATH]
