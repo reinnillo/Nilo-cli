@@ -71,16 +71,21 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   // `createAuditReceipt` exige un evento de developer que no existe. Exigir el
   // recibo ahi dejaba la unit sin ninguna ruta hacia DONE.
   //
-  // No se puede burlar declarando el rol: la condicion se lee del historial, asi
-  // que si un developer hizo el trabajo, su evento esta y la auditoria se exige.
+  // No se puede burlar declarando el rol: la condicion se lee del historial y
+  // del code-run, asi que si un developer entrego, la auditoria se exige.
   const auditable = roles.produced_candidate;
   // Una unit de código siempre entrega un candidato ejecutable: no puede
   // llegar a DONE sólo porque su riesgo declarado sea medium o low. El recibo
   // de auditoría la liga al candidato exacto y evita cerrar con evidencia de
   // otra ronda. Las units no-code conservan su exención cuando no producen
   // candidato auditable.
-  if ((item.kind === "code" || ["high", "critical", "l5"].includes(item.risk)) && auditable) {
-    if (!auditReceipt) throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
+  if ((item.kind === "code" || ["high", "critical", "l5"].includes(item.risk)) && auditable && !auditReceipt) {
+    throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
+  }
+  // Un recibo pasado explícitamente se verifica y se adjunta siempre, aunque la
+  // unit no lo exija: descartarlo en silencio dejaba una propuesta que decía
+  // "sin candidato auditable" para una unit que sí tuvo auditoría (#46).
+  if (auditReceipt) {
     const result = await verifyAuditReceipt(root, auditReceipt, { id });
     if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}`);
     if (result.receipt.body.verdict !== "PASS") throw new Error(`Audit verdict no es PASS: ${result.receipt.body.verdict}`);

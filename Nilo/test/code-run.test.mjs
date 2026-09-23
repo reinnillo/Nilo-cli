@@ -1412,6 +1412,22 @@ test("close:prepare exige y adjunta el recibo aunque el historial perdió el eve
   assert.equal(closed.applied, true, closed.errors.join("\n"));
 });
 
+test("close:prepare adjunta un recibo PASS válido aunque no encuentre el candidato, en vez de eximir (#46)", async (t) => {
+  const data = await fixture("cierre-recibo-sin-candidato"); t.after(data.cleanup);
+  const id = unidad().id;
+  const { auditor, planPath } = await passSinEventoDeDeveloper(data, id, "cert-46b");
+  const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-46b", qualityPlan: planPath });
+  const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-1" });
+  // Sin run ni evento de developer, el cierre no ve candidato; el recibo sigue siendo válido.
+  await rm(join(harnessPaths(data.root).codeRuns, `${id}.json`));
+  assert.equal((await verifyRequiredRoles(data.root, id, (await getWorkItem(data.root, id)).item)).produced_candidate, false);
+  const orchestrator = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+  const prepared = await prepareClose({ project: data.root, id, claimId: orchestrator.claim_id, owner: "owner", auditReceipt: receiptPath });
+  assert.equal(prepared.proposal.body.audit_exemption, null);
+  assert.equal(prepared.proposal.body.audit.path, receiptPath);
+});
+
 // #40: el claim del auditor vence mientras el propietario aprueba la calidad.
 // Antes nadie podía volver a firmar y close:prepare fallaba sin ruta a DONE.
 test("tras un PASS sin recibo, el mismo auditor vuelve a reclamar y la unit llega a DONE (#40)", async (t) => {

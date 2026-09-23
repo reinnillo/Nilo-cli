@@ -1,7 +1,7 @@
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -147,6 +147,14 @@ test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
   assert.deepEqual(check.missing, []);
 
   const orchestrator = await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "own", role: "orchestrator", ttlSeconds: 60 });
+  // Un recibo pasado explicitamente se verifica aunque la unit este exenta: no se ignora (#46).
+  const forged = ".Nilo/runtime/audits/UNIT-PLAN/forjado.json";
+  await mkdir(join(data.root, ".Nilo", "runtime", "audits", "UNIT-PLAN"), { recursive: true });
+  await writeFile(join(data.root, forged), JSON.stringify({ body: { work_item_id: "UNIT-PLAN", verdict: "PASS",
+    candidate: { commit_sha: "0", tree_sha: "0" }, quality_plan: { path: ".Nilo/no-existe.json", sha256: "0" }, evidence: [], findings: [] },
+  body_sha256: "0".repeat(64) }), "utf8");
+  await assert.rejects(() => prepareClose({ project: data.root, id: "UNIT-PLAN", claimId: orchestrator.claim_id, owner: "own",
+    auditReceipt: forged }), /Audit receipt invalido: body_sha256 no coincide/);
   const prepared = await prepareClose({ project: data.root, id: "UNIT-PLAN", claimId: orchestrator.claim_id, owner: "own" });
   // Y el cierre dice por que no hubo auditoria, en vez de omitirlo en silencio.
   assert.equal(prepared.proposal.body.audit, null);
