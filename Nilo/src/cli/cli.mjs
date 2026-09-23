@@ -241,13 +241,16 @@ Uso:
     Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
     Sin --execution-approval, las validaciones van por el carril unit-policy: sólo con un runner que aísle
     red, credenciales y workspace, y con --claim-id/--owner del claim vivo.
-  nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write] [--project PATH] --apply
+  nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write] [--scratch RUTA] [--project PATH] --apply
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
      Un --extra-mount hermano (../repo) se monta en /external/N; uno dentro del
      proyecto, en su ruta bajo /workspace y sólo read-only: read-write dentro del
-     proyecto se rechaza porque abriría el candidato del host al contenedor)
+     proyecto se rechaza porque abriría el candidato del host al contenedor.
+     --scratch RUTA monta un tmpfs vacío y descartable en /workspace/RUTA para la
+     caché de una herramienta; las de node_modules (.vite-temp, .vite, .vitest,
+     .cache) van siempre. Los mounts y scratch se suman a los ya configurados)
   nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]
@@ -422,7 +425,7 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [], extraMounts: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [], extraMounts: [], scratchPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -582,6 +585,7 @@ function parseArgs(args) {
       if (separator <= 0 || !["read-only", "read-write"].includes(mode)) throw new Error("--extra-mount requiere RUTA:read-only o RUTA:read-write");
       options.extraMounts.push({ host_path, read_only: mode === "read-only" });
     }
+    else if (arg === "--scratch") options.scratchPaths.push(args[++index]);
     else if (arg === "--limit") options.limit = Number(args[++index]);
     else if (arg === "--budget") options.budget = Number(args[++index]);
     else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;

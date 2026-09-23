@@ -287,7 +287,7 @@ function externalMountAuthorization(config, root, cwd) {
 // `workspaceRoot` is the candidate that Docker runs. `mountRoot` is the
 // project that owns config.json, so persisted relative extra_mounts retain
 // their meaning even when the candidate is an isolated worktree.
-export function buildDockerInvocation(config, operation, workspaceRoot, mountRoot = workspaceRoot) {
+export function buildDockerInvocation(config, operation, workspaceRoot, mountRoot = workspaceRoot, { scratch = [] } = {}) {
   const runner = dockerConfig(config);
   const workspace = resolve(workspaceRoot);
   const mounts = configuredExtraMounts(runner, resolve(mountRoot), workspace);
@@ -299,7 +299,10 @@ export function buildDockerInvocation(config, operation, workspaceRoot, mountRoo
     "--memory", `${runner.memory_mb}m`, "--cpus", String(runner.cpus), "--user", runner.user,
     "--mount", `type=bind,src=${workspace},dst=/workspace,readonly`,
     ...mounts.flatMap((mount) => ["--mount", `type=bind,src=${mount.host},dst=${mount.destination}${mount.read_only ? ",readonly" : ""}`]), ...serviceArgs,
-    "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`, "--workdir", containerCwd,
+    "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`,
+    // Cachés de herramientas (W3): memoria del contenedor, nunca el host.
+    ...scratch.flatMap((path) => ["--tmpfs", `/workspace/${path}:rw,nosuid,size=${runner.tmpfs_mb}m`]),
+    "--workdir", containerCwd,
     // El executable declarado va como entrypoint: con él tras la imagen, el
     // ENTRYPOINT de ésta lo interpretaba (`node:*` convertía `bun run test` en
     // `node bun run test`, #44) y un executable ausente se disfrazaba de fallo
@@ -399,6 +402,59 @@ export function dockerInvocationCapabilities({ args, image }) {
   };
 }
 
+/** Cachés que las herramientas de Node escriben bajo node_modules (Vite, Vitest, babel, etc.). */
+const DEFAULT_TOOL_CACHES = Object.freeze([".vite-temp", ".vite", ".vitest", ".cache"]);
+
+const isDirectory = async (path) => (await stat(path).catch(() => null))?.isDirectory() === true;
+
+function insideRelative(workspace, target) {
+  const path = relative(workspace, target).replaceAll("\\", "/");
+  return path && !path.startsWith("..") && !isAbsolute(path) ? path : null;
+}
+
+/**
+ * Qué rutas del candidato reciben un tmpfs escribible en esta ejecución (W3).
+ *
+ * Las declaradas en `scratch_paths` más, sin declararlas, las cachés conocidas
+ * bajo cada node_modules de la raíz, del cwd y del `--prefix` de la operación:
+ * Vite ≥ 5.1 escribe su config empaquetada en node_modules/.vite-temp y moría
+ * con EROFS (#45). El punto de montaje tiene que existir dentro del bind de
+ * sólo lectura; Nilo sólo lo crea, vacío, si Git ignora la ruta. Si no, la omite
+ * y el recibo dice por qué.
+ */
+async function prepareScratch(workspaceRoot, runner, operation) {
+  const workspace = resolve(workspaceRoot);
+  if (!(await isDirectory(workspace))) return { paths: [], skipped: [] };
+  const cwd = resolve(workspace, operation.cwd ?? ".");
+  const bases = new Set(["."]);
+  const cwdPath = insideRelative(workspace, cwd);
+  if (cwdPath) bases.add(cwdPath);
+  const prefix = optionValue(operation.args ?? [], "--prefix");
+  const prefixPath = prefix ? insideRelative(workspace, resolve(cwd, prefix)) : null;
+  if (prefixPath) bases.add(prefixPath);
+  const candidates = new Set(normalizeScratchPaths(runner.scratch_paths ?? []));
+  for (const base of bases) {
+    const modules = base === "." ? "node_modules" : `${base}/node_modules`;
+    if (await isDirectory(join(workspace, modules))) for (const cache of DEFAULT_TOOL_CACHES) candidates.add(`${modules}/${cache}`);
+  }
+  const paths = [];
+  const skipped = [];
+  for (const path of [...candidates].sort()) {
+    if (paths.some((parent) => path.startsWith(`${parent}/`))) continue;
+    const host = join(workspace, path);
+    if (await isDirectory(host)) { paths.push(path); continue; }
+    if (await exists(host)) { skipped.push({ path, reason: "existe y no es un directorio" }); continue; }
+    if (!(await isDirectory(dirname(host)))) { skipped.push({ path, reason: "su directorio padre no existe" }); continue; }
+    if (git(workspace, ["check-ignore", "-q", "--", path], { optional: true }) === null) {
+      skipped.push({ path, reason: "Git no la ignora y Nilo no crea directorios del proyecto" });
+      continue;
+    }
+    await mkdir(host);
+    paths.push(path);
+  }
+  return { paths, skipped };
+}
+
 // Invocación representativa para leer las capacidades antes de tener operación.
 const CAPABILITY_PROBE = Object.freeze({ executable: "node", requested_executable: "node", args: [], cwd: ".", network_policy: "deny" });
 
@@ -409,7 +465,8 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
     name: "docker", ...capabilities,
     async run(operation, workspaceRoot, mountRoot = workspaceRoot) {
       if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
-      const invocation = buildInvocation(config, operation, workspaceRoot, mountRoot);
+      const scratch = await prepareScratch(workspaceRoot, runner, operation);
+      const invocation = buildInvocation(config, operation, workspaceRoot, mountRoot, { scratch: scratch.paths });
       // La invocación real puede diferir de la sonda; una capacidad declarada
       // que esta corrida no cumple falla cerrado en vez de firmar un recibo.
       const observed = dockerInvocationCapabilities(invocation);
@@ -434,7 +491,7 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
         image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true,
         // Lo que esta invocación hizo, no un valor fijo.
         workspace_read_only: mounts.find((mount) => mount.dst === "/workspace")?.readonly === true,
-        scratch_paths: tmpfs.filter(underWorkspace),
+        scratch_paths: tmpfs.filter(underWorkspace), scratch_skipped: scratch.skipped,
         ephemeral_paths: mounts.filter((mount) => underWorkspace(mount.dst) && isEphemeralSource(mount.src)).map((mount) => mount.dst),
         cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
         limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
@@ -516,14 +573,42 @@ async function normalizeExtraMounts(root, entries = []) {
   return normalized;
 }
 
-export async function configureDockerQualityRunner({ project = ".", image, extraMounts, apply = false, invoke = invokeDocker } = {}) {
+/**
+ * Rutas del proyecto que el contenedor puede escribir en un tmpfs vacío (W3).
+ * Son relativas, sin `..` y nunca el proyecto entero: un tmpfs en /workspace
+ * ocultaría el candidato. No se exige que existan: el punto de montaje se crea
+ * al ejecutar, y sólo si Git lo ignora.
+ */
+function normalizeScratchPaths(entries = []) {
+  if (!Array.isArray(entries)) throw new Error("DOCKER-SCRATCH-PATHS-INVALID");
+  const normalized = new Set();
+  for (const entry of entries) {
+    const path = typeof entry === "string" ? entry.trim().replaceAll("\\", "/").replace(/\/+$/, "") : "";
+    if (!path || isAbsolute(path) || /\0/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) {
+      throw new Error(`DOCKER-SCRATCH-PATH-INVALID: ${entry} debe ser una ruta relativa dentro del proyecto, sin . ni ..`);
+    }
+    normalized.add(path);
+  }
+  return [...normalized].sort();
+}
+
+// Declarar un mount o un scratch no borra los que ya había: las recomendaciones
+// de Nilo añaden uno, y reemplazar la lista entera desmontaba repos hermanos.
+function mergeExtraMounts(current = [], requested = []) {
+  const merged = new Map((current ?? []).map((entry) => [entry.host_path, entry]));
+  for (const entry of requested ?? []) merged.set(entry.host_path, entry);
+  return [...merged.values()];
+}
+
+export async function configureDockerQualityRunner({ project = ".", image, extraMounts, scratchPaths, apply = false, invoke = invokeDocker } = {}) {
   const root = await resolveProject(project);
   const config = await readHarnessConfig(root);
   const current = config?.execution?.runners?.docker ?? {};
   // Antes esto sólo escribía una referencia: aceptaba una imagen inexistente y el
   // primer chequeo real ocurría al auditar, con el trabajo ya hecho.
   const resolved = await resolveImmutableImage(image, invoke);
-  const mounts = await normalizeExtraMounts(root, extraMounts ?? current.extra_mounts ?? []);
+  const mounts = await normalizeExtraMounts(root, mergeExtraMounts(current.extra_mounts, extraMounts));
+  const scratch = normalizeScratchPaths([...(current.scratch_paths ?? []), ...(scratchPaths ?? [])]);
   const docker = {
     ...current,
     enabled: true,
@@ -534,6 +619,7 @@ export async function configureDockerQualityRunner({ project = ".", image, extra
     no_new_privileges: true,
     cap_drop_all: true,
     extra_mounts: mounts,
+    scratch_paths: scratch,
   };
   const next = { ...config, execution: { ...config.execution, runners: { ...config.execution?.runners, docker } } };
   dockerConfig(next);
@@ -549,7 +635,8 @@ export async function configureDockerQualityRunner({ project = ".", image, extra
   const path = harnessPaths(root).config;
   const result = { status: apply ? "configured" : "preview", path, runner: { name: "docker", image: docker.image,
     user: docker.user, workspace_read_only: docker.workspace_read_only, rootfs_read_only: docker.rootfs_read_only,
-    no_new_privileges: docker.no_new_privileges, cap_drop_all: docker.cap_drop_all, extra_mounts: docker.extra_mounts },
+    no_new_privileges: docker.no_new_privileges, cap_drop_all: docker.cap_drop_all, extra_mounts: docker.extra_mounts,
+    scratch_paths: docker.scratch_paths },
     verification: { requested_image: resolved.requested, image_id: resolved.image_id, repo_digests: resolved.repo_digests,
       capabilities, isolation_verified: true,
       // Un image id sólo existe en esta máquina: otro checkout tiene que repetir

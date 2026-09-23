@@ -383,3 +383,58 @@ test("configurar rechaza un mount read-write dentro del proyecto y propone scrat
     extraMounts: [{ host_path: "node_modules/.vite-temp", read_only: true }], invoke: dockerInspect() });
   assert.deepEqual(readOnly.runner.extra_mounts, [{ host_path: "node_modules/.vite-temp", read_only: true }]);
 });
+
+test("las cachés de node_modules reciben un tmpfs escribible en la raíz y en el --prefix (#45, #42)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-scratch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, ".gitignore"), "node_modules/\n");
+  await mkdir(join(root, "node_modules", ".vite"), { recursive: true });
+  await mkdir(join(root, "rrhh-web", "node_modules"), { recursive: true });
+  await writeFile(join(root, "rrhh-web", "package.json"), "{}\n");
+  const git = (args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  const declared = structuredClone(config);
+  // Una ruta declarada que Git no ignora no se crea: el proyecto no gana directorios.
+  declared.execution.runners.docker.scratch_paths = ["coverage"];
+  const now = () => new Date().toISOString();
+  let run = null;
+  const runner = createDockerQualityRunner(declared, { invoke: async (executable, args) => {
+    if (args[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now(), finished_at: now() };
+    run = args;
+    return { exit_code: 0, stdout: "ok", stderr: "", started_at: now(), finished_at: now() };
+  } });
+  const npm = { requested_executable: "npm", executable: "npm", args: ["--prefix", "rrhh-web", "test"], cwd: ".", network_policy: "deny" };
+  const result = await runner.run(npm, root);
+  const tmpfs = run.flatMap((flag, index) => flag === "--tmpfs" ? [run[index + 1].split(":")[0]] : []);
+  for (const cache of [".vite-temp", ".vite", ".vitest", ".cache"]) {
+    assert.ok(tmpfs.includes(`/workspace/node_modules/${cache}`), cache);
+    assert.ok(tmpfs.includes(`/workspace/rrhh-web/node_modules/${cache}`), `rrhh-web ${cache}`);
+  }
+  assert.ok(tmpfs.includes("/tmp"));
+  assert.equal(tmpfs.includes("/workspace/coverage"), false);
+  assert.deepEqual(result.enforcement.scratch_skipped, [{ path: "coverage", reason: "Git no la ignora y Nilo no crea directorios del proyecto" }]);
+  // Los puntos de montaje ignorados se crean vacíos; el candidato no cambia.
+  assert.ok((await readFile(join(root, ".gitignore"), "utf8")).includes("node_modules"));
+  await assert.rejects(readFile(join(root, "coverage")), /ENOENT/);
+  assert.equal(result.enforcement.capabilities.confines_workspace, true);
+  assert.equal(result.enforcement.workspace_read_only, true);
+});
+
+test("configurar suma --scratch y --extra-mount a lo que ya había", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-merge-"));
+  const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-merge-sibling-"));
+  t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(sibling, { recursive: true, force: true })]));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker merge" }));
+  const siblingPath = relative(root, sibling).replaceAll("\\", "/");
+  await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: siblingPath, read_only: false }], apply: true, invoke: dockerInspect() });
+  const next = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    scratchPaths: ["node_modules/.vite-temp", ".turbo"], extraMounts: [], apply: true, invoke: dockerInspect() });
+  assert.deepEqual(next.runner.extra_mounts, [{ host_path: siblingPath, read_only: false }]);
+  assert.deepEqual(next.runner.scratch_paths, [".turbo", "node_modules/.vite-temp"]);
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    scratchPaths: ["../fuera"], invoke: dockerInspect() }), /DOCKER-SCRATCH-PATH-INVALID/);
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    scratchPaths: ["."], invoke: dockerInspect() }), /DOCKER-SCRATCH-PATH-INVALID/);
+});
