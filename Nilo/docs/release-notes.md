@@ -1,5 +1,24 @@
 # Notas de release
 
+## 5.14.3
+
+Resuelve #49, un seguimiento de #47 y #48.
+
+- **Un `EACCES` en el runner aislado ya no se cuenta como fallo del candidato
+  (#49).** El diagnóstico del runner sólo reconocía `EROFS`. Si una
+  herramienta moría con `EACCES` porque el `runner.user` no-root no podía
+  escribir (por ejemplo, Vitest al guardar su caché en
+  `node_modules/.vite/vitest` después de pasar todos los tests), no había
+  diagnóstico: la auditoría se clasificaba `LOCAL_IMPLEMENTATION` y el
+  candidato perdía una ronda. Ahora ese error produce
+  `RUNNER-PERMISSION-DENIED` y bloquea como `INFRASTRUCTURE`, igual que
+  `RUNNER-READ-ONLY-PATH`. Las rutas relativas se resuelven contra el cwd del
+  contenedor, y si la ruta ya está en un scratch o en una copia efímera
+  montados, el remedio ya no propone declararlos otra vez.
+- El tmpfs de `node_modules/.vite` que pedía #49 ya se publicó en 5.14.2:
+  `mode=1777` se aplica a todas las cachés automáticas. Quien use 5.14.1 debe
+  actualizar.
+
 ## 5.14.2
 
 Resuelve #48, un seguimiento de #45 y #47.
