@@ -1,0 +1,12 @@
+# Guía: cerrar una unit
+
+- Verifica que el veredicto se limite al candidato y a sus criterios de aceptación directos.
+- No cierres un `RELATED-FOLLOW-UP` sin evidencia, causalidad, rutas, unit destino existente y relación
+  bidireccional. Si la unit destino ya está `DONE`, el drift de su evidencia histórica queda como warning.
+- `UNRELATED-EVIDENCE` no crea deuda ni bloquea el candidato. Un fallo de salud global no amplía el alcance.
+- Rechaza deuda técnica sin unit responsable.
+- Exige un Quality Plan V2 ejecutado para auditorías nuevas: pruebas adicionales, presupuesto, evidencia
+  reutilizada y métricas. El developer no puede omitir validaciones `required`.
+- `nilo close:prepare --id UNIT --claim-id UUID --owner OWNER [--audit-receipt PATH]` y
+  `nilo close --proposal PATH --apply`. Antes de decir "terminado": pruebas, `git diff --check`, findings,
+  `generate`, `context:build`, `knowledge:doctor` y `validate`. Si falta un gate, reporta el bloqueo exacto.

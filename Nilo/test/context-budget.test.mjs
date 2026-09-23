@@ -26,21 +26,21 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
  * motivo; bajarlo, cuando una versión adelgaza una pieza, también.
  */
 const BUDGETS = Object.freeze({
-  // Lo que toda sesión carga: CLAUDE.md/AGENTS.md.
-  adapter: { max: 8300, reason: "5.11.0 medía 8109 bytes; techo inicial de 5.13.0 antes de adelgazar el adaptador (X2)" },
-  // Adaptador + prompt del rol instalado (con los bloques de contrato del
-  // catálogo): lo mínimo que tiene cada agente antes de trabajar.
-  "role:orchestrator": { max: 21_500, reason: "adaptador + orchestrator.md instalado, medidos al abrir 5.13.0: 21412" },
-  "role:auditor": { max: 16_500, reason: "adaptador + auditor.md instalado, medidos al abrir 5.13.0: 16459" },
-  "role:developer": { max: 13_100, reason: "adaptador + developer.md instalado, medidos al abrir 5.13.0: 13027" },
-  "role:debugger": { max: 12_300, reason: "adaptador + debugger.md instalado, medidos al abrir 5.13.0: 12283" },
-  "role:planner": { max: 14_100, reason: "adaptador + planner.md instalado, medidos al abrir 5.13.0: 14031" },
-  "role:architect": { max: 11_800, reason: "adaptador + architect.md instalado, medidos al abrir 5.13.0: 11720" },
-  "role:security-adversary": { max: 11_200, reason: "adaptador + security-adversary.md instalado, medidos al abrir 5.13.0: 11182" },
-  "role:product-designer": { max: 10_400, reason: "adaptador + product-designer.md instalado, medidos al abrir 5.13.0: 10309" },
-  "role:skill-curator": { max: 10_700, reason: "adaptador + skill-curator.md instalado, medidos al abrir 5.13.0: 10663" },
+  // Lo que toda sesión carga: CLAUDE.md/AGENTS.md. X2 exige menos de 2 KB (medía 8109 en 5.11.0).
+  adapter: { max: 2_047, reason: "X2: el adaptador raíz queda por debajo de 2 KB; mide 1607" },
+  // Adaptador + prompt del rol instalado (núcleo con los bloques de contrato del
+  // catálogo; el procedimiento vive en guías bajo demanda desde X2).
+  "role:orchestrator": { max: 6_300, reason: "adaptador + orchestrator.md instalado tras X2: 6086 (21412 al abrir 5.13.0)" },
+  "role:auditor": { max: 4_500, reason: "adaptador + auditor.md instalado tras X2: 4279 (16459 al abrir 5.13.0)" },
+  "role:developer": { max: 6_700, reason: "adaptador + developer.md instalado tras X2: 6423 (13027 al abrir 5.13.0)" },
+  "role:debugger": { max: 5_900, reason: "adaptador + debugger.md instalado tras X2: 5679 (12283 al abrir 5.13.0)" },
+  "role:planner": { max: 7_700, reason: "adaptador + planner.md instalado tras X2: 7427 (14031 al abrir 5.13.0)" },
+  "role:architect": { max: 5_300, reason: "adaptador + architect.md instalado tras X2: 5116 (11720 al abrir 5.13.0)" },
+  "role:security-adversary": { max: 4_800, reason: "adaptador + security-adversary.md instalado tras X2: 4578 (11182 al abrir 5.13.0)" },
+  "role:product-designer": { max: 3_900, reason: "adaptador + product-designer.md instalado tras X2: 3705 (10309 al abrir 5.13.0)" },
+  "role:skill-curator": { max: 4_200, reason: "adaptador + skill-curator.md instalado tras X2: 4059 (10663 al abrir 5.13.0)" },
   // Lo que el hook inyecta.
-  "next:compact": { max: 1_200, reason: "next compacto con una unit de código en AUDITING (X1): 1107; el completo medía 2524" },
+  "next:compact": { max: 1_250, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524" },
   "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
   // Salidas compactas de los comandos que más usa un agente (X3).
   "delegation:add:compact": { max: 830, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide 640 con brief_command (X4)" },

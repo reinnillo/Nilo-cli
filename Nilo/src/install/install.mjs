@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { documentsForProfile } from "#install/catalog";
 import { createFileSafely } from "#core/files";
 import { renderDocumentation, renderRolePrompt, renderTemplate } from "#install/templates";
+import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
 import { PRODUCT_NAME, VERSION } from "#core/version";
 import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
@@ -446,6 +447,9 @@ export async function buildInstallPlan({
     for (const role of ROLE_IDS) {
       candidates.push({ path: join(root, ".Nilo", "prompts", `${role}.md`),
         content: await renderRolePrompt(role, context), kind: "harness" });
+    }
+    for (const topic of GUIDE_TOPICS) {
+      candidates.push({ path: join(root, ".Nilo", "guides", `${topic}.md`), content: await renderTemplate(guideTemplate(topic), context), kind: "harness" });
     }
     if (knowledgeMode === "standalone") {
       candidates.push(

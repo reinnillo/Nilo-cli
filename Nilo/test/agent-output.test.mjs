@@ -17,6 +17,7 @@ import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { closeProject, prepareClose } from "#governance/close";
 import { projectForAgent } from "#cli/agent-output";
+import { readGuide } from "#agents/guides";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -142,12 +143,18 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
     return delegation.delegation_id;
   };
   const trail = [];
+  const guides = new Set();
   for (let step = 0; step < 30; step += 1) {
     if ((await getWorkItem(root, UNIT)).item.status === "DONE") break;
     const payload = compact("next", await nextAction({ project: root }));
     assert.ok(!payload.next.owner_decision, `next pidió una decisión del propietario: ${payload.next.command}`);
     const { name, flags } = flagsOf(payload.next.command);
     trail.push(name);
+    // Siguiendo sólo next y las guías que nombra (X2): cada una tiene que poder leerse.
+    if (payload.next.guide) {
+      guides.add(payload.next.guide);
+      assert.ok((await readGuide({ project: root, topic: payload.next.guide })).content.length > 100);
+    }
     if (name === "claim") {
       const role = flags.role === "ROLE" ? "developer" : flags.role;
       const owner = flags.owner === "OWNER" ? `${role}-agente` : flags.owner;
@@ -193,6 +200,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   }
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", `no llegó a DONE: ${trail.join(" → ")}`);
   assert.ok((await readCodeRun(root, UNIT)).state === "COMPLETED");
+  assert.ok(guides.has("claim-handoff") && guides.has("certification"), `guías nombradas: ${[...guides].join(", ")}`);
   for (const paso of ["code:run:develop", "code:run:audit", "audit:create", "close:prepare"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }

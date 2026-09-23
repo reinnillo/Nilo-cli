@@ -1,0 +1,20 @@
+# Guía: lanzar un subagente
+
+`delegation:add` devuelve `launch_contract` y `brief_command`. Con ellos:
+
+- Crea el subagente con `launch_contract.arguments` exactamente como vienen. El override de `model` es
+  obligatorio: jamás dejes que el subagente herede el modelo de la sesión. En Codex pasa también
+  `reasoning_effort`.
+- `LAUNCH-NATIVE-PROFILE`: usa el tipo `nilo-<rol>`; su frontmatter fija modelo y esfuerzo. No lo cambies
+  por `general-purpose`. Los perfiles nativos sólo los crea `nilo agents:profiles:sync` a petición.
+- `LAUNCH-AGENT-EXACT-MODEL`: Agent genérico con el `model` exacto. `thinking_policy: advisory`: aplícalo si
+  el runtime lo expone y no bloquees sólo por esa capacidad.
+- `LAUNCH-SPAWN-AGENT-EXACT`: `spawn_agent` con `model` y `reasoning_effort` exactos.
+- `LAUNCH-NO-ADAPTER`: no hay lanzador para este proveedor; no crees el subagente con valores heredados.
+- Con `thinking_policy: required`, si el runtime no puede aplicar el nivel de razonamiento, completa la
+  delegación como `BLOCKED` con `DELEGATION-MODEL-PROFILE-BLOCKED`.
+- Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules la delegación.
+- Pasa al subagente su `brief_command` (`nilo brief --role ROL --id UNIT`) y el objetivo; no le copies tu
+  contexto. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
+- Las delegaciones del planner cuelgan de un `planning-context`: complétalas tú con `nilo delegation:complete`
+  cuando entregue su plan; `close --apply` sólo cierra las de la unit.

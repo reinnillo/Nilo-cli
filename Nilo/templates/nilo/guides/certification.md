@@ -1,0 +1,40 @@
+# Guía: auditar y certificar
+
+`close` exige un audit receipt PASS, y desde 5.12.0 lo genera el mismo comando que da el veredicto.
+
+1. `nilo claim --id UNIT --owner AGENT_ID --role auditor`. El `--owner` es tu `agent_id`. Si responde
+   `Conflicto con claim activo`, el claim es de otro rol: pide que lo suelten; no lo fuerces.
+2. `nilo code:run:audit --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --check-results PATH`.
+   Con un runner aislado, la aceptación corre por el carril `unit-policy`. Con PASS, el mismo comando arma el
+   Quality Plan, lo ejecuta, firma el audit receipt y suelta tu claim. Un FAIL no certifica: suelta el claim.
+
+## Si `audit.certification` es `PENDING`
+
+Tu PASS se conserva y `nilo next` conduce lo que falta: **no sueltes el claim** hasta tener el recibo. Si vence,
+vuelve a reclamar con el mismo `agent_id`: la firma pendiente es tuya.
+
+- Sin runner aislado: `nilo execution:plan --work-item-id UNIT --command "<acceptance.test_command>" --claim-id UUID
+  --owner AGENT_ID --expires-in 3600`, que el propietario aprueba con `nilo execution:approve`; pasa ambas rutas a
+  `code:run:audit` con `--proposal` y `--execution-approval`. Si ya hay una aprobación viva pero tu claim es otro,
+  sólo el mismo humano confirma `nilo execution:rebind --proposal PATH --approval PATH --claim-id UUID --owner
+  AGENT_ID --approved-by OWNER --reason TEXT --apply`. Rebind no extiende vencimientos ni cambia operación,
+  candidato, rol, unit o aprobador.
+- Certificación separada: `nilo quality:plan --id UNIT --base SHA` (el candidato commiteado),
+  `nilo quality:approve --quality-plan PATH` sólo si las validaciones no caben en el carril automático,
+  `nilo quality:run --quality-plan PATH --role auditor --run-id ID --claim-id UUID --owner AGENT_ID` y
+  `nilo audit:create --id UNIT --auditor-agent AGENT_ID --verdict PASS --run-id ID --quality-plan PATH`.
+- Sólo con el recibo, `nilo release --id UNIT --claim-id UUID --owner AGENT_ID`.
+
+## El veredicto
+
+- Un FAIL identifica check, esperado, observado, evidencia (salida y archivo:línea), restricción y una
+  recomendación mínima concreta. Añade `failure_class` sólo si no es `LOCAL_IMPLEMENTATION` y puedes
+  sostenerla: `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT` o `ARCHITECTURAL_CONFLICT`.
+- Un PASS exige `observed` y `evidence` reales: la salida del comando que se ejecutó.
+- Los `direct_tests` los declaró el implementador y el arnés no los ejecutó: no son prueba. Si la ejecución
+  real los contradice, queda en `contradicted_declarations` y va en el FAIL.
+- Una deuda que ya tiene unit responsable no reprueba este candidato: el criterio va en PASS y la deuda en el
+  hallazgo (`registered_follow_ups`).
+- Ejecuta siempre las validaciones `required`; una prueba fuera de ese conjunto exige justificación con causa,
+  evidencia, riesgo de omitirla y relación con el diff. Superar el presupuesto es señal de escalación, nunca
+  un motivo para aprobar. El presupuesto de rondas lo declara el run (`max_rounds`), no tú.

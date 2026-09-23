@@ -5,6 +5,7 @@ import { discoverKnowledge } from "#knowledge/knowledge";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { renderRolePrompt, renderTemplate } from "#install/templates";
+import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { PRODUCT_NAME, VERSION } from "#core/version";
 import { ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
@@ -351,6 +352,10 @@ async function buildTargets(discovery, config) {
   targets.push(...await findingLifecycleTargets(discovery.project));
   for (const role of ROLE_IDS) {
     targets.push(target(discovery.project, `.Nilo/prompts/${role}.md`, await renderRolePrompt(role, context)));
+  }
+  // 5.13.0: el procedimiento sale de los prompts a guías bajo demanda.
+  for (const topic of GUIDE_TOPICS) {
+    targets.push(target(discovery.project, `.Nilo/guides/${topic}.md`, await renderTemplate(guideTemplate(topic), context)));
   }
   const projectKnowledgeConfig = join(discovery.project, ".Nilo/knowledge/config.json");
   if (await exists(projectKnowledgeConfig)) targets.push(target(discovery.project, ".Nilo/knowledge/config.json",

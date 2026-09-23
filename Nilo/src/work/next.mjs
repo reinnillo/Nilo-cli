@@ -726,6 +726,42 @@ function waitingOnOwner(item, claim) {
   return Boolean(item.human_gate) || item.status === "AWAITING_ORCHESTRATOR";
 }
 
+/**
+ * La guía que el paso necesita (X2). El procedimiento ya no viaja en el prompt
+ * de cada rol: llega cuando el estado lo pide. Un bloqueo manda sobre el
+ * comando, porque el mismo `delegation:add` significa otra cosa cuando lo
+ * pide un hueco de calidad.
+ */
+const BLOCKER_GUIDES = Object.freeze({ "QUALITY-VALIDATION-REQUIRED": "quality-gap",
+  "EXECUTION-ISOLATION-REQUIRED": "no-isolation", "NO-PATH-TO-DONE": "harness-feedback" });
+const COMMAND_GUIDES = Object.freeze([
+  [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
+  [/^nilo (?:code:run:audit|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
+  [/^nilo (?:owner:sign|quality:runner:configure)\b/, "no-isolation"],
+  [/^nilo await:owner/, "owner-wait"],
+  [/^nilo delegation:add\b/, "delegation-launch"],
+  [/^nilo (?:claim|release|heartbeat) /, "claim-handoff"],
+  [/^nilo close:prepare\b/, "closing"],
+  [/^nilo harness:feedback\b/, "harness-feedback"],
+]);
+
+/** Toda guía que `next` puede nombrar: `roles:doctor` comprueba que exista. */
+export const NEXT_GUIDES = Object.freeze([...new Set([...Object.values(BLOCKER_GUIDES), ...COMMAND_GUIDES.map(([, guide]) => guide)])].sort());
+
+function guideFor(command) {
+  return COMMAND_GUIDES.find(([pattern]) => pattern.test(command ?? ""))?.[1] ?? null;
+}
+
+function withGuides(step, blockers) {
+  const guided = blockers.map((blocker) => {
+    const guide = BLOCKER_GUIDES[blocker.code] ?? guideFor(blocker.command);
+    return guide ? { ...blocker, guide } : blocker;
+  });
+  const source = guided.find((blocker) => blocker.guide && blocker.command === step?.command);
+  const guide = source?.guide ?? guideFor(step?.command);
+  return { step: step && guide ? { ...step, guide } : step, blockers: guided };
+}
+
 const NEXT_AUTHORITY = "Este payload es el estado real del proyecto. Si tu contexto dice otra cosa, manda este payload.";
 
 /** Quita lo que no aporta nada al agente: nulos, listas vacías y objetos vacíos. */
@@ -843,9 +879,10 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     step = await firstUnitStep(root, claims);
   }
 
+  const guided = withGuides(step, blockers);
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,
     authority: NEXT_AUTHORITY,
-    active, next: step, blockers, isolation_verified,
+    active, next: guided.step, blockers: guided.blockers, isolation_verified,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
     session: contextVerdict({ contextTokens, contextLimit }),

@@ -373,8 +373,12 @@ test("el perfil del proveedor sigue al tier efectivo y dice por qué subió", ()
 // prompt no puede dejar que orchestrator o architect escriban el comando.
 test("orchestrator y architect conducen una validación que falta sin registrarla por su cuenta", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const orchestrator = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
-  assert.match(orchestrator, /QUALITY-CONFIGURATION-REQUIRED[^]*no escribas el\s+comando/);
+  // Desde 5.13.0 el procedimiento vive en la guía quality-gap, que next nombra
+  // con el bloqueo, y el núcleo del orchestrator remite a ella.
+  const nucleo = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
+  assert.match(nucleo, /guía `quality-gap`/);
+  const orchestrator = await readFile(join(data.root, ".Nilo", "guides", "quality-gap.md"), "utf8");
+  assert.match(orchestrator, /QUALITY-CONFIGURATION-REQUIRED[^]*No escribas tú el comando/);
   const order = ["nilo delegation:add", "nilo await:owner", "nilo quality:validation:add"].map((fragment) => orchestrator.indexOf(fragment, orchestrator.indexOf("QUALITY-CONFIGURATION-REQUIRED")));
   order.forEach((position) => assert.notEqual(position, -1));
   assert.deepEqual([...order].sort((a, b) => a - b), order, "propuesta, decisión y registro en ese orden");
@@ -384,7 +388,7 @@ test("orchestrator y architect conducen una validación que falta sin registrarl
   assert.match(architect, /CONFIGURATION_REQUIRED[^]*stack real[^]*fixtures[^]*qué no cubre/);
   assert.match(architect, /No la registres ni la ejecutes[^]*await:owner/);
   for (const role of ["orchestrator", "architect"]) {
-    const prompt = role === "orchestrator" ? orchestrator : architect;
+    const prompt = role === "orchestrator" ? nucleo : architect;
     assert.ok(prompt.includes(roleContractBlock(role)), `${role} conserva su bloque de contrato`);
   }
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);

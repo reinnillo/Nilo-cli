@@ -341,6 +341,13 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
     if (!content.includes(roleContractBlock(role))) errors.push(`prompt ${role}: no declara el contrato del catálogo`);
     if (!content.includes(ownerDecisionBlock())) errors.push(`prompt ${role}: no declara el protocolo de decisiones del propietario`);
   }
+  // El procedimiento salió de los prompts a guías que `next` nombra cuando el
+  // estado las pide (X2): una guía que falta es un paso que no llega.
+  const { NEXT_GUIDES } = await import("#work/next");
+  const { guidePath } = await import("#agents/guides");
+  for (const topic of NEXT_GUIDES) {
+    if (!(await exists(guidePath(root, topic)))) errors.push(`guide ${topic}: next la nombra y falta .Nilo/guides/${topic}.md; nilo upgrade la crea`);
+  }
   // Un profile que existe y referencia su prompt seguía sin decir con qué
   // modelo se lanza el subagente. La matriz se informa siempre y un rol sin
   // modelo declarado para un proveedor con mapeo es un error, no un aviso.

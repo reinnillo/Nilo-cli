@@ -6,6 +6,7 @@ import { nextAction } from "#work/next";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
+import { readGuide } from "#agents/guides";
 import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
@@ -347,6 +348,9 @@ Uso:
   nilo external:contract:show --id ID [--project PATH]
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
   nilo code:run:show --id ID [--project PATH]
+  nilo guide [TEMA] [--project PATH]
+    Imprime el procedimiento de un momento del ciclo (.Nilo/guides/TEMA.md, o la del paquete si falta).
+    next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.
   nilo code:run:brief --id ID [--budget BYTES] [--project PATH]
     Alias de brief --role developer.
   nilo brief --role developer|auditor|debugger|planner|architect --id ID [--budget BYTES] [--project PATH]
@@ -401,10 +405,10 @@ const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: la consulta, la ruta o el
  * símbolo. En el resto, un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["find", "outline", "related", "where"]);
+const POSITIONAL_COMMANDS = new Set(["find", "outline", "related", "where", "guide"]);
 
 /** Las consultas del índice son para agentes: compactas por defecto, --full las da con sangría. */
-const COMPACT_BY_DEFAULT = new Set([...POSITIONAL_COMMANDS]);
+const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
@@ -1421,6 +1425,14 @@ export async function runCli(args) {
   // los esquemas de lo que tiene que leer.
   if (command === "code:run:brief") {
     printJson(await roleBrief({ project: options.project, role: "developer", id: options.id, budget: options.budget }));
+    return;
+  }
+
+  // La guía es texto para leer, no un documento: se imprime tal cual.
+  if (command === "guide") {
+    const guide = await readGuide({ project: options.project, topic: options.positional });
+    if (guide.content) process.stdout.write(guide.content);
+    else printJson(guide);
     return;
   }
 
