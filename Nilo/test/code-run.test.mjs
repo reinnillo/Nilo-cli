@@ -1307,6 +1307,34 @@ async function passSinCertificar(data, id) {
   return base;
 }
 
+// #43: instalaciones que ya perdieron el evento del developer antes de H1. El
+// run tiene el PASS y la entrega; el historial sólo el veredicto del auditor.
+test("audit:create certifica desde el code-run aunque el historial perdió el evento del developer (#43)", async (t) => {
+  const data = await fixture("historial-sin-developer"); t.after(data.cleanup);
+  const id = unidad().id;
+  const base = await passSinCertificar(data, id);
+  const historyPath = join(harnessPaths(data.root).workHistoryEvents, `${id}.json`);
+  const history = JSON.parse(await readFile(historyPath, "utf8"));
+  await writeFile(historyPath, JSON.stringify({ ...history, events: history.events.filter((event) => event.role !== "developer") }), "utf8");
+  assert.equal((await readCodeRun(data.root, id)).state, "COMPLETED");
+  await vencerClaim(data.root, id);
+  const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+
+  const plan = await buildQualityPlan({ project: data.root, id, base });
+  const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
+    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
+  await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-43",
+    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+  // El developer de la entrega no puede certificarla, aunque el historial ya no lo nombre.
+  await assert.rejects(createAuditReceipt({ project: data.root, id, auditorAgent: "dev-1", verdict: "PASS", runId: "cert-43", qualityPlan: planPath }),
+    /no espera auditoria|independiente/);
+  const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-43", qualityPlan: planPath });
+  const run = await readCodeRun(data.root, id);
+  assert.deepEqual(receipt.receipt.body.developer, { agent_id: "dev-1", run_id: `code-run-${run.run_id}-developer-1` });
+  assert.equal(receipt.receipt.body.candidate_execution_source, "code-run");
+});
+
 // #40: el claim del auditor vence mientras el propietario aprueba la calidad.
 // Antes nadie podía volver a firmar y close:prepare fallaba sin ruta a DONE.
 test("tras un PASS sin recibo, el mismo auditor vuelve a reclamar y la unit llega a DONE (#40)", async (t) => {
