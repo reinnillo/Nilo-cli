@@ -9,7 +9,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
 import { getWorkItem, updateWorkItem, workItemConstants } from "#work/work-items";
 import { recordHistory } from "#work/history";
-import { nextAction } from "#work/next";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { CODE_RUN_STATES, auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, reopenCodeRun, startCodeRun } from "#execution/code-run";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { approveExecutionProposal, approveQualityExecution, createExecutionProposal } from "#execution/execution";

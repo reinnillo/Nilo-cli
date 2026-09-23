@@ -23,7 +23,7 @@ import { executeQualityPlan } from "#quality/quality-executor";
 import { closeProject, prepareClose } from "#governance/close";
 import { createFinding } from "#governance/findings";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
-import { nextAction } from "#work/next";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { buildRunTrace } from "#execution/routing-trace";
 import { collectMetrics } from "#runtime/metrics";

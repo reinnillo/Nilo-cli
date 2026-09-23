@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { configurationRequiredError } from "#core/errors";
 import { buildQualityPlan, requiredQualityCategories, requiredQualityCategoryReasons, validationProposalObjective } from "#quality/quality";
-import { nextAction } from "#work/next";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { claimWorkItem } from "#work/claims";
 import { updateWorkItem } from "#work/work-items";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";

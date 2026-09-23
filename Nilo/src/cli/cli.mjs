@@ -87,12 +87,12 @@ Uso:
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
   nilo generate [--project PATH]
-  nilo work:add --id ID --goal TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--initiative ID] [--risk LEVEL] [--read PATH] [--write PATH]
+  nilo work:add --id ID --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative ID --phase ID --session ID --block ID [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative ID --phase ID --phase-title TEXT --session ID
     --session-title TEXT --block ID --block-title TEXT. Los nodos que falten se crean con su titulo.
     Omitirla se rechaza con UNIT-PLACEMENT-REQUIRED (desde 5.0.0). Los IDs de initiative, fase,
     sesion y bloque van en MAYUSCULAS, con 3-80 caracteres de A-Z, 0-9, punto, guion y guion bajo.
-    [--kind general|code] [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
+    [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
     [--deliverable code|report]
       Que entrega la unit. Un informe o analisis (juicio escrito) sube el tier de
       razonamiento de quien la trabaje: el tier de ejecucion resuelve bien codigo
@@ -183,7 +183,7 @@ Uso:
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
     Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
-  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents]
+  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents] [--work-item-id ID | --planning-context CONTEXT]
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
@@ -287,16 +287,19 @@ Reglas de instalacion:
   - el modo inicial es observe, sin gates sobre deuda preexistente.
 `;
 
+/** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
+const BOOLEAN_FLAGS = Object.freeze({
+  "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
+  "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
+  "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
+});
+
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [], extraMounts: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--dry-run") options.dryRun = true;
-    else if (arg === "--non-interactive") options.nonInteractive = true;
-    else if (arg === "--json") options.json = true;
-    else if (arg === "--apply") options.apply = true;
-    else if (arg === "--force") options.force = true;
+    if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
     else if (arg === "--project") options.project = args[++index];
     else if (arg === "--prefix") options.prefix = args[++index];
     else if (arg === "--plan") options.plan = args[++index];
@@ -315,7 +318,6 @@ function parseArgs(args) {
     else if (arg === "--end") options.end = args[++index];
     else if (arg === "--grant-id") options.grantId = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
-    else if (arg === "--supports-subagents") options.supportsSubagents = true;
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--planning-context") options.planningContext = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
@@ -340,7 +342,6 @@ function parseArgs(args) {
     else if (arg === "--observed-at") options.observedAt = args[++index];
     else if (arg === "--status") options.status = args[++index];
     else if (arg === "--write-path") options.writePath = args[++index];
-    else if (arg === "--renew-claim") options.renewClaim = true;
     else if (arg === "--question") options.question = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
@@ -357,8 +358,6 @@ function parseArgs(args) {
     else if (arg === "--diagnosis") options.diagnosis = args[++index];
     else if (arg === "--scope-authorization") options.scopeAuthorization = args[++index];
     else if (arg === "--target") { const value = args[++index]; options.target = value; options.targets.push(value); }
-    else if (arg === "--activate") options.activate = true;
-    else if (arg === "--dynamic") options.dynamic = true;
     else if (arg === "--kind") options.kind = args[++index];
     else if (arg === "--deterministic") (options.profile ??= {}).deterministic = args[++index];
     else if (arg === "--ambiguity") (options.profile ??= {}).ambiguity = args[++index];
@@ -394,8 +393,6 @@ function parseArgs(args) {
     else if (arg === "--run-id") options.runId = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
     else if (arg === "--corrected-by") options.correctedBy = args[++index];
-    else if (arg === "--record") options.record = true;
-    else if (arg === "--global") options.global = true;
     else if (arg === "--file") options.file = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--base") options.base = args[++index];
@@ -454,11 +451,59 @@ function parseArgs(args) {
       if (separator <= 0 || !["read-only", "read-write"].includes(mode)) throw new Error("--extra-mount requiere RUTA:read-only o RUTA:read-write");
       options.extraMounts.push({ host_path, read_only: mode === "read-only" });
     }
-    else if (arg === "--allow-unrestricted-network") options.allowUnrestrictedNetwork = true;
-    else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`Argumento desconocido: ${arg}`);
   }
   return { command, options };
+}
+
+/**
+ * Contrato de cada comando, leído de su línea de uso en la ayuda: lo que va
+ * entre corchetes es opcional, `(--a X|--b Y)` exige uno de los dos y el resto
+ * de flags es obligatorio. La ayuda es la fuente, así que un comando que `next`
+ * sugiera y la ayuda no documente también falla.
+ */
+function usageContracts() {
+  const contracts = new Map();
+  for (const line of help.split("\n").filter((entry) => /^ {2}nilo [a-z]/.test(entry))) {
+    const [, name, rest = ""] = /^ {2}nilo (\S+)(.*)$/.exec(line);
+    let required = rest;
+    while (/\[[^[\]]*\]/.test(required)) required = required.replace(/\[[^[\]]*\]/g, " ");
+    const oneOf = [...required.matchAll(/\(([^()]*)\)/g)].map((match) => [...match[1].matchAll(/--([a-z0-9-]+)/g)].map((flag) => flag[1]));
+    required = required.replace(/\([^()]*\)/g, " ");
+    const contract = { required: [...required.matchAll(/--([a-z0-9-]+)/g)].map((flag) => flag[1]), oneOf };
+    if (!contracts.has(name)) contracts.set(name, contract);
+  }
+  return contracts;
+}
+
+function commandTokens(command) {
+  return [...String(command).matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]);
+}
+
+/**
+ * Comprueba sin ejecutar nada que un comando `nilo ...` existe, que sus flags
+ * las conoce la CLI, que las de valor lo traen y que están las obligatorias.
+ * Un valor puede ser un marcador (`UUID`, `PATH`, `A|B`): lo que se comprueba es
+ * la forma del comando, no su contenido.
+ */
+export function checkCliCommand(command) {
+  const errors = [];
+  const [nilo, ...args] = commandTokens(command);
+  if (nilo !== "nilo") errors.push(`no empieza por nilo: ${command}`);
+  const contract = usageContracts().get(args[0]);
+  if (!contract) errors.push(`Comando desconocido: ${args[0]}`);
+  try { parseArgs(args); } catch (error) { errors.push(error.message); }
+  for (let index = 1; index < args.length; index += 1) {
+    if (!args[index].startsWith("--") || Object.hasOwn(BOOLEAN_FLAGS, args[index])) continue;
+    if (args[index + 1] === undefined || args[index + 1].startsWith("--")) errors.push(`${args[index]} sin valor`);
+    else index += 1;
+  }
+  if (contract) {
+    const present = new Set(args.filter((arg) => arg.startsWith("--")).map((arg) => arg.slice(2)));
+    for (const flag of contract.required) if (!present.has(flag)) errors.push(`falta --${flag}`);
+    for (const group of contract.oneOf) if (!group.some((flag) => present.has(flag))) errors.push(`falta una de ${group.map((flag) => `--${flag}`).join(" | ")}`);
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 function printJson(value) {

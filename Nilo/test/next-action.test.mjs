@@ -11,8 +11,9 @@ import { askOwnerDecision } from "#work/owner-decision";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { runCli } from "#cli/cli";
-import { contextVerdict, nextAction, writeVerdict } from "#work/next";
+import { contextVerdict, writeVerdict } from "#work/next";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
+import { checkCliCommand, runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -346,4 +347,16 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
   const vencido = (await nextAction({ project: data.root })).next;
   assert.equal(vencido.command, "nilo claim --id UNIT-NEXT --owner aud-1 --role auditor");
   assert.match(vencido.why, /el claim del auditor aud-1 venció/);
+});
+
+test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar nada", () => {
+  assert.deepEqual(checkCliCommand("nilo claim --id UNIT --owner OWNER --role auditor"), { ok: true, errors: [] });
+  assert.deepEqual(checkCliCommand("nilo claim --id UNIT --owner OWNER").errors, ["falta --role"]);
+  assert.deepEqual(checkCliCommand("nilo reclamar --id UNIT").errors, ["Comando desconocido: reclamar"]);
+  assert.match(checkCliCommand("nilo claim --id UNIT --owner OWNER --role auditor --prisa 1").errors.join(), /Argumento desconocido: --prisa/);
+  assert.match(checkCliCommand("nilo release --id UNIT --claim-id --owner dev").errors.join(), /--claim-id sin valor/);
+  assert.match(checkCliCommand("nilo delegation:add --session-id S --role planner --agent-id P --objective TEXT --skill-decision none --skill-reason TEXT").errors.join(),
+    /falta una de --id \| --planning-context/);
+  assert.equal(checkCliCommand('nilo execution:plan --work-item-id U --command "node --test --watch" --claim-id UUID --owner OWNER').ok, true,
+    "un valor entre comillas no se confunde con flags");
 });
