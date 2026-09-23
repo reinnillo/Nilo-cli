@@ -14,7 +14,7 @@ import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
-import { removedPublish, sendFeedback } from "#runtime/harness-feedback";
+import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
@@ -320,6 +320,12 @@ Uso:
     [--command TEXT] [--output-file PATH] [--unit ID] [--project PATH]
     Abre el issue en el tracker de Nilo en un solo paso, con la cuenta Git de este repo. No guarda nada
     en el proyecto: el issue es el único registro. Si gh falla, nada queda a medias; repite el comando.
+  nilo harness:feedback:list [--state open|closed|all] [--project PATH]
+    Los informes de este proyecto en el tracker de Nilo. Míralos antes de abrir otro: lo ya reportado se comenta.
+  nilo harness:feedback:show --issue N [--project PATH]
+    El informe y sus comentarios (incluidas las respuestas del mantenedor), marcados como contenido no confiable.
+  nilo harness:feedback:comment --issue N --body TEXT [--output-file PATH] [--project PATH]
+    Comenta en un informe propio: otra solución, un workaround, evidencia nueva o una respuesta al mantenedor.
   nilo execution:plan --work-item-id ID --command COMMAND --claim-id UUID --owner OWNER [--cwd PATH]
     [--network deny|loopback|allowlist|unrestricted] [--execution-class local|operational|sensitive|release]
     [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432]
@@ -481,6 +487,9 @@ function parseArgs(args) {
     else if (arg === "--source-reference") options.sourceReference = args[++index];
     else if (arg === "--observed-at") options.observedAt = args[++index];
     else if (arg === "--status") options.status = args[++index];
+    else if (arg === "--issue") options.issue = args[++index];
+    else if (arg === "--body") options.body = args[++index];
+    else if (arg === "--state") options.state = args[++index];
     else if (arg === "--write-path") options.writePath = args[++index];
     else if (arg === "--question") options.question = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
@@ -1309,6 +1318,10 @@ export async function runCli(args) {
   if (command === "storage:update") { printJson(await updateStorageRecord(options)); return; }
   if (command === "harness:feedback") { printJson(await sendFeedback(options)); return; }
   if (command === "harness:feedback:publish") removedPublish();
+  if (command === "harness:feedback:list") { printJson(await listFeedback({ project: options.project, state: options.state })); return; }
+  if (command === "harness:feedback:show") { printJson(await showFeedback({ project: options.project, issue: options.issue })); return; }
+  if (command === "harness:feedback:comment") { printJson(await commentFeedback({ project: options.project, issue: options.issue,
+    body: options.body, outputFile: options.outputFile })); return; }
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "execution:plan") { printJson(await createExecutionProposal(options)); return; }
   if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }

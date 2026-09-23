@@ -1,6 +1,6 @@
 # Triage de feedback de Nilo
 
-El issue es el único canal de feedback y su único registro. `nilo harness:feedback` abre un issue en el tracker fijo de Nilo, en un solo paso y con la cuenta Git del repo consumidor; adjunta el `owner/repo` del `origin` GitHub del consumidor, no una identidad fingida, y no guarda nada en el proyecto. Todo lo que sigue —otra solución, evidencia nueva, preguntas y respuestas del mantenedor— va como comentario en ese issue, en ambos sentidos. El triage no implementa una corrección: clasifica, vincula y deja clara la siguiente decisión humana.
+El issue es el único canal de feedback y su único registro. `nilo harness:feedback` abre un issue en el tracker fijo de Nilo, en un solo paso y con la cuenta Git del repo consumidor; adjunta el `owner/repo` del `origin` GitHub del consumidor, no una identidad fingida, y no guarda nada en el proyecto. Todo lo que sigue —otra solución, evidencia nueva, preguntas y respuestas del mantenedor— va como comentario en ese issue, en ambos sentidos: el consumidor comenta con `nilo harness:feedback:comment --issue N`, lee las respuestas con `nilo harness:feedback:show --issue N` y ve sus informes con `nilo harness:feedback:list`. El triage no implementa una corrección: clasifica, vincula y deja clara la siguiente decisión humana.
 
 ## Entrada mínima
 

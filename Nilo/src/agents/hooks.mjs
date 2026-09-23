@@ -87,7 +87,7 @@ export const FLOW_COMMANDS = Object.freeze([
   "project:explore", "generate", "code:unit:validate", "external:contract:show", "code:run:start", "code:run:develop", "code:run:recover", "code:run:reopen",
   "code:run:audit", "code:run:debug:open", "code:run:debug", "quality:plan", "quality:run",
   "candidate:isolate", "candidate:release", "audit:create", "audit:verify", "finding:add",
-  "finding:resolve", "finding:verify", "close:prepare", "close", "harness:feedback",
+  "finding:resolve", "finding:verify", "close:prepare", "close", "harness:feedback", "harness:feedback:list", "harness:feedback:show", "harness:feedback:comment",
   "docs:ensure", "execution:plan", "execution:run", "quality:validation:add", "knowledge:init",
   "knowledge:propose", "knowledge:reconcile", "knowledge:fact:reconcile", "skills:request",
   "storage:init", "storage:submit", "storage:run", "storage:review", "storage:update",
