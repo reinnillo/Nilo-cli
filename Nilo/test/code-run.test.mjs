@@ -16,7 +16,10 @@ import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun,
 } from "#execution/code-run";
-import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
+import { approveExecutionProposal, approveQualityExecution, createExecutionProposal } from "#execution/execution";
+import { buildQualityPlan } from "#quality/quality";
+import { executeQualityPlan } from "#quality/quality-executor";
+import { closeProject, prepareClose } from "#governance/close";
 import { createFinding } from "#governance/findings";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
 import { nextAction } from "#work/next";
@@ -1229,6 +1232,106 @@ test("next explica los prerrequisitos del certificado tras el PASS del run", asy
   assert.match(next.command, /^nilo audit:create /);
   for (const paso of ["quality:plan", "quality:approve", "quality:run"]) assert.ok(next.why.includes(paso), `${paso} en: ${next.why}`);
   assert.ok(next.why.indexOf("quality:plan") < next.why.indexOf("quality:approve") && next.why.indexOf("quality:approve") < next.why.indexOf("quality:run"));
+});
+
+/** Runner con las garantías de aislamiento que exige quality:run; en el host es Docker. */
+function runnerConfiable() {
+  return {
+    enforces_network: true, isolates_credentials: true, confines_workspace: true,
+    run: async () => { const now = new Date().toISOString();
+      return { exit_code: 0, stdout: "ok", stderr: "", started_at: now, finished_at: now, enforcement: { network_enforced: true } }; },
+  };
+}
+
+function gitEn(root, args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+async function vencerClaim(root, id) {
+  const claimPath = join(harnessPaths(root).claims, `${id}.json`);
+  const claim = JSON.parse(await readFile(claimPath, "utf8"));
+  await writeFile(claimPath, JSON.stringify({ ...claim, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
+}
+
+/** PASS de code:run:audit con el candidato ya commiteado, como lo deja un flujo real antes de certificar. */
+async function passSinCertificar(data, id) {
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = ["unit", "integration", "build"].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  const base = gitEn(data.root, ["rev-parse", "HEAD"]);
+  await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, id, ["src/feature1.mjs"]);
+  await auditRound({ project: data.root, id, agentId: "aud-1", model: "modelo-y",
+    checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 0, stdout: "todo verde" }) });
+  // Commitear no cambia el contenido: el candidato aprobado sigue siendo el mismo.
+  gitEn(data.root, ["add", "src/feature1.mjs"]); gitEn(data.root, ["commit", "-m", "candidato"]);
+  return base;
+}
+
+// #40: el claim del auditor vence mientras el propietario aprueba la calidad.
+// Antes nadie podía volver a firmar y close:prepare fallaba sin ruta a DONE.
+test("tras un PASS sin recibo, el mismo auditor vuelve a reclamar y la unit llega a DONE (#40)", async (t) => {
+  const data = await fixture("pass-sin-recibo"); t.after(data.cleanup);
+  const id = unidad().id;
+  const base = await passSinCertificar(data, id);
+  await vencerClaim(data.root, id);
+
+  const paso = (await nextAction({ project: data.root })).next;
+  assert.equal(paso.command, `nilo claim --id ${id} --owner aud-1 --role auditor`);
+  assert.match(paso.why, /certificación quedó pendiente/);
+
+  await assert.rejects(claimWorkItem({ project: data.root, id, owner: "aud-2", role: "auditor", ttlSeconds: 900 }),
+    /^Error: CERTIFICATION-OTHER-AUDITOR: Rol auditor no puede reclamar/);
+  const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  assert.equal((await getWorkItem(data.root, id)).item.status, "AWAITING_ORCHESTRATOR", "reclamar no mueve la unit");
+  assert.match((await nextAction({ project: data.root })).next.command, new RegExp(`^nilo audit:create --id ${id} --auditor-agent aud-1 `));
+
+  const plan = await buildQualityPlan({ project: data.root, id, base });
+  assert.equal(plan.plan.status, "READY");
+  const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
+    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
+  await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-40",
+    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+  const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-40", qualityPlan: planPath });
+  assert.equal(receipt.receipt.body.certification_source, "code-run-audit-pass");
+  const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");
+
+  // Con el recibo emitido no se certifica dos veces, ni con claim vivo ni volviendo a reclamar.
+  await assert.rejects(createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-40-bis", qualityPlan: planPath }),
+    /no espera auditoria/);
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo release --id .* --owner aud-1$/);
+  await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-1" });
+  await assert.rejects(claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 }), /^Error: CERTIFICATION-RECEIPT-ISSUED: /);
+
+  const orchestrator = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+  assert.equal((await nextAction({ project: data.root })).next.command,
+    `nilo close:prepare --id ${id} --claim-id UUID --owner owner --audit-receipt ${receiptPath}`);
+  const prepared = await prepareClose({ project: data.root, id, claimId: orchestrator.claim_id, owner: "owner", auditReceipt: receiptPath });
+  const closed = await closeProject({ project: data.root, proposal: prepared.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
+  assert.equal(closed.applied, true, closed.errors.join("\n"));
+  assert.equal((await getWorkItem(data.root, id)).item.status, "DONE");
+});
+
+test("volver a firmar un PASS se rechaza si el candidato cambió o si el último evento no es ese PASS", async (t) => {
+  const data = await fixture("pass-candidato-cambiado"); t.after(data.cleanup);
+  const id = unidad().id;
+  await passSinCertificar(data, id);
+  await vencerClaim(data.root, id);
+  await writeFile(join(data.root, "src", "feature1.mjs"), "export const x = 'otro candidato';\n", "utf8");
+  await assert.rejects(claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 }),
+    /^Error: CERTIFICATION-CANDIDATE-CHANGED: .*src\/feature1\.mjs/);
+  assert.equal((await nextAction({ project: data.root })).next.command.startsWith(`nilo claim --id ${id} --owner aud-1`), false,
+    "next no manda a firmar un candidato distinto del aprobado");
+
+  const otro = await fixture("pass-ultimo-evento"); t.after(otro.cleanup);
+  const developer = await claimWorkItem({ project: otro.root, id, owner: "dev-1", role: "developer", ttlSeconds: 60 });
+  await recordHistory({ project: otro.root, id, role: "developer", outcome: "COMPLETED", runId: "entrega", agentId: "dev-1", evidence: ["entrega"] });
+  await releaseClaim({ project: otro.root, id, claimId: developer.claim_id, owner: "dev-1" });
+  await updateWorkItem(otro.root, id, { status: "AWAITING_ORCHESTRATOR" });
+  await assert.rejects(claimWorkItem({ project: otro.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 }),
+    /^Error: CERTIFICATION-NOT-PENDING: .*developer\/COMPLETED/);
 });
 
 // Un proyecto instalado con una versión anterior ya tiene units paradas en esa

@@ -9,7 +9,7 @@ import { parseCommand, runExecutionProposal } from "#execution/execution";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { recordHistory } from "#work/history";
+import { contentFingerprint, recordHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
@@ -794,12 +794,7 @@ async function developerCandidate(root, diff) {
   if (diff.mode === "commit-range") {
     return { mode: "git", ...candidate(root, diff.head) };
   }
-  const files = [];
-  for (const path of [...diff.changed_paths].sort()) {
-    let content = null;
-    try { content = await readFile(join(root, path)); } catch { /* borrado */ }
-    files.push({ path, content_sha256: content === null ? "deleted" : sha256(content) });
-  }
+  const files = await contentFingerprint(root, diff.changed_paths);
   const base = candidate(root);
   const body = { base, files };
   return { mode: "working-tree", base, files, tree_sha256: sha256(body) };
@@ -1250,6 +1245,10 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       classification,
       recovery,
       ...(mountDeficits.length ? { mount_scope_deficits: mountDeficits } : {}),
+      // Lo que este PASS juzgó: sin esta huella, una firma posterior no puede
+      // saber si el candidato sigue siendo el aprobado (`pendingCertification`).
+      ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,
+        (now.kind === "debug" ? entry.diff : entry.developer.diff)?.changed_paths ?? []) } } : {}),
       recorded_at: new Date().toISOString(),
     };
     if (result === "PASS") {

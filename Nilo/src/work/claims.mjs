@@ -5,7 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { auditorCertificationWindow, infrastructureDebugCompleted, readHistory } from "#work/history";
+import { auditorCertificationWindow, infrastructureDebugCompleted, pendingCertification, readHistory } from "#work/history";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
@@ -115,10 +115,25 @@ async function allowedRole(root, item, role, owner) {
   }
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (status === "AWAITING_ORCHESTRATOR") {
-    return role === "orchestrator" || (role === "auditor" && await infrastructureDebugCompleted(root, item.id));
+    if (role === "orchestrator") return true;
+    if (role !== "auditor") return false;
+    if (await infrastructureDebugCompleted(root, item.id)) return true;
+    // El auditor que dio el PASS vuelve a por su firma si su claim venció (#40).
+    const pending = await pendingCertification(root, item.id);
+    return pending.ok && pending.agent_id === owner;
   }
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
+}
+
+/** Por qué un auditor no puede volver a firmar: el código dice qué condición falló. */
+async function certificationRefusal(root, id, owner) {
+  const pending = await pendingCertification(root, id);
+  if (pending.ok) {
+    return { code: "CERTIFICATION-OTHER-AUDITOR",
+      detail: `la certificación pendiente es del auditor que dio el PASS (${pending.agent_id}); otro auditor no la hereda` };
+  }
+  return pending;
 }
 
 export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900, securityAuthorization = null }) {
@@ -141,7 +156,10 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
       const prerequisite = (await getWorkItem(root, dependency)).item;
       if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
     }
-    if (!(await allowedRole(root, item, role, owner))) throw new Error(`Rol ${role} no puede reclamar ${id} desde ${item.status}`);
+    if (!(await allowedRole(root, item, role, owner))) {
+      const refusal = role === "auditor" && item.status === "AWAITING_ORCHESTRATOR" ? await certificationRefusal(root, id, owner) : null;
+      throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}`);
+    }
     let security = null;
     if (role === "security-adversary") {
       if (item.security.phase === "discovery" && item.write_set.length) {
