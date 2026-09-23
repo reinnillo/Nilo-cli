@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
@@ -508,6 +508,39 @@ test("la copia efímera se borra aunque la ejecución falle, y . copia el proyec
   assert.ok(mounts.includes(`type=bind,src=${join(root, "rrhh-web", "node_modules")},dst=/workspace/rrhh-web/node_modules,readonly`));
   assert.equal(mounts.some((mount) => mount.endsWith("dst=/workspace/rrhh-web")), false, "el proyecto entero ya lo contiene");
   assert.equal(dockerInvocationCapabilities({ args, image: config.execution.runners.docker.image }).confines_workspace, true);
+});
+
+// #47: `cp` conserva dueño y modo del host, y el contenedor corre como otro uid
+// (65534): sin escritura para *other*, Vite fallaba con EACCES en la copia.
+test("la copia efímera es escribible por el usuario no-root del runner sin tocar el host (#47)", { skip: process.platform === "win32" && "modos POSIX" }, async (t) => {
+  const root = await proyectoVite(t);
+  const secreto = join(root, "secreto.txt");
+  await writeFile(secreto, "host\n");
+  await chmod(secreto, 0o600);
+  await chmod(join(root, "rrhh-web", "vite.config.js"), 0o644);
+  await chmod(join(root, "rrhh-web", "src"), 0o755);
+  await writeFile(join(root, "rrhh-web", "run.sh"), "#!/bin/sh\n");
+  await chmod(join(root, "rrhh-web", "run.sh"), 0o744);
+  await symlink(secreto, join(root, "rrhh-web", "enlace"));
+  const ephemeral = structuredClone(config);
+  ephemeral.execution.runners.docker.extra_mounts = [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }];
+  const modes = {};
+  const runner = createDockerQualityRunner(ephemeral, { invoke: async (executable, argv) => {
+    const now = new Date().toISOString();
+    if (argv[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now };
+    const copy = srcOf(mountsIn(argv).find((mount) => mount.endsWith("dst=/workspace/rrhh-web")));
+    const mode = async (path) => (await lstat(path)).mode & 0o777;
+    Object.assign(modes, { parent: await mode(dirname(copy)), copy: await mode(copy), src: await mode(join(copy, "src")),
+      config: await mode(join(copy, "vite.config.js")), script: await mode(join(copy, "run.sh")),
+      node_modules: await mode(join(copy, "node_modules")), link: (await lstat(join(copy, "enlace"))).isSymbolicLink() });
+    return { exit_code: 0, stdout: "ok", stderr: "", started_at: now, finished_at: now };
+  } });
+  await runner.run({ requested_executable: "npm", executable: "npm", args: ["--prefix", "rrhh-web", "test"], cwd: ".", network_policy: "deny" }, root);
+  assert.deepEqual(modes, { parent: 0o700, copy: 0o777, src: 0o777, config: 0o666, script: 0o777, node_modules: 0o777, link: true });
+  // El enlace se copió tal cual y no se siguió: el fichero del host conserva su modo.
+  assert.equal((await stat(secreto)).mode & 0o777, 0o600);
+  assert.equal((await stat(join(root, "rrhh-web", "vite.config.js"))).mode & 0o777, 0o644);
+  assert.equal((await stat(join(root, "rrhh-web", "src"))).mode & 0o777, 0o755);
 });
 
 test("configurar acepta RUTA:ephemeral dentro del proyecto y la rechaza fuera", async (t) => {

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, cp, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -481,6 +481,25 @@ async function prepareScratch(workspaceRoot, runner, operation) {
 const EPHEMERAL_EXCLUDED_AT_ROOT = new Set([".git", ".Nilo"]);
 
 /**
+ * Abre la copia efímera a cualquier usuario (`a+rwX`). El contenedor corre como
+ * `runner.user` (por defecto 65534), que no es el dueño de lo que `cp` copió:
+ * caía en la clase *other*, sin escritura, y Vite fallaba con EACCES en vez de
+ * EROFS (#47). `chown` a ese uid exigiría root en el host. La copia cuelga de un
+ * `mkdtemp` con modo 0700, así que ningún otro usuario del host llega a ella.
+ * Los enlaces no se siguen: un chmod a través de uno cambiaría un fichero de
+ * fuera de la copia.
+ */
+async function openToContainerUser(path) {
+  const info = await lstat(path);
+  if (info.isDirectory()) {
+    await chmod(path, (info.mode & 0o7777) | 0o777);
+    for (const name of await readdir(path)) await openToContainerUser(join(path, name));
+  } else if (info.isFile()) {
+    await chmod(path, (info.mode & 0o7777) | 0o666 | (info.mode & 0o100 ? 0o111 : 0));
+  }
+}
+
+/**
  * Copias escribibles de directorios del candidato (W4), para herramientas que
  * escriben junto a su configuración: Vite 4 deja `vite.config.js.timestamp-*`
  * al lado de la config y moría con EROFS (#42). La copia vive fuera del
@@ -522,6 +541,7 @@ async function prepareEphemeral(workspaceRoot, runner) {
         if ((await stat(join(original, inner))).isDirectory()) await mkdir(target, { recursive: true });
         else { await mkdir(dirname(target), { recursive: true }); await writeFile(target, ""); }
       }
+      await openToContainerUser(source);
       entries.push({ path, original, source, excluded: excluded.sort() });
     }
     return { entries, cleanup };
