@@ -1,9 +1,28 @@
-# Nilo 5.11.1
+# Nilo 5.12.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.
+
+## Perfil del propietario, cuenta Git por repo y certificación sin papeleo
+
+El propietario tiene un perfil: `~/.nilo/OWNER.md` con su identidad, sus cuentas Git y su clave pública de
+firma, y `.Nilo/OWNER.md`, que se commitea sin datos personales. Sólo `nilo owner:set` lo escribe: el
+write-gate de Claude deniega editarlo y una edición a mano lo deja en deriva hasta reconfirmarlo. Con perfil,
+`--approved-by` se puede omitir y las aprobaciones permanentes del proyecto se evalúan por código.
+
+Con un runner aislado, `code:run:audit` ejecuta la aceptación sin proposal ni aprobación y, con el PASS,
+certifica en el mismo comando: plan de calidad, ejecución reutilizando la aceptación y audit receipt. Sin
+Docker, el propietario firma el carril local de un candidato con `! nilo owner:sign --id UNIT` (passphrase
+por terminal); lo que corre así queda `UNVERIFIED`.
+
+`nilo git:identity:apply --apply` ata cada repo a su cuenta de GitHub con configuración local, sin
+`gh auth switch`; `git:hooks:install`, el hook de Claude y `next` avisan antes de que salga un commit o un
+push con la cuenta equivocada, y `git:identity:check` corrige los commits sin publicar.
+
+`work:add --from FILE` valida una unit entera de una vez, y los errores salen estructurados con
+`--json-errors` o `NILO_JSON_ERRORS=1`.
 
 ## Feedback de instalaciones consumidoras
 
@@ -114,8 +133,8 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 
 - `validate --scope integrity` verifica el candidato atribuible; `--scope global-health` es diagnóstico global.
 - Quality Plans y recibos ligan validaciones, candidato y auditoría al commit exacto. Si la unit vive en un repo hermano, `quality:plan --diff-project RUTA` fija ese repo de diff; Nilo no lo infiere ni mezcla diffs.
-- Sin runner verificable, el carril local sólo existe con un grant externo firmado que autorice la operación exacta;
-  el recibo declara `network_enforced: false` y `UNVERIFIED`.
+- Sin runner verificable, el carril local sólo existe con un grant firmado que autorice la operación exacta
+  —el del propietario, `owner:sign`, o uno externo—; el recibo declara `network_enforced: false` y `UNVERIFIED`.
 - `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
   Una ronda se mide contra lo que esa ronda cambió: lo que ya estaba sin commitear al abrirla se declara
   aparte y no se le imputa a la unit. Agotado el presupuesto, la unit queda donde sólo el debugger puede

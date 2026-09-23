@@ -1,5 +1,54 @@
 # Notas de release
 
+## 5.12.0
+
+El propietario tiene ahora un perfil en dos niveles: `~/.nilo/OWNER.md` (o
+`NILO_HOME`) con su identidad, cuentas Git, clave pública de firma y valores por
+defecto, y `.Nilo/OWNER.md`, que se commitea con su alias, la cuenta del repo y
+las aprobaciones permanentes, sin correos ni claves. Sólo `owner:set` lo
+escribe y queda fuera del auto-allow de los hooks; el write-gate de Claude
+deniega editarlo, y Nilo registra el hash de cada frontmatter: una edición a mano
+lo deja en `OWNER-PROFILE-DRIFT` y sin efecto hasta reconfirmarlo. Con perfil,
+`--approved-by` (y `--corrected-by` de `work:risk`) se puede omitir y la
+aprobación registra su origen. Las aprobaciones permanentes son reglas cerradas
+que `execution:plan` evalúa por código: nunca cubren `sensitive`, `release`,
+red `unrestricted` ni riesgo `critical`/`l5`, y una operación con lease de
+PostgreSQL aprobada se ejecuta aislada en el runner Docker. Esto corrige además
+la vía aprobada con lease, que fallaba contra su propio hash.
+
+Con un runner aislado, `code:run:audit` ejecuta la aceptación por el carril
+`unit-policy`, sin proposal ni aprobación, y un PASS certifica en el mismo
+comando: arma el Quality Plan, lo ejecuta reutilizando la aceptación cuando una
+validación requerida es la misma ejecución, firma el audit receipt y suelta el
+claim del auditor. Lo que exige al propietario queda como certificación
+`PENDING` con su motivo, y los comandos separados siguen valiendo. Sin Docker,
+`owner:key:init` crea una clave ed25519 cifrada con passphrase y
+`owner:sign` firma el carril local de un candidato; ambos piden la passphrase
+por terminal, nunca por argumento ni stdin. Lo que corre con esa firma queda
+`network_enforced: false` y `UNVERIFIED`, el recibo y el cierre lo dicen, y una
+unit `high`, `critical` o `l5` sólo cierra si el propietario aceptó antes esa
+limitación. `next` ya no pide aprobaciones que no concederían la ejecución.
+Un PASS del auditor por `history:record` sobre una unit que exige recibo se
+rechaza sin escribir.
+
+Cada repo se ata a su cuenta de GitHub por el perfil (reglas por remoto, ruta o
+defecto, y `git_account` en el proyecto): `git:identity:show` dice cuál y por
+qué, y `git:identity:apply` fija autor, firma y un helper de credencial local
+que entrega el token de esa cuenta, sin `gh auth switch` ni `--global`.
+`git:hooks:install`, un hook de Claude, `next` y `session:start` avisan antes
+de un commit, un push o un `gh` con la cuenta equivocada, `git:identity:check`
+corrige los commits sin publicar sin tocar los publicados y
+`harness:feedback:publish` usa el token de la cuenta del repo. Las pruebas lo
+verifican con un `gh` simulado y dos cuentas; la verificación con dos cuentas
+reales de GitHub queda pendiente en la máquina del propietario, porque aquí
+`gh` sólo tiene una sesión.
+
+`work:add --from FILE` lee la unit de un JSON, deriva del `code_unit` el alcance,
+la aceptación, los tests y el rol, y devuelve todos los errores juntos;
+`--dry-run` no escribe. Con `--json-errors` o `NILO_JSON_ERRORS=1` los errores
+salen como JSON con código, faltantes y corrección, y el código de salida es por
+clase: 2 uso, 3 gate, 4 conflicto de claim, 5 infraestructura y 1 el resto.
+
 ## 5.11.1
 
 Si el claim del auditor que dio el PASS vence antes de certificar, ese mismo
