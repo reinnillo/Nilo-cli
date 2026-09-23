@@ -4,10 +4,10 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { SURVEY_SENSITIVE_NAMES, containsSensitiveMaterial } from "#knowledge/knowledge";
-import { extractFile } from "#knowledge/index-extractors";
+import { extractFile, isTestPath } from "#knowledge/index-extractors";
 
 /**
- * Índice del proyecto (K1, 5.13.0).
+ * Índice del proyecto (5.13.0).
  *
  * Un agente encontraba código con `grep` y `find` encadenados, y cada salida se
  * quedaba en su contexto. El índice responde lo mismo desde un mapa ya
@@ -23,7 +23,9 @@ import { extractFile } from "#knowledge/index-extractors";
  * extraer) y declara la edad del índice.
  */
 
-export const INDEX_SCHEMA_VERSION = "1.0.0";
+// 1.1.0: símbolos, imports, encabezados y manifiestos por lenguaje (K2). Un
+// índice anterior no los tiene y se reconstruye solo.
+export const INDEX_SCHEMA_VERSION = "1.1.0";
 export const DEFAULT_INDEX_LIMITS = Object.freeze({ max_files: 50_000, max_file_bytes: 512 * 1024 });
 
 const SKIP_DIRECTORIES = new Set([".git", ".Nilo", ".claude", ".codex", ".agents", "node_modules", ".next", ".nuxt", "dist", "build", "coverage", "vendor",
@@ -293,4 +295,160 @@ export async function buildProjectIndex(options = {}) {
 /** Los registros consultables: nunca un fichero excluido. */
 export function indexedRecords(index) {
   return [...index.records.values()].filter((record) => !record.excluded);
+}
+
+// --- grafo (K2) -------------------------------------------------------------------
+
+const JS_EXTENSIONS = [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts"];
+
+function directoryOf(path) {
+  const slash = path.lastIndexOf("/");
+  return slash === -1 ? "" : path.slice(0, slash);
+}
+
+/** Une y normaliza tramos de ruta del repo; `null` si se sale de la raíz. */
+function joinRepo(...parts) {
+  const segments = [];
+  for (const segment of parts.filter((part) => part !== "").join("/").split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") { if (!segments.length) return null; segments.pop(); } else segments.push(segment);
+  }
+  return segments.join("/");
+}
+
+function firstExisting(files, candidates) {
+  return candidates.find((candidate) => candidate && files.has(candidate)) ?? null;
+}
+
+function jsCandidates(base) {
+  if (base === null) return [];
+  const stem = base.replace(/\.(?:js|mjs|cjs|jsx)$/, "");
+  return [base, ...JS_EXTENSIONS.map((extension) => `${base}${extension}`),
+    // TypeScript con imports ESM escribe `./x.js` para `x.ts`.
+    ...(stem !== base ? JS_EXTENSIONS.map((extension) => `${stem}${extension}`) : []),
+    ...JS_EXTENSIONS.map((extension) => `${base}/index${extension}`)];
+}
+
+/** `#core/paths` según el campo `imports` del package.json más cercano. */
+function packageImport(spec, from, manifests) {
+  for (let directory = directoryOf(from); ; directory = directoryOf(directory)) {
+    const manifest = manifests.get(directory ? `${directory}/package.json` : "package.json");
+    const imports = manifest?.package?.imports;
+    if (imports && typeof imports === "object") {
+      for (const [key, value] of Object.entries(imports)) {
+        const target = typeof value === "string" ? value : value?.default ?? value?.import ?? value?.node ?? null;
+        if (typeof target !== "string") continue;
+        if (key === spec) return joinRepo(directory, target);
+        const star = key.indexOf("*");
+        if (star !== -1 && spec.startsWith(key.slice(0, star)) && spec.endsWith(key.slice(star + 1))) {
+          const middle = spec.slice(star, spec.length - (key.length - star - 1));
+          return joinRepo(directory, target.replace("*", middle));
+        }
+      }
+    }
+    if (!directory) return null;
+  }
+}
+
+function pythonCandidates(spec, from) {
+  const leading = /^\.+/.exec(spec)?.[0].length ?? 0;
+  const module = spec.slice(leading).replaceAll(".", "/");
+  const bases = [];
+  if (leading) {
+    let directory = directoryOf(from);
+    for (let level = 1; level < leading; level += 1) directory = directoryOf(directory);
+    bases.push(joinRepo(directory, module));
+  } else {
+    bases.push(module, `src/${module}`, joinRepo(directoryOf(from), module));
+  }
+  return bases.filter((base) => base !== null && base !== "").flatMap((base) => [`${base}.py`, `${base}/__init__.py`]);
+}
+
+/** Una ruta importada, resuelta a un fichero del repo; `null` si es externa o no se encuentra. */
+function resolveImport(spec, record, files, context) {
+  const from = record.path;
+  if (record.language === "javascript" || record.language === "typescript") {
+    if (spec.startsWith(".")) return firstExisting(files, jsCandidates(joinRepo(directoryOf(from), spec)));
+    if (spec.startsWith("#")) return firstExisting(files, jsCandidates(packageImport(spec, from, context.manifests)));
+    return null;
+  }
+  if (record.language === "python") return firstExisting(files, pythonCandidates(spec, from));
+  if (record.language === "ruby" && spec.startsWith("./")) {
+    const base = joinRepo(directoryOf(from), spec.slice(2));
+    return firstExisting(files, [base, `${base}.rb`]);
+  }
+  if (record.language === "php" && /\.php$/.test(spec)) return firstExisting(files, [joinRepo(directoryOf(from), spec), joinRepo(spec)]);
+  return null;
+}
+
+/** Paquetes Go: el import `modulo/ruta` es el directorio `ruta` junto al go.mod. */
+function resolveGoImport(spec, context) {
+  for (const [directory, module] of context.goModules) {
+    if (spec === module || spec.startsWith(`${module}/`)) {
+      const target = joinRepo(directory, spec.slice(module.length + 1));
+      return context.goPackages.get(target ?? "") ?? [];
+    }
+  }
+  return [];
+}
+
+function stemOf(path) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name.replace(/\.(?:test|spec)(?=\.[^.]+$)/i, "").replace(/^test_/, "").replace(/_test(?=\.[^.]+$)/, "")
+    .replace(/Tests?(?=\.(?:java|cs)$)/, "").replace(/\.[^.]+$/, "");
+}
+
+/**
+ * Grafo derivado del índice: imports resueltos a rutas del repo, sus inversos y
+ * el mapa prueba↔fuente. Se calcula al consultar, no se guarda: así un fichero
+ * nuevo resuelve los imports de los demás sin reindexarlos.
+ */
+export function projectGraph(index) {
+  const records = indexedRecords(index);
+  const files = new Set(records.map((record) => record.path));
+  const manifests = new Map(records.filter((record) => record.package).map((record) => [record.path, record]));
+  const goModules = records.filter((record) => record.package?.module).map((record) => [directoryOf(record.path), record.package.module]);
+  const goPackages = new Map();
+  for (const record of records.filter((entry) => entry.language === "go" && !/_test\.go$/.test(entry.path))) {
+    const directory = directoryOf(record.path);
+    goPackages.set(directory, [...(goPackages.get(directory) ?? []), record.path]);
+  }
+  const context = { manifests, goModules, goPackages };
+  const imports = new Map();
+  const external = new Map();
+  const importers = new Map();
+  for (const record of records) {
+    const resolved = new Set();
+    const outside = [];
+    for (const spec of record.imports ?? []) {
+      const targets = record.language === "go" ? resolveGoImport(spec, context) : [resolveImport(spec, record, files, context)].filter(Boolean);
+      if (targets.length) for (const target of targets) { if (target !== record.path) resolved.add(target); }
+      else outside.push(spec);
+    }
+    imports.set(record.path, [...resolved].sort());
+    if (outside.length) external.set(record.path, outside);
+    for (const target of resolved) importers.set(target, [...(importers.get(target) ?? []), record.path]);
+  }
+
+  // Prueba↔fuente: por convención de nombre y por lo que la prueba importa.
+  const tests = new Map();
+  const sources = new Map();
+  const pair = (test, source) => {
+    if (!(sources.get(test) ?? []).includes(source)) sources.set(test, [...(sources.get(test) ?? []), source]);
+    if (!(tests.get(source) ?? []).includes(test)) tests.set(source, [...(tests.get(source) ?? []), test]);
+  };
+  const byStem = new Map();
+  for (const record of records) {
+    if (isTestPath(record.path) || !record.language || record.language === "markdown" || record.language === "manifest") continue;
+    const stem = stemOf(record.path);
+    byStem.set(stem, [...(byStem.get(stem) ?? []), record.path]);
+  }
+  for (const record of records.filter((entry) => isTestPath(entry.path) && entry.language && entry.language !== "markdown")) {
+    const named = byStem.get(stemOf(record.path)) ?? [];
+    // Mismo directorio primero; si el nombre es ambiguo en el repo, no se adivina.
+    const sameDirectory = named.filter((path) => directoryOf(path) === directoryOf(record.path));
+    for (const source of sameDirectory.length ? sameDirectory : named.length <= 2 ? named : []) pair(record.path, source);
+    for (const target of imports.get(record.path) ?? []) if (!isTestPath(target)) pair(record.path, target);
+  }
+  return { imports, external, importers, tests, sources };
 }
