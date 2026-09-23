@@ -282,6 +282,7 @@ function rellenar(command) {
     const flag = tokens[index - 1]?.replace(/^--/, "");
     if (token === "TEXT") return TEXTOS[flag];
     if (token === "ID") return IDS[flag];
+    if (token === "PATH" && flag === "from") return "primera-unit.json";
     return CONTENIDO[token] ?? token;
   });
 }
@@ -303,6 +304,10 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Vacio" }));
   const root = await resolveProject(created);
+  // Lo que escribe quien planifica: la unit en un fichero (W1).
+  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ id: IDS.id, goal: TEXTOS.goal, kind: "general",
+    placement: { initiative: CONTENIDO.INITIATIVE, phase: IDS.phase, phase_title: TEXTOS["phase-title"], session: IDS.session,
+      session_title: TEXTOS["session-title"], block: IDS.block, block_title: TEXTOS["block-title"] } }), "utf8");
 
   const ejecutados = [];
   for (let paso = 0; paso < 6; paso += 1) {

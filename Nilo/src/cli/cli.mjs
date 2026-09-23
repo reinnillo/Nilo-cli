@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
 import { buildRunTrace } from "#execution/routing-trace";
 import { syncClaudeHooks } from "#agents/hooks";
@@ -113,6 +113,12 @@ Uso:
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
   nilo generate [--project PATH]
+  nilo work:add --from FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--dry-run] [--project PATH]
+    La unit en un JSON del proyecto: id, goal, kind, risk, deliverable, placement {initiative, phase, phase_title,
+    session, session_title, block, block_title}, depends_on, security y, con kind=code, code_unit (objeto o ruta) y
+    execution_profile {deterministic, ambiguity, architecture_dependency, justification}. Con kind=code, read_set,
+    write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
+    devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
   nilo work:add --id ID --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative ID --phase ID --session ID --block ID [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative ID --phase ID --phase-title TEXT --session ID
     --session-title TEXT --block ID --block-title TEXT. Los nodos que falten se crean con su titulo.
@@ -354,6 +360,7 @@ function parseArgs(args) {
     else if (arg === "--skill-id") options.skillId = args[++index];
     else if (arg === "--value") options.value = args[++index];
     else if (arg === "--field") options.field = args[++index];
+    else if (arg === "--from") options.from = args[++index];
     else if (arg === "--supersedes") options.supersedes = args[++index];
     else if (arg === "--start") options.start = args[++index];
     else if (arg === "--end") options.end = args[++index];
@@ -512,9 +519,19 @@ function usageContracts() {
     const oneOf = [...required.matchAll(/\(([^()]*)\)/g)].map((match) => [...match[1].matchAll(/--([a-z0-9-]+)/g)].map((flag) => flag[1]));
     required = required.replace(/\([^()]*\)/g, " ");
     const contract = { required: [...required.matchAll(/--([a-z0-9-]+)/g)].map((flag) => flag[1]), oneOf };
-    if (!contracts.has(name)) contracts.set(name, contract);
+    // Un comando puede tener varias formas (work:add con flags o con --from):
+    // cada línea de uso es una alternativa y basta con cumplir una.
+    contracts.set(name, [...(contracts.get(name) ?? []), contract]);
   }
   return contracts;
+}
+
+/** Lo que le falta al comando para cumplir la forma más cercana de su línea de uso. */
+function contractGaps(contracts, present) {
+  return contracts.map((contract) => [
+    ...contract.required.filter((flag) => !present.has(flag)).map((flag) => `--${flag}`),
+    ...contract.oneOf.filter((group) => !group.some((flag) => present.has(flag))).map((group) => group.map((flag) => `--${flag}`).join("|")),
+  ]).sort((left, right) => left.length - right.length)[0] ?? [];
 }
 
 function commandTokens(command) {
@@ -531,18 +548,19 @@ export function checkCliCommand(command) {
   const errors = [];
   const [nilo, ...args] = commandTokens(command);
   if (nilo !== "nilo") errors.push(`no empieza por nilo: ${command}`);
-  const contract = usageContracts().get(args[0]);
-  if (!contract) errors.push(`Comando desconocido: ${args[0]}`);
+  const contracts = usageContracts().get(args[0]);
+  if (!contracts) errors.push(`Comando desconocido: ${args[0]}`);
   try { parseArgs(args); } catch (error) { errors.push(error.message); }
   for (let index = 1; index < args.length; index += 1) {
     if (!args[index].startsWith("--") || Object.hasOwn(BOOLEAN_FLAGS, args[index])) continue;
     if (args[index + 1] === undefined || args[index + 1].startsWith("--")) errors.push(`${args[index]} sin valor`);
     else index += 1;
   }
-  if (contract) {
+  if (contracts) {
     const present = new Set(args.filter((arg) => arg.startsWith("--")).map((arg) => arg.slice(2)));
-    for (const flag of contract.required) if (!present.has(flag)) errors.push(`falta --${flag}`);
-    for (const group of contract.oneOf) if (!group.some((flag) => present.has(flag))) errors.push(`falta una de ${group.map((flag) => `--${flag}`).join(" | ")}`);
+    for (const gap of contractGaps(contracts, present)) {
+      errors.push(gap.includes("|") ? `falta una de ${gap.split("|").join(" | ")}` : `falta ${gap}`);
+    }
   }
   return { ok: errors.length === 0, errors };
 }
@@ -564,11 +582,9 @@ const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|ISOLATION|AUTHORIZ|FORBIDDEN|OWNER
 
 function missingFlags(args) {
   const [name, ...rest] = args.filter((arg) => arg !== "--json-errors");
-  const contract = usageContracts().get(name);
-  if (!contract) return [];
-  const present = new Set(rest.filter((arg) => arg.startsWith("--")).map((arg) => arg.slice(2)));
-  return [...contract.required.filter((flag) => !present.has(flag)).map((flag) => `--${flag}`),
-    ...contract.oneOf.filter((group) => !group.some((flag) => present.has(flag))).map((group) => group.map((flag) => `--${flag}`).join("|"))];
+  const contracts = usageContracts().get(name);
+  if (!contracts) return [];
+  return contractGaps(contracts, new Set(rest.filter((arg) => arg.startsWith("--")).map((arg) => arg.slice(2))));
 }
 
 /** El comando que el propio mensaje propone, si propone uno: entre backticks o tras "nilo". */
@@ -840,6 +856,17 @@ export async function runCli(args) {
   if (command === "generate") {
     const generated = await generateCurrent(options.project);
     printJson(generated.current);
+    return;
+  }
+
+  if (command === "work:add" && options.from !== undefined) {
+    const spec = await readProjectJson(options.project, options.from, "--from");
+    // El code_unit puede venir como ruta a su JSON: se lee con las mismas reglas.
+    const codeUnit = typeof spec?.code_unit === "string" ? await readProjectJson(options.project, spec.code_unit, "code_unit") : undefined;
+    const item = await addWorkItemFromSpec({ project: options.project, spec, source: options.from, codeUnit, dryRun: options.dryRun,
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
+    if (!options.dryRun) await generateCurrent(options.project);
+    printJson(item);
     return;
   }
 

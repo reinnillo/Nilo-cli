@@ -1,0 +1,123 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { harnessPaths, resolveProject } from "#core/paths";
+import { createDelegation, startAgentSession } from "#agents/agents";
+import { claimPlanningContext } from "#work/claims";
+import { addWorkItemFromSpec, listWorkItems } from "#work/work-items";
+import { runCli } from "#cli/cli";
+
+const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+const CONTEXT = "INICIATIVA-RUTAS";
+
+/** Proyecto con la autoridad del planner ya concedida: claim de planificación y delegación. */
+async function fixture(name) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-work-from-"));
+  const created = join(parent, name);
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Desde fichero" }));
+  const root = await resolveProject(created);
+  const session = await startAgentSession({ project: root, provider: "codex", supportsSubagents: true, planningContext: CONTEXT });
+  const delegation = await createDelegation({ project: root, sessionId: session.session_id, planningContext: CONTEXT, role: "planner",
+    agentId: "planner-1", mode: "sequential", objective: "Planificar la unit de rutas desde un fichero",
+    skillDecision: { mode: "none", reason: "Fixture local sin capability adicional." } });
+  const claim = await claimPlanningContext({ project: root, planningContext: CONTEXT, owner: "planner-1" });
+  const identity = { agentId: "planner-1", claimId: claim.claim_id, delegationId: delegation.delegation_id, planningContext: CONTEXT };
+  return { root, identity, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+const codeUnit = () => ({
+  id: "UNIT-HELPER-RUTAS", title: "Anadir el helper de rutas",
+  objective: { outcome: "El helper normaliza las rutas del proyecto", non_goals: ["Tocar el CLI"] },
+  scope: { read_paths: ["src/**"], write_paths: ["src/paths.mjs", "test/paths.test.mjs"], forbidden_paths: [], max_files_changed: 2 },
+  contract: { inputs: ["Una ruta como texto"], outputs: ["Una funcion normalizar exportada"], invariants: ["No cambia la firma publica"], edge_cases: ["Ruta vacia"] },
+  implementation_guidance: { required: ["Reutilizar scopedRelativePath"], forbidden: ["Anadir dependencias"], references: ["src/paths.mjs"] },
+  acceptance: { checks: ["normalizar convierte separadores de Windows", "normalizar conserva la ruta vacia"], test_command: "node --test test/paths.test.mjs" },
+});
+
+const specDeCodigo = (overrides = {}) => ({
+  id: "UNIT-HELPER-RUTAS", goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
+  placement: { initiative: CONTEXT, phase: "FASE-HELPERS", phase_title: "Helpers compartidos", session: "TRAMO-RUTAS",
+    session_title: "Rutas", block: "BLOQUE-NORMALIZAR", block_title: "Normalizar rutas" },
+  execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
+    justification: "Cambio acotado a un módulo con aceptación por comando" },
+  code_unit: codeUnit(),
+  ...overrides,
+});
+
+test("una unit de código sale en un solo intento: alcance, aceptación, tests y rol salen del code_unit", async (t) => {
+  const data = await fixture("un-intento"); t.after(data.cleanup);
+  const item = await addWorkItemFromSpec({ project: data.root, spec: specDeCodigo(), ...data.identity });
+  assert.deepEqual(item.read_set, ["src/**"]);
+  assert.deepEqual(item.write_set, ["src/paths.mjs", "test/paths.test.mjs"]);
+  assert.deepEqual(item.acceptance, codeUnit().acceptance.checks);
+  assert.deepEqual(item.tests, ["node --test test/paths.test.mjs"]);
+  assert.equal(item.assigned_role, "developer");
+  assert.equal(item.execution_profile.route, "execution");
+  assert.equal(item.placement_review.ok, true);
+});
+
+test("un fichero con cinco errores los devuelve los cinco, con su campo y un ejemplo", async (t) => {
+  const data = await fixture("cinco-errores"); t.after(data.cleanup);
+  const spec = { id: "unit-rutas", goal: "corto", kind: "general", risk: "extremo", deliverable: "video",
+    placement: { initiative: CONTEXT, phase: "FASE-HELPERS", phase_title: "Helpers", session: "TRAMO-RUTAS", session_title: "Rutas" } };
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, source: "unit.json", ...data.identity }), (error) => {
+    assert.equal(error.code, "WORK-ADD-INVALID");
+    assert.deepEqual(error.errors.map((entry) => entry.field).sort(), ["deliverable", "goal", "id", "placement.block", "risk"]);
+    assert.match(error.message, /^WORK-ADD-INVALID: 5 error\(es\) en unit\.json; no se escribió nada/);
+    assert.match(error.message, /- id: .*\(ejemplo: "UNIT-HELPER-RUTAS"\)/);
+    return true;
+  });
+  assert.deepEqual(await listWorkItems(data.root), []);
+});
+
+test("lo que repite el code_unit tiene que coincidir con él", async (t) => {
+  const data = await fixture("contradice"); t.after(data.cleanup);
+  const spec = specDeCodigo({ write_set: ["src/**"], tests: ["npm test"], assigned_role: "auditor" });
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, ...data.identity }), (error) => {
+    assert.deepEqual(error.errors.map((entry) => entry.field).sort(), ["assigned_role", "tests", "write_set"]);
+    return true;
+  });
+  // Repetido y coincidente, se acepta.
+  const coincide = specDeCodigo({ write_set: ["test/paths.test.mjs", "src/paths.mjs"], tests: ["node --test test/paths.test.mjs"] });
+  assert.equal((await addWorkItemFromSpec({ project: data.root, spec: coincide, ...data.identity })).id, "UNIT-HELPER-RUTAS");
+});
+
+test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación", async (t) => {
+  const data = await fixture("ensayo"); t.after(data.cleanup);
+  const ensayo = await addWorkItemFromSpec({ project: data.root, spec: specDeCodigo(), dryRun: true, ...data.identity });
+  assert.equal(ensayo.dry_run, true);
+  assert.equal(ensayo.written, false);
+  assert.deepEqual(await listWorkItems(data.root), []);
+  await assert.rejects(readFile(join(harnessPaths(data.root).queue, CONTEXT, "initiative.json")), /ENOENT/);
+  // Un nodo nuevo sin título también se caza en el ensayo, sin escribir nada.
+  const sinTitulo = specDeCodigo({ placement: { ...specDeCodigo().placement, block_title: undefined } });
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: sinTitulo, dryRun: true, ...data.identity }), /UNIT-PLACEMENT-TITLE-REQUIRED/);
+});
+
+test("la CLI lee la unit y su code_unit de ficheros del proyecto, y el error sale estructurado", async (t) => {
+  const data = await fixture("cli"); t.after(data.cleanup);
+  await writeFile(join(data.root, "code-unit.json"), JSON.stringify(codeUnit()), "utf8");
+  await writeFile(join(data.root, "unit.json"), JSON.stringify(specDeCodigo({ code_unit: "code-unit.json" })), "utf8");
+  const flags = ["--agent-id", "planner-1", "--claim-id", data.identity.claimId, "--delegation-id", data.identity.delegationId,
+    "--planning-context", CONTEXT, "--project", data.root];
+  let salida = "";
+  const original = console.log;
+  console.log = (value) => { salida += value; };
+  try { await runCli(["work:add", "--from", "unit.json", ...flags]); } finally { console.log = original; }
+  assert.equal(JSON.parse(salida).id, "UNIT-HELPER-RUTAS");
+
+  await writeFile(join(data.root, "mala.json"), JSON.stringify({ id: "UNIT-OTRA", kind: "code" }), "utf8");
+  const result = spawnSync(process.execPath, [CLI, "work:add", "--from", "mala.json", ...flags, "--json-errors"], { encoding: "utf8" });
+  assert.equal(result.status, 2, "un fichero de entrada inválido es un error de uso");
+  const { error } = JSON.parse(result.stderr);
+  assert.equal(error.code, "WORK-ADD-INVALID");
+  assert.match(error.message, /- goal: /);
+  assert.match(error.message, /- code_unit: /);
+  assert.match(error.message, /- execution_profile: /);
+});

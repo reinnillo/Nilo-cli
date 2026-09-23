@@ -7,11 +7,11 @@ import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { archivedUnitLocations, ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
-import { normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
+import { normalizePlacement, placeUnitInTree, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { reviewUnitDefinition } from "#work/unit-definition";
-import { pathMatchesPattern, validateCodeUnit } from "#execution/code-unit";
+import { pathMatchesPattern, reviewCodeUnit, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { assertExecutionProfile, deriveExecutionProfile } from "#work/execution-profile";
+import { assertExecutionProfile, deriveExecutionProfile, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { requireApprover } from "#governance/owner-profile";
 
@@ -256,7 +256,7 @@ export function validateWorkItem(value) {
 
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
-  phase, phaseTitle, session, sessionTitle, block, blockTitle,
+  phase, phaseTitle, session, sessionTitle, block, blockTitle, dryRun = false,
   agentId, claimId, delegationId, planningContext = initiativeId ?? DEFAULT_INITIATIVE }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -327,6 +327,15 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
     await getWorkItem(root, dependency);
   }
+  // --dry-run: todo lo anterior ya se validó; lo que queda es escribir. La
+  // ubicación se ensaya sobre una copia del árbol para cazar un título que falta.
+  if (dryRun) {
+    const locations = await unitLocations(root);
+    if (locations.has(item.id)) throw new Error(`El work-item ya existe: ${item.id}`);
+    const tree = (await readInitiativeTree(root, initiativeId))?.tree ?? { id: initiativeId, phases: [] };
+    placeUnitInTree(structuredClone(tree), item, placement);
+    return { dry_run: true, written: false, ...item, definition_review: definition, placement };
+  }
   return withLock(paths.locks, "control", async () => {
     const locations = await unitLocations(root);
     if (locations.has(item.id)) throw new Error(`El work-item ya existe: ${item.id}`);
@@ -352,6 +361,142 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     if (!placementReview.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${placementReview.reason}`);
     return { ...item, definition_review: definition, placement_review: placementReview };
   });
+}
+
+/**
+ * `work:add --from FILE` (W1, 5.12.0): la unit en un fichero, validada entera.
+ *
+ * Crear una unit de código costó siete intentos: cada ejecución devolvía el
+ * primer error y callaba los demás, y `--read/--write/--accept/--test` repetían
+ * lo que el `code_unit` ya decía. Aquí se revisa el fichero completo y se
+ * devuelven todos los errores juntos, cada uno con su campo y un ejemplo, y en
+ * una unit de código el alcance, la aceptación, los tests y el rol se derivan
+ * del `code_unit`: si además vienen escritos, tienen que coincidir.
+ */
+const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placement", "initiative", "phase", "phase_title", "session",
+  "session_title", "block", "block_title", "execution_profile", "code_unit", "depends_on", "read_set", "write_set", "acceptance",
+  "tests", "assigned_role", "human_gate", "security"]);
+const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "session", "session_title", "block", "block_title"];
+const EXAMPLES = Object.freeze({
+  id: '"UNIT-HELPER-RUTAS"', goal: '"Normalizar las rutas del proyecto en el helper compartido"', kind: '"code" o "general"',
+  risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"INICIATIVA-RUTAS"', phase: '"FASE-HELPERS"',
+  session: '"TRAMO-RUTAS"', block: '"BLOQUE-NORMALIZAR"', title: '"Normalización de rutas"',
+  execution_profile: '{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}',
+  depends_on: '["UNIT-PREVIA"]', code_unit: '{"id":"UNIT-HELPER-RUTAS","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
+});
+
+const sameSet = (left, right) => JSON.stringify([...new Set(left)].sort()) === JSON.stringify([...new Set(right)].sort());
+
+export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefined } = {}) {
+  const root = await resolveProject(project);
+  const errors = [];
+  const fail = (field, problem, example = EXAMPLES[field.split(".").at(-1)] ?? null) => errors.push({ field, problem, example });
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    fail("(fichero)", "debe ser un objeto JSON con la unit", '{"id":"UNIT-X","goal":"...","kind":"code",...}');
+    return { errors, options: null };
+  }
+  for (const key of Object.keys(spec)) if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
+  const where = { ...(spec.placement && typeof spec.placement === "object" ? spec.placement : {}) };
+  for (const key of PLACEMENT_KEYS) if (spec[key] !== undefined) where[key] ??= spec[key];
+  if (typeof spec.id !== "string" || !ID.test(spec.id)) fail("id", `falta o tiene formato inválido: ${JSON.stringify(spec.id)} (MAYÚSCULAS, 3-80 caracteres)`);
+  if (typeof spec.goal !== "string" || spec.goal.trim().length < 12) fail("goal", "necesita al menos 12 caracteres que digan qué se entrega");
+  if (!UNIT_KINDS.has(spec.kind)) fail("kind", `falta o es desconocido: ${JSON.stringify(spec.kind)}`);
+  const risk = spec.risk ?? "medium";
+  if (!RISKS.has(risk)) fail("risk", `desconocido: ${JSON.stringify(risk)} (${[...RISKS].join("|")})`);
+  if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", `desconocido: ${JSON.stringify(spec.deliverable)}`);
+  if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", "una unit kind=code entrega código ejecutable, no un informe", '"code"');
+  for (const node of ["initiative", "phase", "session", "block"]) {
+    if (typeof where[node] !== "string" || !ID.test(where[node])) fail(`placement.${node}`, `falta o tiene formato inválido: ${JSON.stringify(where[node])}`);
+  }
+  for (const node of ["phase", "session", "block"]) {
+    const title = where[`${node}_title`];
+    if (title !== undefined && title !== null && String(title).trim().length < 3) fail(`placement.${node}_title`, "necesita al menos 3 caracteres", EXAMPLES.title);
+  }
+  const dependencies = spec.depends_on ?? [];
+  if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
+  else {
+    for (const dependency of dependencies) {
+      if (typeof dependency !== "string" || !ID.test(dependency)) { fail("depends_on", `id inválido: ${JSON.stringify(dependency)}`); continue; }
+      if (dependency === spec.id) { fail("depends_on", "una unit no puede depender de sí misma"); continue; }
+      await getWorkItem(root, dependency).catch(() => fail("depends_on", `no existe la unit ${dependency}`));
+    }
+  }
+  let derived = {};
+  if (spec.kind === "code") {
+    const unit = codeUnit ?? spec.code_unit;
+    if (unit === undefined || unit === null) fail("code_unit", "kind=code exige el code_unit (el objeto o la ruta a su JSON)");
+    else {
+      const review = reviewCodeUnit(unit);
+      for (const problem of review.errors) fail("code_unit", problem, null);
+      if (review.ok) {
+        if (review.unit.id !== spec.id) fail("code_unit.id", `debe coincidir con id (${spec.id}), es ${review.unit.id}`, JSON.stringify(spec.id ?? "UNIT-X"));
+        derived = { read_set: review.unit.scope.read_paths, write_set: review.unit.scope.write_paths,
+          acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command], assigned_role: "developer" };
+        // Lo que el code_unit ya dice no se repite; si se repite, tiene que coincidir.
+        for (const field of ["read_set", "write_set", "acceptance", "tests"]) {
+          if (spec[field] !== undefined && (!Array.isArray(spec[field]) || !sameSet(spec[field], derived[field]))) {
+            fail(field, `contradice al code_unit, que declara ${JSON.stringify(derived[field])}; omítelo y se deriva`, JSON.stringify(derived[field]));
+          }
+        }
+        if (spec.assigned_role !== undefined && spec.assigned_role !== null && spec.assigned_role !== "developer") {
+          fail("assigned_role", `kind=code se asigna a developer, no a ${spec.assigned_role}; omítelo`, '"developer"');
+        }
+      }
+    }
+    try { normalizeSemanticProfile(spec.execution_profile); }
+    catch (error) { fail("execution_profile", error.message.replace(/^EXECUTION-PROFILE-[A-Z]+: /, "")); }
+  } else if (spec.kind === "general") {
+    if (spec.code_unit !== undefined && spec.code_unit !== null) fail("code_unit", "sólo se admite con kind=code", null);
+    if (spec.execution_profile !== undefined) fail("execution_profile", "sólo se declara con kind=code", null);
+    for (const field of ["read_set", "write_set", "acceptance", "tests"]) {
+      if (spec[field] !== undefined && (!Array.isArray(spec[field]) || spec[field].some((value) => typeof value !== "string" || !value.trim()))) {
+        fail(field, "debe ser una lista de textos no vacíos", '["docs/guia.md"]');
+      }
+    }
+    if (Array.isArray(spec.write_set) && hasProductWriteSet(spec.write_set)) {
+      fail("write_set", "incluye rutas de producto: una unit que cambia producto es kind=code", '["docs/guia.md"]');
+    }
+  }
+  const options = { id: spec.id, goal: spec.goal, kind: spec.kind, risk, deliverable: spec.deliverable ?? null,
+    initiativeId: where.initiative, phase: where.phase, phaseTitle: where.phase_title, session: where.session,
+    sessionTitle: where.session_title, block: where.block, blockTitle: where.block_title,
+    dependsOn: Array.isArray(dependencies) ? dependencies : [],
+    readSet: spec.read_set ?? derived.read_set ?? [], writeSet: spec.write_set ?? derived.write_set ?? [],
+    acceptance: spec.acceptance ?? derived.acceptance ?? [], tests: spec.tests ?? derived.tests ?? [],
+    assignedRole: spec.assigned_role ?? derived.assigned_role ?? null, humanGate: spec.human_gate ?? null,
+    ...(spec.kind === "code" ? { codeUnit: codeUnit ?? spec.code_unit, executionProfile: spec.execution_profile } : {}),
+    ...(spec.security ? { securityMode: spec.security.mode, securityPhase: spec.security.phase, securitySurfaces: spec.security.surfaces ?? [],
+      rollback: spec.security.rollback ?? null, safeTest: spec.security.safe_test ?? null } : {}) };
+  // Con la forma bien, la definición de la unit se revisa entera también: sus
+  // bloqueos son errores del mismo fichero y se devuelven con los demás.
+  if (!errors.length) {
+    try {
+      const item = validateWorkItem({ schema_version: "1.3.0", id: options.id, goal: options.goal, kind: options.kind,
+        ...(options.kind === "code" ? { code_unit: options.codeUnit } : {}), status: "READY", risk, deliverable: options.deliverable,
+        read_set: normalizePaths(options.readSet, "read_set"), write_set: normalizePaths(options.writeSet, "write_set"),
+        acceptance: options.acceptance, tests: options.tests, relations: [], assigned_role: options.assignedRole,
+        depends_on: options.dependsOn, security: null, human_gate: options.humanGate });
+      for (const problem of addOversizeSignals(reviewUnitDefinition(item), item).blocking) fail("definition", problem, null);
+    } catch (error) {
+      if (!/security/.test(error.message)) fail("definition", error.message, null);
+    }
+  }
+  return { errors, options };
+}
+
+export function workAddSpecError(errors, source) {
+  const lines = errors.map((entry) => `  - ${entry.field}: ${entry.problem}${entry.example ? ` (ejemplo: ${entry.example})` : ""}`);
+  const error = new Error(`WORK-ADD-INVALID: ${errors.length} error(es) en ${source}; no se escribió nada:\n${lines.join("\n")}`);
+  error.code = "WORK-ADD-INVALID";
+  error.errors = errors;
+  return error;
+}
+
+export async function addWorkItemFromSpec({ project = ".", spec, source = "--from", codeUnit, dryRun = false, agentId, claimId, delegationId, planningContext } = {}) {
+  const { errors, options } = await reviewWorkAddSpec({ project, spec, codeUnit });
+  if (errors.length) throw workAddSpecError(errors, source);
+  return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId,
+    planningContext: planningContext ?? options.initiativeId });
 }
 
 /**

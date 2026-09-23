@@ -562,16 +562,21 @@ async function firstUnitStep(root, claims) {
       command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --planning-context ${context} --role planner `
         + `--agent-id ${planner} --mode sequential --objective TEXT --skill-decision none --skill-reason TEXT` });
   }
-  const tail = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
-    + `--planning-context ${context} --initiative ${context} --phase ID --phase-title TEXT --session ID --session-title TEXT --block ID --block-title TEXT`;
-  return { do: "Registrar la primera unit de trabajo",
-    command: `nilo work:add --id ID --goal TEXT --kind general ${tail}`,
-    alternatives: [`nilo work:add --id ID --goal TEXT --kind code --code-unit PATH --deterministic true|false `
+  const identity = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
+    + `--planning-context ${context}`;
+  const tail = `${identity} --initiative ${context} --phase ID --phase-title TEXT --session ID --session-title TEXT --block ID --block-title TEXT`;
+  // W1: la unit en un fichero, validada entera de una vez. Las flags siguen
+  // valiendo, pero cada ejecución devolvía sólo el primer error.
+  return { do: "Registrar la primera unit de trabajo desde un fichero JSON",
+    command: `nilo work:add --from PATH ${identity}`,
+    alternatives: [`nilo work:add --id ID --goal TEXT --kind general ${tail}`,
+      `nilo work:add --id ID --goal TEXT --kind code --code-unit PATH --deterministic true|false `
       + `--ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT ${tail}`],
     prerequisites,
     why: "no hay units abiertas; work:add exige la autoridad del planner (claim de planificación y delegación del orchestrator) "
-      + "y la ubicación en initiative, fase, sesión y bloque. Ejecuta los prerequisites en orden y vuelve a pedir next: "
-      + "los valores que ya existan llegan escritos" };
+      + `y la ubicación en initiative (${context}), fase, sesión y bloque. --from PATH lee la unit de un JSON (id, goal, kind, placement `
+      + "y, con kind=code, code_unit y execution_profile: el resto se deriva) y devuelve todos los errores juntos; --dry-run valida sin escribir. "
+      + "Ejecuta los prerequisites en orden y vuelve a pedir next: los valores que ya existan llegan escritos" };
 }
 
 /** Sin aislamiento, ¿tiene el propietario clave y hay una firma vigente para este candidato y este auditor? */

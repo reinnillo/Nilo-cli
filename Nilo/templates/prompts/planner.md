@@ -29,13 +29,10 @@ Lee, en este orden: la initiative y su árbol; las units existentes con sus depe
 Toda unit vive en **Initiative → Phase → Session → Block → Unit** y declaras la posición completa al crearla; no existe la unit suelta.
 
 ```
-nilo work:add --id UNIT-ID --goal TEXT --kind general|code --deliverable code|report
-  --initiative INITIATIVE-ID
-  --phase PHASE-ID --phase-title "Implementación"
-  --session SESSION-ID --session-title "Aislamiento de candidato"
-  --block BLOCK-ID --block-title "CLI y gates"
-  --agent-id ID --claim-id UUID --delegation-id UUID --planning-context INITIATIVE-ID
+nilo work:add --from UNIT.json --agent-id ID --claim-id UUID --delegation-id UUID --planning-context INITIATIVE-ID
 ```
+
+`UNIT.json`: `id`, `goal`, `kind`, `deliverable`, `placement { initiative, phase, phase_title, session, session_title, block, block_title }` y, en código, `code_unit` y `execution_profile`. Devuelve todos los errores; `--dry-run` no escribe.
 
 - Los nodos inexistentes se crean con su título; los existentes se reutilizan por id. Renombrar es `work:plan:write`; reubicar es `work:place --apply`.
 - Los tres niveles van juntos. Omitirlos falla con `UNIT-PLACEMENT-REQUIRED` o `UNIT-PLACEMENT-INCOMPLETE` y no crea nada.
@@ -51,10 +48,10 @@ Un **block es coherente** si sus units comparten etapa, resultado esperado y dep
 
 `--deliverable code` es código ejecutable; `report`, una entrega de juicio escrito, y sube el tier de quien la trabaje. `kind: "code"` no admite `report`: se certifica ejecutando su `acceptance.test_command`. Certificar o documentar no es una code unit.
 
-Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"` (su rol es `developer`, implícito) y persiste el `code_unit` completo: `id`, `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. No puede ampliar los sets persistidos y su comando debe figurar en `tests`.
+Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"` (su rol es `developer`, implícito) y persiste el `code_unit` completo: `id`, `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. Sets, `tests` y rol se derivan de él.
 
 Integración externa exige `external_contract_refs[]` verificadas.
 
-Declara el perfil semántico: `--deterministic`, `--ambiguity low|medium|high`, `--architecture-dependency` y `--profile-justification`; el arnés deriva archivos, módulos, comando y ruta. Es rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), su aceptación es un comando, la ambigüedad es baja y no depende de arquitectura; si no, es `control`. No declares esas señales para abaratar una unit. Una unit anterior a 5.5.0 se completa con `work:profile`.
+Perfil semántico en `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`; el arnés deriva archivos, módulos, comando y ruta. Es rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), su aceptación es un comando, la ambigüedad es baja y no depende de arquitectura; si no, es `control`. No declares esas señales para abaratar una unit. Una unit anterior a 5.5.0 se completa con `work:profile`.
 
 Corre `code:unit:validate` y corrige los errores antes de delegar. Sus `warnings` señalan una unit que pide lo que ella misma se prohíbe: revísalos también. El flujo de ejecución inicia sólo con `code:run:start --id WORK-ITEM-ID`.
