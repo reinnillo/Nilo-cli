@@ -316,3 +316,57 @@ test("el next compacto pesa bastante menos que el completo y conserva el estado"
     { encoding: "utf8", env: { ...process.env, NILO_AGENT: "1" } });
   assert.ok(JSON.parse(forzado).authority);
 });
+
+// K5 (5.13.0): tras cada edición, el índice recoge el fichero tocado sin esperar
+// al refresco perezoso de la próxima consulta, y un fallo nunca bloquea la edición.
+async function indexHook(root, input) {
+  const hook = join(root, ".Nilo", "hooks", "claude-index-hook.mjs");
+  return new Promise((resolve) => {
+    const child = execFile(process.execPath, [hook], { cwd: root }, (error, stdout) => resolve({ error, stdout }));
+    child.stdin.end(typeof input === "string" ? input : JSON.stringify(input));
+  });
+}
+
+test("una edición seguida de find devuelve el cambio sin refresco perezoso", async (t) => {
+  const data = await fixture("indice-edicion"); t.after(data.cleanup);
+  const { buildProjectIndex, findInProject } = await import("#knowledge/project-index");
+  await mkdir(join(data.root, "src"), { recursive: true });
+  await writeFile(join(data.root, "src", "rutas.mjs"), "export const base = 1;\n", "utf8");
+  await buildProjectIndex({ project: data.root });
+  const applied = await syncClaudeHooks({ project: data.root, apply: true });
+  assert.deepEqual(applied.events.find((entry) => entry.event === "PostToolUse"), { event: "PostToolUse", matcher: "Edit|Write|NotebookEdit" });
+  assert.match((await settingsOf(data.root)).hooks.PostToolUse[0].hooks[0].command, /claude-index-hook\.mjs/);
+
+  await writeFile(join(data.root, "src", "rutas.mjs"), "export const base = 1;\nexport function normalizarDestino() {}\n", "utf8");
+  const antes = await findInProject({ project: data.root, query: "normalizarDestino", kind: "symbol", refresh: false });
+  assert.equal(antes.results.length, 0, "sin el hook, el índice guardado aún no lo sabe");
+  const run = await indexHook(data.root, { hook_event_name: "PostToolUse", tool_name: "Edit", cwd: data.root,
+    tool_input: { file_path: join(data.root, "src", "rutas.mjs") } });
+  assert.equal(run.error, null);
+  assert.equal(run.stdout, "", "un hook posterior no tiene nada que decir");
+  const despues = await findInProject({ project: data.root, query: "normalizarDestino", kind: "symbol", refresh: false });
+  assert.equal(despues.results[0]?.at, "src/rutas.mjs:2");
+});
+
+test("un fallo del hook de índice nunca bloquea la edición", async (t) => {
+  const data = await fixture("indice-fallo"); t.after(data.cleanup);
+  await syncClaudeHooks({ project: data.root, apply: true });
+  for (const input of ["no es json", {}, { tool_input: { file_path: join(tmpdir(), "fuera-del-proyecto.mjs") } },
+    { cwd: data.root, tool_input: { file_path: join(data.root, "src", "sin-indice.mjs") } }]) {
+    const run = await indexHook(data.root, input);
+    assert.equal(run.error, null, `el hook falló con ${JSON.stringify(input)}`);
+    assert.equal(run.stdout, "");
+  }
+  // Sin índice construido no lo construye en mitad de una edición.
+  await assert.rejects(() => readFile(join(data.root, ".Nilo", "runtime", "index", "meta.json"), "utf8"));
+});
+
+test("las consultas del índice se autorizan por adelantado: son de sólo lectura y no conceden autoridad", async (t) => {
+  const data = await fixture("indice-permisos"); t.after(data.cleanup);
+  await syncClaudeHooks({ project: data.root, apply: true });
+  const allow = (await settingsOf(data.root)).permissions.allow;
+  for (const command of ["find", "outline", "related", "where", "brief", "guide", "index"]) {
+    assert.ok(FLOW_COMMANDS.includes(command), `nilo ${command} sin clasificar`);
+    assert.ok(allow.includes(`Bash(nilo ${command}:*)`), `nilo ${command} pediría permiso en cada consulta`);
+  }
+});

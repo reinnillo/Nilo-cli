@@ -23,7 +23,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index-hook)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -41,12 +41,15 @@ const EVENTS = Object.freeze([
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit" },
   // Identidad Git (G3): antes de git commit, git push y gh.
   { event: "PreToolUse", handler: "git", matcher: "Bash" },
+  // Índice del proyecto (K5): tras cada edición, sólo el fichero tocado.
+  { event: "PostToolUse", handler: "index", matcher: "Edit|Write|NotebookEdit" },
 ]);
 
 const HANDLERS = Object.freeze({
   context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs" },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
+  index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
 });
 
 /**

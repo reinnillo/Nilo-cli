@@ -15,7 +15,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
-import { buildProjectIndex, findInProject, outlineFile, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
+import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
@@ -137,11 +137,13 @@ Uso:
     cada turno), nunca el arnes por su cuenta.
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
-  nilo index [--project PATH] [--rebuild] [--max-files N] [--max-file-bytes N]
+  nilo index [--project PATH] [--rebuild] [--max-files N] [--max-file-bytes N] [--path PATH]
     Construye o refresca el indice del proyecto en .Nilo/runtime/index: ficheros de git (o del arbol sin git),
     lenguaje, tamano, fecha, sha256, simbolos, imports y encabezados. Nunca guarda contenido ni indexa .Nilo,
     lo ignorado por .gitignore, binarios, ficheros de mas de 512 KB ni sensibles (.env, claves, credenciales).
     Es derivado: toda consulta refresca antes lo que cambio y declara la edad del indice y sus limites.
+    --path refresca solo esa ruta (repetible) si el indice ya existe; lo usa el hook de edicion de
+    agents:hooks:sync, que corre tras Edit|Write|NotebookEdit con presupuesto de tiempo y sin bloquear.
   nilo find QUERY [--kind file|symbol|doc|unit] [--limit N] [--project PATH] [--full]
     Busca en el indice (BM25 sobre ruta, simbolos, encabezados y terminos) y devuelve ruta:linea con una linea
     de contexto leida del disco. --kind symbol|doc|unit busca definiciones, secciones o units de Nilo.
@@ -931,6 +933,8 @@ export async function runCli(args) {
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "index") {
+    // --path: sólo esas rutas, sin recorrer el proyecto. Lo usa el hook de edición.
+    if (options.paths.length) { printJson(await refreshIndexedPaths({ project: options.project, paths: options.paths })); return; }
     printJson(await buildProjectIndex({ project: options.project, rebuild: options.rebuild, maxFiles: options.maxFiles, maxFileBytes: options.maxFileBytes }));
     return;
   }

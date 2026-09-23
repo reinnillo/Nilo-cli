@@ -204,11 +204,16 @@ function counts(records) {
  * tamaño o de fecha, añade lo nuevo y quita lo borrado. Con `rebuild` empieza
  * de cero. Devuelve el índice en memoria y cuánto tuvo que tocar.
  */
-export async function refreshProjectIndex({ project = ".", rebuild = false, maxFiles, maxFileBytes } = {}) {
+export async function refreshProjectIndex({ project = ".", rebuild = false, maxFiles, maxFileBytes, refresh = true } = {}) {
   const started = Date.now();
   const root = await resolveProject(project);
   const limits = resolveLimits({ maxFiles, maxFileBytes });
   const stored = rebuild ? null : await readStored(root);
+  // Sin refresco perezoso: lo que hay guardado, tal cual, con su edad. Lo usa
+  // quien ya sabe que está al día (el hook que refresca cada edición).
+  if (!refresh && stored) {
+    return { root, meta: stored.meta, records: stored.records, refresh: { reindexed: 0, removed: 0, rebuilt: false, skipped: true, duration_ms: Date.now() - started } };
+  }
   const sameLimits = stored && stored.meta.limits?.max_files === limits.max_files && stored.meta.limits?.max_file_bytes === limits.max_file_bytes;
   const previous = sameLimits ? stored.records : new Map();
   const listing = await projectFiles(root, limits);
@@ -828,4 +833,40 @@ export async function unitIndexWarnings({ project = ".", unit } = {}) {
     }
   }
   return warnings;
+}
+
+// --- refresco de lo editado (K5) ---------------------------------------------------
+
+/**
+ * Pone al día sólo las rutas que se acaban de editar. Lo llama el hook de
+ * edición: sin índice construido no hace nada, porque construirlo entero en
+ * mitad de una edición es justo el coste que el hook tiene prohibido.
+ */
+export async function refreshIndexedPaths({ project = ".", paths = [] } = {}) {
+  const started = Date.now();
+  const root = await resolveProject(project);
+  const stored = await readStored(root);
+  if (!stored) return { refreshed: [], skipped: "no-index", how: "nilo index" };
+  const refreshed = [];
+  for (const raw of paths) {
+    const path = String(raw ?? "").replaceAll("\\", "/").replace(/^\.\//, "");
+    if (!path || path.startsWith("/") || /^[A-Za-z]:/.test(path) || path.split("/").includes("..")) continue;
+    const reason = excludedByPath(path);
+    let info = null;
+    try { info = await stat(join(root, path)); } catch { info = null; }
+    if (reason || !info?.isFile()) {
+      if (stored.records.delete(path)) refreshed.push({ path, action: "removed" });
+      continue;
+    }
+    const record = await indexFile(root, path, info, stored.meta.limits, stored.records.get(path));
+    if (!record) continue;
+    stored.records.set(path, record);
+    refreshed.push({ path, action: record.excluded ? `excluded:${record.excluded}` : "indexed" });
+  }
+  const now = new Date().toISOString();
+  const tally = counts(stored.records);
+  const meta = { ...stored.meta, updated_at: refreshed.length ? now : stored.meta.updated_at, verified_at: stored.meta.verified_at,
+    counts: { indexed: tally.indexed, excluded: { ...stored.meta.counts.excluded, ...tally.excluded } } };
+  if (refreshed.length) await persist(root, meta, stored.records, true);
+  return { refreshed, duration_ms: Date.now() - started };
 }
