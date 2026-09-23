@@ -1,6 +1,7 @@
 import { readHistory, recordHistory } from "#work/history";
 import { getWorkItem } from "#work/work-items";
 import { resolveProject } from "#core/paths";
+import { codeRunDeliveries, readUnitCodeRun } from "#execution/code-run-candidate";
 
 /**
  * Roles que una unit obliga a hacer participar, derivados de lo que la unit ya
@@ -98,16 +99,21 @@ const CANDIDATE_ROLES = new Set(["developer", "product-designer", "frontend-deve
 
 /** Por que la obligacion del auditor es condicional y no absoluta. */
 export const CANDIDATE_CONDITION =
-  "solo si la unit produce un candidato auditable: un evento de developer o product-designer en el historial";
+  "solo si la unit produce un candidato auditable: un evento de developer o product-designer en el historial, o una entrega en su code-run";
 
 /** Esta unit ya no puede producir un candidato nuevo. */
 const TERMINAL = new Set(["DONE", "BLOCKED"]);
 
 /** Un rol derivado se satisface cuando participo de verdad: dejo un evento en el
  * historial de la unit. Declararlo en la delegacion no basta, igual que salir con
- * `exit_code: 0` no demuestra cobertura. */
-export function producedCandidate(history) {
-  return (history?.events ?? []).some((event) => CANDIDATE_ROLES.has(event.role));
+ * `exit_code: 0` no demuestra cobertura.
+ *
+ * El candidato tambien existe si el code-run registra una entrega: el run es la
+ * fuente de verdad y el historial puede haber perdido el evento `developer`
+ * (#43). Mirar solo el historial eximia de auditoria a una unit que la tuvo, y
+ * `close:prepare` descartaba su recibo PASS (#46). `audit:create` lee lo mismo. */
+export function producedCandidate(history, run = null) {
+  return (history?.events ?? []).some((event) => CANDIDATE_ROLES.has(event.role)) || codeRunDeliveries(run).length > 0;
 }
 
 /**
@@ -131,9 +137,9 @@ export function producedCandidate(history) {
  *   - `CONDITIONAL` no hace falta todavia; hara falta si aparece el candidato.
  *   - `EXEMPT`     la unit ya no puede producirlo, asi que nunca hara falta.
  */
-export function requiredRoleStatus(item, history) {
+export function requiredRoleStatus(item, history, run = null) {
   const participated = new Set((history?.events ?? []).map((event) => event.role));
-  const candidate = producedCandidate(history);
+  const candidate = producedCandidate(history, run);
   const terminal = TERMINAL.has(item?.status);
   return requiredRolesFor(item).map((entry) => {
     if (entry.role !== "auditor") {
@@ -149,13 +155,19 @@ export function requiredRoleStatus(item, history) {
   });
 }
 
+/** Estado de los roles con todo lo que decide el candidato: historial y code-run. */
+export async function unitRoleStatus(root, item) {
+  return requiredRoleStatus(item, await readHistory(root, item.id), await readUnitCodeRun(root, item.id));
+}
+
 export async function verifyRequiredRoles(root, id, item) {
   const history = await readHistory(root, id);
-  const required = requiredRoleStatus(item, history);
+  const run = await readUnitCodeRun(root, id);
+  const required = requiredRoleStatus(item, history, run);
   // Solo `REQUIRED` bloquea. `CONDITIONAL` es la salida del punto muerto que
   // dejaba sin ruta hacia DONE a las units de `planner` y `architect`: entregan a
   // AWAITING_ORCHESTRATOR, el auditor solo reclama desde AWAITING_AUDIT, y
   // `createAuditReceipt` exige ademas un evento de developer que no existe.
   const missing = required.filter((entry) => entry.status === "REQUIRED");
-  return { ok: !missing.length, required, missing, produced_candidate: producedCandidate(history) };
+  return { ok: !missing.length, required, missing, produced_candidate: producedCandidate(history, run) };
 }

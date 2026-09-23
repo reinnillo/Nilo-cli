@@ -13,7 +13,7 @@ import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
-import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
+import { recordRoleOutcome, unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
@@ -1034,10 +1034,11 @@ export async function runCli(args) {
     // Los roles obligatorios se ven antes de empezar, no al chocar con el cierre,
     // y con el mismo criterio que aplicara el cierre: `requiredRolesFor` decide
     // solo por riesgo, asi que usarla aqui anunciaba un auditor que el cierre iba
-    // a eximir. El estado se lee del historial de cada unit.
+    // a eximir. El estado se lee del historial y del code-run de cada unit.
     const withRoles = [];
+    const root = await resolveProject(options.project);
     for (const item of items) {
-      withRoles.push({ ...item, required_roles: requiredRoleStatus(item, await readHistory(options.project, item.id)) });
+      withRoles.push({ ...item, required_roles: await unitRoleStatus(root, item) });
     }
     printJson({ work_items: withRoles, work_plan: await readWorkPlan(options.project) });
     return;

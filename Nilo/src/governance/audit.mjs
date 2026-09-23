@@ -5,6 +5,7 @@ import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { auditorCertificationWindow, infrastructureDebugCompleted, readHistory, recordHistory } from "#work/history";
 import { RETIRED_ROLE_IDS } from "#agents/roles";
+import { codeRunDeliveries, readUnitCodeRun } from "#execution/code-run-candidate";
 import { getWorkItem } from "#work/work-items";
 import { generateCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
@@ -22,14 +23,7 @@ function qualityRunPassed(run) {
  * certificar un candidato cuyo PASS ya está en el run. Sin run, el historial.
  */
 async function candidateExecution(root, id, history) {
-  const path = join(harnessPaths(root).codeRuns, `${id}.json`);
-  const run = (await exists(path)) ? await readJson(path).catch(() => null) : null;
-  const deliveries = [
-    ...(run?.rounds ?? []).filter((round) => round.developer?.agent_id).map((round) => ({ agent_id: round.developer.agent_id,
-      run_id: `code-run-${run.run_id}-developer-${round.round}`, audit: round.audit, at: round.developer.recorded_at })),
-    ...(run?.debug_rounds ?? []).filter((round) => round.agent_id && round.diff).map((round) => ({ agent_id: round.agent_id,
-      run_id: `code-run-${run.run_id}-debugger-${round.index}`, audit: round.audit, at: round.recorded_at })),
-  ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  const deliveries = codeRunDeliveries(await readUnitCodeRun(root, id));
   if (deliveries.length) {
     const judged = [...deliveries].reverse().find((entry) => entry.audit?.result === "PASS") ?? deliveries.at(-1);
     // Quien entregó cualquier parte del candidato no es independiente para certificarlo.

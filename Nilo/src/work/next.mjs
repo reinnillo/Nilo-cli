@@ -532,7 +532,7 @@ async function certificationFor(root, item, run, history) {
   return { pending, receipt,
     infra: run?.state === "COMPLETED" && await infrastructureDebugCompleted(root, item.id),
     uncertifiable: run ? await uncertifiableCompletion(root, run, item) : { ok: false },
-    required: requiresCertification(item) && producedCandidate(history) };
+    required: requiresCertification(item) && producedCandidate(history, run) };
 }
 
 /**
@@ -824,7 +824,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
   if (target) {
     const run = await readCodeRun(root, target.id).catch(() => null);
     const history = await readHistory(root, target.id);
-    const roles = requiredRoleStatus(target, history);
+    const roles = requiredRoleStatus(target, history, run);
     const claim = claimFor(claims, target.id);
     const execution = await executionWindow(root, target.id);
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;

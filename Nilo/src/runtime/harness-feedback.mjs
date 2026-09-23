@@ -32,8 +32,7 @@ import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { redactStorageText } from "#runtime/storage";
 import { getWorkItem } from "#work/work-items";
-import { readHistory } from "#work/history";
-import { requiredRoleStatus } from "#agents/role-requirements";
+import { unitRoleStatus } from "#agents/role-requirements";
 import { VERSION } from "#core/version";
 import { resolveGitAccount, runGh } from "#install/git-identity";
 
@@ -105,7 +104,7 @@ async function unitSnapshot(root, id) {
       risk: item.risk,
       assigned_role: item.assigned_role ?? null,
       write_set: item.write_set ?? [],
-      required_roles: requiredRoleStatus(item, await readHistory(root, id)),
+      required_roles: await unitRoleStatus(root, item),
     };
   } catch (error) {
     return { id, resolved: false, note: `no se pudo leer la unit: ${error.message}` };

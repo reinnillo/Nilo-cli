@@ -23,6 +23,7 @@ import { executeQualityPlan } from "#quality/quality-executor";
 import { closeProject, prepareClose } from "#governance/close";
 import { createFinding } from "#governance/findings";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
+import { verifyRequiredRoles } from "#agents/role-requirements";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { buildRunTrace } from "#execution/routing-trace";
@@ -1358,9 +1359,7 @@ async function passSinCertificar(data, id) {
 
 // #43: instalaciones que ya perdieron el evento del developer antes de H1. El
 // run tiene el PASS y la entrega; el historial sólo el veredicto del auditor.
-test("audit:create certifica desde el code-run aunque el historial perdió el evento del developer (#43)", async (t) => {
-  const data = await fixture("historial-sin-developer"); t.after(data.cleanup);
-  const id = unidad().id;
+async function passSinEventoDeDeveloper(data, id, runId) {
   const base = await passSinCertificar(data, id);
   const historyPath = join(harnessPaths(data.root).workHistoryEvents, `${id}.json`);
   const history = JSON.parse(await readFile(historyPath, "utf8"));
@@ -1373,8 +1372,15 @@ test("audit:create certifica desde el code-run aunque el historial perdió el ev
   const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
   const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
     allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
-  await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-43",
+  await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId,
     executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+  return { auditor, planPath };
+}
+
+test("audit:create certifica desde el code-run aunque el historial perdió el evento del developer (#43)", async (t) => {
+  const data = await fixture("historial-sin-developer"); t.after(data.cleanup);
+  const id = unidad().id;
+  const { planPath } = await passSinEventoDeDeveloper(data, id, "cert-43");
   // El developer de la entrega no puede certificarla, aunque el historial ya no lo nombre.
   await assert.rejects(createAuditReceipt({ project: data.root, id, auditorAgent: "dev-1", verdict: "PASS", runId: "cert-43", qualityPlan: planPath }),
     /no espera auditoria|independiente/);
@@ -1382,6 +1388,28 @@ test("audit:create certifica desde el code-run aunque el historial perdió el ev
   const run = await readCodeRun(data.root, id);
   assert.deepEqual(receipt.receipt.body.developer, { agent_id: "dev-1", run_id: `code-run-${run.run_id}-developer-1` });
   assert.equal(receipt.receipt.body.candidate_execution_source, "code-run");
+});
+
+// #46: el cierre miraba sólo el historial para decidir si había candidato, así
+// que eximía la unit y descartaba en silencio el recibo PASS de H2.
+test("close:prepare exige y adjunta el recibo aunque el historial perdió el evento del developer (#46)", async (t) => {
+  const data = await fixture("cierre-sin-developer"); t.after(data.cleanup);
+  const id = unidad().id;
+  const { auditor, planPath } = await passSinEventoDeDeveloper(data, id, "cert-46");
+  const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-46", qualityPlan: planPath });
+  const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-1" });
+
+  const { item } = await getWorkItem(data.root, id);
+  assert.equal((await verifyRequiredRoles(data.root, id, item)).produced_candidate, true);
+  assert.equal((await readHistory(data.root, id)).events.some((event) => event.role === "developer"), false);
+  const orchestrator = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+  await assert.rejects(prepareClose({ project: data.root, id, claimId: orchestrator.claim_id, owner: "owner" }), /requiere audit receipt PASS/);
+  const prepared = await prepareClose({ project: data.root, id, claimId: orchestrator.claim_id, owner: "owner", auditReceipt: receiptPath });
+  assert.equal(prepared.proposal.body.audit_exemption, null);
+  assert.deepEqual(prepared.proposal.body.audit, { path: receiptPath, body_sha256: receipt.receipt.body_sha256 });
+  const closed = await closeProject({ project: data.root, proposal: prepared.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
+  assert.equal(closed.applied, true, closed.errors.join("\n"));
 });
 
 // #40: el claim del auditor vence mientras el propietario aprueba la calidad.

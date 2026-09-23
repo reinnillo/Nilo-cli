@@ -39,6 +39,10 @@ test("kind=code deriva auditor con cualquier riesgo, y sólo bloquea cuando hay 
   // Sin candidato es condicional: el punto muerto de planner/architect no reaparece.
   assert.equal(requiredRoleStatus(unit, { events: [] })[0].status, "CONDITIONAL");
   assert.equal(requiredRoleStatus(unit, { events: [{ role: "developer", outcome: "COMPLETED" }] })[0].status, "REQUIRED");
+  // Una entrega en el code-run también es candidato aunque el historial no la tenga (#46).
+  const run = { run_id: "r1", rounds: [{ round: 1, developer: { agent_id: "dev-1", recorded_at: "2026-09-23T00:00:00.000Z" } }], debug_rounds: [] };
+  assert.equal(requiredRoleStatus(unit, { events: [] }, run)[0].status, "REQUIRED");
+  assert.equal(requiredRoleStatus(unit, { events: [] }, { run_id: "r1", rounds: [{ round: 1 }], debug_rounds: [] })[0].status, "CONDITIONAL");
   assert.equal(requiredRoleStatus(unit, { events: [{ role: "developer" }, { role: "auditor", outcome: "PASS" }] })[0].status, "SATISFIED");
   assert.equal(requiredRoleStatus({ ...unit, risk: "high" }, { events: [] })[0].reason, "riesgo high exige certificacion independiente");
 });
