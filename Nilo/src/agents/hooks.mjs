@@ -126,7 +126,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
  * Se declaran para que ningún comando quede sin clasificar por olvido, que es
  * como una lista escrita a mano se desincroniza de la CLI.
  */
-export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential", "git:identity:guard"]);
+export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential", "git:identity:guard", "mcp"]);
 
 /** Prefijo exacto y prefijo con argumentos: el proveedor distingue las dos formas. */
 function permissionRules() {
@@ -147,7 +147,22 @@ function hookEntry(handlerPath, matcher) {
   return matcher ? { matcher, ...entry } : entry;
 }
 
-export async function syncClaudeHooks({ project = ".", apply = false } = {}) {
+/**
+ * Registro opt-in del servidor MCP de sólo lectura (M1) en `.mcp.json`, la
+ * configuración MCP del proyecto. Los servidores que el propietario ya tenía se
+ * conservan tal cual; sólo la entrada `nilo` es de Nilo.
+ */
+async function mcpRegistration(root) {
+  const path = join(root, ".mcp.json");
+  const current = (await exists(path)) ? await readJson(path) : {};
+  const servers = { ...(current.mcpServers ?? {}) };
+  const preserved = Object.keys(servers).filter((name) => name !== "nilo").length;
+  servers.nilo = { command: process.execPath, args: [cliEntry(), "mcp", "--project", root] };
+  return { path, document: { ...current, mcpServers: servers },
+    summary: { path: ".mcp.json", server: "nilo", preserved_servers: preserved, read_only: true } };
+}
+
+export async function syncClaudeHooks({ project = ".", apply = false, mcp = false } = {}) {
   const root = await resolveProject(project);
   const { harness } = harnessPaths(root);
   const directory = join(harness, "hooks");
@@ -197,7 +212,10 @@ export async function syncClaudeHooks({ project = ".", apply = false } = {}) {
       preserved_allow: preservedAllow.length, owner_gates: [...OWNER_GATE_COMMANDS] },
     preserved_hooks: Object.fromEntries(EVENTS.map(({ event }) => [event,
       (current.hooks?.[event] ?? []).filter((entry) => !isNiloHook(entry)).length])) };
+  const registration = mcp ? await mcpRegistration(root) : null;
+  result.mcp = registration ? registration.summary : { registered: false, how: "nilo agents:hooks:sync --mcp --apply" };
   if (!apply) return result;
+  if (registration) await writeJsonAtomic(registration.path, registration.document);
 
   await mkdir(directory, { recursive: true });
   for (const entry of Object.values(handlers)) await writeFile(entry.path, entry.content, "utf8");

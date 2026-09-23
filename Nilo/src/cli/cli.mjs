@@ -7,6 +7,7 @@ import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
+import { serveMcp } from "#agents/mcp-server";
 import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
@@ -73,7 +74,7 @@ Uso:
   nilo legacy:migrate:rollback --backup ABSOLUTE [--project PATH] [--apply]
   nilo doctor [--project PATH]
   nilo validate [--project PATH] [--scope global-health|integrity]
-  nilo agents:hooks:sync [--project PATH] [--apply]
+  nilo agents:hooks:sync [--project PATH] [--mcp] [--apply]
     Instala hooks de Claude que reinyectan el estado de next al abrir sesion
     (incluido despues de /clear), en cada turno y antes de compactar, para que el
     agente no dependa de lo que recuerde. Anade ademas un gate que consulta el
@@ -83,6 +84,10 @@ Uso:
     interrumpa al propietario en cada paso; los comandos que conceden autoridad
     —aislamiento, red, capacidades, conocimiento publicado, instalacion— quedan
     fuera y siguen preguntando. Opt-in: init y upgrade nunca lo crean.
+    --mcp registra ademas el servidor MCP de solo lectura (nilo mcp) en .mcp.json, conservando los demas.
+  nilo mcp [--project PATH]
+    Servidor MCP por stdio, sin red: herramientas next, brief, guide, find, outline, related y where con
+    esquemas tipados. No expone mutaciones, ejecucion ni aprobaciones; el proyecto se fija al arrancar.
   nilo owner:show [--project PATH]
     Perfil efectivo del propietario: usuario (~/.nilo/OWNER.md, o NILO_HOME) fusionado con el del
     proyecto (.Nilo/OWNER.md), su estado (absent|empty|confirmed|drift) y nunca secretos.
@@ -400,7 +405,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild", "--mcp": "mcp",
 });
 
 /**
@@ -907,6 +912,8 @@ export async function runCli(args) {
   // `next` responde la única pregunta que el agente tenía que inferir de prosa,
   // y por eso es lo primero que perdía al crecer o compactarse la sesión.
   if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
+  // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
+  if (command === "mcp") { await serveMcp({ project: options.project }); return; }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
   if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
   if (command === "git:identity:apply") { printJson(await applyGitIdentity(options)); return; }
