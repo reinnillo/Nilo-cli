@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { resolveProject } from "#core/paths";
 import { setOwnerProfile } from "#governance/owner-profile";
-import { normalizeRemote, resolveGitAccount, showGitIdentity } from "#install/git-identity";
+import { applyGitIdentity, normalizeRemote, resolveGitAccount, showGitIdentity } from "#install/git-identity";
 
 const FAKE_GH = fileURLToPath(new URL("./support/fake-gh.mjs", import.meta.url));
 
@@ -105,4 +105,70 @@ test("git:identity:show dice la cuenta, la configuración con su ámbito y la se
   // Un login sin sesión se dice como tal.
   process.env.FAKE_GH_TOKENS = "{}";
   assert.equal((await showGitIdentity({ project: root })).gh.session, "missing");
+});
+
+// G2: la configuración del repo es local y la credencial la entrega la cuenta del repo.
+async function repoConGlobalAjeno(t) {
+  const parent = await entorno(t);
+  process.env.FAKE_GH_TOKENS = JSON.stringify({ "alex-work": "gho_TRABAJO", alex: "gho_PERSONAL" });
+  // La cuenta "activa" es la personal: así la dejaría un gh auth switch global.
+  const global = [
+    "[user]", "\tname = Alex Personal", "\temail = alex@personal.invalid",
+    "[credential]", "\thelper = \"!f() { echo username=alex; echo password=gho_PERSONAL; }; f\"", "",
+  ].join("\n");
+  await writeFile(process.env.GIT_CONFIG_GLOBAL, global, "utf8");
+  const root = await repo(parent, "acme-api", { origin: "https://github.com/acme/api.git" });
+  await perfil(root, parent);
+  return { parent, root };
+}
+
+const gitIn = (root, args, options = {}) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
+  env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, ...options });
+const localValues = (root, key) => { try { return gitIn(root, ["config", "--local", "--get-all", key]).split(/\r?\n/).filter((line, index, all) => index < all.length - 1 || line); } catch { return []; } };
+// Lo que `git push` pide a los helpers de credencial para github.com. Un remoto
+// local no autentica, así que la selección de cuenta se comprueba aquí.
+const fill = (root) => gitIn(root, ["credential", "fill"], { input: "protocol=https\nhost=github.com\n\n" });
+
+test("git:identity:apply ata el repo a su cuenta sin tocar lo global: autor y credencial salen de la cuenta del repo", async (t) => {
+  const { root } = await repoConGlobalAjeno(t);
+  const globalBefore = await readFile(process.env.GIT_CONFIG_GLOBAL, "utf8");
+  assert.match(fill(root), /password=gho_PERSONAL/, "antes, la credencial es la de la cuenta activa");
+
+  const preview = await applyGitIdentity({ project: root });
+  assert.deepEqual([preview.status, preview.scope, preview.login], ["preview", "local", "alex-work"]);
+  assert.deepEqual(localValues(root, "user.name"), [], "sin --apply no escribe");
+
+  const applied = await applyGitIdentity({ project: root, apply: true });
+  assert.equal(applied.status, "applied");
+  const credential = fill(root);
+  assert.match(credential, /username=alex-work/);
+  assert.match(credential, /password=gho_TRABAJO/, "el helper local anula el global y entrega la cuenta del repo");
+
+  await writeFile(join(root, "nota.md"), "hola\n", "utf8");
+  gitIn(root, ["add", "nota.md"]); gitIn(root, ["commit", "-q", "-m", "nota"]);
+  assert.equal(gitIn(root, ["log", "-1", "--format=%an <%ae>"]).trim(), "Alex Work <alex@work.invalid>");
+  assert.equal(await readFile(process.env.GIT_CONFIG_GLOBAL, "utf8"), globalBefore, "--global queda intacto");
+
+  // Aplicar dos veces no duplica claves: la lista es siempre [vacío, helper del repo].
+  await applyGitIdentity({ project: root, apply: true });
+  const helpers = localValues(root, "credential.https://github.com.helper");
+  assert.equal(helpers.length, 2, JSON.stringify(helpers));
+  assert.equal(helpers[0], "");
+  assert.match(helpers[1], /git:credential --login alex-work --action$/);
+  assert.deepEqual(localValues(root, "user.email"), ["alex@work.invalid"]);
+});
+
+test("sin sesión de gh para la cuenta del repo no se escribe el helper y se dice qué ejecutar; con ssh se fija su clave", async (t) => {
+  const { parent, root } = await repoConGlobalAjeno(t);
+  process.env.FAKE_GH_TOKENS = JSON.stringify({ alex: "gho_PERSONAL" });
+  const result = await applyGitIdentity({ project: root, apply: true });
+  assert.equal(result.credential_helper, null);
+  assert.equal(result.gh_session, "missing");
+  assert.match(result.owner_action, /! gh auth login/);
+  assert.deepEqual(localValues(root, "credential.https://github.com.helper"), []);
+  assert.deepEqual(localValues(root, "user.name"), ["Alex Work"], "el autor sí se fija");
+
+  const personal = await repo(parent, "personal/diario", { origin: "git@github.com:alex/diario.git" });
+  await applyGitIdentity({ project: personal, apply: true });
+  assert.match(localValues(personal, "core.sshCommand")[0], /^ssh -i ".*\/\.ssh\/id_personal" -o IdentitiesOnly=yes$/);
 });

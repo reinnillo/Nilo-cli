@@ -8,7 +8,7 @@ import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
-import { showGitIdentity } from "#install/git-identity";
+import { applyGitIdentity, gitCredential, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
@@ -105,6 +105,13 @@ Uso:
     Que cuenta de GitHub es duena de este repo y por que (git_account del proyecto, o la primera regla del
     perfil de usuario por remoto, ruta o defecto), la configuracion efectiva con su ambito y si gh tiene
     sesion para ese login. Nunca imprime tokens.
+  nilo git:identity:apply [--project PATH] [--apply]
+    Fija en .git/config del repo (git config --local, nunca --global) el autor, la firma si el perfil la
+    pide y la credencial de su cuenta: con https, un helper local que reinicia la lista y entrega el token
+    que gh tiene para ese login; con ssh, core.sshCommand con su clave e IdentitiesOnly. Sin --apply, preview.
+    Nunca ejecuta gh auth switch. Si gh no tiene sesion para ese login, dice que ejecutar (! gh auth login).
+  nilo git:credential --login LOGIN --action get|store|erase
+    Helper de credencial que instala git:identity:apply; lo invoca Git, no el agente.
   nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
@@ -366,6 +373,7 @@ function parseArgs(args) {
     else if (arg === "--value") options.value = args[++index];
     else if (arg === "--field") options.field = args[++index];
     else if (arg === "--from") options.from = args[++index];
+    else if (arg === "--login") options.login = args[++index];
     else if (arg === "--supersedes") options.supersedes = args[++index];
     else if (arg === "--start") options.start = args[++index];
     else if (arg === "--end") options.end = args[++index];
@@ -827,6 +835,9 @@ export async function runCli(args) {
   if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
   if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
+  if (command === "git:identity:apply") { printJson(await applyGitIdentity(options)); return; }
+  // Protocolo de helper de Git: la salida son pares clave=valor, no JSON.
+  if (command === "git:credential") { await gitCredential({ login: options.login, action: options.action }); return; }
   if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
   // La passphrase no tiene flag: initOwnerKey y ownerSign la piden por terminal.
   if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }

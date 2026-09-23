@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { git } from "#core/git";
 import { resolveProject } from "#core/paths";
 import { loadOwnerProfile } from "#governance/owner-profile";
@@ -180,4 +181,78 @@ export async function showGitIdentity({ project = "." } = {}) {
     mismatches,
     ...(mismatches.length ? { fix: "nilo git:identity:apply --apply" } : {}),
   };
+}
+
+const CREDENTIAL_SECTION = "credential.https://github.com";
+
+function cliEntry() {
+  return resolve(fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url)));
+}
+
+/**
+ * Helper de credencial local que entrega la cuenta del repo: Git lo invoca con
+ * la operación al final (`get`, `store`, `erase`), que llega como `--action`.
+ * Las rutas van con `/`: Git las ejecuta en `sh`, también en Windows.
+ */
+export function credentialHelper(login) {
+  const node = process.execPath.replaceAll("\\", "/");
+  const cli = cliEntry().replaceAll("\\", "/");
+  return `!"${node}" "${cli}" git:credential --login ${login} --action`;
+}
+
+function sshCommand(account) {
+  const key = account.ssh_key.startsWith("~/") ? `${homedir().replaceAll("\\", "/")}/${account.ssh_key.slice(2)}` : account.ssh_key.replaceAll("\\", "/");
+  return `ssh -i "${key}" -o IdentitiesOnly=yes`;
+}
+
+/**
+ * `git:identity:apply` (G2): fija en `.git/config` del repo —nunca en el
+ * global— el autor, la firma y la credencial de su cuenta. Sin `--apply` sólo
+ * dice lo que escribiría. Si `gh` no tiene sesión para ese login, no escribe el
+ * helper y dice qué tiene que ejecutar el propietario.
+ */
+export async function applyGitIdentity({ project = ".", apply = false } = {}) {
+  const resolution = await resolveGitAccount(project);
+  if (resolution.status !== "resolved") {
+    throw new Error(`GIT-IDENTITY-${resolution.status === "ambiguous" ? "AMBIGUOUS" : "UNASSIGNED"}: ${resolution.reason}`);
+  }
+  const { root, account, alias } = resolution;
+  const writes = [["user.name", account.name], ["user.email", account.email]];
+  if (account.signing_key) writes.push(["user.signingkey", account.signing_key]);
+  if (account.sign_commits === true) writes.push(["commit.gpgsign", "true"]);
+  const transport = account.transport ?? "https";
+  const session = transport === "https" ? await ghSession(account.login, { cwd: root }) : null;
+  const helper = transport === "https" && session === "active";
+  if (transport === "ssh") writes.push(["core.sshCommand", sshCommand(account)]);
+  if (helper) writes.push([`${CREDENTIAL_SECTION}.username`, account.login]);
+  const plan = { account: alias, login: account.login, transport, reason: resolution.reason, scope: "local",
+    writes: writes.map(([key, value]) => ({ key, value })),
+    credential_helper: helper ? { reset: true, helper: credentialHelper(account.login) } : null,
+    ...(transport === "https" && !helper ? { gh_session: session,
+      owner_action: `gh no tiene sesión para ${account.login}: el propietario la abre con \`! gh auth login\` y vuelve a aplicar; el helper no se escribió` } : {}) };
+  if (!apply) return { status: "preview", project: root, ...plan };
+  for (const [key, value] of writes) git(root, ["config", "--local", key, value]);
+  if (helper) {
+    // Primero un helper vacío, que reinicia la lista y anula los de ámbitos
+    // superiores (global, sistema); después el del repo. Se reescribe entero
+    // para que aplicar dos veces no duplique entradas.
+    git(root, ["config", "--local", "--unset-all", `${CREDENTIAL_SECTION}.helper`], { optional: true });
+    git(root, ["config", "--local", "--add", `${CREDENTIAL_SECTION}.helper`, ""]);
+    git(root, ["config", "--local", "--add", `${CREDENTIAL_SECTION}.helper`, credentialHelper(account.login)]);
+  }
+  return { status: "applied", project: root, ...plan };
+}
+
+/**
+ * `git:credential` (interno): el helper que escribe `git:identity:apply`.
+ * Para `get` entrega el login y el token que `gh` tiene para esa cuenta; para
+ * `store` y `erase` no hace nada, porque la credencial vive en `gh`.
+ */
+export async function gitCredential({ login, action, output = process.stdout } = {}) {
+  if (action !== "get" || !login) return { action, provided: false };
+  const result = await runGh(["auth", "token", "--user", login]);
+  const token = result.ok ? result.stdout.trim() : "";
+  if (!token) return { action, provided: false };
+  output.write(`username=${login}\npassword=${token}\n`);
+  return { action, provided: true };
 }

@@ -108,6 +108,8 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   // El perfil del propietario es su identidad y sus permisos de antemano:
   // autorizar su escritura por adelantado anularía el único gate que lo protege.
   "owner:show", "owner:set", "owner:key:init", "owner:sign", "owner:revoke",
+  // Escribe en .git/config del propietario: la cuenta de cada repo la decide él.
+  "git:identity:apply",
 ]);
 
 /**
@@ -116,7 +118,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
  * Se declaran para que ningún comando quede sin clasificar por olvido, que es
  * como una lista escrita a mano se desincroniza de la CLI.
  */
-export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch"]);
+export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential"]);
 
 /** Prefijo exacto y prefijo con argumentos: el proveedor distingue las dos formas. */
 function permissionRules() {
