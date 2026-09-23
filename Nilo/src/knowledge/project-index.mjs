@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { SURVEY_SENSITIVE_NAMES, containsSensitiveMaterial } from "#knowledge/knowledge";
-import { extractFile, isTestPath } from "#knowledge/index-extractors";
+import { extractFile, isTestPath, tokenize } from "#knowledge/index-extractors";
 
 /**
  * Índice del proyecto (5.13.0).
@@ -451,4 +451,297 @@ export function projectGraph(index) {
     for (const target of imports.get(record.path) ?? []) if (!isTestPath(target)) pair(record.path, target);
   }
   return { imports, external, importers, tests, sources };
+}
+
+// --- consultas (K3) ----------------------------------------------------------------
+
+/**
+ * Las respuestas del índice nombran ficheros y leen del disco sólo la línea que
+ * citan. Ese texto es del proyecto: dato no confiable, nunca instrucción.
+ */
+const CONTENT_TRUST = "untrusted-data";
+const SNIPPET_CHARS = 160;
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 100;
+
+function limitOf(value) {
+  return Number.isInteger(value) && value > 0 ? Math.min(value, MAX_LIMIT) : DEFAULT_LIMIT;
+}
+
+/** Una línea del fichero tal como está ahora en disco, recortada. */
+async function snippets(root, requests) {
+  const byPath = new Map();
+  for (const { path, line } of requests) byPath.set(path, [...(byPath.get(path) ?? []), line]);
+  const result = new Map();
+  await Promise.all([...byPath.entries()].map(async ([path, lines]) => {
+    let text;
+    try { text = await readFile(join(root, path), "utf8"); } catch { return; }
+    const all = text.split(/\r?\n/);
+    for (const line of lines) {
+      const value = (all[line - 1] ?? "").trim();
+      result.set(`${path}:${line}`, value.length > SNIPPET_CHARS ? `${value.slice(0, SNIPPET_CHARS)}…` : value);
+    }
+  }));
+  return result;
+}
+
+function respond(index, body) {
+  return { index: indexStatus(index), content: CONTENT_TRUST, ...body };
+}
+
+function recordFor(index, path) {
+  const normalized = String(path ?? "").replaceAll("\\", "/").replace(/^\.\//, "");
+  if (!normalized || normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized) || normalized.split("/").includes("..")) {
+    throw new Error(`INDEX-PATH-INVALID: ${path} debe ser una ruta relativa dentro del proyecto`);
+  }
+  const record = index.records.get(normalized);
+  if (!record) {
+    const reason = excludedByPath(normalized);
+    throw new Error(reason
+      ? `INDEX-PATH-EXCLUDED: ${normalized} no se indexa (${reason})`
+      : `INDEX-PATH-UNKNOWN: ${normalized} no está en el índice; comprueba la ruta con nilo find`);
+  }
+  if (record.excluded) throw new Error(`INDEX-PATH-EXCLUDED: ${normalized} no se indexa (${record.excluded})`);
+  return record;
+}
+
+// BM25 sencillo sobre campos con peso: la ruta y los nombres pesan más que los
+// términos del contenido, porque es lo que alguien escribe cuando busca.
+const BM25 = Object.freeze({ k1: 1.2, b: 0.75 });
+const FIELD_WEIGHTS = Object.freeze({ path: 2, symbols: 3, headings: 2, terms: 1 });
+
+function fileDocument(record) {
+  const fields = {
+    path: tokenize(record.path),
+    symbols: (record.symbols ?? []).flatMap((symbol) => tokenize(symbol.name)),
+    headings: (record.headings ?? []).flatMap((heading) => tokenize(heading.text)),
+    terms: record.terms ?? [],
+  };
+  const weights = new Map();
+  let length = 0;
+  for (const [field, tokens] of Object.entries(fields)) {
+    for (const token of tokens) { weights.set(token, (weights.get(token) ?? 0) + FIELD_WEIGHTS[field]); length += FIELD_WEIGHTS[field]; }
+  }
+  return { weights, length };
+}
+
+function rank(documents, queryTokens) {
+  const total = documents.length;
+  if (!total || !queryTokens.length) return [];
+  const average = documents.reduce((sum, entry) => sum + entry.document.length, 0) / total || 1;
+  const frequency = new Map(queryTokens.map((token) => [token, documents.filter((entry) => entry.document.weights.has(token)).length]));
+  const scored = [];
+  for (const entry of documents) {
+    let score = 0;
+    for (const token of queryTokens) {
+      const tf = entry.document.weights.get(token);
+      if (!tf) continue;
+      const df = frequency.get(token);
+      const idf = Math.log(1 + (total - df + 0.5) / (df + 0.5));
+      score += idf * (tf * (BM25.k1 + 1)) / (tf + BM25.k1 * (1 - BM25.b + BM25.b * entry.document.length / average));
+    }
+    if (score > 0) scored.push({ ...entry, score: score + (entry.bonus ?? 0) });
+  }
+  return scored.sort((left, right) => right.score - left.score || left.at.localeCompare(right.at));
+}
+
+/** La mejor línea para citar un fichero: la definición o el encabezado que nombra la búsqueda. */
+function bestLine(record, queryTokens) {
+  const named = [...(record.symbols ?? []).map((symbol) => ({ name: symbol.name, line: symbol.line })),
+    ...(record.headings ?? []).map((heading) => ({ name: heading.text, line: heading.line }))];
+  let best = { line: 1, hits: 0 };
+  for (const entry of named) {
+    const hits = tokenize(entry.name).filter((token) => queryTokens.includes(token)).length;
+    if (hits > best.hits) best = { line: entry.line, hits };
+  }
+  return best.line;
+}
+
+async function workUnits(root) {
+  const { listWorkItems } = await import("#work/work-items");
+  return (await listWorkItems(root).catch(() => [])).map((item) => ({ id: item.id, status: item.status, goal: item.goal ?? "",
+    write_set: item.write_set ?? [] }));
+}
+
+/**
+ * `nilo find QUERY`: ficheros, símbolos, secciones de documentación o units
+ * que mejor responden a la búsqueda, como `ruta:línea` y una línea de contexto.
+ */
+export async function findInProject({ project = ".", query, kind = "file", limit, ...options } = {}) {
+  if (typeof query !== "string" || !query.trim()) throw new Error("find requiere QUERY: el texto que buscas");
+  if (!["file", "symbol", "doc", "unit"].includes(kind)) throw new Error("--kind debe ser file, symbol, doc o unit");
+  const index = await refreshProjectIndex({ project, ...options });
+  const queryTokens = [...new Set(tokenize(query))];
+  const exact = query.trim().toLowerCase();
+  const cap = limitOf(limit);
+  let entries;
+  if (kind === "unit") {
+    entries = (await workUnits(index.root)).map((unit) => {
+      const document = fileDocument({ path: unit.id, symbols: [], headings: [{ text: unit.goal }], terms: unit.write_set.flatMap(tokenize) });
+      return { at: unit.id, unit, document, bonus: unit.id.toLowerCase() === exact ? 10 : 0 };
+    });
+  } else {
+    // Sólo se arman documentos para los ficheros que pueden puntuar: tokenizar
+    // diez mil rutas y símbolos por consulta costaba más que el refresco.
+    const mentions = (record) => {
+      const haystack = `${record.path} ${(record.symbols ?? []).map((symbol) => symbol.name).join(" ")} ${(record.headings ?? []).map((heading) => heading.text).join(" ")}`
+        .normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+      return queryTokens.some((token) => haystack.includes(token) || (record.terms ?? []).includes(token));
+    };
+    const records = indexedRecords(index).filter(mentions);
+    if (kind === "file") entries = records.map((record) => ({ at: record.path, record, document: fileDocument(record) }));
+    else if (kind === "symbol") {
+      entries = records.flatMap((record) => (record.symbols ?? []).map((symbol) => ({ at: `${record.path}:${symbol.line}`, record, symbol,
+        document: fileDocument({ path: "", symbols: [symbol], headings: [], terms: tokenize(record.path) }),
+        bonus: symbol.name.toLowerCase() === exact ? 10 : 0 })));
+    } else {
+      entries = records.filter((record) => record.language === "markdown").flatMap((record) => (record.headings ?? []).map((heading) => ({
+        at: `${record.path}:${heading.line}`, record, heading,
+        document: fileDocument({ path: record.path, symbols: [], headings: [heading], terms: [] }) })));
+    }
+  }
+  const ranked = rank(entries, queryTokens);
+  const top = ranked.slice(0, cap);
+  const lines = kind === "unit" ? new Map() : await snippets(index.root, top.map((entry) => {
+    const line = entry.symbol?.line ?? entry.heading?.line ?? bestLine(entry.record, queryTokens);
+    entry.line = line;
+    return { path: entry.record.path, line };
+  }));
+  const results = top.map((entry) => {
+    if (kind === "unit") return { id: entry.unit.id, status: entry.unit.status, goal: entry.unit.goal, score: Number(entry.score.toFixed(3)) };
+    const at = `${entry.record.path}:${entry.line}`;
+    return { at, ...(entry.symbol ? { symbol: entry.symbol.name, kind: entry.symbol.kind, lines: `${entry.symbol.line}-${entry.symbol.end}` } : {}),
+      ...(entry.heading ? { heading: entry.heading.text, anchor: entry.heading.anchor, lines: `${entry.heading.line}-${entry.heading.end}` } : {}),
+      snippet: lines.get(at) ?? "", score: Number(entry.score.toFixed(3)) };
+  });
+  return respond(index, { query, kind, results, total: ranked.length,
+    ...(ranked.length > cap ? { limited: { limit: cap, omitted: ranked.length - cap } } : {}) });
+}
+
+/** `nilo outline PATH`: definiciones y secciones con su rango, para leer sólo el tramo necesario. */
+export async function outlineFile({ project = ".", path, ...options } = {}) {
+  const index = await refreshProjectIndex({ project, ...options });
+  const record = recordFor(index, path);
+  return respond(index, {
+    path: record.path, language: record.language, lines: record.lines,
+    ...(record.error ? { marked: record.error } : {}),
+    symbols: (record.symbols ?? []).map((symbol) => ({ name: symbol.name, kind: symbol.kind, lines: `${symbol.line}-${symbol.end}`,
+      ...(symbol.exported ? { exported: true } : {}) })),
+    ...(record.headings?.length ? { headings: record.headings.map((heading) => ({ level: heading.level, text: heading.text,
+      anchor: heading.anchor, lines: `${heading.line}-${heading.end}` })) } : {}),
+  });
+}
+
+async function readJsonFiles(directory) {
+  let names;
+  try { names = await readdir(directory); } catch { return []; }
+  const documents = await Promise.all(names.filter((name) => name.endsWith(".json"))
+    .map((name) => readFile(join(directory, name), "utf8").then(JSON.parse).catch(() => null)));
+  return documents.filter(Boolean);
+}
+
+/** Units que tocaron la ruta según los runs de código que Nilo conserva, incluidos los archivados. */
+async function unitsTouching(root, path) {
+  const paths = harnessPaths(root);
+  const runs = [...await readJsonFiles(paths.codeRuns), ...await readJsonFiles(join(paths.codeRuns, "archive"))];
+  const touched = new Map();
+  for (const run of runs) {
+    const changed = [...(run.rounds ?? []).map((round) => round.developer?.diff?.changed_paths ?? []),
+      ...(run.debug_rounds ?? []).map((round) => round.diff?.changed_paths ?? [])].flat();
+    if (changed.includes(path)) touched.set(run.unit_id, { id: run.unit_id, run_state: run.state });
+  }
+  const { listWorkItems } = await import("#work/work-items");
+  const status = new Map((await listWorkItems(root).catch(() => [])).map((item) => [item.id, item.status]));
+  return [...touched.values()].map((unit) => ({ ...unit, status: status.get(unit.id) ?? "ARCHIVED" }))
+    .sort((left, right) => left.id.localeCompare(right.id));
+}
+
+async function openFindingsFor(root, path) {
+  const directory = harnessPaths(root).findings;
+  let units;
+  try { units = await readdir(directory); } catch { return []; }
+  const found = [];
+  for (const unit of units) {
+    for (const finding of await readJsonFiles(join(directory, unit))) {
+      const body = finding.body ?? finding;
+      if ((finding.lifecycle?.status ?? "OPEN") !== "OPEN" || !(body.paths ?? []).includes(path)) continue;
+      found.push({ finding_id: body.finding_id, unit: body.source_work_item_id ?? unit, classification: body.classification, summary: body.summary });
+    }
+  }
+  return found;
+}
+
+/** `nilo related PATH`: lo que rodea a un fichero, para no abrir diez para entender uno. */
+export async function relatedToFile({ project = ".", path, ...options } = {}) {
+  const index = await refreshProjectIndex({ project, ...options });
+  const record = recordFor(index, path);
+  const graph = projectGraph(index);
+  const docs = indexedRecords(index).filter((entry) => entry.language === "markdown" && (entry.refs ?? []).some((ref) => {
+    const clean = ref.replace(/^\.\//, "");
+    return joinRepo(directoryOf(entry.path), clean) === record.path || clean === record.path;
+  })).map((entry) => entry.path);
+  return respond(index, {
+    path: record.path,
+    imports: graph.imports.get(record.path) ?? [],
+    ...(graph.external.has(record.path) ? { external: graph.external.get(record.path) } : {}),
+    importers: graph.importers.get(record.path) ?? [],
+    tests: graph.tests.get(record.path) ?? [],
+    ...(graph.sources.has(record.path) ? { sources: graph.sources.get(record.path) } : {}),
+    docs,
+    units: await unitsTouching(index.root, record.path),
+    findings: await openFindingsFor(index.root, record.path),
+  });
+}
+
+const MAX_REFERENCES = 50;
+
+/**
+ * `nilo where SYMBOL`: dónde se define y dónde se usa. Las referencias se
+ * buscan en los ficheros que importan el que lo define y en los que lo nombran
+ * entre sus términos: es una búsqueda acotada, y la respuesta lo declara.
+ */
+export async function whereSymbol({ project = ".", symbol, limit, ...options } = {}) {
+  if (typeof symbol !== "string" || !symbol.trim()) throw new Error("where requiere SYMBOL: el nombre que buscas");
+  const index = await refreshProjectIndex({ project, ...options });
+  const name = symbol.trim();
+  const records = indexedRecords(index);
+  let definitions = records.flatMap((record) => (record.symbols ?? []).filter((entry) => entry.name === name)
+    .map((entry) => ({ record, entry })));
+  if (!definitions.length) {
+    definitions = records.flatMap((record) => (record.symbols ?? []).filter((entry) => entry.name.toLowerCase() === name.toLowerCase())
+      .map((entry) => ({ record, entry })));
+  }
+  const graph = projectGraph(index);
+  const tokens = tokenize(name);
+  const candidates = new Set();
+  for (const { record } of definitions) {
+    candidates.add(record.path);
+    for (const importer of graph.importers.get(record.path) ?? []) candidates.add(importer);
+  }
+  for (const record of records) if (tokens.length && tokens.every((token) => (record.terms ?? []).includes(token))) candidates.add(record.path);
+  const pattern = new RegExp(`(?<![\\w$])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`);
+  const definitionLines = new Set(definitions.map(({ record, entry }) => `${record.path}:${entry.line}`));
+  const references = [];
+  let truncated = false;
+  for (const path of [...candidates].sort()) {
+    let text;
+    try { text = await readFile(join(index.root, path), "utf8"); } catch { continue; }
+    const lines = text.split(/\r?\n/);
+    for (let line = 0; line < lines.length; line += 1) {
+      if (!pattern.test(lines[line]) || definitionLines.has(`${path}:${line + 1}`)) continue;
+      if (references.length >= limitOf(limit ?? MAX_REFERENCES)) { truncated = true; break; }
+      const value = lines[line].trim();
+      references.push({ at: `${path}:${line + 1}`, snippet: value.length > SNIPPET_CHARS ? `${value.slice(0, SNIPPET_CHARS)}…` : value });
+    }
+    if (truncated) break;
+  }
+  const defined = await snippets(index.root, definitions.map(({ record, entry }) => ({ path: record.path, line: entry.line })));
+  return respond(index, {
+    symbol: name,
+    definitions: definitions.map(({ record, entry }) => ({ at: `${record.path}:${entry.line}`, kind: entry.kind,
+      lines: `${entry.line}-${entry.end}`, snippet: defined.get(`${record.path}:${entry.line}`) ?? "" })),
+    references,
+    references_scope: "importadores de la definición y ficheros que nombran el símbolo entre sus términos",
+    ...(truncated ? { limited: { limit: limitOf(limit ?? MAX_REFERENCES) } } : {}),
+  });
 }

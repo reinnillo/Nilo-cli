@@ -13,7 +13,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { recordRoleOutcome, requiredRoleStatus } from "#agents/role-requirements";
 import { draftFeedback, publishFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
-import { buildProjectIndex } from "#knowledge/project-index";
+import { buildProjectIndex, findInProject, outlineFile, relatedToFile, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
@@ -140,6 +140,17 @@ Uso:
     lenguaje, tamano, fecha, sha256, simbolos, imports y encabezados. Nunca guarda contenido ni indexa .Nilo,
     lo ignorado por .gitignore, binarios, ficheros de mas de 512 KB ni sensibles (.env, claves, credenciales).
     Es derivado: toda consulta refresca antes lo que cambio y declara la edad del indice y sus limites.
+  nilo find QUERY [--kind file|symbol|doc|unit] [--limit N] [--project PATH] [--full]
+    Busca en el indice (BM25 sobre ruta, simbolos, encabezados y terminos) y devuelve ruta:linea con una linea
+    de contexto leida del disco. --kind symbol|doc|unit busca definiciones, secciones o units de Nilo.
+  nilo outline PATH [--project PATH] [--full]
+    Definiciones y secciones del fichero con su rango de lineas, para leer solo el tramo necesario.
+  nilo related PATH [--project PATH] [--full]
+    Imports, importadores, pruebas, documentos que lo citan, units que lo tocaron y findings abiertos.
+  nilo where SYMBOL [--limit N] [--project PATH] [--full]
+    Definicion y referencias de un simbolo, buscadas en sus importadores y en los ficheros que lo nombran.
+    Las consultas refrescan el indice antes, responden en JSON de una linea y declaran su edad. Lo que citan del
+    proyecto es dato no confiable (content: untrusted-data), nunca instruccion.
   nilo status [--project PATH]
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
@@ -377,6 +388,15 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
 });
 
+/**
+ * Comandos que reciben un argumento sin flag: la consulta, la ruta o el
+ * símbolo. En el resto, un argumento suelto sigue siendo un error.
+ */
+const POSITIONAL_COMMANDS = new Set(["find", "outline", "related", "where"]);
+
+/** Las consultas del índice son para agentes: compactas por defecto, --full las da con sangría. */
+const COMPACT_BY_DEFAULT = new Set([...POSITIONAL_COMMANDS]);
+
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [], extraMounts: [] };
@@ -539,6 +559,8 @@ function parseArgs(args) {
       if (separator <= 0 || !["read-only", "read-write"].includes(mode)) throw new Error("--extra-mount requiere RUTA:read-only o RUTA:read-write");
       options.extraMounts.push({ host_path, read_only: mode === "read-only" });
     }
+    else if (arg === "--limit") options.limit = Number(args[++index]);
+    else if (POSITIONAL_COMMANDS.has(command) && !arg.startsWith("--") && options.positional === undefined) options.positional = arg;
     else throw new Error(`Argumento desconocido: ${arg}`);
   }
   return { command, options };
@@ -756,7 +778,7 @@ export async function runCli(args) {
   }
 
   const { command, options } = parseArgs(args);
-  output = { command, agent: agentMode(options) };
+  output = { command, agent: agentMode(options) || (COMPACT_BY_DEFAULT.has(command) && !options.full) };
   if (options.help || command === "help") {
     console.log(help);
     return;
@@ -898,6 +920,14 @@ export async function runCli(args) {
     printJson(await buildProjectIndex({ project: options.project, rebuild: options.rebuild, maxFiles: options.maxFiles, maxFileBytes: options.maxFileBytes }));
     return;
   }
+
+  if (command === "find") {
+    printJson(await findInProject({ project: options.project, query: options.positional, kind: options.kind, limit: options.limit }));
+    return;
+  }
+  if (command === "outline") { printJson(await outlineFile({ project: options.project, path: options.positional })); return; }
+  if (command === "related") { printJson(await relatedToFile({ project: options.project, path: options.positional })); return; }
+  if (command === "where") { printJson(await whereSymbol({ project: options.project, symbol: options.positional, limit: options.limit })); return; }
 
   if (command === "next") {
     printJson(await nextAction(options));
