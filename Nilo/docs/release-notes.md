@@ -1,5 +1,26 @@
 # Notas de release
 
+## 5.11.1
+
+Si el claim del auditor que dio el PASS vence antes de certificar, ese mismo
+auditor puede volver a reclamar la unit y firmar el audit receipt (#40). Otro
+auditor no hereda esa firma. Tampoco se puede volver a firmar cuando ya hay
+recibo o cuando el candidato cambió desde el PASS, que ahora deja su huella de
+contenido. Un run que el debugger cerró con `COMPLETED` fuera del carril
+`INFRASTRUCTURE` antes de 5.11.0 se reabre hacia depuración con
+`code:run:reopen` y el claim del orquestador (#41). El comando conserva rondas y
+diagnóstico, y rechaza sin escribir cualquier otro run. Una prueba recorre ahora
+cada combinación de estado del run, clase, claim y recibo siguiendo sólo a
+`next`, hasta `DONE` o una decisión del propietario. Si ninguna regla de `next`
+reconoce un estado, publica `NO-PATH-TO-DONE` con el comando `harness:feedback`
+ya relleno. `next` entrega en un proyecto vacío la secuencia completa hasta la
+primera unit y escribe los valores que ya conoce: claim, owner, sesión y
+delegación. Además, cada comando que emite se comprueba contra la CLI.
+`code:run:develop` suelta el claim del developer al registrar la ronda, y un
+`release` repetido sale en verde. Los errores de validación dicen el mínimo o el
+formato esperado. Una unit `kind=code` sin `--assigned-role` queda asignada a
+developer.
+
 ## 5.11.0
 
 Una auditoría reprobada cuya superficie declarada no está montada en el runner
