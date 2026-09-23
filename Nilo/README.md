@@ -1,9 +1,21 @@
-# Nilo 5.13.0
+# Nilo 5.14.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.
+
+## Runner Docker que certifica proyectos reales
+
+El runner aislado ejecuta exactamente el executable que declara la unit (`--entrypoint`), da a las cachés de
+herramientas un tmpfs escribible dentro de `/workspace` (`.vite-temp`, `.vite`, `.vitest`, `.cache` y lo que se
+declare con `--scratch RUTA`) y, con `--extra-mount RUTA:ephemeral`, una copia escribible de un directorio que se
+borra al terminar. El proyecto del host nunca es escribible. Un executable ausente en la imagen o un EROFS se
+clasifican como infraestructura sin gastar rondas, con el comando que lo arregla. Si el runner no se puede
+arreglar a tiempo, `! nilo owner:sign --id UNIT --without-runner` firma que ese candidato corra fuera de él.
+
+El feedback va sólo por issue: `nilo harness:feedback` lo abre en un paso y no guarda nada en el proyecto, y lo
+que sigue se comenta en el mismo issue con `harness:feedback:comment`, `:show` y `:list`.
 
 ## Contexto justo a tiempo e índice del proyecto
 

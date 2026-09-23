@@ -1,5 +1,71 @@
 # Notas de release
 
+## 5.14.0
+
+El runner Docker ya puede certificar proyectos reales. Resuelve los issues #42,
+#43, #44 y #45.
+
+- **El executable declarado es el entrypoint.** Antes iba tras la imagen y su
+  `ENTRYPOINT` lo reinterpretaba: `node:*` convertía `bun run test` en
+  `node bun run test` (#44). Ahora Docker ejecuta lo que declara la unit o
+  responde `executable file not found`. El recibo lo dice con
+  `entrypoint_overridden`. Las imágenes que preparaban el entorno en su
+  entrypoint ya no lo ejecutan.
+- **Cachés escribibles sin abrir el host.** Cada `node_modules` de la raíz, del
+  `cwd` y del `--prefix` recibe un tmpfs vacío y descartable en `.vite-temp`,
+  `.vite`, `.vitest` y `.cache`. `quality:runner:configure --scratch RUTA` añade
+  otros. El punto de montaje sólo se crea en el host si Git lo ignora.
+- **Copias efímeras.** `--extra-mount RUTA:ephemeral` (o `.:ephemeral`) copia
+  ese directorio del candidato fuera del proyecto, sin `node_modules`, `.git`
+  ni `.Nilo`, que se montan del original en sólo lectura. La copia se monta
+  read-write y se borra al terminar, también si la ejecución falla. Es el caso
+  de Vite 4, que escribe junto a su config (#42).
+- **Mounts internos en su ruta.** Un `extra_mounts` dentro del proyecto
+  aterriza en `/workspace/<ruta>` y ya no en `/external/N`. Uno read-write
+  dentro del proyecto se rechaza con
+  `DOCKER-EXTRA-MOUNT-INSIDE-WORKSPACE-WRITABLE`: abriría el candidato del host.
+  `workspace_read_only: false` no se ofrece por la misma razón (#45).
+  `configure` ahora suma los mounts y los scratch a los ya configurados, en vez
+  de reemplazarlos.
+- **Capacidades de la invocación real.** Se calculan sobre todos los mounts,
+  no sólo el primero. El recibo informa `workspace_read_only`, `scratch_paths`
+  y `ephemeral_paths` reales. Si el candidato cambia en el host durante la
+  ejecución, falla cerrado con `DOCKER-RUN-MUTATED-CANDIDATE`.
+- **Infraestructura sin gastar rondas.** Un exit 127 con
+  `executable file not found` o un `EROFS` literal bloquean como
+  INFRASTRUCTURE sin consumir ronda ni escalar al debugger. La escalación y
+  `next` dan el comando exacto de `quality:runner:configure`.
+  `quality:runner:configure` también pregunta a la imagen, aislada, si trae los
+  executables de las units activas, y avisa con sus IDs.
+- **Firma fuera del runner.** `owner:sign --without-runner` firma que un
+  candidato corra fuera del runner aunque Docker esté habilitado. Antes la
+  firma era inalcanzable en ese caso (#42). El campo va dentro de la firma y no
+  aplica a otro candidato.
+- **Evento del developer en la transacción del run.** `code:run:develop` lo
+  escribe ahí y con el mismo claim que verificó la ronda. Un claim tomado de
+  nuevo por otro owner dejaba el run en AUDITING sin ese evento, y
+  `audit:create` no podía certificar (#43). `audit:create` toma ahora la
+  ejecución candidata del code-run, que recupera las units ya afectadas.
+
+El feedback va sólo por issue. `harness:feedback` redacta el informe y abre el
+issue en el tracker de Nilo en un solo paso. No guarda nada en el proyecto; si
+`gh` falla, no queda nada a medias. `harness:feedback:publish` desaparece, y
+`upgrade` lista los borradores antiguos y sólo los retira con `--apply`. Lo que
+sigue a un informe se comenta en su issue, en ambos sentidos, con
+`harness:feedback:comment`, `harness:feedback:show` (respuestas del mantenedor,
+marcadas como no confiables) y `harness:feedback:list`. El hook de Claude
+redirige a esos comandos cualquier issue o comentario abierto a mano con `gh`
+contra el tracker. El redactor compartido reconoce ahora tokens sueltos con
+formato conocido (GitHub, AWS, Slack y claves `sk-`).
+
+Se verificó con Docker real (29.8, `node:22-alpine`, Windows). Una escritura en
+`node_modules/.vite-temp` fallaba y ahora pasa, y la escritura junto a la
+config de un paquete pasa con `:ephemeral`, con el host intacto y sin copias
+residuales. Un `bun` ausente sale con exit 127 y se diagnostica. En Docker
+Desktop, un `mkdir` sobre el bind de sólo lectura da `ENOENT` en vez de
+`EROFS`, así que ese síntoma sólo se clasifica como infraestructura en Linux,
+donde se reportó.
+
 ## 5.13.0
 
 Cada agente recibe sólo lo que necesita, en el momento en que lo necesita. El
