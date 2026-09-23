@@ -225,12 +225,12 @@ test("#43: si el evento del developer no se puede escribir, el run no avanza", a
   assert.equal((await readCodeRun(data.root, id)).rounds.length, 0);
 });
 
-function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "" } = {}) {
+function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "", enforcement = null } = {}) {
   const calls = [];
   const run = async ({ root, command, argv }) => {
     calls.push({ root, command, argv });
     return { exit_code: exitCode, stdout, stderr, started_at: new Date(Date.now() - 5).toISOString(),
-      finished_at: new Date().toISOString(), enforcement: null };
+      finished_at: new Date().toISOString(), enforcement };
   };
   run.calls = calls;
   return run;
@@ -614,6 +614,55 @@ test("infraestructura o binding bloquean la unit sin consumir el reintento", asy
   assert.equal(blocked.rounds[0].audit.result, "BLOCKED");
   assert.match(blocked.transitions.at(-1).reason, /bloqueo sin reintento/);
   assert.equal(runner.calls.length, 1);
+});
+
+const IMAGEN = `node@sha256:${"b".repeat(64)}`;
+const enDocker = { runner: "docker", image: IMAGEN };
+
+test("un executable ausente en la imagen bloquea por infraestructura sin gastar ronda (#44)", async (t) => {
+  const data = await fixture("runner-sin-executable"); t.after(data.cleanup);
+  const initial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, initial.unit_id, ["src/feature.mjs"]);
+  const runner = ejecutorFalso({ exitCode: 127, stdout: "", enforcement: enDocker,
+    stderr: "docker: Error response from daemon: failed to create task for container: exec: \"node\": executable file not found in $PATH: unknown." });
+  const blocked = await auditRound({ project: data.root, id: initial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: runner });
+  assert.equal(blocked.state, "ESCALATED");
+  assert.equal(blocked.round, 1);
+  const audit = blocked.rounds[0].audit;
+  assert.equal(audit.result, "BLOCKED");
+  assert.equal(audit.classification.class, "INFRASTRUCTURE");
+  assert.equal(audit.runner_diagnostics[0].code, "RUNNER-EXECUTABLE-MISSING");
+  assert.match(audit.failures[0].recommendation, /no es un defecto del candidato/);
+  assert.doesNotMatch(audit.failures[0].recommendation, /reproduce/);
+  assert.match(blocked.escalation.recovery.commands[0], /^nilo quality:runner:configure --image /);
+});
+
+test("una escritura en el workspace de sólo lectura bloquea por infraestructura y nombra la salida (#45)", async (t) => {
+  const data = await fixture("runner-erofs"); t.after(data.cleanup);
+  const initial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, initial.unit_id, ["src/feature.mjs"]);
+  const runner = ejecutorFalso({ exitCode: 1, stdout: "", enforcement: enDocker,
+    stderr: "failed to load config from /workspace/vite.config.ts\nError: EROFS: read-only file system, open '/workspace/node_modules/.vite-temp/vite.config.ts.timestamp-1727112345-9f8e.mjs'" });
+  const blocked = await auditRound({ project: data.root, id: initial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: runner });
+  assert.equal(blocked.state, "ESCALATED");
+  assert.equal(blocked.round, 1);
+  assert.equal(blocked.rounds[0].audit.classification.class, "INFRASTRUCTURE");
+  assert.equal(blocked.escalation.recovery.commands[0], `nilo quality:runner:configure --image ${IMAGEN} --scratch node_modules/.vite-temp --apply`);
+  await releaseClaim({ project: data.root, id: initial.unit_id, claimId: "claim-auditor", owner: "aud-1" });
+  const paso = (await nextAction({ project: data.root })).next;
+  assert.equal(paso.command, blocked.escalation.recovery.commands[0]);
+});
+
+test("un fallo de aserción que menciona read-only sigue siendo del candidato", async (t) => {
+  const data = await fixture("runner-read-only-funcional"); t.after(data.cleanup);
+  const initial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, initial.unit_id, ["src/feature.mjs"]);
+  const runner = ejecutorFalso({ exitCode: 1, stdout: "", enforcement: enDocker,
+    stderr: "AssertionError: expected the field to be read-only but it was writable" });
+  const failed = await auditRound({ project: data.root, id: initial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: runner });
+  assert.equal(failed.state, "DEVELOPING");
+  assert.equal(failed.round, 2);
+  assert.equal(failed.rounds[0].audit.runner_diagnostics, undefined);
 });
 
 test("una falla funcional que menciona network conserva el reintento", async (t) => {

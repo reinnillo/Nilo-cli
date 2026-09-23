@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
 import { mountScopeDeficits } from "#execution/mount-scope";
+import { runnerDiagnostics } from "#execution/runner-diagnostics";
 
 const digest = "a".repeat(64);
 const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image: `harness-test@sha256:${digest}`,
@@ -523,4 +524,27 @@ test("configurar acepta RUTA:ephemeral dentro del proyecto y la rechaza fuera", 
   await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     extraMounts: [{ host_path: relative(root, sibling).replaceAll("\\", "/"), read_only: false, mode: "ephemeral" }], invoke: dockerInspect() }),
   /DOCKER-EPHEMERAL-OUTSIDE-PROJECT/);
+});
+
+test("el diagnóstico del runner reconoce las salidas literales de #44, #45 y #42", () => {
+  const image = `node@sha256:${digest}`;
+  const run = (argv, stderr, exit_code = 1) => runnerDiagnostics({ argv, exit_code, stdout: "", stderr, enforcement: { runner: "docker", image } });
+  // #44: el entrypoint de node:* interpretó bun como un módulo.
+  const bun = run(["bun", "run", "test"], "node:internal/modules/cjs/loader:1228\n  throw err;\nError: Cannot find module '/workspace/bun'");
+  assert.equal(bun[0].code, "RUNNER-EXECUTABLE-MISSING");
+  assert.equal(bun[0].executable, "bun");
+  assert.match(bun[0].command, /--image IMAGEN_CON_BUN --apply$/);
+  // #45: Vite 5.1+ escribe bajo node_modules/.vite-temp.
+  const vite5 = run(["bun", "run", "test"], "Error: EROFS: read-only file system, open '/workspace/node_modules/.vite-temp/vite.config.ts.timestamp-1-a.mjs'");
+  assert.deepEqual([vite5[0].remedy, vite5[0].path], ["scratch", "node_modules/.vite-temp"]);
+  // #42: Vite 4 escribe junto a la config, dentro del paquete.
+  const vite4 = run(["npm", "--prefix", "rrhh-web", "test"], "Error: EROFS: read-only file system, open '/workspace/rrhh-web/vite.config.js.timestamp-1727-b.mjs'");
+  assert.deepEqual([vite4[0].remedy, vite4[0].path], ["ephemeral", "rrhh-web"]);
+  assert.equal(vite4[0].command, `nilo quality:runner:configure --image ${image} --extra-mount rrhh-web:ephemeral --apply`);
+  // Fuera de /workspace ningún mount lo arregla: se dice qué hacer con la herramienta.
+  assert.equal(run(["npm", "test"], "EROFS: read-only file system, mkdir '/.cache/tool'")[0].remedy, "tool-temp-dir");
+  // Sin Docker, con exit 0 o sin firma literal, no hay diagnóstico.
+  assert.deepEqual(runnerDiagnostics({ argv: ["bun"], exit_code: 127, stderr: "executable file not found", enforcement: null }), []);
+  assert.deepEqual(run(["npm", "test"], "EROFS: read-only file system, open '/workspace/x'", 0), []);
+  assert.deepEqual(run(["npm", "test"], "AssertionError: expected read-only file system"), []);
 });

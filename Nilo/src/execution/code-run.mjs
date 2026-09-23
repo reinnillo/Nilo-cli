@@ -19,6 +19,7 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { externalMountDiagnostics } from "#execution/mount-scope";
+import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { requiresCertification } from "#agents/role-requirements";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
 import { relatedReadPaths } from "#knowledge/project-index";
@@ -1342,7 +1343,15 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // unit está montada en el runner. Sin ese mount la evidencia no juzga el
   // candidato: es infraestructura, medida aquí y no leída del stderr.
   const mountDeficits = passed ? [] : await externalMountDiagnostics(root, [item]);
-  const blocked = !passed && (mountDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
+  // Lo mismo con el runner: un executable que la imagen no trae o una escritura
+  // en el workspace de sólo lectura fallan igual con cualquier código (#44, #45).
+  const runnerDeficits = passed ? [] : runnerDiagnostics(commands[0]);
+  if (runnerDeficits.length) {
+    const remedy = runnerDeficits.map((entry) => entry.command ? `${entry.detail}: ${entry.command}` : entry.detail).join("; ");
+    failures = failures.map((failure) => failure.check === `comando de aceptación ${unit.acceptance.test_command}`
+      ? { ...failure, recommendation: `no es un defecto del candidato: ${remedy}` } : failure);
+  }
+  const blocked = !passed && (mountDeficits.length > 0 || runnerDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
   // Las auditorías anteriores de esta misma unit, rondas del implementador y
   // vueltas del debugger: la repetición se mide contra ellas.
@@ -1351,11 +1360,13 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
     ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
   ].filter((previous) => previous.audit && previous.entry !== target.entry);
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
-    pendingScopeFailure: Boolean(target.entry.pending_scope_failure), previousAudits, declared: declaredClass, mountDeficits });
+    pendingScopeFailure: Boolean(target.entry.pending_scope_failure), previousAudits, declared: declaredClass, mountDeficits, runnerDeficits });
   // Tras una vuelta del debugger no se reabren rondas del developer: el
   // presupuesto que importa ya se gastó o se saltó al escalar.
-  const recovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
+  const baseRecovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
     maxRounds: document.max_rounds, scopeOk: verification.ok });
+  const remedies = runnerDeficits.map((entry) => entry.command).filter(Boolean);
+  const recovery = baseRecovery && remedies.length ? { ...baseRecovery, commands: [...new Set(remedies)] } : baseRecovery;
 
   // Una deuda con unit responsable no es un defecto de este candidato, y sin
   // embargo reprobar por ella consume una ronda y acerca la escalación sin que
@@ -1402,6 +1413,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       classification,
       recovery,
       ...(mountDeficits.length ? { mount_scope_deficits: mountDeficits } : {}),
+      ...(runnerDeficits.length ? { runner_diagnostics: runnerDeficits } : {}),
       // Lo que este PASS juzgó: sin esta huella, una firma posterior no puede
       // saber si el candidato sigue siendo el aprobado (`pendingCertification`).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,

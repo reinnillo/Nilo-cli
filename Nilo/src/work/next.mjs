@@ -183,7 +183,8 @@ function recoveryStep(run, unitId, claim, item) {
   }
   if (recovery.gate === "configuration" && !(live && claim.role === "debugger")) {
     return { do: "Resolver la configuración o la autoridad de ejecución antes de volver a auditar",
-      command: "nilo execution:doctor",
+      // El diagnóstico del runner ya sabe qué configurar (#44, #45).
+      command: recovery.commands?.[0] ?? "nilo execution:doctor",
       why: `${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger`,
       owner_decision: true };
   }

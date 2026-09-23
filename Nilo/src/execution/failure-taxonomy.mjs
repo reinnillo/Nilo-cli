@@ -108,7 +108,7 @@ function repeatedFrom(failures, previousAudits) {
  * ofrecía. Una repetición pesa más que un `LOCAL_IMPLEMENTATION` declarado
  * porque el implementador ya lo intentó localmente y el síntoma no cambió.
  */
-export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null, mountDeficits = [] }) {
+export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null, mountDeficits = [], runnerDeficits = [] }) {
   if (result === "PASS") return null;
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
   if (blocked && mountDeficits.length) {
@@ -116,6 +116,13 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
       basis: `la superficie declarada de la unit no está montada en el runner (${named}); el candidato no se puede juzgar`,
       evidence_refs: mountDeficits.map((_, index) => `audit.mount_scope_deficits[${index}]`) };
+  }
+  if (blocked && runnerDeficits.length) {
+    const named = runnerDeficits.map((entry) => entry.code === "RUNNER-EXECUTABLE-MISSING"
+      ? `${entry.code} ${entry.executable}` : `${entry.code} ${entry.written_path}`).join("; ");
+    return { ...base, class: "INFRASTRUCTURE", origin: "derived",
+      basis: `el runner aislado no puede ejecutar la aceptación tal como está configurado (${named}); el candidato no se puede juzgar`,
+      evidence_refs: runnerDeficits.map((_, index) => `audit.runner_diagnostics[${index}]`) };
   }
   if (blocked) {
     const refs = [...commands.map((_, index) => `audit.commands[${index}]`), ...failures.map((_, index) => `audit.failures[${index}]`)];
