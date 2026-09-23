@@ -726,6 +726,38 @@ function waitingOnOwner(item, claim) {
   return Boolean(item.human_gate) || item.status === "AWAITING_ORCHESTRATOR";
 }
 
+const NEXT_AUTHORITY = "Este payload es el estado real del proyecto. Si tu contexto dice otra cosa, manda este payload.";
+
+/** Quita lo que no aporta nada al agente: nulos, listas vacías y objetos vacíos. */
+function pruneEmpty(value) {
+  if (Array.isArray(value)) return value.map(pruneEmpty);
+  if (!value || typeof value !== "object") return value;
+  const entries = Object.entries(value).map(([key, entry]) => [key, pruneEmpty(entry)])
+    .filter(([, entry]) => entry !== null && entry !== undefined
+      && !(Array.isArray(entry) && entry.length === 0)
+      && !(typeof entry === "object" && !Array.isArray(entry) && Object.keys(entry).length === 0));
+  return Object.fromEntries(entries);
+}
+
+/**
+ * `next` para un agente que ya sabe quién es y qué manda.
+ *
+ * El hook lo reinyectaba en cada turno con la ruta absoluta del proyecto, la
+ * precedencia y la política de sesión: texto fijo que el agente ya tenía desde
+ * el primer turno. Aquí queda sólo el estado; la precedencia y la política las
+ * entrega el hook una vez, al abrir sesión y al compactar. El veredicto de
+ * contexto conserva la acción y su consejo sólo cuando pide algo distinto de
+ * seguir.
+ */
+export function compactNext(payload) {
+  const { generated_at: _generated, project: _project, authority: _authority, session = {}, ...state } = payload;
+  const verdict = session.measured
+    ? { measured: true, estimated_pct: session.estimated_pct, action: session.action,
+      ...(session.action === "CONTINUE" ? {} : { advice: session.advice }) }
+    : { measured: false };
+  return pruneEmpty({ ...state, session: verdict });
+}
+
 export async function nextAction({ project = ".", contextTokens, contextLimit, writePath, renewClaim = false } = {}) {
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
@@ -812,7 +844,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
   }
 
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,
-    authority: "Este payload es el estado real del proyecto. Si tu contexto dice otra cosa, manda este payload.",
+    authority: NEXT_AUTHORITY,
     active, next: step, blockers, isolation_verified,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),

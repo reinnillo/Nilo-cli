@@ -2,7 +2,7 @@ import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
-import { nextAction } from "#work/next";
+import { compactNext, nextAction } from "#work/next";
 import { buildRunTrace } from "#execution/routing-trace";
 import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
@@ -122,7 +122,7 @@ Uso:
     identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
   nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
-  nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim]
+  nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim] [--compact] [--full]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
     y reemplaza inferir el paso desde la documentacion.
@@ -131,6 +131,8 @@ Uso:
     decision del propietario: esa espera no es del agente y no deberia gastar el
     TTL. Lo pide quien sabe que la sesion sigue viva (el hook del proveedor, en
     cada turno), nunca el arnes por su cuenta.
+    --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
+    ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
   nilo status [--project PATH]
   nilo status:consumer [--project PATH]
   nilo context [--project PATH]
@@ -359,7 +361,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full",
 });
 
 function parseArgs(args) {
@@ -658,6 +660,16 @@ function printJson(value) {
   console.log(JSON.stringify(value, null, 2));
 }
 
+/**
+ * Salida para agentes: la pide `--compact` o el entorno que fijan los hooks
+ * (`NILO_AGENT=1`), y `--full` la anula. Sin ninguno de los dos, la salida es
+ * la de siempre, que es la que lee un humano.
+ */
+function compactOutput(options, env = process.env) {
+  if (options.full) return false;
+  return Boolean(options.compact) || env.NILO_AGENT === "1";
+}
+
 // Las entradas de la capa de código son ficheros JSON del propio proyecto: se
 // resuelven con las mismas reglas que el resto de rutas de la CLI.
 async function readProjectJson(project, path, label) {
@@ -870,7 +882,9 @@ export async function runCli(args) {
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "next") {
-    printJson(await nextAction(options));
+    const payload = await nextAction(options);
+    if (compactOutput(options)) console.log(JSON.stringify(compactNext(payload)));
+    else printJson(payload);
     return;
   }
 

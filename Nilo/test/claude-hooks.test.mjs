@@ -151,7 +151,7 @@ test("un transcript ilegible no rompe el hook: sigue reanclando sin medición", 
   });
   assert.equal(error, null);
   const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
-  assert.match(context, /"measured": false/);
+  assert.match(context, /"measured":false/);
 });
 
 // El flujo de una unit son decenas de comandos `nilo` encadenados. Si el
@@ -217,4 +217,102 @@ test("la lista de permisos corresponde con los comandos reales de la CLI", async
   const owner = [...commands].filter((command) => command.startsWith("owner:"));
   assert.ok(owner.length >= 2);
   for (const command of owner) assert.ok(OWNER_GATE_COMMANDS.includes(command), `nilo ${command} tiene que preguntar siempre`);
+});
+
+// X1 (5.13.0): el estado se reinyectaba entero en cada turno aunque no hubiera
+// cambiado. Ahora viaja sólo cuando cambia; al abrir sesión y al compactar va
+// siempre completo, y ante cualquier duda con la caché, completo: nunca menos.
+async function hookRunner(root) {
+  const handler = join(root, ".Nilo", "hooks", "claude-context-hook.mjs");
+  return (event, extra = {}) => new Promise((resolve) => {
+    const child = execFile(process.execPath, [handler], { cwd: root }, (error, stdout) => {
+      assert.equal(error, null, "un hook que falla bloquearía la sesión del propietario");
+      resolve(JSON.parse(stdout).hookSpecificOutput.additionalContext);
+    });
+    child.stdin.end(JSON.stringify({ hook_event_name: event, cwd: root, session_id: "sesion-x1", ...extra }));
+  });
+}
+
+test("sin cambios de estado, el segundo turno recibe una sola línea", async (t) => {
+  const data = await fixture("diferencia"); t.after(data.cleanup);
+  await syncClaudeHooks({ project: data.root, apply: true });
+  const hook = await hookRunner(data.root);
+
+  const inicio = await hook("SessionStart");
+  assert.match(inicio, /nilo-estado-autoritativo/);
+  assert.match(inicio, /manda este payload/);
+  assert.match(inicio, /Politica de sesion/);
+
+  const turno = await hook("UserPromptSubmit");
+  assert.equal(turno.split("\n").length, 1, "un turno sin cambios no reinyecta el payload");
+  assert.match(turno, /^estado Nilo sin cambios · unit - · paso: /);
+  assert.ok(turno.length < 200);
+
+  // Otra sesión no hereda la caché de ésta.
+  const otra = await hook("UserPromptSubmit", { session_id: "otra-sesion" });
+  assert.match(otra, /manda este payload/);
+});
+
+test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan completo", async (t) => {
+  const data = await fixture("cambio"); t.after(data.cleanup);
+  await syncClaudeHooks({ project: data.root, apply: true });
+  const hook = await hookRunner(data.root);
+  await hook("SessionStart");
+  assert.match(await hook("UserPromptSubmit"), /sin cambios/);
+
+  const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-X1", goal: "Unit que cambia el estado del proyecto",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const cambio = await hook("UserPromptSubmit");
+  assert.match(cambio, /cambio="si"/);
+  assert.match(cambio, /"unit_id":"UNIT-X1"/);
+  assert.match(await hook("UserPromptSubmit"), /^estado Nilo sin cambios · unit UNIT-X1 · paso: /);
+
+  // Con la caché al día, /clear (SessionStart) y PreCompact siguen dando todo.
+  for (const event of ["SessionStart", "PreCompact"]) {
+    const completo = await hook(event);
+    assert.match(completo, /manda este payload/, `${event} tiene que inyectar completo`);
+    assert.match(completo, /"unit_id":"UNIT-X1"/);
+  }
+});
+
+test("si la caché no se puede leer ni escribir, el turno inyecta completo", async (t) => {
+  const data = await fixture("cache-rota"); t.after(data.cleanup);
+  await syncClaudeHooks({ project: data.root, apply: true });
+  const hook = await hookRunner(data.root);
+  await hook("SessionStart");
+  // Un directorio donde va el fichero de caché: ni se lee ni se escribe.
+  const cache = join(data.root, ".Nilo", "runtime", "context", "hook-sesion-x1.json");
+  await rm(cache, { force: true });
+  await mkdir(cache, { recursive: true });
+  const turno = await hook("UserPromptSubmit");
+  assert.match(turno, /manda este payload/);
+  assert.match(await hook("UserPromptSubmit"), /manda este payload/, "sin caché escrita no puede decir 'sin cambios'");
+  // Sin session_id no hay caché que valga: completo.
+  assert.match(await hook("UserPromptSubmit", { session_id: undefined }), /manda este payload/);
+});
+
+test("el next compacto pesa bastante menos que el completo y conserva el estado", async (t) => {
+  const data = await fixture("tamano"); t.after(data.cleanup);
+  const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-TAMANO", goal: "Unit para medir el payload de next",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const nilo = (...args) => execFileSync(process.execPath, [cli, "next", "--project", data.root, ...args], { encoding: "utf8" });
+  const completo = nilo("--context-tokens", "1000", "--context-limit", "200000");
+  const compacto = nilo("--compact", "--context-tokens", "1000", "--context-limit", "200000");
+  assert.equal(compacto.trim().split("\n").length, 1);
+  const estado = JSON.parse(compacto);
+  assert.equal(estado.active.unit_id, "UNIT-TAMANO");
+  assert.equal(estado.next.command, JSON.parse(completo).next.command);
+  assert.equal(estado.project, undefined, "sin ruta absoluta");
+  assert.equal(estado.authority, undefined, "la precedencia va una vez, en SessionStart");
+  assert.equal(estado.session.policy, undefined);
+  assert.equal(estado.session.action, "CONTINUE");
+  const ahorro = 1 - Buffer.byteLength(compacto) / Buffer.byteLength(completo);
+  assert.ok(ahorro >= 0.4, `el compacto sólo ahorra ${Math.round(ahorro * 100)}% (${Buffer.byteLength(compacto)} de ${Buffer.byteLength(completo)} bytes)`);
+  // --full anula el modo agente.
+  const forzado = execFileSync(process.execPath, [cli, "next", "--project", data.root, "--full"],
+    { encoding: "utf8", env: { ...process.env, NILO_AGENT: "1" } });
+  assert.ok(JSON.parse(forzado).authority);
 });
