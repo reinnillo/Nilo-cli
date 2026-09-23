@@ -60,7 +60,7 @@ async function signedOperations(root, item, claim) {
     quality_plan_status: plan?.plan.status ?? (committed ? "UNAVAILABLE" : "CANDIDATE-UNCOMMITTED") };
 }
 
-export async function buildOwnerGrant({ project = ".", id, expiresInSeconds = 3600 } = {}) {
+export async function buildOwnerGrant({ project = ".", id, expiresInSeconds = 3600, withoutRunner = false } = {}) {
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > 86_400) {
     throw new Error("OWNER-SIGN-EXPIRES-INVALID: --expires-in debe estar entre 60 y 86400 segundos");
   }
@@ -80,6 +80,9 @@ export async function buildOwnerGrant({ project = ".", id, expiresInSeconds = 36
     id: randomUUID(), issuer: GRANT_ISSUER, authentication: "passphrase", signed_by: profile.effective.id ?? null,
     project: root, work_item_id: id, owner: claim.owner, claim_role: claim.role, execution_class: "local",
     allow_unisolated_local: true, network_enforced: false,
+    // Con Docker habilitado el runner aislado manda siempre; saltárselo para
+    // este candidato es una decisión que se firma, no una que tome un agente (#42).
+    ...(withoutRunner ? { runner: "local" } : {}),
     operation_hashes: [...new Set(operations.map((entry) => sha256(operationScope(entry.operation))))].sort(),
     operations: operations.map((entry) => ({ kind: entry.kind, command: entry.command })),
     candidate_binding: candidateBinding, candidate_sha256: sha256(candidateBinding),
@@ -93,8 +96,8 @@ export async function buildOwnerGrant({ project = ".", id, expiresInSeconds = 36
  * Firma y guarda el grant. La passphrase se pide por terminal; `askPassphrase`
  * es el canal de las pruebas y la CLI no lo expone.
  */
-export async function ownerSign({ project = ".", id, expiresInSeconds = 3600, askPassphrase = ttyPassphrase } = {}) {
-  const { root, item, grant, validations_covered, quality_plan_status } = await buildOwnerGrant({ project, id, expiresInSeconds });
+export async function ownerSign({ project = ".", id, expiresInSeconds = 3600, withoutRunner = false, askPassphrase = ttyPassphrase } = {}) {
+  const { root, item, grant, validations_covered, quality_plan_status } = await buildOwnerGrant({ project, id, expiresInSeconds, withoutRunner });
   const envelope = await signOwnerGrant({ project: root, grant, askPassphrase });
   verifyAuthorityGrant(envelope, await ownerAuthority(root));
   const path = join(grantsDirectory(root), `${grant.id}.json`);
@@ -103,6 +106,7 @@ export async function ownerSign({ project = ".", id, expiresInSeconds = 3600, as
   return {
     status: "signed", grant_id: grant.id, path: relative(root, path).replaceAll("\\", "/"), work_item_id: id, owner: grant.owner,
     expires_at: grant.expires_at, covers: grant.operations, validations_covered, quality_plan_status,
+    runner: grant.runner === "local" ? "local: fuera del runner aislado aunque esté habilitado" : "el runner aislado, si el proyecto lo habilitó",
     enforcement: { network_enforced: false, isolation_verified: false, status: "UNVERIFIED" },
     ...(validations_covered ? {} : { note: "el candidato no está commiteado o su plan no es READY: la firma cubre la aceptación; para certificar, commitea el candidato y vuelve a firmar" }),
     ...(highRisk ? { requires_accepted_limitation: {

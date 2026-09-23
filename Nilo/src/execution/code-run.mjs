@@ -5,7 +5,7 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
-import { configuredQualityRunner, parseCommand, runExecutionProposal, runUnitLocalOperation } from "#execution/execution";
+import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
@@ -1270,7 +1270,7 @@ async function certifyPass({ root, id, agentId, claimId, document, entry, execut
   const runId = `certificacion-${document.run_id}-${document.round}`.replace(/[^A-Za-z0-9._-]/g, "-");
   let report;
   try {
-    const executionRunner = runner === undefined ? await configuredQualityRunner(root, undefined, runnerOptions) : runner;
+    const executionRunner = await selectExecutionRunner(root, { workItemId: id, owner: agentId, runner, runnerOptions });
     report = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
       executionRunner: executionRunner ?? undefined, claimId, owner: agentId, acceptanceRunId: executionRunId });
   } catch (error) {
@@ -1349,7 +1349,8 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   if (runnerDeficits.length) {
     const remedy = runnerDeficits.map((entry) => entry.command ? `${entry.detail}: ${entry.command}` : entry.detail).join("; ");
     failures = failures.map((failure) => failure.check === `comando de aceptación ${unit.acceptance.test_command}`
-      ? { ...failure, recommendation: `no es un defecto del candidato: ${remedy}` } : failure);
+      ? { ...failure, recommendation: `no es un defecto del candidato: ${remedy}. Si el runner no se puede arreglar ahora, `
+        + `el propietario puede firmar que este candidato corra fuera de él: ! nilo owner:sign --id ${id} --without-runner (queda UNVERIFIED)` } : failure);
   }
   const blocked = !passed && (mountDeficits.length > 0 || runnerDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");

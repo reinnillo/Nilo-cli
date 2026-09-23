@@ -227,3 +227,45 @@ test("sin aislamiento, una unit high sólo cierra con la limitación aceptada an
   assert.equal((await listClaims(data.root)).find((claim) => claim.work_item_id === ID)?.role, "orchestrator");
   assert.ok((await readdir(join(data.root, ".Nilo", "runtime", "grants"))).length >= 1);
 });
+
+// #42: con Docker habilitado el carril aislado se concedía antes de mirar la
+// firma, así que ésta era inalcanzable aunque el runner fallara por una causa
+// ajena a la seguridad. Saltarse el runner es una decisión que se firma.
+test("con Docker habilitado, sólo una firma --without-runner saca a este candidato del runner (#42)", async (t) => {
+  const data = await fixture("firma-sin-runner"); t.after(data.cleanup);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.enabled = true;
+  config.execution.runners.docker.image = `harness-test@sha256:${"c".repeat(64)}`;
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  const { selectExecutionRunner } = await import("#execution/execution");
+  const elegido = async () => (await selectExecutionRunner(data.root, { workItemId: ID, owner: "aud-1" }))?.name ?? "local";
+  assert.equal(await elegido(), "docker");
+
+  await initOwnerKey({ project: data.root, apply: true, askPassphrase: conPassphrase() });
+  const normal = await ownerSign({ project: data.root, id: ID, askPassphrase: conPassphrase() });
+  assert.equal(await elegido(), "docker", "una firma sin --without-runner no desplaza al runner aislado");
+
+  // Un agente no puede añadir el campo a una firma existente: deja de verificar y no cuenta.
+  const path = join(data.root, normal.path);
+  const envelope = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...envelope, grant: { ...envelope.grant, runner: "local" } }), "utf8");
+  assert.equal(await elegido(), "docker");
+
+  const local = await ownerSign({ project: data.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
+  assert.match(local.runner, /^local/);
+  assert.equal(await elegido(), "local");
+  // Un runner explícito sigue mandando.
+  assert.equal((await selectExecutionRunner(data.root, { workItemId: ID, owner: "aud-1", runnerName: "docker" })).name, "docker");
+
+  const auditado = await auditar(data);
+  const comando = auditado.rounds.at(-1).audit.commands[0];
+  assert.equal(comando.authorization_mode, "local-explicit-unisolated");
+  assert.equal(comando.enforcement.status, "UNVERIFIED");
+  assert.equal(auditado.state, "COMPLETED");
+
+  // Con otro candidato, la firma ya no aplica y vuelve el runner aislado.
+  await writeFile(join(data.root, "src", "otro.mjs"), "export const otro = 1;\n", "utf8");
+  gitIn(data.root, ["add", "src/otro.mjs"]); gitIn(data.root, ["commit", "-m", "otro candidato"]);
+  assert.equal(await elegido(), "docker");
+});

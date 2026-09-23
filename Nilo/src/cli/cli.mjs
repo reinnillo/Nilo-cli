@@ -104,10 +104,12 @@ Uso:
   nilo owner:key:init --apply [--project PATH]
     Crea una vez el par ed25519 del propietario: la privada cifrada con una passphrase que se pide por
     terminal (nunca por argumento, entorno ni stdin) en ~/.nilo/keys/, y la publica en el perfil de usuario.
-  nilo owner:sign --id ID [--expires-in SECONDS] [--project PATH]
+  nilo owner:sign --id ID [--expires-in SECONDS] [--without-runner] [--project PATH]
     Firma, con la passphrase por terminal, el carril local sin aislamiento de UN candidato: la aceptacion
     y, si el candidato esta commiteado, las validaciones de su Quality Plan, ligadas al claim vivo. Lo que
     corra con esa firma queda network_enforced: false y UNVERIFIED. En Claude Code: ! nilo owner:sign --id ID
+    Con un runner Docker habilitado, el runner aislado sigue mandando; --without-runner firma además que
+    este candidato corra fuera de él (p. ej. si el runner falla por una causa ajena a la seguridad).
   nilo owner:revoke --grant-id ID --apply
     Revoca un grant firmado por el propietario antes de que venza.
   nilo git:identity:show [--project PATH]
@@ -415,6 +417,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild", "--mcp": "mcp",
+  "--without-runner": "withoutRunner",
 });
 
 /**
@@ -946,7 +949,7 @@ export async function runCli(args) {
   if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
   // La passphrase no tiene flag: initOwnerKey y ownerSign la piden por terminal.
   if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }
-  if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds })); return; }
+  if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds, withoutRunner: options.withoutRunner === true })); return; }
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "index") {

@@ -9,7 +9,7 @@ import { configurationRequiredError } from "#core/errors";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
 import { readHarnessConfig } from "#install/install";
 import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "#quality/quality-coverage";
-import { gitBinding, bindingMatches, unitScopePaths, configuredQualityRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "#execution/execution";
+import { gitBinding, bindingMatches, unitScopePaths, selectExecutionRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "#execution/execution";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
 
@@ -206,7 +206,8 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     throw new Error("budget justification requiere reason y new_validations");
   }
   const config = await readHarnessConfig(root);
-  const effectiveRunner = executionRunner ?? await configuredQualityRunner(root, executionRunnerName);
+  const effectiveRunner = executionRunner ?? await selectExecutionRunner(root, { workItemId: plan.work_item_id, owner,
+    runnerName: executionRunnerName });
   const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId,
     runner: effectiveRunner, claimId, owner, grant, authority });
   // Sólo el auditor reutiliza su propia aceptación: un developer no hereda evidencia de auditoría ni al revés.

@@ -584,6 +584,25 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
   }
 }
 
+/**
+ * Qué runner ejecuta las operaciones de una unit.
+ *
+ * Un runner explícito (incluido `null`) manda. Si no, el runner Docker
+ * habilitado, salvo que el propietario haya firmado para este candidato que
+ * corra fuera de él (`owner:sign --without-runner`). Antes, con Docker
+ * habilitado, una firma válida era inalcanzable: el carril aislado se concedía
+ * antes de mirarla aunque el runner fallara por una causa ajena a la
+ * seguridad (#42). Un nombre de runner pedido explícitamente también manda.
+ */
+export async function selectExecutionRunner(project, { workItemId, owner, runner, runnerName, runnerOptions } = {}) {
+  if (runner !== undefined) return runner;
+  if (!runnerName && workItemId) {
+    const signed = await currentOwnerGrant(project, workItemId, owner).catch(() => null);
+    if (signed?.envelope?.grant?.runner === "local") return null;
+  }
+  return configuredQualityRunner(project, runnerName ?? undefined, runnerOptions);
+}
+
 export async function configuredQualityRunner(project, name, options = {}) {
   const config = await readHarnessConfig(project);
   // Un proyecto que ya habilitó un runner Docker con imagen inmutable no debe
@@ -1152,7 +1171,7 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
  */
 export async function runUnitLocalOperation({ project = ".", workItemId, command, claimId, owner, runner, runnerOptions, grant, authority } = {}) {
   const root = await resolveProject(project);
-  const selected = runner === undefined ? await configuredQualityRunner(root, undefined, runnerOptions) : runner;
+  const selected = await selectExecutionRunner(root, { workItemId, owner, runner, runnerOptions });
   const operation = await operationFromCommand(root, "acceptance", command, { cwd: ".", network_policy: "deny" });
   const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
   // Sin runner aislado, la única autoridad para el carril local es la firma
