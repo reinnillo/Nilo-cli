@@ -69,6 +69,29 @@ function legalRole(item, role) {
 }
 
 export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, reason = "", evidence = [], tokens = null, cost = null }) {
+  return appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason, evidence, tokens, cost,
+    authorize: (claim) => {
+      if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
+    } });
+}
+
+/**
+ * El evento de una ronda de `code:run` cuyo actor ya verificó el run.
+ *
+ * `requireRoundActor` liga la ronda al claim vivo por su `claim_id` y al agente
+ * por la delegación; el claim puede tenerlo otro owner (el orchestrator que lo
+ * tomó de nuevo). Exigir aquí además `claim.owner === agentId` hacía que el run
+ * avanzara y el evento se perdiera (#43): se comprueba el mismo claim, no otra regla.
+ */
+export async function recordVerifiedRoundHistory({ project = ".", id, role, outcome, runId, agentId, claimId, claimRole = role, evidence = [] }) {
+  assertString(claimId, "claim-id");
+  return appendHistoryEvent({ project, id, role, outcome, runId, agentId, evidence,
+    authorize: (claim) => {
+      if (claim.claim_id !== claimId || claim.role !== claimRole) throw new Error(`El resultado no pertenece al claim activo ${claim.claim_id}/${claim.role}`);
+    } });
+}
+
+async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason = "", evidence = [], tokens = null, cost = null, authorize }) {
   assertString(role, "role");
   assertString(outcome, "outcome");
   assertString(runId, "run-id");
@@ -91,7 +114,7 @@ export async function recordHistory({ project = ".", id, role, outcome, runId = 
     const claimPath = join(paths.claims, `${id}.json`);
     if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
     const claim = await readJson(claimPath);
-    if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
+    authorize(claim);
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro antes de registrar el resultado");
     await mkdir(paths.workHistoryEvents, { recursive: true });
     const counters = { ...history.counters };

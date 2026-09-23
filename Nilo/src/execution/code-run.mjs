@@ -13,7 +13,7 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseClaim } from "#work/claims";
-import { contentFingerprint, passReceiptFor, recordHistory } from "#work/history";
+import { contentFingerprint, passReceiptFor, recordHistory, recordVerifiedRoundHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
@@ -298,13 +298,23 @@ async function mutateRun(project, id, mutator) {
 // funciones escriben el evento de rol que habilita la fase siguiente, no una
 // interpretación del agente sobre `required_roles`.
 async function recordCodeRunHistory(root, document, role, outcome, agentId, evidence) {
-  const { item } = await getWorkItem(root, document.unit_id);
-  if (role === "developer" && item.status !== "IN_PROGRESS") {
-    await updateWorkItem(root, document.unit_id, { status: "IN_PROGRESS" });
-  }
   return recordHistory({ project: root, id: document.unit_id, role, outcome,
     runId: `code-run-${document.run_id}-${role}-${document.round}`,
     agentId, evidence });
+}
+
+/**
+ * El evento `developer` de una ronda, escrito dentro de la transacción del run
+ * y antes de persistirlo (#43): si falla, el run no avanza. Antes se escribía
+ * después, fuera del lock y con otra regla de claim, y un run en AUDITING sin
+ * este evento dejaba `audit:create` sin ejecución candidata que certificar.
+ */
+async function recordDeveloperHistory(root, document, actor, claimRole, evidence) {
+  const { item } = await getWorkItem(root, document.unit_id);
+  if (item.status !== "IN_PROGRESS") await updateWorkItem(root, document.unit_id, { status: "IN_PROGRESS" });
+  return recordVerifiedRoundHistory({ project: root, id: document.unit_id, role: "developer", outcome: "COMPLETED",
+    runId: `code-run-${document.run_id}-developer-${document.round}`, agentId: actor.agent_id,
+    claimId: actor.claim_id, claimRole, evidence });
 }
 
 /** Deja la unit en el estado que el run acaba de decidir. */
@@ -879,11 +889,11 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     document.rounds.push(round);
     applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
     log({ event: "developer-round", agent: "developer", agentId, model, result: verification.ok ? "IN-SCOPE" : "SCOPE-VIOLATION" });
+    await recordDeveloperHistory(root, document, actor, item.assigned_role,
+      [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`]);
     return document;
   });
   const root = await resolveProject(project);
-  await recordCodeRunHistory(root, document, "developer", "COMPLETED", agentId,
-    [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`]);
   // Una code unit siempre entra al ciclo developer→auditor, incluso si su
   // riesgo declarado no exigiría auditoría en el flujo genérico de units.
   await synchronizeUnitToRun(root, document);

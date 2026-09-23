@@ -196,6 +196,35 @@ test("recover reasigna una ronda developing al claim nuevo y conserva evidencia"
   assert.equal((await readCodeRun(data.root, unidad().id)).state, "AUDITING");
 });
 
+test("#43: una entrega con el claim de developer en manos de otro owner deja run e historial coherentes", async (t) => {
+  const data = await fixture("developer-claim-otro-owner"); t.after(data.cleanup);
+  await startPersistedCodeRun({ project: data.root });
+  const id = unidad().id;
+  // El claim se tomó de nuevo a nombre del orchestrator; la delegación sigue siendo del developer.
+  const claim = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "developer", ttlSeconds: 600 });
+  const delegationId = await dispatchDelegation(data.root, id, "dev-1", "developer");
+  await writeFile(join(data.root, "src", "feature1.mjs"), "export const x = 1;\n", "utf8");
+  await rawRecordDeveloperRound({ project: data.root, id, agentId: "dev-1", claimId: claim.claim_id, delegationId,
+    response: respuesta(["src/feature1.mjs"]) });
+  assert.equal((await readCodeRun(data.root, id)).state, "AUDITING");
+  const developer = (await readHistory(data.root, id)).events.filter((event) => event.role === "developer");
+  assert.equal(developer.length, 1);
+  assert.equal(developer[0].agent_id, "dev-1");
+  assert.equal((await getWorkItem(data.root, id)).item.status, "AWAITING_AUDIT");
+});
+
+test("#43: si el evento del developer no se puede escribir, el run no avanza", async (t) => {
+  const data = await fixture("developer-historial-roto"); t.after(data.cleanup);
+  await startPersistedCodeRun({ project: data.root });
+  const id = unidad().id;
+  const eventos = harnessPaths(data.root).workHistoryEvents;
+  await mkdir(eventos, { recursive: true });
+  await writeFile(join(eventos, `${id}.json`), "{ roto", "utf8");
+  await assert.rejects(entregar(data.root, id, ["src/feature1.mjs"]));
+  assert.equal((await readCodeRun(data.root, id)).state, "DEVELOPING");
+  assert.equal((await readCodeRun(data.root, id)).rounds.length, 0);
+});
+
 function ejecutorFalso({ exitCode = 0, stdout = "ok", stderr = "" } = {}) {
   const calls = [];
   const run = async ({ root, command, argv }) => {
