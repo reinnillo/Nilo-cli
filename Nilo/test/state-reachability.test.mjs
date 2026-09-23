@@ -342,6 +342,14 @@ async function soltar(root) {
   if (claim) await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner: claim.owner });
 }
 
+/** Claim vivo escrito como lo dejaba una versión anterior, cuando `next` ya no lo pediría. */
+async function claimHeredado(root, role) {
+  const at = new Date();
+  await writeFile(join(harnessPaths(root).claims, `${UNIT}.json`), JSON.stringify({ schema_version: "1.2.0", claim_id: `heredado-${role}`,
+    work_item_id: UNIT, owner: ACTORS[role], role, write_set: ["src/**"], previous_status: "READY", acquired_at: at.toISOString(),
+    heartbeat_at: at.toISOString(), expires_at: new Date(at.getTime() + 900_000).toISOString(), generation: 1 }), "utf8");
+}
+
 async function reclamar(root, role, owner = ACTORS[role]) {
   await soltar(root);
   return claimWorkItem({ project: root, id: UNIT, owner, role, ttlSeconds: 900 });
@@ -404,7 +412,7 @@ async function completadoPorInfraestructura(root) {
 const COMBINACIONES = [
   ["code DEVELOPING sin claim", "DONE", async (root) => startCodeRun({ project: root, workItemId: UNIT })],
   ["code DEVELOPING con claim de developer vivo", "DONE", async (root) => { await startCodeRun({ project: root, workItemId: UNIT }); await reclamar(root, "developer"); }],
-  ["code AUDITING con claim de developer vivo", "DONE", entregar],
+  ["code AUDITING con claim de developer vivo (anterior a H1)", "DONE", async (root) => { await entregar(root); await claimHeredado(root, "developer"); }],
   ["code AUDITING sin claim", "DONE", async (root) => { await entregar(root); await soltar(root); }],
   ["code AUDITING con claim de auditor vencido", "DONE", async (root) => { await entregar(root); await reclamar(root, "auditor"); await vencer(root); }],
   ["code DEVELOPING tras un FAIL con claim de auditor vivo", "DONE", async (root) => { await entregar(root); await auditar(root, { result: "FAIL" }); }],

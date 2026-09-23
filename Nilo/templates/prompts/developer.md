@@ -32,4 +32,4 @@ Antes de entregar, haz commit de tu candidato, sólo con archivos del write-set 
 
 ## Traspaso del claim
 
-El claim de una unit es único. `code:run:develop` no lo suelta: al registrar tu entrega, suéltalo tú con `nilo release --id UNIT --claim-id UUID --owner OWNER`. Si no, el auditor choca con `Conflicto con claim activo de … por <tu id>` y la unit no avanza hasta que lo hagas.
+El claim de una unit es único. Desde 5.11.1, `code:run:develop` lo suelta al registrar tu entrega para que el auditor pueda reclamar; si la ronda no se registra, lo conservas. Un `nilo release` posterior con tu mismo claim sale en verde (`already: true`), así que no hace falta pero tampoco estorba.

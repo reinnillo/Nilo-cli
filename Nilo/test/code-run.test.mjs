@@ -9,7 +9,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { candidate } from "#core/git";
 import { sha256 } from "#core/json";
-import { claimWorkItem, heartbeatClaim, releaseClaim, requireExecutionClaim } from "#work/claims";
+import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim, requireExecutionClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
 import { auditorCertificationWindow, readHistory, recordHistory } from "#work/history";
 import {
@@ -1335,6 +1335,36 @@ test("volver a firmar un PASS se rechaza si el candidato cambió o si el último
     /^Error: CERTIFICATION-NOT-PENDING: .*developer\/COMPLETED/);
 });
 
+// El auditor chocaba con "Conflicto con claim activo" hasta que el developer
+// soltaba su claim a mano. La ronda registrada ya es el traspaso.
+test("code:run:develop suelta el claim del developer y un release repetido sale en verde", async (t) => {
+  const data = await fixture("traspaso-develop"); t.after(data.cleanup);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const id = documento.unit_id;
+  const developer = await claimWorkItem({ project: data.root, id, owner: "dev-1", role: "developer", ttlSeconds: 900 });
+  const delegationId = await dispatchDelegation(data.root, id, "dev-1", "developer");
+  await writeFile(join(data.root, "src", "feature.mjs"), "export const x = 1;\n", "utf8");
+
+  // Una ronda que no se registra conserva el claim.
+  await assert.rejects(rawRecordDeveloperRound({ project: data.root, id, agentId: "dev-1", claimId: developer.claim_id, delegationId,
+    response: { ...respuesta(["src/feature.mjs"]), direct_tests: [] } }), /CODE-DEVELOPER-DIRECT-TESTS-REQUIRED/);
+  assert.equal(JSON.parse(await readFile(join(harnessPaths(data.root).claims, `${id}.json`), "utf8")).claim_id, developer.claim_id);
+
+  await rawRecordDeveloperRound({ project: data.root, id, agentId: "dev-1", claimId: developer.claim_id, delegationId,
+    response: respuesta(["src/feature.mjs"]) });
+  assert.equal((await listClaims(data.root)).some((claim) => claim.work_item_id === id), false, "no queda claim de developer");
+  const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  assert.equal(auditor.role, "auditor", "el auditor entra a la primera");
+
+  // El release que piden los prompts anteriores a 5.11.1 sigue en verde, aunque el auditor ya reclamó.
+  const repetido = await releaseClaim({ project: data.root, id, claimId: developer.claim_id, owner: "dev-1" });
+  assert.deepEqual([repetido.released, repetido.already, repetido.released_via], [true, true, "code:run:develop"]);
+  // Otro owner, o un claim que nunca fue suyo, sigue fallando igual.
+  await assert.rejects(releaseClaim({ project: data.root, id, claimId: developer.claim_id, owner: "dev-2" }), /El claim no pertenece al solicitante/);
+  await assert.rejects(releaseClaim({ project: data.root, id, claimId: "claim-inventado", owner: "dev-1" }), /El claim no pertenece al solicitante/);
+  assert.equal((await listClaims(data.root)).find((claim) => claim.work_item_id === id).claim_id, auditor.claim_id, "el claim del auditor sigue intacto");
+});
+
 // Un proyecto instalado con una versión anterior ya tiene units paradas en esa
 // contradicción: reclamar es donde se nota y donde hay que repararla.
 test("una unit heredada en contradicción con su run se reconcilia al reclamarla", async (t) => {
@@ -1552,10 +1582,13 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
+  // La ronda ya soltó el claim del developer (H1): el paso es reclamar como auditor.
+  assert.equal((await nextAction({ project: data.root })).next.command, "nilo claim --id CODE-UNIT-DEMO --owner OWNER --role auditor");
 
-  // El claim del fixture nace corto y `next` prioriza renovarlo; aquí lo que se
-  // mide es el paso del ciclo, no el heartbeat. Y en el flujo real quien
-  // planifica la ejecución es el auditor, que reclama tras soltar el developer.
+  // Un claim de developer que sigue vivo —de una versión anterior— se anuncia
+  // como traspaso. El claim del fixture nace corto y `next` prioriza renovarlo;
+  // aquí lo que se mide es el paso del ciclo, no el heartbeat.
+  await actorBinding(data.root, documento.unit_id, "dev-1", "developer");
   await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1", ttlSeconds: 900 });
   const traspaso = await nextAction({ project: data.root });
   assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\)/);

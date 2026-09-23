@@ -9,6 +9,7 @@ import { parseCommand, runExecutionProposal } from "#execution/execution";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { releaseClaim } from "#work/claims";
 import { contentFingerprint, passReceiptFor, recordHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
@@ -856,6 +857,13 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
   // Una code unit siempre entra al ciclo developer→auditor, incluso si su
   // riesgo declarado no exigiría auditoría en el flujo genérico de units.
   await synchronizeUnitToRun(root, document);
+  // La fase del developer terminó: su claim bloquearía al auditor, que chocaba
+  // con "Conflicto con claim activo" hasta que alguien lo soltara a mano.
+  const claim = document.rounds.at(-1).developer;
+  const holder = await readJson(join(harnessPaths(root).claims, `${document.unit_id}.json`)).catch(() => null);
+  if (holder?.claim_id === claim.claim_id) {
+    await releaseClaim({ project: root, id: document.unit_id, claimId: claim.claim_id, owner: holder.owner, via: "code:run:develop" });
+  }
   return document;
 }
 

@@ -257,19 +257,45 @@ export async function heartbeatClaim({ project = ".", id, claimId, owner, ttlSec
   });
 }
 
-export async function releaseClaim({ project = ".", id, claimId, owner }) {
-  return mutateOwnedClaim({ project, id, claimId, owner }, async ({ paths, claimPath, claim, claimKey }) => {
-    // Un claim de planificación no representa un work-item y por eso su id
-    // (`planning-<uuid>`) no satisface el patrón de unidades. Para los demás,
-    // resolvemos y validamos la unidad antes de mover el claim: un error no
-    // puede revocar una autoridad por accidente.
-    const item = claim.work_item_id === null ? null : (await getWorkItem(paths.root, claim.work_item_id)).item;
-    await mkdir(paths.recovery, { recursive: true });
-    const releasedPath = join(paths.recovery, `${Date.now()}-${claimKey}-released.json`);
-    await rename(claimPath, releasedPath);
-    if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
-    return { ...claim, released_at: new Date().toISOString(), released_path: releasedPath };
-  });
+/** Vías que sueltan un claim por su titular al terminar su fase (H1). */
+const HANDOFF_RELEASES = new Set(["code:run:develop"]);
+
+/**
+ * Un claim que el arnés ya soltó al registrar la fase de su titular. Los
+ * prompts instalados antes de 5.11.1 siguen pidiendo `release` después, y ese
+ * `release` tiene que salir en verde: el titular hizo lo que se le pedía.
+ */
+async function handedOffClaim(project, id, claimId, owner) {
+  const paths = harnessPaths(await resolveProject(project));
+  if (!(await exists(paths.recovery))) return null;
+  for (const name of (await readdir(paths.recovery)).filter((entry) => entry.endsWith(`-${id}-released.json`))) {
+    const claim = await readJson(join(paths.recovery, name)).catch(() => null);
+    if (claim?.claim_id === claimId && claim.owner === owner && HANDOFF_RELEASES.has(claim.released_via)) return claim;
+  }
+  return null;
+}
+
+export async function releaseClaim({ project = ".", id, claimId, owner, via = null }) {
+  try {
+    return await mutateOwnedClaim({ project, id, claimId, owner }, async ({ paths, claimPath, claim, claimKey }) => {
+      // Un claim de planificación no representa un work-item y por eso su id
+      // (`planning-<uuid>`) no satisface el patrón de unidades. Para los demás,
+      // resolvemos y validamos la unidad antes de mover el claim: un error no
+      // puede revocar una autoridad por accidente.
+      const item = claim.work_item_id === null ? null : (await getWorkItem(paths.root, claim.work_item_id)).item;
+      await mkdir(paths.recovery, { recursive: true });
+      const releasedPath = join(paths.recovery, `${Date.now()}-${claimKey}-released.json`);
+      const released = { ...claim, released_at: new Date().toISOString(), ...(via ? { released_via: via } : {}) };
+      await rename(claimPath, releasedPath);
+      if (via) await writeJsonAtomic(releasedPath, released);
+      if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
+      return { ...released, released: true, released_path: releasedPath };
+    });
+  } catch (error) {
+    const handedOff = await handedOffClaim(project, id, claimId, owner);
+    if (handedOff) return { ...handedOff, released: true, already: true };
+    throw error;
+  }
 }
 
 export async function listClaims(project = ".") {
