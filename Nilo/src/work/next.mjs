@@ -13,7 +13,7 @@ import { decisionRecorded } from "#execution/failure-taxonomy";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
-import { listDelegations } from "#agents/agents";
+import { listAgentSessions, listDelegations } from "#agents/agents";
 import { isValidationProposal } from "#quality/quality";
 
 /**
@@ -232,7 +232,7 @@ async function qualityGapFor(root, item) {
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = []) {
+function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -249,10 +249,16 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
   }
   if (run.state === "AUDITING") {
     if (!live) {
+      // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen
+      // lo mismo: sólo el vencido invalida una aprobación que ya se había atado a él.
+      const vencido = expired?.role === "auditor";
       return { do: "Reclamar la unit como auditor",
-        command: `nilo claim --id ${unitId} --owner OWNER --role auditor`,
-        why: "code:run está en AUDITING y no hay claim vivo de auditor; el auditor tiene que ser otro agente que el developer, "
-          + "y con su claim planifica y pide aprobar la ejecución de la aceptación" };
+        command: `nilo claim --id ${unitId} --owner ${vencido ? expired.owner : "OWNER"} --role auditor`,
+        why: vencido
+          ? `el claim del auditor ${expired.owner} venció; una aprobación no se transfiere desde un claim muerto: `
+            + "reclama de nuevo, replanifica la ejecución y pide aprobación"
+          : "code:run está en AUDITING y no hay claim de auditor; el auditor tiene que ser otro agente que el developer, "
+            + "y con su claim planifica y pide aprobar la ejecución de la aceptación" };
     }
     // La auditoría ejecuta la aceptación por el gate: sin aprobación viva no hay
     // veredicto posible, y enterarse al chocar cuesta una ronda de ida y vuelta.
@@ -426,8 +432,8 @@ function noPathToDone(item, run, claim) {
   };
 }
 
-function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null, certification = null) {
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits);
+function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null, certification = null, expired = null) {
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits, expired);
   if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
   if (item.status === "AWAITING_ORCHESTRATOR") return closingStep(item, run, claim, certification);
@@ -491,6 +497,82 @@ async function certificationFor(root, item, run, history) {
     infra: run?.state === "COMPLETED" && await infrastructureDebugCompleted(root, item.id),
     uncertifiable: run ? await uncertifiableCompletion(root, run, item) : { ok: false },
     required: requiresCertification(item) && producedCandidate(history) };
+}
+
+/**
+ * Primera unit de un proyecto: `work:add` exige la autoridad del planner, y
+ * sugerir sólo `work:add` fallaba en el primer argumento. Se devuelve la
+ * secuencia real, con los valores que ya existan (sesión, claim de
+ * planificación, delegación) en vez de sus marcadores.
+ */
+async function firstUnitStep(root, claims) {
+  const planning = claims.find((claim) => claim.work_item_id === null && claim.role === "planner");
+  const context = planning?.planning_context ?? "INITIATIVE";
+  const planner = planning?.owner ?? "PLANNER";
+  const sessions = (await listAgentSessions(root).catch(() => []))
+    .filter((session) => session.default_role === "orchestrator" && !session.work_item_id);
+  const session = sessions.find((entry) => entry.planning_context === context) ?? sessions[0] ?? null;
+  const delegation = planning ? (await listDelegations(root).catch(() => [])).find((entry) => entry.status === "DISPATCHED"
+    && entry.to_role === "planner" && entry.planning_context === context && entry.agent_id === planner) : null;
+  const prerequisites = [];
+  if (!session && !delegation) {
+    prerequisites.push({ do: "Abrir la sesión del orchestrator",
+      command: `nilo session:start --provider claude|codex|generic --session-id SESSION --planning-context ${context}` });
+  }
+  if (!planning) {
+    prerequisites.push({ do: "Reclamar el contexto de planificación para el planner",
+      command: `nilo claim:planning --planning-context ${context} --owner ${planner}` });
+  }
+  if (!delegation) {
+    prerequisites.push({ do: "Delegar la planificación al planner",
+      command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --planning-context ${context} --role planner `
+        + `--agent-id ${planner} --mode sequential --objective TEXT --skill-decision none --skill-reason TEXT` });
+  }
+  const tail = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
+    + `--planning-context ${context} --initiative ${context} --phase ID --phase-title TEXT --session ID --session-title TEXT --block ID --block-title TEXT`;
+  return { do: "Registrar la primera unit de trabajo",
+    command: `nilo work:add --id ID --goal TEXT --kind general ${tail}`,
+    alternatives: [`nilo work:add --id ID --goal TEXT --kind code --code-unit PATH --assigned-role developer --deterministic true|false `
+      + `--ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT ${tail}`],
+    prerequisites,
+    why: "no hay units abiertas; work:add exige la autoridad del planner (claim de planificación y delegación del orchestrator) "
+      + "y la ubicación en initiative, fase, sesión y bloque. Ejecuta los prerequisites en orden y vuelve a pedir next: "
+      + "los valores que ya existan llegan escritos" };
+}
+
+/** El último claim de la unit, si lo último que le pasó fue vencer (y no soltarse). */
+async function lastExpiredClaim(root, unitId) {
+  const recovery = harnessPaths(root).recovery;
+  if (!(await exists(recovery))) return null;
+  const suffix = `-${unitId}.json`;
+  const released = `-${unitId}-released.json`;
+  const latest = (await readdir(recovery))
+    .filter((name) => /^\d+-/.test(name) && (name.endsWith(suffix) || name.endsWith(released)))
+    .sort((left, right) => Number(right.split("-")[0]) - Number(left.split("-")[0]))[0];
+  if (!latest || latest.endsWith(released)) return null;
+  return readJson(join(recovery, latest)).catch(() => null);
+}
+
+const DELEGATED_ROLE = { "code:run:develop": "developer", "code:run:audit": "auditor", "code:run:debug": "debugger" };
+
+/**
+ * Sustituye los marcadores por lo que el estado ya sabe: el claim vivo cuando
+ * el comando actúa con él, y la delegación DISPATCHED del rol que lo ejecuta.
+ * `claim --owner OWNER` no se toca: ahí OWNER es quien va a reclamar.
+ */
+function withKnownValues(step, claim, delegations, unitId) {
+  if (!step?.command) return step;
+  let command = step.command;
+  if (claim && !claim.expired && command.includes("--claim-id UUID")) {
+    command = command.replace("--claim-id UUID", `--claim-id ${claim.claim_id}`).replace(/--owner OWNER(?= |$)/, `--owner ${claim.owner}`);
+  }
+  const role = DELEGATED_ROLE[command.split(" ")[1]];
+  const delegation = role && delegations.filter((entry) => entry.work_item_id === unitId && entry.to_role === role && entry.status === "DISPATCHED")
+    .sort((left, right) => Date.parse(left.created_at ?? 0) - Date.parse(right.created_at ?? 0)).at(-1);
+  if (delegation) {
+    command = command.replace("--agent-id ID", `--agent-id ${delegation.agent_id}`).replace("--delegation-id UUID", `--delegation-id ${delegation.delegation_id}`);
+  }
+  return command === step.command ? step : { ...step, command };
 }
 
 /** Bloqueos que ya existen y van a aparecer más adelante si nadie los mira. */
@@ -612,8 +694,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     detail: deficit.mode === "write" ? "El mount declarado es de sólo lectura para una ruta del write_set." : "La ruta externa no tiene mount declarado." });
 
   let active = null;
-  let step = { do: "Registrar la primera unit de trabajo", command: "nilo work:add --id ID --goal TEXT --kind code|general",
-    why: "no hay units abiertas" };
+  let step = null;
   if (target) {
     const run = await readCodeRun(root, target.id).catch(() => null);
     const history = await readHistory(root, target.id);
@@ -655,17 +736,21 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
         ? { do: "Esperar la decisión del propietario, ya planteada",
           command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
           why: target.awaiting_owner.question, owner_decision: true }
-        : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification);
+        : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
+          claim ? null : await lastExpiredClaim(root, target.id));
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);
       step = unknown.step;
     }
+    step = withKnownValues(step, claim, await listDelegations(root).catch(() => []), target.id);
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
       command: `nilo history --id ${dependencies[0]}`,
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
+  } else {
+    step = await firstUnitStep(root, claims);
   }
 
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,

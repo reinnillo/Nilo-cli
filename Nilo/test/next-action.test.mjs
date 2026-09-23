@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem } from "#work/claims";
-import { updateWorkItem } from "#work/work-items";
+import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { askOwnerDecision } from "#work/owner-decision";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
-import { resolveProject } from "#core/paths";
+import { harnessPaths, resolveProject } from "#core/paths";
+import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { runCli } from "#cli/cli";
 import { contextVerdict, nextAction, writeVerdict } from "#work/next";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -262,4 +264,86 @@ test("con la ventana viva, next entrega las rutas de proposal y approval", async
   assert.equal(report.active.execution_window.proposal.path, proposal.path);
   assert.equal(report.active.execution_window.approval.path, approval.path);
   assert.ok(report.active.execution_window.approval.expires_in_seconds > 3000);
+});
+
+/** Valores de contenido que pone quien planifica; nada que el estado ya sepa. */
+const CONTENIDO = {
+  SESSION: "SESION-N1", INITIATIVE: "INICIATIVA-N1", PLANNER: "planner-n1", "claude|codex|generic": "codex",
+};
+const TEXTOS = { goal: "Registrar la primera unit del proyecto", objective: "Planificar la primera unit del proyecto",
+  "skill-reason": "La planificación no necesita capability adicional", "phase-title": "Fase inicial", "session-title": "Tramo inicial",
+  "block-title": "Bloque inicial" };
+const IDS = { id: "UNIT-PRIMERA", phase: "FASE-N1", session: "TRAMO-N1", block: "BLOQUE-N1" };
+
+function rellenar(command) {
+  const tokens = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]).slice(1);
+  return tokens.map((token, index) => {
+    const flag = tokens[index - 1]?.replace(/^--/, "");
+    if (token === "TEXT") return TEXTOS[flag];
+    if (token === "ID") return IDS[flag];
+    return CONTENIDO[token] ?? token;
+  });
+}
+
+async function cli(args) {
+  const original = console.log;
+  let output = "";
+  console.log = (value) => { output += value; };
+  try { await runCli(args); } finally { console.log = original; }
+  return output;
+}
+
+// `next` sugería `work:add --id ID --goal TEXT --kind code|general`: fallaba en
+// el primer argumento, le faltaban unos quince y tres comandos previos.
+test("en un proyecto vacío, next da la secuencia real hasta la primera unit y escribe lo que ya sabe", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-next-vacio-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "vacio");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Vacio" }));
+  const root = await resolveProject(created);
+
+  const ejecutados = [];
+  for (let paso = 0; paso < 6; paso += 1) {
+    const payload = await nextAction({ project: root });
+    if (payload.open_units) break;
+    assert.ok(Buffer.byteLength(JSON.stringify(payload)) < 4096, "la secuencia completa sigue cabiendo en un turno");
+    const pendiente = payload.next.prerequisites?.[0]?.command ?? payload.next.command;
+    assert.doesNotMatch(pendiente, /UUID/, `next dejó sin escribir un valor que el estado ya conoce: ${pendiente}`);
+    const args = rellenar(pendiente);
+    assert.ok(args.every((value) => typeof value === "string"), `marcador sin rellenar en ${pendiente}`);
+    ejecutados.push(args[0]);
+    await cli([...args, "--project", root]);
+  }
+  assert.deepEqual(ejecutados, ["session:start", "claim:planning", "delegation:add", "work:add"]);
+  assert.equal((await getWorkItem(root, "UNIT-PRIMERA")).item.status, "READY");
+});
+
+test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y escribe el claim vivo", async (t) => {
+  const data = await fixture("auditoria-claims", { code: true }); t.after(data.cleanup);
+  await startCodeRun({ project: data.root, workItemId: "UNIT-NEXT" });
+  const developer = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 900 });
+  await mkdir(join(data.root, "src"), { recursive: true });
+  await writeFile(join(data.root, "src", "helper.mjs"), "export const helper = 1;\n", "utf8");
+  const delegations = join(harnessPaths(data.root).runtime, "agents", "delegations");
+  await mkdir(delegations, { recursive: true });
+  await writeFile(join(delegations, "entrega.json"), JSON.stringify({ delegation_id: "entrega", work_item_id: "UNIT-NEXT",
+    agent_id: "dev", to_role: "developer", status: "DISPATCHED" }), "utf8");
+  await recordDeveloperRound({ project: data.root, id: "UNIT-NEXT", agentId: "dev", claimId: developer.claim_id, delegationId: "entrega",
+    response: { summary: "Helper de rutas implementado en src/helper.mjs", files_changed: ["src/helper.mjs"], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+
+  const sinClaim = (await nextAction({ project: data.root })).next;
+  assert.equal(sinClaim.command, "nilo claim --id UNIT-NEXT --owner OWNER --role auditor");
+  assert.doesNotMatch(sinClaim.why, /venci/);
+
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  const vivo = (await nextAction({ project: data.root })).next;
+  assert.match(vivo.command, new RegExp(`^nilo execution:plan .*--claim-id ${claim.claim_id} --owner aud-1 `));
+
+  const claimPath = join(harnessPaths(data.root).claims, "UNIT-NEXT.json");
+  await writeFile(claimPath, JSON.stringify({ ...claim, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
+  const vencido = (await nextAction({ project: data.root })).next;
+  assert.equal(vencido.command, "nilo claim --id UNIT-NEXT --owner aud-1 --role auditor");
+  assert.match(vencido.why, /el claim del auditor aud-1 venció/);
 });

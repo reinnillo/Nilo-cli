@@ -1308,7 +1308,7 @@ test("tras un PASS sin recibo, el mismo auditor vuelve a reclamar y la unit lleg
 
   const orchestrator = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
   assert.equal((await nextAction({ project: data.root })).next.command,
-    `nilo close:prepare --id ${id} --claim-id UUID --owner owner --audit-receipt ${receiptPath}`);
+    `nilo close:prepare --id ${id} --claim-id ${orchestrator.claim_id} --owner owner --audit-receipt ${receiptPath}`);
   const prepared = await prepareClose({ project: data.root, id, claimId: orchestrator.claim_id, owner: "owner", auditReceipt: receiptPath });
   const closed = await closeProject({ project: data.root, proposal: prepared.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
   assert.equal(closed.applied, true, closed.errors.join("\n"));
@@ -1592,7 +1592,7 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1", ttlSeconds: 900 });
   const traspaso = await nextAction({ project: data.root });
   assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\)/);
-  assert.match(traspaso.next.command, /^nilo release --id CODE-UNIT-DEMO --claim-id UUID --owner dev-1$/);
+  assert.match(traspaso.next.command, /^nilo release --id CODE-UNIT-DEMO --claim-id claim-developer --owner dev-1$/);
   assert.match(traspaso.next.why, /nilo claim --id CODE-UNIT-DEMO --owner OWNER --role auditor/);
   await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
   await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
@@ -2354,7 +2354,7 @@ test("un COMPLETED sin ruta a la certificación se reabre hacia depuración y ll
   assert.equal((await nextAction({ project: data.root })).next.command, `nilo claim --id ${id} --owner OWNER --role orchestrator`);
 
   const orchestrator = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "orchestrator", ttlSeconds: 900 });
-  assert.equal((await nextAction({ project: data.root })).next.command, `nilo code:run:reopen --id ${id} --agent-id orq-1 --claim-id UUID --reason TEXT`);
+  assert.equal((await nextAction({ project: data.root })).next.command, `nilo code:run:reopen --id ${id} --agent-id orq-1 --claim-id ${orchestrator.claim_id} --reason TEXT`);
   const antes = await readFile(runPath, "utf8");
   await assert.rejects(reopenCodeRun({ project: data.root, id, agentId: "orq-2", claimId: orchestrator.claim_id, reason: "el cierre anterior no deja firmar" }),
     /^Error: CODE-RUN-REOPEN-CLAIM-INVALID/);
