@@ -132,6 +132,7 @@ test("sin Docker y con la firma del propietario, la unit llega a DONE con el rec
   const firmado = await ownerSign({ project: data.root, id: ID, askPassphrase: conPassphrase() });
   assert.equal(firmado.validations_covered, true, "con el candidato commiteado la firma cubre también sus validaciones");
   assert.equal(firmado.enforcement.status, "UNVERIFIED");
+  assert.equal(firmado.runner_note, undefined, "sin Docker habilitado no hay runner que siga mandando");
   assert.match((await nextAction({ project: data.root })).next.command, new RegExp(`^nilo code:run:audit --id ${ID} `));
 
   const auditado = await auditar(data);
@@ -245,6 +246,9 @@ test("con Docker habilitado, sólo una firma --without-runner saca a este candid
   await initOwnerKey({ project: data.root, apply: true, askPassphrase: conPassphrase() });
   const normal = await ownerSign({ project: data.root, id: ID, askPassphrase: conPassphrase() });
   assert.equal(await elegido(), "docker", "una firma sin --without-runner no desplaza al runner aislado");
+  // #50: quien firmó así creyó que la auditoría ya saldría del runner; la salida lo dice.
+  assert.match(normal.runner_note, /runner aislado/);
+  assert.match(normal.runner_note, new RegExp(`owner:sign --id ${ID} --without-runner`));
 
   // Un agente no puede añadir el campo a una firma existente: deja de verificar y no cuenta.
   const path = join(data.root, normal.path);
@@ -254,6 +258,7 @@ test("con Docker habilitado, sólo una firma --without-runner saca a este candid
 
   const local = await ownerSign({ project: data.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
   assert.match(local.runner, /^local/);
+  assert.equal(local.runner_note, undefined);
   assert.equal(await elegido(), "local");
   // Un runner explícito sigue mandando.
   assert.equal((await selectExecutionRunner(data.root, { workItemId: ID, owner: "aud-1", runnerName: "docker" })).name, "docker");

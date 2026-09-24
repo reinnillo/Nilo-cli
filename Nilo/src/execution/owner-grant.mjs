@@ -12,6 +12,7 @@ import { buildQualityPlan } from "#quality/quality";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
 import { GRANT_ISSUER, grantsDirectory, ISOLATION_LIMITATION_FINDING, ownerAuthority, signOwnerGrant, ttyPassphrase } from "#governance/owner-signature";
 import { loadOwnerProfile } from "#governance/owner-profile";
+import { readHarnessConfig } from "#install/install";
 
 /**
  * `owner:sign` (O4): el grant que `verifyAuthorityGrant` ya esperaba y que la
@@ -103,10 +104,16 @@ export async function ownerSign({ project = ".", id, expiresInSeconds = 3600, wi
   const path = join(grantsDirectory(root), `${grant.id}.json`);
   await writeJsonAtomic(path, envelope);
   const highRisk = HIGH_RISKS.has(item.risk);
+  // Firmar sin --without-runner con Docker habilitado no saca la auditoría del
+  // runner: quien lo hizo esperando lo contrario gastó rondas sin saberlo (#50).
+  const dockerEnabled = (await readHarnessConfig(root))?.execution?.runners?.docker?.enabled === true;
   return {
     status: "signed", grant_id: grant.id, path: relative(root, path).replaceAll("\\", "/"), work_item_id: id, owner: grant.owner,
     expires_at: grant.expires_at, covers: grant.operations, validations_covered, quality_plan_status,
     runner: grant.runner === "local" ? "local: fuera del runner aislado aunque esté habilitado" : "el runner aislado, si el proyecto lo habilitó",
+    ...(dockerEnabled && grant.runner !== "local" ? { runner_note: "este proyecto habilitó el runner aislado y sigue mandando: code:run:audit "
+      + "ejecuta la aceptación dentro de él y esta firma no se usa mientras el runner conceda el carril aislado. Si la aceptación "
+      + `necesita salir de él (p. ej. Docker real), firma con ! nilo owner:sign --id ${id} --without-runner` } : {}),
     enforcement: { network_enforced: false, isolation_verified: false, status: "UNVERIFIED" },
     ...(validations_covered ? {} : { note: "el candidato no está commiteado o su plan no es READY: la firma cubre la aceptación; para certificar, commitea el candidato y vuelve a firmar" }),
     ...(highRisk ? { requires_accepted_limitation: {
