@@ -246,7 +246,8 @@ function ownerPathFor(id, category, paths, declareWith) {
   ];
 }
 
-function remediationFor({ workItemId, missingCategories, reasons, classified, effectiveRisk, declaredRisk, derivedRisk, scope, hasRequired }) {
+function remediationFor({ workItemId, missingCategories, reasons, classified, effectiveRisk, declaredRisk, derivedRisk, scope, hasRequired,
+  waived = [], rejectedWaivers = [] }) {
   const categories = missingCategories.map((category) => {
     const why = reasons.filter((entry) => entry.category === category);
     const triggeringSurfaces = [...new Set(why.flatMap((entry) => entry.surfaces))].sort();
@@ -254,6 +255,7 @@ function remediationFor({ workItemId, missingCategories, reasons, classified, ef
       ? classified.filter((change) => change.surfaces.some((surface) => triggeringSurfaces.includes(surface)))
       : classified.filter((change) => change.level === effectiveRisk);
     const triggeringPaths = [...new Set(paths.map((change) => change.path))].sort();
+    const rejected = rejectedWaivers.filter((entry) => entry.category === category).map(({ waiver_id, reason }) => ({ waiver_id, reason }));
     const declareWith = `nilo quality:validation:add --id ${category}-1 --category ${category} --scope ${scope}`
       + ' --command "<comando aprobado por el propietario>" --apply';
     return {
@@ -263,12 +265,20 @@ function remediationFor({ workItemId, missingCategories, reasons, classified, ef
       triggering_paths: triggeringPaths,
       declare_with: declareWith,
       owner_path: ownerPathFor(workItemId, category, triggeringPaths, declareWith),
+      // Si la categoría no aplica, sólo el propietario la exime, con su
+      // passphrase; un finding aceptado no lo hace (#57).
+      waive_with: `! nilo owner:waive --id ${workItemId} --category ${category} --reason TEXT`,
+      ...(rejected.length ? { waiver_rejected: rejected } : {}),
     };
   });
   const alternatives = [];
   if (!hasRequired && !missingCategories.length) {
     alternatives.push("Ninguna validación declarada quedó seleccionada como requerida para este diff: "
       + "revisa el scope de las validaciones con quality:validation:list y quality:doctor.");
+    if (waived.length) {
+      alternatives.push(`Las categorías eximidas (${waived.map((entry) => entry.category).join(", ")}) no sustituyen a una validación: `
+        + "el plan necesita al menos una validación requerida que ejecutar.");
+    }
   }
   if (declaredRisk !== derivedRisk) {
     alternatives.push(`El riesgo efectivo ${effectiveRisk} sale de max(declarado ${declaredRisk}, derivado ${derivedRisk}). `
@@ -464,7 +474,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     remediation: ready ? null : remediationFor({
       workItemId: id, missingCategories, reasons: categoryReasons, classified, effectiveRisk,
       declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),
-      hasRequired: Boolean(buckets.required.length),
+      hasRequired: Boolean(buckets.required.length), waived: waivedCategories, rejectedWaivers: waivers.rejected,
     }),
     revalidation: {
       previously_failed: [...new Set((await readTelemetry(root, id)).filter((event) => event.operation_type === "validation" && event.exit_code !== 0).map((event) => event.validation_id))].sort(),

@@ -28,6 +28,12 @@ export function configurationRequiredError(plan) {
     if (entry.owner_path?.length) {
       entry.owner_path.forEach((step, index) => lines.push(`    ${index + 1}. ${step.actor}: ${step.command}`));
     } else lines.push(`    Declarala con: ${entry.declare_with}`);
+    // Un plan anterior a 5.17.0 no trae la excepción firmada.
+    if (entry.waive_with) {
+      lines.push(`    Si no aplica, la exime el propietario con su passphrase: ${entry.waive_with} `
+        + "(finding:accept-limitation no exime categorias).");
+    }
+    for (const rejected of entry.waiver_rejected ?? []) lines.push(`    Excepcion ${rejected.waiver_id} no aplicada: ${rejected.reason}.`);
   }
   for (const alternative of remediation?.alternatives ?? []) lines.push(`  ${alternative}`);
   if (!remediation) lines.push("  Vuelve a generar el plan con quality:plan para obtener la remediacion detallada.");

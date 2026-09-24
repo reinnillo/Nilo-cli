@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { buildQualityPlan } from "#quality/quality";
+import { configurationRequiredError } from "#core/errors";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
 import { currentOwnerGrant, initOwnerKey, ownerAuthority, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerWaive, waiversDirectory } from "#governance/quality-waiver";
@@ -132,4 +133,23 @@ test("una excepción de otro candidato o vencida no exime (#57)", async (t) => {
   assert.equal(otro.plan.status, "CONFIGURATION_REQUIRED");
   assert.deepEqual(otro.plan.missing_required_categories, ["integration"]);
   assert.equal(Object.hasOwn(otro.plan, "waived_categories"), false);
+});
+
+test("la remediación y el error ofrecen owner:waive y dicen por qué una excepción no se aplicó (#57)", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const { plan } = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  const integration = plan.remediation.missing_categories.find((entry) => entry.category === "integration");
+  assert.equal(integration.waive_with, `! nilo owner:waive --id ${ID} --category integration --reason TEXT`);
+  assert.equal(Object.hasOwn(integration, "waiver_rejected"), false);
+  const error = configurationRequiredError(plan).message;
+  assert.match(error, /! nilo owner:waive --id UNIT-EXCEPCION --category integration/);
+  assert.match(error, /finding:accept-limitation no exime categorias/);
+
+  const firmada = await ownerWaive({ project: data.root, id: ID, category: "integration", reason: MOTIVO, askPassphrase: async () => PASSPHRASE });
+  await writeFile(join(data.root, "src", "otro.mjs"), "export const otro = 2;\n", "utf8");
+  git(data.root, ["add", "."]); git(data.root, ["commit", "-m", "otra ronda"]);
+  const otro = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  const rechazada = otro.plan.remediation.missing_categories.find((entry) => entry.category === "integration");
+  assert.deepEqual(rechazada.waiver_rejected, [{ waiver_id: firmada.waiver_id, reason: "WAIVER-CANDIDATE-MISMATCH" }]);
+  assert.match(configurationRequiredError(otro.plan).message, new RegExp(`Excepcion ${firmada.waiver_id} no aplicada: WAIVER-CANDIDATE-MISMATCH`));
 });
