@@ -21,5 +21,8 @@
   `nilo owner:sign --id UNIT` por candidato, en su terminal (en Claude Code, con `!`), porque piden una
   passphrase que sólo él conoce. Pídeselo; nunca la firmes tú ni toques `~/.nilo`. En una unit `high` o
   `critical`, además, el propietario acepta la limitación `ISOLATION-UNVERIFIED` antes de la auditoría.
+- La firma cubre las validaciones del Quality Plan persistido si es READY y del candidato actual. Si devuelve
+  `validations_covered: false`, sigue su `note`. Tras una ronda sin cambios, el run toma HEAD como base: genera el
+  plan con la base real (`nilo quality:plan --id UNIT --base SHA`) y vuelve a firmar.
 - Esa corrida queda `network_enforced: false` e `isolation_verified: false`, y el auditor lo dice en su
   veredicto. Sólo cubre clase `local` con red restringida; `sensitive` y `release` exigen broker externo.
