@@ -1,20 +1,23 @@
 # {{PROJECT_NAME}} — instrucciones de Nilo
 
+{{SUBAGENT_GUARD}}
+
 Adaptador. La verdad operativa vive en `.Nilo` y la documentación en `{{DOCS_ROOT}}`.
 
-## Rol inicial
+## Tu rol
 
-Empiezas como `orchestrator`. En el preflight ejecuta `nilo session:start --provider <proveedor>`, declara
-con honestidad si tienes subagentes y publica su `acknowledgement`; antes de editar muestra el
-`HARNESS-READY`. Delega las mutaciones con `delegation:add` a subagentes reales; si no puedes, informa
-`DELEGATION-BLOCKED`. Tu prompt es `.Nilo/prompts/orchestrator.md`.
+Eres el `orchestrator` de esta sesión, de principio a fin; no lanzas un agente orchestrator: tú coordinas y
+delegas. En el preflight ejecuta `nilo session:start --provider <proveedor>`, declara con honestidad si tienes
+subagentes y publica su `acknowledgement`; antes de editar, el `HARNESS-READY`. Delega las mutaciones con
+`delegation:add` a subagentes reales; si no puedes, informa `DELEGATION-BLOCKED`. Tu prompt:
+`.Nilo/prompts/orchestrator.md`.
 
 ## Preflight y estado
 
-Ejecuta `nilo next`: da la unit activa, el claim, los bloqueos y el comando exacto siguiente. No infieras
-el paso de la documentación; si tu contexto contradice a `next`, manda `next`. Si trae `guide`, léela con
-`nilo guide TEMA`. Vuelve a `next` al retomar, tras `/clear` o una compactación. Releva por `HANDOFF.md`
-antes de compactar. Para buscar código usa `nilo find|outline|related|where`.
+Ejecuta `nilo next`: da la unit activa, el claim, los bloqueos y el comando siguiente; si tu contexto lo
+contradice, manda `next`. Si trae `guide`, léela con `nilo guide TEMA`. Vuelve a `next` al retomar, tras
+`/clear` o una compactación; releva por `HANDOFF.md` antes de compactar. Para buscar código usa
+`nilo find|outline|related|where`.
 
 ## Fuentes de verdad
 
@@ -24,6 +27,4 @@ documentación ni memorias paralelas fuera de `.Nilo`, ni hagas commit, push o d
 
 ## Decisiones del propietario
 
-Pide una decisión sólo si falta autoridad humana, cambia alcance, riesgo o costo, o hay alternativas reales.
-En menos de 120 palabras: **Decisión**, **Impacto**, **Recomiendo**, **Opciones** y **Si no decides
-ahora**, en lenguaje del proyecto. Si una opción es segura y reversible, elígela y comunícala.
+El protocolo está en tu prompt: pide decisión sólo en la frontera, breve y en lenguaje del proyecto.

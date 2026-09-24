@@ -8,7 +8,9 @@ import { initializeKnowledge } from "#knowledge/knowledge";
 import { addWorkItem, getWorkItem } from "#work/work-items";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
-import { agentRuntimeDoctor, completeDelegation, createDelegation, delegationLaunchContract, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
+import { agentRuntimeDoctor, completeDelegation, createDelegation, delegationLaunchContract, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
+import { SUBAGENT_MARKER, subagentGuardLine } from "#agents/roles";
+import { syncClaudeAdapter } from "#knowledge/knowledge";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { validateProject } from "#validation/validate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -192,6 +194,22 @@ test("skills exige inventario, revisión, aprobación, instalación sin overwrit
   assert.equal((await skillDoctor(data.root)).ok, true);
   await writeFile(join(target, "SKILL.md"), "drift\n");
   assert.equal((await skillDoctor(data.root)).ok, false);
+});
+
+test("el adaptador es del orchestrator y un subagente lanzado lo ignora", async (t) => {
+  const data = await fixture("orchestrator-identity"); t.after(data.cleanup);
+  const guard = subagentGuardLine();
+  assert.ok(guard.includes(`\`${SUBAGENT_MARKER}\``), "la línea nombra la marca que emite la delegación");
+  const global = join(data.parent, "global", "CLAUDE.md");
+  await syncClaudeAdapter({ project: data.root, target: global, dynamic: true });
+  for (const path of [join(data.root, "CLAUDE.md"), join(data.root, "AGENTS.md"), global]) {
+    const content = await readFile(path, "utf8");
+    assert.equal(content.split("\n\n")[1], guard, `${path} abre con la línea de neutralización`);
+    assert.match(content, /Eres el `orchestrator` de esta sesión, de principio a fin/);
+    assert.doesNotMatch(content, /Empiezas como|Empieza siempre como|Rol inicial/);
+  }
+  assert.doesNotMatch(await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8"), /rol inicial/);
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
 });
 
 test("instalación 1.8 crea contratos de agentes y skills válidos", async (t) => {

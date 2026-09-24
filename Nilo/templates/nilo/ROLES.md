@@ -10,7 +10,7 @@ Cada ID del catálogo debe existir simultáneamente en:
 No existen perfiles por proveedor: los consumidores usan el prompt canónico.
 
 `roles:doctor` exige igualdad exacta de conjuntos y comprueba que cada profile referencia su prompt. Una
-sesión con matriz incompleta queda `READ_ONLY`. `orchestrator` es el rol inicial; los demás son delegables.
+sesión con matriz incompleta queda `READ_ONLY`. `orchestrator` es la sesión principal, de principio a fin; los demás son delegables.
 
 Roles 2.1: orchestrator, architect, planner, product-designer, developer, auditor, debugger,
 security-adversary y skill-curator.

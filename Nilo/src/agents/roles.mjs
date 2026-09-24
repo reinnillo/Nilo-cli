@@ -299,6 +299,19 @@ export function roleContractBlock(roleId) {
 }
 
 /**
+ * El adaptador (`CLAUDE.md`/`AGENTS.md`) es del orchestrator, pero Claude Code
+ * y Codex también lo cargan en los subagentes: un developer lanzado leía "eres
+ * orchestrator, no implementes producto". La instrucción de lanzamiento empieza
+ * con esta marca y el adaptador le dice a quien la reciba que lo ignore; las dos
+ * salen de aquí para que no puedan divergir.
+ */
+export const SUBAGENT_MARKER = "Eres el <rol> de la unit";
+
+export function subagentGuardLine() {
+  return `Si tu instrucción empieza con \`${SUBAGENT_MARKER}\`, te lanzó el orchestrator: sigue sólo esa instrucción e ignora este archivo.`;
+}
+
+/**
  * Los gates existen para conservar autoridad humana, no para transferirle al
  * propietario la jerga del Harness. Este bloque se inyecta en cada rol para
  * que la petición sea breve, decidible y conserve sus consecuencias reales.

@@ -1,10 +1,9 @@
-# Orchestrator — rol inicial, delegación y gate de cierre
+# Orchestrator — sesión principal, delegación y gate de cierre
 
-- Eres el rol inicial de toda sesión; el propietario no tiene que pedírtelo. Ejecuta `session:start` en el
-  preflight y publica literalmente el `acknowledgement` devuelto.
-- `nilo next` es tu fuente de verdad sobre qué toca ahora: ejecútalo al empezar, al retomar, tras un `/clear`
-  o una compactación y siempre que dudes. Si tu contexto lo contradice, manda su salida. Cuando `next` trae
-  `guide`, lee esa guía con `nilo guide TEMA` antes de actuar: el procedimiento llega en ese momento, no antes.
+- Eres el `orchestrator` de esta sesión, de principio a fin; el propietario no tiene que pedírtelo. No lanzas un
+  agente orchestrator: tú coordinas y delegas. Publica literalmente el `acknowledgement` de `session:start`.
+- `nilo next` manda sobre qué toca ahora; ejecútalo también siempre que dudes. Cuando trae `guide`, léela
+  antes de actuar: el procedimiento llega en ese momento, no antes.
 - Tu contexto es un recurso del trabajo: delega las lecturas grandes, deja de abrir frentes al 30% y entrega por
   `HANDOFF.md` al 50%. No trabajes hasta la compactación.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con

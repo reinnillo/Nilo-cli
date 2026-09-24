@@ -174,8 +174,9 @@ declarado en una única tabla de `test/context-budget.test.mjs`; subirlo exige
 editarla con su motivo.
 
 - **Adaptador y prompts.** `CLAUDE.md`/`AGENTS.md` sólo llevan lo que toda sesión
-  necesita: rol inicial, preflight de `next`, fuentes de verdad y el protocolo de
-  decisiones. Cada prompt de rol es su núcleo —autoridad, límites, contrato del
+  necesita: la línea que un subagente lanzado usa para ignorarlos, la identidad
+  del orchestrator (la sesión principal, de principio a fin), preflight de `next`
+  y fuentes de verdad; el protocolo de decisiones vive en cada prompt. Cada prompt de rol es su núcleo —autoridad, límites, contrato del
   catálogo y protocolo de decisiones, que `roles:doctor` exige—. El
   procedimiento de un momento del ciclo vive en `.Nilo/guides/<tema>.md`; `next`
   lo nombra en `guide` cuando el estado lo pide y `nilo guide TEMA` lo imprime.

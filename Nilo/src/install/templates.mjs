@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { definitionForDocument, documentationCatalog } from "#install/catalog";
-import { ownerDecisionBlock, roleContractBlock } from "#agents/roles";
+import { ownerDecisionBlock, roleContractBlock, subagentGuardLine } from "#agents/roles";
 
 const templatesRoot = new URL("../../templates/", import.meta.url);
 
@@ -13,7 +13,8 @@ export async function renderTemplate(relativePath, context) {
     .replaceAll("{{PROJECT_NAME}}", context.projectName)
     .replaceAll("{{DATE}}", context.date)
     .replaceAll("{{DOCS_PROFILE}}", context.docsProfile)
-    .replaceAll("{{DOCS_ROOT}}", context.docsRoot);
+    .replaceAll("{{DOCS_ROOT}}", context.docsRoot)
+    .replaceAll("{{SUBAGENT_GUARD}}", subagentGuardLine());
 }
 
 function titleFor(path) {
