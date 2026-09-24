@@ -1,5 +1,35 @@
 # Notas de release
 
+## 5.15.1
+
+Un cierre sin audit receipt nombra por qué falta y el paso que lo consigue.
+Viene de la issue #52. `code:run:audit` dio PASS a una unit de código, pero la
+certificación automática no emitió el recibo y quedó `PENDING`. Cuando el
+orchestrator reclamó la unit, `close:prepare` sólo decía
+`Riesgo low requiere audit receipt PASS`. `audit:create` sólo decía
+`no espera auditoria`. La unit parecía no tener ruta a DONE, pero sí la tenía:
+el recibo lo firma el auditor que dio el PASS, con su claim.
+
+- **`close:prepare` dice qué hacer.** Sin el recibo exigido, rechaza con
+  `CLOSE-AUDIT-RECEIPT-REQUIRED` (clase gate) y cita el mismo paso que publica
+  `nilo next`, con el claim id real. Con el claim del orchestrator vivo, el paso
+  es soltarlo y que el auditor del PASS vuelva a reclamar como auditor. Si el
+  recibo ya existe, el paso es repetir con `--audit-receipt PATH`. Con
+  `--json-errors`, `fix` trae el primer comando.
+- **Se ve por qué quedó `PENDING`.** El paso de soltar el claim o de volver a
+  reclamar incluye ahora el motivo que `code:run:audit` guardó al intentar
+  certificar (por ejemplo, `CERTIFICATION-CANDIDATE-UNCOMMITTED`), también en
+  `nilo next`.
+- **`audit:create` dice por qué la ventana está cerrada.** El mensaje conserva
+  `no espera auditoria` y añade el motivo: la firma es de otro auditor, falta un
+  claim vivo de auditor, el recibo ya existe o el candidato cambió. También
+  añade el paso siguiente.
+- **Guía de cierre.** `closing` manda seguir el paso de
+  `CLOSE-AUDIT-RECEIPT-REQUIRED` y aclara que el orchestrator no firma el recibo.
+
+No cambia ninguna regla: el recibo sigue siendo obligatorio y sólo lo firma el
+auditor que dio el PASS.
+
 ## 5.15.0
 
 La imagen pineada que desaparece del host se recupera con un comando del
