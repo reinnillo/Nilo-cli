@@ -8,6 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding, repairDockerQualityRunner } from "#execution/execution";
 import { mountScopeDeficits } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
+import { describeCliError } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 const digest = "a".repeat(64);
@@ -274,6 +275,26 @@ test("Docker adapter falla cerrado si la imagen pinned no está local", async ()
   const runner = createDockerQualityRunner(config, { invoke: async () => { calls += 1; return { exit_code: 1, stdout: "", stderr: "missing" }; } });
   await assert.rejects(runner.run(operation, "C:/workspace/project"), /LOCAL-PINNED-IMAGE-UNAVAILABLE/);
   assert.equal(calls, 1);
+});
+
+// El error a secas no decía qué imagen ni cómo salir, y el propietario acabó
+// firmando cada unit sin runner (#51).
+test("la imagen pineada ausente nombra la imagen y la salida de recuperación (#51)", async () => {
+  const missing = async () => ({ exit_code: 1, stdout: "", stderr: "Error: No such image" });
+  const image = config.execution.runners.docker.image;
+  const error = await createDockerQualityRunner(config, { invoke: missing }).run(operation, "C:/workspace/project").catch((caught) => caught);
+  assert.match(error.message, /^DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: /);
+  assert.ok(error.message.includes(image));
+  const described = describeCliError(error, ["code:run:audit"]);
+  assert.equal(described.code, "DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
+  assert.equal(described.fix, "nilo quality:runner:repair --apply");
+
+  const local = structuredClone(config);
+  local.execution.runners.docker.image = `sha256:${digest}`;
+  const built = await createDockerQualityRunner(local, { invoke: missing }).run(operation, "C:/workspace/project").catch((caught) => caught);
+  assert.match(built.message, /^DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: /);
+  assert.match(built.message, /quality:runner:configure/);
+  assert.doesNotMatch(built.message, /quality:runner:repair/);
 });
 
 test("binding ignora sólo artefactos runtime generados y conserva cambios de producto", async (t) => {

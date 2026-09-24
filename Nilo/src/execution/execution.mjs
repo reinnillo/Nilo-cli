@@ -554,6 +554,21 @@ async function prepareEphemeral(workspaceRoot, runner) {
   }
 }
 
+/**
+ * La imagen pineada no está en el host, casi siempre por una limpieza de Docker
+ * (#51). Se recupera la imagen y se repite el comando: firmar sin runner
+ * renunciaría al aislamiento por un problema que se arregla.
+ */
+function pinnedImageUnavailable(image) {
+  const recovery = image.includes("@")
+    ? "El propietario la vuelve a descargar, la misma referencia y sin tocar la configuración, con "
+      + "`nilo quality:runner:repair --apply`; después repite este comando."
+    : "Es el image id de un build local: el propietario la reconstruye y la registra con "
+      + "`nilo quality:runner:configure --image NOMBRE:TAG --apply`; después repite este comando.";
+  return new Error(`DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: la imagen ${image} del runner no está en este host `
+    + `(p. ej. tras un \`docker image prune\`). No es un fallo del candidato. ${recovery}`);
+}
+
 // Invocación representativa para leer las capacidades antes de tener operación.
 const CAPABILITY_PROBE = Object.freeze({ executable: "node", requested_executable: "node", args: [], cwd: ".", network_policy: "deny" });
 
@@ -583,7 +598,7 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
     if (regressed.length) throw new Error(`DOCKER-RUNNER-CAPABILITY-REGRESSION: ${regressed.sort().join(", ")}`);
     const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: workspaceRoot, shell: false });
     const imageId = inspected.stdout.trim();
-    if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw new Error("DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
+    if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw pinnedImageUnavailable(runner.image);
     // Defensa en profundidad: con el workspace confinado el host no cambia, y
     // si cambió (un mount mal declarado, alguien editando mientras corría) la
     // evidencia ya no habla de este candidato.
