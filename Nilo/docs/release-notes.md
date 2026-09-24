@@ -1,5 +1,33 @@
 # Notas de release
 
+## 5.14.4
+
+Resuelve #50: un `test_command` que necesita Docker real (por ejemplo, un e2e
+que lanza `docker compose`) no tenía una salida clara del runner aislado.
+
+- **Un subproceso que el runner no trae ya no cuenta como fallo del candidato
+  (#50).** Un test que lanzaba `docker` dentro del runner moría con
+  `spawn docker ENOENT`. No había diagnóstico, así que el fallo gastaba las
+  rondas y se escalaba al debugger. Ahora `spawn <exe> ENOENT` de un
+  executable del sistema produce `RUNNER-SUBPROCESS-MISSING` y bloquea como
+  `INFRASTRUCTURE`. Si es un runtime de contenedores (`docker`,
+  `docker-compose`, `podman`, `nerdctl`), la recomendación es firmar la
+  ejecución fuera del runner. Para cualquier otro executable, es registrar
+  una imagen que lo incluya. Un script del candidato que no existe sigue
+  siendo un fallo del candidato.
+- **La vía para una sola unit tiene nombre.** El runner aislado no da acceso a
+  ningún daemon de contenedores, y montar su socket daría control del host a
+  todas las auditorías del proyecto. Para certificar sólo ese candidato, el
+  propietario firma `! nilo owner:sign --id UNIT --without-runner`. La firma
+  queda ligada al candidato y al claim vivo, caduca, y la ejecución queda
+  `UNVERIFIED`. `code:run:audit` la usa sin flags adicionales.
+- `execution:approve --execution-class sensitive` sin conector ahora explica
+  que `operational` y `sensitive` son para operaciones sobre un conector
+  declarado, y nombra la vía local.
+- `owner:sign` sin `--without-runner` en un proyecto con Docker habilitado
+  añade `runner_note`: el runner aislado sigue mandando y esa firma no se usa
+  mientras conceda el carril aislado.
+
 ## 5.14.3
 
 Resuelve #49, un seguimiento de #47 y #48.
