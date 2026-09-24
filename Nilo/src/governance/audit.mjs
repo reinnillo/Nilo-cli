@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { candidate } from "#core/git";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { auditorCertificationWindow, infrastructureDebugCompleted, readHistory, recordHistory } from "#work/history";
+import { auditorCertificationWindow, infrastructureDebugCompleted, pendingCertification, readHistory, recordHistory } from "#work/history";
 import { RETIRED_ROLE_IDS } from "#agents/roles";
 import { codeRunDeliveries, readUnitCodeRun } from "#execution/code-run-candidate";
 import { getWorkItem } from "#work/work-items";
@@ -34,6 +34,22 @@ async function candidateExecution(root, id, history) {
   return event ? { agent_id: event.agent_id, run_id: event.run_id, source: "history", authors: [event.agent_id] } : null;
 }
 
+/**
+ * Por qué `audit:create` no puede firmar tras el PASS y quién sí (#52): la
+ * ventana es del auditor del PASS con su claim vivo, y el paso sale de la misma
+ * regla que `next`. Se importa en diferido: `next` llega a este módulo por
+ * `code-run`.
+ */
+async function closedWindow(root, id, auditorAgent) {
+  const { closingRoute, describeStep } = await import("#work/next");
+  const pending = await pendingCertification(root, id);
+  const reason = !pending.ok ? pending.detail
+    : pending.agent_id !== auditorAgent ? `la firma pendiente es del auditor que dio el PASS (${pending.agent_id})`
+      : `${auditorAgent} no tiene un claim vivo de auditor sobre la unit`;
+  return `${id} no espera auditoria: está en AWAITING_ORCHESTRATOR y la ventana de certificación está cerrada para `
+    + `${auditorAgent}: ${reason}. ${describeStep(await closingRoute({ project: root, id }))}`;
+}
+
 export async function createAuditReceipt({ project = ".", id, auditorAgent, verdict, runId, qualityPlan, evidence = [], head = "HEAD", reason = "" }) {
   assertString(auditorAgent, "auditor-agent");
   assertString(runId, "run-id");
@@ -46,6 +62,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   const certificationWindow = item.status !== "AWAITING_AUDIT"
     ? await auditorCertificationWindow(root, id, auditorAgent) : { ok: false };
   const certifyingPass = certificationWindow.ok;
+  if (item.status === "AWAITING_ORCHESTRATOR" && !certifyingPass) throw new Error(await closedWindow(root, id, auditorAgent));
   if (item.status !== "AWAITING_AUDIT" && !certifyingPass) throw new Error(`${id} no espera auditoria`);
   if (certifyingPass && verdict !== "PASS") {
     throw new Error(`AUDIT-CERTIFICATE-VERDICT-MISMATCH: el auditor ya dio PASS en el ciclo de código; el certificado sólo puede ser PASS, recibió ${verdict}`);

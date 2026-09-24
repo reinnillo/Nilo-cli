@@ -1506,6 +1506,28 @@ test("close:prepare sin recibo nombra por qué falta y el paso que lo consigue (
   const closer = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
   await assert.rejects(prepareClose({ project: data.root, id, claimId: closer.claim_id, owner: "owner" }),
     (value) => value.message.includes(`\`nilo close:prepare --id ${id} --claim-id ${closer.claim_id} --owner owner --audit-receipt ${receiptPath}\``));
+  // audit:create tampoco firma dos veces: nombra el recibo que ya existe.
+  await assert.rejects(createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-52-bis", qualityPlan: planPath }),
+    (value) => /^.* no espera auditoria: /.test(value.message) && value.message.includes(receiptPath));
+});
+
+// #52: el remedio que probó el orchestrator, audit:create, sólo respondía
+// "no espera auditoria" sin decir que la ventana es del auditor del PASS.
+test("audit:create fuera de la ventana dice por qué está cerrada y quién la abre (#52)", async (t) => {
+  const data = await fixture("ventana-cerrada-guiada"); t.after(data.cleanup);
+  const id = unidad().id;
+  await passSinCertificar(data, id);
+  await vencerClaim(data.root, id);
+  const orchestrator = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+  const certificar = (auditorAgent) => createAuditReceipt({ project: data.root, id, auditorAgent, verdict: "PASS", runId: "cert-52-v",
+    qualityPlan: ".Nilo/runtime/quality/plans/none.json" });
+
+  const propio = await certificar("aud-1").catch((value) => value);
+  assert.match(propio.message, new RegExp(`^${id} no espera auditoria: .*aud-1 no tiene un claim vivo de auditor`));
+  assert.ok(propio.message.includes(`\`nilo release --id ${id} --claim-id ${orchestrator.claim_id} --owner owner\``), propio.message);
+  assert.ok(propio.message.includes(`nilo claim --id ${id} --owner aud-1 --role auditor`), propio.message);
+  const ajeno = await certificar("aud-2").catch((value) => value);
+  assert.match(ajeno.message, /no espera auditoria: .*la firma pendiente es del auditor que dio el PASS \(aud-1\)/);
 });
 
 test("volver a firmar un PASS se rechaza si el candidato cambió o si el último evento no es ese PASS", async (t) => {
