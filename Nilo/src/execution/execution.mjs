@@ -599,13 +599,15 @@ async function prepareEphemeral(workspaceRoot, runner, remove = rm) {
  * (#51). Se recupera la imagen y se repite el comando: firmar sin runner
  * renunciaría al aislamiento por un problema que se arregla.
  */
-function pinnedImageUnavailable(image) {
+function pinnedImageUnavailable(image, scope) {
+  // La imagen de un ámbito (#54) se recupera nombrando ese ámbito.
+  const path = scope ? ` --path ${scope}` : "";
   const recovery = image.includes("@")
     ? "El propietario la vuelve a descargar, la misma referencia y sin tocar la configuración, con "
-      + "`nilo quality:runner:repair --apply`; después repite este comando."
+      + `\`nilo quality:runner:repair${path} --apply\`; después repite este comando.`
     : "Es el image id de un build local: el propietario la reconstruye y la registra con "
-      + "`nilo quality:runner:configure --image NOMBRE:TAG --apply`; después repite este comando.";
-  return new Error(`DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: la imagen ${image} del runner no está en este host `
+      + `\`nilo quality:runner:configure --image NOMBRE:TAG${path} --apply\`; después repite este comando.`;
+  return new Error(`DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: la imagen ${image} del runner${scope ? ` para ${scope}` : ""} no está en este host `
     + `(p. ej. tras un \`docker image prune\`). No es un fallo del candidato. ${recovery}`);
 }
 
@@ -682,7 +684,7 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
     if (regressed.length) throw new Error(`DOCKER-RUNNER-CAPABILITY-REGRESSION: ${regressed.sort().join(", ")}`);
     const inspected = await invoke(runner.executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: workspaceRoot, shell: false });
     const imageId = inspected.stdout.trim();
-    if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw pinnedImageUnavailable(runner.image);
+    if (inspected.exit_code !== 0 || !/^sha256:[a-f0-9]{64}$/i.test(imageId)) throw pinnedImageUnavailable(runner.image, runner.image_scope);
     // Defensa en profundidad: con el workspace confinado el host no cambia, y
     // si cambió (un mount mal declarado, alguien editando mientras corría) la
     // evidencia ya no habla de este candidato.
@@ -977,9 +979,19 @@ const DOCKER_CLIENT_ENVIRONMENT = Object.freeze(["HOME", "USERPROFILE", "DOCKER_
  * gate del propietario. Un image id sin repo sólo existe en la máquina que lo
  * construyó: no hay nada que descargar.
  */
-export async function repairDockerQualityRunner({ project = ".", apply = false, invoke = invokeDocker } = {}) {
+export async function repairDockerQualityRunner({ project = ".", paths = [], apply = false, invoke = invokeDocker } = {}) {
   const root = await resolveProject(project);
-  const runner = dockerConfig(await readHarnessConfig(root));
+  const configured = dockerConfig(await readHarnessConfig(root));
+  // Con --path, la imagen de ese ámbito (#54); sin él, la del proyecto.
+  if (paths.length > 1) throw new Error("DOCKER-IMAGE-SCOPE-UNKNOWN: quality:runner:repair repara un ámbito por vez");
+  const scope = paths.length ? projectRelativePath(paths[0]) : null;
+  const scoped = scope ? (configured.scoped_images ?? []).find((entry) => entry.path === scope) : null;
+  if (paths.length && !scoped) {
+    throw new Error(`DOCKER-IMAGE-SCOPE-UNKNOWN: no hay imagen registrada para ${paths[0]}; las registradas son `
+      + `${(configured.scoped_images ?? []).map((entry) => entry.path).join(", ") || "ninguna"}.`);
+  }
+  const runner = scoped ? { ...configured, image: scoped.image } : configured;
+  const path = scoped ? ` --path ${scoped.path}` : "";
   const executable = runner.executable ?? "docker";
   const inspect = () => invoke(executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: root, shell: false });
   const imageId = (inspected) => inspected.exit_code === 0 && /^sha256:[a-f0-9]{64}$/i.test(inspected.stdout.trim())
@@ -988,7 +1000,7 @@ export async function repairDockerQualityRunner({ project = ".", apply = false, 
   if (current) return { status: "present", image: runner.image, image_id: current };
   if (!runner.image.includes("@")) {
     throw new Error(`DOCKER-IMAGE-NOT-PULLABLE: ${runner.image} es el image id de un build local y no se puede descargar. `
-      + "Reconstruye la imagen (`docker build -t NOMBRE:TAG .`) y regístrala con `nilo quality:runner:configure --image NOMBRE:TAG --apply`.");
+      + `Reconstruye la imagen (\`docker build -t NOMBRE:TAG .\`) y regístrala con \`nilo quality:runner:configure --image NOMBRE:TAG${path} --apply\`.`);
   }
   const pull = `${executable} pull ${runner.image}`;
   if (!apply) return { status: "preview", image: runner.image, pull };

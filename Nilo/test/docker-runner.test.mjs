@@ -5,7 +5,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, wri
 import { basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding, repairDockerQualityRunner } from "#execution/execution";
+import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding, repairDockerQualityRunner, runnerConfigForUnit } from "#execution/execution";
 import { mountScopeDeficits } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { describeCliError } from "#cli/cli";
@@ -919,4 +919,41 @@ test("cada unit corre en la imagen del ámbito que contiene todo su write_set (#
   assert.deepEqual(images, { "U-PY": [python, "rrhh-service"], "U-MIXED": [node, null], "U-TOOLS": [tools, "rrhh-service/tools"], "U-NONE": [node, null] });
   // Sin unit, la del proyecto: doctor y next no hablan de ninguna.
   assert.equal((await configuredQualityRunner(root)).name, "docker");
+});
+
+test("la imagen ausente de un ámbito nombra su salida y repair --path la recupera (#54)", async (t) => {
+  const python = `python@sha256:${"b".repeat(64)}`;
+  const scoped = structuredClone(config);
+  scoped.execution.runners.docker.scoped_images = [{ path: "rrhh-service", image: python }];
+  const missing = async () => ({ exit_code: 1, stdout: "", stderr: "Error: No such image" });
+  const error = await createDockerQualityRunner(runnerConfigForUnit(scoped, ["rrhh-service/app/router.py"]), { invoke: missing })
+    .run(operation, "C:/workspace/project").catch((caught) => caught);
+  assert.match(error.message, /^DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: la imagen python@sha256:b+ del runner para rrhh-service /);
+  assert.equal(describeCliError(error, ["code:run:audit"]).fix, "nilo quality:runner:repair --path rrhh-service --apply");
+
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped repair" }));
+  const path = join(root, ".Nilo", "config.json");
+  const enabled = JSON.parse(await readFile(path, "utf8"));
+  enabled.execution.runners.docker = { ...enabled.execution.runners.docker, enabled: true, image: `node@sha256:${digest}`,
+    scoped_images: [{ path: "rrhh-service", image: python }] };
+  await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
+  const before = await readFile(path, "utf8");
+  const calls = [];
+  let present = false;
+  const invoke = async (executable, args) => {
+    calls.push(args);
+    const now = new Date().toISOString();
+    if (args[0] === "pull") { present = true; return { exit_code: 0, stdout: "", stderr: "", started_at: now, finished_at: now }; }
+    return present ? { exit_code: 0, stdout: `sha256:${"b".repeat(64)}\n`, stderr: "", started_at: now, finished_at: now }
+      : { exit_code: 1, stdout: "", stderr: "Error: No such image", started_at: now, finished_at: now };
+  };
+  const restored = await repairDockerQualityRunner({ project: root, paths: ["rrhh-service"], apply: true, invoke });
+  assert.equal(restored.status, "restored");
+  assert.equal(restored.image, python);
+  assert.deepEqual(calls.find((args) => args[0] === "pull"), ["pull", python]);
+  assert.equal(await readFile(path, "utf8"), before);
+  await assert.rejects(() => repairDockerQualityRunner({ project: root, paths: ["rrhh-web"], invoke }),
+    /^Error: DOCKER-IMAGE-SCOPE-UNKNOWN: no hay imagen registrada para rrhh-web; las registradas son rrhh-service\./);
 });
