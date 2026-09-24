@@ -41,9 +41,12 @@ una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
    el runtime no expone `Agent`/`spawn_agent`. `generic` sólo los declara con
    `--supports-subagents`.
 2. Crea la delegación con `nilo delegation:add`.
-3. La respuesta incluye `role_profile` y `launch_contract`. El contrato
-   declara el modelo, el esfuerzo, el launcher y los argumentos que deben
-   usarse para crear el subagente.
+3. La respuesta incluye `role_profile`, `launch_contract` y `launch_prompt`. El
+   contrato declara el modelo, el esfuerzo, el launcher y los argumentos que
+   deben usarse para crear el subagente; `launch_prompt` es su instrucción
+   exacta: empieza con `Eres el <rol> de la unit`, la marca con la que el
+   subagente ignora el adaptador del orchestrator, y nombra su prompt, su brief
+   y el objetivo.
 4. `thinking_policy` indica si el esfuerzo es ejecutable: `required` bloquea
    con `DELEGATION-MODEL-PROFILE-BLOCKED` cuando el runtime no puede cumplirlo;
    `advisory` se aplica sólo si el launcher lo expone y jamás bloquea por sí
