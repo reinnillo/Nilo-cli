@@ -1,5 +1,38 @@
 # Notas de release
 
+## 5.16.0
+
+Un proyecto con units en dos lenguajes corre cada una en la imagen de su ámbito.
+Viene de la issue #54. El runner Docker tenía una sola imagen por proyecto. En
+un monorepo con `rrhh-web` (Node) y `rrhh-service` (Python), la imagen era
+`node:20-slim`. Las units Python salían con `exit 127, exec: python3: executable
+file not found`, y la única salida era firmar cada una sin runner.
+
+- **Una imagen por directorio.** `nilo quality:runner:configure --image
+  python:3.12-slim --path rrhh-service --apply` la fija por digest, como la del
+  proyecto, y la guarda en `execution.runners.docker.scoped_images`. La imagen
+  del proyecto no cambia. Hace falta haberla registrado antes.
+- **Cada unit elige por su `write_set`.** Si todas sus rutas caen bajo un
+  ámbito, corre en la imagen de ese ámbito (con ámbitos anidados, gana el más
+  largo). Si no, corre en la del proyecto. La invocación, la verificación local
+  de la imagen, el reclamo de la copia efímera y el recibo usan esa imagen. El
+  recibo añade `image_scope`. Usuario, límites, mounts y scratch son los mismos
+  para todas.
+- **La recuperación nombra el ámbito.** Si falta la imagen de un ámbito,
+  `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` lo dice y propone
+  `quality:runner:repair --path RUTA --apply`, que la descarga sin tocar la
+  configuración.
+- **`configure` pregunta a la imagen correcta.** El aviso de executables
+  ausentes comprueba cada unit contra la imagen que va a usar, y nombra esa
+  imagen.
+- **El diagnóstico no pisa la imagen del proyecto.** Los comandos que propone
+  para una unit con imagen de ámbito llevan su `--path`. Sin `--path`,
+  registrar un scratch habría reemplazado la imagen del proyecto. Ante un
+  intérprete ausente, si el `write_set` de la unit está en un solo directorio,
+  el diagnóstico ofrece darle a ese directorio su propia imagen.
+
+Sin `scoped_images`, todo funciona como antes.
+
 ## 5.15.2
 
 La copia efímera se borra aunque el contenedor haya escrito como otro uid.
