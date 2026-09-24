@@ -10,6 +10,7 @@ import { listClaims, releaseClaim } from "#work/claims";
 import { verifyAuditReceipt } from "#governance/audit";
 import { recordHistory } from "#work/history";
 import { generateCurrent } from "#work/handoff";
+import { closingRoute, describeStep } from "#work/next";
 import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
 import { verifyRequiredRoles } from "#agents/role-requirements";
@@ -79,8 +80,11 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   // de auditoría la liga al candidato exacto y evita cerrar con evidencia de
   // otra ronda. Las units no-code conservan su exención cuando no producen
   // candidato auditable.
+  // El rechazo dice qué paso consigue el recibo (#52): la firma es del auditor
+  // que dio el PASS, no de quien tiene el claim del orchestrator.
   if ((item.kind === "code" || ["high", "critical", "l5"].includes(item.risk)) && auditable && !auditReceipt) {
-    throw new Error(`Riesgo ${item.risk} requiere audit receipt PASS`);
+    throw new Error(`CLOSE-AUDIT-RECEIPT-REQUIRED: ${id} (kind ${item.kind ?? "sin kind"}, riesgo ${item.risk}) requiere audit receipt PASS `
+      + `y no se pasó --audit-receipt. ${describeStep(await closingRoute({ project: root, id }))}`);
   }
   // Un recibo pasado explícitamente se verifica y se adjunta siempre, aunque la
   // unit no lo exija: descartarlo en silencio dejaba una propuesta que decía

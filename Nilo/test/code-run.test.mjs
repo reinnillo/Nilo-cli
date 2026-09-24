@@ -32,6 +32,7 @@ import { VERSION } from "#core/version";
 import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
 import { decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { describeCliError } from "#cli/cli";
 
 // El perfil del propietario de esta máquina no entra en la prueba: sin clave ni
 // firma, next y el carril local se comportan como en un proyecto sin perfil.
@@ -1471,6 +1472,40 @@ test("tras un PASS sin recibo, el mismo auditor vuelve a reclamar y la unit lleg
   const closed = await closeProject({ project: data.root, proposal: prepared.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
   assert.equal(closed.applied, true, closed.errors.join("\n"));
   assert.equal((await getWorkItem(data.root, id)).item.status, "DONE");
+});
+
+// #52: el orchestrator reclamó una unit con el PASS sin certificar y close:prepare
+// sólo decía que faltaba el recibo; nada le decía que la firma era de aud-1.
+test("close:prepare sin recibo nombra por qué falta y el paso que lo consigue (#52)", async (t) => {
+  const data = await fixture("cierre-sin-recibo-guiado"); t.after(data.cleanup);
+  const id = unidad().id;
+  const base = await passSinCertificar(data, id);
+  await vencerClaim(data.root, id);
+  const orchestrator = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+
+  const error = await prepareClose({ project: data.root, id, claimId: orchestrator.claim_id, owner: "owner" }).catch((value) => value);
+  assert.match(error.message, /^CLOSE-AUDIT-RECEIPT-REQUIRED: .*\(kind code, riesgo \w+\) requiere audit receipt PASS/);
+  assert.match(error.message, /PENDING \(CERTIFICATION-CANDIDATE-UNCOMMITTED\)/, "dice por qué la certificación automática no emitió el recibo");
+  assert.match(error.message, new RegExp(`nilo claim --id ${id} --owner aud-1 --role auditor`));
+  const report = describeCliError(error, ["close:prepare"]);
+  assert.equal(report.class, "gate");
+  assert.equal(report.fix, `nilo release --id ${id} --claim-id ${orchestrator.claim_id} --owner owner`);
+
+  // Con el recibo ya emitido, el paso es pasarlo, no volver a certificar.
+  await releaseClaim({ project: data.root, id, claimId: orchestrator.claim_id, owner: "owner" });
+  const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  const plan = await buildQualityPlan({ project: data.root, id, base });
+  const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
+    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
+  await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-52",
+    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+  const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-52", qualityPlan: planPath });
+  const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-1" });
+  const closer = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+  await assert.rejects(prepareClose({ project: data.root, id, claimId: closer.claim_id, owner: "owner" }),
+    (value) => value.message.includes(`\`nilo close:prepare --id ${id} --claim-id ${closer.claim_id} --owner owner --audit-receipt ${receiptPath}\``));
 });
 
 test("volver a firmar un PASS se rechaza si el candidato cambió o si el último evento no es ese PASS", async (t) => {

@@ -391,13 +391,13 @@ function closingStep(item, run, claim, certification) {
     }
     if (live) {
       return releaseFor(unitId, claim, pending.agent_id, `la certificación del PASS de ${pending.agent_id} quedó pendiente y el claim vivo `
-        + `de ${claim.role} la bloquea; después: nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor`);
+        + `de ${claim.role} la bloquea; después: nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor${stalled}`);
     }
     return { do: `Reclamar la unit como el auditor ${pending.agent_id} para certificar su PASS`,
       command: `nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor`,
       why: `la certificación quedó pendiente: ${pending.agent_id} dio PASS en code:run:audit y close exige el audit receipt, `
         + "que sólo firma ese mismo auditor; su claim ya no está vivo, así que vuelve a reclamar con el mismo agent_id y, "
-        + "con ese claim: nilo quality:plan, nilo quality:approve, nilo quality:run y nilo audit:create" };
+        + `con ese claim: nilo quality:plan, nilo quality:approve, nilo quality:run y nilo audit:create${stalled}` };
   }
   // #41: un debug-complete fuera del carril INFRASTRUCTURE no deja firma posible.
   if (uncertifiable?.ok) {
@@ -533,6 +533,29 @@ async function certificationFor(root, item, run, history) {
     infra: run?.state === "COMPLETED" && await infrastructureDebugCompleted(root, item.id),
     uncertifiable: run ? await uncertifiableCompletion(root, run, item) : { ok: false },
     required: requiresCertification(item) && producedCandidate(history, run) };
+}
+
+/**
+ * El paso que saca una unit de AWAITING_ORCHESTRATOR, con la regla de `next`.
+ *
+ * `close:prepare` y `audit:create` lo citan cuando rechazan (#52): antes sólo
+ * decían que faltaba el recibo o que la unit no esperaba auditoría, y quien
+ * tenía el claim del orchestrator no veía que la firma era del auditor del PASS.
+ */
+export async function closingRoute({ project = ".", id } = {}) {
+  const root = await resolveProject(project);
+  const item = (await listWorkItems(root)).find((entry) => entry.id === id);
+  if (item?.status !== "AWAITING_ORCHESTRATOR") return null;
+  const run = await readCodeRun(root, id).catch(() => null);
+  const claim = claimFor(await listClaims(root), id);
+  const step = closingStep(item, run, claim, await certificationFor(root, item, run, await readHistory(root, id)))
+    ?? noPathToDone(item, run, claim).step;
+  return withKnownValues(step, claim, await listDelegations(root).catch(() => []), id);
+}
+
+/** El paso de `closingRoute` como cola de un mensaje de error. */
+export function describeStep(step) {
+  return step ? `Siguiente paso: ${step.do}: \`${step.command}\` — ${step.why}` : "Consulta `nilo next`";
 }
 
 /**
