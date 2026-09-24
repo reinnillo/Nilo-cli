@@ -91,7 +91,8 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   // "sin candidato auditable" para una unit que sí tuvo auditoría (#46).
   if (auditReceipt) {
     const result = await verifyAuditReceipt(root, auditReceipt, { id });
-    if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}`);
+    // Un recibo que ya no verifica puede tener otra salida (#55): se cita la de `next`.
+    if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}. ${describeStep(await closingRoute({ project: root, id }))}`);
     if (result.receipt.body.verdict !== "PASS") throw new Error(`Audit verdict no es PASS: ${result.receipt.body.verdict}`);
     audit = { path: safeRelativePath(auditReceipt), body_sha256: result.receipt.body_sha256 };
     isolation = result.receipt.body.execution_isolation ?? null;

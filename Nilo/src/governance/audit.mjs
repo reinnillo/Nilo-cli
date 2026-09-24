@@ -178,7 +178,10 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
   const actual = candidate(root, head);
   if (receipt.body.candidate.commit_sha !== actual.commit_sha || receipt.body.candidate.tree_sha !== actual.tree_sha) errors.push("candidato Git cambió después de la auditoría");
   const plan = underRoot(root, receipt.body.quality_plan.path);
-  if (!(await exists(plan)) || sha256(await readFile(plan)) !== receipt.body.quality_plan.sha256) errors.push("quality plan ausente o modificado");
+  if (!(await exists(plan)) || sha256(await readFile(plan)) !== receipt.body.quality_plan.sha256) {
+    errors.push(`quality plan ausente o modificado: ${receipt.body.quality_plan.path} ya no tiene el sha256 que fijó el recibo `
+      + "(se borró o se reescribió después de la auditoría); el auditor del PASS vuelve a certificar el mismo candidato");
+  }
   const planValue = await exists(plan) ? await readJson(plan) : null;
   const diffRoot = receipt.body.diff_project?.root ?? planValue?.diff_project?.root ?? root;
   const diffActual = candidate(diffRoot, head);

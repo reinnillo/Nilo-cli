@@ -2667,8 +2667,12 @@ test("code:run:reopen sólo reabre el COMPLETED que no deja certificar, y rechaz
   const { id: reciboId } = await completadoIncertificable(recibo);
   const audits = join(harnessPaths(recibo.root).runtime, "audits", reciboId);
   await mkdir(audits, { recursive: true });
+  // Un recibo cuenta como emitido mientras su plan conserve los bytes que fijó (#55).
+  const planPrevio = `.Nilo/runtime/quality/plans/${reciboId}.json`;
+  await mkdir(join(recibo.root, ".Nilo", "runtime", "quality", "plans"), { recursive: true });
+  await writeFile(join(recibo.root, planPrevio), "{}\n", "utf8");
   await writeFile(join(audits, "previo.json"), JSON.stringify({ body: { work_item_id: reciboId, verdict: "PASS", run_id: "previo",
-    created_at: new Date().toISOString() } }), "utf8");
+    quality_plan: { path: planPrevio, sha256: sha256("{}\n") }, created_at: new Date().toISOString() } }), "utf8");
   assert.match(await reabrir(recibo, reciboId), /^CODE-RUN-REOPEN-NOT-APPLICABLE: .*ya tiene un audit receipt PASS/);
 
   const ajeno = await fixture("reopen-claim-ajeno"); t.after(ajeno.cleanup);
@@ -2920,4 +2924,60 @@ test("con el recibo emitido, quality:plan devuelve el plan fijado y no acepta ot
     return true;
   });
   assert.equal(await readFile(planFile, "utf8"), bytes, "el rechazo no escribe");
+});
+
+// #55: con el plan ya sobrescrito (lo que dejaba 5.15.1), el recibo no cerraba
+// y tampoco dejaba firmar otro: CERTIFICATION-RECEIPT-ISSUED y ventana cerrada.
+test("un recibo cuyo plan se reescribió deja que el auditor del PASS vuelva a certificar, y la unit llega a DONE (#55)", async (t) => {
+  const data = await fixture("plan-reescrito"); t.after(data.cleanup);
+  const { runnerOptions } = await habilitarRunnerFalso(data.root);
+  await validacionesDeAceptacion(data.root);
+  const documento = await entregaCommiteada(data);
+  const id = documento.unit_id;
+  const actor = await auditorConWriteSet(data.root, id);
+  const certificacion = (await rawAuditRound({ project: data.root, id, agentId: "aud-1", ...actor, checkResults: [aprobado()], runnerOptions }))
+    .rounds.at(-1).audit.certification;
+  assert.equal(certificacion.status, "CERTIFIED", JSON.stringify(certificacion));
+  const planFile = join(data.root, certificacion.quality_plan);
+  const plan = JSON.parse(await readFile(planFile, "utf8"));
+  await writeFile(planFile, JSON.stringify({ ...plan, validation_budget: { ...plan.validation_budget, sample_size: 99 } }, null, 2), "utf8");
+
+  const orquestador = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+  await assert.rejects(prepareClose({ project: data.root, id, claimId: orquestador.claim_id, owner: "owner", auditReceipt: certificacion.receipt }),
+    (error) => {
+      assert.match(error.message, /quality plan ausente o modificado/);
+      assert.ok(error.message.includes(certificacion.quality_plan), error.message);
+      assert.ok(error.message.includes(`nilo claim --id ${id} --owner aud-1 --role auditor`), error.message);
+      return true;
+    });
+  await releaseClaim({ project: data.root, id, claimId: orquestador.claim_id, owner: "owner" });
+  assert.equal((await nextAction({ project: data.root })).next.command, `nilo claim --id ${id} --owner aud-1 --role auditor`);
+
+  // La ventana sigue exigiendo el mismo candidato que juzgó el PASS.
+  const original = await readFile(join(data.root, "src", "feature1.mjs"), "utf8");
+  await writeFile(join(data.root, "src", "feature1.mjs"), "export const x = 2;\n", "utf8");
+  await assert.rejects(claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 }), /^Error: CERTIFICATION-CANDIDATE-CHANGED: /);
+  await writeFile(join(data.root, "src", "feature1.mjs"), original, "utf8");
+
+  await assert.rejects(claimWorkItem({ project: data.root, id, owner: "aud-2", role: "auditor", ttlSeconds: 900 }), /^Error: CERTIFICATION-OTHER-AUDITOR: /);
+  const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  const nuevo = await buildQualityPlan({ project: data.root, id, base: plan.base_sha });
+  assert.equal(nuevo.pinned_by, undefined, "un plan que ya no coincide con el recibo no está fijado");
+  const planPath = certificacion.quality_plan;
+  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
+    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
+  await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "recert-55",
+    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+  const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "recert-55", qualityPlan: planPath });
+  assert.equal(receipt.receipt.body.certification_source, "code-run-audit-pass");
+  const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");
+  await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-1" });
+
+  const cierre = await claimWorkItem({ project: data.root, id, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
+  assert.equal((await nextAction({ project: data.root })).next.command,
+    `nilo close:prepare --id ${id} --claim-id ${cierre.claim_id} --owner owner --audit-receipt ${receiptPath}`);
+  const preparado = await prepareClose({ project: data.root, id, claimId: cierre.claim_id, owner: "owner", auditReceipt: receiptPath });
+  const cerrado = await closeProject({ project: data.root, proposal: preparado.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
+  assert.equal(cerrado.applied, true, cerrado.errors.join("\n"));
+  assert.equal((await getWorkItem(data.root, id)).item.status, "DONE");
 });

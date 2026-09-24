@@ -271,11 +271,16 @@ export async function pinningReceipt(root, id, planPath) {
   return null;
 }
 
-/** Recibo PASS emitido para ese PASS: el mismo acto (run_id) o posterior a él. */
+/**
+ * Recibo PASS emitido para ese PASS: el mismo acto (run_id) o posterior a él.
+ * Uno cuyo plan ya no coincide no cuenta: `close` lo rechaza, y darlo por
+ * emitido cerraba la única ventana que permite firmar otro (#55).
+ */
 export async function passReceiptFor(root, id, pass) {
   if (!pass) return null;
   for (const { body, path } of await passReceipts(root, id)) {
-    if (body.run_id === pass.run_id || Date.parse(body.created_at) >= Date.parse(pass.recorded_at)) return path;
+    if (body.run_id !== pass.run_id && !(Date.parse(body.created_at) >= Date.parse(pass.recorded_at))) continue;
+    if (await receiptPlanHolds(root, body)) return path;
   }
   return null;
 }
