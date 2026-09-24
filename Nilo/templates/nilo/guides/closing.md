@@ -12,3 +12,6 @@
   `generate`, `context:build`, `knowledge:doctor` y `validate`. Si falta un gate, reporta el bloqueo exacto.
 - `CLOSE-AUDIT-RECEIPT-REQUIRED` trae el paso que consigue el recibo: síguelo. El recibo lo firma sólo el auditor
   que dio el PASS, con su claim; no lo intentes con `nilo audit:create` desde el claim del orchestrator.
+- El recibo fija el Quality Plan por sha256: con el recibo emitido, `quality:plan` devuelve ese plan (`pinned_by`)
+  y no lo reescribe. Si el recibo falla con `quality plan ausente o modificado`, sigue el paso del error: el
+  auditor del PASS vuelve a certificar el mismo candidato con un `run-id` nuevo.
