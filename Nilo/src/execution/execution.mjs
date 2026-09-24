@@ -219,6 +219,34 @@ function dockerConfig(config) {
   return value;
 }
 
+// La parte literal de una entrada del write_set: `rrhh-service/**` → `rrhh-service`.
+function literalPrefix(entry) {
+  const literal = [];
+  for (const part of String(entry).replaceAll("\\", "/").split("/")) {
+    if (/[*?[\]{}!]/.test(part)) break;
+    if (part && part !== ".") literal.push(part);
+  }
+  return literal.join("/");
+}
+
+/**
+ * La config del runner con la imagen que corresponde a la unit (#54): la del
+ * ámbito más largo que contiene todo su write_set o, si ninguno, la del
+ * proyecto. Sustituir `image` hace que la invocación, el inspect, el reclamo de
+ * la copia efímera y el recibo usen la misma sin otra ruta de código.
+ */
+export function runnerConfigForUnit(config, writeSet) {
+  const docker = config?.execution?.runners?.docker;
+  const prefixes = (writeSet ?? []).map(literalPrefix);
+  const within = (path, scope) => path === scope || path.startsWith(`${scope}/`);
+  const scoped = prefixes.length ? (docker?.scoped_images ?? [])
+    .filter((entry) => prefixes.every((path) => within(path, entry.path)))
+    .sort((left, right) => right.path.length - left.path.length)[0] : null;
+  if (!scoped) return config;
+  return { ...config, execution: { ...config.execution, runners: { ...config.execution.runners,
+    docker: { ...docker, image: scoped.image, image_scope: scoped.path } } } };
+}
+
 // Ruta relativa dentro del proyecto, sin . ni .., con / y sin barra final; o
 // null si no lo es.
 function projectRelativePath(entry) {
@@ -668,7 +696,7 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
     const mounts = mountsOf(invocation.args);
     const tmpfs = invocation.args.flatMap((flag, index) => flag === "--tmpfs" ? [invocation.args[index + 1].split(":")[0]] : []);
     return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
-      image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true,
+      image_scope: runner.image_scope ?? null, image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true,
       // Lo que esta invocación hizo, no un valor fijo.
       workspace_read_only: mounts.find((mount) => mount.dst === "/workspace")?.readonly === true,
       scratch_paths: tmpfs.filter(underWorkspace), scratch_skipped: scratch.skipped,
@@ -694,11 +722,15 @@ export async function selectExecutionRunner(project, { workItemId, owner, runner
     const signed = await currentOwnerGrant(project, workItemId, owner).catch(() => null);
     if (signed?.envelope?.grant?.runner === "local") return null;
   }
-  return configuredQualityRunner(project, runnerName ?? undefined, runnerOptions);
+  return configuredQualityRunner(project, runnerName ?? undefined, { ...runnerOptions, workItemId });
 }
 
-export async function configuredQualityRunner(project, name, options = {}) {
-  const config = await readHarnessConfig(project);
+// Con `workItemId`, el runner usa la imagen del ámbito de esa unit (#54).
+export async function configuredQualityRunner(project, name, { workItemId, ...options } = {}) {
+  const read = await readHarnessConfig(project);
+  const config = workItemId && read?.execution?.runners?.docker?.scoped_images?.length
+    ? runnerConfigForUnit(read, (await getWorkItem(project, workItemId).catch(() => ({ item: null }))).item?.write_set)
+    : read;
   // Un proyecto que ya habilitó un runner Docker con imagen inmutable no debe
   // depender de que cada agente recuerde una flag opcional. La selección sigue
   // siendo opt-in: si Docker no está habilitado, no se intenta ejecutar nada
@@ -1248,10 +1280,13 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
   // hacían, así que una unit con aislamiento configurado moría igualmente en
   // EXTERNAL-AUTHORITY-REQUIRED. Resolverlo aquí cubre a todos los llamantes; un
   // `runner` explícito —incluido `null`— sigue mandando, que es lo que permite a
-  // las pruebas ejercitar el carril sin aislamiento.
-  const selected = runner === undefined ? await configuredQualityRunner(root, undefined, runnerOptions) : runner;
+  // las pruebas ejercitar el carril sin aislamiento. La proposal va antes: su
+  // unit decide la imagen (#54).
   const proposalValue = await readJson(await confinedPath(root, safeRelativePath(proposal, "proposal")));
   verifyProposalHash(proposalValue);
+  const selected = runner === undefined
+    ? await configuredQualityRunner(root, undefined, { ...runnerOptions, workItemId: proposalValue.work_item_id })
+    : runner;
   if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
   if (proposalValue.project !== root) throw new Error("EXECUTION-PROJECT-MISMATCH");
   // Las credenciales del lease se cargan en una copia: la proposal firmada no

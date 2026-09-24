@@ -886,3 +886,37 @@ test("configurar --path registra la imagen de un ámbito y conserva la del proye
   broken.execution.runners.docker.scoped_images = [{ path: "rrhh-service", image: "python:3.12-slim" }];
   assert.throws(() => createDockerQualityRunner(broken), /DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST: rrhh-service/);
 });
+
+test("cada unit corre en la imagen del ámbito que contiene todo su write_set (#54)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-run-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped run" }));
+  const path = join(root, ".Nilo", "config.json");
+  const enabled = JSON.parse(await readFile(path, "utf8"));
+  const node = `node@sha256:${digest}`; const python = `python@sha256:${"b".repeat(64)}`; const tools = `tools@sha256:${"c".repeat(64)}`;
+  enabled.execution.runners.docker = { ...enabled.execution.runners.docker, enabled: true, image: node,
+    scoped_images: [{ path: "rrhh-service", image: python }, { path: "rrhh-service/tools", image: tools }] };
+  await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
+  const units = { "U-PY": ["rrhh-service/app/router.py", "rrhh-service/tests/**"], "U-MIXED": ["rrhh-web/src/app.ts", "rrhh-service/app/router.py"],
+    "U-TOOLS": ["rrhh-service/tools/gen.py"], "U-NONE": [] };
+  for (const [id, writeSet] of Object.entries(units)) {
+    await addAuthorizedWorkItem({ project: root, id, goal: `Unit ${id} del monorepo`, risk: "low", acceptance: ["pasa"], tests: ["node --test"], writeSet });
+  }
+  const images = {};
+  for (const id of Object.keys(units)) {
+    const calls = [];
+    const runner = await configuredQualityRunner(root, undefined, { workItemId: id, invoke: async (executable, args) => {
+      calls.push(args);
+      const now = new Date().toISOString();
+      return { exit_code: 0, stdout: args[0] === "image" ? `sha256:${digest}\n` : "ok", stderr: "", started_at: now, finished_at: now };
+    } });
+    const result = await runner.run({ ...operation, cwd: "." }, root);
+    const run = calls.find((args) => args[0] === "run");
+    assert.equal(calls[0].at(-1), result.enforcement.image);
+    assert.equal(run[run.indexOf("--entrypoint") + 2], result.enforcement.image);
+    images[id] = [result.enforcement.image, result.enforcement.image_scope];
+  }
+  assert.deepEqual(images, { "U-PY": [python, "rrhh-service"], "U-MIXED": [node, null], "U-TOOLS": [tools, "rrhh-service/tools"], "U-NONE": [node, null] });
+  // Sin unit, la del proyecto: doctor y next no hablan de ninguna.
+  assert.equal((await configuredQualityRunner(root)).name, "docker");
+});
