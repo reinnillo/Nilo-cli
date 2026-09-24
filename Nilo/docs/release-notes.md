@@ -1,5 +1,27 @@
 # Notas de release
 
+## 5.16.2
+
+`owner:sign` cubre el Quality Plan del candidato aunque la ronda no cambiara
+archivos, y dice por qué cuando no puede. Viene de la issue #56. El candidato ya
+estaba commiteado al abrir el run, y el developer entregó una ronda de sólo
+confirmación. El run registró HEAD como base, `owner:sign` reconstruyó el plan
+sin diff, el error se perdió y la firma cubrió sólo la aceptación. Después
+`quality:run` falló con `GRANT-OPERATION-MISMATCH`, y volver a firmar daba lo
+mismo.
+
+- **La firma usa el plan que se va a ejecutar.** Si el Quality Plan persistido
+  está READY y mide el candidato actual, `owner:sign` firma sus validaciones en
+  lugar de reconstruirlo. Tras una ronda sin cambios basta con generar el plan
+  con la base real (`nilo quality:plan --id UNIT --base SHA`) y firmar. Nilo no
+  deduce esa base desde el commit padre: el candidato puede abarcar varios
+  commits y el padre puede traer cambios ajenos.
+- **La salida dice la causa.** Si la firma no cubre las validaciones,
+  `quality_plan_status` dice por qué: `CANDIDATE-UNCOMMITTED`, `BASE-UNKNOWN`,
+  `PLAN-FAILED` (con `quality_plan_error`) o el estado del plan. La `note` da el
+  remedio de esa causa en lugar de pedir siempre commitear el candidato.
+  `UNAVAILABLE` ya no aparece.
+
 ## 5.16.1
 
 Un plan de calidad ya certificado no se reescribe, y un recibo roto por el plan
