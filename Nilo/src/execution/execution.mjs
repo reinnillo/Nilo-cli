@@ -838,6 +838,8 @@ async function normalizeExtraMounts(root, entries = []) {
  * saber: `resolved: null`, y se dice.
  */
 async function imageExecutables(root, docker, invoke) {
+  // Cada unit se pregunta a la imagen que va a usar: la de su ámbito o la del
+  // proyecto (#54). La clave une imagen y executable sin ambigüedad.
   const units = new Map();
   for (const item of await listWorkItems(root)) {
     if (item.status === "DONE") continue;
@@ -845,25 +847,27 @@ async function imageExecutables(root, docker, invoke) {
     if (!command) continue;
     let executable;
     try { executable = containerExecutable({ requested_executable: parseCommand(command).executable }); } catch { continue; }
-    units.set(executable, [...(units.get(executable) ?? []), item.id]);
+    const { image } = runnerConfigForUnit({ execution: { runners: { docker } } }, item.write_set).execution.runners.docker;
+    const key = `${image}\0${executable}`;
+    units.set(key, { executable, image, units: [...(units.get(key)?.units ?? []), item.id] });
   }
   const results = [];
-  for (const [executable, ids] of [...units].sort(([left], [right]) => left.localeCompare(right))) {
+  for (const entry of [...units.values()].sort((left, right) => left.executable.localeCompare(right.executable) || left.image.localeCompare(right.image))) {
     const probe = await invoke(docker.executable ?? "docker", ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
-      "--security-opt", "no-new-privileges", "--user", docker.user, "--entrypoint", "sh", docker.image,
-      "-c", "command -v \"$1\"", "sh", executable], {});
+      "--security-opt", "no-new-privileges", "--user", docker.user, "--entrypoint", "sh", entry.image,
+      "-c", "command -v \"$1\"", "sh", entry.executable], {});
     // `command -v` sale con 1 si no lo encuentra; cualquier otra cosa (sin sh,
     // un error de Docker) deja la pregunta sin respuesta.
-    results.push({ executable, units: ids, resolved: probe.exit_code === 0 ? true : probe.exit_code === 1 ? false : null });
+    results.push({ ...entry, resolved: probe.exit_code === 0 ? true : probe.exit_code === 1 ? false : null });
   }
   return results;
 }
 
 function executableWarnings(executables) {
   return executables.filter((entry) => entry.resolved !== true).map((entry) => entry.resolved === false
-    ? `DOCKER-IMAGE-EXECUTABLE-MISSING: la imagen no trae ${entry.executable}, que declaran ${entry.units.join(", ")}; `
-      + "su aceptación fallará en el runner. Registra una imagen que lo incluya."
-    : `DOCKER-IMAGE-EXECUTABLE-UNVERIFIED: no se pudo comprobar ${entry.executable} (${entry.units.join(", ")}) en la imagen; `
+    ? `DOCKER-IMAGE-EXECUTABLE-MISSING: la imagen ${entry.image} no trae ${entry.executable}, que declaran ${entry.units.join(", ")}; `
+      + "su aceptación fallará en el runner. Registra una imagen que lo incluya (con --path RUTA si es sólo para un directorio)."
+    : `DOCKER-IMAGE-EXECUTABLE-UNVERIFIED: no se pudo comprobar ${entry.executable} (${entry.units.join(", ")}) en la imagen ${entry.image}; `
       + "sin sh en ella no hay forma de preguntarlo.");
 }
 

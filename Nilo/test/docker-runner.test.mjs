@@ -842,8 +842,8 @@ test("configurar avisa si la imagen no trae el executable que declaran las units
     return { exit_code: answer, stdout: answer === 0 ? "/usr/local/bin/bun\n" : "", stderr: "", started_at: now, finished_at: now };
   };
   const missing = await configureDockerQualityRunner({ project: root, image: `node@sha256:${digest}`, invoke: invoke(1) });
-  assert.deepEqual(missing.verification.executables, [{ executable: "bun", units: [unit.id], resolved: false }]);
-  assert.match(missing.warnings[0], /^DOCKER-IMAGE-EXECUTABLE-MISSING: la imagen no trae bun, que declaran RE-ORG-MENSAJE-DILUCION-001/);
+  assert.deepEqual(missing.verification.executables, [{ executable: "bun", image: `node@sha256:${digest}`, units: [unit.id], resolved: false }]);
+  assert.match(missing.warnings[0], /^DOCKER-IMAGE-EXECUTABLE-MISSING: la imagen node@sha256:a+ no trae bun, que declaran RE-ORG-MENSAJE-DILUCION-001/);
   // Se pregunta aislado y con el nombre como argumento, nunca dentro del script.
   const probe = probes[0];
   assert.deepEqual(probe.slice(probe.indexOf("--entrypoint"), probe.indexOf("--entrypoint") + 2), ["--entrypoint", "sh"]);
@@ -956,4 +956,35 @@ test("la imagen ausente de un ámbito nombra su salida y repair --path la recupe
   assert.equal(await readFile(path, "utf8"), before);
   await assert.rejects(() => repairDockerQualityRunner({ project: root, paths: ["rrhh-web"], invoke }),
     /^Error: DOCKER-IMAGE-SCOPE-UNKNOWN: no hay imagen registrada para rrhh-web; las registradas son rrhh-service\./);
+});
+
+test("configurar pregunta cada executable a la imagen que usará su unit (#54)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-exec-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped executables" }));
+  const unit = { id: "MCR-F07-S01-B01-U19", title: "Calculo de comisiones",
+    objective: { outcome: "El router calcula las comisiones", non_goals: ["Tocar el frontend"] },
+    scope: { read_paths: ["rrhh-service/**"], write_paths: ["rrhh-service/app/commissions/router.py", "rrhh-service/tests/test_commission_calculos.py"],
+      forbidden_paths: [], max_files_changed: 2 },
+    contract: { inputs: ["Las ventas"], outputs: ["La comision"], invariants: ["No cambia la API"], edge_cases: ["Ventas cero"] },
+    implementation_guidance: { required: ["Usar el router existente"], forbidden: ["Dependencias nuevas"], references: ["rrhh-service/app"] },
+    acceptance: { checks: ["La comision se calcula"], test_command: "python3 -m unittest discover -s rrhh-service/tests" } };
+  await addAuthorizedWorkItem({ project: root, id: unit.id, goal: "Calcular las comisiones del backend Python", kind: "code", codeUnit: unit,
+    risk: "low", readSet: unit.scope.read_paths, writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
+    tests: [unit.acceptance.test_command], assignedRole: "developer" });
+  const python = "b".repeat(64);
+  const probes = [];
+  const invoke = (id) => async (executable, args) => {
+    const now = new Date().toISOString();
+    if (args[0] === "image") return { exit_code: 0, stdout: `sha256:${id}|\n`, stderr: "", started_at: now, finished_at: now };
+    const image = args[args.indexOf("--entrypoint") + 2];
+    probes.push(image);
+    return { exit_code: image === `sha256:${python}` ? 0 : 1, stdout: "", stderr: "", started_at: now, finished_at: now };
+  };
+  const node = await configureDockerQualityRunner({ project: root, image: "node:20-slim", apply: true, invoke: invoke(digest) });
+  assert.match(node.warnings[0], /^DOCKER-IMAGE-EXECUTABLE-MISSING: la imagen sha256:a+ no trae python3, que declaran MCR-F07-S01-B01-U19; .*--path RUTA/);
+  const scoped = await configureDockerQualityRunner({ project: root, image: "python:3.12-slim", paths: ["rrhh-service"], apply: true, invoke: invoke(python) });
+  assert.deepEqual(scoped.verification.executables, [{ executable: "python3", image: `sha256:${python}`, units: [unit.id], resolved: true }]);
+  assert.equal(scoped.warnings, undefined);
+  assert.deepEqual(probes, [`sha256:${digest}`, `sha256:${python}`]);
 });
