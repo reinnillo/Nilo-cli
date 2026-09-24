@@ -227,9 +227,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (!(await exists(sessionPath))) throw new Error(`Sesión inexistente: ${sessionId}`);
   const session = await readJson(sessionPath);
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
-  if (mode === "background" && !session.supports_subagents) {
-    throw new Error(`DELEGATION-BLOCKED provider=${session.provider} capability=subagents`);
-  }
+  if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session, { id, planningContext });
   if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
   const item = id === undefined ? null : (await getWorkItem(root, id)).item;
   if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
@@ -279,6 +277,22 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   await mkdir(paths.delegations, { recursive: true });
   await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
   return briefCommand ? { ...delegation, brief_command: briefCommand } : delegation;
+}
+
+/**
+ * El bloqueo sin salida se leía como una decisión del propietario. Con un
+ * proveedor que sí tiene lanzador, lo más probable es que la sesión se abriera
+ * mal: el error dice cómo reabrirla. Sin lanzador no hay nada que reabrir.
+ */
+function delegationBlocked(session, { id, planningContext }) {
+  const prefix = `DELEGATION-BLOCKED provider=${session.provider} capability=subagents`;
+  const launcher = delegationLaunchContract({ provider: session.provider }).launcher;
+  const unit = session.work_item_id ?? id;
+  const target = unit ? `--work-item-id ${unit}` : `--planning-context ${session.planning_context ?? planningContext}`;
+  const message = launcher
+    ? `${prefix}: esta sesión se abrió sin subagentes y ${session.provider} los crea con ${launcher}. Si tu runtime expone ${launcher}, la declaración está mal: abre otra sesión con \`nilo session:start --provider ${session.provider} ${target}\` y delega desde ella. No es una decisión del propietario.`
+    : `${prefix}: ${session.provider} no tiene lanzador de subagentes; hace falta un runtime que los cree. Informa el bloqueo en una línea: no es una decisión del propietario.`;
+  return Object.assign(new Error(message), { code: "DELEGATION-BLOCKED" });
 }
 
 /**

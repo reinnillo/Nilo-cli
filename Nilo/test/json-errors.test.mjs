@@ -87,6 +87,24 @@ test("EXTERNAL-AUTHORITY-REQUIRED sale como gate, con el comando que lo arregla"
   assert.equal(error.fix, "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply");
 });
 
+test("DELEGATION-BLOCKED trae el session:start que reabre la sesión cuando el proveedor tiene lanzador", async (t) => {
+  const data = await fixture("delegacion"); t.after(data.cleanup);
+  const delegar = (session) => data.json(["delegation:add", "--session-id", session, "--id", "UNIT-ERR", "--role", "developer",
+    "--agent-id", "dev", "--objective", "Implementar el cambio de la prueba", "--skill-decision", "none", "--skill-reason", "Sin capacidades extra"]);
+  assert.equal(data.run(["session:start", "--provider", "claude", "--session-id", "S-SIN", "--without-subagents"]).status, 0);
+  const claude = delegar("S-SIN").error;
+  assert.equal(claude.code, "DELEGATION-BLOCKED");
+  assert.match(claude.message, /^DELEGATION-BLOCKED provider=claude capability=subagents: .*session:start/);
+  assert.match(claude.message, /No es una decisión del propietario/);
+  assert.equal(claude.fix, "nilo session:start --provider claude --work-item-id UNIT-ERR");
+
+  assert.equal(data.run(["session:start", "--provider", "generic", "--session-id", "S-GENERIC"]).status, 0);
+  const generic = delegar("S-GENERIC").error;
+  assert.match(generic.message, /^DELEGATION-BLOCKED provider=generic capability=subagents: /);
+  assert.doesNotMatch(generic.message, /session:start/, "sin lanzador no hay sesión que reabrir");
+  assert.equal(generic.fix, null);
+});
+
 test("la clase se deriva del mensaje: infraestructura y el resto", () => {
   assert.equal(describeCliError(new Error("DOCKER-RUNNER-UNAVAILABLE: no se pudo ejecutar docker")).exit_code, EXIT_CODES.infrastructure);
   assert.equal(describeCliError(new Error("git rev-parse fallo: not a git repository")).exit_code, EXIT_CODES.infrastructure);
