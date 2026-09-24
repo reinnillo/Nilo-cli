@@ -212,7 +212,19 @@ function dockerConfig(config) {
   if (!value?.enabled) throw new Error("DOCKER-RUNNER-DISABLED");
   if (!IMMUTABLE_IMAGE.test(value.image ?? "")) throw new Error("DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST");
   if (value.user === "0:0") throw new Error("DOCKER-RUNNER-REQUIRES-NONROOT-USER");
+  for (const entry of value.scoped_images ?? []) {
+    if (projectRelativePath(entry?.path) !== entry?.path) throw new Error(`DOCKER-SCOPED-IMAGE-PATH-INVALID: ${entry?.path}`);
+    if (!IMMUTABLE_IMAGE.test(entry.image ?? "")) throw new Error(`DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST: ${entry.path}`);
+  }
   return value;
+}
+
+// Ruta relativa dentro del proyecto, sin . ni .., con / y sin barra final; o
+// null si no lo es.
+function projectRelativePath(entry) {
+  const path = typeof entry === "string" ? entry.trim().replaceAll("\\", "/").replace(/\/+$/, "") : "";
+  if (!path || isAbsolute(path) || /\0/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return null;
+  return path;
 }
 
 function containerExecutable(operation) {
@@ -831,13 +843,26 @@ function normalizeScratchPaths(entries = []) {
   if (!Array.isArray(entries)) throw new Error("DOCKER-SCRATCH-PATHS-INVALID");
   const normalized = new Set();
   for (const entry of entries) {
-    const path = typeof entry === "string" ? entry.trim().replaceAll("\\", "/").replace(/\/+$/, "") : "";
-    if (!path || isAbsolute(path) || /\0/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) {
-      throw new Error(`DOCKER-SCRATCH-PATH-INVALID: ${entry} debe ser una ruta relativa dentro del proyecto, sin . ni ..`);
-    }
+    const path = projectRelativePath(entry);
+    if (!path) throw new Error(`DOCKER-SCRATCH-PATH-INVALID: ${entry} debe ser una ruta relativa dentro del proyecto, sin . ni ..`);
     normalized.add(path);
   }
   return [...normalized].sort();
+}
+
+/**
+ * Imágenes por ámbito (#54): un proyecto con units en dos toolchains (Node en
+ * un directorio, Python en otro) sólo podía aislar uno. Cada `--path` apunta a
+ * la imagen ya pineada; reemplaza la de esa ruta y conserva las demás.
+ */
+function mergeScopedImages(current = [], paths = [], image) {
+  const merged = new Map((current ?? []).map((entry) => [entry.path, entry]));
+  for (const entry of paths) {
+    const path = projectRelativePath(entry);
+    if (!path) throw new Error(`DOCKER-SCOPED-IMAGE-PATH-INVALID: ${entry} debe ser una ruta relativa dentro del proyecto, sin . ni ..`);
+    merged.set(path, { path, image });
+  }
+  return [...merged.values()].sort((left, right) => left.path.localeCompare(right.path));
 }
 
 // Declarar un mount o un scratch no borra los que ya había: las recomendaciones
@@ -848,19 +873,26 @@ function mergeExtraMounts(current = [], requested = []) {
   return [...merged.values()];
 }
 
-export async function configureDockerQualityRunner({ project = ".", image, extraMounts, scratchPaths, apply = false, invoke = invokeDocker } = {}) {
+export async function configureDockerQualityRunner({ project = ".", image, paths = [], extraMounts, scratchPaths, apply = false, invoke = invokeDocker } = {}) {
   const root = await resolveProject(project);
   const config = await readHarnessConfig(root);
   const current = config?.execution?.runners?.docker ?? {};
+  // Sin imagen de proyecto, las units fuera de todo ámbito se quedarían sin runner.
+  if (paths?.length && !(current.enabled && IMMUTABLE_IMAGE.test(current.image ?? ""))) {
+    throw new Error("DOCKER-RUNNER-DEFAULT-IMAGE-REQUIRED: registra primero la imagen del proyecto con "
+      + "`nilo quality:runner:configure --image NOMBRE:TAG --apply`; --path añade la de un ámbito a esa.");
+  }
   // Antes esto sólo escribía una referencia: aceptaba una imagen inexistente y el
   // primer chequeo real ocurría al auditar, con el trabajo ya hecho.
   const resolved = await resolveImmutableImage(image, invoke);
   const mounts = await normalizeExtraMounts(root, mergeExtraMounts(current.extra_mounts, extraMounts));
   const scratch = normalizeScratchPaths([...(current.scratch_paths ?? []), ...(scratchPaths ?? [])]);
+  const scoped = paths?.length ? mergeScopedImages(current.scoped_images, paths, resolved.pinned) : current.scoped_images;
   const docker = {
     ...current,
     enabled: true,
-    image: resolved.pinned,
+    image: paths?.length ? current.image : resolved.pinned,
+    ...(scoped?.length ? { scoped_images: scoped } : {}),
     user: "65534:65534",
     workspace_read_only: true,
     rootfs_read_only: true,
@@ -885,7 +917,7 @@ export async function configureDockerQualityRunner({ project = ".", image, extra
   const result = { status: apply ? "configured" : "preview", path, runner: { name: "docker", image: docker.image,
     user: docker.user, workspace_read_only: docker.workspace_read_only, rootfs_read_only: docker.rootfs_read_only,
     no_new_privileges: docker.no_new_privileges, cap_drop_all: docker.cap_drop_all, extra_mounts: docker.extra_mounts,
-    scratch_paths: docker.scratch_paths },
+    scratch_paths: docker.scratch_paths, ...(docker.scoped_images ? { scoped_images: docker.scoped_images } : {}) },
     verification: { requested_image: resolved.requested, image_id: resolved.image_id, repo_digests: resolved.repo_digests,
       capabilities, isolation_verified: true,
       // Un image id sólo existe en esta máquina: otro checkout tiene que repetir

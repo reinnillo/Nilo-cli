@@ -856,3 +856,33 @@ test("configurar avisa si la imagen no trae el executable que declaran las units
   assert.equal(noShell.verification.executables[0].resolved, null);
   assert.match(noShell.warnings[0], /^DOCKER-IMAGE-EXECUTABLE-UNVERIFIED: .*sin sh/);
 });
+
+// Un monorepo con rrhh-web (Node) y rrhh-service (Python) sólo podía aislar uno
+// de los dos: la unit Python salía con exit 127 en la imagen node (#54).
+test("configurar --path registra la imagen de un ámbito y conserva la del proyecto (#54)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped" }));
+  const python = "b".repeat(64);
+  const invoke = (id) => async (executable, args) => {
+    const now = new Date().toISOString();
+    return { exit_code: args[0] === "image" ? 0 : 1, stdout: args[0] === "image" ? `sha256:${id}|\n` : "", stderr: "", started_at: now, finished_at: now };
+  };
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: "python:3.12-slim", paths: ["rrhh-service"], invoke: invoke(python) }),
+    /^Error: DOCKER-RUNNER-DEFAULT-IMAGE-REQUIRED: /);
+  await configureDockerQualityRunner({ project: root, image: "node:20-slim", apply: true, invoke: invoke(digest) });
+  const scoped = await configureDockerQualityRunner({ project: root, image: "python:3.12-slim", paths: ["rrhh-service/"], apply: true, invoke: invoke(python) });
+  assert.deepEqual(scoped.runner.scoped_images, [{ path: "rrhh-service", image: `sha256:${python}` }]);
+  const docker = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8")).execution.runners.docker;
+  assert.equal(docker.image, `sha256:${digest}`);
+  assert.deepEqual(docker.scoped_images, [{ path: "rrhh-service", image: `sha256:${python}` }]);
+  // Volver a registrar la imagen del proyecto no borra los ámbitos.
+  await configureDockerQualityRunner({ project: root, image: "node:22-slim", apply: true, invoke: invoke(digest) });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8")).execution.runners.docker.scoped_images,
+    [{ path: "rrhh-service", image: `sha256:${python}` }]);
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: "python:3.12-slim", paths: ["../rrhh-service"], invoke: invoke(python) }),
+    /DOCKER-SCOPED-IMAGE-PATH-INVALID/);
+  const broken = structuredClone(config);
+  broken.execution.runners.docker.scoped_images = [{ path: "rrhh-service", image: "python:3.12-slim" }];
+  assert.throws(() => createDockerQualityRunner(broken), /DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST: rrhh-service/);
+});
