@@ -1,5 +1,32 @@
 # Notas de release
 
+## 5.16.1
+
+Un plan de calidad ya certificado no se reescribe, y un recibo roto por el plan
+se vuelve a firmar. Viene de la issue #55. `code:run:audit` certificó un PASS
+con el runner aislado, y el recibo fijó el sha256 del Quality Plan. Después, el
+orchestrator volvió a correr `quality:plan` sobre el mismo candidato y
+sobrescribió el fichero con otro contenido. `close:prepare` y `audit:verify`
+rechazaron el recibo (`quality plan ausente o modificado`), y ningún comando
+permitía emitir otro.
+
+- **`quality:plan` respeta el plan fijado.** Si un recibo PASS fija el plan
+  actual y el candidato es el mismo, con la misma base devuelve ese plan sin
+  tocarlo y lo indica con `pinned_by`. Con otra base rechaza con
+  `QUALITY-PLAN-PINNED` y nombra el recibo y el `close:prepare`. Si el candidato
+  cambió, el recibo ya no vale y el plan se escribe como antes. El plan no se
+  vuelve reproducible: el presupuesto y la evidencia reutilizable reflejan el
+  estado al planificar, y el recibo certifica ese estado.
+- **Un recibo con el plan cambiado se vuelve a firmar.** Un recibo cuyo plan
+  ya no tiene el sha256 fijado no cuenta como emitido. La ventana de
+  certificación vuelve a abrirse con sus mismas condiciones: sólo para el
+  auditor que dio el PASS, sólo con PASS y sólo si el candidato no cambió. Ese
+  auditor reclama, corre `quality:plan`, `quality:run` y `audit:create` con un
+  `run-id` nuevo, y la unit cierra con el recibo nuevo.
+- **`close:prepare` nombra la salida.** Si un recibo no verifica,
+  `close:prepare` añade el paso que publica `nilo next`. `audit:verify` dice qué
+  plan cambió.
+
 ## 5.16.0
 
 Un proyecto con units en dos lenguajes corre cada una en la imagen de su ámbito.
