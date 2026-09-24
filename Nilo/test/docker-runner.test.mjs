@@ -631,6 +631,57 @@ test("la copia efímera es escribible por el usuario no-root del runner sin toca
   assert.equal((await stat(join(root, "rrhh-web", "src"))).mode & 0o777, 0o755);
 });
 
+// #53: lo que el contenedor crea en la copia sale con su uid y modo 755, y el
+// host, que no es ese uid ni root, no puede borrarlo: EACCES en el unlink.
+const eacces = (path) => Object.assign(new Error(`EACCES: permission denied, unlink '${path}/dist/assets/index.js'`), { code: "EACCES" });
+
+test("si el host no puede borrar la copia, un contenedor con el uid del runner le devuelve los permisos (#53)", async (t) => {
+  const root = await proyectoVite(t);
+  const ephemeral = structuredClone(config);
+  ephemeral.execution.runners.docker.extra_mounts = [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }];
+  const calls = []; let copy = null; let removals = 0;
+  const runner = createDockerQualityRunner(ephemeral, {
+    invoke: async (executable, argv) => {
+      const now = new Date().toISOString();
+      if (argv[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now };
+      calls.push(argv);
+      if (calls.length === 1) copy = srcOf(mountsIn(argv).find((mount) => mount.endsWith("dst=/workspace/rrhh-web")));
+      return { exit_code: 0, stdout: "build ok", stderr: "", started_at: now, finished_at: now };
+    },
+    remove: async (path, options) => {
+      removals += 1;
+      if (removals === 1) throw eacces(path);
+      return rm(path, options);
+    },
+  });
+  const npm = { requested_executable: "npm", executable: "npm", args: ["--prefix", "rrhh-web", "run", "build"], cwd: ".", network_policy: "deny" };
+  const result = await runner.run(npm, root);
+  assert.equal(result.stdout, "build ok", "la ronda conserva el resultado del contenedor");
+  assert.equal(calls.length, 2);
+  const reclaim = calls[1];
+  const image = ephemeral.execution.runners.docker.image;
+  assert.deepEqual(reclaim.slice(0, reclaim.indexOf(image)), ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+    "--security-opt", "no-new-privileges", "--user", "65534:65534", "--entrypoint", "sh",
+    "--mount", `type=bind,src=${copy},dst=/nilo-ephemeral`]);
+  assert.deepEqual(reclaim.slice(reclaim.indexOf(image) + 1), ["-c", "chmod -R a+rwX /nilo-ephemeral 2>/dev/null; exit 0"]);
+  assert.equal(removals, 2);
+  await assert.rejects(readdir(dirname(copy)), /ENOENT/, "la copia se borra");
+});
+
+test("sin fallo del host no hay contenedor de reclamo (#53)", async (t) => {
+  const root = await proyectoVite(t);
+  const ephemeral = structuredClone(config);
+  ephemeral.execution.runners.docker.extra_mounts = [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }];
+  let runs = 0;
+  const runner = createDockerQualityRunner(ephemeral, { invoke: async (executable, argv) => {
+    const now = new Date().toISOString();
+    if (argv[0] !== "image") runs += 1;
+    return { exit_code: 0, stdout: argv[0] === "image" ? `sha256:${digest}\n` : "ok", stderr: "", started_at: now, finished_at: now };
+  } });
+  await runner.run({ requested_executable: "npm", executable: "npm", args: ["--prefix", "rrhh-web", "test"], cwd: ".", network_policy: "deny" }, root);
+  assert.equal(runs, 1);
+});
+
 test("configurar acepta RUTA:ephemeral dentro del proyecto y la rechaza fuera", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-configure-"));
   const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-sibling-"));

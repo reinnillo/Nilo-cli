@@ -510,7 +510,7 @@ async function openToContainerUser(path) {
  * .Nilo (que se montan del original en sólo lectura), y se borra al terminar:
  * lo que escriba el contenedor nunca llega al host.
  */
-async function prepareEphemeral(workspaceRoot, runner) {
+async function prepareEphemeral(workspaceRoot, runner, remove = rm) {
   const declared = (runner.extra_mounts ?? []).filter((entry) => entry?.mode === "ephemeral");
   if (!declared.length) return { entries: [], cleanup: async () => {} };
   const workspace = resolve(workspaceRoot);
@@ -518,7 +518,7 @@ async function prepareEphemeral(workspaceRoot, runner) {
   const paths = declared.some((entry) => entry.host_path === ".") ? ["."]
     : [...new Set(declared.map((entry) => extraMountPath(entry.host_path)))].sort();
   const base = await mkdtemp(join(tmpdir(), EPHEMERAL_PREFIX));
-  const cleanup = () => rm(base, { recursive: true, force: true });
+  const cleanup = () => remove(base, { recursive: true, force: true });
   try {
     const entries = [];
     for (const [index, path] of paths.entries()) {
@@ -572,7 +572,7 @@ function pinnedImageUnavailable(image) {
 // Invocación representativa para leer las capacidades antes de tener operación.
 const CAPABILITY_PROBE = Object.freeze({ executable: "node", requested_executable: "node", args: [], cwd: ".", network_policy: "deny" });
 
-export function createDockerQualityRunner(config, { invoke = invokeDocker, buildInvocation = buildDockerInvocation } = {}) {
+export function createDockerQualityRunner(config, { invoke = invokeDocker, buildInvocation = buildDockerInvocation, remove = rm } = {}) {
   const runner = dockerConfig(config);
   const capabilities = dockerInvocationCapabilities(buildInvocation(config, CAPABILITY_PROBE, "."));
   return {
@@ -580,14 +580,36 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
     async run(operation, workspaceRoot, mountRoot = workspaceRoot) {
       if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
       const scratch = await prepareScratch(workspaceRoot, runner, operation);
-      const ephemeral = await prepareEphemeral(workspaceRoot, runner);
+      const ephemeral = await prepareEphemeral(workspaceRoot, runner, remove);
       try {
         return await runPrepared(operation, workspaceRoot, mountRoot, scratch, ephemeral.entries);
       } finally {
-        await ephemeral.cleanup();
+        await discardEphemeral(ephemeral);
       }
     },
   };
+
+  /**
+   * Lo que el contenedor crea en la copia sale con `runner.user` y su umask
+   * (755): el host, que no es ese uid ni root, no puede hacer unlink dentro y
+   * moría con EACCES (#53). Un contenedor igual de confinado que la ejecución,
+   * con ese uid y sólo la copia montada, le devuelve `a+rwX`; el borrado sigue
+   * siendo del host.
+   */
+  async function discardEphemeral(ephemeral) {
+    try {
+      return await ephemeral.cleanup();
+    } catch (error) {
+      if (!["EACCES", "EPERM"].includes(error?.code)) throw error;
+    }
+    for (const entry of ephemeral.entries) {
+      await invoke(runner.executable, ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges", "--user", runner.user, "--entrypoint", "sh",
+        "--mount", `type=bind,src=${entry.source},dst=/nilo-ephemeral`, runner.image,
+        "-c", "chmod -R a+rwX /nilo-ephemeral 2>/dev/null; exit 0"], { cwd: tmpdir(), shell: false });
+    }
+    return ephemeral.cleanup();
+  }
 
   async function runPrepared(operation, workspaceRoot, mountRoot, scratch, ephemeral) {
     const invocation = buildInvocation(config, operation, workspaceRoot, mountRoot, { scratch: scratch.paths, ephemeral });
