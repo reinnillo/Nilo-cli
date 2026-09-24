@@ -74,6 +74,8 @@ El runner Docker sólo monta la raíz del proyecto y los repositorios hermanos d
 
 Si la imagen pineada desaparece del host (p. ej. tras un `docker image prune`), la auditoría falla con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y nombra la imagen. El owner la recupera con `nilo quality:runner:repair --apply`: descarga exactamente la referencia `REPO@sha256:DIGEST` ya registrada y no toca la configuración. Un image id de build local no se puede descargar: se reconstruye y se registra con `quality:runner:configure`.
 
+Un proyecto con units en dos toolchains (p. ej. `web/` en Node y `service/` en Python) registra una imagen por directorio: `nilo quality:runner:configure --image python:3.12-slim --path service --apply` la guarda en `execution.runners.docker.scoped_images` y conserva la del proyecto. Una unit cuyo `write_set` cae entero bajo un ámbito corre en su imagen (gana el más largo); las demás, en la del proyecto. El recibo nombra imagen y ámbito (`image_scope`), y `quality:runner:repair --path RUTA` recupera la de un ámbito. El perfil endurecido, los mounts y los scratch son los mismos para todas.
+
 Una propuesta aprobada queda ligada al claim del auditor. Si ese claim vence, reclama y planifica de nuevo. Si sigue vigente pero cambió por una identidad de auditor equivalente, el mismo humano que aprobó puede usar `execution:rebind`; conserva exactamente unit, rol, candidato, operación y vencimiento, y no crea otra aprobación.
 
 ## Distribución de una sola vía

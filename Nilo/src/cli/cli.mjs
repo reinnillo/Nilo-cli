@@ -243,7 +243,7 @@ Uso:
     Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
     Sin --execution-approval, las validaciones van por el carril unit-policy: sólo con un runner que aísle
     red, credenciales y workspace, y con --claim-id/--owner del claim vivo.
-  nilo quality:runner:configure --image REFERENCIA [--extra-mount RUTA:read-only|read-write|ephemeral] [--scratch RUTA] [--project PATH] --apply
+  nilo quality:runner:configure --image REFERENCIA [--path RUTA] [--extra-mount RUTA:read-only|read-write|ephemeral] [--scratch RUTA] [--project PATH] --apply
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
@@ -255,12 +255,16 @@ Uso:
      .cache) van siempre. RUTA:ephemeral (o .:ephemeral para todo el proyecto)
      monta una copia escribible de ese directorio que se borra al terminar, para
      herramientas que escriben junto a su configuración. Los mounts y scratch se
-     suman a los ya configurados)
-  nilo quality:runner:repair [--project PATH] [--apply]
+     suman a los ya configurados. --path RUTA registra la imagen sólo para ese
+     directorio y conserva la del proyecto: una unit cuyo write_set cae entero
+     bajo RUTA corre en ella (gana el ámbito más largo); las demás, en la del
+     proyecto. Sirve a un monorepo con dos toolchains, p. ej. Node y Python)
+  nilo quality:runner:repair [--path RUTA] [--project PATH] [--apply]
     (la imagen pineada desapareció del host, p. ej. tras un docker image prune:
      descarga la MISMA referencia REPO@sha256:DIGEST ya registrada, sin tocar la
-     configuración; sin --apply muestra el docker pull. Un image id de build
-     local no se descarga: se reconstruye y se registra con configure)
+     configuración; sin --apply muestra el docker pull. Con --path, la imagen de
+     ese ámbito. Un image id de build local no se descarga: se reconstruye y se
+     registra con configure)
   nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]

@@ -10,7 +10,13 @@
   máquina; Nilo fija la referencia inmutable). No edites `.Nilo/config.json` para rodear el gate.
 - `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` no es un fallo de la unit: la imagen del runner desapareció del host.
   Pide al propietario `nilo quality:runner:repair --apply` (descarga la misma referencia pineada; sale a la red)
-  y repite el comando. No lo conviertas en una firma sin runner por unit.
+  y repite el comando. No lo conviertas en una firma sin runner por unit. Si el error dice `para RUTA`, es la
+  imagen de ese ámbito: `nilo quality:runner:repair --path RUTA --apply`.
+- `RUNNER-EXECUTABLE-MISSING` (p. ej. `exec: python3: executable file not found`) en una unit de otro directorio
+  que el resto del proyecto no es un fallo de la unit: la imagen del runner es de otra toolchain. Pide al
+  propietario el comando `--path` que propone el diagnóstico (`quality:runner:configure --image REFERENCIA
+  --path RUTA --apply`), que da a ese directorio su propia imagen sin cambiar la del proyecto. No cambies la
+  imagen del proyecto ni firmes sin runner por eso.
 - Sin Docker, la salida es la firma del propietario: `nilo owner:key:init --apply` una vez y
   `nilo owner:sign --id UNIT` por candidato, en su terminal (en Claude Code, con `!`), porque piden una
   passphrase que sólo él conoce. Pídeselo; nunca la firmes tú ni toques `~/.nilo`. En una unit `high` o
