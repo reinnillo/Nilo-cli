@@ -289,7 +289,8 @@ Uso:
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
     La salida incluye launch_contract: el orchestrator debe pasar sus arguments al launcher del proveedor;
-    nunca puede dejar que el subagente herede el modelo de la sesión.
+    nunca puede dejar que el subagente herede el modelo de la sesión. launch_prompt es la instrucción
+    exacta del subagente: empieza con "Eres el <rol> de la unit" y nombra su prompt y su brief.
   nilo delegation:complete --delegation-id ID --outcome COMPLETED|BLOCKED|FAILED [--evidence TEXT]
   nilo delegation:list [--project PATH]
   nilo agents:doctor [--project PATH]

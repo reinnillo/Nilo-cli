@@ -104,6 +104,7 @@ test("delegation:add entrega al launcher el override exacto y no permite herenci
     on_unavailable: "DELEGATION-MODEL-PROFILE-BLOCKED", launcher: "Agent", native_profile: null,
     arguments: { subagent_type: "general-purpose", model: "opus" },
     instruction: "Lanza Agent con el argumento model exacto; no omitas model ni dependas del modelo heredado. required_thinking es advisory en Agent genérico: aplícalo sólo si el runtime lo expone y no bloquees la delegación por esa capacidad. Bloquea si no puede aplicar el modelo requerido.",
+    prompt: delegation.launch_prompt,
   });
   assert.deepEqual(delegationLaunchContract({ provider: "codex", model: "gpt-5.6-sol", thinking: "high" }), {
     required_model: "gpt-5.6-sol", required_thinking: "high", thinking_policy: "required", default_model_forbidden: true,
@@ -111,6 +112,28 @@ test("delegation:add entrega al launcher el override exacto y no permite herenci
     arguments: { model: "gpt-5.6-sol", reasoning_effort: "high" },
     instruction: "Lanza spawn_agent con model y reasoning_effort exactos; no omitas ninguno ni dependas de los valores heredados.",
   });
+});
+
+test("launch_prompt le dice al subagente qué rol es, qué prompt leer y cómo pedir su contexto", async (t) => {
+  const data = await fixture("delegation-launch-prompt"); t.after(data.cleanup);
+  await work(data.root, "WORK-001");
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-prompt", supportsSubagents: true });
+  const developer = await createDelegation({ project: data.root, sessionId: "chat-prompt", id: "WORK-001", role: "developer",
+    agentId: "dev-prompt", objective: "Implementar el cambio solicitado", skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+  assert.ok(developer.launch_prompt.startsWith("Eres el developer de la unit WORK-001"), developer.launch_prompt);
+  assert.ok(developer.launch_prompt.startsWith(SUBAGENT_MARKER.replace("<rol>", "developer")), "la misma marca que el adaptador");
+  assert.match(developer.launch_prompt, /\.Nilo\/prompts\/developer\.md/);
+  assert.match(developer.launch_prompt, /nilo brief --role developer --id WORK-001/);
+  assert.match(developer.launch_prompt, /Implementar el cambio solicitado\./);
+  assert.match(developer.launch_prompt, /No ejecutes session:start ni delegues/);
+  assert.equal(developer.launch_contract.prompt, developer.launch_prompt);
+
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-plan", supportsSubagents: true, planningContext: "INIT-PROMPT" });
+  const planner = await createDelegation({ project: data.root, sessionId: "chat-plan", planningContext: "INIT-PROMPT", role: "planner",
+    agentId: "plan-prompt", objective: "Preparar el plan de la iniciativa", skillDecision: { mode: "none", reason: "No requiere capability adicional." } });
+  assert.ok(planner.launch_prompt.startsWith("Eres el planner de la unit del planning-context INIT-PROMPT"), planner.launch_prompt);
+  assert.match(planner.launch_prompt, /\.Nilo\/prompts\/planner\.md/);
+  assert.doesNotMatch(planner.launch_prompt, /nilo brief/);
 });
 
 test("los perfiles Claude son opt-in y fijan el modelo por rol", async (t) => {

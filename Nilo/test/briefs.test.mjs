@@ -98,6 +98,7 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
 
   const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
   assert.equal(planner.position.block.id, "FIXTURE-BLOQUE");
+  assert.equal(planner.role_prompt, ".Nilo/prompts/planner.md", "el brief nombra el prompt del rol");
   assert.deepEqual(planner.candidate_paths.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", dependents: 2 });
   assertAcotado(planner);
 
@@ -112,6 +113,7 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   await startCodeRun({ project: data.root, workItemId: UNIT });
   const developer = await roleBrief({ project: data.root, role: "developer", id: UNIT });
   assert.match(developer.prompt, /## Salida requerida/);
+  assert.equal(developer.role_prompt, ".Nilo/prompts/developer.md");
   assert.deepEqual(developer.outlines.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", symbols: ["function base 1-3"] });
   assertAcotado({ ...developer, prompt: "" });
   assert.ok(developer.budget.bytes <= DEFAULT_BRIEF_BUDGETS.developer);

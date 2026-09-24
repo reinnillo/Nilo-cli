@@ -206,7 +206,7 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
   const index = await indexIfBuilt(root);
   const limit = Number.isInteger(budget) && budget > 0 ? budget : DEFAULT_BRIEF_BUDGETS[role];
   const built = await BUILDERS[role](root, item, run, index, scope, initiativeId);
-  const brief = { role, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null }, ...built.sections };
+  const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null }, ...built.sections };
   const omitted = [];
   for (const section of built.drop) {
     if (size(brief) <= limit) break;

@@ -54,8 +54,12 @@ function compactLaunch(contract) {
 
 const RUNTIME = ".Nilo/runtime";
 
+/**
+ * `launch_prompt` ya lleva el `brief_command`, y `launch_contract` el modelo y el
+ * razonamiento requeridos: repetirlos sólo gastaba contexto (R2, 5.14.5).
+ */
 function delegation(value) {
-  return { ...essentials(value, ["to_role", "agent_id", "model", "thinking", "planning_context", "brief_command"]),
+  return { ...essentials(value, ["to_role", "agent_id", "planning_context", "launch_prompt"]),
     launch_contract: compactLaunch(value.launch_contract),
     ...(value.skill_decision?.mode === "request" ? { skill_decision: value.skill_decision } : {}),
     ref: `${RUNTIME}/agents/delegations/${value.delegation_id}.json` };

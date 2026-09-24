@@ -1,6 +1,6 @@
 # Guía: lanzar un subagente
 
-`delegation:add` devuelve `launch_contract` y `brief_command`. Con ellos:
+`delegation:add` devuelve `launch_prompt`, `launch_contract` y `brief_command`. Con ellos:
 
 - Crea el subagente con `launch_contract.arguments` exactamente como vienen. El override de `model` es
   obligatorio: jamás dejes que el subagente herede el modelo de la sesión. En Codex pasa también
@@ -14,7 +14,9 @@
 - Con `thinking_policy: required`, si el runtime no puede aplicar el nivel de razonamiento, completa la
   delegación como `BLOCKED` con `DELEGATION-MODEL-PROFILE-BLOCKED`.
 - Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules la delegación.
-- Pasa al subagente su `brief_command` (`nilo brief --role ROL --id UNIT`) y el objetivo; no le copies tu
-  contexto. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
+- Pasa `launch_prompt` como instrucción del subagente, sin añadirle tu contexto. Empieza con
+  `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, su `brief_command`
+  (`nilo brief --role ROL --id UNIT`) y el objetivo. El brief le da lo que necesita y le dice cómo pedir lo que
+  omitió.
 - Las delegaciones del planner cuelgan de un `planning-context`: complétalas tú con `nilo delegation:complete`
   cuando entregue su plan; `close --apply` sólo cierra las de la unit.

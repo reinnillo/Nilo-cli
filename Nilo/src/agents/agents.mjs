@@ -12,7 +12,7 @@ import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { connectorDoctor } from "#agents/connectors";
-import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile } from "#agents/roles";
+import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { resolveSkillDecision } from "#agents/capabilities";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -234,6 +234,9 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   const nativeProfile = session.provider === "claude" && await exists(claudeProfilePath(root, role));
   // Role/skill metadata never grants OS permissions; the execution broker applies the effective envelope.
   const skill = await resolveSkillDecision({ project: root, decision: skillDecision, provider: session.provider, permissions });
+  // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
+  const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
+  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective });
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: randomUUID(),
@@ -252,17 +255,28 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
     role_profile: roleProfile,
     model: resolvedModel,
     thinking: roleProfile.thinking,
-    launch_contract: delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { nativeProfile, routing }),
+    launch_prompt: launchPrompt,
+    launch_contract: { ...delegationLaunchContract({ ...roleProfile, model: resolvedModel }, { nativeProfile, routing }), prompt: launchPrompt },
     ...(planningContext === undefined ? {} : { planning_projection: await buildPlanningProjection(root, planningContext) }),
     status: skill.mode === "request" ? "BLOCKED" : "DISPATCHED",
     dispatched_at: new Date().toISOString(),
   };
   await mkdir(paths.delegations, { recursive: true });
   await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
-  // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
-  return id !== undefined && BRIEF_ROLES.includes(role)
-    ? { ...delegation, brief_command: `nilo brief --role ${role} --id ${id}` }
-    : delegation;
+  return briefCommand ? { ...delegation, brief_command: briefCommand } : delegation;
+}
+
+/**
+ * La instrucción exacta con la que el orchestrator crea el subagente. Con el
+ * lanzamiento por defecto (sin perfiles nativos) el subagente sólo recibía el
+ * objetivo y el brief: no sabía qué prompt leer ni que no es el orchestrator, y
+ * el adaptador que carga le decía que lo era. Empieza con la marca que el
+ * adaptador le manda obedecer.
+ */
+function subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective }) {
+  const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${id ?? `del planning-context ${planningContext}`}.`;
+  const context = briefCommand ? `; contexto: \`${briefCommand}\`` : "";
+  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`${context}. Objetivo: ${objective.trim().replace(/\.?$/, ".")} No ejecutes session:start ni delegues.`;
 }
 
 export async function completeDelegation({ project = ".", delegationId, outcome, evidence = [] } = {}) {

@@ -43,7 +43,7 @@ const BUDGETS = Object.freeze({
   "next:compact": { max: 1_250, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524" },
   "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
   // Salidas compactas de los comandos que más usa un agente (X3).
-  "delegation:add:compact": { max: 830, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide 640 con brief_command (X4)" },
+  "delegation:add:compact": { max: 830, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command" },
   // El brief de cada rol en su momento del ciclo, con el índice construido (X4).
   "brief:developer": { max: 2_000, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0" },
   "brief:auditor": { max: 700, reason: "candidato, checks, aceptación y pruebas relacionadas: 410 medidos en 5.13.0" },
