@@ -682,6 +682,52 @@ test("sin fallo del host no hay contenedor de reclamo (#53)", async (t) => {
   assert.equal(runs, 1);
 });
 
+test("una limpieza que no termina no descarta la ronda: el recibo nombra lo que quedó y cómo quitarlo (#53)", async (t) => {
+  const root = await proyectoVite(t);
+  const ephemeral = structuredClone(config);
+  ephemeral.execution.runners.docker.extra_mounts = [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }];
+  let copy = null;
+  t.after(() => copy && rm(dirname(copy), { recursive: true, force: true }));
+  const runner = createDockerQualityRunner(ephemeral, {
+    invoke: async (executable, argv) => {
+      const now = new Date().toISOString();
+      if (argv[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now };
+      // Una imagen sin sh: el reclamo no puede devolver los permisos.
+      if (argv.some((arg) => arg.endsWith(",dst=/nilo-ephemeral"))) return { exit_code: 127, stdout: "", stderr: "sh: not found", started_at: now, finished_at: now };
+      copy = srcOf(mountsIn(argv).find((mount) => mount.endsWith("dst=/workspace/rrhh-web")));
+      return { exit_code: 3, stdout: "1 failed", stderr: "", started_at: now, finished_at: now };
+    },
+    remove: async (path) => { throw eacces(path); },
+  });
+  const result = await runner.run({ requested_executable: "npm", executable: "npm", args: ["--prefix", "rrhh-web", "test"], cwd: ".", network_policy: "deny" }, root);
+  assert.deepEqual([result.exit_code, result.stdout], [3, "1 failed"], "la ronda conserva el resultado del contenedor");
+  const cleanup = result.enforcement.ephemeral_cleanup;
+  assert.equal(cleanup.status, "LEFT_BEHIND");
+  assert.equal(cleanup.path, dirname(copy));
+  assert.match(cleanup.error, /EACCES/);
+  assert.ok(cleanup.remedy.includes(`src=${copy},dst=/nilo-ephemeral`), cleanup.remedy);
+  assert.ok([`rm -rf ${dirname(copy)}`, `rm -rf '${dirname(copy)}'`].some((command) => cleanup.remedy.endsWith(command)), cleanup.remedy);
+});
+
+test("si la ejecución falla y la limpieza también, manda el error de la ejecución (#53)", async (t) => {
+  const root = await proyectoVite(t);
+  const ephemeral = structuredClone(config);
+  ephemeral.execution.runners.docker.extra_mounts = [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }];
+  let copy = null;
+  t.after(() => copy && rm(dirname(copy), { recursive: true, force: true }));
+  const runner = createDockerQualityRunner(ephemeral, {
+    invoke: async (executable, argv) => {
+      const now = new Date().toISOString();
+      if (argv[0] === "image") return { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now };
+      if (argv.some((arg) => arg.endsWith(",dst=/nilo-ephemeral"))) return { exit_code: 0, stdout: "", stderr: "", started_at: now, finished_at: now };
+      copy = srcOf(mountsIn(argv).find((mount) => mount.endsWith("dst=/workspace/rrhh-web")));
+      throw new Error("docker se cayó");
+    },
+    remove: async (path) => { throw eacces(path); },
+  });
+  await assert.rejects(runner.run({ requested_executable: "npm", executable: "npm", args: ["--prefix", "rrhh-web", "test"], cwd: ".", network_policy: "deny" }, root), /docker se cayó/);
+});
+
 test("configurar acepta RUTA:ephemeral dentro del proyecto y la rechaza fuera", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-configure-"));
   const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-sibling-"));

@@ -547,7 +547,7 @@ async function prepareEphemeral(workspaceRoot, runner, remove = rm) {
       await openToContainerUser(source);
       entries.push({ path, original, source, excluded: excluded.sort() });
     }
-    return { entries, cleanup };
+    return { base, entries, cleanup };
   } catch (error) {
     await cleanup();
     throw error;
@@ -581,34 +581,56 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
       if (operation.network_policy === "unrestricted") throw new Error("DOCKER-RUNNER-ONLY-SUPPORTS-RESTRICTED-NETWORK");
       const scratch = await prepareScratch(workspaceRoot, runner, operation);
       const ephemeral = await prepareEphemeral(workspaceRoot, runner, remove);
+      let result;
       try {
-        return await runPrepared(operation, workspaceRoot, mountRoot, scratch, ephemeral.entries);
-      } finally {
+        result = await runPrepared(operation, workspaceRoot, mountRoot, scratch, ephemeral.entries);
+      } catch (error) {
         await discardEphemeral(ephemeral);
+        throw error;
       }
+      // La copia vive fuera del proyecto, bajo un mkdtemp 0700: si no se pudo
+      // borrar es espacio en disco, no motivo para perder la ronda (#53).
+      const leftover = await discardEphemeral(ephemeral);
+      return leftover ? { ...result, enforcement: { ...result.enforcement, ephemeral_cleanup: leftover } } : result;
     },
   };
+
+  function reclaimArgs(source) {
+    return ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+      "--security-opt", "no-new-privileges", "--user", runner.user, "--entrypoint", "sh",
+      "--mount", `type=bind,src=${source},dst=/nilo-ephemeral`, runner.image,
+      "-c", "chmod -R a+rwX /nilo-ephemeral 2>/dev/null; exit 0"];
+  }
 
   /**
    * Lo que el contenedor crea en la copia sale con `runner.user` y su umask
    * (755): el host, que no es ese uid ni root, no puede hacer unlink dentro y
    * moría con EACCES (#53). Un contenedor igual de confinado que la ejecución,
    * con ese uid y sólo la copia montada, le devuelve `a+rwX`; el borrado sigue
-   * siendo del host.
+   * siendo del host. Nunca lanza: devuelve lo que quedó, o null.
    */
   async function discardEphemeral(ephemeral) {
     try {
-      return await ephemeral.cleanup();
+      await ephemeral.cleanup();
+      return null;
     } catch (error) {
-      if (!["EACCES", "EPERM"].includes(error?.code)) throw error;
+      if (!["EACCES", "EPERM"].includes(error?.code)) return leftBehind(ephemeral, error);
     }
-    for (const entry of ephemeral.entries) {
-      await invoke(runner.executable, ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges", "--user", runner.user, "--entrypoint", "sh",
-        "--mount", `type=bind,src=${entry.source},dst=/nilo-ephemeral`, runner.image,
-        "-c", "chmod -R a+rwX /nilo-ephemeral 2>/dev/null; exit 0"], { cwd: tmpdir(), shell: false });
+    try {
+      for (const entry of ephemeral.entries) await invoke(runner.executable, reclaimArgs(entry.source), { cwd: tmpdir(), shell: false });
+      await ephemeral.cleanup();
+      return null;
+    } catch (error) {
+      return leftBehind(ephemeral, error);
     }
-    return ephemeral.cleanup();
+  }
+
+  function leftBehind(ephemeral, error) {
+    const quote = (arg) => /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
+    const commands = ephemeral.entries.map((entry) => [runner.executable, ...reclaimArgs(entry.source)].map(quote).join(" "));
+    return { status: "LEFT_BEHIND", path: ephemeral.base, error: error?.message ?? String(error),
+      remedy: `La copia efímera no se pudo borrar; está fuera del proyecto y no afecta a esta ronda. Para quitarla: `
+        + `${[...commands, `rm -rf ${quote(ephemeral.base)}`].join(" && ")}` };
   }
 
   async function runPrepared(operation, workspaceRoot, mountRoot, scratch, ephemeral) {
