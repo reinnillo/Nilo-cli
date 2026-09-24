@@ -587,6 +587,31 @@ test("el diagnóstico del runner reconoce las salidas literales de #44, #45 y #4
   assert.deepEqual(run(["npm", "test"], "AssertionError: expected read-only file system"), []);
 });
 
+test("un subproceso que el runner aislado no trae es infraestructura; Docker real va a la firma sin runner (#50)", () => {
+  const image = `node@sha256:${digest}`;
+  const run = (stderr, exit_code = 1, stdout = "") => runnerDiagnostics({ argv: ["node", "apps/shell/service/e2e/run-e2e.mjs"], exit_code, stdout, stderr,
+    enforcement: { runner: "docker", image, cwd: "/workspace" } });
+  // El caso del issue: el e2e orquesta docker compose y el runner no tiene ni binario ni socket.
+  const docker = run("node:events:497\n      throw er; // Unhandled 'error' event\nError: spawn docker ENOENT\n    at ChildProcess._handle.onexit");
+  assert.equal(docker.length, 1);
+  assert.deepEqual([docker[0].code, docker[0].executable, docker[0].remedy, docker[0].command],
+    ["RUNNER-SUBPROCESS-MISSING", "docker", "owner-signature", null]);
+  assert.match(docker[0].detail, /socket/);
+  // También por ruta absoluta del sistema, con spawnSync y desde stdout; la misma no se repite.
+  const podman = run("", 1, "Error: spawnSync /usr/bin/podman ENOENT\nError: spawnSync /usr/bin/podman ENOENT");
+  assert.deepEqual(podman.map((entry) => [entry.executable, entry.remedy]), [["podman", "owner-signature"]]);
+  // Cualquier otro executable del sistema se arregla con una imagen que lo traiga.
+  const git = run("Error: spawn git ENOENT");
+  assert.deepEqual([git[0].code, git[0].remedy], ["RUNNER-SUBPROCESS-MISSING", "image"]);
+  assert.match(git[0].command, /--image IMAGEN_CON_GIT --apply$/);
+  // Un script del candidato que no existe sigue siendo del candidato.
+  assert.deepEqual(run("Error: spawn ./scripts/x.sh ENOENT"), []);
+  assert.deepEqual(run("Error: spawn /workspace/bin/x ENOENT"), []);
+  // Con exit 0 o fuera de Docker no hay diagnóstico.
+  assert.deepEqual(run("Error: spawn docker ENOENT", 0), []);
+  assert.deepEqual(runnerDiagnostics({ argv: ["node"], exit_code: 1, stderr: "Error: spawn docker ENOENT", enforcement: null }), []);
+});
+
 test("el diagnóstico del runner reconoce EACCES como infraestructura (#49)", () => {
   const image = `node@sha256:${digest}`;
   const run = (stderr, enforcement = {}, exit_code = 1) => runnerDiagnostics({ argv: ["npm", "test"], exit_code, stdout: "", stderr,

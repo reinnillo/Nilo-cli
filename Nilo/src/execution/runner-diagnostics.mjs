@@ -5,7 +5,7 @@ import { posix } from "node:path";
  *
  * Un executable que la imagen no trae (#44) o una herramienta que escribe en el
  * workspace montado en sólo lectura (#45, #42) o donde el usuario no-root del
- * runner no tiene permiso (#49) fallaban igual con cualquier
+ * runner no tiene permiso (#49), o un subproceso que la imagen no trae (#50), fallaban igual con cualquier
  * código: se clasificaban como LOCAL_IMPLEMENTATION, gastaban las rondas y
  * escalaban al debugger con la recomendación genérica de reproducir en local.
  *
@@ -40,6 +40,28 @@ function unwritablePaths(command) {
 }
 
 const within = (path, parent) => path === parent || path.startsWith(`${parent}/`);
+
+// El runner aislado no da acceso a ningún daemon de contenedores, por diseño (#50).
+const CONTAINER_RUNTIMES = new Set(["docker", "docker-compose", "podman", "nerdctl"]);
+
+/**
+ * Executables del sistema que un subproceso del test no encontró: la firma
+ * literal de Node `spawn <exe> ENOENT`. Un nombre relativo o bajo /workspace es
+ * un fichero del candidato que no existe, y eso sigue siendo del candidato.
+ */
+function missingSubprocesses(command) {
+  const output = `${command.stderr ?? ""}\n${command.stdout ?? ""}`;
+  const found = new Set();
+  for (const [, path] of output.matchAll(/\bspawn(?:Sync)? ([^\s'"]+) ENOENT\b/g)) {
+    if (path.includes("/") && (!path.startsWith("/") || within(path, WORKSPACE))) continue;
+    found.add(posix.basename(path));
+  }
+  return [...found];
+}
+
+function imageCommand(executable) {
+  return `nilo quality:runner:configure --image IMAGEN_CON_${executable.toUpperCase().replace(/[^A-Z0-9]/g, "_")} --apply`;
+}
 
 /** Qué hacer con una ruta que la herramienta no pudo escribir. */
 function writableRemedy(path, image, enforcement) {
@@ -77,9 +99,17 @@ export function runnerDiagnostics(command) {
   const executable = command.argv?.[0] ?? null;
   const diagnostics = [];
   if (executable && executableMissing(command, executable)) {
-    diagnostics.push({ code: "RUNNER-EXECUTABLE-MISSING", executable, image,
-      command: `nilo quality:runner:configure --image IMAGEN_CON_${executable.toUpperCase().replace(/[^A-Z0-9]/g, "_")} --apply`,
+    diagnostics.push({ code: "RUNNER-EXECUTABLE-MISSING", executable, image, command: imageCommand(executable),
       detail: `la imagen ${image} no trae ${executable}: registra una imagen que lo incluya; ningún cambio del código lo arregla` });
+  }
+  for (const missing of missingSubprocesses(command)) {
+    if (diagnostics.some((entry) => entry.executable === missing)) continue;
+    diagnostics.push(CONTAINER_RUNTIMES.has(missing)
+      ? { code: "RUNNER-SUBPROCESS-MISSING", executable: missing, image, remedy: "owner-signature", command: null,
+        detail: `la aceptación lanza ${missing} y el runner aislado no da acceso a ningún daemon de contenedores: montar su socket `
+          + "daría control del host a todas las auditorías del proyecto; esta unit tiene que certificarse fuera del runner" }
+      : { code: "RUNNER-SUBPROCESS-MISSING", executable: missing, image, remedy: "image", command: imageCommand(missing),
+        detail: `la aceptación lanza ${missing} y la imagen ${image} no lo trae: registra una imagen que lo incluya; ningún cambio del código lo arregla` });
   }
   for (const { path, errno } of unwritablePaths(command)) {
     diagnostics.push({ code: errno === "EROFS" ? "RUNNER-READ-ONLY-PATH" : "RUNNER-PERMISSION-DENIED", written_path: path, image,
