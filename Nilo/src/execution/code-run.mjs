@@ -1345,7 +1345,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const mountDeficits = passed ? [] : await externalMountDiagnostics(root, [item]);
   // Lo mismo con el runner: un executable que la imagen no trae o una escritura
   // en el workspace de sólo lectura fallan igual con cualquier código (#44, #45).
-  const runnerDeficits = passed ? [] : runnerDiagnostics(commands[0]);
+  const runnerDeficits = passed ? [] : runnerDiagnostics(commands[0], { writeSet: item.write_set });
   if (runnerDeficits.length) {
     const remedy = runnerDeficits.map((entry) => entry.command ? `${entry.detail}: ${entry.command}` : entry.detail).join("; ");
     failures = failures.map((failure) => failure.check === `comando de aceptación ${unit.acceptance.test_command}`

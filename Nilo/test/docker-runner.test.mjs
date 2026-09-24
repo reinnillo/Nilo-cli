@@ -988,3 +988,24 @@ test("configurar pregunta cada executable a la imagen que usará su unit (#54)",
   assert.equal(scoped.warnings, undefined);
   assert.deepEqual(probes, [`sha256:${digest}`, `sha256:${python}`]);
 });
+
+test("el diagnóstico del runner conserva el ámbito y ofrece --path ante un executable ausente (#54)", () => {
+  const python = `python@sha256:${"b".repeat(64)}`;
+  const missing = "exec: \"python3\": executable file not found in $PATH";
+  const scoped = runnerDiagnostics({ argv: ["python3", "-m", "unittest"], exit_code: 127, stdout: "", stderr: missing,
+    enforcement: { runner: "docker", image: python, image_scope: "rrhh-service" } });
+  assert.equal(scoped[0].command, "nilo quality:runner:configure --image IMAGEN_CON_PYTHON3 --path rrhh-service --apply");
+  const cache = runnerDiagnostics({ argv: ["python3"], exit_code: 1, stdout: "", stderr: "OSError: EROFS: read-only file system, open '/workspace/rrhh-service/.pytest_cache/v'",
+    enforcement: { runner: "docker", image: python, image_scope: "rrhh-service" } });
+  assert.equal(cache[0].command, `nilo quality:runner:configure --image ${python} --path rrhh-service --extra-mount rrhh-service/.pytest_cache:ephemeral --apply`);
+
+  const node = `node@sha256:${digest}`;
+  const writeSet = ["rrhh-service/app/commissions/router.py", "rrhh-service/tests/test_commission_calculos.py"];
+  const unscoped = runnerDiagnostics({ argv: ["python3"], exit_code: 127, stdout: "", stderr: missing, enforcement: { runner: "docker", image: node } }, { writeSet });
+  assert.equal(unscoped[0].command, "nilo quality:runner:configure --image IMAGEN_CON_PYTHON3 --apply");
+  assert.match(unscoped[0].detail, /si sólo rrhh-service\/ usa esa toolchain, .*nilo quality:runner:configure --image IMAGEN_CON_PYTHON3 --path rrhh-service --apply$/);
+  for (const other of [undefined, ["rrhh-web/src/app.ts", ...writeSet], ["setup.py"], ["**/*.py"]]) {
+    const plain = runnerDiagnostics({ argv: ["python3"], exit_code: 127, stdout: "", stderr: missing, enforcement: { runner: "docker", image: node } }, { writeSet: other });
+    assert.doesNotMatch(plain[0].detail, /--path/);
+  }
+});
