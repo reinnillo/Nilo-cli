@@ -1,5 +1,43 @@
 # Notas de release
 
+## 5.14.5
+
+La sesión principal es el orchestrator de principio a fin: delega sin pedir
+permiso e informa lo justo. Viene de un uso real en Claude Code. Ante "trabaja
+en la unit pendiente", la sesión se paró con `DELEGATION-BLOCKED` porque
+`session:start` había registrado `supports_subagents: false`. Después pidió
+permiso al propietario para usar `Agent`, en un bloque largo con jerga de Nilo.
+
+- **La sesión principal es el orchestrator, y un subagente lo sabe.**
+  `CLAUDE.md`/`AGENTS.md` y el adaptador global decían "Empiezas como
+  orchestrator". Eso se podía leer como una fase o como "lanza un agente
+  orchestrator". Además, Claude Code y Codex cargan ese archivo también en
+  los subagentes, así que un developer delegado leía "no implementes
+  producto". Ahora el adaptador dice "Eres el `orchestrator` de esta sesión,
+  de principio a fin" y abre con una línea: si la instrucción empieza con
+  `Eres el <rol> de la unit`, quien la recibe ignora el archivo. `upgrade` la
+  lleva a los proyectos ya montados.
+- **`launch_prompt`.** `delegation:add` devuelve la instrucción exacta del
+  subagente. Empieza con esa misma marca y nombra `.Nilo/prompts/<rol>.md`, el
+  `brief_command` y el objetivo. `nilo brief` añade `role_prompt`. La salida
+  compacta conserva `launch_prompt` y deja de repetir `brief_command`, `model`
+  y `thinking`, que ya van en él y en `launch_contract`.
+- **`supports_subagents` se deriva del proveedor.** `claude` y `codex` tienen
+  lanzador y declaran subagentes por defecto. `--without-subagents` lo niega
+  cuando el runtime no expone `Agent`/`spawn_agent`. `generic` sigue
+  necesitando `--supports-subagents`. Pasar los dos flags a la vez se rechaza.
+  Las sesiones ya escritas conservan su valor.
+- **`DELEGATION-BLOCKED` trae la salida.** Si el proveedor tiene lanzador, el
+  error explica cómo reabrir la sesión, trae el `session:start` exacto en
+  `fix` y dice que no es una decisión del propietario. Su código estable es
+  `DELEGATION-BLOCKED`.
+- **Delegar no se consulta.** El prompt del orchestrator dice que delegar es su
+  trabajo y que nunca pide permiso para hacerlo. Al propietario le informa en
+  pocas líneas qué unit, a quién delegó y el resultado o el bloqueo real, sin
+  comandos, códigos ni mecánica de Nilo. La sección de decisiones del
+  adaptador, que repetía el protocolo que ya lleva cada prompt de rol, queda
+  en una frase.
+
 ## 5.14.4
 
 Resuelve #50: un `test_command` que necesita Docker real (por ejemplo, un e2e
