@@ -1,5 +1,36 @@
 # Notas de release
 
+## 5.17.0
+
+Una categoría obligatoria del Quality Plan sólo se exime con la firma del
+propietario. Viene de la issue #57. El plan exigía `integration` a una unit de
+riesgo derivado `high` cuyo módulo no hace llamadas de red. El agente aceptó
+un finding con `finding:accept-limitation --approved-by orchestrator`, y el
+plan siguió en `CONFIGURATION_REQUIRED`. No había ninguna vía para decir que la
+categoría no aplicaba, y la que se intentó no puede serlo:
+`finding:accept-limitation` acepta cualquier aprobador y no pide presencia
+humana, así que un agente se eximiría de sus propias pruebas.
+
+- **`nilo owner:waive --id UNIT --category CAT --reason TEXT`.** Pide la
+  passphrase del propietario por terminal, después de decir qué exime, y firma
+  una excepción ligada a la unit, la categoría y el candidato exacto del Quality
+  Plan persistido. El plan tiene que estar en `CONFIGURATION_REQUIRED` y
+  faltarle esa categoría. Vence en 7 días por defecto (`--expires-in`, 30 como
+  máximo) y se revoca con `owner:revoke --grant-id`. No es un permiso de
+  ejecución: vive en `.Nilo/runtime/quality/waivers/`, fuera de los grants. En
+  Claude Code: `! nilo owner:waive …`.
+- **`quality:plan` la aplica y la declara.** Una categoría con una excepción
+  válida deja de estar en `missing_required_categories`, sigue en
+  `required_categories` y aparece en `waived_categories` con su id, firmante,
+  motivo y vencimiento. Una ronda posterior no la hereda. Las categorías
+  eximidas no sustituyen a una validación: el plan necesita al menos una
+  requerida que ejecutar. Sin excepciones, el plan no cambia.
+- **La remediación ofrece la vía.** Cada categoría que falta trae `waive_with`.
+  Una excepción firmada que no se aplicó (otro candidato, vencida o revocada)
+  aparece como `waiver_rejected`, con su motivo. El error
+  `QUALITY-CONFIGURATION-REQUIRED` lo imprime y aclara que
+  `finding:accept-limitation` no exime categorías.
+
 ## 5.16.2
 
 `owner:sign` cubre el Quality Plan del candidato aunque la ronda no cambiara
