@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { buildQualityPlan } from "#quality/quality";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
-import { currentOwnerGrant, initOwnerKey, ownerAuthority } from "#governance/owner-signature";
+import { currentOwnerGrant, initOwnerKey, ownerAuthority, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerWaive, waiversDirectory } from "#governance/quality-waiver";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -88,4 +88,48 @@ test("owner:waive rechaza un Quality Plan persistido que no conserva su hash (#5
   await writeFile(path, JSON.stringify(plan), "utf8");
   await assert.rejects(ownerWaive({ project: data.root, id: ID, category: "security", reason: MOTIVO, askPassphrase: async () => PASSPHRASE }),
     /WAIVER-PLAN-INVALID/);
+});
+
+test("quality:plan descuenta la categoría eximida con firma válida y la declara en waived_categories (#57)", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const antes = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  // Sin excepciones el plan no gana campos: sus bytes son los de siempre.
+  assert.equal(Object.hasOwn(antes.plan, "waived_categories"), false);
+
+  const firmada = await ownerWaive({ project: data.root, id: ID, category: "integration", reason: MOTIVO, askPassphrase: async () => PASSPHRASE });
+  const { plan } = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(plan.status, "READY");
+  assert.deepEqual(plan.missing_required_categories, []);
+  assert.deepEqual(plan.required_categories, ["integration", "unit"], "la categoría sigue siendo obligatoria: sólo deja de faltar");
+  assert.equal(plan.waived_categories.length, 1);
+  assert.equal(plan.waived_categories[0].category, "integration");
+  assert.equal(plan.waived_categories[0].waiver_id, firmada.waiver_id);
+  assert.equal(plan.waived_categories[0].reason, MOTIVO);
+  assert.equal(plan.remediation, null);
+
+  // Revocada, deja de contar.
+  await revokeOwnerGrant({ grantId: firmada.waiver_id, apply: true });
+  const revocada = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(revocada.plan.status, "CONFIGURATION_REQUIRED");
+  assert.deepEqual(revocada.plan.missing_required_categories, ["integration"]);
+});
+
+test("una excepción de otro candidato o vencida no exime (#57)", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  await ownerWaive({ project: data.root, id: ID, category: "integration", reason: MOTIVO, expiresInSeconds: 120, askPassphrase: async () => PASSPHRASE });
+
+  // Vencida: el mismo candidato, dos minutos después.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * 60_000 });
+  const vencida = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  t.mock.timers.reset();
+  assert.deepEqual(vencida.plan.missing_required_categories, ["integration"]);
+
+  // Otro candidato: la ronda siguiente no hereda la excepción.
+  await writeFile(join(data.root, "src", "helper.mjs"), "export const helper = () => fetch('https://example.invalid');\n", "utf8");
+  git(data.root, ["add", "."]); git(data.root, ["commit", "-m", "llamada de red"]);
+  const otro = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(otro.plan.status, "CONFIGURATION_REQUIRED");
+  assert.deepEqual(otro.plan.missing_required_categories, ["integration"]);
+  assert.equal(Object.hasOwn(otro.plan, "waived_categories"), false);
 });

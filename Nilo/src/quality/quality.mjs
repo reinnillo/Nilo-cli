@@ -9,6 +9,7 @@ import { readHarnessConfig } from "#install/install";
 import { readTelemetry } from "#runtime/telemetry";
 import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath, resolveScopePackage } from "#execution/workspace-graph";
 import { isGlobalHealthCommand } from "#quality/quality-validations";
+import { validWaivers } from "#governance/quality-waiver";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
 const COST = Object.freeze({ lint: "low", typecheck: "low", unit: "low", harness: "low", build: "medium",
@@ -437,7 +438,12 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
   const categoryReasons = requiredQualityCategoryReasons(validationSurface, effectiveRisk, item.acceptance);
   const requiredCategories = [...new Set(categoryReasons.map((entry) => entry.category))].sort();
-  const missingCategories = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
+  const uncovered = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
+  // Una categoría sin validación sólo deja de faltar con la excepción firmada
+  // por el propietario para este candidato (#57); un finding aceptado no basta.
+  const waivers = uncovered.length ? await validWaivers(root, id, candidateHead) : { waived: new Map(), rejected: [] };
+  const waivedCategories = uncovered.filter((category) => waivers.waived.has(category)).map((category) => waivers.waived.get(category));
+  const missingCategories = uncovered.filter((category) => !waivers.waived.has(category));
   const ready = !missingCategories.length && (buckets.required.length || effectiveRisk === "docs");
   const generatedAt = git(diffRoot, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
   const body = {
@@ -453,6 +459,8 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     evidence_context: { environment_fingerprint: environmentFingerprint, platform: `${process.platform}-${process.arch}`, node: process.version },
     ...buckets,
     required_categories: requiredCategories, missing_required_categories: missingCategories,
+    // Sólo con excepciones: un plan sin ellas conserva sus bytes de siempre.
+    ...(waivedCategories.length ? { waived_categories: waivedCategories } : {}),
     remediation: ready ? null : remediationFor({
       workItemId: id, missingCategories, reasons: categoryReasons, classified, effectiveRisk,
       declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),
