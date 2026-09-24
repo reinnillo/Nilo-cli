@@ -14,6 +14,7 @@ import { getWorkItem } from "#work/work-items";
 import { auditRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildOwnerGrant, ownerSign } from "#execution/owner-grant";
+import { buildQualityPlan } from "#quality/quality";
 import { initOwnerKey, ownerAuthority, revokeOwnerGrant, signOwnerGrant } from "#governance/owner-signature";
 import { setOwnerProfile } from "#governance/owner-profile";
 import { acceptFindingLimitation, createFinding } from "#governance/findings";
@@ -58,7 +59,7 @@ async function delegar(root, agentId, role) {
  * Proyecto sin Docker, con la entrega del developer commiteada y el auditor con
  * su claim: el punto exacto en que, sin firma, la auditoría no podía ejecutarse.
  */
-async function fixture(name, { risk = "medium" } = {}) {
+async function fixture(name, { risk = "medium", sinCambios = false } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-firma-"));
   const created = join(parent, name);
   await mkdir(join(created, "src"), { recursive: true });
@@ -74,13 +75,19 @@ async function fixture(name, { risk = "medium" } = {}) {
     assignedRole: "developer", readSet: ["src/**"], writeSet: ["src/**"], acceptance: [CHECK], tests: ["node --version"] });
   gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
   gitIn(root, ["add", "."]); gitIn(root, ["commit", "-m", "baseline"]);
+  // #56: el candidato ya estaba commiteado al abrir el run y la ronda sólo lo confirma.
+  if (sinCambios) {
+    await writeFile(join(root, "src", "feature.mjs"), "export const normalizar = (ruta) => ruta.replaceAll('\\\\', '/');\n", "utf8");
+    gitIn(root, ["add", "src/feature.mjs"]); gitIn(root, ["commit", "-m", "candidato previo"]);
+  }
   await startCodeRun({ project: root, workItemId: ID });
   const developer = await claimWorkItem({ project: root, id: ID, owner: "dev-1", role: "developer", ttlSeconds: 900 });
-  await writeFile(join(root, "src", "feature.mjs"), "export const normalizar = (ruta) => ruta.replaceAll('\\\\', '/');\n", "utf8");
+  if (!sinCambios) await writeFile(join(root, "src", "feature.mjs"), "export const normalizar = (ruta) => ruta.replaceAll('\\\\', '/');\n", "utf8");
   await recordDeveloperRound({ project: root, id: ID, agentId: "dev-1", claimId: developer.claim_id, delegationId: await delegar(root, "dev-1", "developer"),
-    response: { summary: "Implementado normalizar en src/feature.mjs", files_changed: ["src/feature.mjs"], assumptions: [],
+    response: { summary: sinCambios ? "El candidato ya cumple la aceptación, sin cambios" : "Implementado normalizar en src/feature.mjs",
+      files_changed: sinCambios ? [] : ["src/feature.mjs"], assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: process.version, stderr: "" }] } });
-  gitIn(root, ["add", "src/feature.mjs"]); gitIn(root, ["commit", "-m", "candidato"]);
+  if (!sinCambios) { gitIn(root, ["add", "src/feature.mjs"]); gitIn(root, ["commit", "-m", "candidato"]); }
   const auditor = await claimWorkItem({ project: root, id: ID, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
   await setOwnerProfile({ project: root, scope: "user", field: "id", value: "alex", apply: true });
   return { root, parent, auditor, cleanup: () => rm(parent, { recursive: true, force: true }) };
@@ -152,6 +159,27 @@ test("sin Docker y con la firma del propietario, la unit llega a DONE con el rec
   const cerrado = await closeProject({ project: data.root, proposal: preparado.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
   assert.equal(cerrado.applied, true, cerrado.errors.join("\n"));
   assert.equal((await getWorkItem(data.root, ID)).item.status, "DONE");
+});
+
+test("tras una ronda sin cambios, owner:sign cubre el Quality Plan persistido del candidato actual (#56)", async (t) => {
+  const data = await fixture("ronda-sin-cambios", { sinCambios: true }); t.after(data.cleanup);
+  await initOwnerKey({ project: data.root, apply: true, askPassphrase: conPassphrase() });
+  // El run registra HEAD como base: no hay diff que medir. La base real la da quien la conoce.
+  const plan = await buildQualityPlan({ project: data.root, id: ID, base: gitIn(data.root, ["rev-parse", "HEAD~1"]) });
+  assert.equal(plan.plan.status, "READY");
+  const bytes = await readFile(plan.path, "utf8");
+  const firmado = await ownerSign({ project: data.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
+  assert.equal(firmado.validations_covered, true, JSON.stringify(firmado));
+  assert.equal(firmado.quality_plan_status, "READY");
+  assert.ok(firmado.covers.some((entry) => entry.kind === "validation"));
+  assert.equal(await readFile(plan.path, "utf8"), bytes, "la firma no reescribe el plan que ejecutará quality:run");
+
+  // Un plan de otro candidato no vale: se reconstruye con la base del run.
+  await writeFile(join(data.root, "src", "feature.mjs"), "export const normalizar = (ruta) => ruta;\n", "utf8");
+  gitIn(data.root, ["add", "src/feature.mjs"]); gitIn(data.root, ["commit", "-m", "otro candidato"]);
+  const refirmado = await ownerSign({ project: data.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
+  assert.equal(refirmado.validations_covered, true, JSON.stringify(refirmado));
+  assert.equal(JSON.parse(await readFile(plan.path, "utf8")).head.commit_sha, gitIn(data.root, ["rev-parse", "HEAD"]));
 });
 
 async function grantFirmado(data) {

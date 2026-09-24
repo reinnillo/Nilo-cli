@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { workingTreePaths } from "#core/git";
+import { candidate, workingTreePaths } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { listClaims } from "#work/claims";
 import { operationScope } from "#execution/execution-policy";
@@ -41,6 +41,21 @@ async function candidateBase(root, id) {
   return { base, committed: Boolean(base) };
 }
 
+/**
+ * El Quality Plan persistido, si es READY y mide el candidato actual: es el que
+ * ejecutará `quality:run`, así que la firma cubre los mismos hashes. Tras una
+ * ronda sin cambios el run registra HEAD como base y el plan reconstruido no
+ * tenía diff; el que se hizo con la base real se ignoraba (#56).
+ */
+async function currentPlan(root, id) {
+  const path = join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
+  const plan = (await exists(path)) ? await readJson(path).catch(() => null) : null;
+  if (plan?.work_item_id !== id || plan.status !== "READY" || !plan.head) return null;
+  let head;
+  try { head = candidate(plan.diff_project?.root ?? root, "HEAD"); } catch { return null; }
+  return sha256(plan.head) === sha256(head) ? { path, plan } : null;
+}
+
 async function signedOperations(root, item, claim) {
   const acceptance = item.code_unit?.acceptance?.test_command ? [item.code_unit.acceptance.test_command] : (item.tests ?? []);
   const operations = [];
@@ -50,7 +65,7 @@ async function signedOperations(root, item, claim) {
   const { base, committed } = await candidateBase(root, item.id);
   let plan = null;
   if (committed) {
-    plan = await buildQualityPlan({ project: root, id: item.id, base }).catch(() => null);
+    plan = await currentPlan(root, item.id) ?? await buildQualityPlan({ project: root, id: item.id, base }).catch(() => null);
     if (plan?.plan.status === "READY") {
       const preview = await approveQualityExecution({ project: root, qualityPlan: relative(root, plan.path).replaceAll("\\", "/"),
         claimId: claim.claim_id, owner: claim.owner, approver: { id: "owner-signature-preview", source: "owner-profile", profile_sha256: null } });
