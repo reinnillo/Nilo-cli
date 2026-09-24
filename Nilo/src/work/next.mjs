@@ -738,7 +738,7 @@ const BLOCKER_GUIDES = Object.freeze({ "QUALITY-VALIDATION-REQUIRED": "quality-g
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
   [/^nilo (?:code:run:audit|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
-  [/^nilo (?:owner:sign|quality:runner:configure)\b/, "no-isolation"],
+  [/^nilo (?:owner:sign|quality:runner:(?:configure|repair))\b/, "no-isolation"],
   [/^nilo await:owner/, "owner-wait"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release|heartbeat) /, "claim-handoff"],

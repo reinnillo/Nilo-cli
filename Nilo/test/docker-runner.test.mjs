@@ -5,7 +5,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, wri
 import { basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding } from "#execution/execution";
+import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding, repairDockerQualityRunner } from "#execution/execution";
 import { mountScopeDeficits } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -143,6 +143,69 @@ test("configurar Docker valida y persiste mounts hermanos declarados", async (t)
   assert.deepEqual(configured.runner.extra_mounts, [{ host_path: `../${basename(sibling)}`, read_only: true }]);
   await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     extraMounts: [{ host_path: "../no-existe", read_only: true }], invoke: dockerInspect() }), /DOCKER-EXTRA-MOUNT-NOT-FOUND/);
+});
+
+// Una limpieza de Docker del host borra la imagen pineada y cada auditoría
+// fallaba sin salida (#51). El digest de repo identifica el manifest: volver a
+// descargar esa misma referencia no cambia lo que se registró.
+test("quality:runner:repair descarga sólo la referencia ya pineada y no toca la configuración (#51)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker repair" }));
+  const image = `harness-test@sha256:${digest}`;
+  await configureDockerQualityRunner({ project: root, image, apply: true, invoke: dockerInspect() });
+  const configPath = join(root, ".Nilo", "config.json");
+  const before = await readFile(configPath, "utf8");
+  const docker = ({ present = false, pullExit = 0 } = {}) => {
+    const calls = [];
+    const invoke = async (executable, args, options = {}) => {
+      calls.push({ args, options });
+      const now = new Date().toISOString();
+      if (args[0] === "pull") {
+        present = pullExit === 0;
+        return { exit_code: pullExit, stdout: "", stderr: pullExit ? "Error response from daemon: pull access denied" : "", started_at: now, finished_at: now };
+      }
+      return present ? { exit_code: 0, stdout: `sha256:${digest}\n`, stderr: "", started_at: now, finished_at: now }
+        : { exit_code: 1, stdout: "", stderr: `Error: No such image: ${image}`, started_at: now, finished_at: now };
+    };
+    return { calls, invoke };
+  };
+
+  const preview = docker();
+  const previewed = await repairDockerQualityRunner({ project: root, invoke: preview.invoke });
+  assert.equal(previewed.status, "preview");
+  assert.equal(previewed.pull, `docker pull ${image}`);
+  assert.equal(preview.calls.some((call) => call.args[0] === "pull"), false);
+
+  const missing = docker();
+  const restored = await repairDockerQualityRunner({ project: root, apply: true, invoke: missing.invoke });
+  assert.equal(restored.status, "restored");
+  assert.equal(restored.image, image);
+  assert.equal(restored.image_id, `sha256:${digest}`);
+  const pull = missing.calls.find((call) => call.args[0] === "pull");
+  assert.deepEqual(pull.args, ["pull", image]);
+  // Un registro privado necesita las credenciales del cliente Docker del propietario.
+  assert.ok(pull.options.environment.includes("HOME") && pull.options.environment.includes("DOCKER_CONFIG"));
+
+  const present = docker({ present: true });
+  assert.equal((await repairDockerQualityRunner({ project: root, apply: true, invoke: present.invoke })).status, "present");
+  assert.equal(present.calls.some((call) => call.args[0] === "pull"), false);
+
+  await assert.rejects(() => repairDockerQualityRunner({ project: root, apply: true, invoke: docker({ pullExit: 1 }).invoke }),
+    (error) => /^DOCKER-IMAGE-PULL-FAILED: .*pull access denied/.test(error.message));
+  assert.equal(await readFile(configPath, "utf8"), before);
+});
+
+test("quality:runner:repair no descarga un image id de build local: hay que reconstruirlo (#51)", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nilo-docker-repair-local-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker repair local" }));
+  await configureDockerQualityRunner({ project: root, image: "harness-local:dev", apply: true, invoke: dockerInspect() });
+  const calls = [];
+  const invoke = async (executable, args) => { calls.push(args); return { exit_code: 1, stdout: "", stderr: "No such image" }; };
+  await assert.rejects(() => repairDockerQualityRunner({ project: root, apply: true, invoke }),
+    (error) => /^DOCKER-IMAGE-NOT-PULLABLE: /.test(error.message) && /quality:runner:configure/.test(error.message));
+  assert.equal(calls.some((args) => args[0] === "pull"), false);
 });
 
 // Calcular el digest a mano era el paso más hostil del flujo, y una imagen

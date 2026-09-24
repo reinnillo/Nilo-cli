@@ -42,7 +42,7 @@ import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKno
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
-import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, rebindExecutionApproval, runExecutionProposal } from "#execution/execution";
+import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, rebindExecutionApproval, repairDockerQualityRunner, runExecutionProposal } from "#execution/execution";
 import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "#agents/connectors";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
@@ -256,6 +256,11 @@ Uso:
      monta una copia escribible de ese directorio que se borra al terminar, para
      herramientas que escriben junto a su configuración. Los mounts y scratch se
      suman a los ya configurados)
+  nilo quality:runner:repair [--project PATH] [--apply]
+    (la imagen pineada desapareció del host, p. ej. tras un docker image prune:
+     descarga la MISMA referencia REPO@sha256:DIGEST ya registrada, sin tocar la
+     configuración; sin --apply muestra el docker pull. Un image id de build
+     local no se descarga: se reconstruye y se registra con configure)
   nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]
@@ -1205,6 +1210,7 @@ export async function runCli(args) {
   }
 
   if (command === "quality:runner:configure") { printJson(await configureDockerQualityRunner(options)); return; }
+  if (command === "quality:runner:repair") { printJson(await repairDockerQualityRunner(options)); return; }
 
   if (command === "quality:approve") { printJson(await approveQualityExecution(options)); return; }
 

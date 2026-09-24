@@ -342,7 +342,7 @@ function invokeDocker(executable, args, options = {}) {
   return new Promise((resolvePromise) => {
     const startedAt = new Date().toISOString();
     const child = spawn(executable, args, { cwd: options.cwd, shell: false, windowsHide: true,
-      env: sanitizedEnvironment([]) });
+      env: sanitizedEnvironment(options.environment ?? []) });
     let stdout = ""; let stderr = "";
     child.stdout?.on("data", (chunk) => { stdout = `${stdout}${chunk}`.slice(-65_536); });
     child.stderr?.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-65_536); });
@@ -836,6 +836,46 @@ export async function configureDockerQualityRunner({ project = ".", image, extra
   };
   if (apply) await writeJsonAtomic(path, next);
   return result;
+}
+
+// Lo que el cliente Docker del host lee para llegar al daemon y al registro:
+// sin ellas un registro privado no encuentra las credenciales del propietario.
+const DOCKER_CLIENT_ENVIRONMENT = Object.freeze(["HOME", "USERPROFILE", "DOCKER_CONFIG", "DOCKER_HOST",
+  "DOCKER_CONTEXT", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"]);
+
+/**
+ * Vuelve a traer la imagen que el runner ya tiene pineada (#51).
+ *
+ * Una limpieza de Docker del host (`image prune`) la borraba y cada auditoría
+ * fallaba sin salida, hasta firmar unit por unit sin runner. Un digest de repo
+ * identifica el manifest: descargar esa misma referencia devuelve exactamente
+ * lo registrado, así que no hace falta volver a decidir el aislamiento. Nunca
+ * escribe la configuración ni cambia la imagen; sale a la red, y por eso es un
+ * gate del propietario. Un image id sin repo sólo existe en la máquina que lo
+ * construyó: no hay nada que descargar.
+ */
+export async function repairDockerQualityRunner({ project = ".", apply = false, invoke = invokeDocker } = {}) {
+  const root = await resolveProject(project);
+  const runner = dockerConfig(await readHarnessConfig(root));
+  const executable = runner.executable ?? "docker";
+  const inspect = () => invoke(executable, ["image", "inspect", "--format", "{{.Id}}", runner.image], { cwd: root, shell: false });
+  const imageId = (inspected) => inspected.exit_code === 0 && /^sha256:[a-f0-9]{64}$/i.test(inspected.stdout.trim())
+    ? inspected.stdout.trim() : null;
+  const current = imageId(await inspect());
+  if (current) return { status: "present", image: runner.image, image_id: current };
+  if (!runner.image.includes("@")) {
+    throw new Error(`DOCKER-IMAGE-NOT-PULLABLE: ${runner.image} es el image id de un build local y no se puede descargar. `
+      + "Reconstruye la imagen (`docker build -t NOMBRE:TAG .`) y regístrala con `nilo quality:runner:configure --image NOMBRE:TAG --apply`.");
+  }
+  const pull = `${executable} pull ${runner.image}`;
+  if (!apply) return { status: "preview", image: runner.image, pull };
+  const pulled = await invoke(executable, ["pull", runner.image], { cwd: root, shell: false, environment: DOCKER_CLIENT_ENVIRONMENT });
+  if (pulled.exit_code !== 0) {
+    throw new Error(`DOCKER-IMAGE-PULL-FAILED: \`${pull}\` terminó con ${pulled.exit_code}: ${(pulled.stderr ?? "").trim().slice(-500)}`);
+  }
+  const restored = imageId(await inspect());
+  if (!restored) throw new Error(`DOCKER-IMAGE-PULL-FAILED: tras \`${pull}\` Docker sigue sin conocer ${runner.image}`);
+  return { status: "restored", image: runner.image, image_id: restored, pull };
 }
 
 export async function createExecutionProposal({ project = ".", workItemId, command, cwd = ".", networkPolicy = "deny",

@@ -106,7 +106,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   "init", "mount", "setup", "setup:plan", "setup:apply", "uninstall", "upgrade", "upgrade:rollback",
   "upgrade:verify", "legacy:migrate", "legacy:migrate:rollback", "storage:upgrade",
   "agents:hooks:sync", "agents:profiles:sync", "agents:sync",
-  "quality:runner:configure", "test:postgres:provision", "test:postgres:release", "quality:approve", "execution:approve", "execution:rebind", "security:authorize",
+  "quality:runner:configure", "quality:runner:repair", "test:postgres:provision", "test:postgres:release", "quality:approve", "execution:approve", "execution:rebind", "security:authorize",
   "knowledge:share", "knowledge:approve", "knowledge:import", "memory:purge", "external:contract:record",
   "skills:approve", "skills:install", "skills:register",
   "connectors:register", "connectors:approve", "connectors:revoke",
