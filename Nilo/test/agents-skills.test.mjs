@@ -31,12 +31,27 @@ async function work(root, id, writeSet = ["src/**"], risk = "medium", assignedRo
 test("toda sesión inicia como orchestrator y no finge subagentes", async (t) => {
   const data = await fixture("session"); t.after(data.cleanup);
   await work(data.root, "WORK-001");
-  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-001" });
+  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-001", withoutSubagents: true });
   assert.equal(session.default_role, "orchestrator");
   assert.match(session.acknowledgement, /HARNESS-READY .*role=orchestrator/);
   await assert.rejects(createDelegation({ project: data.root, sessionId: "chat-001", id: "WORK-001",
     role: "developer", agentId: "dev-01", objective: "Implementar el cambio solicitado", mode: "background" }),
   /DELEGATION-BLOCKED provider=claude capability=subagents/);
+});
+
+test("supports_subagents se deriva del proveedor y --without-subagents lo niega", async (t) => {
+  const data = await fixture("session-capability"); t.after(data.cleanup);
+  const start = (sessionId, provider, flags = {}) => startAgentSession({ project: data.root, provider, sessionId, ...flags });
+  assert.equal((await start("cap-claude", "claude")).supports_subagents, true, "claude tiene Agent");
+  assert.equal((await start("cap-codex", "codex")).supports_subagents, true, "codex tiene spawn_agent");
+  assert.equal((await start("cap-generic", "generic")).supports_subagents, false, "generic no tiene lanzador");
+  assert.equal((await start("cap-generic-flag", "generic", { supportsSubagents: true })).supports_subagents, true);
+  for (const provider of ["claude", "codex", "generic"]) {
+    assert.equal((await start(`cap-without-${provider}`, provider, { withoutSubagents: true })).supports_subagents, false, provider);
+  }
+  await assert.rejects(start("cap-both", "claude", { supportsSubagents: true, withoutSubagents: true }),
+    /no puede mezclar supports-subagents y without-subagents/);
+  assert.match(await readFile(join(data.root, "CLAUDE.md"), "utf8"), /--without-subagents/);
 });
 
 test("orchestrator registra una delegación real y su resultado", async (t) => {

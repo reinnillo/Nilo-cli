@@ -282,7 +282,9 @@ Uso:
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
     Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
-  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--supports-subagents] [--work-item-id ID | --planning-context CONTEXT]
+  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--without-subagents] [--work-item-id ID | --planning-context CONTEXT]
+    claude y codex declaran subagentes por defecto; --without-subagents lo niega si el runtime no expone
+    Agent o spawn_agent. generic sólo los declara con --supports-subagents.
   nilo session:list [--project PATH]
   nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
@@ -425,7 +427,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild", "--mcp": "mcp",
-  "--without-runner": "withoutRunner",
+  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents",
 });
 
 /**

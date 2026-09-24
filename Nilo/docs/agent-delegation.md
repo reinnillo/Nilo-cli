@@ -36,7 +36,10 @@ una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
 ## Flujo de delegación
 
 1. El orchestrator inicia una sesión con `nilo session:start` e indica el
-   proveedor real (`claude` o `codex`).
+   proveedor real (`claude` o `codex`). Los dos tienen lanzador, así que la
+   sesión declara subagentes por defecto; `--without-subagents` lo niega cuando
+   el runtime no expone `Agent`/`spawn_agent`. `generic` sólo los declara con
+   `--supports-subagents`.
 2. Crea la delegación con `nilo delegation:add`.
 3. La respuesta incluye `role_profile` y `launch_contract`. El contrato
    declara el modelo, el esfuerzo, el launcher y los argumentos que deben

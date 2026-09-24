@@ -39,9 +39,24 @@ async function readDirectory(path) {
   return values;
 }
 
-export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents = false, workItemId, planningContext } = {}) {
+/**
+ * La capacidad era una auto-declaración que fallaba cerrada: sin
+ * `--supports-subagents` la sesión quedaba en `false`, y un agente prudente no
+ * la pasaba aunque tuviera `Agent`. Un proveedor con lanzador en
+ * `delegationLaunchContract` la tiene por defecto; `--without-subagents` es la
+ * declaración honesta de un runtime que no la expone.
+ */
+export function providerSupportsSubagents(provider, { supportsSubagents, withoutSubagents } = {}) {
+  if (supportsSubagents && withoutSubagents) throw new Error("session no puede mezclar supports-subagents y without-subagents");
+  if (withoutSubagents) return false;
+  if (supportsSubagents) return true;
+  return delegationLaunchContract({ provider }).launcher !== null;
+}
+
+export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId, planningContext } = {}) {
   assertProviderId(provider);
   assertString(sessionId, "session-id");
+  const subagents = providerSupportsSubagents(provider, { supportsSubagents, withoutSubagents });
   const root = await resolveProject(project);
   const discovery = await discoverKnowledge(root);
   const items = await listWorkItems(root);
@@ -73,7 +88,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     work_item_status: active?.status ?? null,
     risk: active?.risk ?? null,
     conflicts: claims.length,
-    supports_subagents: Boolean(supportsSubagents),
+    supports_subagents: subagents,
     fallback: "DELEGATION-BLOCKED",
     execution_enforcement: enforcementReady ? "APPROVAL-REQUIRED-RECEIPT-RECORDED" : "UNAVAILABLE",
     connector_inventory: connectors.entries,

@@ -106,6 +106,8 @@ test("adapter global de Codex impone el mismo contrato operativo", async (t) => 
   assert.match(content, /Contrato global de Codex/);
   assert.match(content, /HARNESS-READY/);
   assert.match(content, /No pospongas el Harness hasta el final/);
+  assert.match(content, /--without-subagents` sólo si el runtime no expone `spawn_agent`/);
+  assert.doesNotMatch(content, /--supports-subagents/, "codex declara subagentes por defecto");
 });
 
 test("conocimiento PROJECT queda local y requiere aprobación explícita", async (t) => {
