@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { buildQualityPlan } from "#quality/quality";
+import { verifyAuthorityGrant } from "#governance/approval-authority";
+import { currentOwnerGrant, initOwnerKey, ownerAuthority } from "#governance/owner-signature";
+import { ownerWaive, waiversDirectory } from "#governance/quality-waiver";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
+
+const PASSPHRASE = "una passphrase larga de prueba";
+const ID = "UNIT-EXCEPCION";
+const MOTIVO = "El módulo no hace ninguna llamada de red ni integra servicios";
+
+function git(root, args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+/**
+ * Unit high con sólo la validación unit registrada: el plan exige además
+ * integration por el riesgo y queda en CONFIGURATION_REQUIRED, como en #57.
+ */
+async function fixture() {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-excepcion-"));
+  const created = join(parent, "project");
+  await mkdir(join(created, "src"), { recursive: true });
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Excepcion" }));
+  const configPath = join(created, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = [{ id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' }];
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  process.env.NILO_HOME = join(parent, "home");
+  const root = await resolveProject(created);
+  await addAuthorizedWorkItem({ project: root, id: ID, goal: "Anadir el helper de permisos", risk: "high",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["El helper responde"], tests: ['node -e "process.exit(0)"'] });
+  git(root, ["init", "--initial-branch=main"]); git(root, ["config", "user.email", "h@e.invalid"]); git(root, ["config", "user.name", "H"]);
+  git(root, ["add", "-A"]); git(root, ["commit", "-m", "base"]);
+  const base = git(root, ["rev-parse", "HEAD"]);
+  await writeFile(join(root, "src", "helper.mjs"), "export const helper = () => 1;\n", "utf8");
+  git(root, ["add", "."]); git(root, ["commit", "-m", "helper"]);
+  await initOwnerKey({ project: root, apply: true, askPassphrase: async () => PASSPHRASE });
+  return { parent, root, base, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+test("owner:waive firma con la passphrase que una categoría que falta no aplica al candidato (#57)", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const pedir = { project: data.root, id: ID, category: "integration", reason: MOTIVO, askPassphrase: async () => PASSPHRASE };
+  await assert.rejects(ownerWaive(pedir), /WAIVER-PLAN-REQUIRED/);
+
+  const { plan } = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(plan.status, "CONFIGURATION_REQUIRED");
+  assert.deepEqual(plan.missing_required_categories, ["integration"]);
+
+  await assert.rejects(ownerWaive({ ...pedir, reason: "no aplica" }), /reason necesita al menos 12/);
+  await assert.rejects(ownerWaive({ ...pedir, category: "unit" }), /WAIVER-CATEGORY-NOT-MISSING/);
+  await assert.rejects(ownerWaive({ ...pedir, expiresInSeconds: 31 * 86_400 }), /OWNER-WAIVE-EXPIRES-INVALID/);
+  await assert.rejects(ownerWaive({ ...pedir, askPassphrase: async () => "otra passphrase cualquiera" }), /OWNER-SIGN-PASSPHRASE-INVALID/);
+
+  // Quien firma ve qué firma antes de dar la passphrase.
+  let pregunta = "";
+  const firmada = await ownerWaive({ ...pedir, askPassphrase: async (prompt) => { pregunta = prompt; return PASSPHRASE; } });
+  assert.match(pregunta, /Eximir integration del Quality Plan de UNIT-EXCEPCION/);
+  assert.equal(firmada.status, "signed");
+  assert.equal(firmada.candidate, plan.head.commit_sha);
+  assert.match(firmada.next, new RegExp(`nilo quality:plan --id ${ID} --base ${data.base} --head ${plan.head.commit_sha}$`));
+  assert.match(firmada.revoke_with, /owner:revoke --grant-id/);
+
+  const envelope = JSON.parse(await readFile(join(data.root, firmada.path), "utf8"));
+  const grant = verifyAuthorityGrant(envelope, await ownerAuthority(data.root));
+  assert.equal(grant.issuer, "nilo-owner-waiver");
+  assert.equal(grant.category, "integration");
+  assert.equal(grant.reason, MOTIVO);
+  assert.ok(grant.required_by.length, "la excepción guarda qué regla exigía la categoría");
+  assert.deepEqual(await readdir(waiversDirectory(data.root)), [`${firmada.waiver_id}.json`]);
+  // No es un permiso de ejecución: el lector de grants no la ve.
+  assert.equal((await currentOwnerGrant(data.root, ID)).envelope, undefined);
+});
+
+test("owner:waive rechaza un Quality Plan persistido que no conserva su hash (#57)", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const { path } = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  const plan = JSON.parse(await readFile(path, "utf8"));
+  plan.missing_required_categories = ["integration", "security"];
+  await writeFile(path, JSON.stringify(plan), "utf8");
+  await assert.rejects(ownerWaive({ project: data.root, id: ID, category: "security", reason: MOTIVO, askPassphrase: async () => PASSPHRASE }),
+    /WAIVER-PLAN-INVALID/);
+});

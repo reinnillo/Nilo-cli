@@ -12,6 +12,7 @@ import { syncClaudeHooks } from "#agents/hooks";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
+import { ownerWaive } from "#governance/quality-waiver";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
@@ -110,8 +111,13 @@ Uso:
     corra con esa firma queda network_enforced: false y UNVERIFIED. En Claude Code: ! nilo owner:sign --id ID
     Con un runner Docker habilitado, el runner aislado sigue mandando; --without-runner firma además que
     este candidato corra fuera de él (p. ej. si el runner falla por una causa ajena a la seguridad).
+  nilo owner:waive --id ID --category CATEGORIA --reason TEXT [--expires-in SECONDS] [--project PATH]
+    Firma, con la passphrase por terminal, que una categoria obligatoria que le falta al Quality Plan
+    persistido no aplica a ese candidato. quality:plan la descuenta y la declara en waived_categories;
+    otro candidato no la hereda. Vence en 7 dias (maximo 30). Un finding aceptado no exime categorias.
+    En Claude Code: ! nilo owner:waive --id ID --category CATEGORIA --reason TEXT
   nilo owner:revoke --grant-id ID --apply
-    Revoca un grant firmado por el propietario antes de que venza.
+    Revoca un grant o una excepcion firmados por el propietario antes de que venzan.
   nilo git:identity:show [--project PATH]
     Que cuenta de GitHub es duena de este repo y por que (git_account del proyecto, o la primera regla del
     perfil de usuario por remoto, ruta o defecto), la configuracion efectiva con su ambito y si gh tiene
@@ -972,6 +978,7 @@ export async function runCli(args) {
   // La passphrase no tiene flag: initOwnerKey y ownerSign la piden por terminal.
   if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }
   if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds, withoutRunner: options.withoutRunner === true })); return; }
+  if (command === "owner:waive") { printJson(await ownerWaive({ project: options.project, id: options.id, category: options.category, reason: options.reason, ...(options.expiresInSeconds === undefined ? {} : { expiresInSeconds: options.expiresInSeconds }) })); return; }
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "index") {

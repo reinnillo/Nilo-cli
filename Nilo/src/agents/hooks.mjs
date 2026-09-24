@@ -115,7 +115,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   "finding:accept-limitation",
   // El perfil del propietario es su identidad y sus permisos de antemano:
   // autorizar su escritura por adelantado anularía el único gate que lo protege.
-  "owner:show", "owner:set", "owner:key:init", "owner:sign", "owner:revoke",
+  "owner:show", "owner:set", "owner:key:init", "owner:sign", "owner:waive", "owner:revoke",
   // Escribe en .git/config del propietario: la cuenta de cada repo la decide él.
   "git:identity:apply", "git:hooks:install", "git:identity:check",
 ]);
