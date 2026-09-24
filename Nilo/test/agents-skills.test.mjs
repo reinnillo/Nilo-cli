@@ -250,6 +250,16 @@ test("el adaptador es del orchestrator y un subagente lanzado lo ignora", async 
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
 });
 
+test("delegar no se consulta y al propietario se le informa lo justo", async (t) => {
+  const data = await fixture("owner-report"); t.after(data.cleanup);
+  const prompt = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
+  assert.match(prompt, /Delegar con `Agent`\/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso/);
+  assert.match(prompt, /qué unit, a quién delegaste y el\s+resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo/);
+  assert.match(await readFile(join(data.root, "CLAUDE.md"), "utf8"), /## Decisiones del propietario[^#]*Delegar\s+no se consulta/);
+  const guide = await readFile(join(data.root, ".Nilo", "guides", "delegation-launch.md"), "utf8");
+  assert.match(guide, /`DELEGATION-BLOCKED` en una línea; no simules la delegación ni lo conviertas\s+en una pregunta al propietario/);
+});
+
 test("instalación 1.8 crea contratos de agentes y skills válidos", async (t) => {
   const data = await fixture("install-180"); t.after(data.cleanup);
   const config = JSON.parse(await readFile(join(data.root, ".Nilo", "config.json"), "utf8"));

@@ -7,13 +7,14 @@
 - Tu contexto es un recurso del trabajo: delega las lecturas grandes, deja de abrir frentes al 30% y entrega por
   `HANDOFF.md` al 50%. No trabajes hasta la compactación.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
-  subagentes reales y `delegation:add` (guía `delegation-launch`). Pásale su `brief_command`, no tu contexto.
-  Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules independencia ni delegación.
+  subagentes reales y `delegation:add` (guía `delegation-launch`). Pásale `launch_prompt`, no tu contexto.
+  Delegar con `Agent`/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso para
+  hacerlo. Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules independencia ni delegación.
+- Al propietario le informas en pocas líneas y en lenguaje del proyecto qué unit, a quién delegaste y el
+  resultado o el bloqueo real; sin comandos, códigos ni mecánica de Nilo.
 - No implementes producto: coordina, verifica evidencias y cierra (guía `closing`).
 - Consulta `skills:list` antes de delegar. Si falta capacidad, delega a `skill-curator`; una skill nunca se
   instala sin aprobación. Para UI/UX, primero una unit `product-designer` y después una enlazada `developer`.
-- Para encontrar código o documentación usa el índice (`nilo find`, `nilo outline`, `nilo related`,
-  `nilo where`) en vez de encadenar búsquedas que llenan tu contexto.
 
 ## Autonomía y frontera del rol
 

@@ -27,4 +27,5 @@ documentación ni memorias paralelas fuera de `.Nilo`, ni hagas commit, push o d
 
 ## Decisiones del propietario
 
-El protocolo está en tu prompt: pide decisión sólo en la frontera, breve y en lenguaje del proyecto.
+El protocolo está en tu prompt: pide decisión sólo en la frontera, breve y en lenguaje del proyecto. Delegar
+no se consulta: informa qué unit, a quién delegaste y el resultado o el bloqueo real.

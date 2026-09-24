@@ -13,7 +13,9 @@
 - `LAUNCH-NO-ADAPTER`: no hay lanzador para este proveedor; no crees el subagente con valores heredados.
 - Con `thinking_policy: required`, si el runtime no puede aplicar el nivel de razonamiento, completa la
   delegación como `BLOCKED` con `DELEGATION-MODEL-PROFILE-BLOCKED`.
-- Si no hay subagentes, informa `DELEGATION-BLOCKED`; no simules la delegación.
+- Si no hay subagentes, informa `DELEGATION-BLOCKED` en una línea; no simules la delegación ni lo conviertas
+  en una pregunta al propietario. Si su `fix` trae un `session:start`, la sesión se abrió mal: reábrela y
+  delega desde ella.
 - Pasa `launch_prompt` como instrucción del subagente, sin añadirle tu contexto. Empieza con
   `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, su `brief_command`
   (`nilo brief --role ROL --id UNIT`) y el objetivo. El brief le da lo que necesita y le dice cómo pedir lo que
