@@ -9,5 +9,9 @@ Ante `QUALITY-CONFIGURATION-REQUIRED` o el bloqueo `QUALITY-VALIDATION-REQUIRED`
    `nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND --apply`.
 5. Vuelve a generar `nilo quality:plan`. Ninguna validación se registra sin decisión del propietario.
 
+Si el propietario decide que la categoría no aplica a este candidato, la exime él con su passphrase:
+`! nilo owner:waive --id ID --category CATEGORY --reason TEXT`, y vuelves a generar el plan con el comando que
+devuelve. Un finding `finding:accept-limitation` no exime categorías, y tú no firmas por él.
+
 Antes de llevar a auditoría una unit high, critical o l5, ejecuta `nilo quality:doctor`: si devuelve
 `owner_decisions`, preséntalas al propietario al empezar, no al certificar.
