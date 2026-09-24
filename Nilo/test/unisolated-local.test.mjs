@@ -67,6 +67,21 @@ test("el rechazo por falta de autoridad explica la causa y las vías soportadas"
   });
 });
 
+// #50: se pidió `sensitive` para un comando local que necesitaba Docker real y
+// el rechazo no decía que esa clase es para conectores ni cuál era la vía local.
+test("sensitive sin conector explica que es para conectores y nombra la firma sin runner", async (t) => {
+  const data = await fixture("sensible"); t.after(data.cleanup);
+  const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
+    operation: localOperation({ execution_class: "sensitive", network_policy: "unrestricted" }), runner: null,
+    envelope: undefined, authority: undefined, candidate: {} };
+  await assert.rejects(() => authorizeOperation(args), (error) => {
+    assert.match(error.message, /^EXECUTION-CONNECTOR-TARGET-REQUIRED/);
+    assert.match(error.message, /conector/);
+    assert.match(error.message, /owner:sign --id UNIT-LOCAL --without-runner/);
+    return true;
+  });
+});
+
 test("el rechazo nombra la capacidad exacta que al runner le falta", async (t) => {
   const data = await fixture("capacidad"); t.after(data.cleanup);
   const runner = { name: "docker", enforces_network: true, isolates_credentials: false, confines_workspace: true };

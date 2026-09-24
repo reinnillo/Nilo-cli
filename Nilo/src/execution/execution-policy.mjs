@@ -114,7 +114,14 @@ export async function authorizeOperation({ root, governanceRoot = root, executio
   }
   let connector = null;
   if (kind !== "local") {
-    if (!operation.connector_id || !operation.operation_id || !operation.target) throw new Error("EXECUTION-CONNECTOR-TARGET-REQUIRED");
+    // Quien llega aquí con un comando local que necesita salir del runner (#50)
+    // tiene que saber que esta clase no es su vía y cuál sí lo es.
+    if (!operation.connector_id || !operation.operation_id || !operation.target) {
+      throw new Error(`EXECUTION-CONNECTOR-TARGET-REQUIRED: la clase ${kind} autoriza una operación sobre un conector declarado `
+        + "(connector_id, operation_id y target). Un comando local que necesita salir del runner aislado (p. ej. un e2e con "
+        + `Docker real) no es un conector: el propietario firma que ese candidato corra fuera de él con ! nilo owner:sign --id ${workItemId} `
+        + "--without-runner (queda UNVERIFIED), sin tocar la configuración del runner del proyecto.");
+    }
     connector = await requireActiveConnector(governanceRoot, operation.connector_id, operation.operation_id);
     if (!connector.entry.descriptor.endpoints.includes(operation.target)) throw new Error("CONNECTOR-TARGET-MISMATCH");
     if (kind === "operational" && connector.operation.type !== "read") throw new Error("OPERATIONAL-READ-ONLY");
