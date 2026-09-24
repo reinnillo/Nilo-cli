@@ -1,5 +1,40 @@
 # Notas de release
 
+## 5.15.0
+
+La imagen pineada que desaparece del host se recupera con un comando del
+propietario. Viene de la issue #51: una limpieza de Docker del host
+(`docker image prune`) borró la imagen del runner, fijada por digest. Desde
+entonces `code:run:audit` y `quality:run` fallaban con
+`DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` a secas. La única salida visible era que
+el propietario firmara cada unit sin runner.
+
+- **`nilo quality:runner:repair [--apply]`.** Vuelve a descargar la misma
+  referencia `REPO@sha256:DIGEST` que el runner ya tiene registrada. El digest
+  identifica el manifest, así que lo descargado es exactamente lo registrado.
+  No escribe la configuración ni cambia la imagen. Si la imagen ya está en el
+  host, lo dice y no descarga. Sin `--apply` muestra el `docker pull` exacto.
+  Es un gate del propietario porque sale a la red: se aprueba una vez por
+  descarga, no por unit. El `docker pull` recibe las variables del cliente
+  Docker (`HOME`, `DOCKER_CONFIG`, `DOCKER_HOST`…), así que un registro privado
+  usa las credenciales del propietario. El contenedor de la auditoría no recibe
+  nada nuevo.
+- **Un image id de build local no se descarga.** Una referencia `sha256:…` sin
+  repo sólo existe en la máquina que la construyó. `repair` la rechaza con
+  `DOCKER-IMAGE-NOT-PULLABLE` y explica que se reconstruye y se registra con
+  `quality:runner:configure`.
+- **El error nombra la imagen y la salida.**
+  `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` conserva el código como prefijo.
+  Ahora dice qué imagen falta, que no es un fallo del candidato y cómo se
+  recupera: `repair` con un digest de repo, reconstruir y registrar con un image
+  id local. Con `--json-errors`, `fix` trae `nilo quality:runner:repair --apply`.
+- **Guía y documentos.** La guía `no-isolation` le dice al orchestrator que
+  pida `repair` al propietario y repita el comando, en vez de convertirlo en
+  una firma sin runner por unit. El README y la arquitectura lo documentan.
+
+Nilo no descarga la imagen solo al auditar: salir a la red sigue siendo una
+decisión del propietario.
+
 ## 5.14.5
 
 La sesión principal es el orchestrator de principio a fin: delega sin pedir
