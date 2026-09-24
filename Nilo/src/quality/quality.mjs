@@ -1,9 +1,10 @@
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { changedPaths, candidate, git, workingTreePaths } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
+import { pinningReceipt } from "#work/history";
 import { readHarnessConfig } from "#install/install";
 import { readTelemetry } from "#runtime/telemetry";
 import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath, resolveScopePackage } from "#execution/workspace-graph";
@@ -469,6 +470,17 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   };
   const plan = { ...body, plan_sha256: sha256(body) };
   const path = join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
+  // Un recibo PASS fija los bytes de este fichero (#55). Para el mismo
+  // candidato y la misma base, el plan fijado es la respuesta; otra base
+  // sería otro plan y dejaría el recibo sin valor. Otro candidato ya lo invalidó.
+  const pinnedBy = await pinningReceipt(root, id, relative(root, path).replaceAll("\\", "/"));
+  const pinned = pinnedBy ? await readJson(path) : null;
+  if (pinned && sha256(pinned.head) === sha256(candidateHead)) {
+    if (pinned.base_sha === body.base_sha) return { path, plan: pinned, pinned_by: pinnedBy };
+    throw new Error(`QUALITY-PLAN-PINNED: el Quality Plan de ${id} (base ${pinned.base_sha}) ya lo fija el audit receipt PASS ${pinnedBy} `
+      + `para este candidato; reescribirlo con la base ${body.base_sha} invalidaría la certificación. No se escribió nada. `
+      + `Si la unit está lista para cerrar: nilo close:prepare --id ${id} --claim-id UUID --owner OWNER --audit-receipt ${pinnedBy}`);
+  }
   await mkdir(join(harnessPaths(root).runtime, "quality", "plans"), { recursive: true });
   await writeJsonAtomic(path, plan);
   return { path, plan };

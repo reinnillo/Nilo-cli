@@ -116,7 +116,8 @@ function brief(value) {
 function qualityPlan(value) {
   if (!value?.plan) return essentials(value);
   return { path: value.path, ...essentials(value.plan, ["work_item_id", "base", "head"]),
-    validations: (value.plan.validations ?? value.plan.selected_validations ?? []).length };
+    validations: (value.plan.validations ?? value.plan.selected_validations ?? []).length,
+    ...(value.pinned_by ? { pinned_by: value.pinned_by } : {}) };
 }
 
 function qualityRun(value) {

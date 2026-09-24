@@ -240,17 +240,42 @@ async function candidateDrift(root, run) {
   return { measurable: false, changed: [] };
 }
 
+/** ¿Conserva el quality plan los bytes que el recibo fijó? Si no, `close` nunca lo aceptará (#55). */
+async function receiptPlanHolds(root, body) {
+  const pinned = body?.quality_plan;
+  if (!pinned?.path) return false;
+  const bytes = await readFile(join(root, pinned.path)).catch(() => null);
+  return bytes !== null && sha256(bytes) === pinned.sha256;
+}
+
+async function passReceipts(root, id) {
+  const directory = join(harnessPaths(root).runtime, "audits", id);
+  if (!(await exists(directory))) return [];
+  const receipts = [];
+  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) {
+    const body = (await readJson(join(directory, name)).catch(() => null))?.body;
+    if (body?.verdict === "PASS" && body.work_item_id === id) receipts.push({ body, path: relative(root, join(directory, name)).replaceAll("\\", "/") });
+  }
+  return receipts;
+}
+
+/**
+ * Recibo PASS que fija los bytes actuales de ese plan. `quality:plan` no lo
+ * reescribe: el plan no es reproducible (presupuesto y evidencia cambian con
+ * cada ejecución) y otro sha256 dejaba el recibo sin valor (#55).
+ */
+export async function pinningReceipt(root, id, planPath) {
+  for (const receipt of await passReceipts(root, id)) {
+    if (receipt.body.quality_plan?.path === planPath && await receiptPlanHolds(root, receipt.body)) return receipt.path;
+  }
+  return null;
+}
+
 /** Recibo PASS emitido para ese PASS: el mismo acto (run_id) o posterior a él. */
 export async function passReceiptFor(root, id, pass) {
-  const directory = join(harnessPaths(root).runtime, "audits", id);
-  if (!pass || !(await exists(directory))) return null;
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) {
-    const receipt = await readJson(join(directory, name)).catch(() => null);
-    const body = receipt?.body;
-    if (body?.verdict !== "PASS" || body.work_item_id !== id) continue;
-    if (body.run_id === pass.run_id || Date.parse(body.created_at) >= Date.parse(pass.recorded_at)) {
-      return relative(root, join(directory, name)).replaceAll("\\", "/");
-    }
+  if (!pass) return null;
+  for (const { body, path } of await passReceipts(root, id)) {
+    if (body.run_id === pass.run_id || Date.parse(body.created_at) >= Date.parse(pass.recorded_at)) return path;
   }
   return null;
 }

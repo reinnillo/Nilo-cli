@@ -33,6 +33,7 @@ import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
 import { decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { describeCliError } from "#cli/cli";
+import { projectForAgent } from "#cli/agent-output";
 
 // El perfil del propietario de esta máquina no entra en la prueba: sin clave ni
 // firma, next y el carril local se comportan como en un proyecto sin perfil.
@@ -2883,4 +2884,40 @@ test("un FAIL no certifica nada", async (t) => {
   assert.equal(auditado.rounds[0].audit.certification, undefined);
   await assert.rejects(readFile(join(harnessPaths(data.root).runtime, "quality", "plans", `${documento.unit_id}.json`)), /ENOENT/);
   await assert.rejects(readFile(join(harnessPaths(data.root).runtime, "audits", documento.unit_id, "x.json")), /ENOENT/);
+});
+
+// #55: repetir quality:plan tras el recibo sobrescribía el plan que el recibo
+// fija por sha256, y close:prepare ya no lo aceptaba.
+test("con el recibo emitido, quality:plan devuelve el plan fijado y no acepta otra base (#55)", async (t) => {
+  const data = await fixture("plan-fijado"); t.after(data.cleanup);
+  const { runnerOptions } = await habilitarRunnerFalso(data.root);
+  await validacionesDeAceptacion(data.root);
+  const inicial = gitEn(data.root, ["rev-parse", "HEAD"]).trim();
+  await writeFile(join(data.root, "notas.md"), "notas\n", "utf8");
+  gitEn(data.root, ["add", "notas.md"]); gitEn(data.root, ["commit", "-m", "otro commit"]);
+  const documento = await entregaCommiteada(data);
+  const id = documento.unit_id;
+  const actor = await auditorConWriteSet(data.root, id);
+  const certificacion = (await rawAuditRound({ project: data.root, id, agentId: "aud-1", ...actor, checkResults: [aprobado()], runnerOptions }))
+    .rounds.at(-1).audit.certification;
+  assert.equal(certificacion.status, "CERTIFIED", JSON.stringify(certificacion));
+  const planFile = join(data.root, certificacion.quality_plan);
+  const bytes = await readFile(planFile, "utf8");
+  const fijado = JSON.parse(bytes);
+
+  const repetido = await buildQualityPlan({ project: data.root, id, base: fijado.base_sha });
+  assert.equal(repetido.pinned_by, certificacion.receipt);
+  assert.equal(projectForAgent("quality:plan", repetido).pinned_by, certificacion.receipt);
+  assert.equal(repetido.plan.plan_sha256, fijado.plan_sha256);
+  assert.equal(await readFile(planFile, "utf8"), bytes, "el plan fijado no se reescribe");
+  const verificado = await verifyAuditReceipt(data.root, certificacion.receipt, { id });
+  assert.equal(verificado.ok, true, verificado.errors.join("; "));
+
+  await assert.rejects(buildQualityPlan({ project: data.root, id, base: inicial }), (error) => {
+    assert.match(error.message, /^QUALITY-PLAN-PINNED: /);
+    assert.ok(error.message.includes(certificacion.receipt), error.message);
+    assert.match(error.message, new RegExp(`nilo close:prepare --id ${id} .*--audit-receipt ${certificacion.receipt}`));
+    return true;
+  });
+  assert.equal(await readFile(planFile, "utf8"), bytes, "el rechazo no escribe");
 });
