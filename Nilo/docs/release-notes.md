@@ -1,5 +1,28 @@
 # Notas de release
 
+## 5.15.2
+
+La copia efímera se borra aunque el contenedor haya escrito como otro uid.
+Viene de la issue #53. Con `--extra-mount RUTA:ephemeral` y el runner como
+`65534:65534`, `vite build` creaba `dist/assets/` dentro de la copia con ese uid
+y modo 755. Al terminar, el host (el propietario, no root) no podía borrarlo:
+`EACCES: permission denied, unlink`. La limpieza lanzaba ese error en lugar del
+resultado, y `code:run:audit` abortaba sin registrar la ronda, en cada intento.
+
+- **El contenedor devuelve los permisos.** Si el host no puede borrar la copia
+  (`EACCES`/`EPERM`), Nilo lanza un contenedor con la misma imagen y el mismo
+  `runner.user`, sin red, `--read-only`, sin capabilities y con
+  `no-new-privileges`. Sólo monta la copia y le aplica `chmod -R a+rwX`; después
+  el host la borra. El proyecto no se monta.
+- **La ronda no se pierde por la limpieza.** Si la copia sigue sin poder
+  borrarse (una imagen sin `sh`, Docker caído), el resultado del contenedor se
+  conserva y `enforcement.ephemeral_cleanup` dice `LEFT_BEHIND`, la ruta, el
+  error y los comandos que la quitan. La copia está fuera del proyecto, bajo un
+  directorio temporal 0700. Si la ejecución falló, se ve su error, no el de la
+  limpieza.
+
+No hace falta limpiar a mano entre intentos ni cambiar `runner.user`.
+
 ## 5.15.1
 
 Un cierre sin audit receipt nombra por qué falta y el paso que lo consigue.
