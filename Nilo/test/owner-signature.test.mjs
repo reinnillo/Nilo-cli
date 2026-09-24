@@ -182,6 +182,24 @@ test("tras una ronda sin cambios, owner:sign cubre el Quality Plan persistido de
   assert.equal(JSON.parse(await readFile(plan.path, "utf8")).head.commit_sha, gitIn(data.root, ["rev-parse", "HEAD"]));
 });
 
+test("si la firma no cubre las validaciones, dice por qué y cómo cubrirlas (#56)", async (t) => {
+  const data = await fixture("firma-sin-plan", { sinCambios: true }); t.after(data.cleanup);
+  await initOwnerKey({ project: data.root, apply: true, askPassphrase: conPassphrase() });
+  const firmado = await ownerSign({ project: data.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
+  assert.equal(firmado.validations_covered, false);
+  assert.equal(firmado.quality_plan_status, "PLAN-FAILED");
+  assert.match(firmado.quality_plan_error, /No hay diff/);
+  assert.ok(firmado.note.includes(`nilo quality:plan --id ${ID} --base SHA`), firmado.note);
+  assert.doesNotMatch(firmado.note, /commitea/, "el candidato está commiteado: ese remedio no aplica");
+
+  const sucio = await fixture("firma-sin-commit"); t.after(sucio.cleanup);
+  await initOwnerKey({ project: sucio.root, apply: true, askPassphrase: conPassphrase() });
+  await writeFile(join(sucio.root, "src", "feature.mjs"), "export const normalizar = (ruta) => ruta;\n", "utf8");
+  const parcial = await ownerSign({ project: sucio.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
+  assert.equal(parcial.quality_plan_status, "CANDIDATE-UNCOMMITTED");
+  assert.match(parcial.note, /commitea el candidato/);
+});
+
 async function grantFirmado(data) {
   await initOwnerKey({ project: data.root, apply: true, askPassphrase: conPassphrase() });
   const firmado = await ownerSign({ project: data.root, id: ID, askPassphrase: conPassphrase() });
