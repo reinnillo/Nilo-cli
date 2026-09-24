@@ -72,6 +72,8 @@ El lease vence y se elimina con `nilo test:postgres:release --lease-id LEASE_UUI
 
 El runner Docker sólo monta la raíz del proyecto y los repositorios hermanos declarados en `execution.runners.docker.extra_mounts`. `nilo quality:runner:configure` valida esa declaración; no descubre ni monta repositorios automáticamente. Cada mount es relativo, canónico y con el mínimo modo necesario: una ruta externa ausente o un `write_set` bajo un mount de sólo lectura se detiene en `quality:doctor`/`execution:doctor` como decisión del owner.
 
+Si la imagen pineada desaparece del host (p. ej. tras un `docker image prune`), la auditoría falla con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y nombra la imagen. El owner la recupera con `nilo quality:runner:repair --apply`: descarga exactamente la referencia `REPO@sha256:DIGEST` ya registrada y no toca la configuración. Un image id de build local no se puede descargar: se reconstruye y se registra con `quality:runner:configure`.
+
 Una propuesta aprobada queda ligada al claim del auditor. Si ese claim vence, reclama y planifica de nuevo. Si sigue vigente pero cambió por una identidad de auditor equivalente, el mismo humano que aprobó puede usar `execution:rebind`; conserva exactamente unit, rol, candidato, operación y vencimiento, y no crea otra aprobación.
 
 ## Distribución de una sola vía

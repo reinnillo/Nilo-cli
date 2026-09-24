@@ -8,6 +8,9 @@
 - `EXTERNAL-AUTHORITY-REQUIRED` en `quality:run` no es un fallo de la unit: falta un runner. Sólo el propietario
   lo habilita con `nilo quality:runner:configure --image REFERENCIA --apply` (imagen ya presente en la
   máquina; Nilo fija la referencia inmutable). No edites `.Nilo/config.json` para rodear el gate.
+- `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` no es un fallo de la unit: la imagen del runner desapareció del host.
+  Pide al propietario `nilo quality:runner:repair --apply` (descarga la misma referencia pineada; sale a la red)
+  y repite el comando. No lo conviertas en una firma sin runner por unit.
 - Sin Docker, la salida es la firma del propietario: `nilo owner:key:init --apply` una vez y
   `nilo owner:sign --id UNIT` por candidato, en su terminal (en Claude Code, con `!`), porque piden una
   passphrase que sólo él conoce. Pídeselo; nunca la firmes tú ni toques `~/.nilo`. En una unit `high` o
