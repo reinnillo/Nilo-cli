@@ -1,7 +1,7 @@
 import { readHistory, recordHistory } from "#work/history";
 import { getWorkItem } from "#work/work-items";
 import { resolveProject } from "#core/paths";
-import { codeRunDeliveries, readUnitCodeRun } from "#execution/code-run-candidate";
+import { producedCandidate, readUnitCodeRun } from "#work/certification";
 
 /**
  * Roles que una unit obliga a hacer participar, derivados de lo que la unit ya
@@ -91,12 +91,6 @@ export function requiredRolesFor(item) {
   return [...required].map(([role, reason]) => ({ role, reason })).sort((a, b) => a.role.localeCompare(b.role));
 }
 
-/**
- * Roles que producen un candidato auditable. El auditor certifica un diff contra
- * su Quality Plan; una propuesta o un plan no son eso.
- */
-const CANDIDATE_ROLES = new Set(["developer", "product-designer", "frontend-developer"]);
-
 /** Por que la obligacion del auditor es condicional y no absoluta. */
 export const CANDIDATE_CONDITION =
   "solo si la unit produce un candidato auditable: un evento de developer o product-designer en el historial, o una entrega en su code-run";
@@ -104,19 +98,12 @@ export const CANDIDATE_CONDITION =
 /** Esta unit ya no puede producir un candidato nuevo. */
 const TERMINAL = new Set(["DONE", "BLOCKED"]);
 
-/** Un rol derivado se satisface cuando participo de verdad: dejo un evento en el
- * historial de la unit. Declararlo en la delegacion no basta, igual que salir con
- * `exit_code: 0` no demuestra cobertura.
- *
- * El candidato tambien existe si el code-run registra una entrega: el run es la
- * fuente de verdad y el historial puede haber perdido el evento `developer`
- * (#43). Mirar solo el historial eximia de auditoria a una unit que la tuvo, y
- * `close:prepare` descartaba su recibo PASS (#46). `audit:create` lee lo mismo. */
-export function producedCandidate(history, run = null) {
-  return (history?.events ?? []).some((event) => CANDIDATE_ROLES.has(event.role)) || codeRunDeliveries(run).length > 0;
-}
-
 /**
+ * Un rol derivado se satisface cuando participo de verdad: dejo un evento en el
+ * historial de la unit. Declararlo en la delegacion no basta, igual que salir con
+ * `exit_code: 0` no demuestra cobertura. Si hay candidato lo decide
+ * `producedCandidate` (`#work/certification`).
+ *
  * Estado de cada rol obligatorio, que es lo unico que responde la pregunta que
  * de verdad se hace quien planifica: "¿tengo que llevar esto a AWAITING_AUDIT?".
  *

@@ -5,7 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { auditorCertificationWindow, infrastructureDebugCompleted, pendingCertification, readHistory } from "#work/history";
+import { auditorCertificationWindow, auditorMayClaim, legacyAuditingRun, pendingCertification } from "#work/certification";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
@@ -57,19 +57,6 @@ async function activeClaims(paths, at = Date.now()) {
 }
 
 /**
- * Compatibilidad para runs creados antes de que code-run sincronizara el
- * work-item. Un run persistido en AUDITING es evidencia de que developer ya
- * entregó; no es una autorización genérica basada en required_roles.
- */
-async function legacyAuditingRun(paths, item) {
-  const run = await readJson(join(paths.codeRuns, `${item.id}.json`)).catch(() => null);
-  if (run?.unit_id !== item.id || run?.state !== "AUDITING") return null;
-  const developer = run.rounds?.at(-1)?.developer;
-  if (typeof developer?.agent_id !== "string" || !developer.agent_id) return null;
-  return { run, developer };
-}
-
-/**
  * El run manda sobre el estado de la unit mientras el ciclo esté abierto.
  *
  * Un run ESCALATED con la unit en READY no es una unit lista: es un ciclo que
@@ -90,7 +77,7 @@ async function reconcileCodeRunStatus(root, paths, item) {
 
 async function reconcileLegacyAuditingRun(root, paths, item, role) {
   if (role !== "auditor" || !new Set(["READY", "IN_PROGRESS"]).has(item.status)) return item;
-  if (!(await legacyAuditingRun(paths, item))) return item;
+  if (!(await legacyAuditingRun(root, item))) return item;
   await updateWorkItem(root, item.id, { status: "AWAITING_AUDIT" });
   return (await getWorkItem(root, item.id)).item;
 }
@@ -102,25 +89,12 @@ async function allowedRole(root, item, role, owner) {
     if (item.assigned_role) return role === item.assigned_role;
     return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator";
   }
-  if (status === "AWAITING_AUDIT") {
-    if (role !== "auditor") return false;
-    const history = await readHistory(root, item.id);
-    const producer = [...(history?.events ?? [])].reverse().find((event) =>
-      event.role === "developer" || event.role === "product-designer");
-    if (producer) return producer.agent_id !== owner;
-    // El run es el respaldo verificable para instalaciones previas al evento
-    // de historial que ahora registra recordDeveloperRound.
-    const legacy = await legacyAuditingRun(harnessPaths(root), item);
-    return Boolean(legacy && legacy.developer.agent_id !== owner);
-  }
+  if (status === "AWAITING_AUDIT") return role === "auditor" && auditorMayClaim(root, item, owner);
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (status === "AWAITING_ORCHESTRATOR") {
     if (role === "orchestrator") return true;
-    if (role !== "auditor") return false;
-    if (await infrastructureDebugCompleted(root, item.id)) return true;
     // El auditor que dio el PASS vuelve a por su firma si su claim venció (#40).
-    const pending = await pendingCertification(root, item.id);
-    return pending.ok && pending.agent_id === owner;
+    return role === "auditor" && auditorMayClaim(root, item, owner);
   }
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;

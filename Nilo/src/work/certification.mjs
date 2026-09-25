@@ -1,0 +1,258 @@
+import { join } from "node:path";
+import { readJson } from "#core/json";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { git, hashWorkingFile } from "#core/git";
+import { getWorkItem } from "#work/work-items";
+import { contentFingerprint, passReceiptFor, readHistory } from "#work/history";
+import { RETIRED_ROLE_IDS } from "#agents/roles";
+
+/**
+ * Estado de certificación de una unit: si hay candidato y quién lo entregó, qué
+ * entrega juzgó el último PASS, si el debugger cerró la recuperación y qué
+ * auditor tiene abierta la ventana de certificación.
+ *
+ * Cada pregunta se respondía en el módulo que la necesitaba (`claim`,
+ * `audit:create`, `close`, `next`, los roles obligatorios), cada uno con su
+ * fuente y su regla, y cada issue del área (#35, #36, #38, #40, #41, #43, #46,
+ * #52) corrigió la respuesta de uno sin tocar las demás. Este módulo es el
+ * único que lee `rounds`, `debug_rounds` y sus auditorías, y el rol del último
+ * evento del historial, para decidir la certificación. Los demás le preguntan.
+ */
+
+/**
+ * El documento del code-run de la unit, o `null` si no tiene. Un documento
+ * ilegible es un error, no la ausencia de run: tratarlo como "sin run" eximía
+ * de la certificación que el run exige.
+ */
+export async function readUnitCodeRun(root, id) {
+  const path = join(harnessPaths(root).codeRuns, `${id}.json`);
+  return (await exists(path)) ? readJson(path) : null;
+}
+
+/**
+ * Entregas del candidato registradas en el documento del code-run: cada ronda
+ * de developer y cada vuelta de debugger que dejó diff, en orden.
+ *
+ * El documento del run es la fuente de verdad de quién entregó qué; el
+ * historial es un log secundario que puede haber perdido el evento `developer`
+ * (#43).
+ */
+export function codeRunDeliveries(run) {
+  return [
+    ...(run?.rounds ?? []).filter((round) => round.developer?.agent_id).map((round) => ({ agent_id: round.developer.agent_id,
+      run_id: `code-run-${run.run_id}-developer-${round.round}`, audit: round.audit, at: round.developer.recorded_at })),
+    ...(run?.debug_rounds ?? []).filter((round) => round.agent_id && round.diff).map((round) => ({ agent_id: round.agent_id,
+      run_id: `code-run-${run.run_id}-debugger-${round.index}`, audit: round.audit, at: round.recorded_at })),
+  ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+}
+
+/**
+ * Roles que producen un candidato auditable. El auditor certifica un diff contra
+ * su Quality Plan; una propuesta o un plan no son eso.
+ */
+const CANDIDATE_ROLES = new Set(["developer", "product-designer", "frontend-developer"]);
+
+/**
+ * ¿Produjo la unit un candidato auditable? Un evento de rol productor en el
+ * historial o una entrega en su code-run: mirar sólo el historial eximía de
+ * auditoría a una unit que la tuvo, y `close:prepare` descartaba su recibo PASS (#46).
+ */
+export function producedCandidate(history, run = null) {
+  return (history?.events ?? []).some((event) => CANDIDATE_ROLES.has(event.role)) || codeRunDeliveries(run).length > 0;
+}
+
+/**
+ * La ejecución candidata que certifica el recibo.
+ *
+ * En una unit con code-run, la fuente de verdad es el documento del run: guarda
+ * cada entrega con su agente, su diff y la auditoría que la juzgó. Un evento
+ * `developer` perdido (#43) no puede dejar sin certificar un candidato cuyo PASS
+ * ya está en el run. Sin run, el historial.
+ */
+export function candidateExecution(history, run) {
+  const deliveries = codeRunDeliveries(run);
+  if (deliveries.length) {
+    const judged = [...deliveries].reverse().find((entry) => entry.audit?.result === "PASS") ?? deliveries.at(-1);
+    // Quien entregó cualquier parte del candidato no es independiente para certificarlo.
+    return { agent_id: judged.agent_id, run_id: judged.run_id, source: "code-run",
+      authors: [...new Set(deliveries.map((entry) => entry.agent_id))] };
+  }
+  const event = [...(history?.events ?? [])].reverse().find((entry) => ["developer", "product-designer", ...RETIRED_ROLE_IDS].includes(entry.role));
+  return event ? { agent_id: event.agent_id, run_id: event.run_id, source: "history", authors: [event.agent_id] } : null;
+}
+
+/**
+ * Compatibilidad para runs creados antes de que code-run sincronizara el
+ * work-item. Un run persistido en AUDITING es evidencia de que developer ya
+ * entregó; no es una autorización genérica basada en required_roles.
+ */
+export async function legacyAuditingRun(root, item) {
+  const run = await readUnitCodeRun(root, item.id);
+  if (run?.unit_id !== item.id || run?.state !== "AUDITING") return null;
+  const developer = run.rounds?.at(-1)?.developer;
+  if (typeof developer?.agent_id !== "string" || !developer.agent_id) return null;
+  return { run, developer };
+}
+
+/** La entrega que el último PASS del run juzgó: ronda del developer o vuelta del debugger. */
+function passedEntry(run) {
+  return [...(run?.rounds ?? []), ...(run?.debug_rounds ?? [])]
+    .filter((entry) => entry.audit?.result === "PASS")
+    .sort((left, right) => Date.parse(left.audit.recorded_at) - Date.parse(right.audit.recorded_at))
+    .at(-1) ?? null;
+}
+
+/** La certificación que intentó `code:run:audit` junto con el último PASS (C2, 5.12.0), si la hubo. */
+export function automaticCertification(run) {
+  return passedEntry(run)?.audit?.certification ?? null;
+}
+
+/**
+ * ¿Cerró el debugger una recuperación INFRASTRUCTURE? Es el carril que admite
+ * certificación tras un `debug-complete`: fuera de él, `recordDebuggerRound`
+ * rechaza el COMPLETED (5.11.0) y `code:run:reopen` reabre los persistidos (#41).
+ * En ese carril el debugger no equivale a un PASS; sólo permite que un auditor
+ * con claim vivo presente después una Quality Run V2 independiente, que
+ * `audit:create` valida por separado.
+ */
+export async function infrastructureDebugCompleted(root, id) {
+  const run = await readUnitCodeRun(root, id);
+  const debug = run?.debug_rounds?.at(-1);
+  const terminal = run?.transitions?.at(-1);
+  return run?.state === "COMPLETED"
+    && run?.escalation?.recovery?.class === "INFRASTRUCTURE"
+    && debug?.outcome === "COMPLETED"
+    && terminal?.event === "debug-complete"
+    && terminal?.actor === debug.agent_id;
+}
+
+/**
+ * ¿Cambió el candidato desde el PASS? Se mide contra la huella que el PASS
+ * dejó (desde 5.11.1) y, en runs anteriores, contra la que dejó el developer.
+ * Si no hay con qué medir, no se presume que siga igual.
+ */
+async function candidateDrift(root, run) {
+  const entry = passedEntry(run);
+  const recorded = entry?.audit?.candidate?.files
+    ?? (entry?.developer?.candidate?.mode === "working-tree" ? entry.developer.candidate.files : null);
+  if (recorded) {
+    const current = await contentFingerprint(root, recorded.map((file) => file.path));
+    const changed = recorded.filter((file, index) => current[index]?.content_sha256 !== file.content_sha256).map((file) => file.path);
+    return { measurable: true, changed };
+  }
+  const delivered = entry?.developer?.candidate;
+  if (delivered?.mode === "git" && delivered.commit_sha) {
+    // Comparar ids de blob de Git, no bytes: el working tree puede diferir del
+    // blob sólo por el fin de línea que aplica el checkout.
+    const changed = (entry.developer.diff?.changed_paths ?? []).filter((path) =>
+      (git(root, ["rev-parse", "--verify", "--quiet", `${delivered.commit_sha}:${path}`], { optional: true }) ?? null)
+        !== (hashWorkingFile(root, path) ?? null));
+    return { measurable: true, changed };
+  }
+  return { measurable: false, changed: [] };
+}
+
+/**
+ * Certificación pendiente tras el PASS de `code:run:audit` (#40).
+ *
+ * El PASS entrega la unit al orquestador, y el recibo que `close` exige sólo lo
+ * firma el auditor que lo dio. Si su claim vencía mientras el propietario
+ * aprobaba la calidad, nadie podía volver a abrir esa firma y la unit quedaba
+ * sin ruta a DONE. La firma pendiente se deriva del estado persistido, no del
+ * claim, y queda acotada a lo que ese PASS juzgó:
+ *
+ *   - el último evento es ese PASS del auditor (`agent_id` es el único que firma);
+ *   - no hay recibo PASS emitido para él: no se certifica dos veces;
+ *   - el run sigue cerrado por ese PASS y el candidato no cambió desde entonces.
+ *
+ * @returns {Promise<{ok: true, agent_id: string, pass: object} | {ok: false, code: string, detail: string, agent_id?: string, receipt?: string}>}
+ */
+export async function pendingCertification(project = ".", id) {
+  const root = await resolveProject(project);
+  const { item } = await getWorkItem(root, id);
+  if (item.status !== "AWAITING_ORCHESTRATOR") {
+    return { ok: false, code: "CERTIFICATION-NOT-PENDING", detail: `${id} está en ${item.status}, no en AWAITING_ORCHESTRATOR` };
+  }
+  const last = (await readHistory(root, id))?.events?.at(-1);
+  if (last?.role !== "auditor" || last.outcome !== "PASS") {
+    return { ok: false, code: "CERTIFICATION-NOT-PENDING",
+      detail: `el último evento de ${id} es ${last ? `${last.role}/${last.outcome}` : "ninguno"}, no un PASS del auditor sin certificar` };
+  }
+  const receipt = await passReceiptFor(root, id, last);
+  if (receipt) {
+    return { ok: false, code: "CERTIFICATION-RECEIPT-ISSUED", agent_id: last.agent_id, receipt,
+      detail: `el PASS de ${last.agent_id} ya tiene recibo (${receipt}); el cierre lo usa con close:prepare --audit-receipt` };
+  }
+  const run = await readUnitCodeRun(root, id);
+  const terminal = run?.transitions?.at(-1);
+  if (run?.state !== "COMPLETED" || terminal?.event !== "audit-pass" || terminal.actor !== last.agent_id) {
+    return { ok: false, code: "CERTIFICATION-CANDIDATE-CHANGED", agent_id: last.agent_id,
+      detail: `el code-run de ${id} ya no es el que cerró el PASS de ${last.agent_id}` };
+  }
+  const drift = await candidateDrift(root, run);
+  if (!drift.measurable || drift.changed.length) {
+    return { ok: false, code: "CERTIFICATION-CANDIDATE-CHANGED", agent_id: last.agent_id,
+      detail: drift.measurable
+        ? `el candidato cambió después del PASS de ${last.agent_id}: ${drift.changed.join(", ")}`
+        : `el run no conserva la huella del candidato que aprobó ${last.agent_id}; no se puede afirmar que siga igual` };
+  }
+  return { ok: true, agent_id: last.agent_id, pass: last };
+}
+
+/**
+ * Ventana de certificación de una unit de código.
+ *
+ * `code:run:audit` da el PASS y la unit pasa a AWAITING_ORCHESTRATOR en el mismo
+ * paso. Pero el certificado que `close` exige (`audit:create`) y la ejecución
+ * que lo respalda (`quality:run`) sólo se abrían en AWAITING_AUDIT, así que el
+ * PASS cerraba la única puerta que llevaba al certificado.
+ *
+ * La ventana existe mientras el auditor que dio ese último PASS tenga un claim
+ * vivo y la certificación siga pendiente (`pendingCertification`): es el mismo
+ * actor, sobre el mismo candidato, terminando el mismo acto. También cubre la
+ * recuperación INFRASTRUCTURE que el debugger cerró. No abre nada a otro
+ * auditor ni a otro rol, ni permite certificar un veredicto distinto ni
+ * certificar dos veces.
+ */
+export async function auditorCertificationWindow(project = ".", id, agentId) {
+  const root = await resolveProject(project);
+  const { item } = await getWorkItem(root, id);
+  if (item.status !== "AWAITING_ORCHESTRATOR") return { ok: false };
+  const claimPath = join(harnessPaths(root).claims, `${id}.json`);
+  const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
+  if (!claim || claim.role !== "auditor" || claim.owner !== agentId) return { ok: false };
+  if (!(Date.parse(claim.expires_at) > Date.now())) return { ok: false };
+  const pending = await pendingCertification(root, id);
+  if (pending.ok && pending.agent_id === agentId) {
+    return { ok: true, claim, source: "code-run-audit-pass" };
+  }
+  // El historial sólo registra los hitos de rol; el terminal del debugger vive
+  // en el code-run. No se infiere desde AWAITING_ORCHESTRATOR ni desde texto.
+  if (!(await infrastructureDebugCompleted(root, id))) return { ok: false };
+  return { ok: true, claim, source: "infrastructure-debug-complete" };
+}
+
+/**
+ * ¿Puede `owner` reclamar la unit como auditor en su estado actual?
+ *
+ * En AWAITING_AUDIT, si no entregó el candidato. En AWAITING_ORCHESTRATOR, en el
+ * carril INFRASTRUCTURE o si es el auditor del PASS cuya firma sigue pendiente (#40).
+ */
+export async function auditorMayClaim(root, item, owner) {
+  if (item.status === "AWAITING_AUDIT") {
+    const history = await readHistory(root, item.id);
+    const producer = [...(history?.events ?? [])].reverse().find((event) =>
+      event.role === "developer" || event.role === "product-designer");
+    if (producer) return producer.agent_id !== owner;
+    // El run es el respaldo verificable para instalaciones previas al evento
+    // de historial que ahora registra recordDeveloperRound.
+    const legacy = await legacyAuditingRun(root, item);
+    return Boolean(legacy && legacy.developer.agent_id !== owner);
+  }
+  if (item.status === "AWAITING_ORCHESTRATOR") {
+    if (await infrastructureDebugCompleted(root, item.id)) return true;
+    const pending = await pendingCertification(root, item.id);
+    return pending.ok && pending.agent_id === owner;
+  }
+  return false;
+}

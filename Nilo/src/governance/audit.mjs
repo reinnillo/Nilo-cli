@@ -3,35 +3,14 @@ import { join } from "node:path";
 import { candidate } from "#core/git";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { auditorCertificationWindow, infrastructureDebugCompleted, pendingCertification, readHistory, recordHistory } from "#work/history";
-import { RETIRED_ROLE_IDS } from "#agents/roles";
-import { codeRunDeliveries, readUnitCodeRun } from "#execution/code-run-candidate";
+import { readHistory, recordHistory } from "#work/history";
+import { auditorCertificationWindow, candidateExecution, infrastructureDebugCompleted, pendingCertification, readUnitCodeRun } from "#work/certification";
 import { getWorkItem } from "#work/work-items";
 import { generateCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
 
 function qualityRunPassed(run) {
   return run.ok === true && Array.isArray(run.results) && run.results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status) && entry.exit_code === 0);
-}
-
-/**
- * La ejecución candidata que certifica el recibo.
- *
- * En una unit con code-run, la fuente de verdad es el documento del run: guarda
- * cada entrega con su agente, su diff y la auditoría que la juzgó. El historial
- * es un log secundario, y un evento `developer` perdido (#43) no puede dejar sin
- * certificar un candidato cuyo PASS ya está en el run. Sin run, el historial.
- */
-async function candidateExecution(root, id, history) {
-  const deliveries = codeRunDeliveries(await readUnitCodeRun(root, id));
-  if (deliveries.length) {
-    const judged = [...deliveries].reverse().find((entry) => entry.audit?.result === "PASS") ?? deliveries.at(-1);
-    // Quien entregó cualquier parte del candidato no es independiente para certificarlo.
-    return { agent_id: judged.agent_id, run_id: judged.run_id, source: "code-run",
-      authors: [...new Set(deliveries.map((entry) => entry.agent_id))] };
-  }
-  const event = [...(history?.events ?? [])].reverse().find((entry) => ["developer", "product-designer", ...RETIRED_ROLE_IDS].includes(entry.role));
-  return event ? { agent_id: event.agent_id, run_id: event.run_id, source: "history", authors: [event.agent_id] } : null;
 }
 
 /**
@@ -68,7 +47,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     throw new Error(`AUDIT-CERTIFICATE-VERDICT-MISMATCH: el auditor ya dio PASS en el ciclo de código; el certificado sólo puede ser PASS, recibió ${verdict}`);
   }
   const history = await readHistory(root, id);
-  const developer = await candidateExecution(root, id, history);
+  const developer = candidateExecution(history, await readUnitCodeRun(root, id));
   if (!developer) throw new Error("No existe ejecución candidata de developer/maintainer");
   if (developer.authors.includes(auditorAgent)) throw new Error("El auditor debe ser independiente del ejecutor");
   const planPath = safeRelativePath(qualityPlan, "quality-plan");

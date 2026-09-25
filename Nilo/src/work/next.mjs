@@ -4,8 +4,9 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heartbeatClaim, listClaims } from "#work/claims";
-import { infrastructureDebugCompleted, passReceiptFor, pendingCertification, readHistory } from "#work/history";
-import { producedCandidate, requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
+import { passReceiptFor, readHistory } from "#work/history";
+import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
+import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
 import { completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -357,13 +358,6 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
 
 const CERTIFY_WITH_CLAIM = "con ese claim: nilo quality:plan, nilo quality:approve (sobra si el runner aislado cubre las validaciones) "
   + "y nilo quality:run, cuyo plan es el --quality-plan";
-
-/** Por qué la certificación que intentó code:run:audit con el PASS quedó pendiente (C2). */
-function automaticCertification(run) {
-  const audits = [...(run?.rounds ?? []), ...(run?.debug_rounds ?? [])].map((entry) => entry.audit).filter((audit) => audit?.result === "PASS");
-  const last = audits.sort((left, right) => Date.parse(left.recorded_at) - Date.parse(right.recorded_at)).at(-1);
-  return last?.certification ?? null;
-}
 
 function releaseFor(unitId, claim, next, why) {
   return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que ${next} continúe`,
