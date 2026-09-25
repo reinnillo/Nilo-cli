@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { buildQualityPlan } from "#quality/quality";
+import { executeQualityPlan } from "#quality/quality-executor";
+import { approveQualityExecution } from "#execution/execution";
+import { createAuditReceipt } from "#governance/audit";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { recordHistory } from "#work/history";
 import { configurationRequiredError } from "#core/errors";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
 import { currentOwnerGrant, initOwnerKey, ownerAuthority, revokeOwnerGrant } from "#governance/owner-signature";
@@ -180,6 +185,62 @@ test("quality:plan saca de required las validaciones de una categoría eximida y
   const otro = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
   assert.equal(Object.hasOwn(otro.plan, "waived_categories"), false);
   assert.deepEqual(otro.plan.required.map((entry) => entry.id), ["integration-1", "unit-1"]);
+});
+
+/** Un runner del host que ejecuta de verdad: el único que concede el carril local sin firma. */
+const RUNNER_DEL_HOST = {
+  enforces_network: true, isolates_credentials: true, confines_workspace: true,
+  run(operation, root) {
+    return new Promise((resolve) => {
+      const started_at = new Date().toISOString(); let stdout = ""; let stderr = "";
+      const child = spawn(operation.executable, operation.args, { cwd: join(root, operation.cwd), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      child.stdout.on("data", (chunk) => { stdout += chunk; });
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      const settle = (exit_code) => resolve({ exit_code, stdout, stderr, started_at, finished_at: new Date().toISOString(), enforcement: { network_enforced: true } });
+      child.on("error", () => settle(-1));
+      child.on("close", (code) => settle(code ?? -1));
+    });
+  },
+};
+
+async function corridaDelAuditor(root, qualityPlan, claim, runId) {
+  const approval = await approveQualityExecution({ project: root, qualityPlan, approvedBy: "human-test-owner", allowUnrestrictedNetwork: true,
+    apply: true, claimId: claim.claim_id, owner: claim.owner });
+  return executeQualityPlan({ project: root, qualityPlan, role: "auditor", runId, executionRunner: RUNNER_DEL_HOST,
+    executionApproval: approval.path, claimId: claim.claim_id, owner: claim.owner });
+}
+
+test("audit:create PASS sobre una Quality Run fallida nombra lo que falló y la salida firmada; tras owner:waive certifica (#59)", async (t) => {
+  const data = await fixture({ extra: [INTEGRATION_ROTA] }); t.after(data.cleanup);
+  const { root, base } = data;
+  const developer = await claimWorkItem({ project: root, id: ID, owner: "dev", role: "developer", ttlSeconds: 60 });
+  await recordHistory({ project: root, id: ID, role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  await releaseClaim({ project: root, id: ID, claimId: developer.claim_id, owner: "dev" });
+  const { path } = await buildQualityPlan({ project: root, id: ID, base });
+  const qualityPlan = relative(root, path).replaceAll("\\", "/");
+  const auditor = await claimWorkItem({ project: root, id: ID, owner: "audit", role: "auditor", ttlSeconds: 300 });
+  const rota = await corridaDelAuditor(root, qualityPlan, auditor, "audit-rota");
+  assert.equal(rota.ok, false);
+
+  const certificar = (runId) => createAuditReceipt({ project: root, id: ID, auditorAgent: "audit", verdict: "PASS", runId, qualityPlan });
+  await assert.rejects(certificar("audit-rota"), (error) => {
+    assert.match(error.message, /PASS requiere Quality Run auditor exitoso/);
+    assert.match(error.message, /integration-1 \(integration\): FAIL, exit 1/);
+    assert.doesNotMatch(error.message, /unit-1 \(unit\)/, "sólo nombra lo que no pasó");
+    assert.match(error.message, /! nilo owner:waive --id UNIT-EXCEPCION --category integration --reason TEXT/);
+    assert.match(error.message, new RegExp(`nilo quality:plan --id UNIT-EXCEPCION --base ${base}`));
+    assert.match(error.message, /--verdict BLOCKED/);
+    assert.match(error.message, /finding:accept-limitation no exime/);
+    return true;
+  });
+
+  await ownerWaive({ project: root, id: ID, category: "integration", reason: MOTIVO, askPassphrase: async () => PASSPHRASE });
+  await buildQualityPlan({ project: root, id: ID, base });
+  const eximida = await corridaDelAuditor(root, qualityPlan, auditor, "audit-eximida");
+  assert.equal(eximida.ok, true);
+  assert.deepEqual(eximida.results.map((entry) => entry.id), ["unit-1"]);
+  const recibo = await certificar("audit-eximida");
+  assert.equal(recibo.receipt.body.verdict, "PASS");
 });
 
 test("una excepción de otro candidato o vencida no exime (#57)", async (t) => {

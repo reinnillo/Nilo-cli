@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { planMatchesHead, qualityPlanPath } from "#quality/plan-identity";
+import { planMatchesHead, qualityPlanPath, replanCommand } from "#quality/plan-identity";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
 import { ownerAuthority, signOwnerGrant, ttyPassphrase } from "#governance/owner-signature";
 import { loadOwnerProfile } from "#governance/owner-profile";
@@ -106,12 +106,10 @@ export async function ownerWaive({ project = ".", id, category, reason, expiresI
   verifyAuthorityGrant(envelope, await ownerAuthority(root));
   const path = join(waiversDirectory(root), `${waiver.id}.json`);
   await writeJsonAtomic(path, envelope);
-  const diffRoot = plan.diff_project?.root;
-  const diffProject = diffRoot && diffRoot !== root ? ` --diff-project ${diffRoot}` : "";
   return {
     status: "signed", waiver_id: waiver.id, path: relative(root, path).replaceAll("\\", "/"), work_item_id: id, category,
     candidate: plan.head.commit_sha, expires_at: waiver.expires_at,
-    next: `nilo quality:plan --id ${id} --base ${plan.base_sha} --head ${plan.head.commit_sha}${diffProject}`,
+    next: replanCommand(plan, root),
     revoke_with: `nilo owner:revoke --grant-id ${waiver.id} --apply`,
   };
 }

@@ -6,12 +6,42 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { readHistory, recordHistory } from "#work/history";
 import { auditorCertificationWindow, candidateExecution, certifyingAuditor, infrastructureDebugCompleted, readUnitCodeRun } from "#work/certification";
 import { getWorkItem } from "#work/work-items";
-import { planDiffRoot } from "#quality/plan-identity";
+import { planDiffRoot, replanCommand } from "#quality/plan-identity";
 import { generateCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
 
+function resultPassed(entry) {
+  return new Set(["PASS", "CACHED"]).has(entry.result_status) && entry.exit_code === 0;
+}
+
 function qualityRunPassed(run) {
-  return run.ok === true && Array.isArray(run.results) && run.results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status) && entry.exit_code === 0);
+  return run.ok === true && Array.isArray(run.results) && run.results.every(resultPassed);
+}
+
+/**
+ * Por qué no hay PASS y qué salidas quedan (#59): qué validación no pasó y, si
+ * su categoría no puede certificarse en el entorno de este candidato, la
+ * excepción firmada del propietario. Un finding aceptado no la sustituye.
+ */
+function failedRunError(id, run, plan, root) {
+  const byId = new Map([...plan.required, ...plan.recommended, ...plan.prohibited_unless_justified].map((entry) => [entry.id, entry]));
+  const failed = (run.results ?? []).filter((entry) => !resultPassed(entry));
+  const categories = [...new Set(failed.map((entry) => byId.get(entry.id)?.category).filter(Boolean))].sort();
+  const lines = [`PASS requiere Quality Run auditor exitoso: la Quality Run ${run.run_id} de ${id} no pasó.`];
+  for (const entry of failed) {
+    lines.push(`  ${entry.id} (${byId.get(entry.id)?.category ?? "sin categoría"}): ${entry.result_status}, exit ${entry.exit_code ?? "sin exit"}`
+      + (entry.blocked_by?.length ? `, bloqueada por ${entry.blocked_by.join(", ")}` : ""));
+  }
+  if (!failed.length) lines.push("  El binding del candidato cambió durante la ejecución o faltan resultados; repite quality:run.");
+  lines.push("Salidas:",
+    "  - Si falla por el candidato: --verdict FAIL con un finding DIRECT-CANDIDATE.",
+    "  - Si falla por el entorno: arréglalo y repite quality:run, o registra --verdict BLOCKED.");
+  for (const category of categories) {
+    lines.push(`  - Si ${category} no puede certificarse en este entorno para este candidato, la exime el propietario con su passphrase: `
+      + `! nilo owner:waive --id ${id} --category ${category} --reason TEXT; después ${replanCommand(plan, root)} y una Quality Run nueva.`);
+  }
+  lines.push("finding:accept-limitation no exime categorías ni validaciones.");
+  return new Error(lines.join("\n"));
 }
 
 /**
@@ -72,7 +102,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
       throw new Error("Ejecución de quality plan no pertenece a este auditor/candidato");
     }
     const passed = qualityRunPassed(run);
-    if (verdict === "PASS" && !passed) throw new Error("PASS requiere Quality Run auditor exitoso");
+    if (verdict === "PASS" && !passed) throw failedRunError(id, run, plan, root);
     if (verdict !== "PASS" && passed) throw new Error(`${verdict} requiere Quality Run auditor fallido o bloqueado`);
     qualityRun = { path: runPath, sha256: sha256(await readFile(runAbsolute)) };
     // El recibo dice si lo que certifica corrió aislado: un PASS sin aislamiento

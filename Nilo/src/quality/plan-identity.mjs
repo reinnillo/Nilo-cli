@@ -35,6 +35,13 @@ export function assertPlanHead(plan, root) {
   }
 }
 
+/** El `quality:plan` que vuelve a generar este plan sobre el mismo candidato y la misma base. */
+export function replanCommand(plan, root) {
+  const diffRoot = planDiffRoot(plan, root);
+  const diffProject = diffRoot !== root ? ` --diff-project ${diffRoot}` : "";
+  return `nilo quality:plan --id ${plan.work_item_id} --base ${plan.base_sha} --head ${plan.head.commit_sha}${diffProject}`;
+}
+
 /** El plan persistido de la unit, o null si no existe o no se puede leer. */
 export async function readUnitPlan(root, id) {
   const path = qualityPlanPath(root, id);
