@@ -657,8 +657,7 @@ function delegatedClaim(step, { delegations, sessions }, unitId) {
   if (delegation) {
     return { ...step, command: step.command.replace(`--owner ${owner}`, `--owner ${delegation.agent_id}`),
       actor: { role, agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
-      why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id} con el claim de su launch_prompt, no el orchestrator: `
-        + `si no está en marcha, relánzalo con el launch_prompt de la delegación ${delegation.delegation_id}` };
+      why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const orchestrators = sessions.filter((session) => session.default_role === "orchestrator");
   const session = orchestrators.find((entry) => entry.work_item_id === unitId)
@@ -666,7 +665,7 @@ function delegatedClaim(step, { delegations, sessions }, unitId) {
   return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --id ${unitId} --role ${role} --agent-id ${named ?? "ID"} `
       + "--objective TEXT --skill-decision none --skill-reason TEXT",
-    why: `${step.why}; el claim de ${role} lo toma el subagente con el comando de su launch_prompt, no el orchestrator en su nombre` };
+    why: `${step.why}; el claim lo toma el subagente con su launch_prompt, no el orchestrator` };
 }
 
 /**
