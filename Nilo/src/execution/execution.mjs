@@ -1447,7 +1447,10 @@ function validationsInPlan(plan) {
 
 const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const LIFECYCLE_SCRIPTS = new Set(["test", "start", "stop", "restart"]);
-const WORKSPACE_FLAGS = [/^--workspace(=|$)/, /^--workspaces$/, /^-w$/, /^--filter(=|$)/, /^--recursive$/, /^-r$/];
+// Un flag de directorio elige dónde corre el script, igual que uno de workspace,
+// y su valor no es un posicional (#58).
+const WORKSPACE_FLAGS = [/^--workspace(=|$)/, /^--workspaces$/, /^-w$/, /^--filter(=|$)/, /^--recursive$/, /^-r$/,
+  /^--prefix(=|$)/, /^-C$/, /^--dir(=|$)/, /^--cwd(=|$)/];
 
 function runnerName(executable) {
   const base = executable.split(/[\\/]/).pop() ?? executable;
@@ -1477,6 +1480,19 @@ async function definesScript(root, directory, script) {
   } catch { return false; }
 }
 
+/**
+ * Si el comando ya nombra el scope desde la raíz (`node apps/x/run.mjs`), correrlo
+ * desde el scope duplicaría la ruta: `apps/x/apps/x/run.mjs` (#58).
+ */
+function namesPath(command, path) {
+  let parsed;
+  try { parsed = parseCommand(command); } catch { return false; }
+  return parsed.args.some((arg) => {
+    const value = arg.replace(/^-[^=]*=/, "").replaceAll("\\", "/").replace(/^\.\//, "");
+    return value === path || value.startsWith(`${path}/`);
+  });
+}
+
 async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: declared, command }) {
   if (typeof declared === "string" && declared.trim()) {
     const path = safeRelativePath(declared.trim(), "cwd") || ".";
@@ -1488,8 +1504,8 @@ async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: decla
   const candidatePath = raw && !raw.includes(",") ? safeRelativePath(raw, "cwd") || "." : ".";
   if (candidatePath === "." || !(await exists(underRoot(root, candidatePath)))) return ".";
   const target = packageScriptTarget(command);
+  if (target?.workspace_run || namesPath(command, candidatePath)) return ".";
   if (!target) return candidatePath;
-  if (target.workspace_run) return ".";
   if (await definesScript(root, candidatePath, target.script)) return candidatePath;
   if (await definesScript(root, ".", target.script)) return ".";
   return candidatePath;

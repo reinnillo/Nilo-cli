@@ -500,6 +500,25 @@ test("cwd cae a la raíz cuando el script sólo existe en el paquete raíz", asy
   assert.equal(cwd["validation:frontend-propio"], "frontend");
 });
 
+test("cwd es la raíz cuando el comando ya nombra su scope desde ella (#58)", async (t) => {
+  const data = await candidateFixture("scope-cwd-nombrado", { validations: [
+    { id: "npm-prefix", category: "integration", scope: "apps/api", command: "npm --prefix apps/api test" },
+    { id: "npm-c", category: "unit", scope: "apps/api", command: "npm -C apps/api test" },
+    { id: "npm-prefix-igual", category: "lint", scope: "apps/api", command: "npm --prefix=apps/api run test" },
+    { id: "node-ruta", category: "e2e", scope: "apps/api", command: "node apps/api/e2e/run.mjs" },
+    { id: "node-relativo", category: "security", scope: "apps/api", command: "node e2e/run.mjs" },
+  ] }); t.after(data.cleanup);
+  await mkdir(join(data.root, "apps", "api", "e2e"), { recursive: true });
+  await writeFile(join(data.root, "apps", "api", "package.json"), `${JSON.stringify({ name: "api", scripts: { test: "node -e 0" } }, null, 2)}\n`);
+  await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  const cwd = await approvalCwds(data.root);
+  assert.equal(cwd["validation:npm-prefix"], ".", "npm resolvería --prefix bajo el scope: apps/api/apps/api");
+  assert.equal(cwd["validation:npm-c"], ".");
+  assert.equal(cwd["validation:npm-prefix-igual"], ".");
+  assert.equal(cwd["validation:node-ruta"], ".");
+  assert.equal(cwd["validation:node-relativo"], "apps/api", "un comando que no nombra el scope sigue corriendo en él");
+});
+
 test("cwd declarado manda y se verifica contra el filesystem", async (t) => {
   const data = await candidateFixture("scope-cwd-declarado", { validations: [
     { id: "declarado-ok", category: "unit", scope: "backend", cwd: "frontend", command: "npm test" },
