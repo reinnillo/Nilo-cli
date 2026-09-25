@@ -1,4 +1,4 @@
-# Nilo 5.20.2
+# Nilo 5.21.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -167,9 +167,12 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 - Sin runner verificable, el carril local sólo existe con un grant firmado que autorice la operación exacta
   —el del propietario, `owner:sign`, o uno externo—; el recibo declara `network_enforced: false` y `UNVERIFIED`.
 - `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
-  Una ronda se mide contra lo que esa ronda cambió: lo que ya estaba sin commitear al abrirla se declara
-  aparte y no se le imputa a la unit. Agotado el presupuesto, la unit queda donde sólo el debugger puede
-  reclamarla.
+  El alcance se aplica al candidato: las rutas que la unit entregó y ya no están como en su base. Lo que ya
+  estaba sin commitear al abrir la ronda se declara aparte y no se le imputa a la unit, y devolver una ruta a
+  la base deja de contar. Un run nuevo sobre otro sin certificar hereda su base. Agotado el presupuesto, la
+  unit queda donde sólo el debugger puede reclamarla.
+- La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) la atesta el
+  propietario con su passphrase (`owner:attest-evidence`): queda como aviso con su firma, nunca como verificada.
 - Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el
   FAIL. Los `direct_tests` del implementador se guardan como lo que son —declaración que el arnés no
   ejecutó— y se contrastan con la única ejecución real cuando declaran el mismo comando.

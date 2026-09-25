@@ -1,5 +1,46 @@
 # Notas de release
 
+## 5.21.0
+
+Revertir lo que una unit tocó fuera de su alcance ya no cuenta como violación
+de alcance, y un run nuevo retoma el candidato que el anterior no certificó
+(#65). El propietario puede atestar la evidencia de un finding que se perdió
+antes de 5.20.1 (#66).
+
+- **El alcance se aplica al candidato, no a la ronda.** El write-set dice qué
+  puede cambiar la unit, y la verificación miraba sólo el diff de la última
+  ronda. Con la ronda anterior ya commiteada, devolver a su base un fichero
+  fuera del write-set, que es lo que pide el propio FAIL de alcance, salía como
+  violación. Al revés, dejarlo como estaba pasaba, y el Quality Plan certificaba
+  ese cambio. Ahora cuenta toda ruta que la unit entregó y ya no está como en la
+  base del candidato. El FAIL dice cómo volver a ella
+  (`git checkout BASE -- RUTA`). El límite de ficheros también es del candidato
+  entero. Lo sucio ajeno al abrir el run y lo que mergean otras units siguen sin
+  contar.
+- **Un run nuevo sobre otro sin certificar hereda su base.** `code:run:start`
+  tomaba como base el HEAD actual, que ya contenía el candidato fallido. Así su
+  trabajo quedaba sin certificar, y revertir algo a la base original de la unit
+  parecía un cambio. Ahora, si el run anterior no tiene recibo PASS y su base
+  sigue en la historia, el run nuevo guarda esa base y lo que se entregó
+  (`inherited`). El alcance y el plan del auditor se miden desde ahí. Si hay
+  varios runs seguidos sin certificar, también archivados o abiertos con una
+  versión anterior, se toma la base del primero. Un run anterior certificado no
+  se hereda.
+- **`nilo owner:attest-evidence --id UNIT --finding-id F --reason TEXT`.** Lo
+  fijado antes de 5.20.1 no tiene copia, y si su contenido se reescribió, el
+  finding bloqueaba su unit para siempre. El comando calcula qué evidencia del
+  finding ya no se puede recuperar (la del finding, la de su aceptación, la de su
+  resolución y el plan y el run del retest). Después pide la passphrase del
+  propietario y firma esa lista, ligada al finding. La verificación la da como un
+  aviso con la firma, nunca como verificada. Una copia alterada no se atesta, y
+  `owner:revoke` retira la atestación. En Claude Code:
+  `! nilo owner:attest-evidence …`.
+- **Cómo salen las units atascadas.** En #65, el run abierto se midió con la
+  regla anterior y su revert sigue contando. Cuando termine (el debugger lo
+  cierra con `FAILED`), `code:run:start` hereda la base original de la unit y
+  una entrega sin cambios pasa el alcance. En #66, se ejecuta
+  `! nilo owner:attest-evidence` para cada finding y después `audit:create`.
+
 ## 5.20.2
 
 Una entrega que el developer commitea antes de registrarla ya no sale vacía, y
