@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { readHistory, recordHistory } from "#work/history";
 import { auditorCertificationWindow, candidateExecution, certifyingAuditor, infrastructureDebugCompleted, readUnitCodeRun } from "#work/certification";
 import { getWorkItem } from "#work/work-items";
-import { planDiffRoot } from "#quality/candidate-plan";
+import { planDiffRoot } from "#quality/plan-identity";
 import { generateCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
 

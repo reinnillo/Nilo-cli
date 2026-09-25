@@ -16,7 +16,7 @@ import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations } from "#agents/agents";
 import { isValidationProposal } from "#quality/quality";
-import { planMatchesHead, readUnitPlan } from "#quality/candidate-plan";
+import { planMatchesHead, readUnitPlan } from "#quality/plan-identity";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 import { gitIdentityBlockers } from "#install/git-identity";

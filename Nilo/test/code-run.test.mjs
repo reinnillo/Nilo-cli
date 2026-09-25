@@ -11,7 +11,8 @@ import { candidate } from "#core/git";
 import { sha256 } from "#core/json";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim, requireExecutionClaim } from "#work/claims";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
-import { auditorCertificationWindow, readHistory, recordHistory } from "#work/history";
+import { readHistory, recordHistory } from "#work/history";
+import { auditorCertificationWindow } from "#work/certification";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun,

@@ -8,10 +8,6 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { ROLE_IDS } from "#agents/roles";
 import { archiveDoneWork } from "#work/work-plan";
 
-// La ventana de certificación vive en `#work/certification`; se reexporta para
-// los llamadores que la importaban de aquí.
-export { auditorCertificationWindow } from "#work/certification";
-
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
 

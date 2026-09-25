@@ -7,7 +7,7 @@ import { recordTelemetry, runtimeTiming } from "#runtime/telemetry";
 import { readHistory } from "#work/history";
 import { configurationRequiredError } from "#core/errors";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
-import { assertPlanHead, planDiffRoot } from "#quality/candidate-plan";
+import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
 import { readHarnessConfig } from "#install/install";
 import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "#quality/quality-coverage";
 import { gitBinding, bindingMatches, unitScopePaths, selectExecutionRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "#execution/execution";

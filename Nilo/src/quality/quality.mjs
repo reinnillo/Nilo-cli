@@ -10,6 +10,7 @@ import { readTelemetry } from "#runtime/telemetry";
 import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath, resolveScopePackage } from "#execution/workspace-graph";
 import { isGlobalHealthCommand } from "#quality/quality-validations";
 import { OperationCwdError, resolveOperationCwd } from "#execution/operation-cwd";
+import { qualityPlanPath } from "#quality/plan-identity";
 import { validWaivers } from "#governance/quality-waiver";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
@@ -368,11 +369,6 @@ export class QualityPlanError extends Error {
     this.name = "QualityPlanError";
     this.code = code;
   }
-}
-
-/** Donde vive el Quality Plan persistido de la unit. */
-export function qualityPlanPath(root, id) {
-  return join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
 }
 
 export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {

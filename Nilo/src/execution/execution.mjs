@@ -20,7 +20,10 @@ import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
 import { loadOwnerProfile, matchStandingApproval, requireApprover, standingApprover } from "#governance/owner-profile";
 import { currentOwnerGrant } from "#governance/owner-signature";
-import { assertPlanHead, planDiffRoot } from "#quality/candidate-plan";
+import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
+import { parseCommand } from "#execution/command-line";
+
+export { parseCommand };
 import { plannedCwd } from "#execution/operation-cwd";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
@@ -32,22 +35,6 @@ export function executionPaths(root) {
   return { base, proposals: join(base, "proposals"), approvals: join(base, "approvals"), runs: join(base, "runs") };
 }
 
-export function parseCommand(command) {
-  if (typeof command !== "string" || !command.trim()) throw new Error("command debe ser texto no vacío");
-  if (/\r|\n|\0/.test(command)) throw new Error("command contiene controles no permitidos");
-  const tokens = [];
-  const pattern = /"((?:\\.|[^"\\])*)"|'([^']*)'|([^\s]+)/g;
-  let match;
-  let consumed = 0;
-  while ((match = pattern.exec(command))) {
-    if (command.slice(consumed, match.index).trim()) throw new Error("command contiene sintaxis no soportada");
-    const token = match[1] !== undefined ? match[1].replace(/\\"/g, '"') : match[2] !== undefined ? match[2] : match[3];
-    tokens.push(token);
-    consumed = pattern.lastIndex;
-  }
-  if (command.slice(consumed).trim() || !tokens.length) throw new Error("command no se pudo tokenizar");
-  return { executable: tokens[0], args: tokens.slice(1) };
-}
 
 async function resolveExecutable(executable, environment = process.env) {
   if (isAbsolute(executable)) return executable;

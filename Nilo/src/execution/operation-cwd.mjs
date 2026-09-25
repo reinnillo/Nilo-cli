@@ -1,7 +1,7 @@
 import { exists, safeRelativePath, underRoot } from "#core/paths";
 import { readJson } from "#core/json";
 import { join } from "node:path";
-import { parseCommand } from "#execution/execution";
+import { parseCommand } from "#execution/command-line";
 import { resolveScopePackage } from "#execution/workspace-graph";
 
 /**

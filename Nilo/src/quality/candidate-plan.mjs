@@ -1,10 +1,9 @@
-import { exists } from "#core/paths";
-import { candidate, changedPaths, isAncestor, workingTreePaths } from "#core/git";
-import { readJson, sha256 } from "#core/json";
+import { changedPaths, isAncestor, workingTreePaths } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/certification";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { QualityPlanError, buildQualityPlan, qualityPlanPath } from "#quality/quality";
+import { QualityPlanError, buildQualityPlan } from "#quality/quality";
+import { planDiffRoot, planMatchesHead, readUnitPlan } from "#quality/plan-identity";
 
 /**
  * El Quality Plan del candidato de una unit (5.18.0, Q1).
@@ -16,34 +15,10 @@ import { QualityPlanError, buildQualityPlan, qualityPlanPath } from "#quality/qu
  * `quality:approve` y `quality:run`. Cada issue del área (#30, #32, #33, #39,
  * #55, #56, #57) corrigió cómo uno de ellos calculaba una parte. Este módulo es
  * el único que lo decide; `buildQualityPlan` sólo construye el plan que se le
- * pide.
+ * pide. Lo que identifica a un plan persistido (su ruta, su repo de diff y si su
+ * head es el candidato) está en `#quality/plan-identity`, que no depende de nada
+ * de esto.
  */
-
-/** El repo donde el plan mide el diff: un hermano o un candidato aislado, o el propio proyecto. */
-export function planDiffRoot(plan, root) {
-  return plan?.diff_project?.root ?? root;
-}
-
-/** ¿Es el head del plan el candidato que hay en su repo de diff? */
-export function planMatchesHead(plan, root, head = "HEAD") {
-  return sha256(plan.head) === sha256(candidate(planDiffRoot(plan, root), head));
-}
-
-/** Un plan de otro candidato no se aprueba ni se ejecuta. */
-export function assertPlanHead(plan, root) {
-  const current = candidate(planDiffRoot(plan, root));
-  if (sha256(plan.head) !== sha256(current)) {
-    throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y el repo de diff está en ${current.commit_sha}`);
-  }
-}
-
-/** El plan persistido de la unit, o null si no existe o no se puede leer. */
-export async function readUnitPlan(root, id) {
-  const path = qualityPlanPath(root, id);
-  if (!(await exists(path))) return null;
-  const plan = await readJson(path).catch(() => null);
-  return plan?.work_item_id === id ? { path, plan } : null;
-}
 
 /**
  * De qué commit parte el candidato de la unit: el HEAD sobre el que se entregó
