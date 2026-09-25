@@ -36,7 +36,12 @@ una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
 ## Flujo de delegación
 
 1. El orchestrator inicia una sesión con `nilo session:start` e indica el
-   proveedor real (`claude` o `codex`). Los dos tienen lanzador, así que la
+   proveedor real (`claude` o `codex`). El id nombra la familia, no la
+   superficie: `claude` vale en Claude Code, la app de escritorio o el IDE, y
+   `codex` en cualquier superficie de Codex. Un id sin perfil (p. ej.
+   `claude-code`) se acepta para runtimes genéricos, pero `session:start` lo
+   declara en `blockers` con `PROVIDER-WITHOUT-PROFILE`, porque la sesión queda
+   sin lanzador ni modelos. Los dos tienen lanzador, así que la
    sesión declara subagentes por defecto; `--without-subagents` lo niega cuando
    el runtime no expone `Agent`/`spawn_agent`. `generic` sólo los declara con
    `--supports-subagents`.

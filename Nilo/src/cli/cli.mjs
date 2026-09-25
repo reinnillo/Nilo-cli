@@ -299,6 +299,8 @@ Uso:
   nilo agents:profiles:sync [--project PATH] [--target PATH]
     Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
   nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--without-subagents] [--supports-subagents] [--work-item-id ID | --planning-context CONTEXT]
+    --provider nombra la familia, no la superficie: claude para Claude Code, la app o el IDE; codex para
+    cualquier superficie de Codex. Un id sin perfil sale en blockers (PROVIDER-WITHOUT-PROFILE).
     claude y codex declaran subagentes por defecto; --without-subagents lo niega si el runtime no expone
     Agent o spawn_agent. generic sólo los declara con --supports-subagents.
   nilo session:list [--project PATH]

@@ -30,7 +30,7 @@ const BUDGETS = Object.freeze({
   adapter: { max: 2_047, reason: "X2: el adaptador raíz queda por debajo de 2 KB; mide 1607" },
   // Adaptador + prompt del rol instalado (núcleo con los bloques de contrato del
   // catálogo; el procedimiento vive en guías bajo demanda desde X2).
-  "role:orchestrator": { max: 6_300, reason: "adaptador + orchestrator.md instalado tras X2: 6086 (21412 al abrir 5.13.0); ~6220 en 5.14.5 con la identidad y la regla de delegar" },
+  "role:orchestrator": { max: 6_400, reason: "adaptador + orchestrator.md instalado tras X2: 6086 (21412 al abrir 5.13.0); ~6220 en 5.14.5 con la identidad y la regla de delegar; 6337 en 5.20.0 con los ids de --provider y quién reclama un rol delegado (#61)" },
   "role:auditor": { max: 4_500, reason: "adaptador + auditor.md instalado tras X2: 4279 (16459 al abrir 5.13.0)" },
   "role:developer": { max: 6_700, reason: "adaptador + developer.md instalado tras X2: 6423 (13027 al abrir 5.13.0)" },
   "role:debugger": { max: 5_900, reason: "adaptador + debugger.md instalado tras X2: 5679 (12283 al abrir 5.13.0)" },
