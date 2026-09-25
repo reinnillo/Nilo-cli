@@ -112,9 +112,9 @@ Uso:
     Con un runner Docker habilitado, el runner aislado sigue mandando; --without-runner firma además que
     este candidato corra fuera de él (p. ej. si el runner falla por una causa ajena a la seguridad).
   nilo owner:waive --id ID --category CATEGORIA --reason TEXT [--expires-in SECONDS] [--project PATH]
-    Firma, con la passphrase por terminal, que una categoria obligatoria que le falta al Quality Plan
-    persistido no aplica a ese candidato. quality:plan la descuenta y la declara en waived_categories;
-    otro candidato no la hereda. Vence en 7 dias (maximo 30). Un finding aceptado no exime categorias.
+    Firma, con la passphrase por terminal, que una categoria que exige el Quality Plan persistido no se
+    exige a ese candidato: le falte validacion o la suya no pueda pasar en su entorno. quality:plan la
+    descuenta, deja de exigir sus validaciones y la declara en waived_categories; otro candidato no la hereda. Vence en 7 dias (maximo 30). Un finding aceptado no exime categorias.
     En Claude Code: ! nilo owner:waive --id ID --category CATEGORIA --reason TEXT
   nilo owner:revoke --grant-id ID --apply
     Revoca un grant o una excepcion firmados por el propietario antes de que venzan.

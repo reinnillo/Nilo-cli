@@ -11,7 +11,9 @@ Ante `QUALITY-CONFIGURATION-REQUIRED` o el bloqueo `QUALITY-VALIDATION-REQUIRED`
 
 Si el propietario decide que la categoría no aplica a este candidato, la exime él con su passphrase:
 `! nilo owner:waive --id ID --category CATEGORY --reason TEXT`, y vuelves a generar el plan con el comando que
-devuelve. Un finding `finding:accept-limitation` no exime categorías, y tú no firmas por él.
+devuelve. Vale también cuando la categoría tiene validación pero esta no puede pasar en el entorno del candidato:
+`audit:create` nombra entonces la validación que falló y esta salida. Un finding `finding:accept-limitation` no
+exime categorías, y tú no firmas por él.
 
 Antes de llevar a auditoría una unit high, critical o l5, ejecuta `nilo quality:doctor`: si devuelve
 `owner_decisions`, preséntalas al propietario al empezar, no al certificar.

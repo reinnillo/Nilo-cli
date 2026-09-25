@@ -161,8 +161,9 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 
 - `validate --scope integrity` verifica el candidato atribuible; `--scope global-health` es diagnóstico global.
 - Quality Plans y recibos ligan validaciones, candidato y auditoría al commit exacto. Si la unit vive en un repo hermano, `quality:plan --diff-project RUTA` fija ese repo de diff; Nilo no lo infiere ni mezcla diffs.
-- Una categoría obligatoria que no aplica al candidato sólo la exime el propietario con su passphrase
-  (`owner:waive`); el plan la declara en `waived_categories`. Un finding aceptado no exime categorías.
+- Una categoría obligatoria que no aplica al candidato, o cuya validación no puede pasar en su entorno, sólo la
+  exime el propietario con su passphrase (`owner:waive`). El plan la declara en `waived_categories`, con las
+  validaciones que deja de exigir. Un finding aceptado no exime categorías.
 - Sin runner verificable, el carril local sólo existe con un grant firmado que autorice la operación exacta
   —el del propietario, `owner:sign`, o uno externo—; el recibo declara `network_enforced: false` y `UNVERIFIED`.
 - `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
