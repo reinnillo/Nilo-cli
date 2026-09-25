@@ -53,14 +53,19 @@ export const runnerDePrueba = () => ({ enforces_network: true, isolates_credenti
 export const ejecuta = ({ exitCode = 0, stderr = "" } = {}) => async () => ({ exit_code: exitCode, stdout: exitCode ? "" : "ok", stderr,
   started_at: new Date().toISOString(), finished_at: new Date().toISOString(), enforcement: null });
 
-export async function proyecto(parent, name, { kind = "code", risk = "medium" } = {}) {
+/** Unit L5 que corrige una vulnerabilidad: tras el PASS del auditor espera el retest del security-adversary. */
+export const RETEST_L5 = Object.freeze({ risk: "l5", security: { securityMode: "passive", securityPhase: "mitigation-retest",
+  securitySurfaces: ["auth"], rollback: "Revertir el commit candidato del helper", safeTest: "node --version" } });
+
+export async function proyecto(parent, name, { kind = "code", risk = "medium", security = {} } = {}) {
   const created = join(parent, name);
   await mkdir(join(created, "src"), { recursive: true });
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Hasta DONE" }));
   await writeFile(join(created, "src", "base.mjs"), "export const base = 1;\n", "utf8");
   const configPath = join(created, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.validations = ["unit", "integration", "build"].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
+  // Riesgo l5 exige además la categoría security (`requiredQualityCategoryReasons`).
+  config.quality.validations = ["unit", "integration", "build", ...(risk === "l5" ? ["security"] : [])].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
   // Runner aislado declarado: el conductor pone el ejecutor, pero next tiene que
   // ver el aislamiento para mandar a auditar sin aprobación (C1, 5.12.0).
   config.execution.runners.docker.enabled = true;
@@ -68,7 +73,7 @@ export async function proyecto(parent, name, { kind = "code", risk = "medium" } 
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit que tiene que poder llegar a DONE", risk,
-    readSet: ["src/**"], writeSet: ["src/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"],
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"], ...security,
     ...(kind === "code" ? { kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" } : {}) });
   gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
   gitIn(root, ["add", "."]); gitIn(root, ["commit", "-m", "baseline"]);
@@ -160,7 +165,8 @@ export async function ejecutar(root, command) {
     return reopenCodeRun({ project: root, id: flags.id, agentId: flags["agent-id"], claimId: claim.claim_id, reason: "reapertura que indica next" });
   }
   if (name === "history:record") {
-    if (flags.role !== "auditor") { await escribir(root, "entrega"); commitearSiHaceFalta(root); }
+    // El auditor juzga y el security-adversary prueba sin write_set: ninguno entrega contenido.
+    if (!["auditor", "security-adversary"].includes(flags.role)) { await escribir(root, "entrega"); commitearSiHaceFalta(root); }
     // Lo mismo que hace la CLI: la regla de certificación va antes del registro (C3).
     return recordRoleOutcome({ project: root, id: flags.id, role: flags.role, outcome: flags.outcome.split("|")[0],
       agentId: flags["agent-id"], runId: `entrega-${Date.now()}`, evidence: ["entrega registrada por el conductor"] });

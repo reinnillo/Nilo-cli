@@ -14,8 +14,8 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { sendFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
-import { ACTORS, DIAGNOSIS, UNIT, auditar, certificar, claimHeredado, claimVivo, completadoPorDebugger, completadoPorInfraestructura,
-  delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
+import { ACTORS, DIAGNOSIS, RETEST_L5, UNIT, auditar, certificar, claimHeredado, claimVivo, completadoPorDebugger,
+  completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
 
 /**
  * Alcanzabilidad: ningún estado puede quedarse sin quién lo continúe.
@@ -244,6 +244,21 @@ test("siguiendo sólo a next, toda combinación llega a DONE o a una decisión d
         `${label}: terminó en ${result.outcome}${result.next ? ` (${result.next.command})` : ""} tras [${result.trail.join(" → ")}]`);
     });
   }
+});
+
+test("mientras el security-adversary hace el retest, ningún otro claim salta la unit al cierre", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-retest-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "retest", RETEST_L5);
+  await entregar(root); await auditar(root); await reclamar(root, "security-adversary");
+  // El run ya está COMPLETED: si el claim del retest borra la fase, reconciliar
+  // la unit con el run la manda a AWAITING_ORCHESTRATOR sin retest.
+  for (const role of ["orchestrator", "auditor", "developer"]) {
+    await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: `otro-${role}`, role, ttlSeconds: 60 }));
+    assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_SECURITY_RETEST", `un claim de ${role} rechazado movió la unit`);
+  }
+  await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_ORCHESTRATOR");
 });
 
 test("un estado que ninguna regla reconoce publica NO-PATH-TO-DONE con el feedback listo, nunca un comando que falla", async (t) => {

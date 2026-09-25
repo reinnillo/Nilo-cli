@@ -173,7 +173,10 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     };
     await mkdir(paths.claims, { recursive: true });
     await writeJsonAtomic(join(paths.claims, `${id}.json`), claim);
-    if (new Set(["READY", "BLOCKED", "AWAITING_SECURITY_RETEST"]).has(item.status)) await updateWorkItem(root, id, { status: "IN_PROGRESS" });
+    // El retest de seguridad sigue en su estado con el claim vivo, como la
+    // auditoría y el cierre: en IN_PROGRESS y con el run COMPLETED, la
+    // reconciliación y `next` lo leían como un ciclo de código sin retest.
+    if (new Set(["READY", "BLOCKED"]).has(item.status)) await updateWorkItem(root, id, { status: "IN_PROGRESS" });
     return claim;
   });
 }
