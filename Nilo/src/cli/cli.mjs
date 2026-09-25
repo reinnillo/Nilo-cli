@@ -32,7 +32,7 @@ import { executeQualityPlan, loadJustifications } from "#quality/quality-executo
 import { collectMetrics } from "#runtime/metrics";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
 import { closeProject, prepareClose } from "#governance/close";
-import { acceptFindingLimitation, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
+import { acceptFindingLimitation, attestLostEvidence, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
 import { uninstallGenerated } from "#install/uninstall";
@@ -116,8 +116,13 @@ Uso:
     exige a ese candidato: le falte validacion o la suya no pueda pasar en su entorno. quality:plan la
     descuenta, deja de exigir sus validaciones y la declara en waived_categories; otro candidato no la hereda. Vence en 7 dias (maximo 30). Un finding aceptado no exime categorias.
     En Claude Code: ! nilo owner:waive --id ID --category CATEGORIA --reason TEXT
+  nilo owner:attest-evidence --id ID --finding-id ID --reason TEXT [--project PATH]
+    Firma, con la passphrase por terminal, que la evidencia que fijo un finding ya no se puede recuperar
+    (fijada antes de 5.20.1, sin copia, y reescrita despues). Nilo calcula que refs se perdieron; finding:verify
+    las da como aviso que nombra la firma, sin verificar el contenido original. Una copia alterada no se atesta.
+    En Claude Code: ! nilo owner:attest-evidence --id ID --finding-id ID --reason TEXT
   nilo owner:revoke --grant-id ID --apply
-    Revoca un grant o una excepcion firmados por el propietario antes de que venzan.
+    Revoca un grant, una excepcion o una atestacion firmados por el propietario.
   nilo git:identity:show [--project PATH]
     Que cuenta de GitHub es duena de este repo y por que (git_account del proyecto, o la primera regla del
     perfil de usuario por remoto, ruta o defecto), la configuracion efectiva con su ambito y si gh tiene
@@ -1019,6 +1024,7 @@ export async function runCli(args) {
   if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }
   if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds, withoutRunner: options.withoutRunner === true })); return; }
   if (command === "owner:waive") { printJson(await ownerWaive({ project: options.project, id: options.id, category: options.category, reason: options.reason, ...(options.expiresInSeconds === undefined ? {} : { expiresInSeconds: options.expiresInSeconds }) })); return; }
+  if (command === "owner:attest-evidence") { printJson(await attestLostEvidence({ project: options.project, id: options.id, findingId: options.findingId, reason: options.reason })); return; }
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "index") {

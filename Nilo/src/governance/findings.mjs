@@ -6,6 +6,7 @@ import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, 
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { withLock } from "#core/lock";
 import { requireApprover } from "#governance/owner-profile";
+import { evidenceAttestations, signEvidenceAttestation } from "#governance/evidence-attestation";
 
 const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
@@ -214,8 +215,79 @@ function copyWarning(findingId, label, ref, pinned) {
     : null;
 }
 
-/** Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia. */
-const NO_COPY = "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo fijado antes de 5.20.1 no tiene copia)";
+/** Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia y cuál es la salida (#66). */
+function noCopy(id, findingId) {
+  return "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo fijado antes de 5.20.1 no tiene copia). "
+    + `Si no se puede recuperar, el propietario atesta su pérdida: ! nilo owner:attest-evidence --id ${id} --finding-id ${findingId} --reason TEXT`;
+}
+
+/**
+ * Toda ref que un finding fijó, con el campo donde vive y el commit en cuyo
+ * blob puede seguir: la del finding, la de su resolución y su retest, y la de
+ * su aceptación. Son las que lee `verifyFindings`.
+ */
+function pinnedRefs(finding) {
+  const { body, lifecycle } = finding;
+  const resolution = lifecycle?.resolution;
+  const retest = resolution && resolution.manual_override !== true
+    ? [["resolution.retest.quality_plan", resolution.retest?.quality_plan], ["resolution.retest.quality_run", resolution.retest?.quality_run]]
+    : [];
+  return [
+    ...(body?.evidence ?? []).map((ref) => ({ field: "evidence", ref, commitSha: body.candidate?.commit_sha ?? null })),
+    ...(resolution?.evidence ?? []).map((ref) => ({ field: "resolution.evidence", ref, commitSha: resolution.candidate?.commit_sha ?? null })),
+    ...retest.filter(([, ref]) => ref).map(([field, ref]) => ({ field, ref, commitSha: null })),
+    ...(lifecycle?.acceptance?.evidence ?? []).map((ref) => ({ field: "acceptance.evidence", ref, commitSha: null })),
+  ];
+}
+
+/**
+ * Lo que un finding fijó y ya no se puede recuperar por ningún camino. Una copia
+ * que existe con otro contenido no es una pérdida sino una alteración, y no se
+ * atesta.
+ */
+async function lostEvidence(root, finding) {
+  const lost = [];
+  for (const { field, ref, commitSha } of pinnedRefs(finding)) {
+    if (isDerivedView(ref.path)) continue;
+    if ((await pinnedContent(root, ref, commitSha)).state === "intact") continue;
+    const copy = pinnedCopy(root, ref.sha256);
+    if (await exists(copy)) {
+      throw new Error(`ATTEST-COPY-ALTERED: la copia de ${field} ${ref.path} en .Nilo/runtime/finding-evidence no conserva el contenido fijado; `
+        + "eso es una alteración, no una pérdida, y no se atesta");
+    }
+    lost.push({ field, path: ref.path, sha256: ref.sha256 });
+  }
+  return lost;
+}
+
+/**
+ * `owner:attest-evidence` (#66): el propietario firma, con su passphrase, que
+ * la evidencia fijada de un finding se perdió. Las refs las calcula Nilo, no
+ * quien firma, y `verifyFindings` las da desde entonces como aviso que nombra
+ * la firma. Nada se re-fija ni se da por verificado.
+ */
+export async function attestLostEvidence({ project = ".", id, findingId, reason, askPassphrase } = {}) {
+  assertString(id, "id", { pattern: FINDING_ID });
+  assertString(findingId, "finding-id", { pattern: FINDING_ID });
+  assertString(reason, "reason", { min: 12 });
+  const root = await resolveProject(project);
+  const harness = harnessPaths(root);
+  return withLock(harness.locks, "control", async () => {
+    const findingPath = join(harness.findings, id, `${findingId}.json`);
+    if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
+    const finding = await readJson(findingPath);
+    if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
+      throw new Error("Finding no conserva sus firmas de integridad");
+    }
+    if (finding.body.source_work_item_id !== id) throw new Error(`${findingId} no es un finding de ${id}`);
+    const lost = await lostEvidence(root, finding);
+    if (!lost.length) throw new Error(`ATTEST-NOTHING-LOST: toda la evidencia que fijó ${findingId} sigue recuperable; no hay pérdida que atestar`);
+    const { attestation, path } = await signEvidenceAttestation({ root, id, finding, lost, reason: reason.trim(),
+      ...(askPassphrase ? { askPassphrase } : {}) });
+    return { status: "signed", attestation_id: attestation.id, path, work_item_id: id, finding_id: findingId, lost,
+      revoke_with: `nilo owner:revoke --grant-id ${attestation.id} --apply` };
+  });
+}
 
 export async function resolveFinding({
   project = ".", id, findingId, claimId, owner, qualityPlan, qualityRun, evidence = [], head = "HEAD",
@@ -377,6 +449,20 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         || (lifecycle.status === "RESOLVED" && lifecycle.resolution)
         || (lifecycle.status === "ACCEPTED_LIMITATION" && lifecycle.resolution === null && lifecycle.acceptance));
     if (!lifecycleValid) errors.push(`${body.finding_id}: lifecycle ausente, inválido o con firma incorrecta`);
+    const NO_COPY = noCopy(id, body.finding_id);
+    // Una ref irrecuperable que el propietario atestó como perdida deja de bloquear, y se dice (#66).
+    const attestations = await evidenceAttestations(root, id, entry.finding);
+    for (const rejected of attestations.rejected) {
+      warnings.push(`${body.finding_id}: la atestación ${rejected.attestation_id} no vale (${rejected.reason})`);
+    }
+    const attestedLoss = (label, ref) => {
+      const signed = attestations.attested(ref);
+      if (signed) {
+        warnings.push(`${body.finding_id}: ${label} ${ref.path} se perdió; ${signed.signed_by ?? "el propietario"} atestó la pérdida `
+          + `el ${signed.signed_at} (${signed.id}); su contenido original no se verificó`);
+      }
+      return Boolean(signed);
+    };
     // RELATED-FOLLOW-UP no se resuelve en la unit fuente: su cierre consiste
     // en que la unit destino vinculada complete el trabajo. La relación debe
     // verificarse antes de decidir si la evidencia histórica puede haber
@@ -418,6 +504,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
           warnings.push(`${body.finding_id}: evidencia no verificable por ser una vista derivada ${evidence.path}`);
           continue;
         }
+        if (attestedLoss("evidencia", evidence)) continue;
         const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}${NO_COPY}`;
         (body.classification === "UNRELATED-EVIDENCE"
           || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED")
@@ -443,6 +530,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
             const { state } = pinned;
             const moved = copyWarning(body.finding_id, "evidencia de resolución", evidence, pinned);
             if (moved) warnings.push(moved);
+            if (state !== "intact" && attestedLoss("evidencia de resolución", evidence)) continue;
             if (state === "missing") errors.push(`${body.finding_id}: evidencia de resolución ausente ${evidence.path}${NO_COPY}`);
             else if (state === "drifted") errors.push(`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}${NO_COPY}`);
           } catch (error) { errors.push(`${body.finding_id}: evidencia de resolución inválida ${error.message}`); }
@@ -467,18 +555,25 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
             // El plan de la unit se regenera con cada quality:plan: se lee lo que se fijó, no la ruta (#63).
             const planPinned = await pinnedContent(root, planRef);
             const runPinned = await pinnedContent(root, runRef);
-            if (!planPinned.bytes || !runPinned.bytes) throw new Error(`plan o run fijado irrecuperable${NO_COPY}`);
-            for (const [label, ref, pinned] of [["plan del retest", planRef, planPinned], ["run del retest", runRef, runPinned]]) {
-              const moved = copyWarning(body.finding_id, label, ref, pinned);
-              if (moved) warnings.push(moved);
-            }
-            const plan = JSON.parse(planPinned.bytes);
-            const run = JSON.parse(runPinned.bytes);
-            if (!sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
-              || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
-              || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
-              || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {
-              errors.push(`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
+            // Sin el plan o el run no hay retest que comparar: sólo lo salva una pérdida atestada de lo que falta.
+            const retest = [["plan del retest", planRef, planPinned], ["run del retest", runRef, runPinned]];
+            const missing = retest.filter(([, , pinned]) => !pinned.bytes);
+            if (missing.length && missing.every(([, ref]) => attestations.attested(ref))) {
+              for (const [label, ref] of missing) attestedLoss(label, ref);
+            } else {
+              if (missing.length) throw new Error(`plan o run fijado irrecuperable${NO_COPY}`);
+              for (const [label, ref, pinned] of retest) {
+                const moved = copyWarning(body.finding_id, label, ref, pinned);
+                if (moved) warnings.push(moved);
+              }
+              const plan = JSON.parse(planPinned.bytes);
+              const run = JSON.parse(runPinned.bytes);
+              if (!sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
+                || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
+                || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
+                || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {
+                errors.push(`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
+              }
             }
           } catch (error) { errors.push(`${body.finding_id}: retest de resolución ausente o inválido: ${error.message}`); }
         }
@@ -496,7 +591,9 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
               warnings.push(`${body.finding_id}: evidencia de aceptación no verificable por ser una vista derivada ${evidence.path}`);
             } else {
               const pinned = await pinnedContent(root, evidence);
-              if (pinned.state !== "intact") errors.push(`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}${NO_COPY}`);
+              if (pinned.state !== "intact" && !attestedLoss("evidencia de aceptación", evidence)) {
+                errors.push(`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}${NO_COPY}`);
+              }
               const moved = copyWarning(body.finding_id, "evidencia de aceptación", evidence, pinned);
               if (moved) warnings.push(moved);
             }
