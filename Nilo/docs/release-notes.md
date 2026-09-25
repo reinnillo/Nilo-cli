@@ -1,5 +1,26 @@
 # Notas de release
 
+## 5.20.2
+
+Una entrega que el developer commitea antes de registrarla ya no sale vacía, y
+el auditor puede certificarla (#64).
+
+- **La ronda se mide desde el HEAD con que se abrió.** El prompt del developer
+  le pide commitear antes de entregar. Pero `code:run:develop` sin `--base` sólo
+  miraba lo que seguía sin commitear, así que la ronda quedaba registrada sin
+  rutas y la verificación de alcance pasaba sin medir nada. Ahora cada ronda
+  guarda el HEAD con que se abre y cuenta lo commiteado desde ahí más lo que
+  siga sin commitear. Una ruta fuera del write-set commiteada antes de entregar
+  ya no pasa. Si no se commiteó nada, el diff es el mismo que antes.
+- **El plan del candidato parte de ese mismo punto.** La base del plan era el
+  HEAD en el momento de la entrega, que ya era el commit del developer, y
+  `owner:sign` y la certificación de `code:run:audit` fallaban con «No hay diff
+  entre … y HEAD». Ahora la base es el HEAD con que se abrió la primera ronda.
+  Una unit atascada así por 5.20.1 se certifica con `nilo next`, sin pasar
+  `--base` a mano.
+- **Lo que no cambia:** las rondas ya registradas vacías no se vuelven a
+  verificar contra el write-set; sólo su certificación mide el candidato real.
+
 ## 5.20.1
 
 Una unit de descubrimiento L5 ya no queda atascada esperando una auditoría que
