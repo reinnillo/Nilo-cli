@@ -1,5 +1,37 @@
 # Notas de release
 
+## 5.20.1
+
+Una unit de descubrimiento L5 ya no queda atascada esperando una auditoría que
+nadie puede hacer (#62). La evidencia que fija un finding sigue valiendo aunque
+Nilo reescriba el fichero en su ruta (#63).
+
+- **Sin candidato no se espera auditoría.** Cuando el security-adversary
+  terminaba una unit L5 en fase `discovery`, la unit pasaba a `AWAITING_AUDIT`.
+  Pero el descubrimiento trabaja sin `write_set` y nunca entrega nada que
+  certificar, así que `claim --role auditor` fallaba con
+  `CERTIFICATION-NO-CANDIDATE` y ningún comando la sacaba de ahí. Ahora sólo
+  lleva a auditoría un rol que entrega el candidato (developer,
+  product-designer). El security-adversary devuelve la unit al orchestrator,
+  que la cierra sin recibo, como ya permitía `close`.
+- **Las units que ya estaban atascadas salen con `next`.** Una unit en
+  `AWAITING_AUDIT` sin candidato pasa a `AWAITING_ORCHESTRATOR` al reclamarla, y
+  `next` manda el claim del orchestrator. Con candidato, nada cambia.
+- **Un finding prueba lo que fijó, no lo que haya ahora en esa ruta.** El finding
+  guardaba la ruta y el hash de su evidencia, pero no su contenido. La evidencia
+  de `quality:run` se nombra por lo que se ejecutó, no por lo que salió, y otra
+  corrida la reescribe en la misma ruta; `quality:plan` regenera el plan de la
+  unit. El finding pasaba a parecer manipulado y `audit:create` rechazaba un
+  candidato en verde. Ahora `finding:add`, `finding:resolve` y
+  `finding:accept-limitation` guardan también una copia del contenido en
+  `.Nilo/runtime/finding-evidence/`. La verificación lo recupera del objeto de
+  git, de su ruta o de esa copia. Si la ruta cambió y la copia está intacta, sale
+  un aviso; si la copia se alteró, es un error.
+- **Lo fijado antes de 5.20.1 no tiene copia.** Si su contenido ya se
+  sobrescribió, no se puede recuperar, y el error lo dice. Volver a fijar la
+  evidencia de esos findings con la firma del propietario queda para otra
+  versión.
+
 ## 5.20.0
 
 El subagente delegado reclama él mismo su unit. `session:start` avisa cuando el
