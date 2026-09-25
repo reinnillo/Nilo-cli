@@ -200,14 +200,21 @@ test("recover reasigna una ronda developing al claim nuevo y conserva evidencia"
   assert.equal((await readCodeRun(data.root, unidad().id)).state, "AUDITING");
 });
 
-test("#43: una entrega con el claim de developer en manos de otro owner deja run e historial coherentes", async (t) => {
+test("#43: una entrega con el claim de developer en manos de otro owner se rechaza y deja run e historial coherentes", async (t) => {
   const data = await fixture("developer-claim-otro-owner"); t.after(data.cleanup);
   await startPersistedCodeRun({ project: data.root });
   const id = unidad().id;
-  // El claim se tomó de nuevo a nombre del orchestrator; la delegación sigue siendo del developer.
-  const claim = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "developer", ttlSeconds: 600 });
+  // El claim se tomó a nombre del orchestrator; la delegación es del developer. Desde #61 el
+  // claim es del subagente que entrega: la ronda se rechaza sin tocar run ni historial.
+  const ajeno = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "developer", ttlSeconds: 600 });
   const delegationId = await dispatchDelegation(data.root, id, "dev-1", "developer");
   await writeFile(join(data.root, "src", "feature1.mjs"), "export const x = 1;\n", "utf8");
+  await assert.rejects(rawRecordDeveloperRound({ project: data.root, id, agentId: "dev-1", claimId: ajeno.claim_id, delegationId,
+    response: respuesta(["src/feature1.mjs"]) }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
+  assert.equal((await readCodeRun(data.root, id)).state, "DEVELOPING");
+  assert.equal(((await readHistory(data.root, id))?.events ?? []).filter((event) => event.role === "developer").length, 0);
+  await releaseClaim({ project: data.root, id, claimId: ajeno.claim_id, owner: "orq-1" });
+  const claim = await claimWorkItem({ project: data.root, id, owner: "dev-1", role: "developer", ttlSeconds: 600 });
   await rawRecordDeveloperRound({ project: data.root, id, agentId: "dev-1", claimId: claim.claim_id, delegationId,
     response: respuesta(["src/feature1.mjs"]) });
   assert.equal((await readCodeRun(data.root, id)).state, "AUDITING");
@@ -419,6 +426,13 @@ test("cada ronda exige claim y delegacion DISPATCHED del actor y rol exactos ant
   const devBinding = await actorBinding(data.root, inicial.unit_id, "dev-bound", "developer");
   await assert.rejects(() => rawRecordDeveloperRound({ ...developer, ...devBinding, delegationId: "ajena" }),
     /CODE-RUN-ACTOR-DELEGATION-INACTIVE/);
+  // El claim de developer es del subagente que entrega, como en audit, debug y recover (#61):
+  // uno tomado por otro agente, aunque sea del rol, no lo ata.
+  const ajeno = await actorBinding(data.root, inicial.unit_id, "orq-1", "developer");
+  await assert.rejects(() => rawRecordDeveloperRound({ ...developer, claimId: ajeno.claimId, delegationId: devBinding.delegationId }),
+    /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "DEVELOPING");
+  await actorBinding(data.root, inicial.unit_id, "dev-bound", "developer");
   await rawRecordDeveloperRound({ ...developer, ...devBinding });
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
 

@@ -240,11 +240,12 @@ async function loadRun(root, id) {
  * estado vivo justo antes de mutar el run; una delegación completada o un
  * claim vencido no autorizan una transición tardía.
  *
- * El desarrollo conserva el claim del rol asignado a la unit. La auditoría es
- * distinta: requiere un claim nuevo de auditor y liga su owner al agent_id que
- * certifica, además de la delegación DISPATCHED de esa fase.
+ * El desarrollo usa el claim del rol asignado a la unit; la auditoría y la
+ * depuración, uno nuevo de su rol. En todas el owner del claim es el agent_id
+ * que registra (#61): el subagente reclama con su identidad, y un claim que
+ * tomó otro agente no ata la ronda a quien la entrega.
  */
-async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole, requireClaimOwner = false }) {
+async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole }) {
   if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
     throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id");
   }
@@ -258,8 +259,7 @@ async function requireRoundActor(paths, { unitId, agentId, role, claimId, delega
       : "";
     throw new Error(`CODE-RUN-ACTOR-CLAIM-INACTIVE${recovery}`);
   }
-  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole
-    || (requireClaimOwner && claim.owner !== agentId)) {
+  if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole || claim.owner !== agentId) {
     const recovery = role === "developer"
       ? `; si el claim anterior fue liberado, usa nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
       : "";
@@ -432,7 +432,7 @@ export async function recoverCodeRun({ project = ".", id, agentId, claimId, dele
     assertState(document, "DEVELOPING", "recoverCodeRun");
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "developer", claimId, delegationId,
-      assignedRole: item.assigned_role, requireClaimOwner: true });
+      assignedRole: item.assigned_role });
     const previous = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING");
     const at = new Date().toISOString();
     document.recoveries ??= [];
@@ -1291,7 +1291,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // gastar comandos ni producir evidencia para una ronda que no le pertenece.
   const { item } = await getWorkItem(root, id);
   await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId,
-    assignedRole: item.assigned_role, claimRole: "auditor", requireClaimOwner: true });
+    assignedRole: item.assigned_role, claimRole: "auditor" });
   const document = await loadRun(root, id);
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
@@ -1387,7 +1387,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
     }
     const { item } = await getWorkItem(root, current.unit_id);
     const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
-      assignedRole: item.assigned_role, claimRole: "auditor", requireClaimOwner: true });
+      assignedRole: item.assigned_role, claimRole: "auditor" });
     const entry = now.entry;
     entry.audit = {
       agent_id: agentId,
@@ -1599,7 +1599,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     assertState(document, "DEBUGGING", "recordDebuggerRound");
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId,
-      assignedRole: item.assigned_role, claimRole: "debugger", requireClaimOwner: true });
+      assignedRole: item.assigned_role, claimRole: "debugger" });
     // `COMPLETED` deja la unit en AWAITING_ORCHESTRATOR, y `close` le exige un
     // recibo que sólo se firma tras un PASS o tras el carril INFRASTRUCTURE. Fuera
     // de ese carril el run quedaría cerrado sin forma de certificarse: se rechaza
