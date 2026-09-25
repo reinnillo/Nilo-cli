@@ -1,5 +1,76 @@
 # Notas de release
 
+## 5.18.0
+
+Revisión de causa raíz de los issues cerrados #24–#58. Cinco preguntas del
+dominio se respondían en varios módulos, cada uno con su fuente y su regla, y
+cada issue corregía uno de ellos mientras el siguiente fallaba en otro. Cada
+pregunta tiene ahora un módulo dueño y una prueba que recorre toda la familia
+de casos: la sección «Invariantes con un solo dueño» de
+`docs/product-architecture.md` los nombra. Al escribir esas pruebas aparecieron
+casos que seguían fallando:
+
+- **Un autor del candidato podía reclamarlo como auditor.** `claim --role
+  auditor` miraba sólo el último developer del historial, y en el carril
+  INFRASTRUCTURE admitía a cualquier auditor. Así, el developer de la ronda 1
+  podía auditar la ronda 2, y el developer o el debugger podían auditar su propia
+  recuperación. `audit:create` los rechazaba después, y si ese autor había dado
+  el PASS, nadie podía firmar el recibo que exige `close`. `claim`, la ventana de
+  `audit:create` y su mensaje consultan ahora la misma regla: nadie que haya
+  entregado parte del candidato lo certifica (#35, #36, #40, #43).
+- **El Quality Plan medía sólo la última ronda (#56).** `owner:sign` tomaba la
+  base de la última ronda del developer, y la certificación de `code:run:audit`,
+  la de la entrega que juzgó el PASS. Con la ronda anterior ya commiteada, una
+  ronda sin cambios no tenía diff y la firma quedaba en `PLAN-FAILED`; #56 sólo
+  se había cubierto cuando el plan ya estaba persistido. Una ronda con cambios se
+  planificaba y certificaba sola. Ahora el plan mide el candidato entero, desde
+  el HEAD sobre el que se entregó la primera ronda del run. Un recibo anterior,
+  con el plan de la última ronda, sigue verificando y `quality:plan` no lo
+  reescribe (#55).
+- **La copia efímera seguía sin poder borrarse con imágenes alpine (#53).** El
+  contenedor de reclamo hacía `chmod -R a+rwX` sobre la raíz de la copia, que
+  pertenece al usuario del host. `chmod` de busybox abandona el recorrido al
+  fallar en ella, así que lo creado por el contenedor quedaba en el host. Ahora
+  abre sólo los hijos, sin seguir enlaces.
+- **`execution:plan --network-allowlist` se rechazaba (#32).** La ayuda y el
+  README lo documentan, y el parser sólo aceptaba `--network-allow`. Ahora acepta
+  los dos. La causa era que los contratos de uso leían sólo la primera línea de
+  cada comando; la sintaxis sigue en las líneas de continuación. Por la misma
+  razón, `--apply` de `execution:approve` y `--skill-decision`/`--skill-reason`
+  de `delegation:add` no contaban como obligatorios. `next` emitía para el hueco
+  de calidad (#39) un `delegation:add` sin `--skill-decision`, que fallaba al
+  ejecutarlo; ya lo lleva.
+
+Cambios de contrato:
+
+- **Cada validación del Quality Plan dice dónde corre.** `quality:plan` escribe
+  `resolved_cwd` en cada validación, y `service_resolved_cwd` si arranca un
+  servicio. `quality:approve` ejecuta ahí, tras comprobar que existe y no sale
+  del proyecto. La regla es la de 5.17.1 y da el mismo cwd y el mismo hash de
+  operación para cada forma de comando. Un plan anterior se aprueba con esa
+  regla. Un `cwd` declarado que no existe se rechaza al construir el plan
+  (`QUALITY-VALIDATION-CWD-INVALID`), no al aprobar.
+- **La ayuda documenta los flags que el parser ya aceptaba**:
+  - `--human-gate` en `work:add`;
+  - `--reason`, `--evidence`, `--tokens` y `--cost` en `history:record`;
+  - `--observed-at` en `storage:submit`;
+  - `--env-allow` en `execution:plan`;
+  - `--supports-subagents` en `session:start`.
+
+  El perfil de ejecución de `work:add` va entre corchetes: sólo lo exige
+  `kind=code`.
+- **`checkCliCommand` valida contra toda la sintaxis de cada comando.** Un
+  comando sin un flag obligatorio de una línea de continuación ya no pasa.
+
+Pruebas nuevas: `certification-matrix`, `candidate-plan-matrix`,
+`validation-cwd`, `cli-surface` y `docker-integration`. La última usa Docker
+real con un `runner.user` no-root y se salta con el motivo cuando no hay Docker.
+Durante el desarrollo corrió en verde en Windows con Docker Desktop y en un
+host Linux dentro de un contenedor, donde además falló al quitar cada arreglo
+de #47, #48 y #53. En el `npm run check` de la release se saltó porque no había
+Docker. Sólo en Linux discriminan los permisos: Docker Desktop presenta los
+binds como 0777.
+
 ## 5.17.1
 
 Una validación que ya nombra su scope corre desde la raíz, y `owner:sign` no
