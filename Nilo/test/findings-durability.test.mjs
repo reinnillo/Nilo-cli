@@ -10,10 +10,11 @@ import { recordHistory } from "#work/history";
 import { prepareClose } from "#governance/close";
 import { validateProject } from "#validation/validate";
 import { generateCurrent } from "#work/handoff";
-import { createFinding, verifyFindings } from "#governance/findings";
+import { acceptFindingLimitation, createFinding, verifyFindings } from "#governance/findings";
 import { git } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { alterarEvidenciaFijada } from "./support/findings.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-durability-"));
@@ -214,7 +215,7 @@ test("--scope integrity sigue bloqueando por integridad rota del propio candidat
   // estar demostrado y eso sí es integridad del candidato.
   await writeJsonAtomic(path, finding);
   assert.equal((await validateProject(root, { scope: "integrity" })).ok, true);
-  await writeFile(evidencePath, "retest reescrito\n", "utf8");
+  await alterarEvidenciaFijada(root, evidencePath, "retest reescrito\n");
   const drifted = await validateProject(root, { scope: "integrity" });
   assert.equal(drifted.ok, false);
   assert.match(drifted.errors.join("\n"), /DIRECT-001: evidencia ausente o modificada/);
@@ -283,4 +284,42 @@ test("--scope solo admite global-health o integrity", async (t) => {
   await assert.rejects(() => validateProject(root, { scope: "candidate" }),
     /validate --scope acepta global-health o integrity/);
   assert.equal((await validateProject(root, { scope: "global-health" })).scope, "GLOBAL_HEALTH");
+});
+
+// #63: la evidencia de validaciones se nombra por su identidad de entrada, no por
+// su contenido, y otra corrida la reescribe en la misma ruta. Lo que un finding
+// fija tiene que seguir recuperable con el hash con que se fijó.
+test("la evidencia de runtime que fija un finding sigue verificable aunque se reescriba en su ruta (#63)", async (t) => {
+  const { root, cleanup } = await fixture("runtime-evidence");
+  t.after(cleanup);
+  await seed(root);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  const evidence = join(root, ".Nilo", "runtime", "quality", "evidence");
+  await mkdir(evidence, { recursive: true });
+  await writeFile(join(evidence, "finding.json"), JSON.stringify({ result_status: "FAIL", stdout: "a11y roto" }), "utf8");
+  await writeFile(join(evidence, "acceptance.json"), JSON.stringify({ result_status: "FAIL", stdout: "docker anidado" }), "utf8");
+  await createFinding({ project: root, id: "WORK-001", findingId: "DIRECT-001", classification: "DIRECT-CANDIDATE",
+    summary: "La validacion a11y no puede pasar en este entorno", causality: "El runner no admite Docker anidado sin red",
+    paths: ["src/feature.js"], evidence: [".Nilo/runtime/quality/evidence/finding.json"] });
+  await acceptFindingLimitation({ project: root, id: "WORK-001", findingId: "DIRECT-001", approvedBy: "owner",
+    reason: "El propietario acepta la limitacion del entorno", evidence: [".Nilo/runtime/quality/evidence/acceptance.json"], apply: true });
+  assert.equal((await verifyFindings(root, "WORK-001")).ok, true);
+
+  // Otra corrida de quality:run reescribe las dos en la misma ruta; luego una se borra.
+  await writeFile(join(evidence, "finding.json"), JSON.stringify({ result_status: "PASS", stdout: "otra corrida" }), "utf8");
+  await writeFile(join(evidence, "acceptance.json"), JSON.stringify({ result_status: "PASS", stdout: "otra corrida" }), "utf8");
+  const rewritten = await verifyFindings(root, "WORK-001");
+  assert.equal(rewritten.ok, true, rewritten.errors.join("\n"));
+  assert.doesNotMatch(rewritten.warnings.join("\n"), /modificada/);
+  await rm(join(evidence, "finding.json"));
+  assert.equal((await verifyFindings(root, "WORK-001")).ok, true, "la copia conserva lo que se fijó");
+
+  // La copia es la prueba: alterarla sí invalida el finding.
+  const finding = await readJson(join(root, ".Nilo", "runtime", "findings", "WORK-001", "DIRECT-001.json"));
+  const pinned = finding.lifecycle.acceptance.evidence[0].sha256;
+  await writeFile(join(root, ".Nilo", "runtime", "finding-evidence", pinned), "alterada", "utf8");
+  const tampered = await verifyFindings(root, "WORK-001");
+  assert.equal(tampered.ok, false);
+  assert.match(tampered.errors.join("\n"), /evidencia de aceptación ausente o modificada/);
 });

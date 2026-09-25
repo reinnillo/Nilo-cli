@@ -20,6 +20,7 @@ import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings 
 import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
 import { initializeKnowledge } from "#knowledge/knowledge";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { alterarEvidenciaFijada } from "./support/findings.mjs";
 
 /** Mirrors a host-owned runner: only such a runner earns an implicit local authorization. */
 function trustedFixtureRunner() {
@@ -344,7 +345,7 @@ test("RELATED-FOLLOW-UP exige destino y crea relacion bidireccional", async (t) 
   assert.deepEqual(target.relations[0], {
     type: "RELATED-FOLLOW-UP", direction: "inbound", work_item_id: "WORK-001", finding_id: "FIND-001",
   });
-  await writeFile(evidencePath, "evidencia relacionada cambió\n", "utf8");
+  await alterarEvidenciaFijada(root, evidencePath, "evidencia relacionada cambió\n");
   const drifted = await verifyFindings(root, "WORK-001");
   assert.equal(drifted.ok, false);
   assert.match(drifted.errors.join("\n"), /evidencia ausente o modificada/);
@@ -369,7 +370,7 @@ test("drift de UNRELATED-EVIDENCE se conserva como warning sin bloquear API ni v
   await writeFile(evidencePath, "estado global observado\n", "utf8");
   await createFinding({ project: root, id: "WORK-001", findingId: "UNRELATED-001", classification: "UNRELATED-EVIDENCE",
     summary: "Evidencia global ajena al candidato actual", evidence: [".Nilo/runtime/evidence/unrelated.txt"] });
-  await writeFile(evidencePath, "estado global cambió después\n", "utf8");
+  await alterarEvidenciaFijada(root, evidencePath, "estado global cambió después\n");
   const report = await verifyFindings(root, "WORK-001");
   assert.equal(report.ok, true, report.errors.join("\n"));
   assert.equal(report.errors.length, 0);
@@ -413,7 +414,7 @@ test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) =>
   await writeFile(unrelatedEvidence, "salud global inicial\n", "utf8");
   await createFinding({ project: root, id: "WORK-001", findingId: "UNRELATED-001", classification: "UNRELATED-EVIDENCE",
     summary: "Observación global ajena al candidato auditado", evidence: [".Nilo/runtime/evidence/unrelated.txt"] });
-  await writeFile(unrelatedEvidence, "salud global posterior\n", "utf8");
+  await alterarEvidenciaFijada(root, unrelatedEvidence, "salud global posterior\n");
   await assert.rejects(createAuditReceipt({
     project: root,
     id: "WORK-001",
@@ -502,10 +503,19 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
     qualityRun: run.path, evidence: [".Nilo/runtime/evidence/retest.txt"] });
   assert.equal(resolved.finding.body_sha256, originalBodyHash);
   assert.equal(resolved.finding.lifecycle.status, "RESOLVED");
+  // quality:plan regenera el plan de la unit en la misma ruta: la resolución se
+  // verifica con el plan que fijó, no con el que haya ahora (#63).
+  const planPath = join(root, ".Nilo", "runtime", "quality", "plans", "WORK-001.json");
+  const fixedPlan = await readFile(planPath);
+  await writeFile(planPath, JSON.stringify({ ...JSON.parse(fixedPlan), generated_at: "regenerado" }), "utf8");
+  const replanned = await verifyFindings(root, "WORK-001");
+  assert.equal(replanned.ok, true, replanned.errors.join("\n"));
+  assert.match(replanned.warnings.join("\n"), /plan del retest .*se verificó con su copia/);
+  await writeFile(planPath, fixedPlan);
   await assert.rejects(resolveFinding({ project: root, id: "WORK-001", findingId: "DIRECT-001",
     claimId: auditorB.claim_id, owner: "audit-b", qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
     qualityRun: run.path, evidence: [".Nilo/runtime/evidence/retest.txt"] }), /OPEN -> RESOLVED/);
-  await writeFile(historicalPath, "evidencia histórica preservada pero con drift\n");
+  await alterarEvidenciaFijada(root, historicalPath, "evidencia histórica preservada pero con drift\n");
   const verified = await verifyFindings(root, "WORK-001");
   assert.equal(verified.ok, true, verified.errors.join("\n"));
   assert.match(verified.warnings.join("\n"), /evidencia ausente o modificada/);
@@ -516,7 +526,7 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner",
     auditReceipt: passed.path.slice(root.length + 1).replaceAll("\\", "/") });
   assert.equal(prepared.proposal.body.finding_warnings.length > 0, true);
-  await writeFile(resolutionPath, "retest alterado\n");
+  await alterarEvidenciaFijada(root, resolutionPath, "retest alterado\n");
   const drifted = await verifyFindings(root, "WORK-001");
   assert.equal(drifted.ok, false);
   assert.match(drifted.errors.join("\n"), /evidencia de resolución/);
@@ -542,7 +552,7 @@ test("un DIRECT sólo deja de bloquear con limitación aceptada, evidenciada y a
   assert.equal(accepted.finding.lifecycle.status, "ACCEPTED_LIMITATION");
   assert.equal((await verifyFindings(root, "WORK-001")).ok, true);
   assert.equal((await validateProject(root)).ok, true);
-  await writeFile(join(root, ".Nilo", "runtime", "evidence", "acceptance.txt"), "evidencia alterada\n");
+  await alterarEvidenciaFijada(root, join(root, ".Nilo", "runtime", "evidence", "acceptance.txt"), "evidencia alterada\n");
   const drifted = await verifyFindings(root, "WORK-001");
   assert.equal(drifted.ok, false);
   assert.match(drifted.errors.join("\n"), /evidencia de aceptación ausente o modificada/);

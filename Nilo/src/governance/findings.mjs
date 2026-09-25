@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UPPER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { blobAt, candidate, isAncestor, isClean } from "#core/git";
@@ -96,9 +96,8 @@ export async function createFinding({
     if (await exists(findingPath)) throw new Error(`Finding ya existe: ${findingId}`);
     const evidenceEntries = [];
     for (const path of normalizedEvidence) {
-      const absolute = underRoot(root, path);
-      if (!(await exists(absolute))) throw new Error(`No existe evidencia: ${path}`);
-      evidenceEntries.push({ path, sha256: sha256(await readFile(absolute)) });
+      const pinned = await pinFile(root, path, "evidencia");
+      evidenceEntries.push({ path: pinned.path, sha256: pinned.sha256 });
     }
     const body = {
       schema_version: "1.2.0",
@@ -151,29 +150,72 @@ function candidateStillReachable(root, resolutionCandidate, head) {
   return isAncestor(root, resolutionCandidate?.commit_sha, head);
 }
 
-/**
- * Verifies one evidence entry.  Evidence pinned to a path that was tracked at
- * `commitSha` is checked against that immutable git object, so later edits to a
- * live source file cannot invalidate a proof that was true when it was signed.
- * Runtime artefacts, which are never committed, keep the working-tree check.
- */
-async function evidenceState(root, evidence, commitSha) {
-  const absolute = underRoot(root, evidence.path);
-  const recorded = commitSha ? blobAt(root, commitSha, evidence.path) : null;
-  if (recorded && sha256(recorded) === evidence.sha256) return "intact";
-  if (!(await exists(absolute))) return "missing";
-  return sha256(await readFile(absolute)) === evidence.sha256 ? "intact" : "drifted";
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** Dónde se guarda la copia del contenido fijado: su propio sha256, nada más. */
+function pinnedCopy(root, digest) {
+  if (!SHA256.test(digest ?? "")) throw new Error(`sha256 fijado inválido: ${String(digest)}`);
+  return join(harnessPaths(root).findingEvidence, digest);
 }
 
-async function exactFile(root, value, label) {
+/**
+ * Fija un fichero como evidencia: su hash y una copia de su contenido (#63).
+ *
+ * Un finding probaba lo que fijó sólo si el fichero seguía igual en su ruta, y
+ * un artefacto de runtime no lo garantiza: la evidencia de validaciones se
+ * nombra por su identidad de entrada y otra corrida la reescribe, y los planes
+ * y runs se regeneran. Con la copia, la prueba no depende de quién escriba
+ * después en esa ruta. `finding:add`, `finding:resolve` y
+ * `finding:accept-limitation` fijan todo por aquí.
+ */
+async function pinFile(root, value, label) {
   const path = safeRelativePath(value, label);
   // Una vista derivada se regenera sola: fijar su hash como evidencia produce un
   // fallo permanente que nadie puede resolver, y ademas no prueba nada.
   if (isDerivedView(path)) throw new Error(`DERIVED-VIEW-NOT-EVIDENCE: ${path} se regenera y no puede fijarse como ${label}`);
   const absolute = underRoot(root, path);
   if (!(await exists(absolute))) throw new Error(`No existe ${label}: ${path}`);
-  return { path, absolute, sha256: sha256(await readFile(absolute)) };
+  const bytes = await readFile(absolute);
+  const digest = sha256(bytes);
+  const copy = pinnedCopy(root, digest);
+  if (!(await exists(copy))) {
+    await mkdir(harnessPaths(root).findingEvidence, { recursive: true });
+    await writeFile(copy, bytes);
+  }
+  return { path, absolute, sha256: digest, bytes };
 }
+
+/**
+ * El contenido que se fijó, si sigue recuperable con su hash: el objeto de git
+ * del candidato (una fuente versionada que se editó después), el fichero en su
+ * ruta o la copia de `pinFile`. Todo lector de evidencia fijada pasa por aquí.
+ */
+async function pinnedContent(root, ref, commitSha = null) {
+  const recorded = commitSha ? blobAt(root, commitSha, ref.path) : null;
+  if (recorded && sha256(recorded) === ref.sha256) return { state: "intact", bytes: recorded, from: "git" };
+  const absolute = underRoot(root, ref.path);
+  const present = await exists(absolute);
+  if (present) {
+    const bytes = await readFile(absolute);
+    if (sha256(bytes) === ref.sha256) return { state: "intact", bytes, from: "path" };
+  }
+  const copy = pinnedCopy(root, ref.sha256);
+  if (await exists(copy)) {
+    const bytes = await readFile(copy);
+    if (sha256(bytes) === ref.sha256) return { state: "intact", bytes, from: "copy" };
+  }
+  return { state: present ? "drifted" : "missing", bytes: null, from: null };
+}
+
+/** Lo fijado sigue probado, pero la ruta ya no lo contiene: se dice, sin bloquear. */
+function copyWarning(findingId, label, ref, pinned) {
+  return pinned.from === "copy"
+    ? `${findingId}: ${label} ${ref.path} cambió o se borró después de fijarse; se verificó con su copia en .Nilo/runtime/finding-evidence`
+    : null;
+}
+
+/** Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia. */
+const NO_COPY = "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo fijado antes de 5.20.1 no tiene copia)";
 
 export async function resolveFinding({
   project = ".", id, findingId, claimId, owner, qualityPlan, qualityRun, evidence = [], head = "HEAD",
@@ -214,14 +256,14 @@ export async function resolveFinding({
       throw new Error("La resolución requiere un candidato nuevo con árbol distinto al finding");
     }
 
-    const planFile = await exactFile(root, qualityPlan, "quality-plan");
+    const planFile = await pinFile(root, qualityPlan, "quality-plan");
     const plan = await readJson(planFile.absolute);
     const { plan_sha256: planHash, ...planBody } = plan;
     if (planHash !== sha256(planBody) || plan.status !== "READY" || plan.work_item_id !== id
       || plan.validation_scope !== "candidate-diff-and-direct-acceptance-only" || !sameCandidate(plan.head, currentCandidate)) {
       throw new Error("Quality Plan no está READY o no liga exactamente unit/candidato");
     }
-    const runFile = await exactFile(root, qualityRun, "quality-run");
+    const runFile = await pinFile(root, qualityRun, "quality-run");
     const run = await readJson(runFile.absolute);
     if (run.work_item_id !== id || run.role !== "auditor" || run.quality_plan !== planFile.path
       || run.quality_plan_sha256 !== planFile.sha256 || !run.ok || !(run.results ?? []).every((entry) => entry.exit_code === 0
@@ -232,7 +274,7 @@ export async function resolveFinding({
     const evidenceEntries = [];
     for (const value of unique(evidence.map((entry) => safeRelativePath(entry, "evidence")))) {
       if (historicalPaths.has(value)) throw new Error(`La evidencia de resolución debe ser nueva: ${value}`);
-      const exact = await exactFile(root, value, "evidence");
+      const exact = await pinFile(root, value, "evidence");
       evidenceEntries.push({ path: exact.path, sha256: exact.sha256 });
     }
     const lifecycle = {
@@ -285,7 +327,7 @@ export async function acceptFindingLimitation({
     }
     const acceptanceEvidence = [];
     for (const value of unique(evidence.map((entry) => safeRelativePath(entry, "evidence")))) {
-      acceptanceEvidence.push(await exactFile(root, value, "evidence"));
+      acceptanceEvidence.push(await pinFile(root, value, "evidence"));
     }
     const lifecycle = {
       status: "ACCEPTED_LIMITATION",
@@ -360,7 +402,10 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
     for (const evidence of body.evidence ?? []) {
       let drifted = false;
       try {
-        drifted = (await evidenceState(root, evidence, body.candidate?.commit_sha)) !== "intact";
+        const pinned = await pinnedContent(root, evidence, body.candidate?.commit_sha);
+        drifted = pinned.state !== "intact";
+        const moved = copyWarning(body.finding_id, "evidencia", evidence, pinned);
+        if (moved) warnings.push(moved);
       } catch (error) {
         errors.push(`${body.finding_id}: evidencia estructuralmente inválida ${evidence.path}: ${error.message}`);
         continue;
@@ -373,7 +418,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
           warnings.push(`${body.finding_id}: evidencia no verificable por ser una vista derivada ${evidence.path}`);
           continue;
         }
-        const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}`;
+        const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}${NO_COPY}`;
         (body.classification === "UNRELATED-EVIDENCE"
           || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED")
           || (body.classification === "RELATED-FOLLOW-UP" && relatedRelationIntact && relatedTarget?.status === "DONE")
@@ -394,9 +439,12 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         if (!resolutionEvidence.length) errors.push(`${body.finding_id}: resolución sin evidencia nueva`);
         for (const evidence of resolutionEvidence) {
           try {
-            const state = await evidenceState(root, evidence, resolution.candidate?.commit_sha);
-            if (state === "missing") errors.push(`${body.finding_id}: evidencia de resolución ausente ${evidence.path}`);
-            else if (state === "drifted") errors.push(`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}`);
+            const pinned = await pinnedContent(root, evidence, resolution.candidate?.commit_sha);
+            const { state } = pinned;
+            const moved = copyWarning(body.finding_id, "evidencia de resolución", evidence, pinned);
+            if (moved) warnings.push(moved);
+            if (state === "missing") errors.push(`${body.finding_id}: evidencia de resolución ausente ${evidence.path}${NO_COPY}`);
+            else if (state === "drifted") errors.push(`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}${NO_COPY}`);
           } catch (error) { errors.push(`${body.finding_id}: evidencia de resolución inválida ${error.message}`); }
         }
         if (resolution.manual_override === true) {
@@ -416,14 +464,17 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
           const planRef = resolution.retest?.quality_plan;
           const runRef = resolution.retest?.quality_run;
           try {
-            const planAbsolute = underRoot(root, planRef?.path);
-            const runAbsolute = underRoot(root, runRef?.path);
-            const planBytes = await readFile(planAbsolute);
-            const runBytes = await readFile(runAbsolute);
-            const plan = JSON.parse(planBytes);
-            const run = JSON.parse(runBytes);
-            if (sha256(planBytes) !== planRef.sha256 || sha256(runBytes) !== runRef.sha256
-              || !sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
+            // El plan de la unit se regenera con cada quality:plan: se lee lo que se fijó, no la ruta (#63).
+            const planPinned = await pinnedContent(root, planRef);
+            const runPinned = await pinnedContent(root, runRef);
+            if (!planPinned.bytes || !runPinned.bytes) throw new Error(`plan o run fijado irrecuperable${NO_COPY}`);
+            for (const [label, ref, pinned] of [["plan del retest", planRef, planPinned], ["run del retest", runRef, runPinned]]) {
+              const moved = copyWarning(body.finding_id, label, ref, pinned);
+              if (moved) warnings.push(moved);
+            }
+            const plan = JSON.parse(planPinned.bytes);
+            const run = JSON.parse(runPinned.bytes);
+            if (!sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
               || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
               || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
               || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {
@@ -441,11 +492,13 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         }
         for (const evidence of acceptance?.evidence ?? []) {
           try {
-            const absolute = underRoot(root, evidence.path);
             if (isDerivedView(evidence.path)) {
               warnings.push(`${body.finding_id}: evidencia de aceptación no verificable por ser una vista derivada ${evidence.path}`);
-            } else if (!(await exists(absolute)) || sha256(await readFile(absolute)) !== evidence.sha256) {
-              errors.push(`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}`);
+            } else {
+              const pinned = await pinnedContent(root, evidence);
+              if (pinned.state !== "intact") errors.push(`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}${NO_COPY}`);
+              const moved = copyWarning(body.finding_id, "evidencia de aceptación", evidence, pinned);
+              if (moved) warnings.push(moved);
             }
           } catch (error) { errors.push(`${body.finding_id}: evidencia de aceptación inválida ${error.message}`); }
         }
