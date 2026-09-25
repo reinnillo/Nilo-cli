@@ -2996,3 +2996,32 @@ test("un recibo cuyo plan se reescribió deja que el auditor del PASS vuelva a c
   assert.equal(cerrado.applied, true, cerrado.errors.join("\n"));
   assert.equal((await getWorkItem(data.root, id)).item.status, "DONE");
 });
+
+// #64: el prompt del developer le pide commitear antes de entregar, y la ronda
+// medía sólo el árbol sucio: con la entrega commiteada salía vacía y el alcance
+// pasaba sin medir nada. La ronda se mide desde el HEAD con que se abrió.
+test("una entrega commiteada antes de code:run:develop se mide desde la apertura de la ronda (#64)", async (t) => {
+  const data = await fixture("entrega-commiteada"); t.after(data.cleanup);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  const id = inicial.unit_id;
+  const commitear = async (files, message) => {
+    for (const file of files) await writeFile(join(data.root, file), `export const x = "${file}:${message}";\n`, "utf8");
+    gitEn(data.root, ["add", ...files]); gitEn(data.root, ["commit", "-m", message]);
+  };
+  await commitear(["src/uno.mjs", "src/dos.mjs"], "ronda 1");
+  const primera = await recordDeveloperRound({ project: data.root, id, agentId: "dev-1", response: respuesta(["src/uno.mjs", "src/dos.mjs"]) });
+  const ronda1 = primera.rounds.at(-1).developer;
+  assert.deepEqual([...ronda1.diff.changed_paths].sort(), ["src/dos.mjs", "src/uno.mjs"]);
+  assert.equal(ronda1.diff.base, inicial.base_commit, "desde el HEAD con que se abrió la ronda");
+  assert.equal(ronda1.scope_verification.ok, true);
+  assert.equal(ronda1.scope_verification.changed_count, 2, "el alcance midió lo commiteado");
+
+  // Un FAIL reabre la ronda: la segunda sólo cuenta lo que se commiteó después, y el alcance lo mide.
+  await auditRound({ project: data.root, id, agentId: "aud-1", checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1 }) });
+  assert.equal((await readCodeRun(data.root, id)).state, "DEVELOPING");
+  await commitear(["src/prohibido.mjs"], "ronda 2");
+  const segunda = await recordDeveloperRound({ project: data.root, id, agentId: "dev-1", response: respuesta(["src/prohibido.mjs"]) });
+  const ronda2 = segunda.rounds.at(-1).developer;
+  assert.deepEqual(ronda2.diff.changed_paths, ["src/prohibido.mjs"]);
+  assert.equal(ronda2.scope_verification.ok, false, "una ruta prohibida commiteada no pasa en vacío");
+});

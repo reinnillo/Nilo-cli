@@ -702,7 +702,17 @@ export function dirtyBaseline(root) {
   const entries = workingTreePaths(root)
     .map((path) => ({ path, sha256: hashWorkingFile(root, path) }))
     .filter((entry) => entry.sha256);
-  return { taken_at: new Date().toISOString(), entries };
+  // El HEAD con que se abre la ronda es desde dónde se mide lo que entrega, aunque
+  // lo commitee antes de registrarlo, como le pide su prompt (#64).
+  return { taken_at: new Date().toISOString(), head: git(root, ["rev-parse", "--verify", "HEAD"], { optional: true }), entries };
+}
+
+/**
+ * Desde qué commit se mide la ronda abierta. Una baseline anterior a 5.20.2 no
+ * guarda `head`; en la primera ronda es el mismo punto que `base_commit`.
+ */
+function roundOpeningHead(document) {
+  return document.baseline?.head ?? (document.round === 1 ? document.base_commit ?? null : null);
 }
 
 /** Rutas que siguen exactamente como estaban cuando se abrio la ronda. */
@@ -714,7 +724,7 @@ function untouchedSince(root, baseline) {
   return untouched;
 }
 
-function collectDiff(root, base, head, inputPaths = [], baseline = null) {
+function collectDiff(root, base, head, inputPaths = [], baseline = null, opening = null) {
   const excludedPaths = cliInputPaths(inputPaths);
   const excluded = new Set(excludedPaths);
   const isolate = (paths) => {
@@ -751,14 +761,23 @@ function collectDiff(root, base, head, inputPaths = [], baseline = null) {
   const untouched = untouchedSince(root, baseline);
   const observed = [...new Set([...tracked, ...untracked])];
   const preExisting = observed.filter((path) => untouched.has(path));
-  const paths = isolate(observed.filter((path) => !untouched.has(path)));
+  const dirty = observed.filter((path) => !untouched.has(path));
+  // Lo commiteado desde que se abrió la ronda también es su entrega (#64).
+  const current = git(root, ["rev-parse", "--verify", "HEAD"], { optional: true });
+  const committed = opening && current && opening !== current ? changedPaths(root, opening, current).map((entry) => entry.path) : [];
+  if (committed.length && !isolate(dirty).changed_paths.length) {
+    return { mode: "commit-range", base: opening, head: current, ...isolate(committed), pre_existing_dirty: preExisting,
+      stat: candidateStat(root, opening, current, excludedPaths) };
+  }
+  const paths = isolate([...committed, ...dirty]);
   return {
     mode: "working-tree",
-    base: null,
+    base: committed.length ? opening : null,
     head: null,
     ...paths,
     pre_existing_dirty: preExisting,
-    stat: [stat, ...untracked.filter((path) => !excluded.has(path) && !untouched.has(path)).map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
+    stat: [committed.length ? candidateStat(root, opening, current, excludedPaths) : "", stat,
+      ...untracked.filter((path) => !excluded.has(path) && !untouched.has(path)).map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
   };
 }
 
@@ -862,7 +881,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
-    const diff = collectDiff(root, base, head, inputPaths, document.baseline);
+    const diff = collectDiff(root, base, head, inputPaths, document.baseline, roundOpeningHead(document));
     const deliveryCandidate = await developerCandidate(root, diff);
     const verification = verifyDiffScope(diff.changed_paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
@@ -1628,7 +1647,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       recorded_at: new Date().toISOString(),
     };
     if (outcome === "AUDITING") {
-      const diff = collectDiff(root, base, head, inputPaths, document.baseline);
+      const diff = collectDiff(root, base, head, inputPaths, document.baseline, roundOpeningHead(document));
       // La autorización amplía el write-set sólo para esta comprobación; queda
       // en el run porque es la única prueba de que alguien la concedió.
       const scope = authorization
