@@ -54,10 +54,13 @@ function destination(item, role, outcome, counters) {
     if (outcome !== "COMPLETED" && outcome !== "BLOCKED") throw new Error("debugger solo diagnostica COMPLETED o BLOCKED");
     return outcome === "COMPLETED" ? "READY" : "BLOCKED";
   }
+  // El security-adversary prueba sin write_set: no entrega candidato, así que no
+  // hay nada que auditar tras él, ni en discovery ni en el retest (#62). Sólo
+  // un rol de CANDIDATE_ROLES lleva la unit a AWAITING_AUDIT.
   if (role === "security-adversary") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error("security-adversary sólo puede devolver COMPLETED o BLOCKED");
-    return item.security?.phase === "discovery" ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
+    return "AWAITING_ORCHESTRATOR";
   }
   if (role === "orchestrator") {
     if (outcome === "PASS") return "DONE";

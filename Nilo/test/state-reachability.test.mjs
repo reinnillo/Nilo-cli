@@ -14,7 +14,7 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { sendFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
-import { ACTORS, DIAGNOSIS, RETEST_L5, UNIT, auditar, certificar, claimHeredado, claimVivo, completadoPorDebugger,
+import { ACTORS, DIAGNOSIS, DISCOVERY_L5, RETEST_L5, UNIT, auditar, certificar, claimHeredado, claimVivo, completadoPorDebugger,
   completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
 
 /**
@@ -242,6 +242,8 @@ const COMBINACIONES = [
   }, RETEST_L5],
   ["l5 mitigation-retest AWAITING_SECURITY_RETEST con recibo y sin claim", "DONE",
     async (root) => { await entregar(root); await auditar(root); await certificar(root); await soltar(root); }, RETEST_L5],
+  // #62: el descubrimiento no entrega candidato, así que no hay auditoría que esperar.
+  ["l5 discovery general sólo con security-adversary: se cierra sin recibo (#62)", "DONE", async () => {}, DISCOVERY_L5],
 ];
 
 // En orden: la primera combinación recorre el ciclo entero y deja demostrados

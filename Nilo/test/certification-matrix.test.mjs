@@ -10,7 +10,7 @@ import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound } from 
 import { createAuditReceipt } from "#governance/audit";
 import { prepareClose } from "#governance/close";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { ACTORS, DIAGNOSIS, PASS_CHECK, RETEST_L5, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
+import { ACTORS, DIAGNOSIS, DISCOVERY_L5, PASS_CHECK, RETEST_L5, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
   completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, runnerDePrueba, soltar,
   vencer } from "./support/code-cycle.mjs";
 
@@ -206,6 +206,15 @@ const FILAS = [
       const run = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
         delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
       assert.equal(run.rounds.at(-1).audit.certification?.status, "CERTIFIED", JSON.stringify(run.rounds.at(-1).audit.certification));
+    } },
+  // #62: el descubrimiento L5 no entrega candidato; su COMPLETED lleva al orchestrator, no a auditoría.
+  { nombre: "#62 l5 discovery general sólo con security-adversary: se cierra sin recibo", certifican: [],
+    next: /^nilo claim .*--role orchestrator/, recibo: false, opciones: DISCOVERY_L5,
+    construir: async (root) => {
+      await reclamar(root, "security-adversary");
+      await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
+      assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_ORCHESTRATOR");
+      await soltar(root);
     } },
   { nombre: "architect sin candidato: se cierra sin recibo", certifican: [], next: /^nilo claim .*--role orchestrator/, recibo: false,
     opciones: { kind: "general", risk: "high" },

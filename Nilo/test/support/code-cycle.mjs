@@ -57,7 +57,15 @@ export const ejecuta = ({ exitCode = 0, stderr = "" } = {}) => async () => ({ ex
 export const RETEST_L5 = Object.freeze({ risk: "l5", security: { securityMode: "passive", securityPhase: "mitigation-retest",
   securitySurfaces: ["auth"], rollback: "Revertir el commit candidato del helper", safeTest: "node --version" } });
 
-export async function proyecto(parent, name, { kind = "code", risk = "medium", security = {} } = {}) {
+/**
+ * Unit general L5 de descubrimiento (#62): sólo el security-adversary trabaja, sin
+ * write_set, así que nunca hay candidato que certificar.
+ */
+export const DISCOVERY_L5 = Object.freeze({ kind: "general", risk: "l5", writeSet: [], assignedRole: "security-adversary",
+  security: { securityMode: "passive", securityPhase: "discovery", securitySurfaces: ["auth"],
+    rollback: "No hay mutacion; retirar evidencia temporal local", safeTest: "node --version" } });
+
+export async function proyecto(parent, name, { kind = "code", risk = "medium", security = {}, writeSet = ["src/**"], assignedRole = null } = {}) {
   const created = join(parent, name);
   await mkdir(join(created, "src"), { recursive: true });
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Hasta DONE" }));
@@ -73,8 +81,8 @@ export async function proyecto(parent, name, { kind = "code", risk = "medium", s
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit que tiene que poder llegar a DONE", risk,
-    readSet: ["src/**"], writeSet: ["src/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"], ...security,
-    ...(kind === "code" ? { kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" } : {}) });
+    readSet: ["src/**"], writeSet, acceptance: [PASS_CHECK.check], tests: ["node --version"], ...security,
+    ...(kind === "code" ? { kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" } : assignedRole ? { assignedRole } : {}) });
   gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
   gitIn(root, ["add", "."]); gitIn(root, ["commit", "-m", "baseline"]);
   BASES.set(root, gitIn(root, ["rev-parse", "HEAD"]));

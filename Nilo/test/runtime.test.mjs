@@ -698,7 +698,8 @@ test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (
   assert.equal(claim.security.mode, "passive");
   assert.deepEqual(claim.write_set, []);
   await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
-  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_AUDIT");
+  // Sin write_set no hay candidato: el descubrimiento vuelve al orchestrator, no a una auditoría imposible (#62).
+  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_ORCHESTRATOR");
 });
 
 test("prueba activa L5 exige autorizacion explicita vigente", async (t) => {
