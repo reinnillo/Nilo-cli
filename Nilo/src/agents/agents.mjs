@@ -249,10 +249,11 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   const skill = await resolveSkillDecision({ project: root, decision: skillDecision, provider: session.provider, permissions });
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
-  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective });
+  const delegationId = randomUUID();
+  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective, agentId, delegationId, item });
   const delegation = {
     schema_version: "1.0.0",
-    delegation_id: randomUUID(),
+    delegation_id: delegationId,
     session_id: sessionId,
     work_item_id: id ?? null,
     ...(planningContext === undefined ? {} : { planning_context: planningContext }),
@@ -301,11 +302,20 @@ function delegationBlocked(session, { id, planningContext }) {
  * objetivo y el brief: no sabía qué prompt leer ni que no es el orchestrator, y
  * el adaptador que carga le decía que lo era. Empieza con la marca que el
  * adaptador le manda obedecer.
+ *
+ * En una unit, lo primero es su claim (#61): lo reclama el subagente con su
+ * agent_id, porque el claim_id es la credencial de quien trabaja y un segundo
+ * claim del mismo rol choca. Aquí están todos los valores que lo forman, así
+ * que el prompt lo da entero junto con la identidad con la que registra.
  */
-function subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective }) {
+function subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective, agentId, delegationId, item }) {
   const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${id ?? `del planning-context ${planningContext}`}.`;
-  const context = briefCommand ? `; contexto: \`${briefCommand}\`` : "";
-  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`${context}. Objetivo: ${objective.trim().replace(/\.?$/, ".")} No ejecutes session:start ni delegues.`;
+  const authorization = role === "security-adversary" && item?.security?.mode === "active" ? " --security-authorization PATH" : "";
+  const claim = id === undefined ? ""
+    : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}${authorization}\`. `
+      + `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
+  const context = briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
+  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No ejecutes session:start ni delegues.`;
 }
 
 export async function completeDelegation({ project = ".", delegationId, outcome, evidence = [] } = {}) {

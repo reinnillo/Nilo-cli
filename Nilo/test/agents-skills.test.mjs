@@ -149,6 +149,35 @@ test("launch_prompt le dice al subagente qué rol es, qué prompt leer y cómo p
   assert.ok(planner.launch_prompt.startsWith("Eres el planner de la unit del planning-context INIT-PROMPT"), planner.launch_prompt);
   assert.match(planner.launch_prompt, /\.Nilo\/prompts\/planner\.md/);
   assert.doesNotMatch(planner.launch_prompt, /nilo brief/);
+  assert.doesNotMatch(planner.launch_prompt, /nilo claim/);
+});
+
+test("el launch_prompt de una unit trae el claim del subagente con su agent_id y su identidad de registro (#61)", async (t) => {
+  const data = await fixture("delegation-launch-claim"); t.after(data.cleanup);
+  await work(data.root, "WORK-001");
+  await addAuthorizedWorkItem({ project: data.root, id: "SEC-001", goal: "Probar de forma segura el webhook de pagos",
+    risk: "l5", readSet: ["src/**"], writeSet: [], acceptance: ["Prueba segura queda documentada"], tests: ["node --test"],
+    securityMode: "active", securityPhase: "discovery", securitySurfaces: ["webhooks"],
+    rollback: "Detener fixture local y eliminar datos sinteticos", safeTest: "node --test" });
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "chat-claim", supportsSubagents: true });
+  const skillDecision = { mode: "none", reason: "No requiere capability adicional." };
+  const delegate = (id, role, agentId) => createDelegation({ project: data.root, sessionId: "chat-claim", id, role, agentId,
+    objective: "Trabajar la unit delegada", skillDecision });
+  for (const [role, agentId] of [["developer", "dev-claim"], ["auditor", "aud-claim"], ["debugger", "dbg-claim"]]) {
+    const delegation = await delegate("WORK-001", role, agentId);
+    assert.ok(delegation.launch_prompt.includes(`\`nilo claim --id WORK-001 --owner ${agentId} --role ${role}\``), delegation.launch_prompt);
+    assert.ok(delegation.launch_prompt.includes(`--agent-id ${agentId} --delegation-id ${delegation.delegation_id}`), delegation.launch_prompt);
+    assert.ok(delegation.launch_prompt.indexOf("nilo claim") < delegation.launch_prompt.indexOf("nilo brief"), "primero el claim, después el brief");
+  }
+  const red = await delegate("SEC-001", "security-adversary", "red-claim");
+  assert.ok(red.launch_prompt.includes("`nilo claim --id SEC-001 --owner red-claim --role security-adversary --security-authorization PATH`"), red.launch_prompt);
+
+  // El claim que trae, tal cual, es el que `claim` acepta en el estado del rol.
+  const developer = await delegate("WORK-001", "developer", "dev-run");
+  const [, command] = developer.launch_prompt.match(/`(nilo claim [^`]+)`/);
+  const flags = Object.fromEntries([...command.matchAll(/--(\S+) (\S+)/g)].map((match) => [match[1], match[2]]));
+  const claim = await claimWorkItem({ project: data.root, id: flags.id, owner: flags.owner, role: flags.role });
+  assert.equal(claim.owner, "dev-run");
 });
 
 test("los perfiles Claude son opt-in y fijan el modelo por rol", async (t) => {

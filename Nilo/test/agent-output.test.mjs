@@ -105,8 +105,9 @@ test("delegation:add y code:run:show adelgazan en modo agente lo que la prueba e
   assert.equal(proyectada.launch_contract.code, "LAUNCH-AGENT-EXACT-MODEL");
   assert.equal(proyectada.launch_contract.arguments.model, JSON.parse(completa).launch_contract.arguments.model);
   assert.equal(proyectada.launch_contract.instruction, undefined, "el texto fijo pasa a un código estable");
-  assert.equal(proyectada.launch_prompt, JSON.parse(completa).launch_prompt.replace("dev-completo", "dev-compacto"),
-    "la instrucción del subagente sobrevive a la proyección");
+  const entera = JSON.parse(completa);
+  assert.equal(proyectada.launch_prompt, entera.launch_prompt.replaceAll("dev-completo", "dev-compacto")
+    .replace(entera.delegation_id, proyectada.delegation_id), "la instrucción del subagente sobrevive a la proyección");
   assert.match(proyectada.launch_prompt, new RegExp(`^Eres el developer de la unit ${UNIT}\\. .*nilo brief --role developer --id ${UNIT}`));
   assert.match(proyectada.ref, /^\.Nilo\/runtime\/agents\/delegations\/.+\.json$/);
   assert.ok(await readFile(join(data.root, proyectada.ref), "utf8"), "ref apunta al documento completo");
