@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { candidate } from "#core/git";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { readHistory, recordHistory } from "#work/history";
+import { AFTER_AUDITOR_PASS, readHistory, recordHistory } from "#work/history";
 import { auditorCertificationWindow, candidateExecution, certifyingAuditor, infrastructureDebugCompleted, readUnitCodeRun } from "#work/certification";
 import { getWorkItem } from "#work/work-items";
 import { planDiffRoot, replanCommand } from "#quality/plan-identity";
@@ -55,7 +55,7 @@ async function closedWindow(root, item, auditorAgent) {
   const id = item.id;
   const admitted = await certifyingAuditor(root, item, auditorAgent);
   const reason = admitted.ok ? `${auditorAgent} no tiene un claim vivo de auditor sobre la unit` : admitted.detail;
-  return `${id} no espera auditoria: está en AWAITING_ORCHESTRATOR y la ventana de certificación está cerrada para `
+  return `${id} no espera auditoria: está en ${item.status} y la ventana de certificación está cerrada para `
     + `${auditorAgent}: ${reason}. ${describeStep(await closingRoute({ project: root, id }))}`;
 }
 
@@ -65,13 +65,14 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (!new Set(["PASS", "FAIL", "BLOCKED"]).has(verdict)) throw new Error("verdict debe ser PASS, FAIL o BLOCKED");
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
-  // Tras el PASS de `code:run:audit` la unit ya está en AWAITING_ORCHESTRATOR y
-  // el veredicto ya está en el historial: lo que falta es sólo el certificado.
-  // Ver `auditorCertificationWindow`: no hay segundo PASS que registrar.
+  // Tras el PASS de `code:run:audit` la unit ya está en un estado posterior al
+  // PASS (retest de seguridad o cierre) y el veredicto ya está en el historial:
+  // lo que falta es sólo el certificado. Ver `auditorCertificationWindow`: no
+  // hay segundo PASS que registrar.
   const certificationWindow = item.status !== "AWAITING_AUDIT"
     ? await auditorCertificationWindow(root, id, auditorAgent) : { ok: false };
   const certifyingPass = certificationWindow.ok;
-  if (item.status === "AWAITING_ORCHESTRATOR" && !certifyingPass) throw new Error(await closedWindow(root, item, auditorAgent));
+  if (AFTER_AUDITOR_PASS.includes(item.status) && !certifyingPass) throw new Error(await closedWindow(root, item, auditorAgent));
   if (item.status !== "AWAITING_AUDIT" && !certifyingPass) throw new Error(`${id} no espera auditoria`);
   if (certifyingPass && verdict !== "PASS") {
     throw new Error(`AUDIT-CERTIFICATE-VERDICT-MISMATCH: el auditor ya dio PASS en el ciclo de código; el certificado sólo puede ser PASS, recibió ${verdict}`);

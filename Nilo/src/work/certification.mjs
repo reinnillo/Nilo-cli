@@ -3,7 +3,7 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { git, hashWorkingFile } from "#core/git";
 import { getWorkItem } from "#work/work-items";
-import { contentFingerprint, passReceiptFor, readHistory } from "#work/history";
+import { AFTER_AUDITOR_PASS, contentFingerprint, passReceiptFor, readHistory } from "#work/history";
 import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT } from "#agents/roles";
 
 /**
@@ -54,6 +54,13 @@ export function codeRunDeliveries(run) {
 const PRODUCERS = new Set(["developer", "product-designer"]);
 const CANDIDATE_ROLES = new Set([...PRODUCERS,
   ...RETIRED_ROLE_IDS.filter((role) => PRODUCERS.has(RETIRED_ROLE_REPLACEMENT[role]))]);
+
+/**
+ * Roles cuyos eventos entregan o juzgan el candidato: quien lo produce, el
+ * debugger, cuyas vueltas son parte de él, y el auditor. El retest de seguridad
+ * (sin write_set) y el cierre no lo cambian ni emiten otro veredicto.
+ */
+const CANDIDATE_EVENT_ROLES = new Set([...CANDIDATE_ROLES, "debugger", "auditor"]);
 
 /**
  * El candidato de la unit: quién lo entregó y qué entrega juzgó el último PASS.
@@ -162,13 +169,15 @@ async function candidateDrift(root, run) {
 /**
  * Certificación pendiente tras el PASS de `code:run:audit` (#40).
  *
- * El PASS entrega la unit al orquestador, y el recibo que `close` exige sólo lo
- * firma el auditor que lo dio. Si su claim vencía mientras el propietario
+ * El PASS lleva la unit al orquestador o, en una unit L5 mitigation-retest, al
+ * retest de seguridad (`AFTER_AUDITOR_PASS`), y el recibo que `close` exige sólo
+ * lo firma el auditor que lo dio. Si su claim vencía mientras el propietario
  * aprobaba la calidad, nadie podía volver a abrir esa firma y la unit quedaba
  * sin ruta a DONE. La firma pendiente se deriva del estado persistido, no del
  * claim, y queda acotada a lo que ese PASS juzgó:
  *
- *   - el último evento es ese PASS del auditor (`agent_id` es el único que firma);
+ *   - el último evento que entrega o juzga el candidato es ese PASS del auditor
+ *     (`agent_id` es el único que firma); el retest que lo sigue no cuenta (#60);
  *   - no hay recibo PASS emitido para él: no se certifica dos veces;
  *   - el run sigue cerrado por ese PASS y el candidato no cambió desde entonces.
  *
@@ -177,13 +186,15 @@ async function candidateDrift(root, run) {
 export async function pendingCertification(project = ".", id) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
-  if (item.status !== "AWAITING_ORCHESTRATOR") {
-    return { ok: false, code: "CERTIFICATION-NOT-PENDING", detail: `${id} está en ${item.status}, no en AWAITING_ORCHESTRATOR` };
+  if (!AFTER_AUDITOR_PASS.includes(item.status)) {
+    return { ok: false, code: "CERTIFICATION-NOT-PENDING",
+      detail: `${id} está en ${item.status}, no en un estado posterior al PASS (${AFTER_AUDITOR_PASS.join(", ")})` };
   }
-  const last = (await readHistory(root, id))?.events?.at(-1);
+  const last = ((await readHistory(root, id))?.events ?? []).findLast((event) => CANDIDATE_EVENT_ROLES.has(event.role));
   if (last?.role !== "auditor" || last.outcome !== "PASS") {
     return { ok: false, code: "CERTIFICATION-NOT-PENDING",
-      detail: `el último evento de ${id} es ${last ? `${last.role}/${last.outcome}` : "ninguno"}, no un PASS del auditor sin certificar` };
+      detail: `el último evento que entrega o juzga el candidato de ${id} es ${last ? `${last.role}/${last.outcome}` : "ninguno"}, `
+        + "no un PASS del auditor sin certificar" };
   }
   const receipt = await passReceiptFor(root, id, last);
   if (receipt) {
@@ -213,8 +224,9 @@ export async function pendingCertification(project = ".", id) {
  *
  *   - Nadie que haya entregado parte del candidato (`candidateExecution`).
  *   - En AWAITING_AUDIT, cualquier otro auditor.
- *   - En AWAITING_ORCHESTRATOR, el auditor del PASS cuya firma sigue pendiente
- *     (#40), o cualquier auditor independiente en el carril INFRASTRUCTURE (#35, #36).
+ *   - Tras el PASS (`AFTER_AUDITOR_PASS`), el auditor del PASS cuya firma sigue
+ *     pendiente (#40, #60), o cualquier auditor independiente en el carril
+ *     INFRASTRUCTURE (#35, #36).
  *
  * @returns {Promise<{ok: true, source: string} | {ok: false, code: string, detail: string}>}
  */
@@ -226,7 +238,7 @@ export async function certifyingAuditor(root, item, owner) {
       detail: `${owner} entregó parte del candidato (${candidate.source}) y no es independiente para certificarlo` };
   }
   if (item.status === "AWAITING_AUDIT") return { ok: true, source: "awaiting-audit" };
-  if (item.status !== "AWAITING_ORCHESTRATOR") {
+  if (!AFTER_AUDITOR_PASS.includes(item.status)) {
     return { ok: false, code: "CERTIFICATION-NOT-PENDING", detail: `${item.id} está en ${item.status}, que no se certifica` };
   }
   const pending = await pendingCertification(root, item.id);
@@ -242,17 +254,17 @@ export async function certifyingAuditor(root, item, owner) {
 }
 
 /**
- * Ventana de certificación tras el PASS: `code:run:audit` entrega la unit al
- * orquestador en el mismo paso, y el certificado que `close` exige
- * (`audit:create`) y la ejecución que lo respalda (`quality:run`) sólo se
- * abrían en AWAITING_AUDIT. La ventana es de quien `certifyingAuditor` admite,
- * con su claim de auditor vivo: el mismo actor terminando el mismo acto. No
- * permite certificar un veredicto distinto ni certificar dos veces.
+ * Ventana de certificación tras el PASS: `code:run:audit` lleva la unit al
+ * orquestador o al retest de seguridad en el mismo paso, y el certificado que
+ * `close` exige (`audit:create`) y la ejecución que lo respalda (`quality:run`)
+ * sólo se abrían en AWAITING_AUDIT. La ventana es de quien `certifyingAuditor`
+ * admite, con su claim de auditor vivo: el mismo actor terminando el mismo acto.
+ * No permite certificar un veredicto distinto ni certificar dos veces.
  */
 export async function auditorCertificationWindow(project = ".", id, agentId) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
-  if (item.status !== "AWAITING_ORCHESTRATOR") return { ok: false };
+  if (!AFTER_AUDITOR_PASS.includes(item.status)) return { ok: false };
   const claimPath = join(harnessPaths(root).claims, `${id}.json`);
   const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
   if (!claim || claim.role !== "auditor" || claim.owner !== agentId) return { ok: false };

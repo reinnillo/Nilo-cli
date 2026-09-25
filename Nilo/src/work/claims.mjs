@@ -5,6 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { AFTER_AUDITOR_PASS } from "#work/history";
 import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit } from "#work/certification";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
@@ -95,12 +96,11 @@ async function allowedRole(root, item, role, owner) {
     return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator";
   }
   if (status === "AWAITING_AUDIT") return role === "auditor" && (await certifyingAuditor(root, item, owner)).ok;
-  if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
-  if (status === "AWAITING_ORCHESTRATOR") {
-    if (role === "orchestrator") return true;
-    // El auditor que dio el PASS vuelve a por su firma si su claim venció (#40).
-    return role === "auditor" && (await certifyingAuditor(root, item, owner)).ok;
-  }
+  if (status === "AWAITING_SECURITY_RETEST" && role === "security-adversary") return true;
+  if (status === "AWAITING_ORCHESTRATOR" && role === "orchestrator") return true;
+  // El auditor que dio el PASS vuelve a por su firma si su claim venció (#40),
+  // antes o después del retest de seguridad (#60).
+  if (AFTER_AUDITOR_PASS.includes(status)) return role === "auditor" && (await certifyingAuditor(root, item, owner)).ok;
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
 }
@@ -127,7 +127,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     }
     if (!(await allowedRole(root, item, role, owner))) {
       // Por qué un auditor no puede certificar: el código dice qué condición falló.
-      const refusal = role === "auditor" && ["AWAITING_AUDIT", "AWAITING_ORCHESTRATOR"].includes(item.status)
+      const refusal = role === "auditor" && ["AWAITING_AUDIT", ...AFTER_AUDITOR_PASS].includes(item.status)
         ? await certifyingAuditor(root, item, owner) : null;
       throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}`);
     }

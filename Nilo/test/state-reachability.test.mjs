@@ -226,6 +226,22 @@ const COMBINACIONES = [
     await assert.rejects(ejecutar(root, `nilo history:record --id ${UNIT} --role auditor --outcome PASS --agent-id ${ACTORS.auditor}`),
       /HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: .*code:run:audit/);
   }],
+  // #60: en una unit L5 mitigation-retest el PASS lleva a AWAITING_SECURITY_RETEST,
+  // no al orquestador, y el retest se registra después del PASS. La firma
+  // pendiente del PASS tiene que sobrevivir a los dos.
+  ["l5 mitigation-retest AWAITING_SECURITY_RETEST con claim de auditor vivo y sin recibo (#60)", "DONE",
+    async (root) => { await entregar(root); await auditar(root); }, RETEST_L5],
+  ["l5 mitigation-retest AWAITING_SECURITY_RETEST sin claim y sin recibo (#60)", "DONE",
+    async (root) => { await entregar(root); await auditar(root); await soltar(root); }, RETEST_L5],
+  ["l5 mitigation-retest con el retest en curso y sin recibo", "DONE",
+    async (root) => { await entregar(root); await auditar(root); await reclamar(root, "security-adversary"); }, RETEST_L5],
+  ["l5 mitigation-retest AWAITING_ORCHESTRATOR con el retest registrado y sin recibo (#60)", "DONE", async (root) => {
+    await entregar(root); await auditar(root); await reclamar(root, "security-adversary");
+    await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
+    await soltar(root);
+  }, RETEST_L5],
+  ["l5 mitigation-retest AWAITING_SECURITY_RETEST con recibo y sin claim", "DONE",
+    async (root) => { await entregar(root); await auditar(root); await certificar(root); await soltar(root); }, RETEST_L5],
 ];
 
 // En orden: la primera combinación recorre el ciclo entero y deja demostrados

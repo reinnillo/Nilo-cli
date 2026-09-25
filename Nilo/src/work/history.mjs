@@ -11,6 +11,13 @@ import { archiveDoneWork } from "#work/work-plan";
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
 
+/**
+ * Estados a los que lleva un PASS del auditor: el retest de seguridad de una
+ * unit L5 mitigation-retest, y después o en su lugar el cierre. La firma de ese
+ * PASS (`pendingCertification`) sigue pendiente en todos ellos.
+ */
+export const AFTER_AUDITOR_PASS = Object.freeze(["AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"]);
+
 function destination(item, role, outcome, counters) {
   if (role === "developer" || role === "product-designer") {
     if (outcome === "BLOCKED") return "BLOCKED";
@@ -35,8 +42,10 @@ function destination(item, role, outcome, counters) {
     return "AWAITING_ORCHESTRATOR";
   }
   if (role === "auditor") {
-    if (outcome === "PASS") return item.risk === "l5" && item.security?.phase === "mitigation-retest"
-      ? "AWAITING_SECURITY_RETEST" : "AWAITING_ORCHESTRATOR";
+    if (outcome === "PASS") {
+      const [retest, closing] = AFTER_AUDITOR_PASS;
+      return item.risk === "l5" && item.security?.phase === "mitigation-retest" ? retest : closing;
+    }
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome === "FAIL") return counters.cycles >= 2 ? "BLOCKED" : "READY";
     throw new Error("auditor solo puede devolver PASS, FAIL o BLOCKED");

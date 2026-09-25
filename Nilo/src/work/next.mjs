@@ -4,7 +4,7 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heartbeatClaim, listClaims } from "#work/claims";
-import { passReceiptFor, readHistory } from "#work/history";
+import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
 import { completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
@@ -366,30 +366,36 @@ function releaseFor(unitId, claim, next, why) {
  * INFRASTRUCTURE o cierre. Devuelve null si ninguna regla reconoce el estado:
  * `next` lo publica como NO-PATH-TO-DONE en vez de inventar un paso.
  */
+/**
+ * El paso de la firma pendiente del PASS (`pendingCertification`): el
+ * certificado que `close` exige sólo lo firma el auditor que dio el PASS. Si su
+ * claim venció, la firma sigue pendiente y es él quien vuelve (#40).
+ */
+function pendingCertificationStep(unitId, run, claim, pending) {
+  const live = claim && !claim.expired;
+  const automatic = automaticCertification(run);
+  const stalled = automatic?.status === "PENDING" ? `; code:run:audit intentó certificar y quedó PENDING (${automatic.code}): ${automatic.detail}` : "";
+  if (live && claim.role === "auditor" && claim.owner === pending.agent_id) {
+    return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
+      command: `nilo audit:create --id ${unitId} --auditor-agent ${claim.owner} --verdict PASS --run-id ID --quality-plan PATH`,
+      why: `close exige un audit receipt PASS, que sólo firma el auditor que dio el PASS; antes, ${CERTIFY_WITH_CLAIM}${stalled}` };
+  }
+  if (live) {
+    return releaseFor(unitId, claim, pending.agent_id, `la certificación del PASS de ${pending.agent_id} quedó pendiente y el claim vivo `
+      + `de ${claim.role} la bloquea; después: nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor${stalled}`);
+  }
+  return { do: `Reclamar la unit como el auditor ${pending.agent_id} para certificar su PASS`,
+    command: `nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor`,
+    why: `la certificación quedó pendiente: ${pending.agent_id} dio PASS en code:run:audit y close exige el audit receipt, `
+      + "que sólo firma ese mismo auditor; su claim ya no está vivo, así que vuelve a reclamar con el mismo agent_id y, "
+      + `con ese claim: nilo quality:plan, nilo quality:approve, nilo quality:run y nilo audit:create${stalled}` };
+}
+
 function closingStep(item, run, claim, certification) {
   const unitId = item.id;
   const live = claim && !claim.expired;
   const { pending, receipt, infra, uncertifiable, required } = certification;
-  // El certificado que `close` exige sólo lo firma el auditor que dio el PASS.
-  // Si su claim venció, la firma sigue pendiente y es él quien vuelve (#40).
-  if (pending?.ok) {
-    const automatic = automaticCertification(run);
-    const stalled = automatic?.status === "PENDING" ? `; code:run:audit intentó certificar y quedó PENDING (${automatic.code}): ${automatic.detail}` : "";
-    if (live && claim.role === "auditor" && claim.owner === pending.agent_id) {
-      return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
-        command: `nilo audit:create --id ${unitId} --auditor-agent ${claim.owner} --verdict PASS --run-id ID --quality-plan PATH`,
-        why: `close exige un audit receipt PASS, que sólo firma el auditor que dio el PASS; antes, ${CERTIFY_WITH_CLAIM}${stalled}` };
-    }
-    if (live) {
-      return releaseFor(unitId, claim, pending.agent_id, `la certificación del PASS de ${pending.agent_id} quedó pendiente y el claim vivo `
-        + `de ${claim.role} la bloquea; después: nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor${stalled}`);
-    }
-    return { do: `Reclamar la unit como el auditor ${pending.agent_id} para certificar su PASS`,
-      command: `nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor`,
-      why: `la certificación quedó pendiente: ${pending.agent_id} dio PASS en code:run:audit y close exige el audit receipt, `
-        + "que sólo firma ese mismo auditor; su claim ya no está vivo, así que vuelve a reclamar con el mismo agent_id y, "
-        + `con ese claim: nilo quality:plan, nilo quality:approve, nilo quality:run y nilo audit:create${stalled}` };
-  }
+  if (pending?.ok) return pendingCertificationStep(unitId, run, claim, pending);
   // #41: un debug-complete fuera del carril INFRASTRUCTURE no deja firma posible.
   if (uncertifiable?.ok) {
     if (live && claim.role !== "orchestrator") {
@@ -486,6 +492,12 @@ function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualit
       why: pending?.reason ?? "la unit espera certificación independiente de un agente distinto del que entregó" };
   }
   if (item.status === "AWAITING_SECURITY_RETEST") {
+    // La firma del PASS no espera al retest (#60): el auditor que la debe y
+    // sigue con su claim firma ahora; si no, se firma después del retest.
+    const pending = certification?.pending;
+    if (live && claim.role === "auditor" && pending?.ok && claim.owner === pending.agent_id) {
+      return pendingCertificationStep(item.id, run, claim, pending);
+    }
     if (live && claim.role === "security-adversary") {
       return { do: "Registrar el retest de seguridad",
         command: `nilo history:record --id ${item.id} --role security-adversary --outcome COMPLETED|BLOCKED --agent-id ${claim.owner}`,
@@ -843,7 +855,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     const execution = await executionWindow(root, target.id);
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
     if (qualityGap) blockers.push(qualityGap.blocker);
-    const certification = target.status === "AWAITING_ORCHESTRATOR" ? await certificationFor(root, target, run, history) : null;
+    const certification = AFTER_AUDITOR_PASS.includes(target.status) ? await certificationFor(root, target, run, history) : null;
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       awaiting_owner: target.awaiting_owner ?? null,

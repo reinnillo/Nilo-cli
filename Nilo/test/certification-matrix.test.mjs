@@ -10,7 +10,7 @@ import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound } from 
 import { createAuditReceipt } from "#governance/audit";
 import { prepareClose } from "#governance/close";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { ACTORS, DIAGNOSIS, PASS_CHECK, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
+import { ACTORS, DIAGNOSIS, PASS_CHECK, RETEST_L5, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
   completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, runnerDePrueba, soltar,
   vencer } from "./support/code-cycle.mjs";
 
@@ -175,6 +175,28 @@ const FILAS = [
     } },
   { nombre: "carril unit-policy: code:run:audit certifica el PASS en el mismo comando", certifican: [],
     next: /^nilo claim .*--role orchestrator/, recibo: true,
+    construir: async (root) => {
+      await entregar(root); commitearSiHaceFalta(root);
+      await reclamar(root, "auditor");
+      const claim = await claimVivo(root);
+      const run = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+        delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
+      assert.equal(run.rounds.at(-1).audit.certification?.status, "CERTIFIED", JSON.stringify(run.rounds.at(-1).audit.certification));
+    } },
+  // #60: el PASS de una unit L5 mitigation-retest lleva a AWAITING_SECURITY_RETEST
+  // y el retest se registra después; ninguno de los dos cierra la firma pendiente.
+  { nombre: "#60 l5 mitigation-retest: PASS en AWAITING_SECURITY_RETEST con el claim del auditor vivo", certifican: ["aud-a"],
+    next: /^nilo audit:create .*--auditor-agent aud-a/, opciones: RETEST_L5,
+    construir: async (root) => { await entregar(root); await auditar(root); } },
+  { nombre: "#60 l5 mitigation-retest: PASS con el retest registrado y sin recibo", certifican: ["aud-a"],
+    next: /^nilo claim .*--owner aud-a --role auditor/, recibo: true, opciones: RETEST_L5,
+    construir: async (root) => {
+      await entregar(root); await auditar(root); await reclamar(root, "security-adversary");
+      await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
+      await soltar(root);
+    } },
+  { nombre: "l5 mitigation-retest, carril unit-policy: code:run:audit certifica el PASS antes del retest", certifican: [],
+    next: /^nilo claim .*--role security-adversary/, opciones: RETEST_L5,
     construir: async (root) => {
       await entregar(root); commitearSiHaceFalta(root);
       await reclamar(root, "auditor");
