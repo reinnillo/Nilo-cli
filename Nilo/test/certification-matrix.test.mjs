@@ -1,0 +1,237 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { harnessPaths } from "#core/paths";
+import { claimWorkItem, releaseClaim } from "#work/claims";
+import { getWorkItem } from "#work/work-items";
+import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound } from "#execution/code-run";
+import { createAuditReceipt } from "#governance/audit";
+import { prepareClose } from "#governance/close";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
+import { ACTORS, DIAGNOSIS, PASS_CHECK, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
+  completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, runnerDePrueba, soltar,
+  vencer } from "./support/code-cycle.mjs";
+
+/**
+ * Matriz del estado de certificación (5.18.0, C2).
+ *
+ * "¿Hay candidato, quién puede certificarlo y cuál es el paso siguiente?" se
+ * respondía en `claim`, `audit:create`, `close:prepare` y `next`, cada uno con su
+ * regla. Cada issue del área corrigió uno y el siguiente apareció en otro. Aquí,
+ * en cada estado, los cuatro se preguntan por la API pública y tienen que decir
+ * lo mismo:
+ *
+ *   - `claim --role auditor` y `audit:create` admiten a los mismos agentes;
+ *   - el auditor que nombra `next` es uno de ellos;
+ *   - `close:prepare` exige el recibo cuando `next` manda certificar, y no lo
+ *     exige cuando `next` manda cerrar sin él.
+ *
+ * Cada fila declara además el resultado esperado, para que un cambio que haga
+ * coincidir a los cuatro en la respuesta equivocada también falle.
+ */
+
+/** Agentes que se prueban como auditor en cada estado: autores, auditores y el debugger. */
+const AGENTES = ["dev-a", "dev-b", "dbg-a", "aud-a", "aud-b"];
+const salvo = (...autores) => AGENTES.filter((agente) => !autores.includes(agente));
+
+const claimPath = (root) => join(harnessPaths(root).claims, `${UNIT}.json`);
+
+/** Ejecuta la sonda con otro claim (o ninguno) y deja el del estado como estaba. */
+async function conClaim(root, reemplazo, sonda) {
+  const original = await readFile(claimPath(root), "utf8").catch(() => null);
+  await rm(claimPath(root), { force: true });
+  if (reemplazo) await writeFile(claimPath(root), JSON.stringify(reemplazo), "utf8");
+  try {
+    return await sonda();
+  } finally {
+    await rm(claimPath(root), { force: true });
+    if (original !== null) await writeFile(claimPath(root), original, "utf8");
+  }
+}
+
+function claimVivoDe(owner, role) {
+  const at = new Date();
+  return { schema_version: "1.2.0", claim_id: `sonda-${role}-${owner}`, work_item_id: UNIT, owner, role, write_set: ["src/**"],
+    previous_status: "READY", acquired_at: at.toISOString(), heartbeat_at: at.toISOString(),
+    expires_at: new Date(at.getTime() + 900_000).toISOString(), generation: 1 };
+}
+
+/** ¿Admite `claim` a este agente como auditor? */
+async function claimAdmite(root, owner) {
+  return conClaim(root, null, async () => {
+    try {
+      const claim = await claimWorkItem({ project: root, id: UNIT, owner, role: "auditor", ttlSeconds: 60 });
+      await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner });
+      return true;
+    } catch (error) {
+      if (/no puede reclamar|requiere rol/.test(error.message)) return false;
+      throw error;
+    }
+  });
+}
+
+/**
+ * ¿Admite `audit:create` a este agente, con su claim de auditor vivo? El plan
+ * no existe a propósito: llegar a pedirlo es haber pasado la ventana, el
+ * candidato y la independencia, que es lo que se compara.
+ */
+async function auditCreateAdmite(root, owner) {
+  return conClaim(root, claimVivoDe(owner, "auditor"), async () => {
+    try {
+      await createAuditReceipt({ project: root, id: UNIT, auditorAgent: owner, verdict: "PASS", runId: "sonda",
+        qualityPlan: ".Nilo/runtime/quality/plans/no-existe.json" });
+    } catch (error) {
+      if (/No existe quality plan/.test(error.message)) return true;
+      if (/no espera auditoria|independiente|No existe ejecución candidata/.test(error.message)) return false;
+      throw error;
+    }
+    throw new Error(`audit:create emitió un recibo en la sonda de ${owner}`);
+  });
+}
+
+/** ¿Exige `close:prepare` el recibo? `null` fuera de AWAITING_ORCHESTRATOR, donde no se puede preparar. */
+async function cierreExigeRecibo(root) {
+  if ((await getWorkItem(root, UNIT)).item.status !== "AWAITING_ORCHESTRATOR") return null;
+  const claim = claimVivoDe(ACTORS.orchestrator, "orchestrator");
+  return conClaim(root, claim, async () => {
+    try {
+      await prepareClose({ project: root, id: UNIT, claimId: claim.claim_id, owner: claim.owner });
+      return false;
+    } catch (error) {
+      if (/^CLOSE-AUDIT-RECEIPT-REQUIRED/.test(error.message)) {
+        assert.match(error.message, /Siguiente paso: /, "el rechazo nombra el paso que consigue el recibo (#52)");
+        return true;
+      }
+      throw error;
+    }
+  });
+}
+
+/** Lo que `next` manda y, si nombra a un auditor concreto, cuál. */
+async function pasoDeNext(root) {
+  const { next } = await nextAction({ project: root });
+  const { name, flags } = parsear(next.command);
+  const auditor = name === "audit:create" ? flags["auditor-agent"]
+    : name === "claim" && flags.role === "auditor" && flags.owner !== "OWNER" ? flags.owner : null;
+  return { command: next.command, name, flags, auditor };
+}
+
+async function segundaEntrega(root) {
+  await reclamar(root, "developer", "dev-b");
+  await ejecutar(root, `nilo code:run:develop --id ${UNIT}`);
+}
+
+async function depuracionAbierta(root) {
+  await escalarRepetido(root);
+  await reclamar(root, "debugger");
+  await openDebuggingTask({ project: root, id: UNIT });
+  return claimVivo(root);
+}
+
+const FILAS = [
+  { nombre: "#43 entrega del code-run sin evento developer en el historial", certifican: salvo("dev-a"), next: /^nilo claim .*--role auditor/,
+    construir: async (root) => {
+      await entregar(root); await soltar(root);
+      const path = join(harnessPaths(root).workHistoryEvents, `${UNIT}.json`);
+      const history = JSON.parse(await readFile(path, "utf8"));
+      await writeFile(path, JSON.stringify({ ...history, events: history.events.filter((event) => event.role !== "developer") }), "utf8");
+    } },
+  { nombre: "#46 entrega general high registrada en el historial", certifican: salvo("dev-a"), next: /^nilo claim .*--role auditor/,
+    opciones: { kind: "general", risk: "high" },
+    construir: async (root) => {
+      await reclamar(root, "developer");
+      await ejecutar(root, `nilo history:record --id ${UNIT} --role developer --outcome COMPLETED --agent-id ${ACTORS.developer}`);
+      await soltar(root);
+    } },
+  { nombre: "#40 PASS con el claim del auditor vivo", certifican: ["aud-a"], next: /^nilo audit:create .*--auditor-agent aud-a/, recibo: true,
+    construir: async (root) => { await entregar(root); await auditar(root); } },
+  { nombre: "#40 PASS con el claim del auditor vencido", certifican: ["aud-a"], next: /^nilo claim .*--owner aud-a --role auditor/, recibo: true,
+    construir: async (root) => { await entregar(root); await auditar(root); await vencer(root); } },
+  { nombre: "#52 PASS sin recibo con el claim del orchestrator", certifican: ["aud-a"], next: /^nilo release /, recibo: true,
+    construir: async (root) => { await entregar(root); await auditar(root); await reclamar(root, "orchestrator"); } },
+  { nombre: "#35 debug-complete INFRASTRUCTURE con un auditor independiente reclamado", certifican: salvo("dev-a"),
+    next: /^nilo audit:create .*--auditor-agent aud-b/, recibo: true,
+    construir: async (root) => { await completadoPorInfraestructura(root); await reclamar(root, "auditor", "aud-b"); } },
+  { nombre: "#36 debug-complete INFRASTRUCTURE sin claim", certifican: salvo("dev-a"), next: /^nilo claim .*--role auditor/, recibo: true,
+    construir: completadoPorInfraestructura },
+  { nombre: "#38 REPEATED_FAILURE: el debugger no puede cerrar con COMPLETED", certifican: [], next: /^nilo code:run:debug /,
+    construir: async (root) => {
+      const claim = await depuracionAbierta(root);
+      await assert.rejects(recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+        delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "COMPLETED" }),
+      /CODE-DEBUG-COMPLETED-UNCERTIFIABLE/);
+    } },
+  { nombre: "#41 debug-complete REPEATED_FAILURE persistido antes del arreglo", certifican: [], next: /^nilo claim .*--role orchestrator/,
+    recibo: true, construir: completadoPorDebugger },
+  { nombre: "PASS con recibo emitido", certifican: [], next: /^nilo release /, recibo: true,
+    construir: async (root) => { await entregar(root); await auditar(root); await certificar(root); } },
+  { nombre: "PASS con el candidato cambiado después", certifican: [], next: /^nilo code:run:start /, recibo: true,
+    construir: async (root) => {
+      await entregar(root); await auditar(root); await soltar(root);
+      const delivered = (await readCodeRun(root, UNIT)).rounds.at(-1).developer.diff.changed_paths[0];
+      await writeFile(join(root, delivered), "export const valor = 'otro candidato';\n", "utf8");
+    } },
+  { nombre: "carril unit-policy: code:run:audit certifica el PASS en el mismo comando", certifican: [],
+    next: /^nilo claim .*--role orchestrator/, recibo: true,
+    construir: async (root) => {
+      await entregar(root); commitearSiHaceFalta(root);
+      await reclamar(root, "auditor");
+      const claim = await claimVivo(root);
+      const run = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+        delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
+      assert.equal(run.rounds.at(-1).audit.certification?.status, "CERTIFIED", JSON.stringify(run.rounds.at(-1).audit.certification));
+    } },
+  { nombre: "architect sin candidato: se cierra sin recibo", certifican: [], next: /^nilo claim .*--role orchestrator/, recibo: false,
+    opciones: { kind: "general", risk: "high" },
+    construir: async (root) => {
+      await reclamar(root, "architect", "arq-a");
+      await ejecutar(root, `nilo history:record --id ${UNIT} --role architect --outcome COMPLETED --agent-id arq-a`);
+      await soltar(root);
+    } },
+  // Sin issue: el developer de la ronda 1 no es independiente de la ronda 2,
+  // aunque el historial nombre como último developer a otro.
+  { nombre: "dos developers: el de la ronda 1 no certifica la ronda 2", certifican: salvo("dev-a", "dev-b"),
+    next: /^nilo claim .*--role auditor/,
+    construir: async (root) => { await entregar(root); await auditar(root, { result: "FAIL" }); await segundaEntrega(root); await soltar(root); } },
+  // Sin issue: una vuelta del debugger que reabre la auditoría es parte del candidato.
+  { nombre: "ronda del debugger sin diff que reabre la auditoría", certifican: salvo("dev-a", "dbg-a"), next: /^nilo claim .*--role auditor/,
+    construir: async (root) => {
+      const claim = await depuracionAbierta(root);
+      await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+        delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "AUDITING" });
+      await soltar(root);
+    } },
+];
+
+test("claim, audit:create, close:prepare y next responden lo mismo en cada estado de certificación", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-certificacion-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  let index = 0;
+  for (const fila of FILAS) {
+    await t.test(fila.nombre, async () => {
+      const root = await proyecto(parent, `fila-${index += 1}`, fila.opciones);
+      await fila.construir(root);
+
+      const porClaim = [];
+      const porAudit = [];
+      for (const agente of AGENTES) {
+        if (await claimAdmite(root, agente)) porClaim.push(agente);
+        if (await auditCreateAdmite(root, agente)) porAudit.push(agente);
+      }
+      assert.deepEqual(porClaim, porAudit, "claim y audit:create admiten a agentes distintos como auditor");
+      assert.deepEqual(porClaim, fila.certifican);
+
+      const paso = await pasoDeNext(root);
+      assert.match(paso.command, fila.next);
+      if (paso.auditor) assert.ok(porClaim.includes(paso.auditor), `next manda certificar a ${paso.auditor}, que no puede hacerlo`);
+      if (paso.name === "claim" && paso.flags.role === "auditor") assert.ok(porClaim.length, "next manda reclamar como auditor y nadie puede");
+
+      const recibo = await cierreExigeRecibo(root);
+      assert.equal(recibo, fila.recibo ?? null);
+      if (recibo !== null && (paso.auditor || paso.name === "audit:create")) assert.equal(recibo, true, "next manda certificar y close no lo exige");
+      if (paso.name === "close:prepare" && !paso.flags["audit-receipt"]) assert.equal(recibo, false, "next manda cerrar sin recibo y close lo exige");
+    });
+  }
+});

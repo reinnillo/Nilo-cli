@@ -5,7 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { auditorCertificationWindow, auditorMayClaim, legacyAuditingRun, pendingCertification } from "#work/certification";
+import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit } from "#work/certification";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
@@ -75,9 +75,14 @@ async function reconcileCodeRunStatus(root, paths, item) {
   return (await getWorkItem(root, item.id)).item;
 }
 
-async function reconcileLegacyAuditingRun(root, paths, item, role) {
+/**
+ * Compatibilidad para runs creados antes de que code-run sincronizara el
+ * work-item: un run en AUDITING con una entrega es evidencia de que hay algo que
+ * auditar, no una autorización genérica basada en required_roles.
+ */
+async function reconcileLegacyAuditingRun(root, item, role) {
   if (role !== "auditor" || !new Set(["READY", "IN_PROGRESS"]).has(item.status)) return item;
-  if (!(await legacyAuditingRun(root, item))) return item;
+  if (!(await runAwaitsAudit(root, item))) return item;
   await updateWorkItem(root, item.id, { status: "AWAITING_AUDIT" });
   return (await getWorkItem(root, item.id)).item;
 }
@@ -89,25 +94,15 @@ async function allowedRole(root, item, role, owner) {
     if (item.assigned_role) return role === item.assigned_role;
     return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator";
   }
-  if (status === "AWAITING_AUDIT") return role === "auditor" && auditorMayClaim(root, item, owner);
+  if (status === "AWAITING_AUDIT") return role === "auditor" && (await certifyingAuditor(root, item, owner)).ok;
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (status === "AWAITING_ORCHESTRATOR") {
     if (role === "orchestrator") return true;
     // El auditor que dio el PASS vuelve a por su firma si su claim venció (#40).
-    return role === "auditor" && auditorMayClaim(root, item, owner);
+    return role === "auditor" && (await certifyingAuditor(root, item, owner)).ok;
   }
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
-}
-
-/** Por qué un auditor no puede volver a firmar: el código dice qué condición falló. */
-async function certificationRefusal(root, id, owner) {
-  const pending = await pendingCertification(root, id);
-  if (pending.ok) {
-    return { code: "CERTIFICATION-OTHER-AUDITOR",
-      detail: `la certificación pendiente es del auditor que dio el PASS (${pending.agent_id}); otro auditor no la hereda` };
-  }
-  return pending;
 }
 
 export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900, securityAuthorization = null }) {
@@ -121,7 +116,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     const active = await activeClaims(paths);
     const { item: current } = await getWorkItem(root, id);
     const reconciled = await reconcileCodeRunStatus(root, paths, current);
-    const item = await reconcileLegacyAuditingRun(root, paths, reconciled, role);
+    const item = await reconcileLegacyAuditingRun(root, reconciled, role);
     if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
     if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
       throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
@@ -131,7 +126,9 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
       if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
     }
     if (!(await allowedRole(root, item, role, owner))) {
-      const refusal = role === "auditor" && item.status === "AWAITING_ORCHESTRATOR" ? await certificationRefusal(root, id, owner) : null;
+      // Por qué un auditor no puede certificar: el código dice qué condición falló.
+      const refusal = role === "auditor" && ["AWAITING_AUDIT", "AWAITING_ORCHESTRATOR"].includes(item.status)
+        ? await certifyingAuditor(root, item, owner) : null;
       throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}`);
     }
     let security = null;

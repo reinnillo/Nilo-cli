@@ -13,7 +13,7 @@ import { generateCurrent } from "#work/handoff";
 import { closingRoute, describeStep } from "#work/next";
 import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
-import { verifyRequiredRoles } from "#agents/role-requirements";
+import { requiresCertification, verifyRequiredRoles } from "#agents/role-requirements";
 import { completeUnitDelegations } from "#agents/agents";
 import { ISOLATION_LIMITATION_FINDING } from "#governance/owner-signature";
 
@@ -82,7 +82,7 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   // candidato auditable.
   // El rechazo dice qué paso consigue el recibo (#52): la firma es del auditor
   // que dio el PASS, no de quien tiene el claim del orchestrator.
-  if ((item.kind === "code" || ["high", "critical", "l5"].includes(item.risk)) && auditable && !auditReceipt) {
+  if (requiresCertification(item) && auditable && !auditReceipt) {
     throw new Error(`CLOSE-AUDIT-RECEIPT-REQUIRED: ${id} (kind ${item.kind ?? "sin kind"}, riesgo ${item.risk}) requiere audit receipt PASS `
       + `y no se pasó --audit-receipt. ${describeStep(await closingRoute({ project: root, id }))}`);
   }
