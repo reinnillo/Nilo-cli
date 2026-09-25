@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
-import { auditRound, recordDeveloperRound } from "#execution/code-run";
+import { auditRound, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { harnessPaths } from "#core/paths";
 import { approveQualityExecution } from "#execution/execution";
 import { buildOwnerGrant } from "#execution/owner-grant";
 import { buildQualityPlan } from "#quality/quality";
@@ -77,6 +78,30 @@ async function commitAjeno(root, path) {
   gitIn(root, ["add", path]); gitIn(root, ["commit", "-m", "otra unit"]);
 }
 
+/** #64: el developer commitea su entrega antes de registrarla, como le pide su prompt. */
+async function entregaCommiteada(root) {
+  if (!(await readCodeRun(root, UNIT).catch(() => null))) await startCodeRun({ project: root, workItemId: UNIT });
+  await reclamar(root, "developer");
+  await writeFile(join(root, "src", "commiteada.mjs"), "export const commiteada = 1;\n", "utf8");
+  gitIn(root, ["add", "src/commiteada.mjs"]); gitIn(root, ["commit", "-m", "entrega del developer"]);
+  const claim = await claimVivo(root);
+  await recordDeveloperRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "developer"),
+    response: { summary: "Helper entregado y commiteado antes de registrarlo", files_changed: ["src/commiteada.mjs"], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+}
+
+/** Un run de 5.20.1 registró esa misma entrega vacía, con la base en el commit del developer. */
+async function comoLaRegistraba5201(root) {
+  const path = join(harnessPaths(root).codeRuns, `${UNIT}.json`);
+  const run = JSON.parse(await readFile(path, "utf8"));
+  const developer = run.rounds[0].developer;
+  developer.diff = { mode: "working-tree", base: null, head: null, changed_paths: [], excluded_cli_input_paths: [], pre_existing_dirty: [], stat: "" };
+  developer.candidate = { mode: "working-tree", base: { commit_sha: gitIn(root, ["rev-parse", "HEAD"]) }, files: [] };
+  delete run.baseline.head;
+  await writeFile(path, JSON.stringify(run), "utf8");
+}
+
 const entregados = (root) => gitIn(root, ["diff", "--name-only", BASES.get(root), "HEAD", "--", "src"]).split(/\r?\n/).filter(Boolean).sort();
 
 const FILAS = [
@@ -95,6 +120,9 @@ const FILAS = [
     } },
   { nombre: "un commit ajeno encima que toca el write_set es parte del candidato",
     construir: async (root) => { await entregar(root); commitearSiHaceFalta(root); await commitAjeno(root, "src/ajeno.mjs"); } },
+  { nombre: "#64 la entrega se commitea antes de registrarla", construir: entregaCommiteada },
+  { nombre: "#64 run anterior que registró vacía la entrega commiteada",
+    construir: async (root) => { await entregaCommiteada(root); await comoLaRegistraba5201(root); } },
 ];
 
 test("owner:sign y la certificación de code:run:audit miden el mismo candidato, y su recibo cierra", async (t) => {

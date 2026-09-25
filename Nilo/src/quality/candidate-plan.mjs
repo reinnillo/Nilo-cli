@@ -21,20 +21,22 @@ import { planDiffRoot, planMatchesHead, readUnitPlan } from "#quality/plan-ident
  */
 
 /**
- * De qué commit parte el candidato de la unit: el HEAD sobre el que se entregó
- * la primera ronda del run (o la base del rango que declaró), y si no, el HEAD
- * con que se abrió el run.
+ * De qué commit parte el candidato de la unit: la base desde la que se midió la
+ * primera entrega (el rango que declaró o el HEAD con que se abrió su ronda), y
+ * si no, el HEAD con que se abrió el run. Sólo un run sin `base_commit` cae al
+ * HEAD sobre el que se entregó.
  *
  * El candidato es todo lo que el run entregó, no la última ronda. Antes la
  * firma tomaba la última ronda del developer y la certificación, la entrega que
  * juzgó el PASS: con la ronda anterior ya commiteada, una ronda sin cambios no
  * tenía diff (#56) y una ronda con cambios certificaba sólo los suyos (5.18.0, Q2).
+ * El HEAD de la entrega no sirve de base si el developer commiteó antes de
+ * registrarla, como le pide su prompt: ya es su commit y `base..HEAD` queda
+ * vacío (#64).
  */
 export function candidateBase(run) {
   const first = (run?.rounds ?? []).find((round) => round.developer);
-  const diff = first?.developer?.diff;
-  if (diff?.mode === "commit-range" && diff.base) return diff.base;
-  return first?.developer?.candidate?.base?.commit_sha ?? run?.base_commit ?? null;
+  return first?.developer?.diff?.base ?? run?.base_commit ?? first?.developer?.candidate?.base?.commit_sha ?? null;
 }
 
 /** Rutas del candidato que siguen sin commitear: el plan mide `base..HEAD` y no las vería. */
