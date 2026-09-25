@@ -11,7 +11,7 @@ import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, package
 import { isGlobalHealthCommand } from "#quality/quality-validations";
 import { OperationCwdError, resolveOperationCwd } from "#execution/operation-cwd";
 import { qualityPlanPath } from "#quality/plan-identity";
-import { validWaivers } from "#governance/quality-waiver";
+import { validWaivers, waivableCategories } from "#governance/quality-waiver";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
 const COST = Object.freeze({ lint: "low", typecheck: "low", unit: "low", harness: "low", build: "medium",
@@ -477,16 +477,28 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     const evidence = (await exists(evidencePath)) ? await readJson(evidencePath) : null;
     validation.reuse_candidate = reusableEvidence(evidence, identity.sha256);
   }
+  const categoryReasons = requiredQualityCategoryReasons(validationSurface, effectiveRisk, item.acceptance);
+  const requiredCategories = [...new Set(categoryReasons.map((entry) => entry.category))].sort();
+  // Una categoría obligatoria sólo deja de exigirse con la excepción firmada por
+  // el propietario para este candidato (#57), falte su validación o no pueda
+  // pasar en este entorno (#59); un finding aceptado no basta. Sus validaciones
+  // requeridas quedan como recomendadas: siguen disponibles como dependencia.
+  const waivable = waivableCategories({ required_categories: requiredCategories,
+    required: selected.filter((entry) => entry.selection_bucket === "required") });
+  const waivers = waivable.length ? await validWaivers(root, id, candidateHead) : { waived: new Map(), rejected: [] };
+  const waived = waivable.filter((category) => waivers.waived.has(category));
+  for (const validation of selected) {
+    if (validation.selection_bucket !== "required" || !waived.includes(validation.category)) continue;
+    const waiver = waivers.waived.get(validation.category);
+    Object.assign(validation, { selection_bucket: "recommended", trigger: "owner-waiver",
+      reason: `categoría ${validation.category} eximida por el propietario (excepción ${waiver.waiver_id}): ${waiver.reason}` });
+  }
   const buckets = { required: [], recommended: [], prohibited_unless_justified: [] };
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
-  const categoryReasons = requiredQualityCategoryReasons(validationSurface, effectiveRisk, item.acceptance);
-  const requiredCategories = [...new Set(categoryReasons.map((entry) => entry.category))].sort();
   const uncovered = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
-  // Una categoría sin validación sólo deja de faltar con la excepción firmada
-  // por el propietario para este candidato (#57); un finding aceptado no basta.
-  const waivers = uncovered.length ? await validWaivers(root, id, candidateHead) : { waived: new Map(), rejected: [] };
-  const waivedCategories = uncovered.filter((category) => waivers.waived.has(category)).map((category) => waivers.waived.get(category));
+  const waivedCategories = waived.map((category) => ({ ...waivers.waived.get(category),
+    validations: buckets.recommended.filter((entry) => entry.trigger === "owner-waiver" && entry.category === category).map((entry) => entry.id) }));
   const missingCategories = uncovered.filter((category) => !waivers.waived.has(category));
   const ready = !missingCategories.length && (buckets.required.length || effectiveRisk === "docs");
   const generatedAt = git(diffRoot, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);

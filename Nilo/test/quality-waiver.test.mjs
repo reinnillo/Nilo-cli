@@ -137,6 +137,51 @@ test("quality:plan descuenta la categoría eximida con firma válida y la declar
   assert.deepEqual(revocada.plan.missing_required_categories, ["integration"]);
 });
 
+test("quality:plan saca de required las validaciones de una categoría eximida y las declara en waived_categories (#59)", async (t) => {
+  const data = await fixture({ extra: [INTEGRATION_ROTA] }); t.after(data.cleanup);
+  const antes = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(Object.hasOwn(antes.plan, "waived_categories"), false);
+  const firmada = await ownerWaive({ project: data.root, id: ID, category: "integration", reason: MOTIVO, askPassphrase: async () => PASSPHRASE });
+
+  const { plan } = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(plan.status, "READY");
+  assert.deepEqual(plan.required.map((entry) => entry.id), ["unit-1"]);
+  const eximida = plan.recommended.find((entry) => entry.id === "integration-1");
+  assert.equal(eximida.selection_bucket, "recommended");
+  assert.equal(eximida.trigger, "owner-waiver");
+  assert.match(eximida.reason, new RegExp(firmada.waiver_id));
+  assert.deepEqual(plan.waived_categories.map(({ category, validations }) => ({ category, validations })),
+    [{ category: "integration", validations: ["integration-1"] }]);
+  assert.deepEqual(plan.required_categories, ["integration", "unit"], "la categoría sigue siendo obligatoria");
+  assert.deepEqual(plan.commands, ['node -e "process.exit(0)"']);
+  assert.equal(plan.revalidation.must_execute.includes("integration-1"), false);
+
+  // Firmar otra vez sobre el plan ya eximido sigue nombrando la validación que se deja de exigir.
+  const otraVez = await ownerWaive({ project: data.root, id: ID, category: "integration", reason: MOTIVO, askPassphrase: async () => PASSPHRASE });
+  const envelope = JSON.parse(await readFile(join(data.root, otraVez.path), "utf8"));
+  assert.deepEqual(envelope.grant.validations, ["integration-1"]);
+
+  // Con todas las requeridas eximidas no queda nada que ejecutar: el plan no está listo.
+  await ownerWaive({ project: data.root, id: ID, category: "unit", reason: MOTIVO, askPassphrase: async () => PASSPHRASE });
+  const vacio = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.deepEqual(vacio.plan.required, []);
+  assert.equal(vacio.plan.status, "CONFIGURATION_REQUIRED");
+  assert.match(vacio.plan.remediation.alternatives.join("\n"), /no sustituyen a una validación/);
+
+  // Revocadas, las validaciones vuelven a exigirse.
+  for (const waiver of [firmada, otraVez]) await revokeOwnerGrant({ grantId: waiver.waiver_id, apply: true });
+  const revocada = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.deepEqual(revocada.plan.waived_categories.map((entry) => entry.category), ["unit"]);
+  assert.ok(revocada.plan.required.some((entry) => entry.id === "integration-1"));
+
+  // Otro candidato no hereda la excepción.
+  await writeFile(join(data.root, "src", "otro.mjs"), "export const otro = 2;\n", "utf8");
+  git(data.root, ["add", "."]); git(data.root, ["commit", "-m", "otra ronda"]);
+  const otro = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(Object.hasOwn(otro.plan, "waived_categories"), false);
+  assert.deepEqual(otro.plan.required.map((entry) => entry.id), ["integration-1", "unit-1"]);
+});
+
 test("una excepción de otro candidato o vencida no exime (#57)", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await buildQualityPlan({ project: data.root, id: ID, base: data.base });
