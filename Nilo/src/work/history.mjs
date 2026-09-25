@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { getWorkItem, newRunId, updateWorkItem } from "#work/work-items";
 import { runtimeTiming } from "#runtime/telemetry";
 import { ROLE_IDS } from "#agents/roles";
+import { requiresCertification } from "#work/certification-scope";
 import { archiveDoneWork } from "#work/work-plan";
 
 const ROLES = new Set(ROLE_IDS);
@@ -26,8 +27,7 @@ function destination(item, role, outcome, counters) {
     // genérica `history:record` y no por `code:run`. Sin esta condición, una
     // code unit low/medium saltaba al orquestador, mientras close exigía el
     // recibo de auditoría que ya no tenía ventana legal para crear.
-    return item.kind === "code" || ["high", "critical", "l5"].includes(item.risk)
-      ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
+    return requiresCertification(item) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
   }
   // architect entrega una propuesta, no un candidato: vuelve al orchestrator
   // para que el propietario decida, nunca a auditoría.

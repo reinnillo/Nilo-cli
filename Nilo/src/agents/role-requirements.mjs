@@ -2,6 +2,7 @@ import { readHistory, recordHistory } from "#work/history";
 import { getWorkItem } from "#work/work-items";
 import { resolveProject } from "#core/paths";
 import { producedCandidate, readUnitCodeRun } from "#work/certification";
+import { AUDITED_RISKS, requiresCertification } from "#work/certification-scope";
 
 /**
  * Roles que una unit obliga a hacer participar, derivados de lo que la unit ya
@@ -21,18 +22,7 @@ import { producedCandidate, readUnitCodeRun } from "#work/certification";
  * El orquestador puede anadir roles; no puede quitar los derivados.
  */
 
-const AUDITED_RISKS = new Set(["high", "critical", "l5"]);
-
-/**
- * Unit que `close` no cierra sin un certificado: la misma regla que aplica
- * `close`. Todo `kind=code` la cumple aunque su riesgo sea bajo o medio, porque
- * el ciclo de código termina en `code:run:audit`, que exige el runner aislado.
- * Los avisos previos (`next`, `quality:doctor`) tienen que usar esta misma
- * definición o el bloqueo sólo aparece después de haber hecho el trabajo.
- */
-export function requiresCertification(item) {
-  return item?.kind === "code" || AUDITED_RISKS.has(item?.risk);
-}
+export { requiresCertification };
 
 /**
  * `history:record` con la regla de certificación delante (C3, 5.12.0).

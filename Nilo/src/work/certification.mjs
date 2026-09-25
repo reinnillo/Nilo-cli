@@ -4,7 +4,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { git, hashWorkingFile } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { AFTER_AUDITOR_PASS, contentFingerprint, passReceiptFor, readHistory } from "#work/history";
-import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT } from "#agents/roles";
+import { CANDIDATE_ROLES } from "#work/certification-scope";
 
 /**
  * Estado de certificación de una unit: si hay candidato y quién lo entregó, qué
@@ -45,15 +45,6 @@ export function codeRunDeliveries(run) {
       run_id: `code-run-${run.run_id}-debugger-${round.index}`, audit: round.audit, at: round.recorded_at })),
   ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
 }
-
-/**
- * Roles que producen un candidato auditable: los que entregan código o diseño,
- * y los retirados cuyo sucesor es uno de ellos. El auditor certifica un diff
- * contra su Quality Plan; una propuesta o un plan no son eso.
- */
-const PRODUCERS = new Set(["developer", "product-designer"]);
-const CANDIDATE_ROLES = new Set([...PRODUCERS,
-  ...RETIRED_ROLE_IDS.filter((role) => PRODUCERS.has(RETIRED_ROLE_REPLACEMENT[role]))]);
 
 /**
  * Roles cuyos eventos entregan o juzgan el candidato: quien lo produce, el
