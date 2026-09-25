@@ -657,6 +657,13 @@ function pinnedImageUnavailable(image, scope) {
 // Invocación representativa para leer las capacidades antes de tener operación.
 const CAPABILITY_PROBE = Object.freeze({ executable: "node", requested_executable: "node", args: [], cwd: ".", network_policy: "deny" });
 
+// Se abren los hijos de la copia, nunca su raíz: la raíz es del usuario del
+// host y `runner.user` no puede cambiarla. `chmod -R` de busybox (imágenes
+// alpine) abandona el recorrido al fallar en ella, y lo que creó el contenedor
+// seguía sin poder borrarse (K2, 5.18.0). Los enlaces no se tocan: un chmod a
+// través de uno cambiaría su destino.
+const RECLAIM_SCRIPT = "find /nilo-ephemeral -mindepth 1 ! -type l -exec chmod a+rwX {} + 2>/dev/null; exit 0";
+
 export function createDockerQualityRunner(config, { invoke = invokeDocker, buildInvocation = buildDockerInvocation, remove = rm } = {}) {
   const runner = dockerConfig(config);
   const capabilities = dockerInvocationCapabilities(buildInvocation(config, CAPABILITY_PROBE, "."));
@@ -684,7 +691,7 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
     return ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges", "--user", runner.user, "--entrypoint", "sh",
       ...mountArgs({ class: "ephemeral", source, destination: "/nilo-ephemeral" }, runner), runner.image,
-      "-c", "chmod -R a+rwX /nilo-ephemeral 2>/dev/null; exit 0"];
+      "-c", RECLAIM_SCRIPT];
   }
 
   /**

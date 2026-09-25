@@ -663,7 +663,7 @@ test("si el host no puede borrar la copia, un contenedor con el uid del runner l
   assert.deepEqual(reclaim.slice(0, reclaim.indexOf(image)), ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges", "--user", "65534:65534", "--entrypoint", "sh",
     "--mount", `type=bind,src=${copy},dst=/nilo-ephemeral`]);
-  assert.deepEqual(reclaim.slice(reclaim.indexOf(image) + 1), ["-c", "chmod -R a+rwX /nilo-ephemeral 2>/dev/null; exit 0"]);
+  assert.deepEqual(reclaim.slice(reclaim.indexOf(image) + 1), ["-c", "find /nilo-ephemeral -mindepth 1 ! -type l -exec chmod a+rwX {} + 2>/dev/null; exit 0"]);
   assert.equal(removals, 2);
   await assert.rejects(readdir(dirname(copy)), /ENOENT/, "la copia se borra");
 });
