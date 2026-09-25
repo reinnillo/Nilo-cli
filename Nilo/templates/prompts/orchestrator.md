@@ -21,7 +21,7 @@
 - Desde que reclamas una unit hasta `DONE`, el ciclo es tuyo: `next`, `claim`, `heartbeat`, `release`,
   `delegation:add`, `code:run:*`, `quality:plan`, `quality:run`, `history:record`, `close:prepare` y `close`
   no necesitan confirmación. Cada uno vuelve a comprobar claim, delegación, alcance y aislamiento, y falla
-  cerrado si algo falta.
+  cerrado si algo falta. Reclamas sólo como orchestrator; un rol delegado reclama con su `launch_prompt`.
 - Pide decisión sólo en la frontera: aislamiento o red (`quality:runner:configure`, `quality:approve`,
   `execution:approve`), prueba activa L5 (`security:authorize`), capacidades (`skills:approve`,
   `skills:install`, `skills:register`), conocimiento publicado (`knowledge:share`, `knowledge:approve`,

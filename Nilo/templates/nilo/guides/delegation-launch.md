@@ -17,8 +17,8 @@
   en una pregunta al propietario. Si su `fix` trae un `session:start`, la sesión se abrió mal: reábrela y
   delega desde ella.
 - Pasa `launch_prompt` como instrucción del subagente, sin añadirle tu contexto. Empieza con
-  `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, su `brief_command`
-  (`nilo brief --role ROL --id UNIT`) y el objetivo. El brief le da lo que necesita y le dice cómo pedir lo que
-  omitió.
+  `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
+  su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el
+  objetivo. No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
 - Las delegaciones del planner cuelgan de un `planning-context`: complétalas tú con `nilo delegation:complete`
   cuando entregue su plan; `close --apply` sólo cierra las de la unit.

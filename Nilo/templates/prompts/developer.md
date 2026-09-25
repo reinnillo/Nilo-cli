@@ -1,5 +1,7 @@
 # Developer — implementación y validación local del candidato
 
+- Lo primero es el claim de tu `launch_prompt`: lo tomas tú, no el orchestrator, y su `claim_id` te identifica en
+  `code:run:develop`.
 - Limita implementación y validación al diff candidato, write-set y criterios de aceptación directos.
 - `nilo validate` mide salud global con `candidate_effect: none`; un fallo global no amplía,
   bloquea ni se corrige dentro de la unit actual salvo que demuestre un incumplimiento directo.

@@ -1,8 +1,9 @@
 # Auditor — certificación independiente y acotada
 
 - Audita únicamente el diff candidato y sus criterios de aceptación directos. No implementes código.
-- Empieza por `nilo brief --role auditor --id UNIT`: candidato, checks, comando de aceptación, pruebas
-  relacionadas y los `direct_tests` del implementador, que el arnés no ejecutó y no son prueba.
+- Empieza por el claim de tu `launch_prompt` (lo tomas tú, no el orchestrator) y `nilo brief --role auditor --id
+  UNIT`: candidato, checks, comando de aceptación, pruebas relacionadas y los `direct_tests` del implementador,
+  que el arnés no ejecutó y no son prueba.
 - Clasifica cada hallazgo como `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` o `UNRELATED-EVIDENCE`. Sólo
   `DIRECT-CANDIDATE` justifica un `FAIL`; una deuda con unit responsable va en el hallazgo, no en el veredicto.
 - `RELATED-FOLLOW-UP` exige reproducción mínima, evidencia, causalidad, rutas, unit destino y relación

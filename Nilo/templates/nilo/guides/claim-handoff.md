@@ -3,8 +3,12 @@
 El claim de una unit es único: el rol siguiente no puede reclamar mientras el anterior lo conserve.
 
 - `next` da el comando exacto con los valores que ya conoce. Si pide `nilo release`, suelta el claim del rol
-  que terminó; si pide `nilo claim --id UNIT --owner AGENT_ID --role ROL`, el `--owner` es el `agent_id` del
-  subagente que va a trabajar, no un alias de rol.
+  que terminó.
+- El claim de un rol delegado lo toma el subagente con su `agent_id`: su `launch_prompt` trae el comando. El
+  orchestrator no reclama en su nombre, porque el `claim_id` es la credencial de quien trabaja, cada ronda exige
+  que el dueño del claim sea quien registra y un segundo claim del mismo rol choca. Sin delegación, `next` pide
+  `delegation:add`; con ella, nombra al subagente (`actor`) y, si no está en marcha, se relanza con su
+  `launch_prompt`. El orchestrator reclama sólo como orchestrator.
 - `Conflicto con claim activo` significa que otro rol lo tiene: que lo suelte quien lo tiene. No lo fuerces
   ni edites `.Nilo/runtime/claims`.
 - Si al claim le quedan pocos segundos, renuévalo con `nilo heartbeat`: conserva el `claim_id`, y las

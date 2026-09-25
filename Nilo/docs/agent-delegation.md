@@ -45,8 +45,11 @@ una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
    contrato declara el modelo, el esfuerzo, el launcher y los argumentos que
    deben usarse para crear el subagente; `launch_prompt` es su instrucción
    exacta: empieza con `Eres el <rol> de la unit`, la marca con la que el
-   subagente ignora el adaptador del orchestrator, y nombra su prompt, su brief
-   y el objetivo.
+   subagente ignora el adaptador del orchestrator, y nombra su prompt, el claim
+   que toma él mismo con su `agent_id`, la identidad con la que registra, su
+   brief y el objetivo. El orchestrator no reclama en nombre de un rol
+   delegado: el `claim_id` es la credencial de quien trabaja y cada ronda
+   exige que el dueño del claim sea quien la registra.
 4. `thinking_policy` indica si el esfuerzo es ejecutable: `required` bloquea
    con `DELEGATION-MODEL-PROFILE-BLOCKED` cuando el runtime no puede cumplirlo;
    `advisory` se aplica sólo si el launcher lo expone y jamás bloquea por sí
