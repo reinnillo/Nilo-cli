@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { planForCertification, uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { candidateScopePaths, planForCertification, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
@@ -793,9 +793,14 @@ function scopeConstraint(scope) {
  * sin ejecutar nada: gastar el comando de aceptación sobre un diff que ya
  * incumple el contrato mide otra cosa y encima da un veredicto ambiguo si pasa.
  */
-function scopeFailures(verification, diff, scope) {
-  const evidence = `diff ${diff.mode} con ${verification.changed_count} ruta(s): ${diff.changed_paths.join(", ") || "(ninguna)"}`;
+function scopeFailures(verification, changes, scope) {
+  const since = changes.base ? `desde ${changes.base.slice(0, 12)}` : "sin base";
+  const evidence = `candidato ${since} con ${verification.changed_count} ruta(s): ${changes.paths.join(", ") || "(ninguna)"}`;
   const constraint = scopeConstraint(scope);
+  // Revertir es volver a la base del candidato: lo que sólo deshace la última ronda deja el cambio en el candidato.
+  const revert = (path) => (changes.base
+    ? `revierte ${path} a su contenido en la base del candidato (git checkout ${changes.base} -- ${path}; si no existía, bórralo)`
+    : `revierte ${path}`);
   return verification.violations.map((violation) => ({
     check: `alcance declarado de la unit (${violation.kind})`,
     expected: violation.expected,
@@ -804,7 +809,7 @@ function scopeFailures(verification, diff, scope) {
     constraint,
     recommendation: violation.kind === "max-files-changed"
       ? `reduce el cambio a ${scope.max_files_changed} archivo(s) o divide la unit; no amplíes el alcance por tu cuenta`
-      : `revierte ${violation.path} y aplica el cambio dentro de write_paths (${scope.write_paths.join(", ")}); `
+      : `${revert(violation.path)} y aplica el cambio dentro de write_paths (${scope.write_paths.join(", ")}); `
         + "si tocarlo es imprescindible, pide ampliación explícita del alcance al orquestador",
     detail: violation.detail,
   }));
@@ -883,7 +888,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     const { prompt } = await buildBrief(root, document);
     const diff = collectDiff(root, base, head, inputPaths, document.baseline, roundOpeningHead(document));
     const deliveryCandidate = await developerCandidate(root, diff);
-    const verification = verifyDiffScope(diff.changed_paths, document.unit.scope);
+    const changes = candidateScopePaths(root, document, diff);
+    const verification = verifyDiffScope(changes.paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
     const round = {
       round: document.round,
@@ -897,6 +903,9 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         response: normalized,
         diff,
         candidate: deliveryCandidate,
+        // El alcance se aplica al candidato, no a la ronda (#65): lo que se midió y desde dónde.
+        scope_base: changes.base,
+        scope_paths: changes.paths,
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
         ...runtimeTiming(response.started_at ?? openedAt, response.finished_at ?? new Date().toISOString()),
@@ -904,7 +913,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
       audit: null,
     };
     if (!verification.ok) {
-      round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, diff, document.unit.scope) };
+      round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, changes, document.unit.scope) };
     }
     document.rounds.push(round);
     applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
@@ -1320,7 +1329,9 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const audited = roundIdentity(document, target);
   const { unit } = document;
   const scope = target.entry.scope_used ?? unit.scope;
-  const diff = target.kind === "debug" ? target.entry.diff : target.entry.developer.diff;
+  const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
+  // Lo que midió la entrega al registrarse. Una ronda anterior a 5.21.0 no guarda `scope_paths` y se mide con su diff.
+  const changes = { base: delivery.scope_base ?? null, paths: delivery.scope_paths ?? delivery.diff?.changed_paths ?? [] };
 
   let checks = [];
   let failures = [];
@@ -1342,8 +1353,8 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   }
   // Defensa en profundidad: el alcance se vuelve a medir contra el diff
   // registrado, no contra lo que declare el auditor.
-  const verification = verifyDiffScope(diff?.changed_paths ?? [], scope);
-  if (!verification.ok && !failures.length) failures = scopeFailures(verification, diff, scope);
+  const verification = verifyDiffScope(changes.paths, scope);
+  if (!verification.ok && !failures.length) failures = scopeFailures(verification, changes, scope);
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const followUps = await registeredFollowUps(root, id);
   const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
@@ -1653,12 +1664,15 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       const scope = authorization
         ? { ...document.unit.scope, write_paths: [...document.unit.scope.write_paths, ...authorization.paths] }
         : document.unit.scope;
-      const verification = verifyDiffScope(diff.changed_paths, scope);
+      const changes = candidateScopePaths(root, document, diff);
+      const verification = verifyDiffScope(changes.paths, scope);
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];
         throw new Error(`CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: ${violation.path ?? violation.observed}`);
       }
       entry.diff = diff;
+      entry.scope_base = changes.base;
+      entry.scope_paths = changes.paths;
       entry.scope_verification = verification;
       entry.scope_used = scope;
     }

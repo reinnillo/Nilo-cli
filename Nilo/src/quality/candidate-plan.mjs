@@ -1,4 +1,4 @@
-import { changedPaths, isAncestor, workingTreePaths } from "#core/git";
+import { changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/certification";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -39,11 +39,37 @@ export function candidateBase(run) {
   return first?.developer?.diff?.base ?? run?.base_commit ?? first?.developer?.candidate?.base?.commit_sha ?? null;
 }
 
+/** Todo lo que entregó el run: las rondas del developer y las vueltas del debugger. */
+export function deliveredPaths(run) {
+  return [...new Set([...(run?.rounds ?? []).map((round) => round.developer?.diff), ...(run?.debug_rounds ?? []).map((round) => round.diff)]
+    .flatMap((diff) => diff?.changed_paths ?? []))];
+}
+
 /** Rutas del candidato que siguen sin commitear: el plan mide `base..HEAD` y no las vería. */
 export function uncommittedCandidatePaths(root, run) {
-  const delivered = new Set([...(run?.rounds ?? []).map((round) => round.developer?.diff), ...(run?.debug_rounds ?? []).map((round) => round.diff)]
-    .flatMap((diff) => diff?.changed_paths ?? []));
+  const delivered = new Set(deliveredPaths(run));
   return workingTreePaths(root).filter((path) => delivered.has(path));
+}
+
+/**
+ * Lo que el candidato cambia, que es a lo que se aplica el alcance de la unit
+ * (#65): las rutas que entregó alguna ronda, contando la que se registra
+ * (`diff`), cuyo contenido en la entrega ya no es el de `candidateBase`.
+ *
+ * El alcance medía el diff de la ronda. Con la ronda anterior commiteada,
+ * devolver a la base una ruta fuera del write-set salía como violación, y
+ * dejarla como estaba pasaba. Lo que otra unit cambió sin que ninguna ronda lo
+ * entregara no es del candidato.
+ */
+export function candidateScopePaths(root, run, diff) {
+  const opened = (run?.rounds ?? []).some((round) => round.developer);
+  const base = candidateBase(opened ? run : { ...run, rounds: [{ developer: { diff } }] });
+  const excluded = new Set(diff?.excluded_cli_input_paths ?? []);
+  const object = (ref, path) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}:${path}`], { optional: true }) || null;
+  const delivered = (path) => (diff?.mode === "commit-range" ? object(diff.head, path) : hashWorkingFile(root, path) || null);
+  const paths = [...new Set([...deliveredPaths(run), ...(diff?.changed_paths ?? [])])]
+    .filter((path) => !excluded.has(path) && (base ? object(base, path) : null) !== delivered(path));
+  return { base, paths: paths.sort() };
 }
 
 /**
