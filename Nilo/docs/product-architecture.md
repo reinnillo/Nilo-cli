@@ -29,7 +29,7 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 
 ## Invariantes con un solo dueño
 
-Cinco preguntas del dominio se respondían en varios módulos, cada uno con su fuente y su regla. Cada issue corregía la respuesta de uno de ellos y el siguiente aparecía en otro. Desde 5.18.0 cada pregunta tiene un módulo dueño y una prueba de familia, que recorre los casos de los issues del área y otros que ningún issue reportó. Un arreglo futuro en estas áreas empieza por ese módulo y añade la fila a esa prueba: una copia local de la regla en otro módulo es el defecto que estas pruebas existen para detectar.
+Estas preguntas del dominio se respondían en varios módulos, cada uno con su fuente y su regla. Cada issue corregía la respuesta de uno de ellos y el siguiente aparecía en otro. Desde 5.18.0 cada pregunta tiene un módulo dueño y una prueba de familia, que recorre los casos de los issues del área y otros que ningún issue reportó. Un arreglo futuro en estas áreas empieza por ese módulo y añade la fila a esa prueba: una copia local de la regla en otro módulo es el defecto que estas pruebas existen para detectar.
 
 | Pregunta | Módulo dueño | Prueba de familia | Issues |
 |---|---|---|---|
@@ -38,12 +38,16 @@ Cinco preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Cuál es el Quality Plan del candidato? | `src/quality/candidate-plan.mjs` (`candidateBase`, `planForSigning`, `planForCertification`) y `src/quality/plan-identity.mjs` (`assertPlanHead`, `planMatchesHead`) | `test/candidate-plan-matrix.test.mjs` | #30, #32, #33, #39, #55, #56, #57 |
 | ¿Desde dónde corre una validación? | `src/execution/operation-cwd.mjs` (`resolveOperationCwd` al construir el plan, `plannedCwd` al aprobar) | `test/validation-cwd.test.mjs` | #29, #58 |
 | ¿Qué flags acepta un comando? | `src/cli/cli.mjs` (`usageEntries` y `parseArgs`) | `test/cli-surface.test.mjs` | #32 |
+| ¿Qué exige certificación y qué rol entrega lo que se certifica? | `src/work/certification-scope.mjs` (`requiresCertification`, `CANDIDATE_ROLES`) | `test/state-reachability.test.mjs` y `test/certification-matrix.test.mjs` | #62 |
+| ¿Qué prueba la evidencia que fija un finding? | `src/governance/findings.mjs` (`pinFile` al fijar, `pinnedContent` al verificar) | `test/findings-durability.test.mjs` | #63 |
 
 - **Candidato y certificación:** el code-run es la fuente de verdad de quién entregó qué. El historial sólo cuenta cuando no hay run. Nadie que haya entregado parte del candidato lo certifica: `claim --role auditor`, la ventana de `audit:create` y `next` preguntan a `certifyingAuditor`.
 - **Escritura en el runner:** cada ruta del contenedor tiene una clase (`workspace`, `ephemeral`, `excluded`, `external`, `tmp`, `scratch`), y `mountArgs` es la única traducción a `--mount`/`--tmpfs`, con la garantía de escritura de esa clase. La prueba corre con Docker real y un usuario no-root. Los permisos sólo discriminan en un host Linux, porque Docker Desktop presenta los binds como 0777. Sin Docker, la prueba se salta y dice por qué.
 - **Plan del candidato:** el candidato es todo lo que el run entregó. El plan lo mide desde el HEAD sobre el que se entregó la primera ronda, con cualquier firma, certificación o plan a mano. La identidad del plan frente al árbol (`QUALITY-HEAD-MISMATCH`) se comprueba en un solo sitio, `plan-identity`, que sólo depende de `core` para que la ejecución lo lea sin cerrar un ciclo.
 - **cwd de una validación:** se resuelve al construir el plan y queda en cada validación (`resolved_cwd`). El propietario y el auditor ven dónde correrá cada comando antes de aprobarlo. Un plan anterior a 5.18.0 no trae el campo y se aprueba con la misma regla.
 - **Ayuda y parser:** la sintaxis de un comando es su línea de uso más las líneas de continuación que sólo traen flags. `checkCliCommand`, y con él cada comando que emite `next`, se valida contra eso. Un flag que el parser acepta sin estar en ningún uso figura, con su motivo, en la lista de la prueba.
+- **Alcance de la certificación:** sólo un rol que entrega el candidato (developer, product-designer) lleva la unit a `AWAITING_AUDIT`, y sólo si `requiresCertification`. El security-adversary prueba sin `write_set` y devuelve la unit al orchestrator en `discovery` y en el retest. El módulo es una hoja para que `history`, que decide cada destino, lo lea sin cerrar un ciclo con `certification`. Una unit que quedó en `AWAITING_AUDIT` sin candidato se reconcilia al reclamarla.
+- **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del objeto de git del candidato, de su ruta o de esa copia. Nilo reescribe artefactos de runtime en su ruta (la evidencia de validaciones se nombra por su identidad de entrada, `quality:plan` regenera el plan), así que una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
 
 ## Ciclo de una unit
 
