@@ -1,5 +1,31 @@
 # Notas de release
 
+## 5.19.1
+
+El PASS de una unit L5 `mitigation-retest` ya se puede certificar antes o después
+del retest de seguridad. Antes, la unit quedaba en `NO-PATH-TO-DONE` (#60).
+
+- **La firma del auditor sobrevive al retest.** En estas units, el PASS de
+  `code:run:audit` lleva a `AWAITING_SECURITY_RETEST`, no al orquestador. La
+  certificación que se intenta en el mismo comando fallaba con
+  `EXECUTION-CLAIM-ROLE-INVALID`. Cuando el security-adversary registraba el
+  retest, nadie podía firmar ya el audit receipt que `close` exige. Ahora la
+  ventana de firma vale en los dos estados a los que lleva un PASS. Sólo se
+  cierra con una entrega o un veredicto posterior, un recibo emitido o un
+  candidato que cambió. El retest no cierra la ventana: el security-adversary
+  prueba sin `write_set`.
+- **Una unit atascada así sale con `next`.** El auditor que dio el PASS reclama
+  con el mismo agent_id, certifica (`quality:plan`, `quality:run`,
+  `audit:create`) y el orchestrator cierra con ese recibo. Con el claim del
+  auditor todavía vivo en `AWAITING_SECURITY_RETEST`, `next` manda firmar antes
+  del retest.
+- **Reclamar el retest ya no cambia el estado de la unit.** Antes, el claim del
+  security-adversary la pasaba a `IN_PROGRESS`. Con el run ya cerrado, cualquier
+  otro intento de claim, aunque se rechazara, la llevaba a
+  `AWAITING_ORCHESTRATOR` sin retest, y `next` mandaba `code:run:start`, que
+  archiva el run aprobado. Ahora la unit sigue en `AWAITING_SECURITY_RETEST`
+  mientras el claim del retest está vivo.
+
 ## 5.19.0
 
 El propietario puede eximir con su firma cualquier categoría que exige el Quality
