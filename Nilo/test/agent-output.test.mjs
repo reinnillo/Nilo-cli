@@ -159,13 +159,15 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
       guides.add(payload.next.guide);
       assert.ok((await readGuide({ project: root, topic: payload.next.guide })).content.length > 100);
     }
-    if (name === "claim") {
+    if (name === "delegation:add") {
+      // El claim de un rol delegado lo toma su subagente, así que next delega primero (#61).
+      assert.equal(flags["session-id"], session.session_id, "next nombra la sesión que ya existe");
+      seen.delegation = await delegate(flags.role, flags["agent-id"] === "ID" ? `${flags.role}-agente` : flags["agent-id"]);
+    } else if (name === "claim") {
       const role = flags.role === "ROLE" ? "developer" : flags.role;
       const owner = flags.owner === "OWNER" ? `${role}-agente` : flags.owner;
       seen.claim = compact("claim", await claimWorkItem({ project: root, id: flags.id, owner, role, ttlSeconds: 900 }));
       assert.ok(seen.claim.claim_id && seen.claim.owner);
-      // El orchestrator no se delega: es quien delega.
-      if (role !== "orchestrator") seen.delegation = await delegate(role, seen.claim.owner);
     } else if (name === "release") {
       await releaseClaim({ project: root, id: flags.id, claimId: seen.claim.claim_id, owner: seen.claim.owner });
     } else if (name === "code:run:start") {
@@ -204,7 +206,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   }
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", `no llegó a DONE: ${trail.join(" → ")}`);
   assert.ok((await readCodeRun(root, UNIT)).state === "COMPLETED");
-  assert.ok(guides.has("claim-handoff") && guides.has("certification"), `guías nombradas: ${[...guides].join(", ")}`);
+  assert.ok(guides.has("claim-handoff") && guides.has("certification") && guides.has("delegation-launch"), `guías nombradas: ${[...guides].join(", ")}`);
   for (const paso of ["code:run:develop", "code:run:audit", "audit:create", "close:prepare"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }

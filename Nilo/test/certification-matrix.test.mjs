@@ -113,8 +113,10 @@ async function cierreExigeRecibo(root) {
 async function pasoDeNext(root) {
   const { next } = await nextAction({ project: root });
   const { name, flags } = parsear(next.command);
+  // Sin su delegación, el auditor que next nombra llega como `--agent-id` de delegation:add (#61).
+  const named = name === "claim" ? flags.owner : name === "delegation:add" ? flags["agent-id"] : null;
   const auditor = name === "audit:create" ? flags["auditor-agent"]
-    : name === "claim" && flags.role === "auditor" && flags.owner !== "OWNER" ? flags.owner : null;
+    : flags.role === "auditor" && named && !["OWNER", "ID"].includes(named) ? named : null;
   return { command: next.command, name, flags, auditor };
 }
 
@@ -131,14 +133,14 @@ async function depuracionAbierta(root) {
 }
 
 const FILAS = [
-  { nombre: "#43 entrega del code-run sin evento developer en el historial", certifican: salvo("dev-a"), next: /^nilo claim .*--role auditor/,
+  { nombre: "#43 entrega del code-run sin evento developer en el historial", certifican: salvo("dev-a"), next: /^nilo delegation:add .*--role auditor /,
     construir: async (root) => {
       await entregar(root); await soltar(root);
       const path = join(harnessPaths(root).workHistoryEvents, `${UNIT}.json`);
       const history = JSON.parse(await readFile(path, "utf8"));
       await writeFile(path, JSON.stringify({ ...history, events: history.events.filter((event) => event.role !== "developer") }), "utf8");
     } },
-  { nombre: "#46 entrega general high registrada en el historial", certifican: salvo("dev-a"), next: /^nilo claim .*--role auditor/,
+  { nombre: "#46 entrega general high registrada en el historial", certifican: salvo("dev-a"), next: /^nilo delegation:add .*--role auditor /,
     opciones: { kind: "general", risk: "high" },
     construir: async (root) => {
       await reclamar(root, "developer");
@@ -196,7 +198,7 @@ const FILAS = [
       await soltar(root);
     } },
   { nombre: "l5 mitigation-retest, carril unit-policy: code:run:audit certifica el PASS antes del retest", certifican: [],
-    next: /^nilo claim .*--role security-adversary/, opciones: RETEST_L5,
+    next: /^nilo delegation:add .*--role security-adversary /, opciones: RETEST_L5,
     construir: async (root) => {
       await entregar(root); commitearSiHaceFalta(root);
       await reclamar(root, "auditor");
@@ -248,7 +250,9 @@ test("claim, audit:create, close:prepare y next responden lo mismo en cada estad
       const paso = await pasoDeNext(root);
       assert.match(paso.command, fila.next);
       if (paso.auditor) assert.ok(porClaim.includes(paso.auditor), `next manda certificar a ${paso.auditor}, que no puede hacerlo`);
-      if (paso.name === "claim" && paso.flags.role === "auditor") assert.ok(porClaim.length, "next manda reclamar como auditor y nadie puede");
+      if (["claim", "delegation:add"].includes(paso.name) && paso.flags.role === "auditor") {
+        assert.ok(porClaim.length, "next manda reclamar como auditor y nadie puede");
+      }
 
       const recibo = await cierreExigeRecibo(root);
       assert.equal(recibo, fila.recibo ?? null);

@@ -16,6 +16,7 @@ import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { checkCliCommand, runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { createDelegation, startAgentSession } from "#agents/agents";
 
 const CODE_UNIT = Object.freeze({
   id: "UNIT-NEXT", title: "Anadir el helper de rutas",
@@ -26,7 +27,7 @@ const CODE_UNIT = Object.freeze({
   acceptance: { checks: ["La suite termina en verde"], test_command: "node --version" },
 });
 
-async function fixture(name, { risk = "medium", code = false } = {}) {
+async function fixture(name, { risk = "medium", code = false, assignedRole = null } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-next-"));
   const created = join(parent, name);
   await mkdir(created);
@@ -37,7 +38,7 @@ async function fixture(name, { risk = "medium", code = false } = {}) {
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: "UNIT-NEXT", goal: "Trabajar una unidad real",
     risk, readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"],
-    ...(code ? { kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" } : {}) });
+    ...(code ? { kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" } : assignedRole ? { assignedRole } : {}) });
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
@@ -339,8 +340,9 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
     response: { summary: "Helper de rutas implementado en src/helper.mjs", files_changed: ["src/helper.mjs"], assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
 
+  // Sin delegación de auditor, el claim no es del orchestrator: primero se delega (#61).
   const sinClaim = (await nextAction({ project: data.root })).next;
-  assert.equal(sinClaim.command, "nilo claim --id UNIT-NEXT --owner OWNER --role auditor");
+  assert.match(sinClaim.command, /^nilo delegation:add --session-id SESSION --id UNIT-NEXT --role auditor --agent-id ID /);
   assert.doesNotMatch(sinClaim.why, /venci/);
 
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "aud-1", role: "auditor", ttlSeconds: 900 });
@@ -356,8 +358,41 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
   const claimPath = join(harnessPaths(data.root).claims, "UNIT-NEXT.json");
   await writeFile(claimPath, JSON.stringify({ ...claim, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
   const vencido = (await nextAction({ project: data.root })).next;
-  assert.equal(vencido.command, "nilo claim --id UNIT-NEXT --owner aud-1 --role auditor");
+  assert.match(vencido.command, /^nilo delegation:add --session-id SESSION --id UNIT-NEXT --role auditor --agent-id aud-1 /);
   assert.match(vencido.why, /el claim del auditor aud-1 venció/);
+});
+
+test("el claim de un rol delegado lo toma el subagente: next delega primero y después lo nombra (#61)", async (t) => {
+  const data = await fixture("claim-delegado", { code: true }); t.after(data.cleanup);
+  await startCodeRun({ project: data.root, workItemId: "UNIT-NEXT" });
+  const sinDelegacion = (await nextAction({ project: data.root })).next;
+  assert.match(sinDelegacion.command, /^nilo delegation:add --session-id SESSION --id UNIT-NEXT --role developer --agent-id ID /);
+  assert.equal(sinDelegacion.guide, "delegation-launch");
+  assert.match(sinDelegacion.why, /DEVELOPING/, "conserva por qué toca este rol");
+
+  await startAgentSession({ project: data.root, provider: "claude", sessionId: "S-61", supportsSubagents: true, workItemId: "UNIT-NEXT" });
+  assert.match((await nextAction({ project: data.root })).next.command, /--session-id S-61 /, "la sesión que ya existe");
+  const delegation = await createDelegation({ project: data.root, sessionId: "S-61", id: "UNIT-NEXT", role: "developer",
+    agentId: "dev-61", objective: "Implementar la unit delegada", skillDecision: { mode: "none", reason: "Sin capability adicional." } });
+  const conDelegacion = (await nextAction({ project: data.root })).next;
+  assert.equal(conDelegacion.command, "nilo claim --id UNIT-NEXT --owner dev-61 --role developer");
+  assert.deepEqual(conDelegacion.actor, { role: "developer", agent_id: "dev-61", delegation_id: delegation.delegation_id });
+  assert.match(conDelegacion.why, /lo ejecuta el subagente dev-61/);
+  assert.ok(delegation.launch_prompt.includes(`\`${conDelegacion.command}\``), "el mismo claim que trae su launch_prompt");
+
+  await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev-61", role: "developer", ttlSeconds: 900 });
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo code:run:develop --id UNIT-NEXT --agent-id dev-61 /);
+});
+
+test("el claim del orchestrator y un rol sin asignar no pasan por delegation:add (#61)", async (t) => {
+  const data = await fixture("claim-propio"); t.after(data.cleanup);
+  const general = (await nextAction({ project: data.root })).next;
+  assert.equal(general.command, "nilo claim --id UNIT-NEXT --owner OWNER --role ROLE");
+  const architect = await fixture("claim-architect", { assignedRole: "architect" }); t.after(architect.cleanup);
+  assert.match((await nextAction({ project: architect.root })).next.command, /^nilo delegation:add .*--role architect /);
+  await updateWorkItem(data.root, "UNIT-NEXT", { status: "AWAITING_ORCHESTRATOR" });
+  const cierre = (await nextAction({ project: data.root })).next;
+  assert.match(cierre.command, /^nilo claim --id UNIT-NEXT --owner OWNER --role orchestrator/);
 });
 
 test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar nada", () => {

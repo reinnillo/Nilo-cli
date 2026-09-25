@@ -90,7 +90,8 @@ export async function delegar(root, agentId, role) {
   const directory = join(harnessPaths(root).runtime, "agents", "delegations");
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({
-    delegation_id: delegationId, work_item_id: UNIT, agent_id: agentId, to_role: role, status: "DISPATCHED" }), "utf8");
+    delegation_id: delegationId, work_item_id: UNIT, agent_id: agentId, to_role: role, status: "DISPATCHED",
+    dispatched_at: new Date().toISOString() }), "utf8");
   return delegationId;
 }
 
@@ -132,6 +133,8 @@ export async function ejecutar(root, command) {
     const role = flags.role === "ROLE" ? "developer" : flags.role;
     return claimWorkItem({ project: root, id: flags.id, owner: owner(flags.owner, role), role, ttlSeconds: 900 });
   }
+  // El claim de un rol delegado lo toma su subagente (#61): next delega primero.
+  if (name === "delegation:add") return delegar(root, owner(flags["agent-id"], flags.role), flags.role);
   if (name === "release") {
     assert.equal(claim?.owner, flags.owner, "next manda soltar un claim que no es el vivo");
     return releaseClaim({ project: root, id: flags.id, claimId: claim.claim_id, owner: claim.owner });

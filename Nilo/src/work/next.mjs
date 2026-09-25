@@ -15,6 +15,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations } from "#agents/agents";
+import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { isValidationProposal } from "#quality/quality";
 import { planMatchesHead, readUnitPlan } from "#quality/plan-identity";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
@@ -553,7 +554,7 @@ export async function closingRoute({ project = ".", id } = {}) {
   const claim = claimFor(await listClaims(root), id);
   const step = closingStep(item, run, claim, await certificationFor(root, item, run, await readHistory(root, id)))
     ?? noPathToDone(item, run, claim).step;
-  return withKnownValues(step, claim, await listDelegations(root).catch(() => []), id);
+  return withKnownValues(step, claim, await knownAgents(root), id);
 }
 
 /** El paso de `closingRoute` como cola de un mensaje de error. */
@@ -630,20 +631,59 @@ async function lastExpiredClaim(root, unitId) {
 
 const DELEGATED_ROLE = { "code:run:develop": "developer", "code:run:audit": "auditor", "code:run:debug": "debugger" };
 
+/** La delegación DISPATCHED más reciente del rol en la unit, de ese agente si se nombra. */
+function openDelegation(delegations, unitId, role, agentId = null) {
+  return delegations.filter((entry) => entry.work_item_id === unitId && entry.to_role === role && entry.status === "DISPATCHED"
+    && (agentId === null || entry.agent_id === agentId))
+    .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
+}
+
+async function knownAgents(root) {
+  return { delegations: await listDelegations(root).catch(() => []), sessions: await listAgentSessions(root).catch(() => []) };
+}
+
+/**
+ * El claim de un rol delegado lo toma el subagente con su agent_id (#61): el
+ * claim_id es la credencial de quien trabaja y un segundo claim del mismo rol
+ * choca, así que el orchestrator no puede tomarlo en su nombre. Con la
+ * delegación abierta, el paso nombra al subagente y el claim de su
+ * launch_prompt; sin ella, lo que toca es delegar.
+ */
+function delegatedClaim(step, { delegations, sessions }, unitId) {
+  const [, owner, role] = step.command.match(/^nilo claim --id \S+ --owner (\S+) --role (\S+)/) ?? [];
+  if (!DELEGATE_ROLE_IDS.includes(role)) return step;
+  const named = owner === "OWNER" ? null : owner;
+  const delegation = openDelegation(delegations, unitId, role, named);
+  if (delegation) {
+    return { ...step, command: step.command.replace(`--owner ${owner}`, `--owner ${delegation.agent_id}`),
+      actor: { role, agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
+      why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id} con el claim de su launch_prompt, no el orchestrator: `
+        + `si no está en marcha, relánzalo con el launch_prompt de la delegación ${delegation.delegation_id}` };
+  }
+  const orchestrators = sessions.filter((session) => session.default_role === "orchestrator");
+  const session = orchestrators.find((entry) => entry.work_item_id === unitId)
+    ?? orchestrators.find((entry) => !entry.work_item_id && entry.planning_context === undefined);
+  return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`,
+    command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --id ${unitId} --role ${role} --agent-id ${named ?? "ID"} `
+      + "--objective TEXT --skill-decision none --skill-reason TEXT",
+    why: `${step.why}; el claim de ${role} lo toma el subagente con el comando de su launch_prompt, no el orchestrator en su nombre` };
+}
+
 /**
  * Sustituye los marcadores por lo que el estado ya sabe: el claim vivo cuando
  * el comando actúa con él, y la delegación DISPATCHED del rol que lo ejecuta.
- * `claim --owner OWNER` no se toca: ahí OWNER es quien va a reclamar.
+ * El `--owner` de un claim es quien va a reclamar: el de un rol delegado lo
+ * resuelve `delegatedClaim`.
  */
-function withKnownValues(step, claim, delegations, unitId) {
+function withKnownValues(step, claim, agents, unitId) {
   if (!step?.command) return step;
+  if (step.command.startsWith("nilo claim ")) return delegatedClaim(step, agents, unitId);
   let command = step.command;
   if (claim && !claim.expired && command.includes("--claim-id UUID")) {
     command = command.replace("--claim-id UUID", `--claim-id ${claim.claim_id}`).replace(/--owner OWNER(?= |$)/, `--owner ${claim.owner}`);
   }
   const role = DELEGATED_ROLE[command.split(" ")[1]];
-  const delegation = role && delegations.filter((entry) => entry.work_item_id === unitId && entry.to_role === role && entry.status === "DISPATCHED")
-    .sort((left, right) => Date.parse(left.created_at ?? 0) - Date.parse(right.created_at ?? 0)).at(-1);
+  const delegation = role && openDelegation(agents.delegations, unitId, role);
   if (delegation) {
     command = command.replace("--agent-id ID", `--agent-id ${delegation.agent_id}`).replace("--delegation-id UUID", `--delegation-id ${delegation.delegation_id}`);
   }
@@ -896,7 +936,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
       blockers.push(unknown.blocker);
       step = unknown.step;
     }
-    step = withKnownValues(step, claim, await listDelegations(root).catch(() => []), target.id);
+    step = withKnownValues(step, claim, await knownAgents(root), target.id);
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,

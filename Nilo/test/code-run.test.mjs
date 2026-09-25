@@ -1799,8 +1799,8 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
-  // La ronda ya soltó el claim del developer (H1): el paso es reclamar como auditor.
-  assert.equal((await nextAction({ project: data.root })).next.command, "nilo claim --id CODE-UNIT-DEMO --owner OWNER --role auditor");
+  // La ronda ya soltó el claim del developer (H1): el paso es delegar al auditor, que reclama (#61).
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo delegation:add --session-id SESSION --id CODE-UNIT-DEMO --role auditor /);
 
   // Un claim de developer que sigue vivo —de una versión anterior— se anuncia
   // como traspaso. El claim del fixture nace corto y `next` prioriza renovarlo;
