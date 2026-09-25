@@ -1,5 +1,37 @@
 # Notas de release
 
+## 5.20.0
+
+El subagente delegado reclama él mismo su unit. `session:start` avisa cuando el
+proveedor no tiene perfil (#61).
+
+- **El `launch_prompt` trae el claim del subagente.** El developer y el auditor
+  delegados empezaban a trabajar sin claim, y `code:run:develop` fallaba por
+  falta de `--claim-id`. Ahora el `launch_prompt` de una delegación de unit abre
+  con el claim exacto (`nilo claim --id UNIT --owner AGENT --role ROL`, con
+  `--security-authorization PATH` en una unit L5 activa) y con la identidad con
+  la que registra (`--agent-id`, `--delegation-id` y el `claim_id` que devuelve
+  el claim).
+- **`next` ya no manda al orchestrator reclamar por otro rol.** Hasta ahora
+  convivían dos modelos que chocaban: `next` pedía al orchestrator el claim del
+  developer o del auditor, y la guía de certificación pedía al propio auditor
+  que reclamara. El `claim_id` es la credencial de quien trabaja, y un segundo
+  claim del mismo rol se rechaza. Ahora, si no hay delegación, `next` manda
+  `delegation:add` del rol. Si la hay, nombra al subagente (`actor`) y el claim
+  de su `launch_prompt`, y si el subagente no está en marcha se relanza con ese
+  mismo `launch_prompt`. El orchestrator sólo reclama como orchestrator.
+- **`code:run:develop` exige que el claim sea de quien entrega**, como ya lo
+  exigían `recover`, `audit` y `debug`. Si el orchestrator reclamó con su propio
+  id como developer, la ronda se rechaza con `CODE-RUN-ACTOR-CLAIM-MISMATCH`.
+  Hay que soltar ese claim y que el subagente reclame con su agent_id.
+- **`--provider` nombra la familia, no la superficie.** `claude` vale en Claude
+  Code, la app de escritorio o el IDE; `codex`, en cualquier superficie de
+  Codex. Un id sin perfil, como `claude-code`, se sigue aceptando para runtimes
+  genéricos. Ahora `session:start` lo declara en `blockers` con
+  `PROVIDER-WITHOUT-PROFILE`: la sesión queda sin subagentes y los roles sin
+  modelo. `DELEGATION-BLOCKED` ofrece reabrir con `--provider claude|codex`. La
+  plantilla del adaptador, la ayuda y la documentación nombran los ids.
+
 ## 5.19.1
 
 El PASS de una unit L5 `mitigation-retest` ya se puede certificar antes o después
