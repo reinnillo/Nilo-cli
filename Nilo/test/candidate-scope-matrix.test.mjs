@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -171,6 +171,35 @@ test("#65: un run nuevo sobre uno sin certificar hereda su base, y devolver a el
   assert.equal(ronda.developer.scope_base, base, "el alcance se mide desde la base de la unit, no desde el candidato fallido");
   assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"]);
   assert.equal(ronda.developer.scope_verification.ok, true);
+});
+
+test("#65: un run abierto antes de 5.21.0, sin lo heredado, no corta la cadena hasta la base de la unit", async (t) => {
+  const { root, base } = await conRutaFuera(t, "cadena-anterior");
+  await rondaFueraDeAlcance(root, { commit: true });
+  await entregar(root, [FUERA]);
+  await auditar(root, "FAIL");
+  await fallarRun(root);
+  // El run del issue: abierto con 5.20.2 sobre el candidato fallido, sin `inherited`.
+  const intermedio = await startCodeRun({ project: root, workItemId: UNIT });
+  const runPath = join(root, ".Nilo", "runtime", "code-runs", `${UNIT}.json`);
+  const legado = JSON.parse(await readFile(runPath, "utf8"));
+  delete legado.inherited;
+  await writeFile(runPath, JSON.stringify(legado), "utf8");
+  gitIn(root, ["checkout", base, "--", FUERA]);
+  commitear(root, "el router vuelve a la base original de la unit");
+  const medidaDesdeElFallido = await entregar(root, [FUERA]);
+  assert.deepEqual(fuera(medidaDesdeElFallido), [FUERA], "sin lo heredado, el revert se mide contra el candidato fallido");
+  await auditar(root, "FAIL");
+  await entregar(root, []);
+  await auditar(root, "FAIL");
+  await fallarRun(root);
+
+  const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.equal(nuevo.inherited.run_id, intermedio.run_id);
+  assert.equal(nuevo.inherited.base_commit, base, "la base es la del primer run sin certificar, no la del intermedio");
+  const ronda = await entregar(root, []);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+  assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"]);
 });
 
 test("un run nuevo sobre uno certificado empieza en el HEAD", async (t) => {

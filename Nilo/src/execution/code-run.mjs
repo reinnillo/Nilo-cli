@@ -184,6 +184,18 @@ function archivePath(paths, unitId, runId) {
   return join(paths.codeRuns, "archive", `${runFileName(unitId).slice(0, -5)}.${suffix}.json`);
 }
 
+/** Los runs archivados de una unit, del más reciente al más antiguo. */
+async function archivedRuns(paths, unitId) {
+  const directory = join(paths.codeRuns, "archive");
+  if (!(await exists(directory))) return [];
+  const runs = [];
+  for (const name of (await readdir(directory)).filter((entry) => entry.startsWith(`${unitId}.`) && entry.endsWith(".json"))) {
+    const run = await readJson(join(directory, name)).catch(() => null);
+    if (run?.unit_id === unitId) runs.push(run);
+  }
+  return runs.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
+}
+
 function logPath(paths, id) {
   if (typeof id !== "string" || !RUN_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
   return join(paths.codeRuns, "logs", `${id}.jsonl`);
@@ -366,8 +378,8 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
       if (!TERMINAL_STATES.includes(previous.state)) {
         throw new Error(`CODE-RUN-ALREADY-ACTIVE: ${validated.id} sigue en ${previous.state}`);
       }
-      // Lo que ese run entregó sin certificarse sigue en HEAD: es parte del candidato de este (#65).
-      inherited = await uncertifiedCandidate(root, previous);
+      // Lo que los runs anteriores entregaron sin certificarse sigue en HEAD: es parte del candidato de este (#65).
+      inherited = await uncertifiedCandidate(root, [previous, ...await archivedRuns(paths, validated.id)]);
       // Terminal no es desechable: rondas, reportes y dossier son la evidencia
       // acumulada del intento anterior y sobrescribirlos la borra sin dejar
       // forma de reconstruirla.

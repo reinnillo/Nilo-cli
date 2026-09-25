@@ -53,16 +53,24 @@ export function deliveredPaths(run) {
 }
 
 /**
- * Lo que un run terminal deja al siguiente de su unit: su base y sus rutas
- * entregadas, si su candidato no se certificó (ningún recibo PASS posterior a
- * su apertura, como en `uncertifiableCompletion`) y su base sigue en la
- * historia de HEAD. Se encadena: un run que ya heredó pasa lo heredado.
+ * Lo que los runs terminales de una unit (`runs`, del más reciente al más
+ * antiguo) dejan al siguiente: la base y las rutas entregadas de los que no se
+ * certificaron seguidos, hasta el primero certificado (un recibo PASS posterior
+ * a su apertura, como en `uncertifiableCompletion`) o cuya base ya no está en la
+ * historia de HEAD. Se recorren todos, no sólo el último: un run abierto antes
+ * de 5.21.0 no guarda lo que heredó.
  */
-export async function uncertifiedCandidate(root, previous) {
-  if (await passReceiptFor(root, previous.unit_id, { run_id: null, recorded_at: previous.created_at })) return null;
-  const base = candidateBase(previous);
-  if (!base || !isAncestor(root, base, "HEAD")) return null;
-  return { run_id: previous.run_id, base_commit: base, delivered_paths: deliveredPaths(previous) };
+export async function uncertifiedCandidate(root, runs) {
+  const chain = [];
+  for (const run of runs) {
+    if (await passReceiptFor(root, run.unit_id, { run_id: null, recorded_at: run.created_at })) break;
+    const base = candidateBase(run);
+    if (!base || !isAncestor(root, base, "HEAD")) break;
+    chain.push({ run, base });
+  }
+  if (!chain.length) return null;
+  return { run_id: chain[0].run.run_id, base_commit: chain.at(-1).base,
+    delivered_paths: [...new Set(chain.flatMap(({ run }) => deliveredPaths(run)))].sort() };
 }
 
 /** Rutas del candidato que siguen sin commitear: el plan mide `base..HEAD` y no las vería. */
