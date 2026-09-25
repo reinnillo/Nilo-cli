@@ -21,18 +21,22 @@ function git(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+/** La validación integration que el entorno no deja pasar (#59). */
+const INTEGRATION_ROTA = { id: "integration-1", category: "integration", scope: ".", command: 'node -e "process.exit(1)"' };
+
 /**
  * Unit high con sólo la validación unit registrada: el plan exige además
  * integration por el riesgo y queda en CONFIGURATION_REQUIRED, como en #57.
+ * Con `extra`, las validaciones que se registran además de unit.
  */
-async function fixture() {
+async function fixture({ extra = [] } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-excepcion-"));
   const created = join(parent, "project");
   await mkdir(join(created, "src"), { recursive: true });
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Excepcion" }));
   const configPath = join(created, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.validations = [{ id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' }];
+  config.quality.validations = [{ id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' }, ...extra];
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   process.env.NILO_HOME = join(parent, "home");
   const root = await resolveProject(created);
@@ -57,7 +61,7 @@ test("owner:waive firma con la passphrase que una categoría que falta no aplica
   assert.deepEqual(plan.missing_required_categories, ["integration"]);
 
   await assert.rejects(ownerWaive({ ...pedir, reason: "no aplica" }), /reason necesita al menos 12/);
-  await assert.rejects(ownerWaive({ ...pedir, category: "unit" }), /WAIVER-CATEGORY-NOT-MISSING/);
+  await assert.rejects(ownerWaive({ ...pedir, category: "e2e" }), /WAIVER-CATEGORY-NOT-REQUIRED: .*exige: integration, unit/);
   await assert.rejects(ownerWaive({ ...pedir, expiresInSeconds: 31 * 86_400 }), /OWNER-WAIVE-EXPIRES-INVALID/);
   await assert.rejects(ownerWaive({ ...pedir, askPassphrase: async () => "otra passphrase cualquiera" }), /OWNER-SIGN-PASSPHRASE-INVALID/);
 
@@ -76,9 +80,27 @@ test("owner:waive firma con la passphrase que una categoría que falta no aplica
   assert.equal(grant.category, "integration");
   assert.equal(grant.reason, MOTIVO);
   assert.ok(grant.required_by.length, "la excepción guarda qué regla exigía la categoría");
+  assert.deepEqual(grant.validations, [], "a una categoría que falta no se le quita ninguna validación");
   assert.deepEqual(await readdir(waiversDirectory(data.root)), [`${firmada.waiver_id}.json`]);
   // No es un permiso de ejecución: el lector de grants no la ve.
   assert.equal((await currentOwnerGrant(data.root, ID)).envelope, undefined);
+});
+
+test("owner:waive exime una categoría que sí tiene validación y la firma nombra las validaciones que deja de exigir (#59)", async (t) => {
+  const data = await fixture({ extra: [INTEGRATION_ROTA] }); t.after(data.cleanup);
+  const { plan } = await buildQualityPlan({ project: data.root, id: ID, base: data.base });
+  assert.equal(plan.status, "READY");
+  assert.ok(plan.required.some((entry) => entry.id === "integration-1"));
+
+  let pregunta = "";
+  const firmada = await ownerWaive({ project: data.root, id: ID, category: "integration", reason: MOTIVO,
+    askPassphrase: async (prompt) => { pregunta = prompt; return PASSPHRASE; } });
+  assert.match(pregunta, /Eximir integration del Quality Plan de UNIT-EXCEPCION .* Deja de exigir integration-1 para este candidato/);
+  const grant = verifyAuthorityGrant(JSON.parse(await readFile(join(data.root, firmada.path), "utf8")), await ownerAuthority(data.root));
+  assert.equal(grant.category, "integration");
+  assert.deepEqual(grant.validations, ["integration-1"]);
+  await assert.rejects(ownerWaive({ project: data.root, id: ID, category: "e2e", reason: MOTIVO, askPassphrase: async () => PASSPHRASE }),
+    /WAIVER-CATEGORY-NOT-REQUIRED/);
 });
 
 test("owner:waive rechaza un Quality Plan persistido que no conserva su hash (#57)", async (t) => {

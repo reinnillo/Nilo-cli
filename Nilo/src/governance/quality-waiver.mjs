@@ -28,6 +28,23 @@ export function waiversDirectory(root) {
   return join(harnessPaths(root).runtime, "quality", "waivers");
 }
 
+/**
+ * Las categorías que el propietario puede eximir: las que el plan exige, falte
+ * su validación o la tenga (#59). Una validación que no puede pasar en el
+ * entorno del candidato deja la categoría tan sin evidencia como la que falta.
+ * `quality:plan` y `owner:waive` responden con esta misma regla.
+ */
+export function waivableCategories({ required_categories: categories = [], required = [], waived_categories: waived = [] }) {
+  return [...new Set([...categories, ...required.map((entry) => entry.category), ...waived.map((entry) => entry.category)])].sort();
+}
+
+/** Las validaciones requeridas que una excepción de `category` deja de exigir. */
+function waivedValidations(plan, category) {
+  const already = (plan.waived_categories ?? []).find((entry) => entry.category === category)?.validations ?? [];
+  const required = (plan.required ?? []).filter((entry) => entry.category === category).map((entry) => entry.id);
+  return [...new Set([...already, ...required])].sort();
+}
+
 /** El plan persistido, íntegro y de un candidato que existe en su repo de diff. */
 async function waivablePlan(root, id) {
   const path = qualityPlanPath(root, id);
@@ -55,10 +72,10 @@ export async function buildQualityWaiver({ project = ".", id, category, reason, 
   }
   const root = await resolveProject(project);
   const plan = await waivablePlan(root, id);
-  const missing = plan.missing_required_categories ?? [];
-  if (plan.status !== "CONFIGURATION_REQUIRED" || !missing.includes(category)) {
-    throw new Error(`WAIVER-CATEGORY-NOT-MISSING: el Quality Plan de ${id} está en ${plan.status} y no le falta ${category} `
-      + `(faltan: ${missing.join(", ") || "ninguna"}); sólo se exime una categoría obligatoria que no tiene validación`);
+  const waivable = waivableCategories(plan);
+  if (!waivable.includes(category)) {
+    throw new Error(`WAIVER-CATEGORY-NOT-REQUIRED: el Quality Plan de ${id} no exige ${category} `
+      + `(exige: ${waivable.join(", ") || "ninguna"}); sólo se exime una categoría que el plan exige`);
   }
   const entry = (plan.remediation?.missing_categories ?? []).find((value) => value.category === category);
   const profile = await loadOwnerProfile(root);
@@ -67,6 +84,8 @@ export async function buildQualityWaiver({ project = ".", id, category, reason, 
     id: randomUUID(), issuer: WAIVER_ISSUER, authentication: "passphrase", signed_by: profile.effective.id ?? null,
     work_item_id: id, category, reason,
     required_by: entry?.required_by ?? [], triggering_paths: entry?.triggering_paths ?? [],
+    // Lo que deja de exigirse, tal como lo vio quien firma (#59).
+    validations: waivedValidations(plan, category),
     base_sha: plan.base_sha, candidate_head: plan.head, candidate_sha256: sha256(plan.head),
     not_before: new Date(now - 5_000).toISOString(), expires_at: new Date(now + expiresInSeconds * 1000).toISOString(),
   };
@@ -81,7 +100,8 @@ export async function buildQualityWaiver({ project = ".", id, category, reason, 
 export async function ownerWaive({ project = ".", id, category, reason, expiresInSeconds = DEFAULT_EXPIRY, askPassphrase = ttyPassphrase } = {}) {
   const { root, plan, waiver } = await buildQualityWaiver({ project, id, category, reason, expiresInSeconds });
   const why = waiver.required_by.map((entry) => entry.reason).join("; ") || "requerida por el plan";
-  const summary = `Eximir ${category} del Quality Plan de ${id} en el candidato ${plan.head.commit_sha.slice(0, 12)} (${why}).`;
+  const dropped = waiver.validations.length ? ` Deja de exigir ${waiver.validations.join(", ")} para este candidato.` : "";
+  const summary = `Eximir ${category} del Quality Plan de ${id} en el candidato ${plan.head.commit_sha.slice(0, 12)} (${why}).${dropped}`;
   const envelope = await signOwnerGrant({ project: root, grant: waiver, askPassphrase: (prompt) => askPassphrase(`${summary}\n${prompt}`) });
   verifyAuthorityGrant(envelope, await ownerAuthority(root));
   const path = join(waiversDirectory(root), `${waiver.id}.json`);
