@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { candidate, workingTreePaths } from "#core/git";
+import { candidate, changedPaths, isAncestor, workingTreePaths } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { listClaims } from "#work/claims";
+import { pathMatchesPattern } from "#execution/code-unit";
 import { operationScope } from "#execution/execution-policy";
 import { approveQualityExecution, operationFromCommand, unitScopePaths } from "#execution/execution";
 import { gitBinding } from "#execution/candidate-binding";
@@ -41,19 +42,32 @@ async function candidateBase(root, id) {
   return { base, committed: Boolean(base), reason: base ? null : "BASE-UNKNOWN" };
 }
 
+/** Si todo lo commiteado desde `commit` cae fuera del write_set: commits de otras units, no del candidato. */
+async function onlyForeignCommitsSince(root, id, commit) {
+  const { item } = await getWorkItem(root, id);
+  const writeSet = item.write_set ?? [];
+  if (!writeSet.length || !isAncestor(root, commit, "HEAD")) return false;
+  return changedPaths(root, commit, "HEAD").every(({ path }) => !writeSet.some((pattern) => pathMatchesPattern(path, pattern)));
+}
+
 /**
  * El Quality Plan persistido, si es READY y mide el candidato actual: es el que
  * ejecutará `quality:run`, así que la firma cubre los mismos hashes. Tras una
  * ronda sin cambios el run registra HEAD como base y el plan reconstruido no
  * tenía diff; el que se hizo con la base real se ignoraba (#56).
+ *
+ * Si otra unit mergeó encima sin tocar la unit, el candidato sigue siendo el
+ * `head` del plan (`displaced`): reconstruirlo sobre HEAD mediría esos commits.
  */
 async function currentPlan(root, id) {
   const path = join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
   const plan = (await exists(path)) ? await readJson(path).catch(() => null) : null;
-  if (plan?.work_item_id !== id || plan.status !== "READY" || !plan.head) return null;
+  if (plan?.work_item_id !== id || !plan.head) return null;
+  const diffRoot = plan.diff_project?.root ?? root;
   let head;
-  try { head = candidate(plan.diff_project?.root ?? root, "HEAD"); } catch { return null; }
-  return sha256(plan.head) === sha256(head) ? { path, plan } : null;
+  try { head = candidate(diffRoot, "HEAD"); } catch { return null; }
+  if (sha256(plan.head) === sha256(head)) return plan.status === "READY" ? { path, plan } : null;
+  return diffRoot === root && await onlyForeignCommitsSince(root, id, plan.head.commit_sha) ? { path, plan, displaced: true } : null;
 }
 
 async function signedOperations(root, item, claim) {
@@ -66,9 +80,14 @@ async function signedOperations(root, item, claim) {
   let plan = null;
   let planError = null;
   if (committed) {
+    const persisted = await currentPlan(root, item.id);
+    if (persisted?.displaced) {
+      return { operations, validations_covered: false, quality_plan_status: "CANDIDATE-NOT-HEAD", quality_plan_error: null,
+        base: persisted.plan.base_sha, candidate_head: persisted.plan.head.commit_sha };
+    }
     // El motivo de un plan que no se pudo construir va a la salida: tragarlo
     // dejaba la firma acotada a la aceptación sin decir por qué (#56).
-    plan = await currentPlan(root, item.id)
+    plan = persisted
       ?? await buildQualityPlan({ project: root, id: item.id, base }).catch((error) => { planError = error.message; return null; });
     if (plan?.plan.status === "READY") {
       const preview = await approveQualityExecution({ project: root, qualityPlan: relative(root, plan.path).replaceAll("\\", "/"),
@@ -81,8 +100,13 @@ async function signedOperations(root, item, claim) {
 }
 
 /** Por qué la firma cubre sólo la aceptación y qué la amplía, según la causa. */
-function coverageNote(id, status, error, base) {
+function coverageNote(id, status, error, base, candidateHead) {
   const accepts = "la firma cubre la aceptación";
+  if (status === "CANDIDATE-NOT-HEAD") {
+    return `el candidato (${candidateHead}) ya no es HEAD: encima hay commits de otras units, y un plan sobre HEAD los mediría: ${accepts}. `
+      + `Aísla el candidato sin mover HEAD (nilo candidate:isolate --head ${candidateHead} --apply), genera allí su plan `
+      + `(nilo quality:plan --project RUTA --id ${id} --base ${base}) y vuelve a firmar con --project RUTA`;
+  }
   if (status === "CANDIDATE-UNCOMMITTED") return `el candidato tiene cambios sin commitear: ${accepts}; para certificar, commitea el candidato y vuelve a firmar`;
   const replan = `nilo quality:plan --id ${id} --base SHA`;
   if (status === "BASE-UNKNOWN" || status === "PLAN-FAILED") {
@@ -104,7 +128,7 @@ export async function buildOwnerGrant({ project = ".", id, expiresInSeconds = 36
     throw new Error(`OWNER-SIGN-CLAIM-REQUIRED: la firma se liga al actor con el claim vivo de ${id}; que el auditor la reclame primero `
       + `(nilo claim --id ${id} --owner AGENT_ID --role auditor)`);
   }
-  const { operations, validations_covered, quality_plan_status, quality_plan_error, base } = await signedOperations(root, item, claim);
+  const { operations, validations_covered, quality_plan_status, quality_plan_error, base, candidate_head } = await signedOperations(root, item, claim);
   if (!operations.length) throw new Error(`OWNER-SIGN-NOTHING-TO-SIGN: ${id} no declara comando de aceptación`);
   const profile = await loadOwnerProfile(root);
   const now = Date.now();
@@ -122,7 +146,7 @@ export async function buildOwnerGrant({ project = ".", id, expiresInSeconds = 36
     not_before: new Date(now - 5_000).toISOString(), expires_at: new Date(now + expiresInSeconds * 1000).toISOString(),
     single_use: false,
   };
-  return { root, item, grant, validations_covered, quality_plan_status, quality_plan_error, base };
+  return { root, item, grant, validations_covered, quality_plan_status, quality_plan_error, base, candidate_head };
 }
 
 /**
@@ -130,7 +154,7 @@ export async function buildOwnerGrant({ project = ".", id, expiresInSeconds = 36
  * es el canal de las pruebas y la CLI no lo expone.
  */
 export async function ownerSign({ project = ".", id, expiresInSeconds = 3600, withoutRunner = false, askPassphrase = ttyPassphrase } = {}) {
-  const { root, item, grant, validations_covered, quality_plan_status, quality_plan_error, base } = await buildOwnerGrant({ project, id, expiresInSeconds, withoutRunner });
+  const { root, item, grant, validations_covered, quality_plan_status, quality_plan_error, base, candidate_head } = await buildOwnerGrant({ project, id, expiresInSeconds, withoutRunner });
   const envelope = await signOwnerGrant({ project: root, grant, askPassphrase });
   verifyAuthorityGrant(envelope, await ownerAuthority(root));
   const path = join(grantsDirectory(root), `${grant.id}.json`);
@@ -148,7 +172,8 @@ export async function ownerSign({ project = ".", id, expiresInSeconds = 3600, wi
       + `necesita salir de él (p. ej. Docker real), firma con ! nilo owner:sign --id ${id} --without-runner` } : {}),
     enforcement: { network_enforced: false, isolation_verified: false, status: "UNVERIFIED" },
     ...(quality_plan_error ? { quality_plan_error } : {}),
-    ...(validations_covered ? {} : { note: coverageNote(id, quality_plan_status, quality_plan_error, base) }),
+    ...(candidate_head ? { candidate_head } : {}),
+    ...(validations_covered ? {} : { note: coverageNote(id, quality_plan_status, quality_plan_error, base, candidate_head) }),
     ...(highRisk ? { requires_accepted_limitation: {
       finding_id: ISOLATION_LIMITATION_FINDING,
       detail: `${id} es ${item.risk}: sin aislamiento, close:prepare exige además aceptar esa limitación, antes de la auditoría`,

@@ -15,6 +15,7 @@ import { auditRound, recordDeveloperRound, startCodeRun } from "#execution/code-
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildOwnerGrant, ownerSign } from "#execution/owner-grant";
 import { buildQualityPlan } from "#quality/quality";
+import { isolateCandidate } from "#quality/candidate-isolation";
 import { initOwnerKey, ownerAuthority, revokeOwnerGrant, signOwnerGrant } from "#governance/owner-signature";
 import { setOwnerProfile } from "#governance/owner-profile";
 import { acceptFindingLimitation, createFinding } from "#governance/findings";
@@ -180,6 +181,33 @@ test("tras una ronda sin cambios, owner:sign cubre el Quality Plan persistido de
   const refirmado = await ownerSign({ project: data.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
   assert.equal(refirmado.validations_covered, true, JSON.stringify(refirmado));
   assert.equal(JSON.parse(await readFile(plan.path, "utf8")).head.commit_sha, gitIn(data.root, ["rev-parse", "HEAD"]));
+});
+
+test("con commits ajenos encima del candidato, owner:sign no los mide y remite a candidate:isolate (#56)", async (t) => {
+  const data = await fixture("candidato-desplazado", { sinCambios: true }); t.after(data.cleanup);
+  await initOwnerKey({ project: data.root, apply: true, askPassphrase: conPassphrase() });
+  const plan = await buildQualityPlan({ project: data.root, id: ID, base: gitIn(data.root, ["rev-parse", "HEAD~1"]) });
+  assert.equal(plan.plan.status, "READY");
+  const candidato = plan.plan.head.commit_sha;
+  const bytes = await readFile(plan.path, "utf8");
+  // Una unit hermana mergea encima, fuera del write_set (src/**).
+  await mkdir(join(data.root, "docs"), { recursive: true });
+  await writeFile(join(data.root, "docs", "hermana.md"), "# Otra unit\n", "utf8");
+  gitIn(data.root, ["add", "docs/hermana.md"]); gitIn(data.root, ["commit", "-m", "unit hermana"]);
+
+  const firmado = await ownerSign({ project: data.root, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
+  assert.equal(firmado.validations_covered, false);
+  assert.equal(firmado.quality_plan_status, "CANDIDATE-NOT-HEAD");
+  assert.equal(firmado.candidate_head, candidato);
+  assert.ok(firmado.note.includes(`nilo candidate:isolate --head ${candidato} --apply`), firmado.note);
+  assert.ok(firmado.note.includes(`nilo quality:plan --project RUTA --id ${ID} --base ${plan.plan.base_sha}`), firmado.note);
+  assert.equal(await readFile(plan.path, "utf8"), bytes, "no reconstruye el plan sobre los commits de la hermana");
+
+  const aislado = await isolateCandidate({ project: data.root, head: candidato, apply: true });
+  await buildQualityPlan({ project: aislado.path, id: ID, base: plan.plan.base_sha });
+  const enAislado = await ownerSign({ project: aislado.path, id: ID, withoutRunner: true, askPassphrase: conPassphrase() });
+  assert.equal(enAislado.validations_covered, true, JSON.stringify(enAislado));
+  assert.equal(enAislado.quality_plan_status, "READY");
 });
 
 test("si la firma no cubre las validaciones, dice por qué y cómo cubrirlas (#56)", async (t) => {
