@@ -9,7 +9,7 @@ import { addWorkItem, getWorkItem } from "#work/work-items";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, delegationLaunchContract, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
-import { SUBAGENT_MARKER, subagentGuardLine } from "#agents/roles";
+import { PROVIDER_IDS, SUBAGENT_MARKER, subagentGuardLine } from "#agents/roles";
 import { syncClaudeAdapter } from "#knowledge/knowledge";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { validateProject } from "#validation/validate";
@@ -52,6 +52,32 @@ test("supports_subagents se deriva del proveedor y --without-subagents lo niega"
   await assert.rejects(start("cap-both", "claude", { supportsSubagents: true, withoutSubagents: true }),
     /no puede mezclar supports-subagents y without-subagents/);
   assert.match(await readFile(join(data.root, "CLAUDE.md"), "utf8"), /--without-subagents/);
+});
+
+test("un proveedor sin perfil se declara al abrir la sesión y al delegar, con los ids que sí tienen lanzador (#61)", async (t) => {
+  const data = await fixture("session-provider"); t.after(data.cleanup);
+  await work(data.root, "WORK-001");
+  const start = (sessionId, provider) => startAgentSession({ project: data.root, provider, sessionId });
+  const codes = (session) => session.blockers.map((entry) => entry.code);
+  for (const provider of ["claude-code", "gemini", "mi-runtime"]) {
+    const session = await start(`sin-perfil-${provider}`, provider);
+    assert.equal(session.supports_subagents, false);
+    const blocker = session.blockers.find((entry) => entry.code === "PROVIDER-WITHOUT-PROFILE");
+    assert.ok(blocker, `${provider} abre la sesión sin avisar`);
+    for (const known of PROVIDER_IDS) assert.match(blocker.detail, new RegExp(`\\b${known}\\b`));
+    assert.match(blocker.detail, new RegExp(`provider=${provider}`));
+    assert.match(blocker.detail, /subagentes/);
+    assert.match(blocker.detail, /modelo/);
+    assert.match(blocker.command, /^nilo session:start --provider claude\|codex /);
+  }
+  for (const provider of [...PROVIDER_IDS, "generic"]) {
+    assert.ok(!codes(await start(`con-perfil-${provider}`, provider)).includes("PROVIDER-WITHOUT-PROFILE"), provider);
+  }
+  const error = await createDelegation({ project: data.root, sessionId: "sin-perfil-claude-code", id: "WORK-001", role: "developer",
+    agentId: "dev-sin-perfil", objective: "Implementar el cambio solicitado" }).catch((failure) => failure);
+  assert.match(error.message, /DELEGATION-BLOCKED provider=claude-code/);
+  // Una sola alternativa con los ids que existen: el error no elige uno por parecido.
+  assert.ok(error.message.includes(`\`nilo session:start --provider ${PROVIDER_IDS.join("|")} --work-item-id WORK-001\``), error.message);
 });
 
 test("orchestrator registra una delegación real y su resultado", async (t) => {

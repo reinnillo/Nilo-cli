@@ -104,9 +104,31 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   return {
     ...session,
     // Lo que va a bloquear un commit o un push se dice al abrir la sesión, no al chocar.
-    blockers: await gitIdentityBlockers(root),
+    blockers: [...providerBlockers(provider, sessionTarget(session.work_item_id, planningContext)), ...await gitIdentityBlockers(root)],
     acknowledgement: `HARNESS-READY project=${root} mode=${session.knowledge_mode} role=orchestrator unit=${session.work_item_id ?? "none"} status=${session.work_item_status ?? "READY"} risk=${session.risk ?? "none"} conflicts=${session.conflicts} runtime=${session.status}`,
   };
+}
+
+/** Los flags con los que se reabre la misma sesión: su unit o su contexto de planificación. */
+function sessionTarget(unit, planningContext) {
+  return unit ? `--work-item-id ${unit}` : planningContext !== undefined ? `--planning-context ${planningContext}` : "";
+}
+
+/**
+ * `--provider` nombra la familia del runtime, no la superficie: `claude` vale
+ * para Claude Code, la app de escritorio o el IDE. Un id sin perfil se acepta
+ * a propósito (runtimes genéricos), pero deja la sesión sin lanzador ni
+ * modelos, y hasta #61 nada lo decía: un agente en Claude Code escribía
+ * `claude-code` y lo descubría al delegar. No se adivina el id por el nombre;
+ * se dice cuáles existen.
+ */
+function providerBlockers(provider, target) {
+  if (PROVIDER_IDS.includes(provider) || provider === "generic") return [];
+  return [{ code: "PROVIDER-WITHOUT-PROFILE",
+    detail: `provider=${provider} no tiene perfil en Nilo: esta sesión no crea subagentes y los roles no tienen modelo. `
+      + `--provider nombra la familia del runtime, no la superficie: ${PROVIDER_IDS.join(" y ")} valen en cualquier terminal, app o IDE `
+      + "de su familia. Si tu runtime es uno de ellos, reabre la sesión con ese id; si no, declara --provider generic.",
+    command: `nilo session:start --provider ${PROVIDER_IDS.join("|")} ${target}`.trim() }];
 }
 
 export async function listAgentSessions(project = ".") {
@@ -288,11 +310,16 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
 function delegationBlocked(session, { id, planningContext }) {
   const prefix = `DELEGATION-BLOCKED provider=${session.provider} capability=subagents`;
   const launcher = delegationLaunchContract({ provider: session.provider }).launcher;
-  const unit = session.work_item_id ?? id;
-  const target = unit ? `--work-item-id ${unit}` : `--planning-context ${session.planning_context ?? planningContext}`;
+  const target = sessionTarget(session.work_item_id ?? id, session.planning_context ?? planningContext);
+  const reopen = (provider) => `\`${`nilo session:start --provider ${provider} ${target}`.trim()}\``;
+  // `generic` es la declaración honesta de un runtime sin lanzador; un id sin
+  // perfil puede ser la superficie de una familia que sí lo tiene (#61).
+  const runtime = session.provider === "generic" ? "; hace falta un runtime que los cree"
+    : `. Si tu runtime es de la familia ${PROVIDER_IDS.join(" o ")}, en cualquier superficie, abre otra sesión con `
+      + `${reopen(PROVIDER_IDS.join("|"))} y delega desde ella; si no, hace falta un runtime que los cree`;
   const message = launcher
-    ? `${prefix}: esta sesión se abrió sin subagentes y ${session.provider} los crea con ${launcher}. Si tu runtime expone ${launcher}, la declaración está mal: abre otra sesión con \`nilo session:start --provider ${session.provider} ${target}\` y delega desde ella. No es una decisión del propietario.`
-    : `${prefix}: ${session.provider} no tiene lanzador de subagentes; hace falta un runtime que los cree. Informa el bloqueo en una línea: no es una decisión del propietario.`;
+    ? `${prefix}: esta sesión se abrió sin subagentes y ${session.provider} los crea con ${launcher}. Si tu runtime expone ${launcher}, la declaración está mal: abre otra sesión con ${reopen(session.provider)} y delega desde ella. No es una decisión del propietario.`
+    : `${prefix}: ${session.provider} no tiene lanzador de subagentes${runtime}. Informa el bloqueo en una línea: no es una decisión del propietario.`;
   return Object.assign(new Error(message), { code: "DELEGATION-BLOCKED" });
 }
 
