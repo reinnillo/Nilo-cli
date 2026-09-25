@@ -90,6 +90,8 @@ function scopedAlternative(executable, enforcement, writeSet) {
 function writableRemedy(path, image, enforcement) {
   // Un scratch o una copia efímera ya montados no se arreglan declarándolos
   // otra vez: si aun así no se puede escribir, son los permisos del runner.
+  // Son las rutas de esas clases en el modelo de montaje de la invocación
+  // (`containerMounts`, execution.mjs), no una relectura de sus argumentos.
   const mounted = [...(enforcement.scratch_paths ?? []), ...(enforcement.ephemeral_paths ?? [])].find((parent) => within(path, parent));
   if (mounted) {
     return { remedy: "runner-permissions", path: posix.relative(WORKSPACE, mounted), command: null,

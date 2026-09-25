@@ -328,22 +328,68 @@ function externalMountAuthorization(config, root, cwd) {
 }
 
 /**
- * El workspace y sus copias efímeras (W4). Una copia se monta read-write en su
- * ruta y, encima, en sólo lectura lo que se dejó fuera de ella (node_modules,
- * .git, .Nilo): se ve como en el host y no se puede escribir. Si la copia es la
- * del proyecto entero (`.`), sustituye al bind de sólo lectura de /workspace.
+ * Modelo de montaje del contenedor (5.18.0, K1).
+ *
+ * Cada ruta que ve el contenedor tiene una clase, y cada clase una sola
+ * traducción a argumentos de `docker` con su garantía de escritura para
+ * `runner.user`. Antes cada clase lo resolvía a su manera en un sitio distinto,
+ * y cada una falló en producción por separado (#42, #45, #47, #48, #49, #53):
+ *
+ *   - `workspace`: el candidato, en sólo lectura. Nadie escribe.
+ *   - `ephemeral`: una copia del candidato fuera del proyecto, escribible (W4).
+ *     `prepareEphemeral` la abre a `a+rwX` antes de montarla (#47), y la limpieza
+ *     reclama con el mismo uid lo que el contenedor creó (#53).
+ *   - `excluded`: lo que la copia deja fuera (node_modules, .git, .Nilo),
+ *     montado del original en sólo lectura encima de ella.
+ *   - `external`: un montaje declarado en `extra_mounts`, con su modo. La
+ *     escritura depende de los permisos del host: Nilo no los cambia.
+ *   - `tmp`: /tmp en memoria, sin ejecución.
+ *   - `scratch`: cachés de herramientas en un tmpfs (W3). El `mode=1777` va al
+ *     final: si el punto de montaje existe, runc antepone el modo del directorio
+ *     del host (0755, dueño root en el tmpfs) y un `runner.user` no-root fallaba
+ *     con EACCES (#48). El último `mode=` gana.
  */
-function ephemeralMountArgs(workspace, ephemeral) {
+
+function mountArgs(mount, runner) {
+  switch (mount.class) {
+    case "workspace":
+    case "excluded":
+      return ["--mount", `type=bind,src=${mount.source},dst=${mount.destination},readonly`];
+    case "ephemeral":
+      return ["--mount", `type=bind,src=${mount.source},dst=${mount.destination}`];
+    case "external":
+      return ["--mount", `type=bind,src=${mount.source},dst=${mount.destination}${mount.read_only ? ",readonly" : ""}`];
+    case "tmp":
+      return ["--tmpfs", `${mount.destination}:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`];
+    case "scratch":
+      return ["--tmpfs", `${mount.destination}:rw,nosuid,size=${runner.tmpfs_mb}m,mode=1777`];
+    default:
+      throw new Error(`DOCKER-MOUNT-CLASS-UNKNOWN: ${mount.class}`);
+  }
+}
+
+/**
+ * Las rutas del contenedor de una ejecución, en el orden en que se montan. Una
+ * copia efímera se monta en su ruta y, encima, lo que se dejó fuera de ella; si
+ * es la del proyecto entero (`.`), sustituye al workspace de sólo lectura.
+ */
+function containerMounts(workspace, { ephemeral = [], external = [], scratch = [] }) {
   const whole = ephemeral.find((entry) => entry.path === ".");
-  const args = ["--mount", whole ? `type=bind,src=${whole.source},dst=/workspace` : `type=bind,src=${workspace},dst=/workspace,readonly`];
+  const mounts = [whole ? { class: "ephemeral", source: whole.source, destination: "/workspace" }
+    : { class: "workspace", source: workspace, destination: "/workspace" }];
   for (const entry of [...ephemeral].sort((left, right) => left.path.localeCompare(right.path))) {
     const destination = entry.path === "." ? "/workspace" : `/workspace/${entry.path}`;
-    if (entry.path !== ".") args.push("--mount", `type=bind,src=${entry.source},dst=${destination}`);
+    if (entry.path !== ".") mounts.push({ class: "ephemeral", source: entry.source, destination });
     for (const excluded of entry.excluded) {
-      args.push("--mount", `type=bind,src=${join(entry.original, excluded)},dst=${destination}/${excluded},readonly`);
+      mounts.push({ class: "excluded", source: join(entry.original, excluded), destination: `${destination}/${excluded}` });
     }
   }
-  return args;
+  for (const mount of external) {
+    mounts.push({ class: "external", source: mount.host, destination: mount.destination, read_only: mount.read_only });
+  }
+  mounts.push({ class: "tmp", destination: "/tmp" });
+  for (const path of scratch) mounts.push({ class: "scratch", destination: `/workspace/${path}` });
+  return mounts;
 }
 
 // `workspaceRoot` is the candidate that Docker runs. `mountRoot` is the
@@ -356,17 +402,14 @@ export function buildDockerInvocation(config, operation, workspaceRoot, mountRoo
   const containerCwd = operationContainerCwd(operation, workspace, mounts);
   const service = operation.test_service;
   const serviceArgs = service ? ["--env", `PGHOST=${service.host}`, "--env", `PGPORT=${service.port}`, "--env", `PGUSER=${service.credentials.PGUSER}`, "--env", `PGPASSWORD=${service.credentials.PGPASSWORD}`, "--env", `PGDATABASE=${service.credentials.PGDATABASE}`] : [];
+  const container = containerMounts(workspace, { ephemeral, external: mounts, scratch });
+  const binds = container.filter((mount) => !["tmp", "scratch"].includes(mount.class));
+  const tmpfs = container.filter((mount) => ["tmp", "scratch"].includes(mount.class));
   const args = ["run", "--rm", "--network", service ? service.network : "none", "--read-only", "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges", "--pids-limit", String(runner.pids),
     "--memory", `${runner.memory_mb}m`, "--cpus", String(runner.cpus), "--user", runner.user,
-    ...ephemeralMountArgs(workspace, ephemeral),
-    ...mounts.flatMap((mount) => ["--mount", `type=bind,src=${mount.host},dst=${mount.destination}${mount.read_only ? ",readonly" : ""}`]), ...serviceArgs,
-    "--tmpfs", `/tmp:rw,noexec,nosuid,size=${runner.tmpfs_mb}m`,
-    // Cachés de herramientas (W3): memoria del contenedor, nunca el host. El
-    // modo va explícito y al final: si el punto de montaje existe, runc antepone
-    // el modo del directorio del host (0755, dueño root en el tmpfs) y el
-    // runner.user no-root fallaba con EACCES (#48). El último mode= gana.
-    ...scratch.flatMap((path) => ["--tmpfs", `/workspace/${path}:rw,nosuid,size=${runner.tmpfs_mb}m,mode=1777`]),
+    ...binds.flatMap((mount) => mountArgs(mount, runner)), ...serviceArgs,
+    ...tmpfs.flatMap((mount) => mountArgs(mount, runner)),
     "--workdir", containerCwd,
     // El executable declarado va como entrypoint: con él tras la imagen, el
     // ENTRYPOINT de ésta lo interpretaba (`node:*` convertía `bun run test` en
@@ -374,7 +417,7 @@ export function buildDockerInvocation(config, operation, workspaceRoot, mountRoo
     // del candidato. Así Docker ejecuta exactamente lo declarado o dice que no existe.
     "--entrypoint", containerExecutable(operation),
     runner.image, ...operation.args];
-  return { executable: runner.executable, args, cwd: workspace, shell: false, image: runner.image,
+  return { executable: runner.executable, args, cwd: workspace, shell: false, image: runner.image, mounts: container,
     limits: { cpus: runner.cpus, memory_mb: runner.memory_mb, pids: runner.pids, tmpfs_mb: runner.tmpfs_mb } };
 }
 
@@ -640,7 +683,7 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
   function reclaimArgs(source) {
     return ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges", "--user", runner.user, "--entrypoint", "sh",
-      "--mount", `type=bind,src=${source},dst=/nilo-ephemeral`, runner.image,
+      ...mountArgs({ class: "ephemeral", source, destination: "/nilo-ephemeral" }, runner), runner.image,
       "-c", "chmod -R a+rwX /nilo-ephemeral 2>/dev/null; exit 0"];
   }
 
@@ -695,14 +738,15 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
       throw new Error(`DOCKER-RUN-MUTATED-CANDIDATE: el candidato cambió durante la ejecución en Docker (${bindingDrift(workspaceRoot, before)}); `
         + "la evidencia no se firma. Repite la ejecución sin tocar el árbol de trabajo mientras corre.");
     }
-    const mounts = mountsOf(invocation.args);
-    const tmpfs = invocation.args.flatMap((flag, index) => flag === "--tmpfs" ? [invocation.args[index + 1].split(":")[0]] : []);
+    // Lo que se montó y con qué clase lo dice el modelo de la invocación, no una relectura de sus argumentos.
+    const inWorkspace = (className) => invocation.mounts.filter((mount) => mount.class === className && underWorkspace(mount.destination))
+      .map((mount) => mount.destination);
     return { ...result, enforcement: { runner: "docker", verified_local_image: true, image: runner.image,
       image_scope: runner.image_scope ?? null, image_id: imageId, capabilities: observed, network: "none", shell: false, entrypoint_overridden: true, rootfs_read_only: true,
       // Lo que esta invocación hizo, no un valor fijo.
-      workspace_read_only: mounts.find((mount) => mount.dst === "/workspace")?.readonly === true,
-      scratch_paths: tmpfs.filter(underWorkspace), scratch_skipped: scratch.skipped,
-      ephemeral_paths: mounts.filter((mount) => underWorkspace(mount.dst) && isEphemeralSource(mount.src)).map((mount) => mount.dst),
+      workspace_read_only: invocation.mounts.find((mount) => mount.destination === "/workspace")?.class === "workspace",
+      scratch_paths: inWorkspace("scratch"), scratch_skipped: scratch.skipped,
+      ephemeral_paths: inWorkspace("ephemeral"),
       cap_drop_all: true, no_new_privileges: true, user: runner.user, cwd: invocation.args[invocation.args.indexOf("--workdir") + 1],
       limits: invocation.limits, invocation_sha256: sha256({ executable: invocation.executable, args: invocation.args }) } };
   }
