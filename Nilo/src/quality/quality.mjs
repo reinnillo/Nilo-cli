@@ -238,8 +238,9 @@ export function isValidationProposal(objective, category) {
 function ownerPathFor(id, category, paths, declareWith) {
   return [
     { step: "propose", actor: "architect",
+      // Con la decisión de skill que delegation:add exige: sin ella el paso fallaba al ejecutarlo (5.18.0, L1).
       command: `nilo delegation:add --session-id ID --id ${id} --role architect --agent-id ID `
-        + `--objective "${validationProposalObjective(category, paths)}"` },
+        + `--objective "${validationProposalObjective(category, paths)}" --skill-decision none --skill-reason TEXT` },
     { step: "decide", actor: "owner",
       command: `nilo await:owner --id ${id} --claim-id UUID --owner OWNER `
         + `--question "¿Apruebas la validación ${category} que propone el architect (comando, infraestructura, fixtures y límites)?"` },

@@ -193,13 +193,13 @@ Uso:
       ejecutando acceptance.test_command.
     Perfil de ejecucion (obligatorio con --kind code): el arnes deriva archivos, modulos, comando y ruta del
     code_unit; el planner declara solo lo semantico, con justificacion.
-    --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false
-    --profile-justification TEXT
+    [--deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false]
+    [--profile-justification TEXT]
       Rutina (execution) solo si el codigo es acotado (<= 3 archivos, un modulo), su aceptacion es un comando,
       la ambiguedad es baja y no depende de arquitectura; cualquier otra senal sube a control.
     [--accept TEXT] [--test COMMAND]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
-    [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
+    [--surface NAME] [--rollback TEXT] [--safe-test COMMAND] [--human-gate TEXT]
   nilo work:list [--project PATH]
   nilo work:place --id ID --initiative ID --phase ID [--phase-title TEXT] --session ID [--session-title TEXT]
     --block ID [--block-title TEXT] --agent-id ID --claim-id UUID --delegation-id UUID --apply
@@ -241,6 +241,7 @@ Uso:
     Registra lo que el propietario decidio y reanuda el trabajo. La decision se
     conserva en la unit: es la prueba de por que el trabajo siguio por donde siguio.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
+    [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
     Un PASS del auditor sobre una unit que exige audit receipt (kind=code o riesgo high/critical/l5) se
     rechaza sin escribir con HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: va por audit:create o code:run:audit.
   nilo history --id ID [--project PATH]
@@ -297,7 +298,7 @@ Uso:
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
     Crea perfiles Claude en .claude/agents sólo al invocarlo explícitamente; init, upgrade y las sesiones no los crean.
-  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--without-subagents] [--work-item-id ID | --planning-context CONTEXT]
+  nilo session:start [--project PATH] --provider claude|codex|generic [--session-id ID] [--without-subagents] [--supports-subagents] [--work-item-id ID | --planning-context CONTEXT]
     claude y codex declaran subagentes por defecto; --without-subagents lo niega si el runtime no expone
     Agent o spawn_agent. generic sólo los declara con --supports-subagents.
   nilo session:list [--project PATH]
@@ -326,7 +327,7 @@ Uso:
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
   nilo storage:submit [--project PATH] --summary TEXT [--scope PROJECT|ECOSYSTEM]
     [--kind error|finding|investigation|log|incident|idea|observation] [--risk L1-L5]
-    [--source-kind KIND] [--source-reference REF] [--evidence PATH]
+    [--source-kind KIND] [--source-reference REF] [--evidence PATH] [--observed-at ISO]
   nilo storage:run [--project PATH]
   nilo storage:watch [--project PATH] [--interval-seconds N] [--max-runs N]
   nilo storage:list [--project PATH] [--status STATUS]
@@ -346,7 +347,7 @@ Uso:
     Comenta en un informe propio: otra solución, un workaround, evidencia nueva o una respuesta al mantenedor.
   nilo execution:plan --work-item-id ID --command COMMAND --claim-id UUID --owner OWNER [--cwd PATH]
     [--network deny|loopback|allowlist|unrestricted] [--execution-class local|operational|sensitive|release]
-    [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432]
+    [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432] [--env-allow NAME]
     (--expires-in vale 900 por defecto y acota tambien la approval: si la aprueba
      una persona, planifica con margen suficiente para su respuesta)
   nilo execution:approve --proposal PATH [--approved-by OWNER] [--allow-unrestricted-network]
@@ -609,7 +610,8 @@ function parseArgs(args) {
     else if (arg === "--repo") options.repo = args[++index];
     else if (arg === "--cwd") options.cwd = args[++index];
     else if (arg === "--network") options.networkPolicy = args[++index];
-    else if (arg === "--network-allow") options.networkAllowlist.push(args[++index]);
+    // --network-allowlist es el que documentan la ayuda y el README; --network-allow, el nombre anterior.
+    else if (arg === "--network-allowlist" || arg === "--network-allow") options.networkAllowlist.push(args[++index]);
     else if (arg === "--env-allow") options.environmentAllowlist.push(args[++index]);
     else if (arg === "--extra-mount") {
       const value = args[++index] ?? "";
@@ -628,16 +630,52 @@ function parseArgs(args) {
   return { command, options };
 }
 
+// Lo que puede aparecer en una línea de sintaxis: un flag, un marcador
+// (`PATH`, `CONTADOR=N`, `a|b`, `postgres:5432`) o el valor de un flag.
+const SYNTAX_TOKENS = [/^--[a-z0-9-]+$/, /^[A-Z0-9_:=.,/|<>-]+$/, /^[a-z0-9._-]+(\|[a-z0-9._-]+)+$/, /^[a-z0-9]+:[0-9]+$/];
+
 /**
- * Contrato de cada comando, leído de su línea de uso en la ayuda: lo que va
- * entre corchetes es opcional, `(--a X|--b Y)` exige uno de los dos y el resto
- * de flags es obligatorio. La ayuda es la fuente, así que un comando que `next`
+ * ¿Continúa esta línea la sintaxis del comando de arriba? Sólo si empieza por un
+ * flag y cada palabra es un flag, un marcador o el valor del flag que la precede;
+ * una frase que empieza por un flag (`--model debe coincidir...`) es prosa.
+ */
+function usageContinuation(line) {
+  if (!/^ {4}[[(]?--/.test(line)) return false;
+  const tokens = line.trim().replace(/[[\]()]/g, " ").split(/\s+/).filter(Boolean);
+  return tokens.every((token, index) => SYNTAX_TOKENS.some((pattern) => pattern.test(token))
+    || (/^[a-z0-9-]+$/.test(token) && /^--/.test(tokens[index - 1] ?? "")));
+}
+
+/**
+ * Cada línea de uso de la ayuda con su continuación: la sintaxis de un comando
+ * sigue en las líneas indentadas que sólo traen flags. Antes se leía sólo la
+ * primera línea, y un flag documentado en la segunda (`--apply` de
+ * `execution:approve`, `--network-allowlist` de `execution:plan`) no contaba ni
+ * como obligatorio ni como conocido (5.18.0, L1).
+ */
+export function usageEntries() {
+  const entries = [];
+  let current = null;
+  for (const line of help.split("\n")) {
+    if (/^ {2}nilo [a-z]/.test(line)) {
+      const [, name, rest = ""] = /^ {2}nilo (\S+)(.*)$/.exec(line);
+      current = { name, syntax: rest };
+      entries.push(current);
+    } else if (current && usageContinuation(line)) current.syntax += ` ${line.trim()}`;
+    else if (!/^ {4}/.test(line)) current = null;
+  }
+  return entries;
+}
+
+/**
+ * Contrato de cada comando, leído de su uso en la ayuda: lo que va entre
+ * corchetes es opcional, `(--a X|--b Y)` exige uno de los dos y el resto de
+ * flags es obligatorio. La ayuda es la fuente, así que un comando que `next`
  * sugiera y la ayuda no documente también falla.
  */
 function usageContracts() {
   const contracts = new Map();
-  for (const line of help.split("\n").filter((entry) => /^ {2}nilo [a-z]/.test(entry))) {
-    const [, name, rest = ""] = /^ {2}nilo (\S+)(.*)$/.exec(line);
+  for (const { name, syntax: rest } of usageEntries()) {
     let required = rest;
     while (/\[[^[\]]*\]/.test(required)) required = required.replace(/\[[^[\]]*\]/g, " ");
     const oneOf = [...required.matchAll(/\(([^()]*)\)/g)].map((match) => [...match[1].matchAll(/--([a-z0-9-]+)/g)].map((flag) => flag[1]));
