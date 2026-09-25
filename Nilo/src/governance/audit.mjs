@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { readHistory, recordHistory } from "#work/history";
 import { auditorCertificationWindow, candidateExecution, certifyingAuditor, infrastructureDebugCompleted, readUnitCodeRun } from "#work/certification";
 import { getWorkItem } from "#work/work-items";
+import { planDiffRoot } from "#quality/candidate-plan";
 import { generateCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
 
@@ -56,7 +57,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   if (plan.work_item_id !== id) throw new Error("El quality plan pertenece a otro work-item");
   if (plan.validation_scope !== "candidate-diff-and-direct-acceptance-only") throw new Error("Quality plan sin alcance candidato formal");
   if (plan.status !== "READY") throw new Error(`Quality plan no ejecutable: ${plan.status}`);
-  const diffRoot = plan.diff_project?.root ?? root;
+  const diffRoot = planDiffRoot(plan, root);
   let qualityRun = null;
   let executionIsolation = null;
   if (plan.schema_version === "2.0.0") {
@@ -161,7 +162,7 @@ export async function verifyAuditReceipt(project = ".", receiptPath, { id, head 
       + "(se borró o se reescribió después de la auditoría); el auditor del PASS vuelve a certificar el mismo candidato");
   }
   const planValue = await exists(plan) ? await readJson(plan) : null;
-  const diffRoot = receipt.body.diff_project?.root ?? planValue?.diff_project?.root ?? root;
+  const diffRoot = receipt.body.diff_project?.root ?? planDiffRoot(planValue, root);
   const diffActual = candidate(diffRoot, head);
   if (receipt.body.diff_candidate && sha256(receipt.body.diff_candidate) !== sha256(diffActual)) errors.push("candidato del repo de diff cambió después de la auditoría");
   if (receipt.body.quality_run) {

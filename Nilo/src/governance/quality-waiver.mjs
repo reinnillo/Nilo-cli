@@ -3,7 +3,8 @@ import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { candidate } from "#core/git";
+import { qualityPlanPath } from "#quality/quality";
+import { planMatchesHead } from "#quality/candidate-plan";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
 import { ownerAuthority, signOwnerGrant, ttyPassphrase } from "#governance/owner-signature";
 import { loadOwnerProfile } from "#governance/owner-profile";
@@ -28,21 +29,18 @@ export function waiversDirectory(root) {
   return join(harnessPaths(root).runtime, "quality", "waivers");
 }
 
-function planPath(root, id) {
-  return join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
-}
-
 /** El plan persistido, íntegro y de un candidato que existe en su repo de diff. */
 async function waivablePlan(root, id) {
-  const path = planPath(root, id);
+  const path = qualityPlanPath(root, id);
   if (!(await exists(path))) {
     throw new Error(`WAIVER-PLAN-REQUIRED: ${id} no tiene Quality Plan; genéralo con nilo quality:plan --id ${id} --base SHA y vuelve a eximir`);
   }
   const plan = await readJson(path);
   const { plan_sha256: planHash, ...body } = plan;
-  let head = null;
-  try { head = candidate(plan.diff_project?.root ?? root, plan.head?.commit_sha); } catch { head = null; }
-  if (plan.work_item_id !== id || planHash !== sha256(body) || !head || sha256(head) !== sha256(plan.head)) {
+  // El candidato del plan tiene que seguir existiendo en su repo de diff; no hace falta que sea HEAD.
+  let present = false;
+  try { present = Boolean(plan.head?.commit_sha) && planMatchesHead(plan, root, plan.head.commit_sha); } catch { present = false; }
+  if (plan.work_item_id !== id || planHash !== sha256(body) || !present) {
     throw new Error(`WAIVER-PLAN-INVALID: el Quality Plan persistido de ${id} no es de esta unit, no conserva su hash o su candidato ya no existe; `
       + `vuelve a generarlo con nilo quality:plan --id ${id} --base SHA`);
   }

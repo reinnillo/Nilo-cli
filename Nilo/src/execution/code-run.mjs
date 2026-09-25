@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { buildQualityPlan } from "#quality/quality";
+import { planForCertification } from "#quality/candidate-plan";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
@@ -1224,13 +1224,6 @@ function buildEscalation(document) {
   };
 }
 
-/** De qué commit parte el candidato que juzgó el PASS: el que el plan de calidad mide hasta HEAD. */
-function certificationBase(document, entry) {
-  const diff = entry?.diff ?? entry?.developer?.diff;
-  if (diff?.mode === "commit-range" && diff.base) return diff.base;
-  return entry?.developer?.candidate?.base?.commit_sha ?? document.base_commit ?? null;
-}
-
 const relativeTo = (root, path) => path.slice(root.length + 1).replaceAll("\\", "/");
 
 /**
@@ -1257,11 +1250,10 @@ async function certifyPass({ root, id, agentId, claimId, document, entry, execut
     return pending("CERTIFICATION-CANDIDATE-UNCOMMITTED", `el candidato tiene cambios sin commitear (${uncommitted.slice(0, 5).join(", ")}): `
       + "el plan de calidad mide base..HEAD. Commitea el candidato dentro del write_set y certifica con quality:plan, quality:run y audit:create");
   }
-  const base = certificationBase(document, entry);
-  if (!base) return pending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA");
   let plan;
-  try { plan = await buildQualityPlan({ project: root, id, base }); }
+  try { plan = await planForCertification(root, id, document, entry); }
   catch (error) { return pending("CERTIFICATION-PLAN-FAILED", error.message); }
+  if (!plan.base) return pending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA");
   const planPath = relativeTo(root, plan.path);
   if (plan.plan.status !== "READY") {
     return { ...pending("QUALITY-CONFIGURATION-REQUIRED", `el Quality Plan de ${id} no es ejecutable (${plan.plan.status}): `

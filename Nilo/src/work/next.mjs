@@ -16,6 +16,7 @@ import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations } from "#agents/agents";
 import { isValidationProposal } from "#quality/quality";
+import { planMatchesHead, readUnitPlan } from "#quality/candidate-plan";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 import { gitIdentityBlockers } from "#install/git-identity";
@@ -200,13 +201,9 @@ function recoveryStep(run, unitId, claim, item) {
  * plan de esta unit y del head vigente: uno obsoleto describe otro candidato.
  */
 async function qualityGapFor(root, item) {
-  const path = join(harnessPaths(root).runtime, "quality", "plans", `${item.id}.json`);
-  if (!(await exists(path))) return null;
-  const plan = await readJson(path).catch(() => null);
-  if (plan?.status !== "CONFIGURATION_REQUIRED" || plan.work_item_id !== item.id) return null;
-  let head;
-  try { head = candidate(plan.diff_project?.root ?? root); } catch { return null; }
-  if (plan.head?.commit_sha !== head.commit_sha) return null;
+  const plan = (await readUnitPlan(root, item.id))?.plan;
+  if (plan?.status !== "CONFIGURATION_REQUIRED") return null;
+  try { if (!planMatchesHead(plan, root)) return null; } catch { return null; }
   const entry = (plan.remediation?.missing_categories ?? []).find((value) => value.owner_path?.length === 3);
   if (!entry) return null;
   const [propose, decide, register] = entry.owner_path;

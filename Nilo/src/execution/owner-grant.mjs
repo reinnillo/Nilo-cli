@@ -1,15 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { candidate, changedPaths, isAncestor, workingTreePaths } from "#core/git";
+import { sha256, writeJsonAtomic } from "#core/json";
+import { resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { listClaims } from "#work/claims";
-import { pathMatchesPattern } from "#execution/code-unit";
 import { operationScope } from "#execution/execution-policy";
 import { approveQualityExecution, operationFromCommand, unitScopePaths } from "#execution/execution";
 import { gitBinding } from "#execution/candidate-binding";
-import { buildQualityPlan } from "#quality/quality";
+import { planForSigning } from "#quality/candidate-plan";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
 import { GRANT_ISSUER, grantsDirectory, ISOLATION_LIMITATION_FINDING, ownerAuthority, signOwnerGrant, ttyPassphrase } from "#governance/owner-signature";
 import { loadOwnerProfile } from "#governance/owner-profile";
@@ -29,74 +27,22 @@ import { readHarnessConfig } from "#install/install";
 
 const HIGH_RISKS = new Set(["high", "critical", "l5"]);
 
-/** De qué commit parte el candidato del run: el mismo criterio con el que se certifica. */
-async function candidateBase(root, id) {
-  const path = join(harnessPaths(root).codeRuns, `${id}.json`);
-  const run = (await exists(path)) ? await readJson(path).catch(() => null) : null;
-  const entry = [...(run?.debug_rounds ?? []), ...(run?.rounds ?? [])].at(-1);
-  const diff = entry?.diff ?? entry?.developer?.diff;
-  const changed = diff?.changed_paths ?? [];
-  const dirty = new Set(workingTreePaths(root));
-  if (changed.some((path_) => dirty.has(path_))) return { base: null, committed: false, reason: "CANDIDATE-UNCOMMITTED" };
-  const base = diff?.mode === "commit-range" ? diff.base : entry?.developer?.candidate?.base?.commit_sha ?? run?.base_commit ?? null;
-  return { base, committed: Boolean(base), reason: base ? null : "BASE-UNKNOWN" };
-}
-
-/** Si todo lo commiteado desde `commit` cae fuera del write_set: commits de otras units, no del candidato. */
-async function onlyForeignCommitsSince(root, id, commit) {
-  const { item } = await getWorkItem(root, id);
-  const writeSet = item.write_set ?? [];
-  if (!writeSet.length || !isAncestor(root, commit, "HEAD")) return false;
-  return changedPaths(root, commit, "HEAD").every(({ path }) => !writeSet.some((pattern) => pathMatchesPattern(path, pattern)));
-}
-
-/**
- * El Quality Plan persistido, si es READY y mide el candidato actual: es el que
- * ejecutará `quality:run`, así que la firma cubre los mismos hashes. Tras una
- * ronda sin cambios el run registra HEAD como base y el plan reconstruido no
- * tenía diff; el que se hizo con la base real se ignoraba (#56).
- *
- * Si otra unit mergeó encima sin tocar la unit, el candidato sigue siendo el
- * `head` del plan (`displaced`): reconstruirlo sobre HEAD mediría esos commits.
- */
-async function currentPlan(root, id) {
-  const path = join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
-  const plan = (await exists(path)) ? await readJson(path).catch(() => null) : null;
-  if (plan?.work_item_id !== id || !plan.head) return null;
-  const diffRoot = plan.diff_project?.root ?? root;
-  let head;
-  try { head = candidate(diffRoot, "HEAD"); } catch { return null; }
-  if (sha256(plan.head) === sha256(head)) return plan.status === "READY" ? { path, plan } : null;
-  return diffRoot === root && await onlyForeignCommitsSince(root, id, plan.head.commit_sha) ? { path, plan, displaced: true } : null;
-}
-
 async function signedOperations(root, item, claim) {
   const acceptance = item.code_unit?.acceptance?.test_command ? [item.code_unit.acceptance.test_command] : (item.tests ?? []);
   const operations = [];
   for (const command of acceptance) {
     operations.push({ kind: "acceptance", command, operation: await operationFromCommand(root, "acceptance", command, { cwd: ".", network_policy: "deny" }) });
   }
-  const { base, committed, reason } = await candidateBase(root, item.id);
-  let plan = null;
-  let planError = null;
-  if (committed) {
-    const persisted = await currentPlan(root, item.id);
-    if (persisted?.displaced) {
-      return { operations, validations_covered: false, quality_plan_status: "CANDIDATE-NOT-HEAD", quality_plan_error: null,
-        base: persisted.plan.base_sha, candidate_head: persisted.plan.head.commit_sha };
-    }
-    // El motivo de un plan que no se pudo construir va a la salida: tragarlo
-    // dejaba la firma acotada a la aceptación sin decir por qué (#56).
-    plan = persisted
-      ?? await buildQualityPlan({ project: root, id: item.id, base }).catch((error) => { planError = error.message; return null; });
-    if (plan?.plan.status === "READY") {
-      const preview = await approveQualityExecution({ project: root, qualityPlan: relative(root, plan.path).replaceAll("\\", "/"),
-        claimId: claim.claim_id, owner: claim.owner, approver: { id: "owner-signature-preview", source: "owner-profile", profile_sha256: null } });
-      for (const operation of preview.approval.operations) operations.push({ kind: "validation", command: operation.id, operation });
-    }
+  // Qué plan corresponde al candidato lo decide su módulo dueño (Q1, 5.18.0).
+  const resolved = await planForSigning(root, item.id);
+  if (resolved.plan?.plan.status === "READY") {
+    const preview = await approveQualityExecution({ project: root, qualityPlan: relative(root, resolved.plan.path).replaceAll("\\", "/"),
+      claimId: claim.claim_id, owner: claim.owner, approver: { id: "owner-signature-preview", source: "owner-profile", profile_sha256: null } });
+    for (const operation of preview.approval.operations) operations.push({ kind: "validation", command: operation.id, operation });
   }
   return { operations, validations_covered: operations.some((entry) => entry.kind === "validation"),
-    quality_plan_status: plan?.plan.status ?? (committed ? "PLAN-FAILED" : reason), quality_plan_error: planError, base };
+    quality_plan_status: resolved.status, quality_plan_error: resolved.error ?? null, base: resolved.base,
+    ...(resolved.candidate_head ? { candidate_head: resolved.candidate_head } : {}) };
 }
 
 /** Por qué la firma cubre sólo la aceptación y qué la amplía, según la causa. */

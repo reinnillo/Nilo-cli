@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { changedPaths, candidate, git, workingTreePaths } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -354,26 +354,45 @@ async function validationBudget(root, risk) {
     source: "conservative-cold-start", sample_size: values.length, cold_start: true, hard_timeout: false };
 }
 
+/**
+ * Por qué no se pudo construir el plan de un candidato: sin base, un repo de
+ * diff inválido, sin diff o un plan fijado por un recibo. Los llamadores que
+ * explican el hueco en vez de fallar (`owner:sign`) atrapan sólo este tipo;
+ * cualquier otro error es un defecto y se propaga.
+ */
+export class QualityPlanError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "QualityPlanError";
+    this.code = code;
+  }
+}
+
+/** Donde vive el Quality Plan persistido de la unit. */
+export function qualityPlanPath(root, id) {
+  return join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
+}
+
 export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
   const root = await resolveProject(project);
   // El repositorio de gobierno conserva estado y autoridad; el de diff es una
   // entrada explícita y no se deduce del write_set.
   const diffRoot = diffProject ? await resolveProject(diffProject) : root;
   const { item } = await getWorkItem(root, id);
-  if (!base) throw new Error("quality:plan requiere --base");
+  if (!base) throw new QualityPlanError("QUALITY-PLAN-BASE-REQUIRED", "quality:plan requiere --base");
   let changes;
   try { changes = changedPaths(diffRoot, base, head); }
-  catch (error) { throw new Error(`QUALITY-DIFF-PROJECT-INVALID: ${diffRoot}: ${error.message}`); }
+  catch (error) { throw new QualityPlanError("QUALITY-DIFF-PROJECT-INVALID", `QUALITY-DIFF-PROJECT-INVALID: ${diffRoot}: ${error.message}`); }
   if (!changes.length) {
     // El developer puede entregar con el árbol sin commitear (`code:run` lo
     // acepta), pero el plan mide `base..head`: sin commit no hay diff que medir.
     const uncommitted = head === "HEAD" ? workingTreePaths(diffRoot).filter((path) => !path.startsWith(".Nilo/")) : [];
     if (uncommitted.length) {
       const shown = uncommitted.slice(0, 5).join(", ") + (uncommitted.length > 5 ? `, … (+${uncommitted.length - 5})` : "");
-      throw new Error(`No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
+      throw new QualityPlanError("QUALITY-CANDIDATE-UNCOMMITTED", `No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
         + "Haz commit del candidato dentro del write-set de la unit y repite quality:plan.");
     }
-    throw new Error(`No hay diff entre ${base} y ${head}`);
+    throw new QualityPlanError("QUALITY-NO-DIFF", `No hay diff entre ${base} y ${head}`);
   }
   const workspaceGraph = await buildWorkspaceGraph(diffRoot);
   const classified = changes.map((change) => {
@@ -487,7 +506,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     generated_at: generatedAt,
   };
   const plan = { ...body, plan_sha256: sha256(body) };
-  const path = join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
+  const path = qualityPlanPath(root, id);
   // Un recibo PASS fija los bytes de este fichero (#55). Para el mismo
   // candidato y la misma base, el plan fijado es la respuesta; otra base
   // sería otro plan y dejaría el recibo sin valor. Otro candidato ya lo invalidó.
@@ -495,11 +514,11 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   const pinned = pinnedBy ? await readJson(path) : null;
   if (pinned && sha256(pinned.head) === sha256(candidateHead)) {
     if (pinned.base_sha === body.base_sha) return { path, plan: pinned, pinned_by: pinnedBy };
-    throw new Error(`QUALITY-PLAN-PINNED: el Quality Plan de ${id} (base ${pinned.base_sha}) ya lo fija el audit receipt PASS ${pinnedBy} `
+    throw new QualityPlanError("QUALITY-PLAN-PINNED", `QUALITY-PLAN-PINNED: el Quality Plan de ${id} (base ${pinned.base_sha}) ya lo fija el audit receipt PASS ${pinnedBy} `
       + `para este candidato; reescribirlo con la base ${body.base_sha} invalidaría la certificación. No se escribió nada. `
       + `Si la unit está lista para cerrar: nilo close:prepare --id ${id} --claim-id UUID --owner OWNER --audit-receipt ${pinnedBy}`);
   }
-  await mkdir(join(harnessPaths(root).runtime, "quality", "plans"), { recursive: true });
+  await mkdir(dirname(path), { recursive: true });
   await writeJsonAtomic(path, plan);
   return { path, plan };
 }

@@ -20,6 +20,7 @@ import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
 import { loadOwnerProfile, matchStandingApproval, requireApprover, standingApprover } from "#governance/owner-profile";
 import { currentOwnerGrant } from "#governance/owner-signature";
+import { assertPlanHead, planDiffRoot } from "#quality/candidate-plan";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
@@ -1573,8 +1574,8 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const plan = JSON.parse(planBytes.toString("utf8"));
   await requireExecutionClaim(root, plan.work_item_id, { claimId, owner });
   if (plan.status !== "READY") throw configurationRequiredError(plan);
-  const diffRoot = plan.diff_project?.root ?? root;
-  if (canonicalJson(plan.head) !== canonicalJson(candidate(diffRoot))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y el repo de diff está en ${candidate(diffRoot).commit_sha}`);
+  assertPlanHead(plan, root);
+  const diffRoot = planDiffRoot(plan, root);
   const operations = [];
   const workspaceGraph = await buildWorkspaceGraph(diffRoot);
   for (const validation of validationsInPlan(plan)) {

@@ -7,6 +7,7 @@ import { recordTelemetry, runtimeTiming } from "#runtime/telemetry";
 import { readHistory } from "#work/history";
 import { configurationRequiredError } from "#core/errors";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
+import { assertPlanHead, planDiffRoot } from "#quality/candidate-plan";
 import { readHarnessConfig } from "#install/install";
 import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "#quality/quality-coverage";
 import { gitBinding, bindingMatches, unitScopePaths, selectExecutionRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "#execution/execution";
@@ -190,8 +191,8 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const plan = await readJson(underRoot(root, planPath));
   if (plan.schema_version !== "2.0.0") throw new Error("quality:run requiere Quality Plan V2");
   if (plan.status !== "READY" || plan.missing_required_categories?.length) throw configurationRequiredError(plan);
-  const diffRoot = plan.diff_project?.root ?? root;
-  if (canonicalJson(plan.head) !== canonicalJson(candidate(diffRoot))) throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y el repo de diff está en ${candidate(diffRoot).commit_sha}`);
+  assertPlanHead(plan, root);
+  const diffRoot = planDiffRoot(plan, root);
   // La corrida se vincula a la superficie de la unit. Un fichero ajeno escrito
   // mientras corre la suite -un log, la salida de otra herramienta- no dice
   // nada sobre este candidato y marcaba el informe entero como no aislado.
