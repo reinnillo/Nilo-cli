@@ -90,6 +90,14 @@ export function producedCandidate(history, run = null) {
 }
 
 /**
+ * ¿Tiene la unit un candidato que auditar? `AWAITING_AUDIT` sólo es un estado
+ * con salida si lo tiene: sin candidato ningún auditor puede reclamarla (#62).
+ */
+export async function unitHasCandidate(root, id) {
+  return producedCandidate(await readHistory(root, id), await readUnitCodeRun(root, id));
+}
+
+/**
  * Un run en AUDITING con una entrega registrada: la unit espera auditoría
  * aunque la haya dejado en otro estado una versión anterior a que code-run
  * sincronizara el work-item.

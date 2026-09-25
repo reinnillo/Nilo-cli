@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { AFTER_AUDITOR_PASS } from "#work/history";
-import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit } from "#work/certification";
+import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit, unitHasCandidate } from "#work/certification";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
@@ -88,6 +88,17 @@ async function reconcileLegacyAuditingRun(root, item, role) {
   return (await getWorkItem(root, item.id)).item;
 }
 
+/**
+ * Hasta 5.20.1 el descubrimiento L5 dejaba la unit en AWAITING_AUDIT sin
+ * candidato, donde ningún auditor puede reclamar (#62). Ese estado lo escribió
+ * la regla anterior: se lleva a donde la actual la habría dejado.
+ */
+async function reconcileAuditWithoutCandidate(root, item) {
+  if (item.status !== "AWAITING_AUDIT" || await unitHasCandidate(root, item.id)) return item;
+  await updateWorkItem(root, item.id, { status: "AWAITING_ORCHESTRATOR" });
+  return (await getWorkItem(root, item.id)).item;
+}
+
 async function allowedRole(root, item, role, owner) {
   const status = item.status;
   if (status === "READY" || status === "IN_PROGRESS") {
@@ -116,7 +127,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     const active = await activeClaims(paths);
     const { item: current } = await getWorkItem(root, id);
     const reconciled = await reconcileCodeRunStatus(root, paths, current);
-    const item = await reconcileLegacyAuditingRun(root, reconciled, role);
+    const item = await reconcileAuditWithoutCandidate(root, await reconcileLegacyAuditingRun(root, reconciled, role));
     if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
     if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
       throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);

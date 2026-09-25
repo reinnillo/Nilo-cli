@@ -482,6 +482,14 @@ function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualit
         command: `nilo code:run:start --id ${item.id}`,
         why: pending?.reason ?? "la unit espera certificación independiente" };
     }
+    // Estado escrito por la regla anterior a 5.20.1 (#62): sin candidato no hay
+    // auditor posible, y el claim la reconcilia a AWAITING_ORCHESTRATOR.
+    if (certification && !certification.candidate) {
+      const why = "la unit está en AWAITING_AUDIT sin candidato auditable: no hay nada que certificar y el claim la pasa a AWAITING_ORCHESTRATOR";
+      if (live) return releaseFor(item.id, claim, "el orchestrator", why);
+      return { do: "Reclamar la unit como orchestrator para cerrarla sin recibo",
+        command: `nilo claim --id ${item.id} --owner OWNER --role orchestrator`, why };
+    }
     if (live && claim.role === "auditor") {
       return { do: "Certificar el candidato con el audit receipt",
         command: `nilo audit:create --id ${item.id} --auditor-agent ${claim.owner} --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH`,
@@ -533,10 +541,11 @@ async function certificationFor(root, item, run, history) {
   const terminal = run?.transitions?.at(-1);
   const receipt = pending.receipt ?? (terminal
     ? await passReceiptFor(root, item.id, { run_id: null, recorded_at: terminal.at }) : null);
-  return { pending, receipt,
+  const candidate = producedCandidate(history, run);
+  return { pending, receipt, candidate,
     infra: run?.state === "COMPLETED" && await infrastructureDebugCompleted(root, item.id),
     uncertifiable: run ? await uncertifiableCompletion(root, run, item) : { ok: false },
-    required: requiresCertification(item) && producedCandidate(history, run) };
+    required: requiresCertification(item) && candidate };
 }
 
 /**
@@ -894,7 +903,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     const execution = await executionWindow(root, target.id);
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
     if (qualityGap) blockers.push(qualityGap.blocker);
-    const certification = AFTER_AUDITOR_PASS.includes(target.status) ? await certificationFor(root, target, run, history) : null;
+    const certification = [...AFTER_AUDITOR_PASS, "AWAITING_AUDIT"].includes(target.status) ? await certificationFor(root, target, run, history) : null;
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       awaiting_owner: target.awaiting_owner ?? null,

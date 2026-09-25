@@ -244,6 +244,13 @@ const COMBINACIONES = [
     async (root) => { await entregar(root); await auditar(root); await certificar(root); await soltar(root); }, RETEST_L5],
   // #62: el descubrimiento no entrega candidato, así que no hay auditoría que esperar.
   ["l5 discovery general sólo con security-adversary: se cierra sin recibo (#62)", "DONE", async () => {}, DISCOVERY_L5],
+  // El estado del issue, escrito por la regla anterior: AWAITING_AUDIT sin candidato.
+  ["l5 discovery general atascada en AWAITING_AUDIT sin candidato (#62)", "DONE", async (root) => {
+    await reclamar(root, "security-adversary");
+    await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
+    await soltar(root);
+    await updateWorkItem(root, UNIT, { status: "AWAITING_AUDIT" });
+  }, DISCOVERY_L5],
 ];
 
 // En orden: la primera combinación recorre el ciclo entero y deja demostrados
