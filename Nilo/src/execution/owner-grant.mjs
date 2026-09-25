@@ -56,9 +56,9 @@ function coverageNote(id, status, error, base, candidateHead) {
   if (status === "CANDIDATE-UNCOMMITTED") return `el candidato tiene cambios sin commitear: ${accepts}; para certificar, commitea el candidato y vuelve a firmar`;
   const replan = `nilo quality:plan --id ${id} --base SHA`;
   if (status === "BASE-UNKNOWN" || status === "PLAN-FAILED") {
-    return `no se pudo construir el Quality Plan del candidato${base ? ` desde la base que registra el run (${base})` : ": el run no registra de qué commit parte"}`
-      + `${error ? ` (${error})` : ""}: ${accepts}. Si la ronda no cambió archivos, esa base es el propio HEAD. Genera el plan con la base real `
-      + `(${replan}) y vuelve a firmar: owner:sign usa el plan persistido del candidato actual`;
+    return `no se pudo construir el Quality Plan del candidato${base ? ` desde su base, el HEAD de la primera entrega del run (${base})` : ": el run no registra de qué commit parte"}`
+      + `${error ? ` (${error})` : ""}: ${accepts}. Genera el plan con la base correcta (${replan}) y vuelve a firmar: `
+      + "owner:sign usa el plan persistido del candidato actual";
   }
   return `el Quality Plan del candidato está en ${status}: ${accepts}; resuelve lo que indica ${replan} y vuelve a firmar`;
 }

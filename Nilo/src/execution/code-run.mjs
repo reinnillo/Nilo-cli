@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { planForCertification } from "#quality/candidate-plan";
+import { planForCertification, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
@@ -1241,17 +1241,15 @@ const relativeTo = (root, path) => path.slice(root.length + 1).replaceAll("\\", 
  * conserva, la certificación queda PENDING con su motivo, y la ventana de 5.11.1
  * con los comandos separados sigue siendo la salida.
  */
-async function certifyPass({ root, id, agentId, claimId, document, entry, executionRunId, runner, runnerOptions }) {
+async function certifyPass({ root, id, agentId, claimId, document, executionRunId, runner, runnerOptions }) {
   const pending = (code, detail) => ({ status: "PENDING", code, detail, attempted_at: new Date().toISOString() });
-  const changed = (entry?.diff ?? entry?.developer?.diff)?.changed_paths ?? [];
-  const dirty = new Set(workingTreePaths(root));
-  const uncommitted = changed.filter((path) => dirty.has(path));
+  const uncommitted = uncommittedCandidatePaths(root, document);
   if (uncommitted.length) {
     return pending("CERTIFICATION-CANDIDATE-UNCOMMITTED", `el candidato tiene cambios sin commitear (${uncommitted.slice(0, 5).join(", ")}): `
       + "el plan de calidad mide base..HEAD. Commitea el candidato dentro del write_set y certifica con quality:plan, quality:run y audit:create");
   }
   let plan;
-  try { plan = await planForCertification(root, id, document, entry); }
+  try { plan = await planForCertification(root, id, document); }
   catch (error) { return pending("CERTIFICATION-PLAN-FAILED", error.message); }
   if (!plan.base) return pending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA");
   const planPath = relativeTo(root, plan.path);
@@ -1447,7 +1445,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   await synchronizeUnitToRun(rootAfterAudit, documentAfterAudit);
   if (result !== "PASS") return documentAfterAudit;
   const judged = auditTarget(documentAfterAudit).entry;
-  const certification = await certifyPass({ root: rootAfterAudit, id, agentId, claimId, document: documentAfterAudit, entry: judged,
+  const certification = await certifyPass({ root: rootAfterAudit, id, agentId, claimId, document: documentAfterAudit,
     executionRunId: commands[0]?.execution_run_id ?? null, runner, runnerOptions });
   // Se anota sobre la entrega que juzgó el PASS: es la evidencia de por qué la
   // unit quedó certificada o de qué le falta.

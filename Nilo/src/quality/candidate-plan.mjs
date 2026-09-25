@@ -45,11 +45,28 @@ export async function readUnitPlan(root, id) {
   return plan?.work_item_id === id ? { path, plan } : null;
 }
 
-/** De qué commit parte el candidato que juzgó el PASS: el que el plan de calidad mide hasta HEAD. */
-export function certificationBase(run, entry) {
-  const diff = entry?.diff ?? entry?.developer?.diff;
+/**
+ * De qué commit parte el candidato de la unit: el HEAD sobre el que se entregó
+ * la primera ronda del run (o la base del rango que declaró), y si no, el HEAD
+ * con que se abrió el run.
+ *
+ * El candidato es todo lo que el run entregó, no la última ronda. Antes la
+ * firma tomaba la última ronda del developer y la certificación, la entrega que
+ * juzgó el PASS: con la ronda anterior ya commiteada, una ronda sin cambios no
+ * tenía diff (#56) y una ronda con cambios certificaba sólo los suyos (5.18.0, Q2).
+ */
+export function candidateBase(run) {
+  const first = (run?.rounds ?? []).find((round) => round.developer);
+  const diff = first?.developer?.diff;
   if (diff?.mode === "commit-range" && diff.base) return diff.base;
-  return entry?.developer?.candidate?.base?.commit_sha ?? run?.base_commit ?? null;
+  return first?.developer?.candidate?.base?.commit_sha ?? run?.base_commit ?? null;
+}
+
+/** Rutas del candidato que siguen sin commitear: el plan mide `base..HEAD` y no las vería. */
+export function uncommittedCandidatePaths(root, run) {
+  const delivered = new Set([...(run?.rounds ?? []).map((round) => round.developer?.diff), ...(run?.debug_rounds ?? []).map((round) => round.diff)]
+    .flatMap((diff) => diff?.changed_paths ?? []));
+  return workingTreePaths(root).filter((path) => delivered.has(path));
 }
 
 /**
@@ -58,12 +75,8 @@ export function certificationBase(run, entry) {
  */
 async function signingBase(root, id) {
   const run = await readUnitCodeRun(root, id);
-  const entry = [...(run?.debug_rounds ?? []), ...(run?.rounds ?? [])].at(-1);
-  const diff = entry?.diff ?? entry?.developer?.diff;
-  const changed = diff?.changed_paths ?? [];
-  const dirty = new Set(workingTreePaths(root));
-  if (changed.some((path) => dirty.has(path))) return { base: null, committed: false, reason: "CANDIDATE-UNCOMMITTED" };
-  const base = diff?.mode === "commit-range" ? diff.base : entry?.developer?.candidate?.base?.commit_sha ?? run?.base_commit ?? null;
+  if (uncommittedCandidatePaths(root, run).length) return { base: null, committed: false, reason: "CANDIDATE-UNCOMMITTED" };
+  const base = candidateBase(run);
   return { base, committed: Boolean(base), reason: base ? null : "BASE-UNKNOWN" };
 }
 
@@ -77,9 +90,8 @@ async function onlyForeignCommitsSince(root, id, commit) {
 
 /**
  * El Quality Plan persistido, si es READY y mide el candidato actual: es el que
- * ejecutará `quality:run`, así que la firma cubre los mismos hashes. Tras una
- * ronda sin cambios el run registra HEAD como base y el plan reconstruido no
- * tenía diff; el que se hizo con la base real se ignoraba (#56).
+ * ejecutará `quality:run`, así que la firma cubre los mismos hashes, aunque se
+ * construyera con otra base (a mano o fijado por un recibo, #55, #56).
  *
  * Si otra unit mergeó encima sin tocar la unit, el candidato sigue siendo el
  * `head` del plan (`displaced`): reconstruirlo sobre HEAD mediría esos commits.
@@ -122,7 +134,7 @@ export async function planForSigning(root, id) {
 }
 
 /** El plan del candidato que juzgó el PASS, para certificarlo en el mismo comando. */
-export async function planForCertification(root, id, run, entry) {
-  const base = certificationBase(run, entry);
+export async function planForCertification(root, id, run) {
+  const base = candidateBase(run);
   return base ? { base, ...(await buildQualityPlan({ project: root, id, base })) } : { base: null };
 }
