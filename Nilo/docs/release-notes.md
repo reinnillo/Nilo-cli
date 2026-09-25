@@ -1,5 +1,37 @@
 # Notas de release
 
+## 5.19.0
+
+El propietario puede eximir con su firma cualquier categoría que exige el Quality
+Plan, también si tiene una validación que no puede pasar en el entorno del
+candidato (#59).
+
+- **Una validación que el entorno no deja pasar ya no bloquea la unit sin
+  salida.** Hasta ahora, `owner:waive` sólo eximía categorías sin validación
+  declarada (`WAIVER-CATEGORY-NOT-MISSING`). Pasaba, por ejemplo, con una prueba
+  `a11y` que necesita Docker anidado sin red o una `integration` sobre un Postgres
+  compartido y contaminado. Para esas categorías sólo había dos salidas: arreglar
+  el entorno o quitar la validación de `config.json` para todas las units.
+  Ahora `owner:waive` admite toda categoría que el plan exige, falte o no, y la
+  firma nombra las validaciones que deja de exigir. Si la categoría no la exige
+  el plan, el error es `WAIVER-CATEGORY-NOT-REQUIRED`.
+- **`quality:plan` deja de exigir las validaciones de una categoría eximida.**
+  Pasan a `recommended` con `trigger: "owner-waiver"` y salen de `commands` y de
+  `must_execute`. Si otra validación requerida depende de ellas, siguen corriendo.
+  `waived_categories[]` las lista en `validations`. La categoría sigue en
+  `required_categories`, y un plan sin ninguna validación requerida sigue sin
+  estar READY. La excepción vale sólo para ese candidato, vence y se revoca con
+  `owner:revoke`, como en 5.17.0.
+- **`audit:create --verdict PASS` sobre una Quality Run fallida explica qué
+  falló.** Antes decía sólo `PASS requiere Quality Run auditor exitoso`. Ahora
+  nombra cada validación que no pasó (id, categoría, estado y exit) y las
+  salidas: `FAIL` con un finding `DIRECT-CANDIDATE`, arreglar el entorno y
+  repetir, `BLOCKED`, o `! nilo owner:waive` seguido del `quality:plan` del
+  candidato.
+- **Un finding aceptado sigue sin eximir.** `finding:accept-limitation` no pide
+  la presencia del propietario. Una limitación aceptada no relaja el PASS ni el
+  plan.
+
 ## 5.18.0
 
 Revisión de causa raíz de los issues cerrados #24–#58. Cinco preguntas del
