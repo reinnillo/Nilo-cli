@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { candidateScopePaths, planForCertification, uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { candidateScopePaths, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
@@ -360,11 +360,14 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
   return withLock(paths.locks, "code-run", async () => {
     const path = runPath(paths, validated.id);
     let archived = null;
+    let inherited = null;
     if (await exists(path)) {
       const previous = await readJson(path);
       if (!TERMINAL_STATES.includes(previous.state)) {
         throw new Error(`CODE-RUN-ALREADY-ACTIVE: ${validated.id} sigue en ${previous.state}`);
       }
+      // Lo que ese run entregó sin certificarse sigue en HEAD: es parte del candidato de este (#65).
+      inherited = await uncertifiedCandidate(root, previous);
       // Terminal no es desechable: rondas, reportes y dossier son la evidencia
       // acumulada del intento anterior y sobrescribirlos la borra sin dejar
       // forma de reconstruirla.
@@ -387,10 +390,11 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
       rounds: [],
       debug_rounds: [],
       transitions: [{ from: null, to: "PENDING", event: "create", actor: "harness",
-        reason: archived
-          ? `unit de código validada; run anterior archivado en archive/${basename(archived)}`
-          : "unit de código validada",
+        reason: "unit de código validada"
+          + (inherited ? `; hereda la base ${inherited.base_commit.slice(0, 12)} del run anterior, que no quedó certificado` : "")
+          + (archived ? `; run anterior archivado en archive/${basename(archived)}` : ""),
         at }],
+      ...(inherited ? { inherited } : {}),
       escalation: null,
       created_at: at,
       updated_at: at,

@@ -1,6 +1,7 @@
 import { changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/certification";
+import { passReceiptFor } from "#work/history";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { QualityPlanError, buildQualityPlan } from "#quality/quality";
 import { planDiffRoot, planMatchesHead, readUnitPlan } from "#quality/plan-identity";
@@ -33,16 +34,35 @@ import { planDiffRoot, planMatchesHead, readUnitPlan } from "#quality/plan-ident
  * El HEAD de la entrega no sirve de base si el developer commiteó antes de
  * registrarla, como le pide su prompt: ya es su commit y `base..HEAD` queda
  * vacío (#64).
+ *
+ * Un run abierto sobre otro de la misma unit que no se certificó parte de la
+ * base de ese (`inherited`, #65): su trabajo sigue en HEAD y es parte del
+ * candidato. Medirlo desde el HEAD con que se abrió el run nuevo dejaba ese
+ * trabajo sin certificar y convertía en violación devolver algo a la base.
  */
 export function candidateBase(run) {
   const first = (run?.rounds ?? []).find((round) => round.developer);
-  return first?.developer?.diff?.base ?? run?.base_commit ?? first?.developer?.candidate?.base?.commit_sha ?? null;
+  return run?.inherited?.base_commit ?? first?.developer?.diff?.base ?? run?.base_commit ?? first?.developer?.candidate?.base?.commit_sha ?? null;
 }
 
-/** Todo lo que entregó el run: las rondas del developer y las vueltas del debugger. */
+/** Todo lo que entregó el candidato: lo heredado, las rondas del developer y las vueltas del debugger. */
 export function deliveredPaths(run) {
-  return [...new Set([...(run?.rounds ?? []).map((round) => round.developer?.diff), ...(run?.debug_rounds ?? []).map((round) => round.diff)]
-    .flatMap((diff) => diff?.changed_paths ?? []))];
+  return [...new Set([...(run?.inherited?.delivered_paths ?? []),
+    ...[...(run?.rounds ?? []).map((round) => round.developer?.diff), ...(run?.debug_rounds ?? []).map((round) => round.diff)]
+      .flatMap((diff) => diff?.changed_paths ?? [])])].sort();
+}
+
+/**
+ * Lo que un run terminal deja al siguiente de su unit: su base y sus rutas
+ * entregadas, si su candidato no se certificó (ningún recibo PASS posterior a
+ * su apertura, como en `uncertifiableCompletion`) y su base sigue en la
+ * historia de HEAD. Se encadena: un run que ya heredó pasa lo heredado.
+ */
+export async function uncertifiedCandidate(root, previous) {
+  if (await passReceiptFor(root, previous.unit_id, { run_id: null, recorded_at: previous.created_at })) return null;
+  const base = candidateBase(previous);
+  if (!base || !isAncestor(root, base, "HEAD")) return null;
+  return { run_id: previous.run_id, base_commit: base, delivered_paths: deliveredPaths(previous) };
 }
 
 /** Rutas del candidato que siguen sin commitear: el plan mide `base..HEAD` y no las vería. */

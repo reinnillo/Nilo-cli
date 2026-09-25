@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
-import { auditRound, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { harnessPaths } from "#core/paths";
 import { approveQualityExecution } from "#execution/execution";
 import { buildOwnerGrant } from "#execution/owner-grant";
@@ -19,7 +19,7 @@ import { checkCliCommand } from "#cli/cli";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { prepareClose } from "#governance/close";
-import { BASES, PASS_CHECK, UNIT, auditar, claimVivo, commitearSiHaceFalta, delegar, entregar, gitIn, proyecto, reclamar,
+import { BASES, DIAGNOSIS, PASS_CHECK, UNIT, auditar, claimVivo, commitearSiHaceFalta, delegar, entregar, gitIn, proyecto, reclamar,
   runnerDePrueba, soltar } from "./support/code-cycle.mjs";
 
 /**
@@ -102,6 +102,21 @@ async function comoLaRegistraba5201(root) {
   await writeFile(path, JSON.stringify(run), "utf8");
 }
 
+/** #65: un run que termina FAILED sin certificar deja su candidato commiteado; el siguiente lo retoma. */
+async function sobreUnRunFallido(root) {
+  await entregar(root); commitearSiHaceFalta(root);
+  await auditar(root, { result: "FAIL" });
+  await entregar(root); commitearSiHaceFalta(root);
+  await auditar(root, { result: "FAIL" });
+  await reclamar(root, "debugger");
+  await openDebuggingTask({ project: root, id: UNIT });
+  const claim = await claimVivo(root);
+  await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "FAILED" });
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await entregaCommiteada(root);
+}
+
 const entregados = (root) => gitIn(root, ["diff", "--name-only", BASES.get(root), "HEAD", "--", "src"]).split(/\r?\n/).filter(Boolean).sort();
 
 const FILAS = [
@@ -123,6 +138,7 @@ const FILAS = [
   { nombre: "#64 la entrega se commitea antes de registrarla", construir: entregaCommiteada },
   { nombre: "#64 run anterior que registró vacía la entrega commiteada",
     construir: async (root) => { await entregaCommiteada(root); await comoLaRegistraba5201(root); } },
+  { nombre: "#65 un run nuevo sobre uno FAILED sin certificar mide desde la base de la unit", construir: sobreUnRunFallido },
 ];
 
 test("owner:sign y la certificación de code:run:audit miden el mismo candidato, y su recibo cierra", async (t) => {

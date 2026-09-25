@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar } from "./support/code-cycle.mjs";
+import { DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
 
 /**
  * Matriz del alcance del candidato (5.21.0, #65).
@@ -139,6 +139,67 @@ test("el límite de ficheros es del candidato, no de la ronda", async (t) => {
   const segunda = await entregar(root, Object.keys(lote(3)));
   assert.equal(segunda.developer.scope_verification.changed_count, 6);
   assert.deepEqual(fuera(segunda), ["max-files-changed"], "seis ficheros superan los cinco de la unit");
+});
+
+/** El run termina FAILED: el propietario descarta el candidato sin certificarlo. */
+async function fallarRun(root) {
+  await reclamar(root, "debugger");
+  await openDebuggingTask({ project: root, id: UNIT });
+  const claim = await claimVivo(root);
+  await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "FAILED" });
+  assert.equal((await readCodeRun(root, UNIT)).state, "FAILED");
+}
+
+test("#65: un run nuevo sobre uno sin certificar hereda su base, y devolver a ella el router pasa el alcance", async (t) => {
+  const { root, base } = await conRutaFuera(t, "run-nuevo-hereda");
+  await rondaFueraDeAlcance(root, { commit: true });
+  await entregar(root, [FUERA]);
+  assert.equal((await auditar(root, "FAIL")).state, "ESCALATED");
+  await fallarRun(root);
+  const anterior = await readCodeRun(root, UNIT);
+  // Otra unit mergea entre los dos runs, fuera del write-set: no es del candidato.
+  await escribirRutas(root, { "lib/otro.mjs": "export const otro = 1;\n" });
+  gitIn(root, ["add", "lib/otro.mjs"]); gitIn(root, ["commit", "-m", "otra unit"]);
+
+  const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.deepEqual(nuevo.inherited, { run_id: anterior.run_id, base_commit: base, delivered_paths: [FUERA, "src/vista.mjs"] });
+  assert.match(nuevo.transitions[0].reason, new RegExp(`hereda la base ${base.slice(0, 12)}`));
+  gitIn(root, ["checkout", base, "--", FUERA]);
+  commitear(root, "el router vuelve a la base original de la unit");
+  const ronda = await entregar(root, [FUERA]);
+  assert.equal(ronda.developer.scope_base, base, "el alcance se mide desde la base de la unit, no desde el candidato fallido");
+  assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+});
+
+test("un run nuevo sobre uno certificado empieza en el HEAD", async (t) => {
+  const { root } = await conRutaFuera(t, "run-nuevo-certificado");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
+  commitear(root, "ronda 1");
+  await entregar(root, ["src/vista.mjs"]);
+  if ((await claimVivo(root))?.role !== "auditor") await reclamar(root, "auditor");
+  const claim = await claimVivo(root);
+  const pasado = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
+  assert.equal(pasado.rounds.at(-1).audit.certification.status, "CERTIFIED");
+  const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.equal(nuevo.inherited, undefined);
+  assert.equal(nuevo.base_commit, gitIn(root, ["rev-parse", "HEAD"]));
+});
+
+test("un run nuevo no hereda una base que la historia ya no contiene", async (t) => {
+  const { root, base } = await conRutaFuera(t, "run-nuevo-reescrito");
+  await rondaFueraDeAlcance(root, { commit: true });
+  await entregar(root, [FUERA]);
+  await auditar(root, "FAIL");
+  await fallarRun(root);
+  gitIn(root, ["reset", "--hard", `${base}~1`]);
+  await escribirRutas(root, { "src/otra-base.mjs": "export const otra = 1;\n" });
+  gitIn(root, ["add", "src/otra-base.mjs"]); gitIn(root, ["commit", "-m", "historia reescrita"]);
+  const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.equal(nuevo.inherited, undefined);
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {
