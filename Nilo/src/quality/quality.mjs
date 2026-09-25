@@ -9,6 +9,7 @@ import { readHarnessConfig } from "#install/install";
 import { readTelemetry } from "#runtime/telemetry";
 import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath, resolveScopePackage } from "#execution/workspace-graph";
 import { isGlobalHealthCommand } from "#quality/quality-validations";
+import { OperationCwdError, resolveOperationCwd } from "#execution/operation-cwd";
 import { validWaivers } from "#governance/quality-waiver";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
@@ -431,6 +432,8 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
       category: definition.category,
       scope,
       cwd: definition.cwd ?? null,
+      // Dónde correrá: se resuelve abajo, una vez, con la regla de `operation-cwd` (E1).
+      resolved_cwd: null,
       command: definition.command,
       reason: choice.reason,
       trigger: choice.trigger,
@@ -453,6 +456,21 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     };
   });
   for (const validation of selected) validation.depends_on = dependenciesFor(validation, selected);
+  for (const validation of selected) {
+    const at = { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd };
+    const resolveCwd = async (command) => {
+      try { return await resolveOperationCwd(diffRoot, workspaceGraph, { ...at, command }); }
+      catch (error) {
+        if (error instanceof OperationCwdError) throw new QualityPlanError(error.code, error.message);
+        throw error;
+      }
+    };
+    validation.resolved_cwd = await resolveCwd(validation.command);
+    if (validation.service) {
+      validation.service_resolved_cwd = { start: await resolveCwd(validation.service.start_command),
+        stop: validation.service.stop_command ? await resolveCwd(validation.service.stop_command) : null };
+    }
+  }
   const identityContext = { work_item_id: id, environment, fixture, environment_fingerprint: environmentFingerprint,
     head: candidateHead, platform: `${process.platform}-${process.arch}`, node: process.version };
   for (const validation of selected) {

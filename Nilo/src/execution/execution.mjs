@@ -14,13 +14,14 @@ import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntrie
 
 export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries };
 import { authorizeOperation } from "#execution/execution-policy";
-import { buildWorkspaceGraph, resolveScopePackage } from "#execution/workspace-graph";
+import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
 import { loadOwnerProfile, matchStandingApproval, requireApprover, standingApprover } from "#governance/owner-profile";
 import { currentOwnerGrant } from "#governance/owner-signature";
 import { assertPlanHead, planDiffRoot } from "#quality/candidate-plan";
+import { plannedCwd } from "#execution/operation-cwd";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
@@ -1497,72 +1498,6 @@ function validationsInPlan(plan) {
   return [...new Map(values.map((entry) => [entry.id, entry])).values()];
 }
 
-const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
-const LIFECYCLE_SCRIPTS = new Set(["test", "start", "stop", "restart"]);
-// Un flag de directorio elige dónde corre el script, igual que uno de workspace,
-// y su valor no es un posicional (#58).
-const WORKSPACE_FLAGS = [/^--workspace(=|$)/, /^--workspaces$/, /^-w$/, /^--filter(=|$)/, /^--recursive$/, /^-r$/,
-  /^--prefix(=|$)/, /^-C$/, /^--dir(=|$)/, /^--cwd(=|$)/];
-
-function runnerName(executable) {
-  const base = executable.split(/[\\/]/).pop() ?? executable;
-  return base.toLowerCase().replace(/\.(cmd|bat|exe|ps1)$/, "");
-}
-
-export function packageScriptTarget(command) {
-  let parsed;
-  try { parsed = parseCommand(command); } catch { return null; }
-  if (!SCRIPT_RUNNERS.has(runnerName(parsed.executable))) return null;
-  if (parsed.args.some((arg) => WORKSPACE_FLAGS.some((pattern) => pattern.test(arg)))) return { workspace_run: true, script: null };
-  const positional = parsed.args.filter((arg) => !arg.startsWith("-"));
-  if (!positional.length) return null;
-  if (positional[0] === "run" || positional[0] === "run-script") {
-    return positional[1] ? { workspace_run: false, script: positional[1] } : null;
-  }
-  if (LIFECYCLE_SCRIPTS.has(positional[0])) return { workspace_run: false, script: positional[0] };
-  return null;
-}
-
-async function definesScript(root, directory, script) {
-  const path = join(underRoot(root, directory), "package.json");
-  if (!(await exists(path))) return false;
-  try {
-    const manifest = await readJson(path);
-    return typeof manifest?.scripts?.[script] === "string";
-  } catch { return false; }
-}
-
-/**
- * Si el comando ya nombra el scope desde la raíz (`node apps/x/run.mjs`), correrlo
- * desde el scope duplicaría la ruta: `apps/x/apps/x/run.mjs` (#58).
- */
-function namesPath(command, path) {
-  let parsed;
-  try { parsed = parseCommand(command); } catch { return false; }
-  return parsed.args.some((arg) => {
-    const value = arg.replace(/^-[^=]*=/, "").replaceAll("\\", "/").replace(/^\.\//, "");
-    return value === path || value.startsWith(`${path}/`);
-  });
-}
-
-async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: declared, command }) {
-  if (typeof declared === "string" && declared.trim()) {
-    const path = safeRelativePath(declared.trim(), "cwd") || ".";
-    if (path !== "." && !(await exists(underRoot(root, path)))) throw new Error(`${id}: cwd declarado no existe (${declared})`);
-    return path;
-  }
-  const scoped = resolveScopePackage(workspaceGraph, scope);
-  const raw = scoped?.path ?? (typeof scope === "string" ? scope.trim() : "");
-  const candidatePath = raw && !raw.includes(",") ? safeRelativePath(raw, "cwd") || "." : ".";
-  if (candidatePath === "." || !(await exists(underRoot(root, candidatePath)))) return ".";
-  const target = packageScriptTarget(command);
-  if (target?.workspace_run || namesPath(command, candidatePath)) return ".";
-  if (!target) return candidatePath;
-  if (await definesScript(root, candidatePath, target.script)) return candidatePath;
-  if (await definesScript(root, ".", target.script)) return ".";
-  return candidatePath;
-}
-
 export async function approveQualityExecution({ project = ".", qualityPlan, approvedBy, approver: presetApprover = null, apply = false,
   expiresInSeconds = 900, allowUnrestrictedNetwork = false, claimId, owner } = {}) {
   if (!qualityPlan) throw new Error("quality:approve requiere --quality-plan");
@@ -1579,20 +1514,21 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   const operations = [];
   const workspaceGraph = await buildWorkspaceGraph(diffRoot);
   for (const validation of validationsInPlan(plan)) {
-    const cwdFor = (command) => resolveOperationCwd(diffRoot, workspaceGraph, { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd, command });
+    const at = { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd };
+    const cwdFor = (command, resolved) => plannedCwd(diffRoot, workspaceGraph, { ...at, command, resolved });
     operations.push(await operationFromCommand(diffRoot, `validation:${validation.id}`, validation.command, {
-      cwd: await cwdFor(validation.command), network_policy: validation.network_policy ?? "deny",
+      cwd: await cwdFor(validation.command, validation.resolved_cwd), network_policy: validation.network_policy ?? "deny",
       network_allowlist: validation.network_allowlist ?? [], environment_allowlist: validation.environment_allowlist ?? [],
     }));
     if (validation.service) {
       const service = validation.service;
       if (!operations.some((entry) => entry.id === `service:${service.id}:start`)) {
         operations.push(await operationFromCommand(diffRoot, `service:${service.id}:start`, service.start_command, {
-          cwd: await cwdFor(service.start_command), network_policy: service.network_policy ?? "loopback" }));
+          cwd: await cwdFor(service.start_command, validation.service_resolved_cwd?.start), network_policy: service.network_policy ?? "loopback" }));
       }
       if (service.stop_command && !operations.some((entry) => entry.id === `service:${service.id}:stop`)) {
         operations.push(await operationFromCommand(diffRoot, `service:${service.id}:stop`, service.stop_command, {
-          cwd: await cwdFor(service.stop_command), network_policy: service.network_policy ?? "loopback" }));
+          cwd: await cwdFor(service.stop_command, validation.service_resolved_cwd?.stop), network_policy: service.network_policy ?? "loopback" }));
       }
     }
   }
