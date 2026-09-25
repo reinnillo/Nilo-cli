@@ -1,5 +1,31 @@
 # Notas de release
 
+## 5.17.1
+
+Una validación que ya nombra su scope corre desde la raíz, y `owner:sign` no
+mide commits ajenos al candidato. Viene de la issue #58 y de un comentario
+posterior al cierre de #56.
+
+- **El cwd no duplica la ruta del scope (#58).** Una validación con scope
+  `apps/x` y comando `npm --prefix apps/x test` o `node apps/x/e2e/run.mjs`
+  corría desde `apps/x`, así que la ruta se resolvía dos veces
+  (`apps/x/apps/x`) y todas fallaban con `ENOENT` en milisegundos, en local y en
+  Docker. Ahora los flags de directorio del script runner (`--prefix`, `-C`,
+  `--dir`, `--cwd`) cuentan como los de workspace, y un comando cuyos
+  argumentos nombran el scope corre desde la raíz. Un `cwd` declarado sigue
+  mandando, y los comandos que no nombran el scope no cambian. Cambia el hash de
+  esas validaciones, que antes no podían pasar.
+- **Commits de otra unit encima del candidato (#56).** Si una unit hermana
+  mergeaba después del candidato, `owner:sign` reconstruía el Quality Plan desde
+  la base del run hasta HEAD, y el diff eran los ficheros de la hermana. Ahora,
+  si todo lo commiteado desde el `head` del plan persistido cae fuera del
+  `write_set`, la firma devuelve `quality_plan_status: CANDIDATE-NOT-HEAD` con
+  `candidate_head`, no toca el plan y la `note` da los pasos: aislar el
+  candidato con `candidate:isolate --head SHA --apply`, generar allí el plan con
+  su base y firmar con `--project` sobre esa ruta. Nilo no firma un plan cuyo
+  `head` no es el árbol en disco: `quality:run` y la auditoría ejecutan sobre
+  ese árbol.
+
 ## 5.17.0
 
 Una categoría obligatoria del Quality Plan sólo se exime con la firma del
