@@ -23,6 +23,8 @@
   `critical`, además, el propietario acepta la limitación `ISOLATION-UNVERIFIED` antes de la auditoría.
 - La firma cubre las validaciones del Quality Plan persistido si es READY y del candidato actual. Si devuelve
   `validations_covered: false`, sigue su `note`. Tras una ronda sin cambios, el run toma HEAD como base: genera el
-  plan con la base real (`nilo quality:plan --id UNIT --base SHA`) y vuelve a firmar.
+  plan con la base real (`nilo quality:plan --id UNIT --base SHA`) y vuelve a firmar. `CANDIDATE-NOT-HEAD`
+  significa que otra unit mergeó encima: aísla el candidato con `candidate:isolate`, genera allí el plan y firma
+  con `--project` sobre esa ruta, como dice la `note`.
 - Esa corrida queda `network_enforced: false` e `isolation_verified: false`, y el auditor lo dice en su
   veredicto. Sólo cubre clase `local` con red restringida; `sensitive` y `release` exigen broker externo.
