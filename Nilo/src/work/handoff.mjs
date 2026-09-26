@@ -4,6 +4,7 @@ import { createFileSafely } from "#core/files";
 import { writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
+import { pendingHumanGate } from "#work/owner-decision";
 
 function bullets(values, empty = "- Ninguno") {
   return values.length ? values.map((value) => `- \`${value}\``).join("\n") : empty;
@@ -22,7 +23,7 @@ export function selectCurrent(items) {
 export function renderHandoff(projectName, docsRoot, item) {
   if (!item) return `# ${projectName} — handoff operativo\n\nNo hay work-items abiertos.\n`;
   return `# ${projectName} — handoff operativo\n\n` +
-    `WORK-ITEM: ${item.id}\nSTATUS: ${item.status}\nRISK: ${item.risk}\nHUMAN-GATE: ${item.human_gate ?? "none"}\n\n` +
+    `WORK-ITEM: ${item.id}\nSTATUS: ${item.status}\nRISK: ${item.risk}\nHUMAN-GATE: ${pendingHumanGate(item) ?? "none"}\n\n` +
     `## Objetivo\n\n${item.goal}\n\n` +
     `## Read-set\n\n${bullets(item.read_set)}\n\n` +
     `## Write-set\n\n${bullets(item.write_set)}\n\n` +
@@ -45,7 +46,8 @@ export async function generateCurrent(project = ".") {
     adoption_mode: config.adoption.mode,
     status: item?.status ?? "IDLE",
     goal: item?.goal ?? "No hay work-items abiertos; el propietario debe definir el siguiente objetivo.",
-    human_gate: item?.human_gate ?? null,
+    // Lo que bloquea ahora: un gate que el propietario ya decidió no lo hace (#72).
+    human_gate: pendingHumanGate(item),
     work_item_id: item?.id ?? null,
   };
   await writeJsonAtomic(paths.current, current);

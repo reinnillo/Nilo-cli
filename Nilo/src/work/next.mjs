@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { readJson } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
+import { pendingHumanGate } from "#work/owner-decision";
 import { heartbeatClaim, listClaims } from "#work/claims";
 import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
@@ -885,7 +886,7 @@ function waitingOnOwner(item, claim) {
   // de las dos cosas es.
   if (item.awaiting_owner) return true;
   if (claim.role !== "orchestrator") return false;
-  return Boolean(item.human_gate) || item.status === "AWAITING_ORCHESTRATOR";
+  return Boolean(pendingHumanGate(item)) || item.status === "AWAITING_ORCHESTRATOR";
 }
 
 /**

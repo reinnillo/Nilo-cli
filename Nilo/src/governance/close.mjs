@@ -5,6 +5,7 @@ import { pathMatchesPattern } from "#execution/code-unit";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
+import { pendingHumanGate } from "#work/owner-decision";
 import { placementWarning, reviewUnitPlacement } from "#work/unit-placement";
 import { listClaims, releaseClaim } from "#work/claims";
 import { verifyAuditReceipt } from "#governance/audit";
@@ -42,7 +43,9 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   if (item.status !== "AWAITING_ORCHESTRATOR") throw new Error(`${id} no esta AWAITING_ORCHESTRATOR`);
   const claim = (await listClaims(root)).find((entry) => entry.work_item_id === id);
   if (!claim || claim.claim_id !== claimId || claim.owner !== owner) throw new Error("Close requiere claim activo del orquestador");
-  if (item.human_gate) throw new Error(`Human gate pendiente: ${item.human_gate}`);
+  // El gate declarado no bloquea: bloquea el que el propietario no ha decidido (#72).
+  const gate = pendingHumanGate(item);
+  if (gate) throw new Error(`CLOSE-HUMAN-GATE-PENDING: Human gate pendiente: ${gate}`);
   // Cerrar con una pregunta abierta es cerrar por encima de una decisión que el
   // propietario no ha tomado.
   if (item.awaiting_owner) throw new Error(`CLOSE-OWNER-DECISION-PENDING: ${item.awaiting_owner.question}`);

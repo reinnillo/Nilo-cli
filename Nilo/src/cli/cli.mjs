@@ -243,10 +243,12 @@ Uso:
   nilo release --id ID --claim-id UUID --owner OWNER
     ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
   nilo claims [--project PATH]
-  nilo await:owner --id ID --claim-id UUID --owner OWNER --question TEXT [--project PATH]
+  nilo await:owner --id ID --claim-id UUID --owner OWNER [--question TEXT] [--project PATH]
     Declara que la unit esta parada esperando una decision del propietario. Esa
     espera no es del agente: mientras siga abierta, next --renew-claim mantiene
-    vivo el claim y close se niega a cerrar por encima de la pregunta.
+    vivo el claim y close se niega a cerrar por encima de la pregunta. Sin
+    --question plantea el human_gate pendiente de la unit; la decision que lo
+    responda en await:owner:resolve lo cumple.
   nilo await:owner:resolve --id ID --claim-id UUID --owner OWNER --decision TEXT [--project PATH]
     Registra lo que el propietario decidio y reanuda el trabajo. La decision se
     conserva en la unit: es la prueba de por que el trabajo siguio por donde siguio.

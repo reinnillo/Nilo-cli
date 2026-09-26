@@ -126,7 +126,8 @@
         { "type": "object", "additionalProperties": false,
           "required": ["question", "asked_by", "asked_at"],
           "properties": { "question": { "type": "string", "minLength": 12 },
-            "asked_by": { "type": "string" }, "asked_at": { "type": "string" } } }
+            "asked_by": { "type": "string" }, "asked_at": { "type": "string" },
+            "human_gate": { "type": "string" } } }
       ]
     },
     "owner_decisions": { "type": "array", "items": { "type": "object" } },
