@@ -1,5 +1,43 @@
 # Notas de release
 
+## 5.22.0
+
+Una decisión que cambia lo que una unit entrega ya llega a su contrato. El
+planner enmienda el contrato de una unit existente con `work:amend`, y `next`
+lleva la decisión hasta un ciclo nuevo en vez de repetir el paso genérico del
+bloqueo (#70).
+
+- **`work:amend`.** El contrato de una unit (`code_unit`, o aceptación, tests y
+  sets en una `kind=general`) sólo se fijaba en `work:add`. Sacar una salida del
+  alcance, elegir la lectura de un requisito o ampliar el write-set no tenía
+  dónde aplicarse: el run seguía auditando el contrato con que se abrió, el
+  debugger no podía cambiarlo y la unit acababa `FAILED` y `BLOCKED`.
+  `nilo work:amend --id ID --from FILE --reason TEXT` lo sustituye con la
+  autoridad de planner de `work:add` y lo valida igual. `FILE` trae, en código,
+  `{"code_unit": ...}`, y el alcance, la aceptación y los tests se derivan de él.
+  `contract_amendments` conserva el contrato anterior, qué cambió, quién, por qué
+  y el run afectado. Si el run está abierto, se cierra `FAILED` con el evento
+  `contract-amend`, y `code:run:start` abre el ciclo con el contrato enmendado,
+  heredando la base. Se rechaza, sin escribir nada, en una unit ya certificada o
+  cerrada, con un claim vivo de developer, auditor o debugger, o con el mismo
+  contrato.
+- **`next` lleva la decisión hasta el contrato.** Tras una escalación de alcance
+  (`scope-decision`) o de requisito (`planner-or-owner-decision`) con la decisión
+  registrada, o con una limitación que el propietario aceptó durante el run, el
+  paso es `work:amend`, con los prerrequisitos del planner. La vía del debugger
+  queda nombrada por si la decisión mantiene el contrato. Un run `FAILED` ya no
+  cae en «Resolver el bloqueo»: el paso es `code:run:start`, y antes
+  `work:amend` si su decisión cambia el contrato. Un conflicto de arquitectura
+  sigue por el debugger.
+- **La limitación aceptada no cierra la unit.** `finding:accept-limitation` no
+  cambia: registra que el propietario acepta un defecto del candidato, y `close`
+  lo admite. Lo que la unit debe entregar lo dice su contrato. Un
+  `DIRECT-CANDIDATE` no se enlaza a otra unit. El trabajo diferido es un
+  `RELATED-FOLLOW-UP` con `--target-id`.
+- **Cómo sale una unit atascada.** El orchestrator delega al planner, el planner
+  enmienda con `work:amend` y `code:run:start` abre el ciclo nuevo. Un finding
+  ya aceptado sigue sin bloquear `close`.
+
 ## 5.21.1
 
 Un veredicto registrado por fuera del run abierto de una unit ya no la deja en
