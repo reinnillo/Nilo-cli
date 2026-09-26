@@ -13,7 +13,7 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseClaim } from "#work/claims";
-import { contentFingerprint, passReceiptFor, recordHistory, recordVerifiedRoundHistory } from "#work/history";
+import { contentFingerprint, passReceiptFor, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
@@ -311,7 +311,7 @@ async function mutateRun(project, id, mutator) {
 // funciones escriben el evento de rol que habilita la fase siguiente, no una
 // interpretación del agente sobre `required_roles`.
 async function recordCodeRunHistory(root, document, role, outcome, agentId, evidence) {
-  return recordHistory({ project: root, id: document.unit_id, role, outcome,
+  return recordRunHistory({ project: root, id: document.unit_id, role, outcome,
     runId: `code-run-${document.run_id}-${role}-${document.round}`,
     agentId, evidence });
 }

@@ -42,3 +42,25 @@ export function unitStatusForRunState(state, current = null) {
   if (target === "BLOCKED" && state === "DEBUGGING" && current === "IN_PROGRESS") return null;
   return target;
 }
+
+/** Estados en que el ciclo sigue abierto: COMPLETED y FAILED son terminales. */
+const OPEN_RUN_STATES = new Set(["PENDING", "DEVELOPING", "AUDITING", "ESCALATED", "DEBUGGING"]);
+
+/**
+ * La dirección contraria de `unitStatusForRunState` (#68, #69): ¿a qué fase
+ * devolverá el run una unit que alguien fuera de él lleva de `current` a `to`?
+ * `null` si el run no la contradice.
+ *
+ * `claim` reconcilia la unit con el run porque el run manda mientras está
+ * abierto, pero nada impedía que `audit:create` o `history:record` la movieran
+ * sin él: el resultado se registraba y el claim siguiente lo deshacía. Con el
+ * ciclo terminado, o con la unit ya fuera de él, el run no dicta nada. Sacarla
+ * del ciclo con el run abierto sí lo contradice: un PASS l5 a
+ * AWAITING_SECURITY_RETEST volvería a AWAITING_AUDIT tras el retest.
+ */
+export function runContradiction(state, current, to) {
+  if (!OPEN_RUN_STATES.has(state) || BEYOND_THE_RUN.has(current)) return null;
+  const target = UNIT_STATUS_FOR_RUN_STATE[state];
+  if (to === target || (target === "READY" && to === "IN_PROGRESS")) return null;
+  return target ?? "la fase que le dé el run";
+}

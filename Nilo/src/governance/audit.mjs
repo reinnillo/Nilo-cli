@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { candidate } from "#core/git";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { AFTER_AUDITOR_PASS, readHistory, recordHistory } from "#work/history";
+import { AFTER_AUDITOR_PASS, assertRunAllowsOutcome, readHistory, recordHistory } from "#work/history";
 import { auditorCertificationWindow, candidateExecution, certifyingAuditor, infrastructureDebugCompleted, readUnitCodeRun } from "#work/certification";
 import { getWorkItem } from "#work/work-items";
 import { planDiffRoot, replanCommand } from "#quality/plan-identity";
@@ -81,6 +81,10 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   const developer = candidateExecution(history, await readUnitCodeRun(root, id));
   if (!developer) throw new Error("No existe ejecución candidata de developer/maintainer");
   if (developer.authors.includes(auditorAgent)) throw new Error("El auditor debe ser independiente del ejecutor");
+  // Fuera de la ventana, este comando registra el veredicto: con el run abierto
+  // es del run, y el recibo no se escribe antes de saberlo (#68, #69). Va tras
+  // la admisión: a quien no puede auditar no se le manda a code:run:audit.
+  if (!certifyingPass) await assertRunAllowsOutcome(root, item, "auditor", verdict);
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
   const planAbsolute = underRoot(root, planPath);
   if (!(await exists(planAbsolute))) throw new Error(`No existe quality plan: ${planPath}`);

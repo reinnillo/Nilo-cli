@@ -7,6 +7,7 @@ import { getWorkItem, newRunId, updateWorkItem } from "#work/work-items";
 import { runtimeTiming } from "#runtime/telemetry";
 import { ROLE_IDS } from "#agents/roles";
 import { requiresCertification } from "#work/certification-scope";
+import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
 
 const ROLES = new Set(ROLE_IDS);
@@ -79,11 +80,63 @@ function legalRole(item, role) {
   return false;
 }
 
+/** Comando del run que registra el resultado de cada rol que el run gobierna. */
+const RUN_COMMAND = Object.freeze({ developer: "code:run:develop", auditor: "code:run:audit", debugger: "code:run:debug" });
+
+async function unitCodeRun(root, id) {
+  const run = await readJson(join(harnessPaths(root).codeRuns, `${id}.json`)).catch(() => null);
+  return run?.unit_id === id ? run : null;
+}
+
+function counterAfter(counters, role, outcome) {
+  return { ...counters, cycles: counters.cycles + (role === "auditor" && outcome === "FAIL" ? 1 : 0) };
+}
+
+/**
+ * Con el run abierto, la fase de la unit la mueve el run (`runContradiction`,
+ * #68, #69). Un resultado registrado por fuera la dejaba donde el run no está,
+ * y el claim siguiente la devolvía: el resultado quedaba en el historial y la
+ * unit, en la fase anterior.
+ */
+function runOwnedTransition(run, item, role, outcome, to) {
+  const dictated = run ? runContradiction(run.state, item.status, to) : null;
+  if (!dictated) return null;
+  const command = RUN_COMMAND[role];
+  const certification = role === "auditor" ? " La certificación separada (quality:plan, quality:run y audit:create) es para "
+    + "después del PASS de code:run:audit, cuando su certificación queda PENDING." : "";
+  return new Error(`RUN-OWNS-UNIT-TRANSITION: ${item.id} tiene abierto el run ${run.run_id} en ${run.state}, y mientras siga `
+    + `abierto la fase de la unit la decide él. ${role} ${outcome} la llevaría de ${item.status} a ${to} y el run la devolvería `
+    + `a ${dictated}. No se escribió nada. ${command ? `Registra el resultado con nilo ${command} --id ${item.id}.` : "Consulta nilo next."}`
+    + certification);
+}
+
+/** Lo que `recordHistory` rechazaría por el run, antes de escribir otra cosa (el recibo de `audit:create`). */
+export async function assertRunAllowsOutcome(root, item, role, outcome) {
+  const run = await unitCodeRun(root, item.id);
+  if (!run) return;
+  const counters = (await readHistory(root, item.id))?.counters ?? { cycles: 0, escalations: 0 };
+  const error = runOwnedTransition(run, item, role, outcome, destination(item, role, outcome, counterAfter(counters, role, outcome)));
+  if (error) throw error;
+}
+
+function ownClaim(agentId, role) {
+  return (claim) => {
+    if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
+  };
+}
+
+/** El escritor genérico (`history:record`, `audit:create`, `close`): no mueve una unit que su run abierto gobierna. */
 export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, reason = "", evidence = [], tokens = null, cost = null }) {
   return appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason, evidence, tokens, cost,
-    authorize: (claim) => {
-      if (claim.owner !== agentId || claim.role !== role) throw new Error(`El resultado no pertenece al claim activo de ${claim.owner}/${claim.role}`);
-    } });
+    authorize: ownClaim(agentId, role), outsideRun: true });
+}
+
+/**
+ * El evento que escribe el propio run al transicionar: el run ya decidió y
+ * después sincroniza la unit con `synchronizeUnitToRun`.
+ */
+export async function recordRunHistory({ project = ".", id, role, outcome, runId, agentId, evidence = [] }) {
+  return appendHistoryEvent({ project, id, role, outcome, runId, agentId, evidence, authorize: ownClaim(agentId, role) });
 }
 
 /**
@@ -102,7 +155,8 @@ export async function recordVerifiedRoundHistory({ project = ".", id, role, outc
     } });
 }
 
-async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason = "", evidence = [], tokens = null, cost = null, authorize }) {
+async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason = "", evidence = [], tokens = null, cost = null, authorize,
+  outsideRun = false }) {
   assertString(role, "role");
   assertString(outcome, "outcome");
   assertString(runId, "run-id");
@@ -127,14 +181,15 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     const claim = await readJson(claimPath);
     authorize(claim);
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro antes de registrar el resultado");
-    await mkdir(paths.workHistoryEvents, { recursive: true });
-    const counters = { ...history.counters };
-    if (role === "auditor" && outcome === "FAIL") counters.cycles += 1;
+    const counters = counterAfter(history.counters, role, outcome);
     if (role === "debugger") {
       if (counters.escalations >= 1) throw new Error("Sólo se permite una escalación al Debugger por work-item");
       counters.escalations += 1;
     }
     const to = destination(item, role, outcome, counters);
+    const owned = outsideRun ? runOwnedTransition(await unitCodeRun(root, id), item, role, outcome, to) : null;
+    if (owned) throw owned;
+    await mkdir(paths.workHistoryEvents, { recursive: true });
     const timing = runtimeTiming(claim.acquired_at);
     const operationType = role === "auditor" ? "auditor_analysis"
       : role === "orchestrator" ? "orchestration"

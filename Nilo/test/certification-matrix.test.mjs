@@ -75,7 +75,9 @@ async function claimAdmite(root, owner) {
 /**
  * ¿Admite `audit:create` a este agente, con su claim de auditor vivo? El plan
  * no existe a propósito: llegar a pedirlo es haber pasado la ventana, el
- * candidato y la independencia, que es lo que se compara.
+ * candidato y la independencia, que es lo que se compara. Con el run abierto,
+ * `audit:create` admite al agente y lo manda a `code:run:audit`, que registra
+ * el veredicto (#68): esa respuesta también llega tras las tres.
  */
 async function auditCreateAdmite(root, owner) {
   return conClaim(root, claimVivoDe(owner, "auditor"), async () => {
@@ -84,6 +86,7 @@ async function auditCreateAdmite(root, owner) {
         qualityPlan: ".Nilo/runtime/quality/plans/no-existe.json" });
     } catch (error) {
       if (/No existe quality plan/.test(error.message)) return true;
+      if (/^RUN-OWNS-UNIT-TRANSITION: .*code:run:audit/.test(error.message)) return true;
       if (/no espera auditoria|independiente|No existe ejecución candidata/.test(error.message)) return false;
       throw error;
     }
