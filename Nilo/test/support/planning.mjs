@@ -2,6 +2,7 @@ import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimPlanningContext } from "#work/claims";
 import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, placeWorkItem, updateWorkItem } from "#work/work-items";
 import { writeWorkPlan } from "#work/work-plan";
+import { amendWorkContract } from "#work/contract-amendment";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
@@ -81,6 +82,11 @@ export async function correctAuthorizedWorkItemRisk(input) {
 export async function updateAuthorizedWorkItem(project, id, update) {
   const { initiative_id: context } = await getWorkItem(project, id);
   return withAuthority(project, context, (identity) => updateWorkItem(project, id, update, identity));
+}
+
+export async function amendAuthorizedContract(input) {
+  const { initiative_id: context } = await getWorkItem(input.project, input.id);
+  return withAuthority(input.project, context, (identity) => amendWorkContract({ ...input, ...identity, planningContext: context }));
 }
 
 export async function declareAuthorizedExecutionProfile(input) {

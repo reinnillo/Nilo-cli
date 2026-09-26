@@ -3,6 +3,7 @@ import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
+import { amendWorkContract } from "#work/contract-amendment";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
@@ -217,6 +218,10 @@ Uso:
   nilo work:profile --id ID --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     Declara el perfil de ejecucion de una unit de codigo existente (las anteriores a 5.5.0 se enrutan a control hasta entonces).
   nilo work:risk --id ID --risk LEVEL [--corrected-by OWNER] --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+  nilo work:amend --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+    Sustituye el contrato de una unit existente y deja constancia en contract_amendments. FILE trae, en kind=code, {"code_unit": ...}
+    (objeto o ruta; alcance, aceptación y tests se derivan de él) y, en kind=general, read_set, write_set, acceptance o tests; goal en ambos.
+    Si el run de la unit está abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
@@ -1153,6 +1158,18 @@ export async function runCli(args) {
     printJson(await correctWorkItemRisk({ project: options.project, id: options.id, risk: options.risk,
       correctedBy: options.correctedBy, reason: options.reason, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext }));
+    return;
+  }
+
+  if (command === "work:amend") {
+    if (options.from === undefined) throw new Error("CONTRACT-AMEND-INVALID: work:amend exige --from FILE con el contrato nuevo");
+    const contract = await readProjectJson(options.project, options.from, "--from");
+    // Como en work:add --from, el code_unit puede venir como ruta a su JSON.
+    if (typeof contract?.code_unit === "string") contract.code_unit = await readProjectJson(options.project, contract.code_unit, "code_unit");
+    const result = await amendWorkContract({ project: options.project, id: options.id, contract, reason: options.reason,
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
+    await generateCurrent(options.project);
+    printJson(result);
     return;
   }
 

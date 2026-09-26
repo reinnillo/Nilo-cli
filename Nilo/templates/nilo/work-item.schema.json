@@ -51,6 +51,33 @@
         }
       }
     },
+    "contract_amendments": {
+      "type": "array",
+      "description": "Historial inmutable de enmiendas del contrato (work:amend). Conserva el contrato anterior y el run al que afectó, para que el registro siga diciendo contra qué se auditó cada ronda.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from_sha256", "to_sha256", "changed", "previous", "reason", "amended_by", "amended_at", "status_when_amended", "run"],
+        "properties": {
+          "from_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "to_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "changed": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "previous": { "type": "object" },
+          "reason": { "type": "string" },
+          "amended_by": { "type": "string" },
+          "delegation_id": { "type": ["string", "null"] },
+          "amended_at": { "type": "string" },
+          "status_when_amended": { "type": "string" },
+          "run": {
+            "oneOf": [
+              { "type": "null" },
+              { "type": "object", "additionalProperties": false, "required": ["run_id", "state", "round"],
+                "properties": { "run_id": { "type": "string" }, "state": { "type": "string" }, "round": { "type": "integer" } } }
+            ]
+          }
+        }
+      }
+    },
     "depends_on": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" }, "uniqueItems": true },
     "security": {
       "oneOf": [

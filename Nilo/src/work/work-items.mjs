@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { UPPER_ID, assertObject, assertString, assertStringArray, readJson, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, assertObject, assertString, assertStringArray, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -250,6 +250,10 @@ export function validateWorkItem(value) {
   // El historial de correcciones de riesgo es inmutable y sólo crece.
   if (item.risk_corrections !== undefined && !Array.isArray(item.risk_corrections)) {
     throw new Error("work-item.risk_corrections debe ser una lista");
+  }
+  // Igual que el de riesgo: la constancia de las enmiendas del contrato sólo crece.
+  if (item.contract_amendments !== undefined && !Array.isArray(item.contract_amendments)) {
+    throw new Error("work-item.contract_amendments debe ser una lista");
   }
   return { ...item, ...codeContract };
 }
@@ -580,17 +584,21 @@ export async function getWorkItem(root, id) {
 
 const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "human_gate", "kind", "code_unit", "deliverable", "execution_profile"]);
 
+/**
+ * Cambiar el contrato de una unit con perfil cambia lo observable (archivos,
+ * módulos, comando): el perfil se re-deriva con la misma declaración del
+ * planner en vez de quedar obsoleto o requerir escribirlo a mano.
+ */
+function withDerivedProfile(item, patch) {
+  if (patch.code_unit === undefined || !item.execution_profile || patch.execution_profile !== undefined) return patch;
+  return { ...patch, execution_profile: deriveExecutionProfile(validateCodeUnit(patch.code_unit), {
+    deterministic: item.execution_profile.acceptance.deterministic, ambiguity: item.execution_profile.ambiguity,
+    architecture_dependency: item.execution_profile.architecture_dependency, justification: item.execution_profile.justification }) };
+}
+
 export async function updateWorkItem(root, id, patch, authority = null) {
   const { path, item } = await getWorkItem(root, id);
-  let update = patch;
-  // Cambiar el contrato de una unit con perfil cambia lo observable (archivos,
-  // módulos, comando): el perfil se re-deriva con la misma declaración del
-  // planner en vez de quedar obsoleto o requerir escribirlo a mano.
-  if (update.code_unit !== undefined && item.execution_profile && update.execution_profile === undefined) {
-    update = { ...update, execution_profile: deriveExecutionProfile(validateCodeUnit(update.code_unit), {
-      deterministic: item.execution_profile.acceptance.deterministic, ambiguity: item.execution_profile.ambiguity,
-      architecture_dependency: item.execution_profile.architecture_dependency, justification: item.execution_profile.justification }) };
-  }
+  const update = withDerivedProfile(item, patch);
   if (Object.keys(update).some((key) => PLANNING_FIELDS.has(key))) {
     await requirePlanningAuthority(root, { ...authority, unitId: item.id, planningContext: authority?.planningContext ?? item.initiative_id ?? DEFAULT_INITIATIVE });
   }
@@ -714,6 +722,80 @@ export async function declareExecutionProfile({ project = ".", id, executionProf
   if (item.kind !== "code") throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
   const profile = deriveExecutionProfile(item.code_unit, executionProfile);
   return updateWorkItem(root, id, { execution_profile: profile }, { agentId, claimId, delegationId, planningContext });
+}
+
+/** Lo que una unit se compromete a entregar: los campos que `work:amend` puede cambiar (#70). */
+const CONTRACT_FIELDS = Object.freeze(["goal", "read_set", "write_set", "acceptance", "tests", "code_unit"]);
+const AMENDABLE = Object.freeze({
+  // En kind=code el alcance, la aceptación y los tests se derivan del code_unit, como en work:add.
+  code: new Set(["goal", "code_unit"]),
+  general: new Set(["goal", "read_set", "write_set", "acceptance", "tests"]),
+});
+
+export function unitContract(item) {
+  return Object.fromEntries(CONTRACT_FIELDS.map((field) => [field, item[field] ?? null]));
+}
+
+const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** Los campos del contrato que difieren, con el detalle de sección dentro del code_unit. */
+export function contractChanges(previous, next) {
+  const changed = [];
+  const differ = (left, right) => sha256(left ?? null) !== sha256(right ?? null);
+  for (const field of CONTRACT_FIELDS) {
+    const [left, right] = [previous[field], next[field]];
+    if (field !== "code_unit" || !isRecord(left) || !isRecord(right)) {
+      if (differ(left, right)) changed.push(field);
+      continue;
+    }
+    for (const section of new Set([...Object.keys(left), ...Object.keys(right)])) {
+      if (!isRecord(left[section]) || !isRecord(right[section])) {
+        if (differ(left[section], right[section])) changed.push(`code_unit.${section}`);
+        continue;
+      }
+      for (const key of new Set([...Object.keys(left[section]), ...Object.keys(right[section])])) {
+        if (differ(left[section][key], right[section][key])) changed.push(`code_unit.${section}.${key}`);
+      }
+    }
+  }
+  return changed.sort();
+}
+
+/**
+ * La unit con el contrato enmendado, validada como la valida `work:add`: forma,
+ * alineación con el code_unit, rutas y los bloqueos de su definición (un
+ * alcance por encima del riesgo declarado pide antes `work:risk`). No escribe.
+ */
+export async function amendedWorkItem(root, item, contract) {
+  const invalid = (detail) => new Error(`CONTRACT-AMEND-INVALID: ${detail}`);
+  if (!isRecord(contract)) throw invalid("el contrato debe ser un objeto JSON");
+  const kind = item.kind ?? "general";
+  const allowed = AMENDABLE[kind] ?? AMENDABLE.general;
+  const keys = Object.keys(contract);
+  if (!keys.length) throw invalid(`no trae ningún campo del contrato (${[...allowed].join(", ")})`);
+  for (const key of keys) {
+    if (allowed.has(key)) continue;
+    const derived = kind === "code" && AMENDABLE.general.has(key) ? "; en kind=code se deriva del code_unit" : "";
+    throw invalid(`${key} no se enmienda en una unit kind=${kind}${derived}`);
+  }
+  const patch = contract.goal === undefined ? {} : { goal: contract.goal };
+  if (kind === "code" && contract.code_unit !== undefined) {
+    const review = reviewCodeUnit(contract.code_unit);
+    if (!review.ok) throw invalid(`code_unit: ${review.errors.join("; ")}`);
+    Object.assign(patch, { code_unit: contract.code_unit, read_set: review.unit.scope.read_paths, write_set: review.unit.scope.write_paths,
+      acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command] });
+  }
+  if (kind !== "code") {
+    for (const field of ["read_set", "write_set", "acceptance", "tests"]) if (contract[field] !== undefined) patch[field] = contract[field];
+  }
+  let next;
+  try {
+    for (const field of ["read_set", "write_set"]) if (patch[field] !== undefined) patch[field] = normalizePaths(patch[field], field);
+    next = await validatePathScope(root, validateWorkItem({ ...item, ...withDerivedProfile(item, patch) }));
+  } catch (error) { throw invalid(error.message); }
+  const { blocking } = addOversizeSignals(reviewUnitDefinition(next), next);
+  if (blocking.length) throw invalid(blocking.join("; "));
+  return { patch, next };
 }
 
 export const workItemConstants = Object.freeze({ risks: [...RISKS], statuses: [...STATUSES] });
