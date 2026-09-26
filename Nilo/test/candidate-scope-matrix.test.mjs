@@ -4,7 +4,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
+import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { claimWorkItem } from "#work/claims";
+import { harnessPaths } from "#core/paths";
 
 /**
  * Matriz del alcance del candidato (5.21.0, #65).
@@ -229,6 +232,110 @@ test("un run nuevo no hereda una base que la historia ya no contiene", async (t)
   gitIn(root, ["add", "src/otra-base.mjs"]); gitIn(root, ["commit", "-m", "historia reescrita"]);
   const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
   assert.equal(nuevo.inherited, undefined);
+});
+
+// #71 — en una rama compartida, lo que entregó otra unit no es del candidato.
+
+const HERMANA = "UNIT-HERMANA";
+
+/** Proyecto con una unit hermana de código cuyo write-set es `web/**`, fuera del de la unit. */
+async function conHermana(t, name) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-candidate-scope-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, name);
+  await addAuthorizedWorkItem({ project: root, id: HERMANA, goal: "Unit hermana que entrega la web", kind: "code",
+    readSet: ["web/**"], writeSet: ["web/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"], assignedRole: "developer",
+    codeUnit: { ...CODE_UNIT, id: HERMANA, scope: { ...CODE_UNIT.scope, read_paths: ["web/**"], write_paths: ["web/**"], max_files_changed: 10 } } });
+  gitIn(root, ["add", "-A"]);
+  if (gitIn(root, ["status", "--porcelain"])) gitIn(root, ["commit", "-m", "hermana planificada"]);
+  return root;
+}
+
+/** La hermana abre su run, commitea sus ficheros en la misma rama y registra la entrega con su claim y su delegación. */
+async function hermanaEntrega(root, files) {
+  await startCodeRun({ project: root, workItemId: HERMANA });
+  const claim = await claimWorkItem({ project: root, id: HERMANA, owner: "dev-hermana", role: "developer", ttlSeconds: 900 });
+  await escribirRutas(root, files);
+  gitIn(root, ["add", "-A", "--", "web"]); gitIn(root, ["commit", "-m", "la hermana mergea la web"]);
+  const delegationId = `delegacion-hermana-${Date.now()}`;
+  const directory = join(harnessPaths(root).runtime, "agents", "delegations");
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({ delegation_id: delegationId, work_item_id: HERMANA,
+    agent_id: "dev-hermana", to_role: "developer", status: "DISPATCHED", dispatched_at: new Date().toISOString() }), "utf8");
+  const run = await recordDeveloperRound({ project: root, id: HERMANA, agentId: "dev-hermana", claimId: claim.claim_id, delegationId,
+    response: { summary: "La hermana entrega su parte de la web", files_changed: Object.keys(files), assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+  assert.equal(run.rounds.at(-1).developer.scope_verification.ok, true,
+    `la entrega de la hermana cae en su propio write-set: ${JSON.stringify(run.rounds.at(-1).developer.scope_verification.violations)}`);
+}
+
+function commitearSrc(root, message) {
+  gitIn(root, ["add", "-A", "--", "src"]); gitIn(root, ["commit", "-m", message]);
+}
+
+const web = (count) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`web/pantalla${index}.jsx`, `export const p = ${index};\n`]));
+
+test("#71: lo que otra unit entregó en la ventana de la ronda no es del candidato", async (t) => {
+  const root = await conHermana(t, "hermana-ventana");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEntrega(root, web(6));
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
+  commitearSrc(root, "ronda 1 de la unit");
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.ok(ronda.developer.diff.changed_paths.includes("web/pantalla0.jsx"), "el rango sigue registrando lo que contiene");
+  assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+});
+
+test("#71: un run nuevo que hereda de un archivado lo que otra unit entregó no lo cuenta, con --base/--head limpios", async (t) => {
+  const root = await conHermana(t, "hermana-herencia");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEntrega(root, web(6));
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
+  commitearSrc(root, "ronda 1 de la unit");
+  await entregar(root, ["src/vista.mjs"]);
+  await auditar(root, "FAIL");
+  await entregar(root, []);
+  assert.equal((await auditar(root, "FAIL")).state, "ESCALATED");
+  await fallarRun(root);
+
+  const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.ok(nuevo.inherited.delivered_paths.includes("web/pantalla0.jsx"), "el run archivado arrastró la entrega de la hermana");
+  const base = gitIn(root, ["rev-parse", "HEAD"]);
+  const propios = Object.fromEntries([1, 2, 3, 4].map((index) => [`src/informe${index}.mjs`, `export const i = ${index};\n`]));
+  await escribirRutas(root, propios);
+  commitearSrc(root, "ronda del run nuevo");
+  const head = gitIn(root, ["rev-parse", "HEAD"]);
+  if ((await claimVivo(root))?.role !== "developer") await reclamar(root, "developer");
+  const claim = await claimVivo(root);
+  const run = await recordDeveloperRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "developer"), base, head,
+    response: { summary: "Entrega del run nuevo con un rango limpio", files_changed: Object.keys(propios), assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+  const ronda = run.rounds.at(-1).developer;
+  assert.deepEqual(ronda.scope_paths, [...Object.keys(propios), "src/vista.mjs"].sort());
+  assert.equal(ronda.scope_verification.ok, true, "ni forbidden-path ni max-files-changed por la web de la hermana");
+});
+
+test("#71: una ruta que otra unit entregó y la unit cambió después sí es del candidato", async (t) => {
+  const root = await conHermana(t, "hermana-despues");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEntrega(root, web(1));
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n", "web/pantalla0.jsx": "export const p = 'tocada por la unit';\n" });
+  gitIn(root, ["add", "-A", "--", "src", "web"]); gitIn(root, ["commit", "-m", "la unit toca la web de la hermana"]);
+  const ronda = await entregar(root, ["src/vista.mjs", "web/pantalla0.jsx"]);
+  assert.deepEqual(fuera(ronda), ["web/pantalla0.jsx"]);
+});
+
+test("#71: un commit ajeno que ninguna unit registró sigue contando", async (t) => {
+  const root = await conHermana(t, "ajeno-sin-registro");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await escribirRutas(root, { "web/manual.jsx": "export const m = 1;\n" });
+  gitIn(root, ["add", "-A", "--", "web"]); gitIn(root, ["commit", "-m", "cambio manual sin unit"]);
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
+  gitIn(root, ["add", "-A", "--", "src"]); gitIn(root, ["commit", "-m", "ronda 1 de la unit"]);
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.deepEqual(fuera(ronda), ["web/manual.jsx"], "sin una entrega registrada no hay evidencia de que sea ajeno");
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {

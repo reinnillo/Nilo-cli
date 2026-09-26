@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { candidateScopePaths, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { candidateScopePaths, foreignDeliveries, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
@@ -912,7 +912,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     const { prompt } = await buildBrief(root, document);
     const diff = collectDiff(root, base, head, inputPaths, document.baseline, roundOpeningHead(document));
     const deliveryCandidate = await developerCandidate(root, diff);
-    const changes = candidateScopePaths(root, document, diff);
+    const changes = candidateScopePaths(root, document, diff, await foreignDeliveries(root, document.unit_id));
     const verification = verifyDiffScope(changes.paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
     const round = {
@@ -1714,7 +1714,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       const scope = authorization
         ? { ...document.unit.scope, write_paths: [...document.unit.scope.write_paths, ...authorization.paths] }
         : document.unit.scope;
-      const changes = candidateScopePaths(root, document, diff);
+      const changes = candidateScopePaths(root, document, diff, await foreignDeliveries(root, document.unit_id));
       const verification = verifyDiffScope(changes.paths, scope);
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];

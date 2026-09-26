@@ -1,4 +1,9 @@
-import { changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
+import { existsSync, readFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { blobAt, changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
+import { readJson, sha256 } from "#core/json";
+import { exists, harnessPaths } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/certification";
 import { passReceiptFor } from "#work/history";
@@ -79,6 +84,55 @@ export function uncommittedCandidatePaths(root, run) {
   return workingTreePaths(root).filter((path) => delivered.has(path));
 }
 
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+
+/** Identidad del contenido de una ruta, comparable con la huella de una entrega `working-tree`. */
+function contentDigest(bytes) {
+  return bytes === null ? "deleted" : sha256(bytes);
+}
+
+function workingBytes(root, path) {
+  const absolute = join(root, path);
+  return existsSync(absolute) ? readFileSync(absolute) : null;
+}
+
+/** Lo que una entrega dejó en cada ruta: del blob en su commit, o de su huella si no se commiteó. */
+function deliveryContents(root, diff, fingerprint) {
+  if (fingerprint?.mode === "working-tree") return (fingerprint.files ?? []).map((file) => [file.path, file.content_sha256]);
+  const head = fingerprint?.commit_sha ?? diff?.head;
+  if (diff?.mode !== "commit-range" || !COMMIT_SHA.test(head ?? "")) return [];
+  return (diff.changed_paths ?? []).map((path) => [path, contentDigest(blobAt(root, head, path))]);
+}
+
+/**
+ * Lo que las demás units registraron como entregado (#71), por ruta: el
+ * contenido que cada entrega dejó. Sólo cuenta dentro del write-set de quien la
+ * registró, que es lo único que esa unit puede entregar: su rango también puede
+ * arrastrar lo que otra commiteó en la misma rama.
+ */
+export async function foreignDeliveries(root, unitId) {
+  const directory = harnessPaths(root).codeRuns;
+  const contents = new Map();
+  for (const folder of [directory, join(directory, "archive")]) {
+    if (!(await exists(folder))) continue;
+    for (const name of (await readdir(folder)).filter((entry) => entry.endsWith(".json"))) {
+      const run = await readJson(join(folder, name));
+      if (!run?.unit_id || run.unit_id === unitId) continue;
+      const writePaths = run.unit?.scope?.write_paths ?? [];
+      const deliveries = [...(run.rounds ?? []).map((round) => [round.developer?.diff, round.developer?.candidate]),
+        ...(run.debug_rounds ?? []).map((round) => [round.diff, null])];
+      for (const [diff, fingerprint] of deliveries) {
+        for (const [path, digest] of deliveryContents(root, diff, fingerprint)) {
+          if (!writePaths.some((pattern) => pathMatchesPattern(path, pattern))) continue;
+          if (!contents.has(path)) contents.set(path, new Set());
+          contents.get(path).add(digest);
+        }
+      }
+    }
+  }
+  return contents;
+}
+
 /**
  * Lo que el candidato cambia, que es a lo que se aplica el alcance de la unit
  * (#65): las rutas que entregó alguna ronda, contando la que se registra
@@ -88,15 +142,24 @@ export function uncommittedCandidatePaths(root, run) {
  * devolver a la base una ruta fuera del write-set salía como violación, y
  * dejarla como estaba pasaba. Lo que otra unit cambió sin que ninguna ronda lo
  * entregara no es del candidato.
+ *
+ * Tampoco lo que otra unit entregó (#71). En una rama compartida, el rango de
+ * una ronda arrastra lo que otras units commitearon mientras estaba abierta, y
+ * el run siguiente lo hereda. Una ruta cuyo contenido en la entrega es el que
+ * otra unit registró (`foreign`, de `foreignDeliveries`) no la cambió esta
+ * unit. Si la cambió después, el contenido difiere y cuenta.
  */
-export function candidateScopePaths(root, run, diff) {
+export function candidateScopePaths(root, run, diff, foreign = new Map()) {
   const opened = (run?.rounds ?? []).some((round) => round.developer);
   const base = candidateBase(opened ? run : { ...run, rounds: [{ developer: { diff } }] });
   const excluded = new Set(diff?.excluded_cli_input_paths ?? []);
   const object = (ref, path) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}:${path}`], { optional: true }) || null;
-  const delivered = (path) => (diff?.mode === "commit-range" ? object(diff.head, path) : hashWorkingFile(root, path) || null);
+  const committed = diff?.mode === "commit-range";
+  const delivered = (path) => (committed ? object(diff.head, path) : hashWorkingFile(root, path) || null);
+  const deliveredDigest = (path) => contentDigest(committed ? blobAt(root, diff.head, path) : workingBytes(root, path));
   const paths = [...new Set([...deliveredPaths(run), ...(diff?.changed_paths ?? [])])]
-    .filter((path) => !excluded.has(path) && (base ? object(base, path) : null) !== delivered(path));
+    .filter((path) => !excluded.has(path) && (base ? object(base, path) : null) !== delivered(path))
+    .filter((path) => !foreign.get(path)?.has(deliveredDigest(path)));
   return { base, paths: paths.sort() };
 }
 
