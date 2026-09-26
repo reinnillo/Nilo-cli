@@ -249,6 +249,8 @@ Uso:
     [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
     Un PASS del auditor sobre una unit que exige audit receipt (kind=code o riesgo high/critical/l5) se
     rechaza sin escribir con HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: va por audit:create o code:run:audit.
+    Con el run de código de la unit abierto, un resultado que el run contradice se rechaza sin escribir
+    con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:run:audit o code:run:debug.
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--diff-project PATH] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH [--execution-approval PATH] --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
@@ -391,6 +393,8 @@ Uso:
   nilo security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
   nilo security:verify --security-authorization PATH [--id ID]
   nilo audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
+    Con el run de código abierto, el veredicto lo registra code:run:audit (RUN-OWNS-UNIT-TRANSITION);
+    tras su PASS, audit:create firma el recibo que quedó PENDING.
   nilo audit:verify --audit-receipt PATH [--id ID] [--head SHA]
   nilo close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
   nilo close --proposal PATH [--apply]
