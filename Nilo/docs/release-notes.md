@@ -1,5 +1,28 @@
 # Notas de release
 
+## 5.22.1
+
+Lo que otra unit entregó en la misma rama ya no cuenta para el alcance de la
+unit, ni en su ronda ni en lo que un run nuevo hereda de uno archivado (#71).
+
+- **Una rama compartida no mezcla candidatos.** Una ronda sin `--base` mide lo
+  commiteado desde que se abrió. Si una unit hermana commiteaba o mergeaba en
+  esa ventana, sus rutas entraban como entrega de esta unit, y el run siguiente
+  las heredaba junto con la base del archivado. Una entrega con un rango
+  `--base/--head` limpio fallaba entonces por `forbidden-path` y
+  `max-files-changed`. Ahora no cuenta una ruta cuyo contenido es exactamente el
+  que otra unit registró como entregado dentro de su write-set. Un run heredado
+  con esas rutas se limpia al volver a medirse, sin migración.
+- **Sólo cuenta lo que otra unit registró.** Si la unit cambia después una ruta
+  que entregó otra, cuenta. Un commit ajeno que ninguna unit de este proyecto
+  registró también cuenta, porque no hay evidencia de que sea ajeno. La base
+  heredada no cambia: medir desde ella es lo que permite devolver una ruta a su
+  base sin que cuente (#65).
+- **Cómo sale una unit atascada.** Hay que volver a entregar. Un fallo de alcance
+  con presupuesto vuelve al developer, cuya ronda siguiente se mide con la regla
+  nueva. Si ya escaló, la vuelta del debugger con `--outcome AUDITING` también se
+  vuelve a medir.
+
 ## 5.22.0
 
 Una decisión que cambia lo que una unit entrega ya llega a su contrato. El
