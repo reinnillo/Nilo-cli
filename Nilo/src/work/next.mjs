@@ -572,14 +572,16 @@ export function describeStep(step) {
 }
 
 /**
- * Primera unit de un proyecto: `work:add` exige la autoridad del planner, y
- * sugerir sólo `work:add` fallaba en el primer argumento. Se devuelve la
- * secuencia real, con los valores que ya existan (sesión, claim de
- * planificación, delegación) en vez de sus marcadores.
+ * Lo que un comando de planificación exige antes de ejecutarse: sesión del
+ * orchestrator, claim de planificación y delegación al planner. Devuelve los
+ * pasos que faltan, en orden, y la identidad con los valores que ya existan en
+ * vez de sus marcadores. `context` fija el contexto de planificación; sin él,
+ * vale el del claim de planificación que haya.
  */
-async function firstUnitStep(root, claims) {
-  const planning = claims.find((claim) => claim.work_item_id === null && claim.role === "planner");
-  const context = planning?.planning_context ?? "INITIATIVE";
+async function plannerRoute(root, claims, { context: wanted = null } = {}) {
+  const planning = claims.find((claim) => claim.work_item_id === null && claim.role === "planner"
+    && (wanted === null || claim.planning_context === wanted));
+  const context = wanted ?? planning?.planning_context ?? "INITIATIVE";
   const planner = planning?.owner ?? "PLANNER";
   // Cualquier sesión de orchestrator delega planificación, también una ligada a una unit (#67).
   const sessions = (await listAgentSessions(root).catch(() => [])).filter((session) => session.default_role === "orchestrator");
@@ -603,7 +605,18 @@ async function firstUnitStep(root, claims) {
   }
   const identity = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
     + `--planning-context ${context}`;
-  const tail = `${identity} --initiative ${context} --phase ID --phase-title TEXT --session ID --session-title TEXT --block ID --block-title TEXT`;
+  return { context, prerequisites, identity };
+}
+
+/**
+ * Primera unit de un proyecto: `work:add` exige la autoridad del planner, y
+ * sugerir sólo `work:add` fallaba en el primer argumento. Se devuelve la
+ * secuencia real, con los valores que ya existan (sesión, claim de
+ * planificación, delegación) en vez de sus marcadores.
+ */
+async function firstUnitStep(root, claims) {
+  const { context, prerequisites, identity } = await plannerRoute(root, claims);
+  const tail =`${identity} --initiative ${context} --phase ID --phase-title TEXT --session ID --session-title TEXT --block ID --block-title TEXT`;
   // W1: la unit en un fichero, validada entera de una vez. Las flags siguen
   // valiendo, pero cada ejecución devolvía sólo el primer error.
   return { do: "Registrar la primera unit de trabajo desde un fichero JSON",
