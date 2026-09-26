@@ -1,5 +1,32 @@
 # Notas de release
 
+## 5.23.0
+
+Un `human_gate` ya se puede cumplir: con la decisión registrada del
+propietario, ligada a ese gate. Antes, una unit con el gate declarado no tenía
+ruta a `DONE` aunque el propietario ya hubiera confirmado (#72).
+
+- **El gate declarado no es el gate pendiente.** `human_gate` lo declara el
+  planner: «esta unit necesita una decisión humana antes de cerrar». Nada
+  registraba que esa decisión se tomó, así que `close:prepare` rechazaba para
+  siempre. La única salida era borrar el gate con `work:amend`, que rechaza una
+  unit ya certificada. Ahora `nilo await:owner` sin `--question` plantea el gate
+  pendiente, y la decisión que registra `nilo await:owner:resolve` queda ligada a
+  él y lo cumple. El gate no se borra: su registro prueba que la unit lo tuvo.
+- **Sólo lo cumple la decisión que lo responde.** Una decisión sobre otra
+  pregunta no cuenta, tampoco la de un texto del gate que el planner cambió
+  después. `await:owner` sin `--question` y sin gate pendiente sigue exigiendo la
+  pregunta, y una segunda `await:owner:resolve` sigue fallando.
+- **Todo lee el mismo gate pendiente.** `close:prepare` rechaza con
+  `CLOSE-HUMAN-GATE-PENDING` y cita el paso siguiente. `next` propone plantear el
+  gate y registrar la decisión en vez de un `close:prepare` que iba a fallar.
+  `current.json` y el handoff muestran el gate pendiente, y la renovación del
+  claim del orchestrator deja de contar un gate ya decidido.
+- **Cómo sale una unit atascada.** Una decisión tomada antes de esta versión no
+  está ligada al gate. Con el claim del orchestrator: `nilo await:owner --id UNIT
+  --claim-id UUID --owner OWNER` y `nilo await:owner:resolve ... --decision TEXT`
+  con la confirmación que el propietario ya dio.
+
 ## 5.22.1
 
 Lo que otra unit entregó en la misma rama ya no cuenta para el alcance de la
