@@ -103,6 +103,15 @@ esperar con la pregunta delante en vez de plantear otra, y `close` se niega a
 cerrar por encima de ella. `await:owner:resolve` registra la decisión junto a su
 pregunta en la propia unit.
 
+El `human_gate` que declara el planner es un requisito, no una espera: se cumple
+con la decisión del propietario que responde a ese gate. `await:owner` sin
+`--question` plantea el gate pendiente, y la decisión que registra
+`await:owner:resolve` queda ligada a él. `close`, `next`, `current.json` y la
+renovación del claim leen el mismo gate pendiente: uno ya decidido no bloquea, y
+una decisión sobre otra pregunta, o sobre un texto del gate que el planner cambió
+después, no lo cumple. El gate no se borra para cerrar: su registro es la prueba
+de que la unit lo tuvo.
+
 Cuando una code unit queda bloqueada y entra en depuración, `code:run:debug`
 exige un claim y una delegación `debugger` del mismo agente. No reutiliza ni
 acepta un claim de `developer` o `auditor`; el rol que Nilo permite reclamar

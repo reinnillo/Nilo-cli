@@ -10,6 +10,9 @@
 - `nilo close:prepare --id UNIT --claim-id UUID --owner OWNER [--audit-receipt PATH]` y
   `nilo close --proposal PATH --apply`. Antes de decir "terminado": pruebas, `git diff --check`, findings,
   `generate`, `context:build`, `knowledge:doctor` y `validate`. Si falta un gate, reporta el bloqueo exacto.
+- `CLOSE-HUMAN-GATE-PENDING`: el propietario no ha decidido el `human_gate` de la unit. Plantéalo con
+  `nilo await:owner` sin `--question` y registra su decisión con `nilo await:owner:resolve`; una decisión anterior
+  sobre otra pregunta no lo cumple.
 - `CLOSE-AUDIT-RECEIPT-REQUIRED` trae el paso que consigue el recibo: síguelo. El recibo lo firma sólo el auditor
   que dio el PASS, con su claim; no lo intentes con `nilo audit:create` desde el claim del orchestrator.
 - El recibo fija el Quality Plan por sha256: con el recibo emitido, `quality:plan` devuelve ese plan (`pinned_by`)
