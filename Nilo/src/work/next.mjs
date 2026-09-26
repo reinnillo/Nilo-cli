@@ -2,15 +2,16 @@ import { readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { readJson } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
-import { listWorkItems } from "#work/work-items";
+import { getWorkItem, listWorkItems } from "#work/work-items";
 import { heartbeatClaim, listClaims } from "#work/claims";
 import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
-import { completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { decisionRecorded } from "#execution/failure-taxonomy";
+import { decidesContract, decisionRecorded } from "#execution/failure-taxonomy";
+import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
@@ -153,6 +154,63 @@ function handoffStep(run, unitId, claim) {
 }
 
 /**
+ * Lo que hace falta para llevar una decisión al contrato de la unit (#70): si
+ * ya se enmendó para este run (la enmienda nombra el run que cerró o que
+ * encontró terminado), qué limitaciones aceptó el propietario mientras corría y
+ * la ruta del planner en la initiative de la unit.
+ */
+async function amendmentContext(root, item, run, claims) {
+  if (item.kind !== "code" || !["ESCALATED", "FAILED"].includes(run?.state)) return null;
+  const since = Date.parse(run.created_at);
+  const accepted = (await listFindings(root, item.id)).map(({ finding }) => finding)
+    .filter((finding) => finding.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "ACCEPTED_LIMITATION"
+      && Date.parse(finding.lifecycle.acceptance?.accepted_at) >= since)
+    .map((finding) => finding.body.finding_id);
+  const { initiative_id: context } = await getWorkItem(root, item.id);
+  return { amended: (item.contract_amendments ?? []).some((entry) => entry.run?.run_id === run.run_id), accepted,
+    route: await plannerRoute(root, claims, { context }) };
+}
+
+function debuggerAlternative(unitId) {
+  return `Si la decisión mantiene el contrato, sigue la vía del debugger: nilo claim --id ${unitId} --owner OWNER --role debugger`;
+}
+
+/** El planner aplica la decisión al contrato; el run abierto se cierra con la enmienda y el ciclo vuelve a empezar. */
+function amendStep(unitId, amendment, because, otherwise) {
+  const accepted = amendment.accepted.length
+    ? `; el propietario aceptó la limitación ${amendment.accepted.join(", ")} durante este run y el contrato la sigue exigiendo` : "";
+  return { do: "Aplicar la decisión al contrato: el planner enmienda la unit",
+    command: `nilo work:amend --id ${unitId} --from PATH --reason TEXT ${amendment.route.identity}`,
+    prerequisites: amendment.route.prerequisites,
+    why: `${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:amend lo sustituye `
+      + `(PATH trae {"code_unit": ...}) y cierra el run si sigue abierto; después, nilo code:run:start abre el ciclo con el contrato `
+      + `enmendado. ${otherwise}` };
+}
+
+/**
+ * Paso de un run FAILED (#70). Antes caía en el paso genérico de BLOCKED; la
+ * salida existe y se nombra: el ciclo nuevo, y antes la enmienda si la decisión
+ * que lo detuvo cambia el contrato.
+ */
+function failedRunStep(item, run, amendment) {
+  const recovery = run.escalation?.recovery;
+  const start = `nilo code:run:start --id ${item.id}`;
+  if (amendment?.amended) {
+    const how = run.transitions?.at(-1)?.event === CONTRACT_AMEND_EVENT ? "terminó al enmendarse el contrato" : "terminó FAILED y el contrato ya se enmendó";
+    return { do: "Abrir el ciclo nuevo con el contrato enmendado", command: start,
+      why: `el run ${run.run_id} ${how}; code:run:start congela el contrato enmendado y hereda la base del run anterior` };
+  }
+  const cause = run.debug_rounds?.at(-1)?.diagnosis?.cause;
+  const because = `el run ${run.run_id} terminó FAILED${recovery ? ` tras escalar por ${recovery.class} (${recovery.route})` : ""}`
+    + (cause ? `; el debugger concluyó: ${cause}` : "");
+  const same = `Si el contrato se mantiene, ${start} abre otro ciclo con él`;
+  if (amendment && (decidesContract(recovery) || amendment.accepted.length)) return amendStep(item.id, amendment, because, same);
+  return { do: "Abrir un ciclo nuevo o enmendar antes el contrato", command: start, owner_decision: true,
+    why: `${because}. ${start} abre otro ciclo con el mismo contrato y hereda la base; si la causa es del contrato, el planner `
+      + `lo enmienda antes con nilo work:amend --id ${item.id} --from PATH --reason TEXT` };
+}
+
+/**
  * Paso que anuncia la política de recuperación de una escalación clasificada.
  *
  * El gate se dice antes de que el agente choque con él: `code:run:debug:open`
@@ -160,11 +218,16 @@ function handoffStep(run, unitId, claim) {
  * un viaje de ida y vuelta. Devuelve null cuando la ruta es la del debugger de
  * siempre y no hay nada previo que anunciar.
  */
-function recoveryStep(run, unitId, claim, item) {
+function recoveryStep(run, unitId, claim, item, amendment = null) {
   const recovery = run.escalation?.recovery;
   if (!recovery) return null;
   const because = `${recovery.class} (${recovery.route}): ${recovery.reason}`;
   const live = claim && !claim.expired;
+  // La decisión ya existe y cambia lo que la unit entrega (#70): se aplica al contrato, no la reaudita el debugger.
+  if (decidesContract(recovery) && decisionRecorded(item, run.escalation.created_at) && amendment && !amendment.amended
+    && !(live && claim.role === "debugger")) {
+    return amendStep(unitId, amendment, `${because}; la decisión ya está registrada`, debuggerAlternative(unitId));
+  }
   if (recovery.gate === "owner-decision" && !decisionRecorded(item, run.escalation.created_at)) {
     if (item.awaiting_owner) {
       return { do: `Esperar la decisión de ${recovery.actor} y registrarla`,
@@ -235,7 +298,8 @@ async function qualityGapFor(root, item) {
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null, { isolated = false, signature = null } = {}) {
+function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null,
+  { isolated = false, signature = null, amendment = null } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -313,9 +377,14 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
         + `${execution.approval.expires_in_seconds}s${outlived ? `; ${outlived}` : ""}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
-    const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item) : null;
+    const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment) : null;
     if (recovered) return recovered;
     const recovery = run.escalation?.recovery;
+    // Una limitación que el propietario aceptó durante el run es su decisión sobre lo que la unit entrega (#70):
+    // el debugger reauditaría el contrato que la sigue exigiendo.
+    if (run.state === "ESCALATED" && amendment?.accepted.length && !amendment.amended && !(claim && !claim.expired && claim.role === "debugger")) {
+      return amendStep(unitId, amendment, `code:run está en ESCALATED por ${recovery?.class ?? "un fallo"}`, debuggerAlternative(unitId));
+    }
     // Un run escalado antes de 5.11.0 por un mount que falta quedó como fallo
     // repetido y no se reclasifica. Reauditar sin el mount repite el síntoma: la
     // configuración va antes que cualquier vuelta del debugger.
@@ -471,6 +540,7 @@ function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualit
   if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
   if (item.status === "AWAITING_ORCHESTRATOR") return closingStep(item, run, claim, certification);
+  if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo o pedir la decisión al propietario",
       command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED", owner_decision: true };
@@ -697,8 +767,11 @@ function delegatedClaim(step, { delegations, sessions }, unitId) {
  * El `--owner` de un claim es quien va a reclamar: el de un rol delegado lo
  * resuelve `delegatedClaim`.
  */
+/** Comandos del planner: su claim es el de planificación, que `plannerRoute` ya escribe, no el de la unit. */
+const PLANNING_COMMANDS = new Set(["work:add", "work:amend"]);
+
 function withKnownValues(step, claim, agents, unitId) {
-  if (!step?.command) return step;
+  if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;
   if (step.command.startsWith("nilo claim ")) return delegatedClaim(step, agents, unitId);
   let command = step.command;
   if (claim && !claim.expired && command.includes("--claim-id UUID")) {
@@ -952,7 +1025,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
           why: target.awaiting_owner.question, owner_decision: true }
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
-            signature: await signatureFor(root, target, run, claim, isolation_verified) });
+            signature: await signatureFor(root, target, run, claim, isolation_verified),
+            amendment: await amendmentContext(root, target, run, claims) });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);

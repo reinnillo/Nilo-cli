@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { amendWorkContract } from "#work/contract-amendment";
-import { openDebuggingTask, readCodeRun, recordDebuggerRound, startCodeRun } from "#execution/code-run";
+import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { claimWorkItem } from "#work/claims";
+import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
+import { acceptFindingLimitation, createFinding, verifyFindings } from "#governance/findings";
 import {
-  CODE_UNIT, DIAGNOSIS, UNIT, auditar, claimVivo, delegar, entregar, escalarRepetido, proyecto, reclamar, soltar, vencer,
+  ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, claimVivo, delegar, ejecuta, entregar, escalarRepetido,
+  proyecto, reclamar, soltar, vencer,
 } from "./support/code-cycle.mjs";
 import { amendAuthorizedContract } from "./support/planning.mjs";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
  * El contrato de una unit existente (#70): la decisión que cambia lo que la
@@ -160,4 +165,172 @@ test("work:amend enmienda el contrato de una unit kind=general", async (t) => {
   assert.equal(item.contract_amendments[0].run, null);
   await assert.rejects(amendAuthorizedContract({ project: root, id: UNIT, reason: REASON, contract: { code_unit: AMENDED } }),
     /CONTRACT-AMEND-INVALID: code_unit/);
+});
+
+// A2 — `next` lleva la decisión hasta el contrato y el ciclo nuevo.
+
+async function escalarPorClase(root, failureClass) {
+  await entregar(root);
+  await reclamar(root, "auditor");
+  const claim = await claimVivo(root);
+  const run = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [{ ...FAIL_CHECK, failure_class: failureClass }],
+    runCommand: ejecuta({ exitCode: 1 }) });
+  assert.equal(run.state, "ESCALATED");
+  return run;
+}
+
+/** El orchestrator reclama la unit escalada, pregunta al propietario y registra su decisión; su claim sigue vivo. */
+async function decidir(root) {
+  await soltar(root);
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: ACTORS.orchestrator, role: "orchestrator", ttlSeconds: 900 });
+  await askOwnerDecision({ project: root, id: UNIT, claimId: claim.claim_id, owner: ACTORS.orchestrator,
+    question: "¿La unit sigue entregando el router o se saca del alcance?" });
+  await resolveOwnerDecision({ project: root, id: UNIT, claimId: claim.claim_id, owner: ACTORS.orchestrator,
+    decision: "El router sale del alcance; la unit entrega sólo el helper." });
+  return claim;
+}
+
+async function aceptarLimitacion(root, findingId) {
+  await createFinding({ project: root, id: UNIT, findingId, classification: "DIRECT-CANDIDATE", summary: "El router quedó fuera del alcance",
+    causality: "El candidato no toca el router que el contrato pedía", paths: ["src/base.mjs"], evidence: ["src/base.mjs"] });
+  await acceptFindingLimitation({ project: root, id: UNIT, findingId, approvedBy: "propietario", apply: true,
+    reason: "El propietario saca el router del alcance de la unit", evidence: ["src/base.mjs"] });
+}
+
+function assertAmendStep(step) {
+  assert.match(step.command, new RegExp(`^nilo work:amend --id ${UNIT} --from PATH --reason TEXT --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context FIXTURE$`));
+  const prerequisites = step.prerequisites.map((entry) => entry.command).join("\n");
+  assert.match(prerequisites, /nilo claim:planning --planning-context FIXTURE/);
+  assert.match(prerequisites, /nilo delegation:add .*--planning-context FIXTURE --role planner/);
+}
+
+for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-or-owner-decision"], ["CROSS_MODULE_REGRESSION", "scope-decision"]]) {
+  test(`next: con la decisión de ${route} registrada, el paso es enmendar el contrato y después abrir el ciclo nuevo`, async (t) => {
+    const root = await fixture(t, "decision");
+    await escalarPorClase(root, failureClass);
+    await decidir(root);
+    const step = (await nextAction({ project: root })).next;
+    assertAmendStep(step);
+    assert.match(step.why, new RegExp(`${failureClass} \\(${route}\\)`));
+    assert.match(step.why, /--role debugger/, "si la decisión mantiene el contrato, la vía del debugger sigue nombrada");
+    assert.ok(!step.owner_decision, "la decisión ya está tomada: aplicarla es trabajo del planner");
+
+    await amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON });
+    const after = (await nextAction({ project: root })).next;
+    assert.equal(after.command, `nilo code:run:start --id ${UNIT}`);
+    assert.match(after.why, /enmendado/);
+  });
+}
+
+test("next: tras una decisión de arquitectura sigue la vía del debugger", async (t) => {
+  const root = await fixture(t, "arquitectura");
+  await escalarPorClase(root, "ARCHITECTURAL_CONFLICT");
+  const claim = await decidir(root);
+  const step = (await nextAction({ project: root })).next;
+  assert.doesNotMatch(step.command, /work:amend/);
+  assert.match(step.command, new RegExp(`nilo release --id ${UNIT} --claim-id ${claim.claim_id}`));
+  assert.match(step.why, /debugger/);
+});
+
+test("next: un run FAILED por el debugger propone el ciclo nuevo con la causa, no el paso genérico", async (t) => {
+  const root = await fixture(t, "fallido");
+  await fallarPorDebugger(root);
+  const payload = await nextAction({ project: root });
+  assert.equal(payload.next.command, `nilo code:run:start --id ${UNIT}`);
+  assert.match(payload.next.why, /REPEATED_FAILURE/);
+  assert.ok(payload.next.why.includes(DIAGNOSIS.cause), payload.next.why);
+  assert.match(payload.next.why, /work:amend/);
+  assert.equal(payload.next.owner_decision, true, "repetir el ciclo con el mismo contrato lo decide el propietario");
+
+  await aceptarLimitacion(root, "ROUTER-SCOPE-01");
+  const accepted = (await nextAction({ project: root })).next;
+  assert.match(accepted.why, /ROUTER-SCOPE-01/, "la limitación aceptada que el contrato todavía exige se nombra");
+});
+
+test("next: un run FAILED tras una escalación de requisito sin enmienda propone enmendar el contrato", async (t) => {
+  const root = await fixture(t, "fallido-decision");
+  await escalarPorClase(root, "AMBIGUOUS_REQUIREMENT");
+  await decidir(root);
+  await reclamar(root, "debugger");
+  await openDebuggingTask({ project: root, id: UNIT });
+  const claim = await claimVivo(root);
+  await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "FAILED" });
+  await soltar(root);
+  const step = (await nextAction({ project: root })).next;
+  assertAmendStep(step);
+  assert.match(step.why, /FAILED/);
+});
+
+test("next: una unit BLOCKED sin run sigue con el paso genérico", async (t) => {
+  const root = await fixture(t, "sin-run", { kind: "general", writeSet: ["docs/**"] });
+  await updateWorkItem(root, UNIT, { status: "BLOCKED" });
+  const step = (await nextAction({ project: root })).next;
+  assert.equal(step.command, `nilo history --id ${UNIT}`);
+});
+
+test("next: con una limitación aceptada durante el run, una escalación del debugger pasa antes por enmendar el contrato", async (t) => {
+  const root = await fixture(t, "escalado-aceptado");
+  await escalarRepetido(root);
+  await soltar(root);
+  assert.match((await nextAction({ project: root })).next.command, /--role debugger/, "sin decisión, la vía es la del debugger");
+  await aceptarLimitacion(root, "ROUTER-SCOPE-01");
+  const step = (await nextAction({ project: root })).next;
+  assertAmendStep(step);
+  assert.match(step.why, /ROUTER-SCOPE-01/);
+  assert.match(step.why, /--role debugger/);
+});
+
+async function auditarCon(root, checkResults, exitCode) {
+  await reclamar(root, "auditor");
+  const claim = await claimVivo(root);
+  return auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "auditor"), checkResults, runCommand: ejecuta({ exitCode }) });
+}
+
+test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato y el ciclo nuevo audita el contrato enmendado", async (t) => {
+  const root = await fixture(t, "issue-70");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const developer = await reclamar(root, "developer");
+  // Ronda 1: el developer tocó el router, fuera del write-set.
+  await writeFile(join(root, "App.jsx"), "export const router = 1;\n", "utf8");
+  await recordDeveloperRound({ project: root, id: UNIT, agentId: developer.owner, claimId: developer.claim_id,
+    delegationId: await delegar(root, developer.owner, "developer"),
+    response: { summary: "Implementado el helper y el router en App.jsx", files_changed: ["App.jsx"], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+  assert.equal((await auditarCon(root, [FAIL_CHECK], 1)).state, "DEVELOPING");
+  // Ronda 2: revierte App.jsx y entrega dentro del write-set, pero el contrato sigue pidiendo el router.
+  await rm(join(root, "App.jsx"));
+  await entregar(root);
+  const escalated = await auditarCon(root, [{ ...FAIL_CHECK, failure_class: "SPEC_MISMATCH" }], 1);
+  assert.deepEqual([escalated.state, escalated.round, escalated.escalation.recovery.class], ["ESCALATED", 2, "SPEC_MISMATCH"]);
+  // El debugger no puede cambiar lo que el contrato pide: FAILED.
+  await reclamar(root, "debugger");
+  await openDebuggingTask({ project: root, id: UNIT });
+  const debuggerClaim = await claimVivo(root);
+  await recordDebuggerRound({ project: root, id: UNIT, agentId: debuggerClaim.owner, claimId: debuggerClaim.claim_id,
+    delegationId: await delegar(root, debuggerClaim.owner, "debugger"), outcome: "FAILED",
+    diagnosis: { cause: "El contrato pide el router, que está fuera del write-set", minimal_reproduction: "auditar contract.outputs",
+      proposed_change: "actualizar contract.outputs y acceptance.checks" } });
+  await soltar(root);
+  // El propietario acepta la limitación; antes, next repetía el paso genérico del bloqueo.
+  await aceptarLimitacion(root, "VISTAS-ROUTER-SCOPE-01");
+  const step = (await nextAction({ project: root })).next;
+  assertAmendStep(step);
+  assert.match(step.why, /VISTAS-ROUTER-SCOPE-01/);
+
+  await amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON });
+  assert.equal((await nextAction({ project: root })).next.command, `nilo code:run:start --id ${UNIT}`);
+  const fresh = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.deepEqual(fresh.unit.acceptance.checks, AMENDED.acceptance.checks);
+  await entregar(root);
+  await reclamar(root, "auditor");
+  const second = await claimVivo(root);
+  const passed = await auditRound({ project: root, id: UNIT, agentId: second.owner, claimId: second.claim_id,
+    delegationId: await delegar(root, second.owner, "auditor"), checkResults: [{ ...PASS_CHECK, check: AMENDED.acceptance.checks[0] }],
+    runCommand: ejecuta() });
+  assert.equal(passed.state, "COMPLETED", "el ciclo nuevo audita los checks del contrato enmendado");
+  const findings = await verifyFindings(root, UNIT);
+  assert.equal(findings.ok, true, findings.errors.join("; "));
 });

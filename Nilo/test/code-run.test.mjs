@@ -2182,9 +2182,11 @@ test("una escalacion que exige decision no se abre al debugger hasta que esa dec
   await resolveOwnerDecision({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1", decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
   await releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1" });
   paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, /--role debugger/, "con la decision registrada el camino es el del debugger");
-  assert.match(paso.why, /motivo: AMBIGUOUS_REQUIREMENT/);
-  assert.equal((await openDebuggingTask({ project: data.root, id })).state, "DEBUGGING");
+  // La decision elige una lectura del requisito: se aplica al contrato (#70), y la via del debugger queda nombrada.
+  assert.match(paso.command, /^nilo work:amend --id /, "con la decision registrada el paso es enmendar el contrato");
+  assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-or-owner-decision\)/);
+  assert.match(paso.why, /--role debugger/);
+  assert.equal((await openDebuggingTask({ project: data.root, id })).state, "DEBUGGING", "el gate ya no bloquea al debugger");
 });
 
 test("una decision anterior a la escalacion no la satisface", () => {

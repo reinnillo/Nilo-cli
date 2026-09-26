@@ -216,6 +216,19 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
 }
 
 /**
+ * Rutas cuya decisión cambia lo que la unit debe entregar (#70): la lectura de
+ * un requisito o el alcance. Esa decisión se aplica al contrato con
+ * `work:amend`, porque el run audita el contrato con que se abrió y el debugger
+ * sólo puede reauditarlo. Un conflicto de arquitectura puede resolverse dentro
+ * del contrato vigente y sigue por el debugger.
+ */
+const CONTRACT_DECISION_ROUTES = new Set(["scope-decision", "planner-or-owner-decision"]);
+
+export function decidesContract(recovery) {
+  return recovery?.gate === "owner-decision" && CONTRACT_DECISION_ROUTES.has(recovery.route);
+}
+
+/**
  * ¿Existe ya la decisión que la escalación exige? Una decisión anterior a la
  * escalación responde a otra pregunta y no cuenta.
  */
