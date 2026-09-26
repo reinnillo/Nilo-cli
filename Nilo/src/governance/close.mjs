@@ -45,7 +45,7 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   if (!claim || claim.claim_id !== claimId || claim.owner !== owner) throw new Error("Close requiere claim activo del orquestador");
   // El gate declarado no bloquea: bloquea el que el propietario no ha decidido (#72).
   const gate = pendingHumanGate(item);
-  if (gate) throw new Error(`CLOSE-HUMAN-GATE-PENDING: Human gate pendiente: ${gate}`);
+  if (gate) throw new Error(`CLOSE-HUMAN-GATE-PENDING: Human gate pendiente: ${gate}. ${describeStep(await closingRoute({ project: root, id }))}`);
   // Cerrar con una pregunta abierta es cerrar por encima de una decisión que el
   // propietario no ha tomado.
   if (item.awaiting_owner) throw new Error(`CLOSE-OWNER-DECISION-PENDING: ${item.awaiting_owner.question}`);

@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { askOwnerDecision } from "#work/owner-decision";
+import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
+import { prepareClose } from "#governance/close";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -436,4 +437,28 @@ test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar n
     /falta una de --id \| --planning-context/);
   assert.equal(checkCliCommand('nilo execution:plan --work-item-id U --command "node --test --watch" --claim-id UUID --owner OWNER').ok, true,
     "un valor entre comillas no se confunde con flags");
+});
+
+// Un close:prepare que va a fallar no es un paso (#72): con el human gate
+// pendiente, next lleva hasta la decisión que lo cumple, y close la cita.
+test("con el human gate pendiente, next y close:prepare llevan a plantearlo y registrar la decisión", async (t) => {
+  const data = await fixture("human-gate"); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-GATE", goal: "Unit con human gate antes de cerrar",
+    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"],
+    humanGate: "El propietario confirma visualmente el cambio en producción" });
+  await updateWorkItem(data.root, "UNIT-GATE", { status: "AWAITING_ORCHESTRATOR" });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-GATE", owner: "owner", role: "orchestrator", ttlSeconds: 300 });
+  const who = { project: data.root, id: "UNIT-GATE", claimId: claim.claim_id, owner: "owner" };
+
+  const plantear = await nextAction({ project: data.root });
+  assert.equal(plantear.next.command, `nilo await:owner --id UNIT-GATE --claim-id ${claim.claim_id} --owner owner`);
+  assert.equal(plantear.next.owner_decision, true);
+  await assert.rejects(() => prepareClose(who), /CLOSE-HUMAN-GATE-PENDING[\s\S]*nilo await:owner --id UNIT-GATE/);
+
+  await askOwnerDecision(who);
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo await:owner:resolve --id UNIT-GATE /);
+  await assert.rejects(() => prepareClose(who), /CLOSE-HUMAN-GATE-PENDING[\s\S]*nilo await:owner:resolve --id UNIT-GATE/);
+
+  await resolveOwnerDecision({ ...who, decision: "Confirmado en producción: los estilos se ven bien" });
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo close:prepare --id UNIT-GATE /);
 });

@@ -490,6 +490,19 @@ function closingStep(item, run, claim, certification) {
       return { do: "Reclamar la unit como orchestrator para cerrarla",
         command: `nilo claim --id ${unitId} --owner OWNER --role orchestrator`, why: `${why} y close exige el claim del orchestrator` };
     }
+    // close rechaza con el gate pendiente (#72): el paso es la decisión que lo cumple, no un cierre que va a fallar.
+    const gate = pendingHumanGate(item);
+    if (gate && item.awaiting_owner) {
+      return { do: "Esperar la decisión del propietario sobre el human gate y registrarla",
+        command: `nilo await:owner:resolve --id ${unitId} --claim-id UUID --owner ${claim.owner} --decision TEXT`,
+        why: `${why}, pero close exige que el propietario decida antes "${item.awaiting_owner.question}"`, owner_decision: true };
+    }
+    if (gate) {
+      return { do: "Plantear al propietario el human gate de la unit",
+        command: `nilo await:owner --id ${unitId} --claim-id UUID --owner ${claim.owner}`,
+        why: `${why}, pero el planner declaró un human gate que close exige cumplido: "${gate}". Sin --question, `
+          + "await:owner plantea ese gate; la decisión que registre await:owner:resolve lo cumple", owner_decision: true };
+    }
     return { do: "Preparar el cierre de la unit",
       command: `nilo close:prepare --id ${unitId} --claim-id UUID --owner ${claim.owner}${receipt ? ` --audit-receipt ${receipt}` : ""}`,
       why: `${why}; después, nilo close --proposal PATH --apply con la proposal que devuelve` };
