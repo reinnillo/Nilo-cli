@@ -1,5 +1,33 @@
 # Notas de release
 
+## 5.21.1
+
+Un veredicto registrado por fuera del run abierto de una unit ya no la deja en
+una fase que el run deshace después (#68, #69). Una sesión ligada a una unit
+puede delegar planificación (#67).
+
+- **Con el run abierto, el resultado de un rol va por el run.** Mientras el run
+  de código de una unit no ha terminado, su fase la decide el run, y cada
+  `claim` la reconcilia con él. `audit:create` desde `AWAITING_AUDIT` y
+  `history:record` registraban el resultado y movían la unit sin mover el run.
+  Un PASS por la certificación separada con el run en `AUDITING` dejaba la unit
+  en `AWAITING_ORCHESTRATOR`, y el claim siguiente la devolvía a
+  `AWAITING_AUDIT`. Su recibo quedaba antes del PASS que el run registraba
+  después, y `close` no lo aceptaba. `release` no era la causa. Ahora los dos
+  comandos se niegan sin escribir nada, con `RUN-OWNS-UNIT-TRANSITION`, y nombran
+  el comando que registra ese resultado: `code:run:audit`, `code:run:develop` o
+  `code:run:debug`. La certificación separada sigue siendo la salida después del
+  PASS de `code:run:audit`, cuando su certificación queda `PENDING`.
+- **Una sesión con unit delega al planner.** `session:start` liga la sesión a la
+  unit cuando sólo hay una abierta, y desde entonces toda delegación
+  `--planning-context` fallaba con «Delegación fuera de la unit de sesión». El
+  planner no podía crear la unit destino de un `RELATED-FOLLOW-UP`. La unit de
+  sesión sigue acotando qué unit se delega, pero ya no la planificación, y `next`
+  propone esa sesión en vez de pedir otra.
+- **Cómo salen las units atascadas.** Una unit en `AWAITING_ORCHESTRATOR` con el
+  run en `AUDITING` vuelve a `AWAITING_AUDIT` al reclamarla. El auditor la
+  reclama y da el veredicto con `code:run:audit`, que firma el recibo.
+
 ## 5.21.0
 
 Revertir lo que una unit tocó fuera de su alcance ya no cuenta como violación
