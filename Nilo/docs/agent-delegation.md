@@ -287,7 +287,16 @@ Escalar no consume ronda. Con gate `owner-decision`, `code:run:debug:open`
 rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que exista una decisión
 registrada con `await:owner` / `await:owner:resolve` posterior a la escalación;
 `next` anticipa cada paso (reclamar como orchestrator, pedir la decisión,
-resolverla, reclamar como debugger). Tras una vuelta del debugger no se reabren
+resolverla, reclamar como debugger). Una decisión de alcance
+(`scope-decision`) o de requisito (`planner-or-owner-decision`) cambia lo que
+la unit entrega, y el run audita el contrato con que se abrió: tras registrarla,
+`next` propone que el planner la aplique con `work:amend`, que sustituye el
+contrato, deja constancia en `contract_amendments` y cierra el run abierto
+(`FAILED`, evento `contract-amend`). Después, `code:run:start` abre el ciclo con
+el contrato enmendado. Una limitación que el propietario acepta durante el run
+(`finding:accept-limitation`) cuenta como esa decisión. Si la decisión mantiene el
+contrato, sigue la vía del debugger. Un run `FAILED` lleva a `code:run:start`,
+y antes a `work:amend` si su decisión cambia el contrato. Tras una vuelta del debugger no se reabren
 rondas del developer. La política no cambia write-set, riesgo, aceptación ni
 approvals: sólo elige el siguiente estado y quién actúa; los runs anteriores a
 5.5.0 no llevan política y siguen el camino de siempre.

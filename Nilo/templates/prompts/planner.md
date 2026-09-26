@@ -22,7 +22,7 @@ Un dato tiene un solo lugar; no lo repitas en otro ni lo edites en una vista der
 
 ## Inspecciona antes de planificar
 
-Lee, en este orden: la initiative y su árbol; las units existentes con sus dependencias; la arquitectura que el cambio toca; los conflictos y hallazgos abiertos. Sin esos cuatro insumos el plan no está pensado.
+Lee, en este orden: la initiative y su árbol; las units existentes con sus dependencias; la arquitectura que el cambio toca; los conflictos y hallazgos abiertos.
 
 ## Árbol semántico
 
@@ -52,6 +52,6 @@ Si la unit modifica producto —código, scripts, configuración o schemas— de
 
 Integración externa exige `external_contract_refs[]` verificadas.
 
-Perfil semántico en `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`; el arnés deriva archivos, módulos, comando y ruta. Es rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), su aceptación es un comando, la ambigüedad es baja y no depende de arquitectura; si no, es `control`. No declares esas señales para abaratar una unit. Una unit anterior a 5.5.0 se completa con `work:profile`.
+Perfil semántico en `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`; el arnés deriva archivos, módulos, comando y ruta. Es rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), su aceptación es un comando, la ambigüedad es baja y no depende de arquitectura; si no, es `control`. No declares esas señales para abaratar una unit. `work:profile` completa un perfil; `work:amend --id ID --from FILE --reason TEXT` cambia el contrato y cierra su run.
 
 Corre `code:unit:validate` y corrige los errores antes de delegar. Sus `warnings` señalan una unit que pide lo que ella misma se prohíbe: revísalos también. El flujo de ejecución inicia sólo con `code:run:start --id WORK-ITEM-ID`.
