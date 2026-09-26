@@ -46,6 +46,24 @@ test("el rechazo es cerrado y no materializa workspace", async (t) => {
   assert.deepEqual(after, before);
 });
 
+// #67: la unit de sesión acota qué unit se delega, no la planificación. Una
+// sesión ligada a la única unit abierta tenía que poder delegar al planner la
+// unit destino de un follow-up; la condición trataba «sin unit» como «otra unit».
+for (const [nombre, ligar] of [["sole-open-unit", {}], ["explícita", { workItemId: "UNIT-A" }]]) {
+  test(`una sesión ligada a una unit (${nombre}) delega planificación y el planner crea otra unit`, async (t) => {
+    const data = await fixture(); t.after(data.cleanup);
+    await addWorkItem(unit(data));
+    const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: `unit-session-${nombre}`, supportsSubagents: true, ...ligar });
+    assert.equal(session.work_item_id, "UNIT-A");
+    const planning = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "INIT-A", role: "planner",
+      agentId: "planner-1", objective: "Crear la unit destino de un follow-up", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+    await addWorkItem(unit(data, { id: "UNIT-B", readSet: ["lib/**"], writeSet: ["lib/**"], delegationId: planning.delegation_id }));
+    await assert.rejects(createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-B", role: "developer", agentId: "dev-1",
+      objective: "Implementar la unit destino del follow-up", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } }),
+    /Delegación fuera de la unit de sesión/, "la sesión sigue sin delegar trabajo de otra unit");
+  });
+}
+
 // Un claim de planificación no apunta a una unit (`work_item_id: null`): validate
 // lo trataba como un claim huérfano y fallaba con `claim-work-item: null`.
 test("validate acepta un claim de planificación vivo y sigue rechazando el de una unit inexistente", async (t) => {

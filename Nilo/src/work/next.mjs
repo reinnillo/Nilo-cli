@@ -581,9 +581,10 @@ async function firstUnitStep(root, claims) {
   const planning = claims.find((claim) => claim.work_item_id === null && claim.role === "planner");
   const context = planning?.planning_context ?? "INITIATIVE";
   const planner = planning?.owner ?? "PLANNER";
-  const sessions = (await listAgentSessions(root).catch(() => []))
-    .filter((session) => session.default_role === "orchestrator" && !session.work_item_id);
-  const session = sessions.find((entry) => entry.planning_context === context) ?? sessions[0] ?? null;
+  // Cualquier sesión de orchestrator delega planificación, también una ligada a una unit (#67).
+  const sessions = (await listAgentSessions(root).catch(() => [])).filter((session) => session.default_role === "orchestrator");
+  const session = sessions.find((entry) => entry.planning_context === context) ?? sessions.find((entry) => !entry.work_item_id)
+    ?? sessions[0] ?? null;
   const delegation = planning ? (await listDelegations(root).catch(() => [])).find((entry) => entry.status === "DISPATCHED"
     && entry.to_role === "planner" && entry.planning_context === context && entry.agent_id === planner) : null;
   const prerequisites = [];

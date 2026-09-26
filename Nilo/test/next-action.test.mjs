@@ -326,6 +326,37 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
   assert.equal((await getWorkItem(root, "UNIT-PRIMERA")).item.status, "READY");
 });
 
+// #67: una sesión ligada a una unit también delega planificación, así que next
+// la usa en vez de pedir otra, y la secuencia llega a work:add con ella.
+test("con sólo una sesión ligada a una unit, next delega la planificación desde ella", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-next-ligada-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "ligada");
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Ligada" }));
+  const root = await resolveProject(created);
+  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ id: IDS.id, goal: TEXTOS.goal, kind: "general",
+    placement: { initiative: CONTENIDO.INITIATIVE, phase: IDS.phase, phase_title: TEXTOS["phase-title"], session: IDS.session,
+      session_title: TEXTOS["session-title"], block: IDS.block, block_title: TEXTOS["block-title"] } }), "utf8");
+  // La sesión quedó ligada a una unit que ya se cerró.
+  const session = await startAgentSession({ project: root, provider: "codex", sessionId: "SESION-LIGADA", supportsSubagents: true });
+  const sessionPath = join(harnessPaths(root).runtime, "agents", "sessions", `${session.session_id}.json`);
+  await writeFile(sessionPath, JSON.stringify({ ...JSON.parse(await readFile(sessionPath, "utf8")), work_item_id: "UNIT-CERRADA" }), "utf8");
+
+  const ejecutados = [];
+  for (let paso = 0; paso < 5; paso += 1) {
+    const payload = await nextAction({ project: root });
+    if (payload.open_units) break;
+    const pendiente = payload.next.prerequisites?.[0]?.command ?? payload.next.command;
+    if (pendiente.startsWith("nilo delegation:add")) assert.match(pendiente, /--session-id SESION-LIGADA /);
+    const args = rellenar(pendiente);
+    ejecutados.push(args[0]);
+    await cli([...args, "--project", root]);
+  }
+  assert.deepEqual(ejecutados, ["claim:planning", "delegation:add", "work:add"]);
+  assert.equal((await getWorkItem(root, "UNIT-PRIMERA")).item.status, "READY");
+});
+
 test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y escribe el claim vivo", async (t) => {
   const data = await fixture("auditoria-claims", { code: true }); t.after(data.cleanup);
   await startCodeRun({ project: data.root, workItemId: "UNIT-NEXT" });

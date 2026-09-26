@@ -252,7 +252,9 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session, { id, planningContext });
   if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
   const item = id === undefined ? null : (await getWorkItem(root, id)).item;
-  if (session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
+  // La unit de sesión acota qué unit se delega. Planificar no es trabajo sobre
+  // otra unit: la unit destino de un follow-up la crea el planner (#67).
+  if (id !== undefined && session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
   // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
   // unit entrega y el riesgo que declara cambian qué hace falta para hacerla.
   const executionRoute = item ? resolveExecutionRoute(item) : null;
