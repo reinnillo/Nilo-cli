@@ -5,8 +5,8 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { NODE_FLAGS_BY_LEVEL, NODE_LEVELS, isNodeNumber, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
-import { RESTRUCTURE_MARK, assertTreePhaseKind, assertUnitFitsPhase, isMarkedForRestructure } from "#work/phase-kinds";
+import { NODE_FLAGS_BY_LEVEL, NODE_LEVELS, assertInitiativeTree, isNodeNumber, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
+import { RESTRUCTURE_MARK, assertTreePhaseKind, isMarkedForRestructure } from "#work/phase-kinds";
 
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
 const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
@@ -37,13 +37,11 @@ function validateNode(value, kind, items) {
     for (const phase of children) { numbers.push(phase.id); for (const session of phase.sessions) { numbers.push(session.id); for (const block of session.blocks) { numbers.push(block.id); numbers.push(...block.units.map((unit) => unit.id)); } } }
     const repeated = numbers.filter((id, index) => numbers.indexOf(id) !== index);
     if (repeated.length) throw new Error(`work-plan.initiative ${node.id} repite números: ${[...new Set(repeated)].join(", ")}`);
-    // Cada fase admite un solo tipo de trabajo: toda unit de su árbol encaja con él.
-    for (const phase of children) {
-      assertTreePhaseKind(node, phase, `work-plan.phase ${phase.id}.kind`);
-      for (const session of phase.sessions) for (const block of session.blocks) for (const unit of block.units) {
-        assertUnitFitsPhase(node, phase, items.get(unit.work_item_id));
-      }
-    }
+    // El estándar del árbol (tipos de fase, declaraciones, topes y ámbitos) es
+    // del validador del árbol; aquí sólo se exige que la fase sin tipo esté
+    // en un árbol marcado.
+    for (const phase of children) assertTreePhaseKind(node, phase, `work-plan.phase ${phase.id}.kind`);
+    assertInitiativeTree({ ...node, phases: children }, items);
   }
   return { ...node, status: derive(children), [plural]: children };
 }

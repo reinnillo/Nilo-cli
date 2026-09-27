@@ -1,4 +1,6 @@
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
+import { isWholeProjectPattern } from "#execution/code-unit";
+import { scopedRelativePath } from "#core/paths";
 
 /**
  * Tipos de fase (7.0.0): la única fuente de qué trabajo admite una fase.
@@ -91,14 +93,64 @@ export function phaseKindError(tree, phase, unit, mismatches = phaseKindMismatch
 }
 
 /**
- * Lanza `PHASE-KIND-MISMATCH` si la fase no admite la unit. Una fase sin tipo
- * sólo existe en un árbol marcado para reestructurar, y ahí no hay tipo contra
- * el que comprobar: sus units son de antes del estándar y se siguen trabajando.
+ * Topes del árbol (7.0.0). Son del producto, no configuración del consumidor:
+ * impiden amontonar —el módulo entero en un bloque— pero no exigen tamaño, así
+ * que un árbol de 1·1·1·1 es válido. Una unit por bloque de más dice que ese
+ * bloque son dos; una sesión de más bloques no cabe en una sesión de agente.
  */
-export function assertUnitFitsPhase(tree, phase, unit) {
-  if (phase.kind === null && isMarkedForRestructure(tree)) return;
-  const mismatches = phaseKindMismatches(phase.kind, unit);
-  if (mismatches.length) throw phaseKindError(tree, phase, unit, mismatches);
+export const TREE_LIMITS = Object.freeze({ units_per_block: 4, blocks_per_session: 3, sessions_per_phase: 4 });
+
+/**
+ * Lo que declara cada nivel al nacer, con la flag que lo declara. La fase dice
+ * qué tipo de trabajo admite, qué produce y cuándo está terminada; la sesión,
+ * qué consigue; el bloque, qué rutas cubre, y toda unit que contiene escribe
+ * dentro de ellas.
+ */
+export const NODE_DECLARATIONS = Object.freeze({
+  phase: Object.freeze({ kind: "--phase-kind", deliverable: "--phase-deliverable", exit_criteria: "--phase-exit-criteria" }),
+  session: Object.freeze({ goal: "--session-goal" }),
+  block: Object.freeze({ scope: "--block-scope" }),
+});
+
+const DECLARATION_HINT = Object.freeze({ kind: PHASE_KIND_IDS.join("|"), deliverable: "TEXT", exit_criteria: "TEXT", goal: "TEXT", scope: "PATH" });
+
+/** La flag con su valor de ejemplo: `--phase-kind analisis|diseno|…`. */
+export function declarationFlag(level, field) {
+  return `${NODE_DECLARATIONS[level][field]} ${DECLARATION_HINT[field]}`;
+}
+
+/** Las rutas de un `scope` normalizadas, o el error que lo impide. */
+export function normalizeScope(value) {
+  const list = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(list) || !list.length || list.some((entry) => typeof entry !== "string" || !entry.trim())) {
+    throw new Error("scope es una lista de rutas del proyecto, al menos una");
+  }
+  const paths = [...new Set(list.map((entry) => scopedRelativePath(entry.trim(), "scope")))].sort();
+  const whole = paths.filter(isWholeProjectPattern);
+  if (whole.length) throw new Error(`scope ${whole.join(", ")} nombra el proyecto entero: el ámbito de un bloque acota rutas`);
+  return paths;
+}
+
+/**
+ * Lo que le falta a un nodo de este nivel: `[{ field, problem }]`. Es la única
+ * definición de qué declara cada nivel: la usan la entrada (`work:add`,
+ * `work:place`, `--from`) y la validación del árbol.
+ */
+export function declarationErrors(level, node) {
+  const errors = [];
+  for (const field of Object.keys(NODE_DECLARATIONS[level])) {
+    const value = node?.[field];
+    const flag = declarationFlag(level, field);
+    if (field === "kind") {
+      if (value === undefined || value === null) errors.push({ field, problem: `no declara su tipo (${flag})` });
+      else if (!isPhaseKind(value)) errors.push({ field, problem: `PHASE-KIND-UNKNOWN: ${JSON.stringify(value)} no es un tipo de fase (${PHASE_KIND_IDS.join("|")})` });
+    } else if (field === "scope") {
+      try { normalizeScope(value); } catch (error) { errors.push({ field, problem: `${error.message} (${flag}, repetible)` }); }
+    } else if (typeof value !== "string" || value.trim().length < 3) {
+      errors.push({ field, problem: `no declara ${field} (${flag}, al menos 3 caracteres)` });
+    }
+  }
+  return errors;
 }
 
 /**

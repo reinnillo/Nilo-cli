@@ -44,7 +44,9 @@ const code = (goal) => ({
   readSet: ["src/**"], writeSet: ["src/**"], acceptance: CODE_UNIT.acceptance.checks, tests: [CODE_UNIT.acceptance.test_command],
 });
 
-const newPhase = (kind, title = `Fase de ${kind}`) => ({ phaseTitle: title, phaseKind: kind, sessionTitle: "Sesión de trabajo", blockTitle: "Bloque de trabajo" });
+const newPhase = (kind, title = `Fase de ${kind}`, scope = kind === "desarrollo" ? ["src/**"] : ["docs/**"]) => ({ phaseTitle: title, phaseKind: kind,
+  phaseDeliverable: `Lo que entrega la fase de ${kind}`, phaseExitCriteria: "Sus units terminan en DONE", sessionTitle: "Sesión de trabajo",
+  sessionGoal: "Completar el trabajo de la sesión", blockTitle: "Bloque de trabajo", blockScope: scope });
 
 async function tree(root) {
   return JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json"), "utf8"));
@@ -105,7 +107,7 @@ test("una unit general sin rol no entra en una fase tipada y una fase nueva sin 
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("sin rol", null), ...newPhase("analisis") }),
     /PHASE-KIND-MISMATCH: analisis no admite una unit sin rol asignado \(declara uno de architect, planner, skill-curator\)/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("fase sin tipo", "planner"), ...newPhase(undefined) }),
-    /UNIT-PLACEMENT-PHASE-KIND: una fase nueva declara su tipo/);
+    /UNIT-PLACEMENT-DECLARATION: la fase nueva «Fase de undefined» no declara su tipo \(--phase-kind analisis\|diseno/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("tipo desconocido", "planner"), ...newPhase("investigacion") }),
     /PHASE-KIND-UNKNOWN/);
   const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("con rol", "planner"), ...newPhase("analisis") });
@@ -126,7 +128,9 @@ test("work:add --from exige el tipo de una fase nueva y que admita la unit, con 
   assert.ok(missing.errors.some((entry) => entry.field === "placement.phase.kind" && /declara su tipo/.test(entry.problem)), JSON.stringify(missing.errors));
   const mismatch = await reviewWorkAddSpec({ project: root, spec: spec({ title: "Análisis", kind: "analisis" }) });
   assert.ok(mismatch.errors.some((entry) => entry.field === "placement.phase.kind" && /PHASE-KIND-MISMATCH: analisis no admite el rol developer/.test(entry.problem)), JSON.stringify(mismatch.errors));
-  const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec(undefined), placement: { initiative: INITIATIVE, phase_title: "Diseño", phase_kind: "diseno", session_title: "Sesión", block_title: "Bloque" }, assigned_role: "architect" } });
+  const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec(undefined), assigned_role: "architect", placement: { initiative: INITIATIVE,
+    phase_title: "Diseño", phase_kind: "diseno", phase_deliverable: "El contrato decidido", phase_exit_criteria: "El contrato está aprobado",
+    session_title: "Sesión", session_goal: "Decidir el contrato", block_title: "Bloque", block_scope: ["docs/**"] } } });
   assert.deepEqual(flat.errors, []);
   assert.equal(flat.options.phaseKind, "diseno");
 });
@@ -138,7 +142,7 @@ test("work:place y work:plan:write rechazan una unit en una fase que no la admit
   const report = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("informe", "auditor"), ...newPhase("verificacion") });
   await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("construir"), ...newPhase("desarrollo") });
   await assert.rejects(placeAuthorizedWorkItem({ project: root, id: report.id, initiativeId: INITIATIVE, phase: "P-001", session: "S-001", block: "B-001", apply: true }),
-    /PHASE-KIND-MISMATCH: desarrollo no admite kind=general, el rol auditor.*P-000 \(verificacion, --phase P-000\)/);
+    /PHASE-KIND-MISMATCH: desarrollo no admite kind=general, el rol auditor.*abre una fase verificacion/);
 
   const current = await tree(root);
   const swapped = { ...current, phases: current.phases.map((phase) => ({ ...phase, kind: phase.kind === "desarrollo" ? "verificacion" : "desarrollo" })) };

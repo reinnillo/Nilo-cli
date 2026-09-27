@@ -192,6 +192,29 @@ export function pathMatchesPattern(path, pattern) {
   return new RegExp(`^${expression}$`).test(value);
 }
 
+function scopeRepresentative(pattern) {
+  const wildcard = pattern.search(/[?*]/);
+  if (wildcard === -1) return pattern;
+  const prefix = pattern.slice(0, wildcard).replace(/\/+$/, "");
+  return prefix ? `${prefix}/__scope_probe__` : "__whole_project__";
+}
+
+/** ¿Nombra este patrón el proyecto entero (`**`, `*`)? Un alcance así no acota nada. */
+export function isWholeProjectPattern(pattern) {
+  return scopeRepresentative(String(pattern)) === "__whole_project__";
+}
+
+/**
+ * ¿Cabe cada ruta de `paths` dentro de `envelope`? Lo usan la alineación del
+ * code_unit con su work-item y el ámbito del bloque que contiene la unit.
+ */
+export function scopeFitsWorkSet(envelope, paths) {
+  return paths.every((path) => {
+    const representative = scopeRepresentative(path);
+    return representative !== "__whole_project__" && envelope.some((workPath) => pathMatchesPattern(representative, workPath));
+  });
+}
+
 /**
  * Prefijo estático de un patrón: la parte de directorio anterior al primer
  * comodín. Sirve para preguntar "¿dónde vive lo que este write autoriza?" sin

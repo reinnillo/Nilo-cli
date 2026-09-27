@@ -86,7 +86,8 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
     assert.equal(blocked.applied, false);
     for (const id of ["UNIT-ONE", "UNIT-TWO"]) {
       assert.ok(blocked.diagnostics.includes(`WORK-UNIT-ORPHAN: ${id} vive en queue/fixture y no está en ningún bloque de un árbol; ubícala con `
-        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --phase-kind analisis|diseno|desarrollo|verificacion|entrega --session S-000|--session-title TEXT --block B-000|--block-title TEXT --apply`),
+        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --phase-kind analisis|diseno|desarrollo|verificacion|entrega --phase-deliverable TEXT --phase-exit-criteria TEXT `
+        + "--session S-000|--session-title TEXT --session-goal TEXT --block B-000|--block-title TEXT --block-scope PATH --apply"),
         blocked.diagnostics.join("\n"));
     }
   }

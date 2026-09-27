@@ -42,7 +42,9 @@ const codeUnit = () => ({
 
 const specDeCodigo = (overrides = {}) => ({
   goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
-  placement: { initiative: CONTEXT, phase: { title: "Helpers compartidos", kind: "desarrollo" }, session: { title: "Rutas" }, block: { title: "Normalizar rutas" } },
+  placement: { initiative: CONTEXT, phase: { title: "Helpers compartidos", kind: "desarrollo", deliverable: "Los helpers compartidos normalizados",
+    exit_criteria: "Sus suites pasan en verde" }, session: { title: "Rutas", goal: "Normalizar las rutas del proyecto" },
+    block: { title: "Normalizar rutas", scope: ["src/**", "test/**"] } },
   execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
     justification: "Cambio acotado a un módulo con aceptación por comando" },
   code_unit: codeUnit(),
@@ -65,7 +67,7 @@ test("una unit de código sale en un solo intento: alcance, aceptación, tests y
   assert.match(item.path, /^\.Nilo\/work\/queue\/normalizacion-rutas\/units\//);
   // La siguiente referencia los nodos existentes por su número (también con las claves planas de flags).
   const second = await addWorkItemFromSpec({ project: data.root, ...data.identity,
-    spec: specDeCodigo({ goal: "Documentar el helper de rutas en la guía compartida", placement: undefined, initiative: CONTEXT, phase: "P-000", session: "S-000", block_title: "Guía de rutas" }) });
+    spec: specDeCodigo({ goal: "Documentar el helper de rutas en la guía compartida", placement: undefined, initiative: CONTEXT, phase: "P-000", session: "S-000", block_title: "Guía de rutas", block_scope: ["src/**", "test/**"] }) });
   assert.equal(second.id, `${CONTEXT}/U-001`);
   assert.equal(second.placement_review.placement.block.id, "B-001");
 });
@@ -74,7 +76,8 @@ test("un fichero con cinco errores los devuelve los cinco, con su campo y un eje
   const data = await fixture("cinco-errores"); t.after(data.cleanup);
   const spec = { id: "unit-rutas", goal: "corto", kind: "general", risk: "extremo", deliverable: "video",
     assigned_role: "planner",
-    placement: { initiative: CONTEXT, phase: { title: "Helpers", kind: "analisis" }, session: { title: "Rutas" } } };
+    placement: { initiative: CONTEXT, phase: { title: "Helpers", kind: "analisis", deliverable: "El análisis de rutas", exit_criteria: "El análisis está revisado" },
+      session: { title: "Rutas", goal: "Analizar las rutas" } } };
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, source: "unit.json", ...data.identity }), (error) => {
     assert.equal(error.code, "WORK-ADD-INVALID");
     assert.deepEqual(error.errors.map((entry) => entry.field).sort(), ["deliverable", "goal", "id", "placement.block", "risk"]);

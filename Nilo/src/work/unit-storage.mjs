@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
-import { emptySequences, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
+import { assertInitiativeTree, emptySequences, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 
 /**
  * Almacenamiento de units.
@@ -118,12 +118,25 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
     initiative = { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: emptySequences(), phases: [] };
     manifest = { ...manifest, initiatives: [...manifest.initiatives, id].sort() };
   }
-  const node = placeUnitInTree(initiative, item, placement, { archived });
+  const node = await placeValidated(root, initiative, item, placement, archived);
   await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative });
   // `work-plan.json` esta en `managed` y crece en cada `work:add`: la via comun
   // lo reestampa para que `validate` no avise deriva de lo que Nilo escribio.
   await writeManagedJson(paths.workPlan, manifest);
   return { initiative_id: id, node };
+}
+
+/**
+ * Coloca la unit y valida el árbol entero con ella dentro, antes de escribir:
+ * el estándar (tipos, declaraciones, topes y ámbitos) es del árbol, no de la
+ * unit que se añade, así que se comprueba con todas las units de la initiative.
+ */
+async function placeValidated(root, tree, item, placement, archived) {
+  const node = placeUnitInTree(tree, item, placement, { archived });
+  const items = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === tree.id).map((entry) => [entry.item.id, entry.item]));
+  items.set(node.work_item_id, { ...item, id: node.work_item_id });
+  assertInitiativeTree(tree, items);
+  return node;
 }
 
 /**
@@ -138,7 +151,7 @@ export async function previewInitiativeUnit(root, initiativeId, item, placement)
   const archived = await readArchivedTree(root, id);
   const tree = (await exists(path)) ? JSON.parse(await readFile(path, "utf8"))
     : { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: emptySequences(), phases: [] };
-  const node = placeUnitInTree(tree, item, placement, { archived });
+  const node = await placeValidated(root, tree, item, placement, archived);
   return { tree, node };
 }
 

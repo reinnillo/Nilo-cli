@@ -7,7 +7,8 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { assertInitiativeAvailable, unitFileName, unitLocations } from "#work/unit-storage";
-import { RESTRUCTURE_MARK, isMarkedForRestructure, phaseKindsFor } from "#work/phase-kinds";
+import { RESTRUCTURE_MARK, TREE_LIMITS, isMarkedForRestructure, normalizeScope, phaseKindsFor } from "#work/phase-kinds";
+import { scopeFitsWorkSet } from "#execution/code-unit";
 
 const authorities = new Map();
 
@@ -39,21 +40,55 @@ async function withAuthority(project, context, operation) {
  * fixture sin ubicacion ya no describe nada que el producto pueda hacer. El
  * default se aplica solo cuando el test no declara la suya; los tests que
  * verifican el rechazo llaman a `addWorkItem` directamente. Desde 7.0.0 Nilo
- * numera los nodos y cada fase admite un solo tipo de trabajo: la unit va a la
- * primera fase cuyo tipo la admite, y si no hay ninguna se abre una del tipo
- * que le corresponde.
+ * numera los nodos, cada fase admite un solo tipo de trabajo y cada nivel
+ * tiene tope y declaraciones: la unit va al primer bloque de una fase de su
+ * tipo que tenga sitio y cuyo ámbito cubra lo que escribe; si no lo hay, se abre
+ * un bloque, una sesión o una fase, lo primero que quepa.
  */
 export const FIXTURE_PLACEMENT = Object.freeze({
   initiativeId: "fixture", phaseTitle: "Ejecución", sessionTitle: "Tramo de prueba", blockTitle: "Bloque de prueba",
 });
 
+/** Lo que declara un nodo nuevo del fixture, salvo el ámbito del bloque, que es lo que escribe la unit. */
+const FIXTURE_DECLARATIONS = Object.freeze({ phaseDeliverable: "Lo que entrega la fase de prueba", phaseExitCriteria: "Sus units terminan en DONE",
+  sessionGoal: "Completar el tramo de prueba" });
+
+const fixtureScope = (unit) => (unit.write_set?.length ? unit.write_set : ["docs/**"]);
+
 async function fixturePlacement(project, initiativeId, unit) {
-  const tree = await readFile(join(harnessPaths(project).queue, initiativeId, "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
+  const tree = await readTree(project, initiativeId);
   // Si ningún tipo la admite tal como está declarada, va a la fase de su kind y el rechazo es el del producto.
   const kinds = phaseKindsFor(unit).length ? phaseKindsFor(unit) : phaseKindsFor({ kind: unit.kind });
-  const phase = tree?.phases?.find((candidate) => kinds.includes(candidate.kind)); const session = phase?.sessions?.[0]; const block = session?.blocks?.[0];
-  if (!block) return { ...FIXTURE_PLACEMENT, initiativeId, phaseTitle: `Fase ${kinds[0] ?? "sin tipo"}`, phaseKind: kinds[0] };
-  return { initiativeId, phase: phase.id, session: session.id, block: block.id };
+  const newBlock = { blockTitle: FIXTURE_PLACEMENT.blockTitle, blockScope: fixtureScope(unit) };
+  const newSession = { sessionTitle: FIXTURE_PLACEMENT.sessionTitle, sessionGoal: FIXTURE_DECLARATIONS.sessionGoal, ...newBlock };
+  const covers = (block) => { try { return scopeFitsWorkSet(normalizeScope(block.scope), unit.write_set ?? []); } catch { return false; } };
+  for (const phase of (tree?.phases ?? []).filter((candidate) => kinds.includes(candidate.kind))) {
+    for (const session of phase.sessions) {
+      const block = session.blocks.find((candidate) => candidate.units.length < TREE_LIMITS.units_per_block && covers(candidate));
+      if (block) return { initiativeId, phase: phase.id, session: session.id, block: block.id };
+    }
+    const session = phase.sessions.find((candidate) => candidate.blocks.length < TREE_LIMITS.blocks_per_session);
+    if (session) return { initiativeId, phase: phase.id, session: session.id, ...newBlock };
+    if (phase.sessions.length < TREE_LIMITS.sessions_per_phase) return { initiativeId, phase: phase.id, ...newSession };
+  }
+  return { initiativeId, phaseTitle: `Fase ${kinds[0] ?? "sin tipo"}`, phaseKind: kinds[0], phaseDeliverable: FIXTURE_DECLARATIONS.phaseDeliverable,
+    phaseExitCriteria: FIXTURE_DECLARATIONS.phaseExitCriteria, ...newSession };
+}
+
+/**
+ * Un test que declara un nodo nuevo (`phaseTitle`, `sessionTitle`,
+ * `blockTitle`) y no escribe lo que ese nivel declara recibe lo del fixture: el
+ * tipo de la fase no, porque es lo que decide qué admite. Las pruebas de esas
+ * declaraciones usan `addWorkItemAsPlanner`, sin adaptar.
+ */
+function withDeclarations(input) {
+  const out = { ...input };
+  if (out.phaseTitle !== undefined) {
+    out.phaseDeliverable ??= FIXTURE_DECLARATIONS.phaseDeliverable; out.phaseExitCriteria ??= FIXTURE_DECLARATIONS.phaseExitCriteria;
+  }
+  if (out.sessionTitle !== undefined) out.sessionGoal ??= FIXTURE_DECLARATIONS.sessionGoal;
+  if (out.blockTitle !== undefined) out.blockScope ??= fixtureScope({ write_set: out.writeSet });
+  return out;
 }
 
 /**
@@ -162,9 +197,10 @@ export async function addAuthorizedWorkItem(input) {
   const rest = profiled.codeUnit && typeof profiled.codeUnit === "object" ? { ...profiled, codeUnit: withoutId(profiled.codeUnit) } : profiled;
   // `placed: false` es como un test pide el camino que 5.0.0 rechaza: pasar por
   // la misma autoridad de planner y llegar a `work:add` sin ubicacion.
-  const shape = { kind: rest.kind ?? "general", assigned_role: rest.assignedRole ?? (rest.kind === "code" ? "developer" : null), deliverable: rest.deliverable ?? null };
+  const shape = { kind: rest.kind ?? "general", assigned_role: rest.assignedRole ?? (rest.kind === "code" ? "developer" : null), deliverable: rest.deliverable ?? null,
+    write_set: rest.writeSet ?? [] };
   const initiativeId = rest.initiativeId ?? (placed && !declared ? await defaultInitiative(await resolveProject(rest.project), false) : FIXTURE_PLACEMENT.initiativeId);
-  const value = !placed || declared ? rest : { ...(await fixturePlacement(rest.project, initiativeId, shape)), ...rest };
+  const value = !placed ? rest : declared ? withDeclarations(rest) : { ...(await fixturePlacement(rest.project, initiativeId, shape)), ...rest };
   const context = value.planningContext ?? value.initiativeId ?? "UNASSIGNED";
   const created = await withAuthority(value.project, context, (identity) => addWorkItem({ ...value, ...identity, planningContext: context }));
   return legacyId === undefined || created.dry_run ? created : withLegacyId(value.project, created, legacyId);
@@ -180,12 +216,43 @@ export async function addWorkItemAsPlanner(input) {
 
 export async function placeAuthorizedWorkItem(input) {
   const context = input.planningContext ?? input.initiativeId ?? "UNASSIGNED";
-  return withAuthority(input.project, context, (identity) => placeWorkItem({ ...input, ...identity, planningContext: context }));
+  return withAuthority(input.project, context, (identity) => placeWorkItem({ ...withDeclarations(input), ...identity, planningContext: context }));
+}
+
+/**
+ * Como `withDeclarations`, para el árbol de `work:plan:write`: lo que un nivel
+ * declara y el test no escribe lo pone el fixture —el ámbito de un bloque, lo
+ * que escriben sus units—, salvo el tipo de la fase.
+ */
+async function planWithDeclarations(project, plan) {
+  const scopeOf = async (units) => {
+    const paths = [];
+    for (const unit of units ?? []) paths.push(...((await getWorkItem(project, unit.work_item_id).catch(() => null))?.item.write_set ?? []));
+    return fixtureScope({ write_set: [...new Set(paths)] });
+  };
+  const initiatives = [];
+  for (const initiative of plan.initiatives ?? []) {
+    if (!initiative || typeof initiative !== "object" || !Array.isArray(initiative.phases)) { initiatives.push(initiative); continue; }
+    const phases = [];
+    for (const phase of initiative.phases) {
+      const sessions = [];
+      for (const session of phase.sessions ?? []) {
+        const blocks = [];
+        for (const block of session.blocks ?? []) blocks.push({ ...block, scope: block.scope ?? await scopeOf(block.units) });
+        sessions.push({ ...session, goal: session.goal ?? FIXTURE_DECLARATIONS.sessionGoal, blocks });
+      }
+      phases.push({ ...phase, deliverable: phase.deliverable ?? FIXTURE_DECLARATIONS.phaseDeliverable,
+        exit_criteria: phase.exit_criteria ?? FIXTURE_DECLARATIONS.phaseExitCriteria, sessions });
+    }
+    initiatives.push({ ...initiative, phases });
+  }
+  return { ...plan, initiatives };
 }
 
 export async function writeAuthorizedWorkPlan(input) {
   const context = input.planningContext ?? input.plan.initiatives[0]?.id;
-  return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, ...identity, planningContext: context }));
+  const plan = await planWithDeclarations(await resolveProject(input.project), input.plan);
+  return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, plan, ...identity, planningContext: context }));
 }
 
 export async function correctAuthorizedWorkItemRisk(input) {

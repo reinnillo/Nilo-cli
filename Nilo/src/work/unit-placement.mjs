@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NODE_SEQ_ID, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
-import { PHASE_KIND_IDS, assertPhaseKind, assertTreeWritable, assertUnitFitsPhase } from "#work/phase-kinds";
+import { NODE_DECLARATIONS, TREE_LIMITS, assertTreeWritable, declarationErrors, declarationFlag, isMarkedForRestructure, isPhaseKind,
+  normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
+import { scopeFitsWorkSet } from "#execution/code-unit";
 
 /**
  * Ubicación semántica de una unit dentro de su iniciativa.
@@ -105,9 +107,11 @@ const FLAG_NAMES = Object.freeze({ phase: "--phase", session: "--session", block
  * asignado se rechaza: el planner ya no elige ids. Fallar aquí, antes de tocar
  * disco, impide una unit persistida con media ubicación.
  */
-export function normalizePlacement({ phase, phaseTitle, phaseKind, session, sessionTitle, block, blockTitle } = {}) {
+export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal,
+  block, blockTitle, blockScope } = {}) {
   const raw = { phase: [phase, phaseTitle], session: [session, sessionTitle], block: [block, blockTitle] };
-  const extra = { phase: { kind: phaseKind }, session: {}, block: {} };
+  const extra = { phase: { kind: phaseKind, deliverable: phaseDeliverable, exit_criteria: phaseExitCriteria }, session: { goal: sessionGoal },
+    block: { scope: blockScope } };
   const given = (kind) => [...raw[kind], ...Object.values(extra[kind])].some((value) => value !== undefined && value !== null);
   const declared = KINDS.filter(given);
   if (!declared.length) return null;
@@ -126,11 +130,11 @@ export function normalizePlacement({ phase, phaseTitle, phaseKind, session, sess
       if (title !== undefined && title !== null) {
         throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${FLAG_NAMES[kind]}-title declara una nueva; usa uno de los dos`);
       }
-      // Lo que declara un nodo (su tipo, en una fase) es de un nodo nuevo; el
-      // existente ya lo tiene y no se redefine al colgarle una unit.
+      // Lo que declara un nodo (tipo, entregable, objetivo, ámbito) es de un
+      // nodo nuevo; el existente ya lo tiene y no se redefine al colgarle una unit.
       const declared = Object.keys(fields);
       if (declared.length) {
-        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${declared.map((field) => `${FLAG_NAMES[kind]}-${field}`).join(", ")} declara una nueva; usa uno de los dos`);
+        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${declared.map((field) => NODE_DECLARATIONS[kind][field]).join(", ")} declara una nueva; usa uno de los dos`);
       }
       if (!isNodeNumber(String(reference), kind)) {
         throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: ${reference} no es un número de ${kind} asignado por Nilo (${NODE_LEVELS[kind]}-000). `
@@ -160,12 +164,15 @@ function declaredNode(kind, fields) {
   if (id !== undefined && id !== null) {
     throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: una ${kind} nueva no trae id; Nilo le asigna el número`);
   }
-  // Una fase admite un solo tipo de trabajo, y lo declara al nacer (7.0.0).
-  if (kind === "phase") {
-    if (rest.kind === undefined || rest.kind === null) {
-      throw new Error(`UNIT-PLACEMENT-PHASE-KIND: una fase nueva declara su tipo (--phase-kind ${PHASE_KIND_IDS.join("|")})`);
-    }
-    assertPhaseKind(rest.kind, "--phase-kind");
+  // Cada nivel nace con lo que lo define (7.0.0): la fase, su tipo, lo que
+  // produce y cuándo termina; la sesión, su objetivo; el bloque, su ámbito.
+  const missing = declarationErrors(kind, rest);
+  if (missing.length) {
+    throw new Error(`UNIT-PLACEMENT-DECLARATION: ${LEVEL_NAMES[kind]} ${kind === "block" ? "nuevo" : "nueva"} «${title}» ${missing.map((entry) => entry.problem).join("; ")}`);
+  }
+  for (const field of Object.keys(NODE_DECLARATIONS[kind])) {
+    if (field === "scope") rest.scope = normalizeScope(rest.scope);
+    else if (typeof rest[field] === "string") rest[field] = rest[field].trim();
   }
   return { ...rest, id: null, title };
 }
@@ -202,7 +209,6 @@ export function placeUnitInTree(initiative, item, placement, { archived = null }
   // la poda de nodos vacíos no puede llevarse la fase a la que se reubica.
   const previous = item.id ? unitNodes(initiative).find((entry) => entry.work_item_id === item.id) ?? null : null;
   const phase = findOrCreate(initiative, initiative, "phases", placement.phase, "phase", archived);
-  assertUnitFitsPhase(initiative, phase, item);
   const session = findOrCreate(initiative, phase, "sessions", placement.session, "session", archived);
   const block = findOrCreate(initiative, session, "blocks", placement.block, "block", archived);
   const number = isNodeNumber(previous?.id, "unit") ? previous.id
@@ -214,6 +220,68 @@ export function placeUnitInTree(initiative, item, placement, { archived = null }
   block.units.push(node);
   pruneEmpty(initiative);
   return node;
+}
+
+const LEVEL_NAMES = Object.freeze({ phase: "la fase", session: "la sesión", block: "el bloque" });
+const nodeLabel = (level, node) => `${LEVEL_NAMES[level]} ${node.id ?? "nueva"} «${node.title}»`;
+
+/**
+ * Todo lo que el árbol de una initiative incumple del estándar, a la vez: el
+ * tipo de cada fase y las units que admite (F1), lo que declara cada nivel, los
+ * topes y el ámbito de cada bloque (F2). `items` es la unit de cada
+ * `work_item_id`, y la que falta no se comprueba: su existencia es de quien lee
+ * el árbol. Un árbol marcado para reestructurar es anterior al estándar: sólo
+ * se comprueba que una fase con tipo lo tenga válido y admita sus units.
+ */
+export function initiativeTreeErrors(tree, items = new Map()) {
+  const errors = [];
+  const marked = isMarkedForRestructure(tree);
+  const declarations = (level, node) => {
+    if (marked) return;
+    for (const { problem } of declarationErrors(level, node)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
+  };
+  const limit = (level, node, count, max, what, next) => {
+    if (!marked && count > max) errors.push(`WORK-TREE-LIMIT: ${nodeLabel(level, node)} tiene ${count} ${what} y el máximo es ${max}; ${next}`);
+  };
+  for (const phase of tree.phases ?? []) {
+    if (marked && phase.kind !== null && !isPhaseKind(phase.kind)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel("phase", phase)} PHASE-KIND-UNKNOWN: ${JSON.stringify(phase.kind)}`);
+    declarations("phase", phase);
+    const sessions = phase.sessions ?? [];
+    limit("phase", phase, sessions.length, TREE_LIMITS.sessions_per_phase, "sesiones", `abre otra fase ${phase.kind ?? ""} con ${newNodeFlags("phase")}`);
+    for (const session of sessions) {
+      declarations("session", session);
+      const blocks = session.blocks ?? [];
+      limit("session", session, blocks.length, TREE_LIMITS.blocks_per_session, "bloques", `abre otra sesión con ${newNodeFlags("session")}`);
+      for (const block of blocks) {
+        declarations("block", block);
+        const units = block.units ?? [];
+        limit("block", block, units.length, TREE_LIMITS.units_per_block, "units", `abre otro bloque con ${newNodeFlags("block")}`);
+        let scope = null;
+        try { scope = marked ? null : normalizeScope(block.scope); } catch { /* ya es un WORK-TREE-DECLARATION */ }
+        for (const unit of units) {
+          const item = items.get(unit.work_item_id);
+          if (!item) continue;
+          if (isPhaseKind(phase.kind) && phaseKindMismatches(phase.kind, item).length) errors.push(phaseKindError(tree, phase, item).message);
+          const outside = scope ? (item.write_set ?? []).filter((path) => !scopeFitsWorkSet(scope, [path])) : [];
+          if (outside.length) {
+            errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
+              + `va en un bloque cuyo ámbito lo cubra o abre uno con ${newNodeFlags("block")}`);
+          }
+        }
+      }
+    }
+  }
+  return errors;
+}
+
+/** Lanza `WORK-TREE-INVALID` con todos los incumplimientos del árbol, o nada si cumple. */
+export function assertInitiativeTree(tree, items = new Map()) {
+  const errors = initiativeTreeErrors(tree, items);
+  if (!errors.length) return tree;
+  const error = new Error(`WORK-TREE-INVALID: ${errors.length} error(es) en ${tree.id}; no se escribió nada:\n${errors.map((entry) => `  - ${entry}`).join("\n")}`);
+  error.code = "WORK-TREE-INVALID";
+  error.errors = errors;
+  throw error;
 }
 
 function unitNodes(initiative) {
@@ -372,11 +440,8 @@ export function requiredPlacementError(initiativeId = null) {
 }
 
 /** Cómo se referencia un nodo que existe y cómo se declara uno nuevo: el texto que citan todos los mensajes. */
-const NEW_NODE_BY_LEVEL = Object.freeze({
-  phase: `--phase-title TEXT --phase-kind ${PHASE_KIND_IDS.join("|")}`,
-  session: "--session-title TEXT",
-  block: "--block-title TEXT",
-});
+const NEW_NODE_BY_LEVEL = Object.freeze(Object.fromEntries(KINDS.map((level) => [level,
+  [`${FLAG_NAMES[level]}-title TEXT`, ...Object.keys(NODE_DECLARATIONS[level]).map((field) => declarationFlag(level, field))].join(" ")])));
 const newNodeFlags = (level) => NEW_NODE_BY_LEVEL[level];
 export const EXISTING_NODE_FLAGS = KINDS.map((level) => `${FLAG_NAMES[level]} ${NODE_LEVELS[level]}-000`).join(" ");
 export const NEW_NODE_FLAGS = KINDS.map(newNodeFlags).join(" ");

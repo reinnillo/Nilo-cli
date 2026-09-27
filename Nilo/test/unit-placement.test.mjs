@@ -12,6 +12,7 @@ import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedWorkItem, w
 const INITIATIVE = "aislamiento-tenants";
 const NEW_NODES = { phaseTitle: "Implementación", phaseKind: "analisis", sessionTitle: "Aislamiento de candidato", blockTitle: "CLI y gates" };
 const FIRST = { phase: "P-000", session: "S-000", block: "B-000" };
+const NEW_PHASE = { phaseTitle: "Nueva", phaseKind: "analisis", phaseDeliverable: "El análisis entregado", phaseExitCriteria: "El análisis está revisado" };
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-placement-"));
@@ -109,8 +110,8 @@ test("la ubicación es todo o nada y el planner no elige ids", async (t) => {
     assert.throws(() => normalizePlacement({ ...FIRST, phase }), /UNIT-PLACEMENT-ID-ASSIGNED/, phase);
   }
   assert.throws(() => normalizePlacement({ ...FIRST, phaseTitle: "Otra" }), /UNIT-PLACEMENT-AMBIGUOUS/);
-  assert.throws(() => normalizePlacement({ phaseTitle: "Nueva", phaseKind: "analisis", session: "S-000", block: "B-000" }), /UNIT-PLACEMENT-PARENT-NEW/);
-  assert.throws(() => normalizePlacement({ phaseTitle: "Nueva", phaseKind: "analisis", sessionTitle: "ab", blockTitle: "Bloque" }), /UNIT-PLACEMENT-INVALID-TITLE/);
+  assert.throws(() => normalizePlacement({ ...NEW_PHASE, session: "S-000", block: "B-000" }), /UNIT-PLACEMENT-PARENT-NEW/);
+  assert.throws(() => normalizePlacement({ ...NEW_PHASE, sessionTitle: "ab", blockTitle: "Bloque" }), /UNIT-PLACEMENT-INVALID-TITLE/);
   assert.throws(() => normalizePlacement({ phase: { id: "P-009", title: "Con id" }, sessionTitle: "Sesión", blockTitle: "Bloque" }), /UNIT-PLACEMENT-ID-ASSIGNED/);
   assert.equal(normalizePlacement({}), null);
 
@@ -132,7 +133,7 @@ test("work:add rechaza una unit sin ubicación y dice cómo declararla", async (
   await assert.rejects(addAuthorizedWorkItem({ project: root, placed: false, initiativeId: INITIATIVE, ...unit("sin ubicación") }), (error) => {
     assert.match(error.message, /UNIT-PLACEMENT-REQUIRED/);
     assert.match(error.message, /--phase P-000 --session S-000 --block B-000/);
-    assert.match(error.message, /--phase-title TEXT --phase-kind analisis\|diseno\|desarrollo\|verificacion\|entrega --session-title TEXT --block-title TEXT/);
+    assert.match(error.message, /--phase-title TEXT --phase-kind analisis\|diseno\|desarrollo\|verificacion\|entrega --phase-deliverable TEXT --phase-exit-criteria TEXT --session-title TEXT --session-goal TEXT --block-title TEXT --block-scope PATH/);
     return true;
   });
   assert.equal((await reviewUnitPlacements(root)).units, 0, "un rechazo no deja units a medias");
