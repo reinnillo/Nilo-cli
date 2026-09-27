@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
+import { pendingHumanGate } from "#work/owner-decision";
 import { generateCurrent } from "#work/handoff";
 import { OWNER_GATE_COMMANDS, cliEntry } from "#agents/hooks";
 import { measureSessionContext } from "#agents/session-context";
@@ -284,25 +285,101 @@ async function relayStartContext(root, entry) {
     handoff ? handoff.trim() : "(sin HANDOFF.md)", "</nilo-relevo>"].join("\n");
 }
 
+/** Las decisiones del propietario abiertas: lo que el trabajo autónomo no puede resolver. */
+async function openOwnerDecisions(root) {
+  return (await listWorkItems(root)).filter((item) => item.status !== "DONE" && (item.awaiting_owner || pendingHumanGate(item)))
+    .map((item) => ({ id: item.id, question: item.awaiting_owner?.question ?? pendingHumanGate(item) }));
+}
+
 /**
- * Respuesta del hook de relevo para cada evento: presencia en
- * UserPromptSubmit, arranque del relevo en SessionStart y decisión en Stop.
+ * Parte de ausencia (A3): lo que pasó desde la última vez que el propietario
+ * escribió, sacado del estado de Nilo y de git, no de ninguna conversación.
  */
-export async function relayHook({ project = ".", input = {}, deps } = {}) {
+export async function absenceReport({ project = ".", since = null } = {}) {
+  const root = await resolveProject(project);
+  const presence = since ?? lastPresence(await readPresence(root));
+  const from = presence?.last_prompt_at ?? null;
+  const chain = await readChain(root);
+  const relays = chain.filter((entry) => entry.event === "relay" && (!from || Date.parse(entry.at) >= Date.parse(from)));
+  const work = await workSince(root, presence?.snapshot ?? relays[0]?.snapshot ?? null);
+  const payload = await nextAction({ project: root });
+  return { since: from, relays: relays.map(({ n, name, short_id, at, measure, step }) => ({ n, name, short_id, at, used_pct: measure?.used_pct ?? null, step })),
+    units: work.units, commits: work.commits, owner_decisions: await openOwnerDecisions(root),
+    next: payload.next ? { do: payload.next.do, command: payload.next.command } : null };
+}
+
+function reportText(report, notice) {
+  const list = (values, render, empty = "ninguno") => (values.length ? values.map(render).join("; ") : empty);
+  return [`<nilo-parte-de-ausencia desde="${report.since ?? "el inicio"}">`, notice,
+    `Relevos: ${list(report.relays, (entry) => `${entry.name} (${entry.short_id}) ${entry.at}${entry.used_pct === null ? "" : ` al ${entry.used_pct} %`}`)}`,
+    `Units: ${list(report.units, (entry) => `${entry.id} ${entry.from ?? "nueva"}→${entry.to}`, "sin cambios")}`,
+    `Commits: ${list(report.commits.slice(0, 10), (entry) => entry)}${report.commits.length > 10 ? ` y ${report.commits.length - 10} más` : ""}`,
+    `Decisiones del propietario abiertas: ${list(report.owner_decisions, (entry) => `${entry.id}: ${entry.question}`, "ninguna")}`,
+    `Paso actual: ${report.next ? `${report.next.do} — ${report.next.command}` : "ninguno"}`,
+    "</nilo-parte-de-ausencia>"].filter(Boolean).join("\n");
+}
+
+/**
+ * El propietario vuelve con `/clear` o con una sesión nueva: retoma aquí. Un
+ * relevo vivo que no adoptó se detiene y la cadena se cierra; uno adoptado es
+ * su otra sesión y sigue.
+ */
+async function ownerSessionStart(root, input, cli) {
+  const chain = await readChain(root);
+  const live = await liveRelay(root, cli, chain);
+  const since = lastPresence(await readPresence(root));
+  await rm(relayPaths(root).failure, { force: true });
+  if (!live) return null;
+  const adopted = Object.keys(await readPresence(root)).some((session) => shortId(session) === live.short_id);
+  if (adopted) {
+    return reportText(await absenceReport({ project: root, since }), `El relevo ${live.name} (${live.short_id}) es una sesión tuya `
+      + `(escribiste en ella) y sigue viva: no se detiene. Si trabajas aquí, no piséis la misma unit; \`claude attach ${live.short_id}\` la abre.`);
+  }
+  const stopped = await cli.run(["stop", live.short_id], { cwd: root });
+  await appendChain(root, { event: "closed", short_id: live.short_id, by_session: input.session_id,
+    reason: stopped.code === 0 ? "el propietario retomó el trabajo en su chat" : `claude stop falló: ${stripAnsi(stopped.stderr).trim()}` });
+  return reportText(await absenceReport({ project: root, since }), stopped.code === 0
+    ? `Retomas aquí: el relevo ${live.name} (${live.short_id}) se detuvo y la cadena quedó cerrada.`
+    : `No se pudo detener el relevo ${live.name} (${live.short_id}); detenlo con \`nilo relay:stop\` antes de seguir aquí.`);
+}
+
+/**
+ * El propietario escribe en una sesión mientras otra lleva el trabajo: se le
+ * dice una vez por relevo, con el parte, para que elija dónde seguir.
+ */
+async function ownerPromptWithLiveRelay(root, input, cli) {
+  const live = await liveRelay(root, cli);
+  if (!live || live.short_id === shortId(input.session_id)) return null;
+  const sessions = await readPresence(root);
+  if (sessions[input.session_id]?.notified_relay === live.short_id) return null;
+  const report = await absenceReport({ project: root, since: lastPresence(sessions) });
+  return { short: live.short_id, text: reportText(report, `Otra sesión está trabajando: ${live.name} (${live.short_id}). Para retomar aquí, `
+    + `escribe /clear (la detiene y te trae el estado); para seguir en ella, \`claude attach ${live.short_id}\`.`) };
+}
+
+/**
+ * Respuesta del hook de relevo para cada evento: presencia y aviso en
+ * UserPromptSubmit, arranque del relevo o vuelta del propietario en
+ * SessionStart, y decisión en Stop.
+ */
+export async function relayHook({ project = ".", input = {}, deps: given } = {}) {
   const root = await resolveProject(input.cwd || project);
   const event = input.hook_event_name;
+  const deps = hookDeps(given);
+  const context = (text) => (text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : {});
   if (event === "UserPromptSubmit") {
-    await recordPresence(root, input.session_id, input.prompt, { snapshot: await stateSnapshot(root) });
-    return {};
+    // El aviso se calcula antes de registrar el mensaje: el parte va desde la
+    // presencia anterior, no desde este mismo mensaje.
+    const notice = String(input.prompt ?? "").startsWith(RELAY_MARKER) ? null : await ownerPromptWithLiveRelay(root, input, deps.cli);
+    await recordPresence(root, input.session_id, input.prompt, { snapshot: await stateSnapshot(root), notifiedRelay: notice?.short });
+    return context(notice?.text);
   }
   if (event === "SessionStart") {
     const entry = relayEntryFor(await readChain(root), input.session_id);
-    if (entry && input.source === "startup") {
-      return { hookSpecificOutput: { hookEventName: event, additionalContext: await relayStartContext(root, entry) } };
-    }
-    return {};
+    if (entry) return context(input.source === "startup" ? await relayStartContext(root, entry) : null);
+    return context(["clear", "startup"].includes(input.source) ? await ownerSessionStart(root, input, deps.cli) : null);
   }
-  if (event === "Stop") return evaluateTurnEnd({ root, input, deps });
+  if (event === "Stop") return evaluateTurnEnd({ root, input, deps: given });
   return {};
 }
 

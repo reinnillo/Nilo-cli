@@ -10,7 +10,7 @@ import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { syncClaudeHooks } from "#agents/hooks";
-import { relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
+import { absenceReport, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
 import { configureAutonomy } from "#agents/relay-state";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
@@ -95,6 +95,9 @@ Uso:
     plano (claude --bg) con contexto 0; con el propietario presente, se le pide /clear.
   nilo relay:stop [--project PATH]
     Detiene el relevo vivo (claude stop) y cierra la cadena.
+  nilo relay:report [--project PATH]
+    Parte de ausencia: relevos, units que cambiaron, commits, decisiones del propietario abiertas y paso actual
+    desde la ultima vez que el propietario escribio. Sale del estado de Nilo y de git, no de la conversacion.
   nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
     Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario
     cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.
@@ -1038,6 +1041,7 @@ export async function runCli(args) {
   if (command === "relay:watch") { printJson(await watchSession({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "relay:status") { printJson(await relayStatus({ project: options.project })); return; }
   if (command === "relay:stop") { printJson(await stopRelay({ project: options.project })); return; }
+  if (command === "relay:report") { printJson(await absenceReport({ project: options.project })); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
       presenceMinutes: options.presenceMinutes }));

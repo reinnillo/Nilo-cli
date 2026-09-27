@@ -67,10 +67,12 @@ export async function readPresence(root) {
  * propietario escribió alguna vez es suya (adoptada): nunca se detiene sola.
  * El primer mensaje de un relevo lo escribe Nilo, no el propietario.
  */
-export async function recordPresence(root, sessionId, prompt, { now = new Date(), snapshot = null } = {}) {
+export async function recordPresence(root, sessionId, prompt, { now = new Date(), snapshot = null, notifiedRelay = null } = {}) {
   if (!sessionId || String(prompt ?? "").startsWith(RELAY_MARKER)) return null;
   const sessions = await readPresence(root);
-  const entry = { last_prompt_at: now.toISOString(), ...(snapshot ? { snapshot } : {}) };
+  // A qué relevo vivo ya se le avisó en esta sesión: el aviso va una vez por relevo.
+  const notified = notifiedRelay ?? sessions[sessionId]?.notified_relay ?? null;
+  const entry = { last_prompt_at: now.toISOString(), ...(snapshot ? { snapshot } : {}), ...(notified ? { notified_relay: notified } : {}) };
   sessions[sessionId] = entry;
   await mkdir(relayPaths(root).directory, { recursive: true });
   await writeJsonAtomic(relayPaths(root).presence, { sessions });

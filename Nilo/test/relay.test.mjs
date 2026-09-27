@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -9,7 +9,8 @@ import { resolveProject } from "#core/paths";
 import { syncClaudeHooks } from "#agents/hooks";
 import { nextAction } from "#work/next";
 import { sessionContextPath } from "#agents/session-context";
-import { executableStep, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
+import { absenceReport, executableStep, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
+import { updateWorkItem } from "#work/work-items";
 import { RELAY_MARKER, configureAutonomy, readChain, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -250,4 +251,89 @@ test("el hook de relevo, ejecutado como lo ejecuta Claude Code, releva con el cl
   });
   assert.equal(broken.error, null);
   assert.equal(broken.stdout, "");
+});
+
+/**
+ * La vuelta del propietario (A3, 6.0.0): un parte de lo que pasó mientras no
+ * estaba, retomar en su chat con `/clear` (detiene el relevo vivo) o adoptar la
+ * sesión del relevo escribiendo en ella.
+ */
+async function withGit(root) {
+  const git = (args) => execFileSync("git", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "r@e.invalid"]); git(["config", "user.name", "R"]);
+  git(["add", "."]); git(["commit", "-m", "base"]);
+  return git;
+}
+
+test("el parte de ausencia resume relevos, units, commits, decisiones abiertas y paso actual desde la última presencia", async (t) => {
+  const data = await fixture("parte"); t.after(data.cleanup);
+  const git = await withGit(data.root);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-DECIDIR", goal: "Unit que espera una decision del propietario", risk: "low",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  await relayHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: OWNER, prompt: "me voy a una reunión" } });
+
+  // Mientras no está: un relevo, un commit, una unit que cambia y una decisión que queda abierta.
+  await recordPresence(data.root, OWNER, "me voy a una reunión", { now: minutesAgo(30),
+    snapshot: (await readPresence(data.root))[OWNER].snapshot });
+  await measure(data.root, OWNER, 34);
+  await stop(data.root, OWNER, { cli: fakeCli() });
+  await writeFile(join(data.root, "nuevo.txt"), "hecho\n", "utf8");
+  git(["add", "nuevo.txt"]); git(["commit", "-m", "trabajo del relevo"]);
+  await updateWorkItem(data.root, "UNIT-RELEVO", { status: "BLOCKED" });
+  await updateWorkItem(data.root, "UNIT-DECIDIR", { awaiting_owner: { question: "¿Publicamos ya?", asked_by: "orchestrator", asked_at: new Date().toISOString() } });
+
+  const report = await absenceReport({ project: data.root });
+  assert.equal(report.relays.length, 1);
+  assert.equal(report.relays[0].name, "nilo-relevo-1");
+  assert.deepEqual(report.units, [{ id: "UNIT-RELEVO", from: "READY", to: "BLOCKED" }]);
+  assert.equal(report.commits.length, 1);
+  assert.match(report.commits[0], /trabajo del relevo/);
+  assert.deepEqual(report.owner_decisions, [{ id: "UNIT-DECIDIR", question: "¿Publicamos ya?" }]);
+  assert.ok(report.next?.command);
+});
+
+test("un /clear del propietario detiene el relevo vivo, cierra la cadena y le trae el parte", async (t) => {
+  const data = await fixture("retomar"); t.after(data.cleanup);
+  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
+  await measure(data.root, OWNER, 40);
+  const cli = fakeCli();
+  await stop(data.root, OWNER, { cli });
+
+  // Escribe en el chat viejo sin /clear: aviso con el parte, una vez por relevo.
+  const prompt = (text) => relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: OWNER, prompt: text } });
+  const warned = await prompt("¿qué tal va?");
+  assert.match(warned.hookSpecificOutput.additionalContext, /Otra sesión está trabajando: nilo-relevo-1/);
+  assert.match(warned.hookSpecificOutput.additionalContext, /Relevos: nilo-relevo-1/);
+  assert.deepEqual(await prompt("vale"), {}, "el aviso no se repite en cada mensaje");
+
+  // /clear abre una sesión nueva con otro id: retoma aquí.
+  const cleared = "22222222-aaaa-bbbb-cccc-000000000002";
+  const start = await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "clear", cwd: data.root, session_id: cleared } });
+  assert.match(start.hookSpecificOutput.additionalContext, /Retomas aquí: el relevo nilo-relevo-1 \(abcd1234\) se detuvo/);
+  // El parte va desde su último mensaje, que ya fue posterior al relevo.
+  assert.match(start.hookSpecificOutput.additionalContext, /Relevos: ninguno/);
+  assert.deepEqual(cli.calls.at(-1), ["stop", RELAY_SHORT]);
+  assert.ok((await readChain(data.root)).some((entry) => entry.event === "closed" && entry.by_session === cleared));
+  assert.equal((await relayStatus({ project: data.root, deps: { cli } })).live, null);
+  // Un resume no es volver: no detiene nada.
+  assert.deepEqual(await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "resume", cwd: data.root, session_id: cleared } }), {});
+});
+
+test("un relevo adoptado por el propietario no lo detiene un /clear en el chat antiguo", async (t) => {
+  const data = await fixture("adoptado"); t.after(data.cleanup);
+  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
+  await measure(data.root, OWNER, 40);
+  const cli = fakeCli();
+  await stop(data.root, OWNER, { cli });
+  // `claude attach` y un mensaje: la sesión del relevo pasa a ser suya.
+  await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: `${RELAY_SHORT}-0000-0000`, prompt: "sigo desde aquí" } });
+  const start = await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "clear", cwd: data.root, session_id: "33333333-aaaa" } });
+  assert.match(start.hookSpecificOutput.additionalContext, /es una sesión tuya/);
+  assert.equal(cli.calls.filter((args) => args[0] === "stop").length, 0);
+  assert.equal((await relayStatus({ project: data.root, deps: { cli } })).live.short_id, RELAY_SHORT);
 });
