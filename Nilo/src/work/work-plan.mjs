@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { UPPER_ID, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
@@ -315,7 +315,7 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   catch (error) { actions.push({ action: "rebuild-index", reason: error.message }); }
   if (!apply) return { ok: true, applied: false, diagnostics: [], actions };
   for (const [id, tree] of trees) await writeJsonAtomic(join(paths.queue, id, "initiative.json"), { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...tree });
-  await writeJsonAtomic(paths.workPlan, expectedManifest);
+  await writeManagedJson(paths.workPlan, expectedManifest);
   const index = await generateWorkIndex(root);
   const archive = await archiveDoneWork({ project: root });
   await verifyWorkTree({ project: root });
@@ -411,7 +411,7 @@ export async function archiveDoneWork({ project = "." } = {}) {
   }
   if (actions.length) {
     const directories = await queueDirectories(paths);
-    await writeJsonAtomic(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories });
+    await writeManagedJson(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories });
     await generateWorkIndex(root);
   }
   return { archived: actions, pending, ok: pending.length === 0 };
@@ -479,7 +479,7 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
     await mkdir(join(path, ".."), { recursive: true });
     await writeFile(path, `${JSON.stringify({ $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative }, null, 2)}\n`);
   }
-  await writeJsonAtomic(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0",
+  await writeManagedJson(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0",
     initiatives: normalized.initiatives.map((initiative) => initiative.id) });
   await generateWorkIndex(root);
   await archiveDoneWork({ project: root });

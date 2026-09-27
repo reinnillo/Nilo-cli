@@ -138,7 +138,7 @@ async function writeValidations(root, config, validations) {
   };
   // `.Nilo/config.json` es gestionado: declarar una validacion es un cambio
   // gobernado, no deriva, y la via comun lo reestampa en el manifest.
-  const stamped = await writeManagedJson(root, paths.config, next);
+  const stamped = await writeManagedJson(paths.config, next);
   return { validations: next.quality.validations, config_sha256: stamped };
 }
 

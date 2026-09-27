@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { LOWER_ID, assertString, readJson, writeJsonAtomic } from "#core/json";
 import { discoverKnowledge } from "#knowledge/knowledge";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { assertProviderId } from "#agents/roles";
 import { requireApprover } from "#governance/owner-profile";
@@ -113,7 +113,7 @@ export async function approveSkill({ project = ".", id, approvedBy, apply = fals
   if (catalog.entries.some((entry) => entry.skill_id === id && entry.status === "ACTIVE")) throw new Error(`Skill ya activa: ${id}`);
   const entry = { ...proposal, status: "ACTIVE", approved_by: approver.id, approver, approved_at: new Date().toISOString() };
   await mkdir(catalogRoot, { recursive: true });
-  await writeJsonAtomic(path, { ...catalog, entries: [...catalog.entries, entry] });
+  await writeManagedJson(path, { ...catalog, entries: [...catalog.entries, entry] });
   await writeJsonAtomic(proposalPath, { ...proposal, status: "APPROVED", approved_by: approver.id, approver, approved_at: entry.approved_at });
   return entry;
 }

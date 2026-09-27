@@ -20,12 +20,16 @@ export async function readJson(path) {
 }
 
 export async function writeJsonAtomic(path, value) {
+  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export async function writeTextAtomic(path, text) {
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.nilo-${randomUUID()}.tmp`;
   let handle;
   try {
     handle = await open(temporary, "wx");
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8");
+    await handle.writeFile(text, "utf8");
     await handle.sync();
     await handle.close();
     handle = undefined;

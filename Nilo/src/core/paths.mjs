@@ -1,7 +1,7 @@
 import { access, readFile, realpath } from "node:fs/promises";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { constants } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export async function exists(path) {
   try {
@@ -165,21 +165,41 @@ async function restampManagedFile(root, relativePath) {
 }
 
 /**
- * La unica via para que un comando gobernado escriba un JSON del proyecto:
- * escribe de forma atomica y, si el fichero es `managed`, reestampa su sha256
- * en el manifest. Un fichero fuera del proyecto (catalogos globales o de
- * ecosistema) o sin entrada en el manifest se escribe igual y no toca nada mas.
+ * La instalacion duena de un fichero: el ancestro mas cercano con
+ * `.Nilo/manifest.json`, y la ruta del fichero tal como la escribe ese
+ * manifest. Un catalogo de ambito ECOSYSTEM vive en la autoridad y es
+ * gestionado por el manifest de esa instalacion, no por el del proyecto que
+ * ejecuto el comando. `null` si ningun ancestro es una instalacion.
+ */
+async function managedOwner(path) {
+  const absolute = resolve(path);
+  for (let directory = dirname(absolute); ; directory = dirname(directory)) {
+    if (await exists(join(directory, ".Nilo", "manifest.json"))) {
+      return { root: directory, relativePath: relative(directory, absolute).split(sep).join("/") };
+    }
+    if (dirname(directory) === directory) return null;
+  }
+}
+
+/**
+ * La unica via para que un comando gobernado escriba un fichero de una
+ * instalacion: escribe de forma atomica y, si el fichero es `managed` en el
+ * manifest de la instalacion duena, reestampa alli su sha256. Un fichero sin
+ * entrada en el manifest se escribe igual y no toca nada mas.
  *
  * Devuelve el sha256 reestampado, o `null` si el fichero no es gestionado.
  *
  * Semantica: se reestampa lo que queda escrito. Un escritor que lee, modifica y
  * reescribe (config, catalogos) conserva una edicion a mano previa y la deja
  * reestampada con el; uno que regenera el fichero entero desde su modelo
- * (`work-plan.json`) la sobrescribe.
+ * (`work-plan.json`, los adapters) la sobrescribe.
  */
-export async function writeManagedJson(root, path, value) {
-  await writeJsonAtomic(path, value);
-  const relativePath = relative(root, path);
-  if (!relativePath || relativePath.startsWith("..") || isAbsolute(relativePath)) return null;
-  return restampManagedFile(root, relativePath.split(sep).join("/"));
+export async function writeManagedFile(path, text) {
+  await writeTextAtomic(path, text);
+  const owner = await managedOwner(path);
+  return owner ? restampManagedFile(owner.root, owner.relativePath) : null;
+}
+
+export async function writeManagedJson(path, value) {
+  return writeManagedFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }

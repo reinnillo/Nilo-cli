@@ -52,7 +52,7 @@ export async function configureAutonomy({ project = ".", enabled, presenceMinute
   const autonomy = { ...(config.agent_runtime?.autonomy ?? {}),
     ...(enabled === undefined ? {} : { enabled }), ...(presenceMinutes === undefined ? {} : { presence_minutes: presenceMinutes }) };
   // Un cambio gobernado de la config no es deriva: la via comun lo reestampa en el manifest.
-  await writeManagedJson(root, path, { ...config, agent_runtime: { ...config.agent_runtime, autonomy } });
+  await writeManagedJson(path, { ...config, agent_runtime: { ...config.agent_runtime, autonomy } });
   return { status: "configured", autonomy: await autonomySettings(root) };
 }
 

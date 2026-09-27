@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { LOWER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { LOWER_ID, assertString, readJson, sha256 } from "#core/json";
 import { discoverKnowledge } from "#knowledge/knowledge";
-import { exists, resolveProject } from "#core/paths";
+import { exists, resolveProject, writeManagedJson } from "#core/paths";
 import { requireApprover } from "#governance/owner-profile";
 
 const ID = LOWER_ID;
@@ -58,7 +58,7 @@ export async function registerConnector({ project = ".", source, scope = "PROJEC
   if (catalog.entries.some((entry) => entry.connector_id === descriptor.id && entry.status !== "REVOKED")) {
     throw new Error(`connector ya registrado: ${descriptor.id}`);
   }
-  await writeJsonAtomic(path, { ...catalog, entries: [...catalog.entries, proposal].sort((a, b) => a.connector_id.localeCompare(b.connector_id)) });
+  await writeManagedJson(path, { ...catalog, entries: [...catalog.entries, proposal].sort((a, b) => a.connector_id.localeCompare(b.connector_id)) });
   return { ...proposal, catalog: relative(root, path).replaceAll("\\", "/") };
 }
 
@@ -89,7 +89,7 @@ export async function approveConnector({ project = ".", id, approvedBy, expiresI
   const next = { ...entry, status: "ACTIVE", approved_by: approver.id, approver, approved_at: approvedAt.toISOString(),
     review_expires_at: new Date(approvedAt.getTime() + expiresInSeconds * 1000).toISOString() };
   location.catalog.entries = location.catalog.entries.map((candidate) => candidate.connector_id === id ? next : candidate);
-  await writeJsonAtomic(location.path, location.catalog);
+  await writeManagedJson(location.path, location.catalog);
   return next;
 }
 
@@ -101,7 +101,7 @@ export async function revokeConnector({ project = ".", id, approvedBy, reason, a
   const { location, entry } = await findConnector(root, id);
   const next = { ...entry, status: "REVOKED", revoked_by: approver.id, revoker: approver, revoked_at: new Date().toISOString(), revoke_reason: reason.trim() };
   location.catalog.entries = location.catalog.entries.map((candidate) => candidate.connector_id === id ? next : candidate);
-  await writeJsonAtomic(location.path, location.catalog);
+  await writeManagedJson(location.path, location.catalog);
   return next;
 }
 

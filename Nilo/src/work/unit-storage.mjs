@@ -107,7 +107,7 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
   await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative });
   // `work-plan.json` esta en `managed` y crece en cada `work:add`: la via comun
   // lo reestampa para que `validate` no avise deriva de lo que Nilo escribio.
-  await writeManagedJson(root, paths.workPlan, manifest);
+  await writeManagedJson(paths.workPlan, manifest);
   return id;
 }
 

@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { sha256, writeJsonAtomic } from "#core/json";
+import { writeManagedJson } from "#core/paths";
 import { applyUpgrade } from "#install/migrations";
 
 const TYPES = new Set(["error", "finding", "investigation", "log", "incident", "idea", "observation"]);
@@ -75,7 +76,7 @@ async function ensureStorageRoot(root, scope) {
     await mkdir(path, { recursive: true });
   }
   if (!(await exists(paths.config))) {
-    await writeJsonAtomic(paths.config, {
+    await writeManagedJson(paths.config, {
       schema_version: "2.0.1",
       scope,
       intake: { enabled: true, max_signal_bytes: MAX_SIGNAL_BYTES, deduplication: "stable-fingerprint" },
@@ -86,7 +87,7 @@ async function ensureStorageRoot(root, scope) {
     });
   }
   const indexPath = join(paths.index, "records.json");
-  if (!(await exists(indexPath))) await writeJsonAtomic(indexPath, { schema_version: "2.0.0", updated_at: null, records: [] });
+  if (!(await exists(indexPath))) await writeManagedJson(indexPath, { schema_version: "2.0.0", updated_at: null, records: [] });
   return paths;
 }
 
@@ -325,7 +326,7 @@ async function processInboxRoot(paths, projectRoot, budget, signalId = null) {
     result.processed.push({ id: record.id, path: recordPath, investigation: record.investigation.status });
   }
   index.updated_at = new Date().toISOString();
-  await writeJsonAtomic(join(paths.index, "records.json"), index);
+  await writeManagedJson(join(paths.index, "records.json"), index);
   result.pending = (await readdir(paths.inbox)).filter((name) => name.endsWith(".json")).length;
   return result;
 }
@@ -445,7 +446,7 @@ export async function reviewStorageRecord({ project = ".", id, scope, reviewedBy
   const entry = index.records.find((value) => value.id === id);
   if (entry) { entry.trust = "REVIEWED"; entry.updated_at = record.updated_at; }
   index.updated_at = record.updated_at;
-  await writeJsonAtomic(join(paths.index, "records.json"), index);
+  await writeManagedJson(join(paths.index, "records.json"), index);
   return { id, scope: inspected.scope, reviewed: true, idempotent: false, path };
 }
 
@@ -478,7 +479,7 @@ export async function updateStorageRecord({ project = ".", id, status, scope, re
   entry.status = normalizedStatus;
   entry.updated_at = record.updated_at;
   index.updated_at = record.updated_at;
-  await writeJsonAtomic(join(match.paths.index, "records.json"), index);
+  await writeManagedJson(join(match.paths.index, "records.json"), index);
   return { id, scope: match.scope, previous_status: previous, status: normalizedStatus, path: match.path };
 }
 

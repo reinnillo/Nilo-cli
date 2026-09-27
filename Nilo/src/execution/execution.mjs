@@ -8,7 +8,7 @@ import { externalMountDiagnostics } from "#execution/mount-scope";
 import { candidate, git } from "#core/git";
 import { configurationRequiredError } from "#core/errors";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
+import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath, writeManagedJson } from "#core/paths";
 import { requireExecutionClaim } from "#work/claims";
 import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries } from "#execution/candidate-binding";
 
@@ -1003,7 +1003,7 @@ export async function configureDockerQualityRunner({ project = ".", image, paths
       portable: resolved.portable, executables },
     ...(executableWarnings(executables).length ? { warnings: executableWarnings(executables) } : {}),
   };
-  if (apply) await writeJsonAtomic(path, next);
+  if (apply) await writeManagedJson(path, next);
   return result;
 }
 

@@ -3,8 +3,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { randomUUID } from "node:crypto";
 import { createFileSafely } from "#core/files";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, resolveProject } from "#core/paths";
-import { VERSION } from "#core/version";
+import { exists, resolveProject, writeManagedFile, writeManagedJson } from "#core/paths";
 import { ownerDecisionBlock, ROLE_IDS, subagentGuardLine } from "#agents/roles";
 // `unit-storage` solo depende de rutas y JSON. No se puede usar `work-items`
 // aqui: ese modulo importa este, y el ciclo romperia la carga.
@@ -336,7 +335,7 @@ async function catalogFor(discovery, scope) {
     ? join(discovery.project, ".Nilo", "knowledge")
     : discovery.root;
   const path = join(base, area, "catalog.json");
-  if (!(await exists(path))) await writeJsonAtomic(path, { schema_version: "2.0.0", scope, entries: [] });
+  if (!(await exists(path))) await writeManagedJson(path, { schema_version: "2.0.0", scope, entries: [] });
   return { path, base };
 }
 
@@ -379,7 +378,7 @@ export async function importKnowledge({ project = ".", source, label, scope = "E
     kind: "IMPORTED-SOURCE", path: entry.imported, sha256: entry.sha256, status: "REFERENCE", trust: "UNTRUSTED",
     source_manifest: relative(catalogTarget.base, manifestPath).replaceAll("\\", "/") });
   catalog.entries.sort((a, b) => a.id.localeCompare(b.id));
-  await writeJsonAtomic(catalogTarget.path, catalog);
+  await writeManagedJson(catalogTarget.path, catalog);
   return { ok: true, label: safeLabel, files: manifestEntries.length, manifest: manifestPath, source_sha256: sha256(manifestEntries), omitted };
 }
 
@@ -547,7 +546,7 @@ export async function approveKnowledge({ project = ".", proposal, approvedBy, ap
     sha256: value.sha256, status: "ACTIVE", trust: "REVIEWED", source_manifest: relative(catalogTarget.base, proposalPath).replaceAll("\\", "/") };
   catalog.entries.push(entry);
   catalog.entries.sort((a, b) => a.id.localeCompare(b.id));
-  await writeJsonAtomic(catalogTarget.path, catalog);
+  await writeManagedJson(catalogTarget.path, catalog);
   value.status = "APPROVED";
   value.approved_at = new Date().toISOString();
   // Nunca exigió aprobador: con flag o perfil queda registrado, sin ellos sigue como antes.
@@ -702,20 +701,10 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `## Antes de declarar terminado — cierre obligatorio\n\n` +
     `Antes de decir “terminado”: ejecuta las pruebas requeridas y \`git diff --check\`; registra resultados reales; clasifica findings; crea/enlaza cualquier RELATED-FOLLOW-UP; actualiza documentación local o propone conocimiento durable; ejecuta \`nilo generate\`, \`context:build\`, \`knowledge:doctor\` y \`validate\`; completa history/release/audit/close según el estado. Un fallo global ajeno se registra, no amplía el candidato.\n\n` +
     `En la entrega final informa unit/estado, archivos, pruebas, documentación PROJECT/ECOSYSTEM creada o propuesta, gates pendientes y si hubo commit, push, deploy o migración. Si algún paso obligatorio no pudo ejecutarse, no declares cierre: indica el comando y el bloqueo exactos.\n`;
-  await mkdir(dirname(destination), { recursive: true });
-  await writeFile(destination, content, "utf8");
-  const managedRelative = relative(discovery.project, destination).replaceAll("\\", "/");
-  if (!managedRelative.startsWith("../") && !isAbsolute(managedRelative)) {
-    const manifestPath = join(discovery.project, ".Nilo", "manifest.json");
-    if (await exists(manifestPath)) {
-      const manifest = await readJson(manifestPath);
-      manifest.product.version = VERSION;
-      const managed = manifest.managed.find((entry) => entry.path === managedRelative);
-      if (managed) managed.sha256 = sha256(content);
-      else manifest.managed.push({ path: managedRelative, sha256: sha256(content), kind: "adapter" });
-      await writeJsonAtomic(manifestPath, manifest);
-    }
-  }
+  // `AGENTS.md` y `CLAUDE.md` son integraciones gestionadas desde `init`: la via
+  // comun las reestampa. Un adapter en otra ruta no es de la instalacion y no
+  // entra en su manifest.
+  await writeManagedFile(destination, content);
   return { path: destination, sha256: sha256(content), policy: "harness-only",
     provider: provider.toLowerCase(), adapter: `${dynamic ? "global-dynamic" : "project-fixed"}-${provider.toLowerCase()}` };
 }

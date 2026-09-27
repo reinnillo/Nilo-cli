@@ -2,8 +2,8 @@ import { mkdir, readFile, realpath, rmdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "#knowledge/knowledge";
-import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists } from "#core/paths";
+import { canonicalJson, readJson, sha256 } from "#core/json";
+import { exists, writeManagedJson } from "#core/paths";
 
 const KEY = /^[a-z][a-z0-9._-]{1,127}$/;
 const STATES = new Set(["ACTIVE", "STALE", "SUPERSEDED"]);
@@ -81,7 +81,7 @@ async function transaction(project, scope, callback) {
     if (canonicalJson(registry) !== before) {
       registry.generation += 1; registry.updated_at = new Date().toISOString();
       // One atomic file contains both the new fact, supersession and all dependent invalidations.
-      await writeJsonAtomic(target.path, registry);
+      await writeManagedJson(target.path, registry);
     }
     return { ...result, generation: registry.generation, path: target.path };
   } finally { await rmdir(lock); }
