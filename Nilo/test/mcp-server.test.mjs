@@ -12,7 +12,7 @@ import { syncAgentIntegration } from "#agents/hooks";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-const READ_ONLY = ["brief", "find", "guide", "next", "outline", "related", "where"];
+const READ_ONLY = ["brief", "changes", "context", "find", "guide", "next", "outline", "read", "related", "symbol", "where", "write_check"];
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-mcp-"));

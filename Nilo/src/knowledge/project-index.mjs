@@ -756,6 +756,64 @@ export async function relatedToFile({ project = ".", path, ...options } = {}) {
 
 const MAX_REFERENCES = 50;
 
+/** Definiciones de un símbolo: por nombre exacto y, si no hay ninguna, sin distinguir mayúsculas. */
+function definitionsOf(records, name) {
+  const matching = (compare) => records.flatMap((record) => (record.symbols ?? []).filter((entry) => compare(entry.name))
+    .map((entry) => ({ record, entry })));
+  const exact = matching((candidate) => candidate === name);
+  return exact.length ? exact : matching((candidate) => candidate.toLowerCase() === name.toLowerCase());
+}
+
+/** Tope de líneas de una lectura acotada (M3): por defecto y máximo. */
+export const READ_LIMITS = Object.freeze({ default_lines: 200, max_lines: 400 });
+
+const lineCap = (value) => (Number.isInteger(value) && value > 0 ? Math.min(value, READ_LIMITS.max_lines) : READ_LIMITS.default_lines);
+
+async function linesOf(root, path) {
+  return (await readFile(join(root, path), "utf8")).split(/\r?\n/);
+}
+
+/**
+ * `symbol` (M3, 6.0.0): el código de una definición por nombre, acotado en
+ * líneas. Leer el fichero entero para ver una función era la forma más cara de
+ * contestar la pregunta más común.
+ */
+export async function symbolSource({ project = ".", symbol, path, maxLines, ...options } = {}) {
+  if (typeof symbol !== "string" || !symbol.trim()) throw new Error("symbol requiere el nombre del símbolo");
+  const index = await refreshProjectIndex({ project, ...options });
+  const only = path === undefined ? null : recordFor(index, path).path;
+  const found = definitionsOf(indexedRecords(index), symbol.trim()).filter(({ record }) => !only || record.path === only);
+  if (!found.length) throw new Error(`INDEX-SYMBOL-UNKNOWN: ${symbol} no tiene definición indexada${only ? ` en ${only}` : ""}; búscalo con find`);
+  const cap = lineCap(maxLines);
+  const shown = found.slice(0, 3);
+  const definitions = await Promise.all(shown.map(async ({ record, entry }) => {
+    const lines = await linesOf(index.root, record.path);
+    const end = Math.min(entry.end ?? entry.line, entry.line + cap - 1, lines.length);
+    return { at: `${record.path}:${entry.line}`, name: entry.name, kind: entry.kind, lines: `${entry.line}-${end}`,
+      ...(end < (entry.end ?? entry.line) ? { truncated: { shown: end - entry.line + 1, total: entry.end - entry.line + 1 } } : {}),
+      code: lines.slice(entry.line - 1, end).join("\n") };
+  }));
+  return respond(index, { symbol: symbol.trim(), definitions,
+    ...(found.length > shown.length ? { others: found.slice(shown.length).map(({ record, entry }) => `${record.path}:${entry.line}`) } : {}) });
+}
+
+/**
+ * `read` (M3, 6.0.0): un rango de líneas acotado de un fichero indexado. Pasa
+ * por las mismas exclusiones del índice: nada fuera del proyecto, nada sensible
+ * por nombre o contenido, nada binario ni del arnés.
+ */
+export async function readRange({ project = ".", path, from, to, ...options } = {}) {
+  const index = await refreshProjectIndex({ project, ...options });
+  const record = recordFor(index, path);
+  const lines = await linesOf(index.root, record.path);
+  const start = Number.isInteger(from) && from > 0 ? Math.min(from, lines.length) : 1;
+  const wanted = Number.isInteger(to) && to >= start ? to : start + READ_LIMITS.default_lines - 1;
+  const end = Math.min(wanted, start + READ_LIMITS.max_lines - 1, lines.length);
+  return respond(index, { path: record.path, lines: `${start}-${end}`, total: lines.length,
+    ...(end < Math.min(wanted, lines.length) ? { truncated: { max_lines: READ_LIMITS.max_lines } } : {}),
+    code: lines.slice(start - 1, end).join("\n") });
+}
+
 /**
  * `nilo where SYMBOL`: dónde se define y dónde se usa. Las referencias se
  * buscan en los ficheros que importan el que lo define y en los que lo nombran
@@ -766,12 +824,7 @@ export async function whereSymbol({ project = ".", symbol, limit, ...options } =
   const index = await refreshProjectIndex({ project, ...options });
   const name = symbol.trim();
   const records = indexedRecords(index);
-  let definitions = records.flatMap((record) => (record.symbols ?? []).filter((entry) => entry.name === name)
-    .map((entry) => ({ record, entry })));
-  if (!definitions.length) {
-    definitions = records.flatMap((record) => (record.symbols ?? []).filter((entry) => entry.name.toLowerCase() === name.toLowerCase())
-      .map((entry) => ({ record, entry })));
-  }
+  const definitions = definitionsOf(records, name);
   const graph = projectGraph(index);
   const tokens = tokenize(name);
   const candidates = new Set();

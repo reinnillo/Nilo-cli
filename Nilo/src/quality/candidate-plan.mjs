@@ -232,3 +232,22 @@ export async function planForCertification(root, id, run) {
   const base = candidateBase(run);
   return base ? { base, ...(await buildQualityPlan({ project: root, id, base })) } : { base: null };
 }
+
+/**
+ * `changes` (M3, 6.0.0): lo que el candidato de una unit cambia frente a su
+ * alcance, con la misma medida que aplica el gate (`candidateScopePaths` y las
+ * entregas ajenas), más lo que sigue en el árbol de trabajo sin entregar. Es de
+ * sólo lectura: dice qué hay, no lo certifica.
+ */
+export async function candidateChanges(root, id) {
+  const { item } = await getWorkItem(root, id);
+  const writeSet = item.write_set ?? [];
+  const inScope = (path) => writeSet.some((pattern) => pathMatchesPattern(path, pattern));
+  const run = await readUnitCodeRun(root, id);
+  const { base, paths } = run ? candidateScopePaths(root, run, null, await foreignDeliveries(root, id)) : { base: null, paths: [] };
+  const candidate = new Set(paths);
+  return { unit: id, status: item.status, run_state: run?.state ?? null, base, write_set: writeSet,
+    candidate: paths.map((path) => ({ path, in_scope: inScope(path) })),
+    undelivered: workingTreePaths(root).filter((path) => !candidate.has(path) && !path.startsWith(".Nilo/"))
+      .map((path) => ({ path, in_scope: inScope(path) })) };
+}
