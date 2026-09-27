@@ -118,3 +118,43 @@ test("el registro en .mcp.json va con la integración, con preview, y conserva l
   assert.deepEqual(config.mcpServers.nilo.args.slice(1), ["mcp", "--project", data.root]);
   assert.equal(Object.keys(config.mcpServers).length, 2, "un segundo registro no duplica");
 });
+
+// M1 (6.0.0): el servidor guarda el índice en memoria. Una consulta sin cambios
+// no relee files.jsonl ni relista el índice de git; lo editado, creado o
+// borrado entre consultas aparece en la siguiente.
+test("el índice vive en memoria del servidor y ve los cambios entre consultas", async (t) => {
+  const data = await fixture("memoria"); t.after(data.cleanup);
+  const { execFileSync } = await import("node:child_process");
+  const git = (...args) => execFileSync("git", args, { cwd: data.root, stdio: ["ignore", "pipe", "pipe"] });
+  git("init"); git("config", "user.email", "m@e.invalid"); git("config", "user.name", "M"); git("add", "."); git("commit", "-m", "base");
+  const { createMcpServer, handleMcpMessage } = await import("#agents/mcp-server");
+  const server = createMcpServer(data.root);
+  let id = 0;
+  const call = async (name, args) => (await handleMcpMessage(server, { jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } })).result;
+  const symbols = async (query) => (await call("find", { query, kind: "symbol" })).structuredContent.results.map((entry) => entry.at);
+
+  assert.deepEqual(await symbols("calcularPrecioFinal"), ["src/precios.mjs:1"]);
+  const after = { ...server.index.stats };
+  assert.deepEqual([after.loads, after.listings], [1, 1]);
+  const indexFile = join(data.root, ".Nilo", "runtime", "index", "meta.json");
+  const meta = await readFile(indexFile, "utf8");
+  await call("outline", { path: "src/precios.mjs" });
+  await call("where", { symbol: "calcularPrecioFinal" });
+  assert.deepEqual(server.index.stats, after, "sin cambios: ni relee el índice, ni relista git, ni persiste");
+  assert.equal(await readFile(indexFile, "utf8"), meta, "la cabecera no se reescribe si nada cambió");
+
+  // Editado, creado y borrado, sin tocar el índice de git: basta diff-files y los no rastreados.
+  await writeFile(join(data.root, "src", "precios.mjs"), "export function calcularImpuesto(base) {\n  return base;\n}\n", "utf8");
+  await writeFile(join(data.root, "src", "nuevo.mjs"), "export const recienCreado = 1;\n", "utf8");
+  assert.deepEqual(await symbols("calcularImpuesto"), ["src/precios.mjs:1"]);
+  assert.deepEqual(await symbols("recienCreado"), ["src/nuevo.mjs:1"]);
+  assert.equal(server.index.stats.listings, 1);
+  await rm(join(data.root, "src", "nuevo.mjs"));
+  assert.deepEqual(await symbols("recienCreado"), []);
+
+  // Un commit cambia el índice de git: entonces sí se relista.
+  git("add", "."); git("commit", "-m", "impuesto");
+  assert.deepEqual(await symbols("calcularImpuesto"), ["src/precios.mjs:1"]);
+  assert.equal(server.index.stats.listings, 2);
+  assert.equal(server.index.stats.loads, 1, "el fichero del índice se leyó una sola vez");
+});

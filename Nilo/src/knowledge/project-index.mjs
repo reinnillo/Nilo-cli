@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { SURVEY_SENSITIVE_NAMES, containsSensitiveMaterial } from "#knowledge/knowledge";
 import { extractFile, isTestPath, tokenize } from "#knowledge/index-extractors";
@@ -83,6 +83,51 @@ async function walkFiles(root, limit) {
 }
 
 /**
+ * Índice vivo para un proceso de larga vida (el servidor MCP, M1 de 6.0.0).
+ *
+ * Cada consulta del servidor releía `files.jsonl`, lanzaba tres procesos git y
+ * reescribía la cabecera: 70–370 ms por llamada en un repo mediano, aunque no
+ * hubiera cambiado nada. Con una sesión, los registros viven en memoria, el
+ * listado del índice de git (`ls-files -s`) se reutiliza mientras `.git/index`
+ * y HEAD no cambien, y sólo se miran los modificados (`diff-files`) y los no
+ * rastreados. Se persiste sólo si algo cambió.
+ */
+export function createIndexSession() {
+  return { records: null, meta: null, staged: null, stamp: null, gitDirs: undefined,
+    stats: { loads: 0, listings: 0, persisted: 0 } };
+}
+
+/** Huella del índice de git y de HEAD: si no cambia, el listado de `ls-files -s` sigue valiendo. */
+async function gitStamp(root, session) {
+  if (session.gitDirs === undefined) {
+    const dirs = await git(root, ["rev-parse", "--absolute-git-dir", "--git-common-dir"]);
+    const [gitDir, common] = dirs ? dirs.trim().split(/\r?\n/) : [];
+    session.gitDirs = gitDir ? { gitDir, common: common ? resolve(root, common) : gitDir } : null;
+  }
+  if (!session.gitDirs) return null;
+  const { gitDir, common } = session.gitDirs;
+  const index = await stat(join(gitDir, "index")).catch(() => null);
+  const head = await readFile(join(gitDir, "HEAD"), "utf8").catch(() => null);
+  if (head === null) return null;
+  const ref = head.match(/^ref: (.+)$/m)?.[1]?.trim();
+  const refStat = ref ? (await stat(join(gitDir, ref)).catch(() => null)) ?? (await stat(join(common, ref)).catch(() => null)) : null;
+  const packed = await stat(join(common, "packed-refs")).catch(() => null);
+  return JSON.stringify([index?.mtimeMs ?? null, index?.size ?? null, head.trim(), refStat?.mtimeMs ?? null, packed?.mtimeMs ?? null]);
+}
+
+/** `ls-files -s`, reutilizado dentro de una sesión mientras el índice de git no cambie. */
+async function stagedListing(root, session) {
+  if (!session) return git(root, ["ls-files", "-s", "-z"]);
+  const stamp = await gitStamp(root, session);
+  if (stamp !== null && stamp === session.stamp && session.staged !== null) return session.staged;
+  const staged = await git(root, ["ls-files", "-s", "-z"]);
+  session.stats.listings += 1;
+  session.staged = staged;
+  session.stamp = staged === null ? null : stamp;
+  return staged;
+}
+
+/**
  * Ficheros del proyecto: lo que git conoce más lo nuevo que no ignora, o el
  * recorrido acotado si no hay git. `.gitignore` manda: lo ignorado no existe
  * para el índice.
@@ -92,9 +137,9 @@ async function walkFiles(root, limit) {
  * día. Comprobar la fecha de diez mil ficheros costaba más que toda la
  * consulta; así sólo se miran los modificados y los nuevos.
  */
-async function projectFiles(root, limits) {
+async function projectFiles(root, limits, session = null) {
   // `ls-files -m` hace lo mismo que `diff-files` y tarda cuatro veces más.
-  const [staged, modified, others] = await Promise.all([git(root, ["ls-files", "-s", "-z"]),
+  const [staged, modified, others] = await Promise.all([stagedListing(root, session),
     git(root, ["diff-files", "--name-only", "--relative", "-z"]), git(root, ["ls-files", "-o", "--exclude-standard", "-z"])]);
   const source = staged === null || modified === null || others === null ? "walk" : "git";
   const clean = new Map();
@@ -204,11 +249,16 @@ function counts(records) {
  * tamaño o de fecha, añade lo nuevo y quita lo borrado. Con `rebuild` empieza
  * de cero. Devuelve el índice en memoria y cuánto tuvo que tocar.
  */
-export async function refreshProjectIndex({ project = ".", rebuild = false, maxFiles, maxFileBytes, refresh = true } = {}) {
+export async function refreshProjectIndex({ project = ".", rebuild = false, maxFiles, maxFileBytes, refresh = true, session = null } = {}) {
   const started = Date.now();
   const root = await resolveProject(project);
   const limits = resolveLimits({ maxFiles, maxFileBytes });
-  const stored = rebuild ? null : await readStored(root);
+  let stored = null;
+  if (!rebuild && session?.records) stored = { meta: session.meta, records: session.records };
+  else if (!rebuild) {
+    stored = await readStored(root);
+    if (session) session.stats.loads += 1;
+  }
   // Sin refresco perezoso: lo que hay guardado, tal cual, con su edad. Lo usa
   // quien ya sabe que está al día (el hook que refresca cada edición).
   if (!refresh && stored) {
@@ -216,7 +266,7 @@ export async function refreshProjectIndex({ project = ".", rebuild = false, maxF
   }
   const sameLimits = stored && stored.meta.limits?.max_files === limits.max_files && stored.meta.limits?.max_file_bytes === limits.max_file_bytes;
   const previous = sameLimits ? stored.records : new Map();
-  const listing = await projectFiles(root, limits);
+  const listing = await projectFiles(root, limits, session);
   const candidates = [];
   const excludedByName = {};
   for (const path of listing.files) {
@@ -259,8 +309,13 @@ export async function refreshProjectIndex({ project = ".", rebuild = false, maxF
     counts: tally,
   };
   // El índice es derivado: si no se puede guardar, la consulta sigue con lo
-  // que acaba de leer y la próxima lo vuelve a intentar.
-  await persist(root, meta, records, changed).catch(() => {});
+  // que acaba de leer y la próxima lo vuelve a intentar. En una sesión la
+  // cabecera vive en memoria: sólo se escribe si algo cambió.
+  if (session) {
+    session.records = records;
+    session.meta = meta;
+    if (changed) { session.stats.persisted += 1; await persist(root, meta, records, changed).catch(() => {}); }
+  } else await persist(root, meta, records, changed).catch(() => {});
   return { root, meta, records, refresh: { reindexed, removed, rebuilt: !sameLimits, duration_ms: Date.now() - started } };
 }
 
