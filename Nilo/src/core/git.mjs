@@ -1,6 +1,38 @@
 import { execFileSync } from "node:child_process";
 
+const repositoryRoots = new Set();
+
+/**
+ * Un proyecto Nilo es la raiz de su repositorio: es lo que exige `init`
+ * (`resolveRepositoryRoot`) y lo que este modulo da por hecho. `status` y
+ * `diff` devuelven rutas relativas a la raiz del repositorio y listan el
+ * repositorio entero; `hash-object` y `ls-files`, relativas al directorio
+ * actual. Desde un subdirectorio, el candidato contaria los cambios de todo el
+ * repositorio con rutas que ningun write-set nombra.
+ *
+ * Se compara lo que git ve (`--show-prefix` vacio), no rutas: no depende de
+ * mayusculas, nombres 8.3 ni symlinks, y un worktree vinculado es la raiz de su
+ * propio arbol. Fuera de un repositorio no hay nada que comprobar: la
+ * operacion falla, o devuelve `null` si es opcional, como siempre.
+ */
+function assertRepositoryRoot(root) {
+  const key = String(root);
+  if (repositoryRoots.has(key)) return;
+  const run = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
+  let prefix;
+  try { prefix = run(["rev-parse", "--show-prefix"]); } catch { return; }
+  if (prefix) {
+    const toplevel = run(["rev-parse", "--show-toplevel"]);
+    throw new Error(`NILO_REPOSITORY_ROOT_REQUIRED: ${root} no es la raíz de su repositorio Git: está en ${prefix} `
+      + `dentro de ${toplevel}. Nilo mide candidato, alcance y evidencia con rutas relativas a la raíz del `
+      + "repositorio, y desde un subdirectorio contaría los cambios de todo el repositorio. Instala Nilo en "
+      + `${toplevel}, o haz de ${root} su propio repositorio (git init).`);
+  }
+  repositoryRoots.add(key);
+}
+
 export function git(root, args, { optional = false } = {}) {
+  assertRepositoryRoot(root);
   try {
     return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).trimEnd();
   } catch (error) {
@@ -68,6 +100,7 @@ export function dirtyPaths(root) {
  */
 export function isAncestor(root, ancestor, descendant) {
   if (typeof ancestor !== "string" || !ancestor) return false;
+  assertRepositoryRoot(root);
   try {
     execFileSync("git", ["merge-base", "--is-ancestor", ancestor, descendant],
       { cwd: root, stdio: "ignore", windowsHide: true });
@@ -82,6 +115,7 @@ export function isAncestor(root, ancestor, descendant) {
  */
 export function blobAt(root, commit, path) {
   if (typeof commit !== "string" || !commit || typeof path !== "string" || !path) return null;
+  assertRepositoryRoot(root);
   try {
     return execFileSync("git", ["cat-file", "blob", `${commit}:${path}`],
       { cwd: root, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
