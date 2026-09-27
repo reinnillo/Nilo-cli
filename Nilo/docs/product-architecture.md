@@ -43,6 +43,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Qué cambió el candidato frente al alcance de su unit? | `src/quality/candidate-plan.mjs` (`candidateScopePaths`, `deliveredPaths`, `uncertifiedCandidate`, `foreignDeliveries`) | `test/candidate-scope-matrix.test.mjs` | #65, #71 |
 | ¿Quién mueve la fase de una unit con run abierto? | `src/execution/code-run-status.mjs` (`unitStatusForRunState` al reconciliar, `runContradiction` antes de que un escritor fuera del run la mueva) | `test/run-owned-transitions.test.mjs` | #68, #69 |
 | ¿Quién cambia el contrato de una unit existente? | `src/work/contract-amendment.mjs` (`work:amend`: autoridad de planner, constancia en `contract_amendments`, cierre del run abierto con `endRunForAmendment`), y `decidesContract` en `failure-taxonomy.mjs` para cuándo `next` lo propone | `test/contract-amendment.test.mjs` | #70 |
+| ¿Desde qué raíz mide git el candidato? | `src/core/git.mjs` (`assertRepositoryRoot`, antes de toda operación de la capa) e `init` (`resolveRepositoryRoot`) | `test/repository-root.test.mjs` | #74 |
 
 - **Candidato y certificación:** el code-run es la fuente de verdad de quién entregó qué. El historial sólo cuenta cuando no hay run. Nadie que haya entregado parte del candidato lo certifica: `claim --role auditor`, la ventana de `audit:create` y `next` preguntan a `certifyingAuditor`.
 - **Escritura en el runner:** cada ruta del contenedor tiene una clase (`workspace`, `ephemeral`, `excluded`, `external`, `tmp`, `scratch`), y `mountArgs` es la única traducción a `--mount`/`--tmpfs`, con la garantía de escritura de esa clase. La prueba corre con Docker real y un usuario no-root. Los permisos sólo discriminan en un host Linux, porque Docker Desktop presenta los binds como 0777. Sin Docker, la prueba se salta y dice por qué.
@@ -54,6 +55,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 - **Ayuda y parser:** la sintaxis de un comando es su línea de uso más las líneas de continuación que sólo traen flags. `checkCliCommand`, y con él cada comando que emite `next`, se valida contra eso. Un flag que el parser acepta sin estar en ningún uso figura, con su motivo, en la lista de la prueba.
 - **Alcance de la certificación:** sólo un rol que entrega el candidato (developer, product-designer) lleva la unit a `AWAITING_AUDIT`, y sólo si `requiresCertification`. El security-adversary prueba sin `write_set` y devuelve la unit al orchestrator en `discovery` y en el retest. El módulo es una hoja para que `history`, que decide cada destino, lo lea sin cerrar un ciclo con `certification`. Una unit que quedó en `AWAITING_AUDIT` sin candidato se reconcilia al reclamarla.
 - **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del objeto de git del candidato, de su ruta o de esa copia. Nilo reescribe artefactos de runtime en su ruta (la evidencia de validaciones se nombra por su identidad de entrada, `quality:plan` regenera el plan), así que una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
+- **Raíz del repositorio:** un proyecto Nilo es la raíz de su repositorio Git. `init` lo exige y la capa git lo comprueba antes de operar: las rutas de `status` y `diff` son relativas a la raíz del repositorio y cubren el repositorio entero, así que desde un subdirectorio el candidato contaría los cambios ajenos con rutas que ningún write-set nombra. Un `.Nilo` dentro de otro repositorio falla con `NILO_REPOSITORY_ROOT_REQUIRED`, que nombra la raíz real y las dos salidas. Un worktree vinculado es la raíz de su propio árbol. Los comandos sin git (`validate`, `harness:feedback`) siguen funcionando.
 
 ## Ciclo de una unit
 
@@ -347,7 +349,11 @@ externas en permisos implícitos; si una acción no puede ejecutarse bajo sus
 límites, queda omitida o requiere la vía gobernada correspondiente.
 
 `init` monta Nilo en un repositorio: construye un plan y crea archivos faltantes;
-`--dry-run` no escribe. No es un wizard ni una migración. `upgrade` prepara un
+`--dry-run` no escribe. No es un wizard ni una migración. `--project` tiene que ser
+la raíz del repositorio, y es donde vive `.Nilo/`. Un monorepo se gobierna con una
+sola instalación en su raíz: cada unit acota su `write_set` a su paquete, y
+`quality:runner:configure --path` registra la imagen de cada ámbito. Un proyecto
+que prefiera su propio `.Nilo/` tiene que ser su propio repositorio. `upgrade` prepara un
 preview para actualizar un `.Nilo/` ya existente, toma un snapshot estable y
 respalda cada target antes de aplicar. Si falla, restaura el backup comprobado.
 `rollback` acepta sólo backups dentro del proyecto y autoridades permitidas; no
