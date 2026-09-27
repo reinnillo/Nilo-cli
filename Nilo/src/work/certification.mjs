@@ -3,6 +3,7 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { git, hashWorkingFile } from "#core/git";
 import { getWorkItem } from "#work/work-items";
+import { unitFile } from "#work/unit-ref";
 import { AFTER_AUDITOR_PASS, contentFingerprint, passReceiptFor, readHistory } from "#work/history";
 import { CANDIDATE_ROLES } from "#work/certification-scope";
 
@@ -25,7 +26,7 @@ import { CANDIDATE_ROLES } from "#work/certification-scope";
  * de la certificación que el run exige.
  */
 export async function readUnitCodeRun(root, id) {
-  const path = join(harnessPaths(root).codeRuns, `${id}.json`);
+  const path = unitFile(harnessPaths(root).codeRuns, id);
   return (await exists(path)) ? readJson(path) : null;
 }
 
@@ -264,7 +265,7 @@ export async function auditorCertificationWindow(project = ".", id, agentId) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
   if (!AFTER_AUDITOR_PASS.includes(item.status)) return { ok: false };
-  const claimPath = join(harnessPaths(root).claims, `${id}.json`);
+  const claimPath = unitFile(harnessPaths(root).claims, id);
   const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
   if (!claim || claim.role !== "auditor" || claim.owner !== agentId) return { ok: false };
   if (!(Date.parse(claim.expires_at) > Date.now())) return { ok: false };

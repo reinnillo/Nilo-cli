@@ -6,6 +6,7 @@ import { exists, harnessPaths } from "#core/paths";
 import { verifyOwnerSignature } from "#governance/approval-authority";
 import { ownerAuthority, signOwnerGrant, ttyPassphrase } from "#governance/owner-signature";
 import { loadOwnerProfile } from "#governance/owner-profile";
+import { unitDirectory } from "#work/unit-ref";
 
 /**
  * Atestación de evidencia perdida (#66): el registro firmado con el que el
@@ -23,7 +24,7 @@ import { loadOwnerProfile } from "#governance/owner-profile";
 export const EVIDENCE_ATTESTATION_ISSUER = "nilo-owner-evidence-attestation";
 
 function attestationsDirectory(root, id) {
-  return join(harnessPaths(root).findings, id, "attestations");
+  return join(unitDirectory(harnessPaths(root).findings, id), "attestations");
 }
 
 const refKey = (ref) => `${ref.path}\u0000${ref.sha256}`;

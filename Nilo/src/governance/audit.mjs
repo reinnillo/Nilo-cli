@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { AFTER_AUDITOR_PASS, assertRunAllowsOutcome, readHistory, recordHistory } from "#work/history";
 import { auditorCertificationWindow, candidateExecution, certifyingAuditor, infrastructureDebugCompleted, readUnitCodeRun } from "#work/certification";
 import { getWorkItem } from "#work/work-items";
+import { unitDirectory, unitKey } from "#work/unit-ref";
 import { planDiffRoot, replanCommand } from "#quality/plan-identity";
 import { generateCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
@@ -96,7 +97,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
   let qualityRun = null;
   let executionIsolation = null;
   if (plan.schema_version === "2.0.0") {
-    const runPath = `.Nilo/runtime/quality/runs/${id}/${runId}.json`;
+    const runPath = `.Nilo/runtime/quality/runs/${unitKey(id)}/${runId}.json`;
     const runAbsolute = underRoot(root, runPath);
     if (!(await exists(runAbsolute))) throw new Error(`Quality Plan V2 requiere ejecución: ${runPath}`);
     const run = await readJson(runAbsolute);
@@ -165,7 +166,7 @@ export async function createAuditReceipt({ project = ".", id, auditorAgent, verd
     created_at: new Date().toISOString(),
   };
   const receipt = { body, body_sha256: sha256(body) };
-  const directory = join(harnessPaths(root).runtime, "audits", id);
+  const directory = unitDirectory(join(harnessPaths(root).runtime, "audits"), id);
   await mkdir(directory, { recursive: true });
   const path = join(directory, `${runId}.json`);
   if (await exists(path)) throw new Error(`Audit receipt ya existe: ${path}`);

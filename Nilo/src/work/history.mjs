@@ -9,6 +9,7 @@ import { ROLE_IDS } from "#agents/roles";
 import { requiresCertification } from "#work/certification-scope";
 import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
+import { unitDirectory, unitFile } from "#work/unit-ref";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -84,7 +85,7 @@ function legalRole(item, role) {
 const RUN_COMMAND = Object.freeze({ developer: "code:run:develop", auditor: "code:run:audit", debugger: "code:run:debug" });
 
 async function unitCodeRun(root, id) {
-  const run = await readJson(join(harnessPaths(root).codeRuns, `${id}.json`)).catch(() => null);
+  const run = await readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
   return run?.unit_id === id ? run : null;
 }
 
@@ -168,15 +169,15 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
-    const historyPath = join(paths.workHistoryEvents, `${id}.json`);
-    const legacyHistoryPath = join(paths.history, `${id}.json`);
+    const historyPath = unitFile(paths.workHistoryEvents, id);
+    const legacyHistoryPath = unitFile(paths.history, id);
     const history = (await exists(historyPath)) ? await readJson(historyPath) : (await exists(legacyHistoryPath)) ? await readJson(legacyHistoryPath) : {
       schema_version: "1.0.0", work_item_id: id, events: [], counters: { cycles: 0, escalations: 0 },
     };
     const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
     if (duplicate) return { duplicate: true, event: duplicate, history };
     if (!legalRole(item, role)) throw new Error(`${role} no puede reportar desde ${item.status}`);
-    const claimPath = join(paths.claims, `${id}.json`);
+    const claimPath = unitFile(paths.claims, id);
     if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
     const claim = await readJson(claimPath);
     authorize(claim);
@@ -245,7 +246,7 @@ async function receiptPlanHolds(root, body) {
 }
 
 async function passReceipts(root, id) {
-  const directory = join(harnessPaths(root).runtime, "audits", id);
+  const directory = unitDirectory(join(harnessPaths(root).runtime, "audits"), id);
   if (!(await exists(directory))) return [];
   const receipts = [];
   for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) {
@@ -283,7 +284,7 @@ export async function passReceiptFor(root, id, pass) {
 
 export async function readHistory(project = ".", id) {
   const root = await resolveProject(project);
-  const paths = harnessPaths(root); const current = join(paths.workHistoryEvents, `${id}.json`); const legacy = join(paths.history, `${id}.json`);
+  const paths = harnessPaths(root); const current = unitFile(paths.workHistoryEvents, id); const legacy = unitFile(paths.history, id);
   return (await exists(current)) ? readJson(current) : (await exists(legacy)) ? readJson(legacy) : null;
 }
 

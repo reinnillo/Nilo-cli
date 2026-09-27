@@ -6,6 +6,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { SURVEY_SENSITIVE_NAMES, containsSensitiveMaterial } from "#knowledge/knowledge";
 import { extractFile, isTestPath, tokenize } from "#knowledge/index-extractors";
 import { pathMatchesPattern } from "#execution/code-unit";
+import { unitRefFromKey } from "#work/unit-ref";
 
 /**
  * Índice del proyecto (5.13.0).
@@ -729,7 +730,7 @@ async function openFindingsFor(root, path) {
     for (const finding of await readJsonFiles(join(directory, unit))) {
       const body = finding.body ?? finding;
       if ((finding.lifecycle?.status ?? "OPEN") !== "OPEN" || !(body.paths ?? []).includes(path)) continue;
-      found.push({ finding_id: body.finding_id, unit: body.source_work_item_id ?? unit, classification: body.classification, summary: body.summary });
+      found.push({ finding_id: body.finding_id, unit: body.source_work_item_id ?? unitRefFromKey(unit), classification: body.classification, summary: body.summary });
     }
   }
   return found;

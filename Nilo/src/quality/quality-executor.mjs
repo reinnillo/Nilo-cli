@@ -5,6 +5,7 @@ import { candidate } from "#core/git";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { recordTelemetry, runtimeTiming } from "#runtime/telemetry";
 import { readHistory } from "#work/history";
+import { unitDirectory } from "#work/unit-ref";
 import { configurationRequiredError } from "#core/errors";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
 import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
@@ -364,7 +365,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
       isolation_verified: (executionContext.authorization_modes ?? []).every((mode) => mode === "unit-local-isolated"), receipts: results.filter((entry) => entry.enforcement).map((entry) => ({ validation_id: entry.id, ...entry.enforcement })) },
     reused_count: results.filter((entry) => entry.reused).length, duplicated_validation_count: results.filter((entry) => entry.reused).length,
     budget: { ...plan.validation_budget, estimated_cost_units: estimatedUnits, default_cost_units: Number.isFinite(defaultUnits) ? defaultUnits : null, exceeded: estimatedUnits > defaultUnits, justification: budgetJustification } };
-  const runPath = join(paths.runtime, "quality", "runs", plan.work_item_id, `${runId}.json`);
+  const runPath = join(unitDirectory(join(paths.runtime, "quality", "runs"), plan.work_item_id), `${runId}.json`);
   await writeJsonAtomic(runPath, report);
   return { ...report, path: safeRelativePath(runPath.slice(root.length + 1)) };
 }

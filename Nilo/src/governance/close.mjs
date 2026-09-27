@@ -10,6 +10,7 @@ import { placementWarning, reviewUnitPlacement } from "#work/unit-placement";
 import { listClaims, releaseClaim } from "#work/claims";
 import { verifyAuditReceipt } from "#governance/audit";
 import { recordHistory } from "#work/history";
+import { unitFile } from "#work/unit-ref";
 import { generateCurrent } from "#work/handoff";
 import { closingRoute, describeStep } from "#work/next";
 import { verifyFindings } from "#governance/findings";
@@ -132,7 +133,7 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   const proposal = { body, body_sha256: sha256(body) };
   const directory = join(paths.runtime, "proposals");
   await mkdir(directory, { recursive: true });
-  const path = join(directory, `${id}-${Date.now()}.json`);
+  const path = unitFile(directory, id, `-${Date.now()}.json`);
   await writeJsonAtomic(path, proposal);
   return { path, proposal };
 }

@@ -6,6 +6,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { AFTER_AUDITOR_PASS } from "#work/history";
+import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit, unitHasCandidate } from "#work/certification";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
@@ -68,7 +69,7 @@ async function activeClaims(paths, at = Date.now()) {
  * podría desbloquearlas sin editar el estado a mano.
  */
 async function reconcileCodeRunStatus(root, paths, item) {
-  const run = await readJson(join(paths.codeRuns, `${item.id}.json`)).catch(() => null);
+  const run = await readJson(unitFile(paths.codeRuns, item.id)).catch(() => null);
   if (run?.unit_id !== item.id) return item;
   const status = unitStatusForRunState(run.state, item.status);
   if (!status || status === item.status) return item;
@@ -183,7 +184,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
       generation: 1,
     };
     await mkdir(paths.claims, { recursive: true });
-    await writeJsonAtomic(join(paths.claims, `${id}.json`), claim);
+    await writeJsonAtomic(unitFile(paths.claims, id), claim);
     // El retest de seguridad sigue en su estado con el claim vivo, como la
     // auditoría y el cierre: en IN_PROGRESS y con el run COMPLETED, la
     // reconciliación y `next` lo leían como un ciclo de código sin retest.
@@ -212,7 +213,7 @@ async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
-    let claimPath = join(paths.claims, `${id}.json`);
+    let claimPath = unitFile(paths.claims, id);
     let claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
     // Los claims de planificación no tienen work-item id. Aceptar su contexto
     // evita obligar al operador a conocer el nombre interno planning-<uuid>.
@@ -228,7 +229,7 @@ async function mutateOwnedClaim({ project, id, claimId, owner }, operation) {
     if (!claim) throw new Error(`No hay claim activo para ${id}`);
     if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error("El claim no pertenece al solicitante");
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim expiro y requiere recovery");
-    const claimKey = claim.work_item_id ?? `planning-${claim.claim_id}`;
+    const claimKey = claim.work_item_id ? unitKey(claim.work_item_id) : `planning-${claim.claim_id}`;
     return operation({ root, paths, claimPath, claim, claimKey });
   });
 }
@@ -253,7 +254,7 @@ const HANDOFF_RELEASES = new Set(["code:run:develop"]);
 async function handedOffClaim(project, id, claimId, owner) {
   const paths = harnessPaths(await resolveProject(project));
   if (!(await exists(paths.recovery))) return null;
-  for (const name of (await readdir(paths.recovery)).filter((entry) => entry.endsWith(`-${id}-released.json`))) {
+  for (const name of (await readdir(paths.recovery)).filter((entry) => entry.endsWith(`-${unitKey(id)}-released.json`))) {
     const claim = await readJson(join(paths.recovery, name)).catch(() => null);
     if (claim?.claim_id === claimId && claim.owner === owner && HANDOFF_RELEASES.has(claim.released_via)) return claim;
   }
@@ -292,7 +293,7 @@ export async function listClaims(project = ".") {
 export async function requireExecutionClaim(project, id, { claimId, owner, role } = {}) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
-  const claim = await readJson(join(harnessPaths(root).claims, `${item.id}.json`)).catch(() => null);
+  const claim = await readJson(unitFile(harnessPaths(root).claims, item.id)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) throw new Error("EXECUTION-CLAIM-REQUIRED");
   if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
   const certifying = claim.role === "auditor" && (await auditorCertificationWindow(root, item.id, claim.owner)).ok;

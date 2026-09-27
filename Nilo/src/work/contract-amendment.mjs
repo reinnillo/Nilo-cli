@@ -3,6 +3,7 @@ import { UPPER_ID, assertString, readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { amendedWorkItem, contractChanges, getWorkItem, unitContract, updateWorkItem } from "#work/work-items";
+import { unitFile } from "#work/unit-ref";
 import { endRunForAmendment, readCodeRun } from "#execution/code-run";
 
 /**
@@ -34,7 +35,7 @@ async function runOf(root, id) {
 }
 
 async function liveClaimOf(root, id) {
-  const path = join(harnessPaths(root).claims, `${id}.json`);
+  const path = unitFile(harnessPaths(root).claims, id);
   if (!(await exists(path))) return null;
   const claim = await readJson(path);
   return Date.parse(claim.expires_at) > Date.now() ? claim : null;

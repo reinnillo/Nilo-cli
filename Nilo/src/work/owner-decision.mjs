@@ -3,6 +3,7 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { unitFile } from "#work/unit-ref";
 
 /**
  * "Esto está esperando una decisión tuya", dicho en voz alta.
@@ -44,7 +45,7 @@ function usefulText(value, min) {
 }
 
 async function ownedUnit(root, id, { claimId, owner }) {
-  const claimPath = join(harnessPaths(root).claims, `${id}.json`);
+  const claimPath = unitFile(harnessPaths(root).claims, id);
   if (!(await exists(claimPath))) throw new Error(`OWNER-DECISION-CLAIM-REQUIRED: ${id} no tiene claim activo`);
   const claim = await readJson(claimPath);
   if (claim.claim_id !== claimId || claim.owner !== owner) {

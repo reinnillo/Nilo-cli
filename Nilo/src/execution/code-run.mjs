@@ -14,6 +14,7 @@ import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#executio
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseClaim } from "#work/claims";
 import { contentFingerprint, passReceiptFor, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
+import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
@@ -168,13 +169,13 @@ export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROU
   return to;
 }
 
-function runFileName(id) {
+function runUnit(id) {
   if (typeof id !== "string" || !RUN_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
-  return `${id}.json`;
+  return id;
 }
 
 function runPath(paths, id) {
-  return join(paths.codeRuns, runFileName(id));
+  return unitFile(paths.codeRuns, runUnit(id));
 }
 
 /**
@@ -189,7 +190,7 @@ function runPath(paths, id) {
  */
 function archivePath(paths, unitId, runId) {
   const suffix = String(runId ?? "sin-run-id").replace(/[^A-Za-z0-9._-]/g, "_") || "sin-run-id";
-  return join(paths.codeRuns, "archive", `${runFileName(unitId).slice(0, -5)}.${suffix}.json`);
+  return unitFile(join(paths.codeRuns, "archive"), runUnit(unitId), `.${suffix}.json`);
 }
 
 /** Los runs archivados de una unit, del más reciente al más antiguo. */
@@ -197,7 +198,7 @@ async function archivedRuns(paths, unitId) {
   const directory = join(paths.codeRuns, "archive");
   if (!(await exists(directory))) return [];
   const runs = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.startsWith(`${unitId}.`) && entry.endsWith(".json"))) {
+  for (const name of (await readdir(directory)).filter((entry) => entry.startsWith(`${unitKey(unitId)}.`) && entry.endsWith(".json"))) {
     const run = await readJson(join(directory, name)).catch(() => null);
     if (run?.unit_id === unitId) runs.push(run);
   }
@@ -205,8 +206,7 @@ async function archivedRuns(paths, unitId) {
 }
 
 function logPath(paths, id) {
-  if (typeof id !== "string" || !RUN_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
-  return join(paths.codeRuns, "logs", `${id}.jsonl`);
+  return unitFile(join(paths.codeRuns, "logs"), runUnit(id), ".jsonl");
 }
 
 /** Evento de log: exactamente estos campos, sin prompts ni salidas de comando. */
@@ -272,7 +272,7 @@ async function requireRoundActor(paths, { unitId, agentId, role, claimId, delega
   if (!usefulText(assignedRole, 1)) {
     throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: falta assignedRole");
   }
-  const claim = await readJson(join(paths.claims, `${unitId}.json`)).catch(() => null);
+  const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) {
     const recovery = role === "developer"
       ? `; recupera la ronda con nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
@@ -953,7 +953,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
   // La fase del developer terminó: su claim bloquearía al auditor, que chocaba
   // con "Conflicto con claim activo" hasta que alguien lo soltara a mano.
   const claim = document.rounds.at(-1).developer;
-  const holder = await readJson(join(harnessPaths(root).claims, `${document.unit_id}.json`)).catch(() => null);
+  const holder = await readJson(unitFile(harnessPaths(root).claims, document.unit_id)).catch(() => null);
   if (holder?.claim_id === claim.claim_id) {
     await releaseClaim({ project: root, id: document.unit_id, claimId: claim.claim_id, owner: holder.owner, via: "code:run:develop" });
   }
@@ -1619,7 +1619,7 @@ export async function reopenCodeRun({ project = ".", id, agentId, claimId, reaso
     throw new Error("CODE-RUN-REOPEN-REASON-REQUIRED: --reason necesita al menos 12 caracteres que expliquen por qué se reabre");
   }
   const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
-    const claim = await readJson(join(paths.claims, `${document.unit_id}.json`)).catch(() => null);
+    const claim = await readJson(unitFile(paths.claims, document.unit_id)).catch(() => null);
     if (!claim || !(Date.parse(claim.expires_at) > Date.now()) || claim.work_item_id !== document.unit_id
       || claim.claim_id !== claimId || claim.owner !== agentId || claim.role !== "orchestrator") {
       throw new Error(`CODE-RUN-REOPEN-CLAIM-INVALID: code:run:reopen exige el claim vivo de orchestrator de ${agentId} sobre ${document.unit_id}`);

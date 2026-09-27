@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
+import { unitFile, unitKey } from "#work/unit-ref";
 
 export const OPERATION_CATEGORIES = Object.freeze([
   "developer", "auditor_analysis", "lint", "typecheck", "unit", "integration", "e2e", "visual",
@@ -19,9 +20,9 @@ export async function recordTelemetry(project, event) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   const directory = paths.telemetry;
-  return withLock(paths.locks, `telemetry-${event.work_item_id}`, async () => {
+  return withLock(paths.locks, `telemetry-${unitKey(event.work_item_id)}`, async () => {
     await mkdir(directory, { recursive: true });
-    const path = join(directory, `${event.work_item_id}.json`);
+    const path = unitFile(directory, event.work_item_id);
     const document = (await exists(path)) ? await readJson(path) : {
       schema_version: "1.3.0", work_item_id: event.work_item_id, events: [],
     };
@@ -37,7 +38,7 @@ export async function readTelemetry(project = ".", id = null) {
   const root = await resolveProject(project);
   const directory = harnessPaths(root).telemetry;
   if (!(await exists(directory))) return [];
-  const names = (await readdir(directory)).filter((name) => name.endsWith(".json") && (!id || name === `${id}.json`)).sort();
+  const names = (await readdir(directory)).filter((name) => name.endsWith(".json") && (!id || name === `${unitKey(id)}.json`)).sort();
   const events = [];
   for (const name of names) events.push(...((await readJson(join(directory, name))).events ?? []));
   return events.sort((a, b) => a.started_at.localeCompare(b.started_at) || a.event_id.localeCompare(b.event_id));

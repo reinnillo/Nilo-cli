@@ -4,6 +4,7 @@ import { UPPER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core
 import { blobAt, candidate, isAncestor, isClean } from "#core/git";
 import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { unitDirectory, unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { requireApprover } from "#governance/owner-profile";
 import { evidenceAttestations, signEvidenceAttestation } from "#governance/evidence-attestation";
@@ -76,7 +77,7 @@ export async function createFinding({
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const { item: source } = await getWorkItem(root, id);
-    const claimPath = join(harness.claims, `${id}.json`);
+    const claimPath = unitFile(harness.claims, id);
     const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
     const actorRole = claim?.role ?? null;
     if (actorRole === "security-adversary" && classification === "DIRECT-CANDIDATE") {
@@ -92,7 +93,7 @@ export async function createFinding({
       }
     }
 
-    const directory = join(harness.findings, id);
+    const directory = unitDirectory(harness.findings, id);
     const findingPath = join(directory, `${findingId}.json`);
     if (await exists(findingPath)) throw new Error(`Finding ya existe: ${findingId}`);
     const evidenceEntries = [];
@@ -273,7 +274,7 @@ export async function attestLostEvidence({ project = ".", id, findingId, reason,
   const root = await resolveProject(project);
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
-    const findingPath = join(harness.findings, id, `${findingId}.json`);
+    const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
     if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
     const finding = await readJson(findingPath);
     if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
@@ -302,7 +303,7 @@ export async function resolveFinding({
   return withLock(harness.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
     if (item.status !== "AWAITING_AUDIT") throw new Error(`${id} no espera auditoria`);
-    const claimPath = join(harness.claims, `${id}.json`);
+    const claimPath = unitFile(harness.claims, id);
     if (!(await exists(claimPath))) throw new Error("finding:resolve requiere claim activo del auditor");
     const claim = await readJson(claimPath);
     if (claim.claim_id !== claimId || claim.owner !== owner || claim.role !== "auditor") {
@@ -311,7 +312,7 @@ export async function resolveFinding({
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim del auditor expiró");
     if (!isClean(root)) throw new Error("finding:resolve requiere árbol Git limpio");
 
-    const findingPath = join(harness.findings, id, `${findingId}.json`);
+    const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
     if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
     const finding = await readJson(findingPath);
     if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
@@ -385,7 +386,7 @@ export async function acceptFindingLimitation({
   const approver = await requireApprover(root, approvedBy, "approved-by debe ser texto no vacío");
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
-    const findingPath = join(harness.findings, id, `${findingId}.json`);
+    const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
     if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
     const finding = await readJson(findingPath);
     if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
@@ -420,7 +421,7 @@ export async function acceptFindingLimitation({
 
 export async function listFindings(project = ".", id) {
   const root = await resolveProject(project);
-  const directory = join(harnessPaths(root).findings, id);
+  const directory = unitDirectory(harnessPaths(root).findings, id);
   if (!(await exists(directory))) return [];
   const names = (await readdir(directory)).filter((name) => name.endsWith(".json")).sort();
   const findings = [];

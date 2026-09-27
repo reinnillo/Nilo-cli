@@ -14,6 +14,7 @@ import { pathMatchesPattern } from "#execution/code-unit";
 import { decidesContract, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
+import { unitKey } from "#work/unit-ref";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations } from "#agents/agents";
@@ -731,8 +732,8 @@ async function signatureFor(root, item, run, claim, isolated) {
 async function lastExpiredClaim(root, unitId) {
   const recovery = harnessPaths(root).recovery;
   if (!(await exists(recovery))) return null;
-  const suffix = `-${unitId}.json`;
-  const released = `-${unitId}-released.json`;
+  const suffix = `-${unitKey(unitId)}.json`;
+  const released = `-${unitKey(unitId)}-released.json`;
   const latest = (await readdir(recovery))
     .filter((name) => /^\d+-/.test(name) && (name.endsWith(suffix) || name.endsWith(released)))
     .sort((left, right) => Number(right.split("-")[0]) - Number(left.split("-")[0]))[0];

@@ -6,6 +6,7 @@ import { readActivityIntervals, readTelemetry, summarizeActivity } from "#runtim
 import { usageReport } from "#runtime/usage";
 import { readRunDocuments, routingAggregates } from "#execution/routing-trace";
 import { listWorkItems } from "#work/work-items";
+import { unitKey } from "#work/unit-ref";
 
 function sum(values) { return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0); }
 function percentiles(values) {
@@ -25,7 +26,7 @@ export async function collectMetrics(project = ".", { id = null } = {}) {
   const histories = [];
   const historyNames = new Set();
   for (const directory of [paths.workHistoryEvents, paths.history]) if (await exists(directory)) {
-    for (const name of (await readdir(directory)).filter((name) => name.endsWith(".json") && (!id || name === `${id}.json`)).sort()) {
+    for (const name of (await readdir(directory)).filter((name) => name.endsWith(".json") && (!id || name === `${unitKey(id)}.json`)).sort()) {
       if (historyNames.has(name)) continue;
       histories.push(await readJson(join(directory, name))); historyNames.add(name);
     }

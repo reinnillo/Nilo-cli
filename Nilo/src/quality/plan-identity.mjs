@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { candidate } from "#core/git";
 import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
+import { unitFile } from "#work/unit-ref";
 
 /**
  * Qué candidato mide un Quality Plan persistido y dónde vive (5.18.0, Q1).
@@ -14,7 +15,7 @@ import { exists, harnessPaths } from "#core/paths";
 
 /** Donde vive el Quality Plan persistido de la unit. */
 export function qualityPlanPath(root, id) {
-  return join(harnessPaths(root).runtime, "quality", "plans", `${id}.json`);
+  return unitFile(join(harnessPaths(root).runtime, "quality", "plans"), id);
 }
 
 /** El repo donde el plan mide el diff: un hermano o un candidato aislado, o el propio proyecto. */

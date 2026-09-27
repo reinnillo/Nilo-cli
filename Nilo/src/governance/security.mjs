@@ -4,6 +4,7 @@ import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { readHistory } from "#work/history";
+import { unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 
 const MAX_AUTHORIZATION_MS = 24 * 60 * 60 * 1000;
@@ -58,7 +59,7 @@ export async function createSecurityAuthorization({
     };
     const receipt = { body, body_sha256: sha256(body) };
     await mkdir(paths.securityAuthorizations, { recursive: true });
-    const path = join(paths.securityAuthorizations, `${id}-${now}.json`);
+    const path = unitFile(paths.securityAuthorizations, id, `-${now}.json`);
     await writeJsonAtomic(path, receipt);
     return { path: safeRelativePath(path.slice(root.length + 1)), receipt };
   });
