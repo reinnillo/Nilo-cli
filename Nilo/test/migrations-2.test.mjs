@@ -255,8 +255,8 @@ test("upgrade conserva la jerarquia work-plan legacy y detecta una unit alterada
 `);
   await applyUpgrade({ project: data.root, apply: true });
   const index = JSON.parse(await readFile(join(data.root, ".Nilo", "work", "index.json"), "utf8"));
-  assert.equal(index.units["UNIT-LEGACY-HIER"].phase_id, "PHASE-LEGACY");
-  assert.deepEqual(index.initiatives["LEGACY-INITIATIVE"].phase_ids, ["PHASE-LEGACY"]);
+  assert.equal(index.units["UNIT-LEGACY-HIER"].phase_id, "P-000");
+  assert.deepEqual(index.initiatives["LEGACY-INITIATIVE"].phase_ids, ["P-000"]);
 
   // Ya no hay espejo que alterar: lo verificable es que el indice apunte al
   // fichero real y sin modificar.

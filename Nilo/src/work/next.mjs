@@ -705,18 +705,19 @@ async function plannerRoute(root, claims, { context: wanted = null } = {}) {
  */
 async function firstUnitStep(root, claims) {
   const { context, prerequisites, identity } = await plannerRoute(root, claims);
-  const tail =`${identity} --initiative ${context} --phase ID --phase-title TEXT --session ID --session-title TEXT --block ID --block-title TEXT`;
+  const tail = `${identity} --initiative ${context} --phase-title TEXT --session-title TEXT --block-title TEXT`;
   // W1: la unit en un fichero, validada entera de una vez. Las flags siguen
   // valiendo, pero cada ejecución devolvía sólo el primer error.
   return { do: "Registrar la primera unit de trabajo desde un fichero JSON",
     command: `nilo work:add --from PATH ${identity}`,
-    alternatives: [`nilo work:add --id ID --goal TEXT --kind general ${tail}`,
-      `nilo work:add --id ID --goal TEXT --kind code --code-unit PATH --deterministic true|false `
+    alternatives: [`nilo work:add --goal TEXT --kind general ${tail}`,
+      `nilo work:add --goal TEXT --kind code --code-unit PATH --deterministic true|false `
       + `--ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT ${tail}`],
     prerequisites,
     why: "no hay units abiertas; work:add exige la autoridad del planner (claim de planificación y delegación del orchestrator) "
-      + `y la ubicación en initiative (${context}), fase, sesión y bloque. --from PATH lee la unit de un JSON (id, goal, kind, placement `
-      + "y, con kind=code, code_unit y execution_profile: el resto se deriva) y devuelve todos los errores juntos; --dry-run valida sin escribir. "
+      + `y la ubicación en initiative (${context}), fase, sesión y bloque: por nivel, el número de un nodo existente (P-000) o uno nuevo con su título. `
+      + "--from PATH lee la unit de un JSON (goal, kind, placement y, con kind=code, code_unit y execution_profile: el resto se deriva) "
+      + "y devuelve todos los errores juntos; --dry-run valida sin escribir. Nilo asigna la referencia de la unit (<initiative>/U-000) y los números de los nodos nuevos. "
       + "Ejecuta los prerequisites en orden y vuelve a pedir next: los valores que ya existan llegan escritos" };
 }
 

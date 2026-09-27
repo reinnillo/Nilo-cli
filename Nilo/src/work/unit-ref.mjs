@@ -28,14 +28,15 @@ export function unitKey(ref) {
 /**
  * La referencia que corresponde a una clave leída del disco.
  *
- * Un slug empieza en minúscula y un id legado nunca (es MAYÚSCULAS), así que la
- * primera letra decide la forma sin adivinar.
+ * La clave de una referencia termina siempre en `--U-<número>`; la de un id
+ * legado es el id tal cual. Un id legado elegido a mano con esa misma
+ * terminación se leería como referencia: por eso quien tiene el documento
+ * prefiere el id escrito dentro y esto queda para cuando sólo hay el nombre.
  */
 export function unitRefFromKey(key) {
   const value = String(key);
-  const separator = value.indexOf(SEPARATOR);
-  if (!/^[a-z]/.test(value) || separator === -1) return value;
-  return `${value.slice(0, separator)}/${value.slice(separator + SEPARATOR.length)}`;
+  const match = /^(.+)--(U-\d{3,})$/.exec(value);
+  return match ? `${match[1]}/${match[2]}` : value;
 }
 
 /** Fichero de la unit dentro de `directory`: `<clave><suffix>`. */

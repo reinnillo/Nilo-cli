@@ -1,13 +1,13 @@
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { INITIATIVE_ID, UPPER_ID, assertObject, describePattern, assertString, assertStringArray, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
-import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
-import { normalizePlacement, placeUnitInTree, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
+import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
+import { isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, reviewCodeUnit, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
@@ -177,7 +177,7 @@ function normalizeRelations(relations = []) {
     const value = assertObject(relation, `work-item.relations[${index}]`);
     if (value.type !== "RELATED-FOLLOW-UP") throw new Error(`Relacion desconocida: ${value.type}`);
     if (!RELATION_DIRECTIONS.has(value.direction)) throw new Error(`Direccion de relacion desconocida: ${value.direction}`);
-    assertString(value.work_item_id, `work-item.relations[${index}].work_item_id`, { pattern: ID });
+    assertString(value.work_item_id, `work-item.relations[${index}].work_item_id`, { pattern: UNIT_REF });
     assertString(value.finding_id, `work-item.relations[${index}].finding_id`, { pattern: ID });
     return value;
   });
@@ -200,7 +200,7 @@ function normalizeSecurityProfile(profile, tests) {
 export function validateWorkItem(value) {
   const item = assertObject(value, "work-item");
   if (!new Set(["1.0.0", "1.1.0", "1.2.0", "1.3.0"]).has(item.schema_version)) throw new Error(`work-item.schema_version desconocido: ${item.schema_version}`);
-  assertString(item.id, "work-item.id", { pattern: ID });
+  assertString(item.id, "work-item.id", { pattern: UNIT_REF });
   assertString(item.goal, "work-item.goal", { min: 12 });
   if (!STATUSES.has(item.status)) throw new Error(`work-item.status desconocido: ${item.status}`);
   if (!RISKS.has(item.risk)) throw new Error(`work-item.risk desconocido: ${item.risk}`);
@@ -219,7 +219,7 @@ export function validateWorkItem(value) {
   if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
   const dependencies = item.depends_on ?? [];
   if (!Array.isArray(dependencies)) throw new Error("work-item.depends_on debe ser una lista");
-  for (const dependency of dependencies) assertString(dependency, "work-item.depends_on", { pattern: ID });
+  for (const dependency of dependencies) assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
   const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
@@ -268,8 +268,14 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   // La autoridad va primero, siempre. Quien no puede planificar no tiene por
   // que enterarse de si su ubicacion era valida: el rechazo por autoridad es
   // cerrado y no se puede sondear con peticiones bien formadas.
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
-  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle }, initiativeId);
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: null });
+  // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
+  // elegido por el planner repetiría números y no diría el nivel.
+  if (id !== undefined && id !== null) throw new Error(`WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit (${initiativeId ?? "INITIATIVE"}/U-000); quita --id`);
+  if (codeUnit && typeof codeUnit === "object" && codeUnit.id !== undefined) {
+    throw new Error("WORK-ADD-ID-ASSIGNED: code_unit.id es la referencia de la unit y la asigna Nilo; quítalo del code_unit");
+  }
+  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle });
   // 5.0.0: la ubicacion dejo de ser una advertencia. 4.2.0 la admitia omitida
   // durante una ventana de migracion y sus notas anunciaron que la siguiente
   // major la rechazaria; esta es. Una unit que nace sin fase, sesion y bloque
@@ -286,44 +292,51 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   if (kind !== "code" && executionProfile !== undefined) {
     throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
   }
-  // Sin code_unit no hay nada que derivar: validateWorkItem rechaza esa unit
-  // con CODE-UNIT-REQUIRED, que es el error que quien la escribe debe ver.
-  const profiled = kind === "code" && codeUnit !== undefined && codeUnit !== null
-    ? { execution_profile: deriveExecutionProfile(validateCodeUnit(codeUnit), executionProfile) }
-    : {};
-  const item = validateWorkItem({
-    $schema: "../schema/work-item.schema.json",
-    schema_version: "1.3.0",
-    id,
-    goal,
-    ...(kind === undefined ? {} : { kind }),
-    ...(codeUnit === undefined ? {} : { code_unit: codeUnit }),
-    ...profiled,
-    deliverable,
-    status: "READY",
-    risk,
-    read_set: normalizePaths(readSet, "read_set"),
-    write_set: normalizePaths(writeSet, "write_set"),
-    acceptance,
-    tests,
-    relations: [],
-    // developer es el único rol válido para kind=code: exigirlo explícito sólo
-    // añadía un rechazo. Un rol distinto declarado sigue rechazándose.
-    assigned_role: assignedRole ?? (kind === "code" ? "developer" : null),
-    depends_on: [...new Set(dependsOn)].sort(),
-    security: risk === "l5" ? {
-      level: "L5",
-      mode: securityMode,
-      phase: securityPhase,
-      surfaces: [...new Set(securitySurfaces)].sort(),
-      rollback,
-      safe_test: safeTest,
-      grants_automatic_permission: false,
-    } : null,
-    human_gate: humanGate,
-    created_at: now(),
-    updated_at: now(),
-  });
+  // La unit se valida con la referencia que recibiría ahora; bajo el lock se
+  // vuelve a asignar y, si otro work:add se adelantó, se revalida con la suya.
+  const build = (ref) => {
+    const unit = codeUnit === undefined || codeUnit === null || typeof codeUnit !== "object" ? codeUnit : { ...codeUnit, id: ref };
+    // Sin code_unit no hay nada que derivar: validateWorkItem rechaza esa unit
+    // con CODE-UNIT-REQUIRED, que es el error que quien la escribe debe ver.
+    const profiled = kind === "code" && unit !== undefined && unit !== null
+      ? { execution_profile: deriveExecutionProfile(validateCodeUnit(unit), executionProfile) }
+      : {};
+    return validateWorkItem({
+      $schema: "../schema/work-item.schema.json",
+      schema_version: "1.3.0",
+      id: ref,
+      goal,
+      ...(kind === undefined ? {} : { kind }),
+      ...(unit === undefined ? {} : { code_unit: unit }),
+      ...profiled,
+      deliverable,
+      status: "READY",
+      risk,
+      read_set: normalizePaths(readSet, "read_set"),
+      write_set: normalizePaths(writeSet, "write_set"),
+      acceptance,
+      tests,
+      relations: [],
+      // developer es el único rol válido para kind=code: exigirlo explícito sólo
+      // añadía un rechazo. Un rol distinto declarado sigue rechazándose.
+      assigned_role: assignedRole ?? (kind === "code" ? "developer" : null),
+      depends_on: [...new Set(dependsOn)].sort(),
+      security: risk === "l5" ? {
+        level: "L5",
+        mode: securityMode,
+        phase: securityPhase,
+        surfaces: [...new Set(securitySurfaces)].sort(),
+        rollback,
+        safe_test: safeTest,
+        grants_automatic_permission: false,
+      } : null,
+      human_gate: humanGate,
+      created_at: now(),
+      updated_at: now(),
+    });
+  };
+  const preview = await previewInitiativeUnit(root, initiativeId, { goal }, placement);
+  const item = build(preview.node.work_item_id);
   await validateExternalContractsForUnit({ project: root, unit: item.code_unit });
   await validatePathScope(root, item);
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
@@ -334,29 +347,26 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
     await getWorkItem(root, dependency);
   }
-  // --dry-run: todo lo anterior ya se validó; lo que queda es escribir. La
-  // ubicación se ensaya sobre una copia del árbol para cazar un título que falta.
+  // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas
+  // (sobre una copia del árbol); lo que queda es escribir.
   if (dryRun) {
-    const locations = await unitLocations(root);
-    if (locations.has(item.id)) throw new Error(`El work-item ya existe: ${item.id}`);
-    const tree = (await readInitiativeTree(root, initiativeId))?.tree ?? { id: initiativeId, phases: [] };
-    placeUnitInTree(structuredClone(tree), item, placement);
-    return { dry_run: true, written: false, ...item, definition_review: definition, placement };
+    return { dry_run: true, written: false, ...item, definition_review: definition, placement: locateUnitInTree(preview.tree, item.id) };
   }
   return withLock(paths.locks, "control", async () => {
+    const assigned = (await previewInitiativeUnit(root, initiativeId, { goal }, placement)).node.work_item_id;
+    const final = assigned === item.id ? item : build(assigned);
     const locations = await unitLocations(root);
-    if (locations.has(item.id)) throw new Error(`El work-item ya existe: ${item.id}`);
-    const initiative = initiativeId ?? DEFAULT_INITIATIVE;
-    const directory = await ensureInitiative(root, initiative);
+    if (locations.has(final.id)) throw new Error(`El work-item ya existe: ${final.id}`);
+    const directory = await ensureInitiative(root, initiativeId);
     const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
-    const path = join(directory, unitFileName(item.id, taken));
-    await writeJsonAtomic(path, item);
-    // Una ubicacion que el arbol rechaza -un titulo que falta, un renombrado
-    // silencioso- no puede dejar la unit persistida sin nodo que la contenga:
-    // seria una unit huerfana, invisible para el plan y para `work:placement`,
-    // y el siguiente intento chocaria con "el work-item ya existe".
+    const path = join(directory, unitFileName(final.id, taken));
+    await writeJsonAtomic(path, final);
+    // Una ubicacion que el arbol rechaza no puede dejar la unit persistida sin
+    // nodo que la contenga: seria una unit huerfana, invisible para el plan y
+    // para `work:placement`.
     try {
-      if (initiative !== DEFAULT_INITIATIVE) await registerInitiativeUnit(root, initiative, item, placement);
+      const registered = await registerInitiativeUnit(root, initiativeId, final, placement);
+      if (registered.node?.work_item_id !== final.id) throw new Error(`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node?.work_item_id} y la unit es ${final.id}`);
     } catch (error) {
       await rm(path, { force: true });
       throw error;
@@ -364,9 +374,9 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     // La ubicacion se verifica leyendo el arbol ya escrito, no confiando en lo
     // que se pidio: si la insercion no dejo la unit donde dice, esto lo caza
     // aqui y no tres pasos mas tarde en `close`.
-    const placementReview = await reviewUnitPlacement(root, initiative, item.id);
+    const placementReview = await reviewUnitPlacement(root, initiativeId, final.id);
     if (!placementReview.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${placementReview.reason}`);
-    return { ...item, definition_review: definition, placement_review: placementReview };
+    return { ...final, ref: final.id, path: relative(root, path).replaceAll("\\", "/"), definition_review: definition, placement_review: placementReview };
   });
 }
 
@@ -385,12 +395,17 @@ const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placeme
   "tests", "assigned_role", "human_gate", "security"]);
 const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "session", "session_title", "block", "block_title"];
 const EXAMPLES = Object.freeze({
-  id: '"UNIT-HELPER-RUTAS"', goal: '"Normalizar las rutas del proyecto en el helper compartido"', kind: '"code" o "general"',
-  risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"normalizacion-rutas"', phase: '"FASE-HELPERS"',
-  session: '"TRAMO-RUTAS"', block: '"BLOQUE-NORMALIZAR"', title: '"Normalización de rutas"',
+  id: null, goal: '"Normalizar las rutas del proyecto en el helper compartido"', kind: '"code" o "general"',
+  risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"normalizacion-rutas"',
+  phase: '"P-000" (una fase que ya existe) o {"title":"Implementación"} (una nueva)',
+  session: '"S-000" (una sesión que ya existe) o {"title":"Helpers de rutas"} (una nueva)',
+  block: '"B-000" (un bloque que ya existe) o {"title":"Normalizar"} (uno nuevo)', title: '"Normalización de rutas"',
   execution_profile: '{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}',
-  depends_on: '["UNIT-PREVIA"]', code_unit: '{"id":"UNIT-HELPER-RUTAS","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
+  depends_on: '["normalizacion-rutas/U-000"]', code_unit: '{"title":"...","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
 });
+
+/** Una referencia válida de la initiative para revisar la unit antes de que Nilo le asigne la suya. */
+const sampleRef = (initiative) => `${INITIATIVE_ID.test(initiative ?? "") ? initiative : "revision"}/U-000`;
 
 const sameSet = (left, right) => JSON.stringify([...new Set(left)].sort()) === JSON.stringify([...new Set(right)].sort());
 
@@ -399,13 +414,13 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   const errors = [];
   const fail = (field, problem, example = EXAMPLES[field.split(".").at(-1)] ?? null) => errors.push({ field, problem, example });
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
-    fail("(fichero)", "debe ser un objeto JSON con la unit", '{"id":"UNIT-X","goal":"...","kind":"code",...}');
+    fail("(fichero)", "debe ser un objeto JSON con la unit", '{"goal":"...","kind":"code","placement":{...},...}');
     return { errors, options: null };
   }
   for (const key of Object.keys(spec)) if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
   const where = { ...(spec.placement && typeof spec.placement === "object" ? spec.placement : {}) };
   for (const key of PLACEMENT_KEYS) if (spec[key] !== undefined) where[key] ??= spec[key];
-  if (typeof spec.id !== "string" || !ID.test(spec.id)) fail("id", `falta o tiene formato inválido: ${JSON.stringify(spec.id)} (MAYÚSCULAS, 3-80 caracteres)`);
+  if (spec.id !== undefined) fail("id", `Nilo asigna la referencia de la unit (${where.initiative ?? "INITIATIVE"}/U-000); quita id del fichero`, null);
   if (typeof spec.goal !== "string" || spec.goal.trim().length < 12) fail("goal", "necesita al menos 12 caracteres que digan qué se entrega");
   if (!UNIT_KINDS.has(spec.kind)) fail("kind", `falta o es desconocido: ${JSON.stringify(spec.kind)}`);
   const risk = spec.risk ?? "medium";
@@ -413,19 +428,26 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", `desconocido: ${JSON.stringify(spec.deliverable)}`);
   if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", "una unit kind=code entrega código ejecutable, no un informe", '"code"');
   if (typeof where.initiative !== "string" || !INITIATIVE_ID.test(where.initiative)) fail("placement.initiative", `falta o tiene formato inválido: ${JSON.stringify(where.initiative)} (${describePattern(INITIATIVE_ID)})`);
+  // Cada nivel referencia un nodo que existe por su número o declara uno nuevo;
+  // el id de un nodo nuevo lo asigna Nilo.
   for (const node of ["phase", "session", "block"]) {
-    if (typeof where[node] !== "string" || !ID.test(where[node])) fail(`placement.${node}`, `falta o tiene formato inválido: ${JSON.stringify(where[node])}`);
-  }
-  for (const node of ["phase", "session", "block"]) {
-    const title = where[`${node}_title`];
-    if (title !== undefined && title !== null && String(title).trim().length < 3) fail(`placement.${node}_title`, "necesita al menos 3 caracteres", EXAMPLES.title);
+    const value = where[node]; const title = where[`${node}_title`];
+    if (typeof value === "string") {
+      if (!isNodeNumber(value, node)) fail(`placement.${node}`, `${JSON.stringify(value)} no es un número de ${node} asignado por Nilo; referencia uno existente o declara uno nuevo con su título`);
+      else if (title !== undefined && title !== null) fail(`placement.${node}_title`, `${value} ya existe; un título sólo declara una ${node} nueva`, null);
+    } else if (value && typeof value === "object" && !Array.isArray(value)) {
+      if (value.id !== undefined) fail(`placement.${node}.id`, "una nueva no trae id: Nilo le asigna el número", null);
+      if (typeof value.title !== "string" || value.title.trim().length < 3) fail(`placement.${node}.title`, "necesita al menos 3 caracteres", EXAMPLES.title);
+    } else if (value === undefined || value === null) {
+      if (title === undefined || title === null) fail(`placement.${node}`, "falta: referencia una existente o declara una nueva");
+      else if (String(title).trim().length < 3) fail(`placement.${node}_title`, "necesita al menos 3 caracteres", EXAMPLES.title);
+    } else fail(`placement.${node}`, `tiene formato inválido: ${JSON.stringify(value)}`);
   }
   const dependencies = spec.depends_on ?? [];
   if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
   else {
     for (const dependency of dependencies) {
-      if (typeof dependency !== "string" || !ID.test(dependency)) { fail("depends_on", `id inválido: ${JSON.stringify(dependency)}`); continue; }
-      if (dependency === spec.id) { fail("depends_on", "una unit no puede depender de sí misma"); continue; }
+      if (typeof dependency !== "string" || !UNIT_REF.test(dependency)) { fail("depends_on", `id inválido: ${JSON.stringify(dependency)}`); continue; }
       await getWorkItem(root, dependency).catch(() => fail("depends_on", `no existe la unit ${dependency}`));
     }
   }
@@ -433,11 +455,13 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (spec.kind === "code") {
     const unit = codeUnit ?? spec.code_unit;
     if (unit === undefined || unit === null) fail("code_unit", "kind=code exige el code_unit (el objeto o la ruta a su JSON)");
-    else {
-      const review = reviewCodeUnit(unit);
+    else if (unit && typeof unit === "object" && unit.id !== undefined) {
+      fail("code_unit.id", "es la referencia de la unit y la asigna Nilo; quítalo del code_unit", null);
+    } else {
+      // Se revisa con una referencia de muestra: la real se asigna al crearla.
+      const review = reviewCodeUnit(unit && typeof unit === "object" ? { ...unit, id: sampleRef(where.initiative) } : unit);
       for (const problem of review.errors) fail("code_unit", problem, null);
       if (review.ok) {
-        if (review.unit.id !== spec.id) fail("code_unit.id", `debe coincidir con id (${spec.id}), es ${review.unit.id}`, JSON.stringify(spec.id ?? "UNIT-X"));
         derived = { read_set: review.unit.scope.read_paths, write_set: review.unit.scope.write_paths,
           acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command], assigned_role: "developer" };
         // Lo que el code_unit ya dice no se repite; si se repite, tiene que coincidir.
@@ -465,7 +489,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
       fail("write_set", "incluye rutas de producto: una unit que cambia producto es kind=code", '["docs/guia.md"]');
     }
   }
-  const options = { id: spec.id, goal: spec.goal, kind: spec.kind, risk, deliverable: spec.deliverable ?? null,
+  const options = { goal: spec.goal, kind: spec.kind, risk, deliverable: spec.deliverable ?? null,
     initiativeId: where.initiative, phase: where.phase, phaseTitle: where.phase_title, session: where.session,
     sessionTitle: where.session_title, block: where.block, blockTitle: where.block_title,
     dependsOn: Array.isArray(dependencies) ? dependencies : [],
@@ -479,8 +503,9 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   // bloqueos son errores del mismo fichero y se devuelven con los demás.
   if (!errors.length) {
     try {
-      const item = validateWorkItem({ schema_version: "1.3.0", id: options.id, goal: options.goal, kind: options.kind,
-        ...(options.kind === "code" ? { code_unit: options.codeUnit } : {}), status: "READY", risk, deliverable: options.deliverable,
+      const ref = sampleRef(options.initiativeId);
+      const item = validateWorkItem({ schema_version: "1.3.0", id: ref, goal: options.goal, kind: options.kind,
+        ...(options.kind === "code" ? { code_unit: { ...options.codeUnit, id: ref } } : {}), status: "READY", risk, deliverable: options.deliverable,
         read_set: normalizePaths(options.readSet, "read_set"), write_set: normalizePaths(options.writeSet, "write_set"),
         acceptance: options.acceptance, tests: options.tests, relations: [], assigned_role: options.assignedRole,
         depends_on: options.dependsOn, security: null, human_gate: options.humanGate });
@@ -523,12 +548,17 @@ export async function placeWorkItem({ project = ".", id, initiativeId, phase, ph
   apply = false, agentId, claimId, delegationId, planningContext = initiativeId }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle }, initiativeId);
-  if (!placement) throw new Error("UNIT-PLACEMENT-REQUIRED: work:place exige --phase, --session y --block");
+  const placement = normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle });
+  if (!placement) throw new Error("UNIT-PLACEMENT-REQUIRED: work:place exige, por nivel, el número de un nodo existente (--phase P-000) o uno nuevo con su título (--phase-title TEXT)");
   if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: work:place exige --initiative");
   const current = await getWorkItem(root, id);
   await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
   const from = current.initiative_id;
+  // Una referencia `<initiative>/U-000` lleva su initiative dentro: moverla a
+  // otra dejaría una clave de runtime que dice una initiative y vive en otra.
+  if (from !== initiativeId && typeof id === "string" && id.startsWith(`${from}/`)) {
+    throw new Error(`UNIT-PLACE-CROSS-INITIATIVE: ${id} pertenece a ${from} por su referencia y no se mueve a ${initiativeId}; crea la unit en ${initiativeId} con work:add`);
+  }
   if (!apply) {
     return { schema_version: "1.0.0", applied: false, id, from_initiative: from, to_initiative: initiativeId, placement,
       note: "work:place requiere --apply" };
@@ -577,7 +607,7 @@ export async function listWorkItems(project = ".") {
 }
 
 export async function getWorkItem(root, id) {
-  assertString(id, "id", { pattern: ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   // La identidad es el campo `id` del fichero, no su nombre: renombrarlo no
   // pierde la unit.
   const location = (await unitLocations(root)).get(id) ?? (await archivedUnitLocations(root)).get(id);
@@ -692,7 +722,7 @@ export async function reportWorkDefinition(project = ".") {
  * alcance lo sostenga: bajarse el riesgo es como se esquiva al auditor.
  */
 export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy, reason, agentId, claimId, delegationId, planningContext }) {
-  assertString(id, "id", { pattern: ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   assertString(risk, "risk");
   assertString(reason, "reason", { min: 12 });
   if (!RISKS.has(risk)) throw new Error(`work-item.risk desconocido: ${risk}`);
@@ -720,7 +750,7 @@ export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy
  * unit es rutina.
  */
 export async function declareExecutionProfile({ project = ".", id, executionProfile, agentId, claimId, delegationId, planningContext }) {
-  assertString(id, "id", { pattern: ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
   if (item.kind !== "code") throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");

@@ -89,8 +89,12 @@ export const INITIATIVE_ID = describedPattern(new RegExp(`^(?:${body(INITIATIVE_
 export const NODE_SEQ_ID = describedPattern(/^[PSBU]-\d{3,}$/,
   "P-000, S-000, B-000 o U-000: el nivel y un número de al menos tres dígitos que asigna Nilo");
 
-/** Referencia de una unit: `<slug>/U-000`, o el id legado en MAYÚSCULAS de una anterior a 7.0.0. */
-export const UNIT_REF = describedPattern(new RegExp(`^(?:${body(INITIATIVE_SLUG)}/U-\\d{3,}|${body(UPPER_ID)})$`),
+/**
+ * Referencia de una unit: `<initiative>/U-000` —la initiative es su slug, o el id
+ * legado de una anterior a 7.0.0 que sigue recibiendo units—, o el id legado en
+ * MAYÚSCULAS de una unit anterior a 7.0.0.
+ */
+export const UNIT_REF = describedPattern(new RegExp(`^(?:(?:${body(INITIATIVE_SLUG)}|${body(UPPER_ID)})/U-\\d{3,}|${body(UPPER_ID)})$`),
   "referencia de unit <initiative>/U-000 (creacion-componente-btnSubmint/U-000) o id legado en MAYÚSCULAS");
 /** Identificador de skills y conectores. */
 export const LOWER_ID = describedPattern(/^[a-z0-9][a-z0-9._-]{2,79}$/,

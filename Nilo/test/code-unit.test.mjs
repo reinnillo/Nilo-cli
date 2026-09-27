@@ -47,7 +47,7 @@ test("los errores de una unit incompleta se acumulan, no se cortan en el primero
   assert.equal(review.ok, false);
   assert.equal(review.unit, null);
   const texto = review.errors.join("; ");
-  assert.match(texto, /id debe seguir el formato/);
+  assert.match(texto, /id debe ser la referencia de la unit/);
   assert.match(texto, /title debe ser texto/);
   assert.match(texto, /objective\.outcome debe ser texto/);
   assert.match(texto, /scope\.max_files_changed debe ser un entero/);

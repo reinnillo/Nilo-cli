@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { UPPER_ID, sha256, writeJsonAtomic } from "#core/json";
+import { NODE_SEQ_ID, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 
 /**
@@ -49,86 +49,256 @@ export function isGeneratedNodeId(id, kind, initiativeId) {
 }
 
 /**
- * Normaliza `--phase/--phase-title` y sus hermanos en una ubicación, o `null`
- * cuando el planner no declaró ninguna.
+ * Número de cada nivel del árbol (7.0.0).
  *
- * Fallar aquí, antes de tocar disco, es lo que impide una unit persistida con
- * media ubicación: o vienen los tres niveles o no viene ninguno.
+ * Hasta 6.x el id de cada nodo lo elegía el planner: cada uno nombraba a su
+ * manera y el nombre no decía el nivel. Desde 7.0.0 Nilo lo asigna: `P-000`,
+ * `S-000`, `B-000`, `U-000`, secuenciales en toda la initiative (no por padre)
+ * y desde `000`. `sequences` guarda el siguiente número de cada nivel y nunca
+ * retrocede: un número archivado o retirado no se reutiliza, porque la
+ * referencia `<initiative>/U-000` es la clave de todo el runtime de la unit.
  */
-export function normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle } = {}, initiativeId = null) {
-  const raw = { phase: { id: phase, title: phaseTitle }, session: { id: session, title: sessionTitle }, block: { id: block, title: blockTitle } };
-  const declared = KINDS.filter((kind) => raw[kind].id !== undefined && raw[kind].id !== null);
+export const NODE_LEVELS = Object.freeze({ phase: "P", session: "S", block: "B", unit: "U" });
+
+const levelPattern = (level) => new RegExp(`^${NODE_LEVELS[level]}-\\d{3,}$`);
+
+/** ¿Es `id` un número de ese nivel asignado por Nilo? */
+export function isNodeNumber(id, level) {
+  return typeof id === "string" && NODE_SEQ_ID.test(id) && levelPattern(level).test(id);
+}
+
+function highestNumber(tree, level) {
+  let highest = -1;
+  const visit = (node, depth) => {
+    for (const child of node?.[CHILDREN_OF[depth]] ?? []) {
+      if (LEVEL_AT[depth] === level && isNodeNumber(child.id, level)) highest = Math.max(highest, Number(child.id.slice(2)));
+      if (depth < 3) visit(child, depth + 1);
+    }
+  };
+  visit(tree, 0);
+  return highest;
+}
+
+const LEVEL_AT = Object.freeze(["phase", "session", "block", "unit"]);
+const CHILDREN_OF = Object.freeze(["phases", "sessions", "blocks", "units"]);
+
+/**
+ * El siguiente número de un nivel. Cuenta `sequences` del árbol activo y del
+ * archivado y el mayor número presente en ambos, así que un árbol al que le
+ * falta `sequences` (o uno archivado entero y reabierto) no repite un número.
+ */
+export function nextNodeNumber(tree, level, archived = null) {
+  const next = Math.max(tree.sequences?.[level] ?? 0, archived?.sequences?.[level] ?? 0,
+    highestNumber(tree, level) + 1, highestNumber(archived, level) + 1);
+  tree.sequences = { ...emptySequences(), ...(tree.sequences ?? {}), [level]: next + 1 };
+  return `${NODE_LEVELS[level]}-${String(next).padStart(3, "0")}`;
+}
+
+export function emptySequences() {
+  return { phase: 0, session: 0, block: 0, unit: 0 };
+}
+
+/** Las secuencias de dos árboles de la misma initiative: la mayor de cada nivel. */
+export function mergedSequences(...trees) {
+  const merged = emptySequences();
+  for (const tree of trees) {
+    if (!tree) continue;
+    for (const level of LEVEL_AT) merged[level] = Math.max(merged[level], tree.sequences?.[level] ?? 0, highestNumber(tree, level) + 1);
+  }
+  return merged;
+}
+
+const FLAG_NAMES = Object.freeze({ phase: "--phase", session: "--session", block: "--block" });
+
+/**
+ * Normaliza la ubicación de `work:add`/`work:place` (flags o `--from`), o
+ * `null` cuando no se declaró ninguna.
+ *
+ * Cada nivel referencia un nodo que ya existe por su número (`P-000`) o
+ * declara uno nuevo con sus campos (`--phase-title TEXT`, o un objeto en
+ * `--from`), y Nilo le asigna el número. Un id que no tiene forma de número
+ * asignado se rechaza: el planner ya no elige ids. Fallar aquí, antes de tocar
+ * disco, impide una unit persistida con media ubicación.
+ */
+export function normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle } = {}) {
+  const raw = { phase: [phase, phaseTitle], session: [session, sessionTitle], block: [block, blockTitle] };
+  const given = (kind) => raw[kind].some((value) => value !== undefined && value !== null);
+  const declared = KINDS.filter(given);
   if (!declared.length) return null;
   if (declared.length !== KINDS.length) {
     throw new Error(`UNIT-PLACEMENT-INCOMPLETE: una ubicación declara fase, sesión y bloque; faltan ${KINDS.filter((kind) => !declared.includes(kind)).join(", ")}`);
   }
   const placement = {};
   for (const kind of KINDS) {
-    const { id, title } = raw[kind];
-    if (!UPPER_ID.test(String(id))) throw new Error(`UNIT-PLACEMENT-INVALID-ID: ${kind} debe ser un ID en MAYÚSCULAS de 3 a 80 caracteres, recibido: ${id}`);
-    if (initiativeId && isGeneratedNodeId(id, kind, initiativeId)) {
-      throw new Error(`UNIT-PLACEMENT-RESERVED-ID: ${id} es un id de relleno reservado; elige un id que describa la ${kind}`);
+    const [reference, title] = raw[kind];
+    if (reference !== undefined && reference !== null && typeof reference === "object" && !Array.isArray(reference)) {
+      placement[kind] = declaredNode(kind, { ...reference, title: reference.title ?? title });
+      continue;
     }
-    if (title !== undefined && title !== null && String(title).trim().length < 3) {
-      throw new Error(`UNIT-PLACEMENT-INVALID-TITLE: el título de ${kind} necesita al menos 3 caracteres`);
+    if (reference !== undefined && reference !== null) {
+      if (title !== undefined && title !== null) {
+        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${FLAG_NAMES[kind]}-title declara una nueva; usa uno de los dos`);
+      }
+      if (!isNodeNumber(String(reference), kind)) {
+        throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: ${reference} no es un número de ${kind} asignado por Nilo (${NODE_LEVELS[kind]}-000). `
+          + `Para referenciar una ${kind} existente usa su número; para una nueva omite ${FLAG_NAMES[kind]} y declárala con ${FLAG_NAMES[kind]}-title TEXT: Nilo le asigna el número`);
+      }
+      placement[kind] = { id: String(reference) };
+      continue;
     }
-    placement[kind] = { id: String(id), title: title === undefined || title === null ? null : String(title).trim() };
+    placement[kind] = declaredNode(kind, { title });
+  }
+  // Un nodo nuevo no tiene hijos todavía: referenciar uno existente debajo de él
+  // sería colgarlo de dos padres.
+  for (const [parent, child] of [["phase", "session"], ["session", "block"]]) {
+    if (placement[parent].id === null && placement[child].id !== null) {
+      throw new Error(`UNIT-PLACEMENT-PARENT-NEW: ${child} ${placement[child].id} ya existe bajo otra ${parent}; una ${parent} nueva sólo admite una ${child} nueva`);
+    }
   }
   return placement;
 }
 
-function findOrCreate(parent, plural, node, kind) {
+function declaredNode(kind, fields) {
+  const title = fields.title === undefined || fields.title === null ? "" : String(fields.title).trim();
+  if (title.length < 3) {
+    throw new Error(`UNIT-PLACEMENT-INVALID-TITLE: una ${kind} nueva declara su título (${FLAG_NAMES[kind]}-title TEXT, al menos 3 caracteres)`);
+  }
+  const { id, ...rest } = fields;
+  if (id !== undefined && id !== null) {
+    throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: una ${kind} nueva no trae id; Nilo le asigna el número`);
+  }
+  return { ...rest, id: null, title };
+}
+
+function findOrCreate(tree, parent, plural, node, kind, archived) {
   const children = Array.isArray(parent[plural]) ? parent[plural] : (parent[plural] = []);
-  const existing = children.find((entry) => entry.id === node.id);
-  if (existing) {
-    // Un título nuevo sobre un nodo existente sería un renombrado silencioso, y
-    // renombrar la estructura del plan es trabajo de `work:plan:write`.
-    if (node.title && existing.title !== node.title) {
-      throw new Error(`UNIT-PLACEMENT-TITLE-CONFLICT: ${kind} ${node.id} ya se titula "${existing.title}"; `
-        + "renómbrala con work:plan:write en vez de redefinirla al crear una unit");
+  if (node.id !== null) {
+    const existing = children.find((entry) => entry.id === node.id);
+    if (!existing) {
+      const known = children.map((entry) => entry.id).join(", ") || "ninguna";
+      throw new Error(`UNIT-PLACEMENT-NODE-UNKNOWN: ${kind} ${node.id} no existe en ${tree.id} bajo ese padre (existen: ${known}); `
+        + `referencia una existente o declara una nueva con ${FLAG_NAMES[kind]}-title TEXT`);
     }
     return existing;
   }
-  if (!node.title) {
-    throw new Error(`UNIT-PLACEMENT-TITLE-REQUIRED: ${kind} ${node.id} no existe todavía; declara su título con --${kind}-title`);
-  }
-  const created = { id: node.id, title: node.title, status: "READY", [CHILDREN[kind]]: [] };
+  const { id, ...fields } = node;
+  const created = { id: nextNodeNumber(tree, kind, archived), ...fields, status: "READY", [CHILDREN[kind]]: [] };
   children.push(created);
   return created;
 }
 
 /**
  * Inserta la unit en `initiative.json` en la fase, sesión y bloque declarados,
- * creando los nodos que falten. Devuelve el árbol modificado.
+ * creando y numerando los nodos nuevos. Devuelve el nodo de la unit.
  *
- * Reubicar es explícito: una unit que ya cuelga de otro bloque se retira de él
- * antes de insertarla, para que no acabe en dos sitios y el plan siga teniendo
- * una sola respuesta a "dónde vive esta unit".
+ * Una unit nueva (sin `item.id`) recibe aquí su número y su referencia
+ * `<initiative>/U-###`. Una que ya existe conserva su número al reubicarse: se
+ * retira de su bloque antes de insertarla, para que no acabe en dos sitios.
  */
-export function placeUnitInTree(initiative, item, placement) {
-  removeUnitFromTree(initiative, item.id);
-  const phase = findOrCreate(initiative, "phases", placement.phase, "phase");
-  const session = findOrCreate(phase, "sessions", placement.session, "session");
-  const block = findOrCreate(session, "blocks", placement.block, "block");
-  block.units.push({ id: generatedNodeId("NODE", item.id), title: item.goal ?? item.title ?? item.id, status: "READY", work_item_id: item.id });
-  return initiative;
+export function placeUnitInTree(initiative, item, placement, { archived = null } = {}) {
+  initiative.sequences = mergedSequences(initiative, archived);
+  // Los nodos referenciados se resuelven antes de retirar la unit de su bloque:
+  // la poda de nodos vacíos no puede llevarse la fase a la que se reubica.
+  const previous = item.id ? unitNodes(initiative).find((entry) => entry.work_item_id === item.id) ?? null : null;
+  const phase = findOrCreate(initiative, initiative, "phases", placement.phase, "phase", archived);
+  const session = findOrCreate(initiative, phase, "sessions", placement.session, "session", archived);
+  const block = findOrCreate(initiative, session, "blocks", placement.block, "block", archived);
+  const number = isNodeNumber(previous?.id, "unit") ? previous.id
+    : unitNumberOf(item.id, initiative.id) ?? nextNodeNumber(initiative, "unit", archived);
+  // Un número tomado de la unit o de su referencia también consume la secuencia.
+  initiative.sequences.unit = Math.max(initiative.sequences.unit, Number(number.slice(2)) + 1);
+  if (item.id) detachUnit(initiative, item.id);
+  const node = { id: number, title: item.goal ?? item.title ?? item.id, status: "READY", work_item_id: item.id ?? `${initiative.id}/${number}` };
+  block.units.push(node);
+  pruneEmpty(initiative);
+  return node;
 }
 
-/** Quita la unit de cualquier bloque y poda los nodos que queden vacíos. */
-export function removeUnitFromTree(initiative, workItemId) {
-  let removed = false;
+function unitNodes(initiative) {
+  return (initiative.phases ?? []).flatMap((phase) => (phase.sessions ?? []).flatMap((session) => (session.blocks ?? []).flatMap((block) => block.units ?? [])));
+}
+
+function detachUnit(initiative, workItemId) {
+  let removed = null;
+  for (const phase of initiative.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
+    removed ??= (block.units ?? []).find((entry) => entry.work_item_id === workItemId) ?? null;
+    block.units = (block.units ?? []).filter((entry) => entry.work_item_id !== workItemId);
+  }
+  return removed;
+}
+
+function pruneEmpty(initiative) {
   for (const phase of initiative.phases ?? []) {
-    for (const session of phase.sessions ?? []) {
-      for (const block of session.blocks ?? []) {
-        const before = (block.units ?? []).length;
-        block.units = (block.units ?? []).filter((entry) => entry.work_item_id !== workItemId);
-        if (block.units.length !== before) removed = true;
-      }
-      session.blocks = (session.blocks ?? []).filter((block) => block.units.length);
-    }
+    for (const session of phase.sessions ?? []) session.blocks = (session.blocks ?? []).filter((block) => (block.units ?? []).length);
     phase.sessions = (phase.sessions ?? []).filter((session) => session.blocks.length);
   }
   initiative.phases = (initiative.phases ?? []).filter((phase) => phase.sessions.length);
+}
+
+/**
+ * Numera el árbol que escribe `work:plan:write`.
+ *
+ * Un nodo sin id es nuevo y recibe el siguiente número de su nivel. Uno con id
+ * tiene que llevar un número que Nilo ya asignó en esa initiative (está en el
+ * árbol activo): un id inventado por el planner se rechaza, porque el planner
+ * ya no elige ids. Una unit conserva su número; si no lo tiene, lo recibe.
+ */
+export function numberInitiativeTree(incoming, current = null, archived = null) {
+  const assigned = { phase: new Set(), session: new Set(), block: new Set(), unit: new Map() };
+  for (const phase of current?.phases ?? []) {
+    assigned.phase.add(phase.id);
+    for (const session of phase.sessions ?? []) {
+      assigned.session.add(session.id);
+      for (const block of session.blocks ?? []) {
+        assigned.block.add(block.id);
+        for (const unit of block.units ?? []) assigned.unit.set(unit.work_item_id, unit.id);
+      }
+    }
+  }
+  const tree = { ...incoming, sequences: mergedSequences(current, archived) };
+  const seen = { phase: new Set(), session: new Set(), block: new Set(), unit: new Set() };
+  const number = (node, level) => {
+    if (node.id === undefined || node.id === null) return { ...node, id: nextNodeNumber(tree, level, archived), status: node.status ?? "READY" };
+    if (!assigned[level].has(node.id)) {
+      throw new Error(`WORK-PLAN-ID-UNASSIGNED: ${level} ${node.id} no es un número que Nilo haya asignado en ${incoming.id}; `
+        + "quita el id de un nodo nuevo y Nilo lo numera");
+    }
+    if (seen[level].has(node.id)) throw new Error(`WORK-PLAN-ID-DUPLICATE: ${level} ${node.id} aparece dos veces en ${incoming.id}`);
+    seen[level].add(node.id);
+    return { ...node, status: node.status ?? "READY" };
+  };
+  const unitNode = (node) => {
+    const kept = assigned.unit.get(node.work_item_id) ?? unitNumberOf(node.work_item_id, incoming.id);
+    if (node.id !== undefined && node.id !== null && node.id !== kept) {
+      throw new Error(`WORK-PLAN-ID-UNASSIGNED: la unit ${node.work_item_id} tiene el número ${kept ?? "(ninguno)"}, no ${node.id}; omite el id de la unit`);
+    }
+    const id = kept ?? nextNodeNumber(tree, "unit", archived);
+    if (seen.unit.has(id)) throw new Error(`WORK-PLAN-ID-DUPLICATE: unit ${id} aparece dos veces en ${incoming.id}`);
+    seen.unit.add(id);
+    return { ...node, id, status: node.status ?? "READY" };
+  };
+  tree.phases = (incoming.phases ?? []).map((phase) => {
+    const numbered = number(phase, "phase");
+    return { ...numbered, sessions: (phase.sessions ?? []).map((session) => {
+      const numberedSession = number(session, "session");
+      return { ...numberedSession, blocks: (session.blocks ?? []).map((block) => ({ ...number(block, "block"),
+        units: (block.units ?? []).map(unitNode) })) };
+    }) };
+  });
+  return tree;
+}
+
+/** El número de unit de una referencia `<initiative>/U-###` de esa initiative, o `null`. */
+function unitNumberOf(ref, initiativeId) {
+  if (typeof ref !== "string" || !ref.startsWith(`${initiativeId}/`)) return null;
+  const number = ref.slice(initiativeId.length + 1);
+  return isNodeNumber(number, "unit") ? number : null;
+}
+
+/** Quita la unit de cualquier bloque, poda los nodos que queden vacíos y devuelve su nodo. */
+export function removeUnitFromTree(initiative, workItemId) {
+  const removed = detachUnit(initiative, workItemId);
+  pruneEmpty(initiative);
   return removed;
 }
 
@@ -150,6 +320,13 @@ export async function readInitiativeTree(root, initiativeId) {
   const path = join(harnessPaths(root).queue, initiativeId, "initiative.json");
   if (!(await exists(path))) return null;
   return { path, tree: JSON.parse(await readFile(path, "utf8")) };
+}
+
+/** El árbol archivado de la initiative (`history/<id>/initiative.json`), o `null`. */
+export async function readArchivedTree(root, initiativeId) {
+  const path = join(harnessPaths(root).work, "history", initiativeId, "initiative.json");
+  if (!(await exists(path))) return null;
+  return JSON.parse(await readFile(path, "utf8"));
 }
 
 export async function writeInitiativeTree(path, tree) {
@@ -195,11 +372,11 @@ export async function reviewUnitPlacement(root, initiativeId, workItemId) {
  * regla absoluta no sea una pared es que diga como pasarla.
  */
 export function requiredPlacementError(initiativeId = null) {
-  const initiative = initiativeId ?? "INITIATIVE-ID";
+  const initiative = initiativeId ?? "INITIATIVE";
   return "UNIT-PLACEMENT-REQUIRED: toda unit vive en una posicion del arbol y esa posicion se declara al crearla. "
-    + `Anade: --initiative ${initiative} --phase PHASE-ID --phase-title TEXT --session SESSION-ID `
-    + "--session-title TEXT --block BLOCK-ID --block-title TEXT. "
-    + "Los nodos que falten se crean con su titulo; los que existan se reutilizan por id.";
+    + `Anade: --initiative ${initiative} y, por nivel, el numero de un nodo existente (--phase P-000 --session S-000 --block B-000) `
+    + "o un nodo nuevo con su titulo (--phase-title TEXT --session-title TEXT --block-title TEXT). "
+    + "Nilo numera los nodos nuevos y la unit.";
 }
 
 /**
@@ -212,8 +389,8 @@ export function requiredPlacementError(initiativeId = null) {
 export function placementWarning(review) {
   if (review.ok) return null;
   return `UNIT-PLACEMENT-REQUIRED (${review.code}): ${review.reason}. `
-    + "Ubicala con work:place --id UNIT --initiative ID --phase ID --phase-title TEXT "
-    + "--session ID --session-title TEXT --block BLOCK-ID --block-title TEXT --apply. "
+    + "Ubicala con work:place --id UNIT --initiative INITIATIVE, por nivel el numero de un nodo existente "
+    + "(--phase P-000 --session S-000 --block B-000) o uno nuevo con su titulo (--phase-title TEXT --session-title TEXT --block-title TEXT), y --apply. "
     + "close rechaza una unit sin ubicar.";
 }
 

@@ -1,4 +1,4 @@
-import { UPPER_ID } from "#core/json";
+import { UNIT_REF, UPPER_ID, describePattern } from "#core/json";
 import { scopedRelativePath } from "#core/paths";
 
 /**
@@ -352,8 +352,8 @@ export function reviewCodeUnit(value) {
   const root = objectAt(value, "", errors);
   if (!root) return { ok: false, errors, unit: null };
 
-  const id = typeof root.id === "string" && UPPER_ID.test(root.id.trim()) ? root.id.trim() : null;
-  if (!id) errors.push("id debe seguir el formato de unit: mayúsculas, dígitos, punto, guion o guion bajo (3-80)");
+  const id = typeof root.id === "string" && UNIT_REF.test(root.id.trim()) ? root.id.trim() : null;
+  if (!id) errors.push(`id debe ser la referencia de la unit (${describePattern(UNIT_REF)})`);
   const title = textAt(root.title, "title", 8, errors);
 
   const objective = objectAt(root.objective, "objective", errors) ?? {};

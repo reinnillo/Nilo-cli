@@ -57,11 +57,11 @@ test("work:add registra la initiative y los gates detectan directorios huérfano
 
 test("estado del padre se deriva de sus hijos y persiste sólo en la unit", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeAuthorizedWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "fixture", title: "Entrega de autenticación", status: "READY", phases: [{ id: "PHASE-ONE", title: "Entrega de autenticación", status: "READY", sessions: [{ id: "SESSION-ONE", title: "Implementación", status: "READY", blocks: [{ id: "BLOCK-ONE", title: "Tokens", status: "READY", units: [
-    { id: "NODE-ONE", title: "Primera unit", status: "READY", work_item_id: "UNIT-ONE" },
-    { id: "NODE-TWO", title: "Segunda unit", status: "READY", work_item_id: "UNIT-TWO" },
+  await writeAuthorizedWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "fixture", title: "Entrega de autenticación", status: "READY", phases: [{ title: "Entrega de autenticación", status: "READY", sessions: [{ title: "Implementación", status: "READY", blocks: [{ title: "Tokens", status: "READY", units: [
+    { title: "Primera unit", status: "READY", work_item_id: "UNIT-ONE" },
+    { title: "Segunda unit", status: "READY", work_item_id: "UNIT-TWO" },
   ] }] }] }] }] } });
-  let plan = await setHierarchicalStatus({ project: data.root, id: "NODE-ONE", status: "ACTIVE" });
+  let plan = await setHierarchicalStatus({ project: data.root, id: "UNIT-ONE", status: "ACTIVE" });
   assert.equal(plan.initiatives[0].status, "ACTIVE");
   plan = await setHierarchicalStatus({ project: data.root, id: "UNIT-TWO", status: "BLOCKED" });
   assert.equal(plan.initiatives[0].status, "BLOCKED");
@@ -85,7 +85,7 @@ test("reconciliation recovers only verifiable hierarchy and is idempotent", asyn
   assert.ok(repaired.actions.some((action) => action.action === "recover-units"));
   assert.equal((await verifyWorkTree({ project: data.root })).units, 2);
   const tree = JSON.parse(await readFile(join(work, "queue", "fixture", "initiative.json"), "utf8"));
-  assert.equal(tree.phases[0].id, "fixture-RECOVERY-PHASE");
+  assert.equal(tree.phases[0].id, "P-000");
   assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["fixture"]);
   assert.deepEqual((await reconcileWorkTree({ project: data.root })).actions, []);
 });
@@ -136,37 +136,30 @@ test("history only satisfies dependencies for readable terminal units", async (t
   await assert.rejects(generateWorkIndex(data.root), /depends_on huérfano: UNIT-TWO -> UNIT-GHOST/);
 });
 
-// Fase, sesión y bloque son únicos dentro de su initiative: dos initiatives con
-// los mismos ids de nodo conviven en el índice, y el brief de una unit ve sólo
-// a los hermanos del bloque que la contiene.
-test("dos initiatives con los mismos ids de fase, sesión y bloque conviven en el índice y en los briefs", async (t) => {
+// Fase, sesión y bloque se numeran por initiative: dos initiatives tienen su
+// P-000/S-000/B-000 y conviven en el índice, y el brief de una unit ve sólo a
+// los hermanos del bloque que la contiene.
+test("dos initiatives con los mismos números de fase, sesión y bloque conviven en el índice y en los briefs", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const { roleBrief } = await import("#agents/briefs");
   const base = { project: data.root, risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
-  const node = (session, block) => ({ phase: "P-X", phaseTitle: "Fase compartida", session, sessionTitle: `Sesión ${session}`, block, blockTitle: `Bloque ${block}` });
-  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-A", goal: "Primera unit del bloque de la initiative uno", initiativeId: "init-uno", ...node("S-X", "B-X") });
-  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-B", goal: "Segunda unit del bloque de la initiative uno", initiativeId: "init-uno", ...node("S-X", "B-X") });
-  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-C", goal: "Unit de otro bloque homónimo en la initiative uno", initiativeId: "init-uno", ...node("S-Y", "B-X") });
-  await addAuthorizedWorkItem({ ...base, id: "UNIT-DOS-A", goal: "Unit del bloque homónimo de la initiative dos", initiativeId: "init-dos", ...node("S-X", "B-X") });
+  const nuevo = { phaseTitle: "Fase compartida", sessionTitle: "Sesión inicial", blockTitle: "Bloque inicial" };
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-A", goal: "Primera unit del bloque de la initiative uno", initiativeId: "init-uno", ...nuevo });
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-B", goal: "Segunda unit del bloque de la initiative uno", initiativeId: "init-uno", phase: "P-000", session: "S-000", block: "B-000" });
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-C", goal: "Unit de otra sesión en la initiative uno", initiativeId: "init-uno", phase: "P-000", sessionTitle: "Otra sesión", blockTitle: "Otro bloque" });
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-DOS-A", goal: "Unit del primer bloque de la initiative dos", initiativeId: "init-dos", ...nuevo });
 
   const brief = await roleBrief({ project: data.root, role: "planner", id: "UNIT-UNO-A" });
   assert.deepEqual(brief.related_units.map((unit) => unit.id), ["UNIT-UNO-B"]);
-  assert.deepEqual(brief.position.session, { id: "S-X", title: "Sesión S-X" });
-
-  // Un bloque homónimo bajo otra sesión de la misma initiative no es un nodo
-  // aparte en el estándar (los ids son únicos por initiative); se retira antes
-  // de indexar para medir sólo lo que distingue a las initiatives.
-  const { removeUnitFromTree, readInitiativeTree, writeInitiativeTree } = await import("#work/unit-placement");
-  const uno = await readInitiativeTree(data.root, "init-uno");
-  removeUnitFromTree(uno.tree, "UNIT-UNO-C");
-  await writeInitiativeTree(uno.path, uno.tree);
-  await rm((await getWorkItem(data.root, "UNIT-UNO-C")).path);
+  assert.deepEqual(brief.position.session, { id: "S-000", title: "Sesión inicial" });
+  assert.equal((await roleBrief({ project: data.root, role: "planner", id: "UNIT-UNO-C" })).position.block.id, "B-001");
 
   const index = await generateWorkIndex(data.root);
-  assert.equal(index.sessions["init-uno/S-X"].phase_id, "P-X");
-  assert.equal(index.sessions["init-dos/S-X"].initiative_id, "init-dos");
-  assert.deepEqual(index.blocks["init-uno/B-X"].unit_ids, ["UNIT-UNO-A", "UNIT-UNO-B"]);
-  assert.deepEqual(index.blocks["init-dos/B-X"].unit_ids, ["UNIT-DOS-A"]);
+  assert.equal(index.sessions["init-uno/S-000"].phase_id, "P-000");
+  assert.equal(index.sessions["init-dos/S-000"].initiative_id, "init-dos");
+  assert.deepEqual(index.blocks["init-uno/B-000"].unit_ids, ["UNIT-UNO-A", "UNIT-UNO-B"]);
+  assert.deepEqual(index.blocks["init-uno/B-001"].unit_ids, ["UNIT-UNO-C"]);
+  assert.deepEqual(index.blocks["init-dos/B-000"].unit_ids, ["UNIT-DOS-A"]);
   assert.equal((await verifyWorkTree({ project: data.root })).ok, true);
 });
 

@@ -230,11 +230,11 @@ test("el planner recibe la jerarquia y las dependencias de su initiative como pr
   const projection = delegation.planning_projection;
   assert.equal(projection.read_only, true);
   assert.equal(projection.initiative_id, "fixture");
-  assert.deepEqual(projection.tree.map((phase) => phase.id), ["FIXTURE-EJECUCION"]);
+  assert.deepEqual(projection.tree.map((phase) => phase.id), ["P-000"]);
   assert.deepEqual([...projection.tree[0].sessions[0].blocks[0].units].sort(), ["PLAN-BASE", "PLAN-NEXT"]);
   const next = projection.units.find((unit) => unit.id === "PLAN-NEXT");
   assert.deepEqual(next.depends_on, ["PLAN-BASE"]);
-  assert.deepEqual(next.placement, { phase: "FIXTURE-EJECUCION", session: "FIXTURE-TRAMO", block: "FIXTURE-BLOQUE" });
+  assert.deepEqual(next.placement, { phase: "P-000", session: "S-000", block: "B-000" });
   assert.equal(next.route, "control");
   assert.equal(projection.units.find((unit) => unit.id === "PLAN-BASE").route, "execution");
   assert.deepEqual(projection.derived_views.map((view) => [view.path, view.editable]),
@@ -252,7 +252,7 @@ test("el arnes rechaza una unit sin ubicacion, con dependencia ausente o sin per
   const data = await fixture(); t.after(data.cleanup);
   // (a) sin los cuatro niveles.
   await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-PLACE"), placed: false }), /UNIT-PLACEMENT-REQUIRED/);
-  await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-PLACE"), initiativeId: "fixture", phase: "FIXTURE-EJECUCION", phaseTitle: "Ejecucion" }), /UNIT-PLACEMENT-INCOMPLETE/);
+  await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-PLACE"), initiativeId: "fixture", phase: "P-000" }), /UNIT-PLACEMENT-INCOMPLETE/);
   // (b) dependencia inexistente.
   await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-DEP"), dependsOn: ["NO-EXISTE"] }), /inexistente/);
   // (c) perfil sin senal requerida.

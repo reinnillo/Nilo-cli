@@ -32,7 +32,7 @@ async function fixture(name) {
 }
 
 const codeUnit = () => ({
-  id: "UNIT-HELPER-RUTAS", title: "Anadir el helper de rutas",
+  title: "Anadir el helper de rutas",
   objective: { outcome: "El helper normaliza las rutas del proyecto", non_goals: ["Tocar el CLI"] },
   scope: { read_paths: ["src/**"], write_paths: ["src/paths.mjs", "test/paths.test.mjs"], forbidden_paths: [], max_files_changed: 2 },
   contract: { inputs: ["Una ruta como texto"], outputs: ["Una funcion normalizar exportada"], invariants: ["No cambia la firma publica"], edge_cases: ["Ruta vacia"] },
@@ -41,9 +41,8 @@ const codeUnit = () => ({
 });
 
 const specDeCodigo = (overrides = {}) => ({
-  id: "UNIT-HELPER-RUTAS", goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
-  placement: { initiative: CONTEXT, phase: "FASE-HELPERS", phase_title: "Helpers compartidos", session: "TRAMO-RUTAS",
-    session_title: "Rutas", block: "BLOQUE-NORMALIZAR", block_title: "Normalizar rutas" },
+  goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
+  placement: { initiative: CONTEXT, phase: { title: "Helpers compartidos" }, session: { title: "Rutas" }, block: { title: "Normalizar rutas" } },
   execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
     justification: "Cambio acotado a un módulo con aceptación por comando" },
   code_unit: codeUnit(),
@@ -60,17 +59,26 @@ test("una unit de código sale en un solo intento: alcance, aceptación, tests y
   assert.equal(item.assigned_role, "developer");
   assert.equal(item.execution_profile.route, "execution");
   assert.equal(item.placement_review.ok, true);
+  // Nilo asigna la referencia y la devuelve con la ruta del fichero.
+  assert.equal(item.id, `${CONTEXT}/U-000`);
+  assert.equal(item.code_unit.id, item.id);
+  assert.match(item.path, /^\.Nilo\/work\/queue\/normalizacion-rutas\/units\//);
+  // La siguiente referencia los nodos existentes por su número (también con las claves planas de flags).
+  const second = await addWorkItemFromSpec({ project: data.root, ...data.identity,
+    spec: specDeCodigo({ goal: "Documentar el helper de rutas en la guía compartida", placement: undefined, initiative: CONTEXT, phase: "P-000", session: "S-000", block_title: "Guía de rutas" }) });
+  assert.equal(second.id, `${CONTEXT}/U-001`);
+  assert.equal(second.placement_review.placement.block.id, "B-001");
 });
 
 test("un fichero con cinco errores los devuelve los cinco, con su campo y un ejemplo", async (t) => {
   const data = await fixture("cinco-errores"); t.after(data.cleanup);
   const spec = { id: "unit-rutas", goal: "corto", kind: "general", risk: "extremo", deliverable: "video",
-    placement: { initiative: CONTEXT, phase: "FASE-HELPERS", phase_title: "Helpers", session: "TRAMO-RUTAS", session_title: "Rutas" } };
+    placement: { initiative: CONTEXT, phase: { title: "Helpers" }, session: { title: "Rutas" } } };
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, source: "unit.json", ...data.identity }), (error) => {
     assert.equal(error.code, "WORK-ADD-INVALID");
     assert.deepEqual(error.errors.map((entry) => entry.field).sort(), ["deliverable", "goal", "id", "placement.block", "risk"]);
     assert.match(error.message, /^WORK-ADD-INVALID: 5 error\(es\) en unit\.json; no se escribió nada/);
-    assert.match(error.message, /- id: .*\(ejemplo: "UNIT-HELPER-RUTAS"\)/);
+    assert.match(error.message, /- id: Nilo asigna la referencia de la unit \(normalizacion-rutas\/U-000\); quita id del fichero/);
     return true;
   });
   assert.deepEqual(await listWorkItems(data.root), []);
@@ -85,7 +93,7 @@ test("lo que repite el code_unit tiene que coincidir con él", async (t) => {
   });
   // Repetido y coincidente, se acepta.
   const coincide = specDeCodigo({ write_set: ["test/paths.test.mjs", "src/paths.mjs"], tests: ["node --test test/paths.test.mjs"] });
-  assert.equal((await addWorkItemFromSpec({ project: data.root, spec: coincide, ...data.identity })).id, "UNIT-HELPER-RUTAS");
+  assert.equal((await addWorkItemFromSpec({ project: data.root, spec: coincide, ...data.identity })).id, `${CONTEXT}/U-000`);
 });
 
 test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación", async (t) => {
@@ -96,8 +104,17 @@ test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación",
   assert.deepEqual(await listWorkItems(data.root), []);
   await assert.rejects(readFile(join(harnessPaths(data.root).queue, CONTEXT, "initiative.json")), /ENOENT/);
   // Un nodo nuevo sin título también se caza en el ensayo, sin escribir nada.
-  const sinTitulo = specDeCodigo({ placement: { ...specDeCodigo().placement, block_title: undefined } });
-  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: sinTitulo, dryRun: true, ...data.identity }), /UNIT-PLACEMENT-TITLE-REQUIRED/);
+  const sinTitulo = specDeCodigo({ placement: { ...specDeCodigo().placement, block: {} } });
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: sinTitulo, dryRun: true, ...data.identity }), /placement\.block\.title/);
+  // Y un número que la initiative no tiene, también.
+  const inventado = specDeCodigo({ placement: { initiative: CONTEXT, phase: "P-003", session: "S-000", block: "B-000" } });
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: inventado, dryRun: true, ...data.identity }), /UNIT-PLACEMENT-NODE-UNKNOWN/);
+  // El ensayo dice qué referencia y qué nodos recibiría.
+  assert.equal(ensayo.id, `${CONTEXT}/U-000`);
+  assert.equal(ensayo.placement.phase.id, "P-000");
+  // Un code_unit con id se rechaza: la referencia es de Nilo.
+  const conId = specDeCodigo({ code_unit: { ...codeUnit(), id: "UNIT-ELEGIDA" } });
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: conId, dryRun: true, ...data.identity }), /code_unit\.id: es la referencia de la unit/);
 });
 
 test("la CLI lee la unit y su code_unit de ficheros del proyecto, y el error sale estructurado", async (t) => {
@@ -110,7 +127,7 @@ test("la CLI lee la unit y su code_unit de ficheros del proyecto, y el error sal
   const original = console.log;
   console.log = (value) => { salida += value; };
   try { await runCli(["work:add", "--from", "unit.json", ...flags]); } finally { console.log = original; }
-  assert.equal(JSON.parse(salida).id, "UNIT-HELPER-RUTAS");
+  assert.equal(JSON.parse(salida).id, `${CONTEXT}/U-000`);
 
   await writeFile(join(data.root, "mala.json"), JSON.stringify({ id: "UNIT-OTRA", kind: "code" }), "utf8");
   const result = spawnSync(process.execPath, [CLI, "work:add", "--from", "mala.json", ...flags, "--json-errors"], { encoding: "utf8" });

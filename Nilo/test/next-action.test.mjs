@@ -284,14 +284,12 @@ const CONTENIDO = {
 const TEXTOS = { goal: "Registrar la primera unit del proyecto", objective: "Planificar la primera unit del proyecto",
   "skill-reason": "La planificación no necesita capability adicional", "phase-title": "Fase inicial", "session-title": "Tramo inicial",
   "block-title": "Bloque inicial" };
-const IDS = { id: "UNIT-PRIMERA", phase: "FASE-N1", session: "TRAMO-N1", block: "BLOQUE-N1" };
 
 function rellenar(command) {
   const tokens = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]).slice(1);
   return tokens.map((token, index) => {
     const flag = tokens[index - 1]?.replace(/^--/, "");
     if (token === "TEXT") return TEXTOS[flag];
-    if (token === "ID") return IDS[flag];
     if (token === "PATH" && flag === "from") return "primera-unit.json";
     return CONTENIDO[token] ?? token;
   });
@@ -315,9 +313,9 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Vacio" }));
   const root = await resolveProject(created);
   // Lo que escribe quien planifica: la unit en un fichero (W1).
-  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ id: IDS.id, goal: TEXTOS.goal, kind: "general",
-    placement: { initiative: CONTENIDO.INITIATIVE, phase: IDS.phase, phase_title: TEXTOS["phase-title"], session: IDS.session,
-      session_title: TEXTOS["session-title"], block: IDS.block, block_title: TEXTOS["block-title"] } }), "utf8");
+  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general",
+    placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], session_title: TEXTOS["session-title"],
+      block_title: TEXTOS["block-title"] } }), "utf8");
 
   const ejecutados = [];
   for (let paso = 0; paso < 6; paso += 1) {
@@ -332,7 +330,7 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
     await cli([...args, "--project", root]);
   }
   assert.deepEqual(ejecutados, ["session:start", "claim:planning", "delegation:add", "work:add"]);
-  assert.equal((await getWorkItem(root, "UNIT-PRIMERA")).item.status, "READY");
+  assert.equal((await getWorkItem(root, "iniciativa-n1/U-000")).item.status, "READY");
 });
 
 // #67: una sesión ligada a una unit también delega planificación, así que next
@@ -344,9 +342,9 @@ test("con sólo una sesión ligada a una unit, next delega la planificación des
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Ligada" }));
   const root = await resolveProject(created);
-  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ id: IDS.id, goal: TEXTOS.goal, kind: "general",
-    placement: { initiative: CONTENIDO.INITIATIVE, phase: IDS.phase, phase_title: TEXTOS["phase-title"], session: IDS.session,
-      session_title: TEXTOS["session-title"], block: IDS.block, block_title: TEXTOS["block-title"] } }), "utf8");
+  await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general",
+    placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], session_title: TEXTOS["session-title"],
+      block_title: TEXTOS["block-title"] } }), "utf8");
   // La sesión quedó ligada a una unit que ya se cerró.
   const session = await startAgentSession({ project: root, provider: "codex", sessionId: "SESION-LIGADA", supportsSubagents: true });
   const sessionPath = join(harnessPaths(root).runtime, "agents", "sessions", `${session.session_id}.json`);
@@ -363,7 +361,7 @@ test("con sólo una sesión ligada a una unit, next delega la planificación des
     await cli([...args, "--project", root]);
   }
   assert.deepEqual(ejecutados, ["claim:planning", "delegation:add", "work:add"]);
-  assert.equal((await getWorkItem(root, "UNIT-PRIMERA")).item.status, "READY");
+  assert.equal((await getWorkItem(root, "iniciativa-n1/U-000")).item.status, "READY");
 });
 
 test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y escribe el claim vivo", async (t) => {

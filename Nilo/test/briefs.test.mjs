@@ -97,7 +97,7 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   const data = await proyecto(); t.after(data.cleanup);
 
   const planner = await roleBrief({ project: data.root, role: "planner", id: UNIT });
-  assert.equal(planner.position.block.id, "FIXTURE-BLOQUE");
+  assert.equal(planner.position.block.id, "B-000");
   assert.equal(planner.role_prompt, ".Nilo/prompts/planner.md", "el brief nombra el prompt del rol");
   assert.deepEqual(planner.candidate_paths.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", dependents: 2 });
   assertAcotado(planner);

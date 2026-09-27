@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { LOWER_ID, UPPER_ID, assertString } from "#core/json";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addWorkItemAsPlanner } from "./support/planning.mjs";
 
 /**
  * "debe ser texto no vacío" para un goal de 11 caracteres, o "formato
@@ -25,7 +25,7 @@ test("un texto vacío, corto o con otro formato dice qué mínimo o qué formato
   assert.equal(assertString("UNIT-001", "id", { pattern: UPPER_ID }), "UNIT-001");
 });
 
-test("work:add responde con el mínimo del goal y el formato del id", async (t) => {
+test("work:add responde con el mínimo del goal y rechaza un id elegido por el planner", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-mensajes-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "mensajes");
@@ -35,8 +35,8 @@ test("work:add responde con el mínimo del goal y el formato del id", async (t) 
   const base = { project: root, risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] };
   await assert.rejects(addAuthorizedWorkItem({ ...base, id: "UNIT-CORTA", goal: "Once letras" }),
     /work-item\.goal necesita al menos 12 caracteres \(tiene 11\)/);
-  await assert.rejects(addAuthorizedWorkItem({ ...base, id: "U1", goal: "Un objetivo con longitud suficiente" }),
-    /work-item\.id tiene formato inválido: U1 \(esperado: MAYÚSCULAS/);
+  await assert.rejects(addWorkItemAsPlanner({ ...base, id: "U1", goal: "Un objetivo con longitud suficiente", initiativeId: "mensajes",
+    phaseTitle: "Fase", sessionTitle: "Sesión", blockTitle: "Bloque" }), /WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit \(mensajes\/U-000\); quita --id/);
 });
 
 // Cada patrón que se pasa a assertString tiene que llegar con su descripción:

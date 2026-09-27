@@ -1,22 +1,28 @@
 import { mkdir, readFile, writeFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { INITIATIVE_ID, UPPER_ID, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
+import { NODE_LEVELS, isNodeNumber, mergedSequences, nextNodeNumber, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
 
-const ID = UPPER_ID;
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
 const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
 function validateNode(value, kind, items) {
   const node = assertObject(value, `work-plan.${kind}`);
-  assertString(node.id, `work-plan.${kind}.id`, { pattern: kind === "initiative" ? INITIATIVE_ID : ID }); assertString(node.title, `work-plan.${kind}.title`, { min: 3 });
+  if (kind === "initiative") assertString(node.id, "work-plan.initiative.id", { pattern: INITIATIVE_ID });
+  else if (!isNodeNumber(node.id, kind)) {
+    // Un árbol anterior a 7.0.0 nombra sus nodos a mano; el upgrade los numera.
+    throw new Error(`WORK-TREE-UNNUMBERED: ${kind} ${JSON.stringify(node.id)} no es un número asignado por Nilo (${NODE_LEVELS[kind]}-000); `
+      + "un árbol anterior a 7.0.0 se renumera con nilo upgrade --apply");
+  }
+  assertString(node.title, `work-plan.${kind}.title`, { min: 3 });
   if (!STATUSES.has(node.status)) throw new Error(`work-plan.${kind}.status desconocido: ${node.status}`);
   if (kind === "unit") {
-    assertString(node.work_item_id, "work-plan.unit.work_item_id", { pattern: ID });
+    assertString(node.work_item_id, "work-plan.unit.work_item_id", { pattern: UNIT_REF });
     if (!items.has(node.work_item_id)) throw new Error(`work-plan.unit referencia una unit inexistente: ${node.work_item_id}`);
     return { ...node, status: unitStatus(items.get(node.work_item_id).status) };
   }
@@ -24,6 +30,13 @@ function validateNode(value, kind, items) {
   const plural = `${child}s`; if (!Array.isArray(node[plural]) || !node[plural].length) throw new Error(`work-plan.${kind}.${plural} debe tener hijos`);
   const children = node[plural].map((x) => validateNode(x, child, items));
   if (new Set(children.map((x) => x.id)).size !== children.length) throw new Error(`work-plan.${kind}.${plural} contiene ids duplicados`);
+  // Los números son únicos en toda la initiative, no sólo entre hermanos.
+  if (kind === "initiative") {
+    const numbers = [];
+    for (const phase of children) { numbers.push(phase.id); for (const session of phase.sessions) { numbers.push(session.id); for (const block of session.blocks) { numbers.push(block.id); numbers.push(...block.units.map((unit) => unit.id)); } } }
+    const repeated = numbers.filter((id, index) => numbers.indexOf(id) !== index);
+    if (repeated.length) throw new Error(`work-plan.initiative ${node.id} repite números: ${[...new Set(repeated)].join(", ")}`);
+  }
   return { ...node, status: derive(children), [plural]: children };
 }
 
@@ -96,7 +109,11 @@ async function hierarchyRows(paths, items) {
   if (await exists(paths.legacyWorkPlan)) {
     const legacy = assertObject(JSON.parse(await readFile(paths.legacyWorkPlan, "utf8")), "work-plan legado");
     if (legacy.schema_version !== "1.0.0" || !Array.isArray(legacy.phases)) throw new Error("work-plan legado inválido");
-    const converted = validateWorkPlan({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: legacy.phases.length ? [{ id: "LEGACY-INITIATIVE", title: "Iniciativa migrada", status: "READY", phases: legacy.phases }] : [] }, items);
+    // Sus nodos llevan ids elegidos a mano: se leen numerados, como los deja el upgrade.
+    const strip = (nodes, depth) => nodes.map(({ id, ...node }) => depth === 3 ? node
+      : { ...node, [["sessions", "blocks", "units"][depth]]: strip(node[["sessions", "blocks", "units"][depth]] ?? [], depth + 1) });
+    const initiative = { id: "LEGACY-INITIATIVE", title: "Iniciativa migrada", status: "READY", phases: strip(legacy.phases, 0) };
+    const converted = validateWorkPlan({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: legacy.phases.length ? [numberInitiativeTree(initiative)] : [] }, items);
     return rows(converted);
   }
   return [];
@@ -112,7 +129,7 @@ async function archivedTerminalIds(paths) {
     for (const name of (await readdir(units)).filter((entry) => entry.endsWith(".json"))) {
       try {
         const item = JSON.parse(await readFile(join(units, name), "utf8"));
-        if (ID.test(item?.id ?? "") && item.status === "DONE") ids.add(item.id);
+        if (UNIT_REF.test(item?.id ?? "") && item.status === "DONE") ids.add(item.id);
       } catch { /* un archivo histórico ilegible no concede una dependencia */ }
     }
   }
@@ -241,9 +258,10 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
 
 const RECOVERY_TITLES = Object.freeze({ phase: "Recuperación pendiente de reclasificación", session: "Recuperación pendiente de reclasificación", block: "Recuperación pendiente de reclasificación" });
 
-function recoveryBranch(initiativeId, items) {
-  const phase = `${initiativeId}-RECOVERY-PHASE`; const session = `${initiativeId}-RECOVERY-SESSION`; const block = `${initiativeId}-RECOVERY-BLOCK`;
-  const units = items.map((item) => ({ id: `NODE-${item.id}`, title: item.goal ?? item.id, status: unitStatus(item.status ?? "READY"), work_item_id: item.id }));
+function recoveryBranch(tree, items, archived = null) {
+  tree.sequences = mergedSequences(tree, archived);
+  const phase = nextNodeNumber(tree, "phase", archived); const session = nextNodeNumber(tree, "session", archived); const block = nextNodeNumber(tree, "block", archived);
+  const units = items.map((item) => ({ id: nextNodeNumber(tree, "unit", archived), title: item.goal ?? item.id, status: unitStatus(item.status ?? "READY"), work_item_id: item.id }));
   return { id: phase, title: RECOVERY_TITLES.phase, status: derive([{ status: derive([{ status: derive(units) }]) }]), sessions: [{ id: session, title: RECOVERY_TITLES.session, status: derive([{ status: derive(units) }]), blocks: [{ id: block, title: RECOVERY_TITLES.block, status: derive(units), units }] }] };
 }
 
@@ -278,7 +296,7 @@ async function readableQueueUnits(root) {
   for (const file of await unitFiles(root)) {
     try {
       const item = JSON.parse(await readFile(file.path, "utf8"));
-      if (!ID.test(item?.id ?? "")) throw new Error("id ausente o inválido");
+      if (!UNIT_REF.test(item?.id ?? "")) throw new Error("id ausente o inválido");
       entries.push({ ...file, item });
     } catch (error) { diagnostics.push(`WORK-QUEUE-INVALID-JSON: ${file.path}: ${error.message}`); }
   }
@@ -316,10 +334,14 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   const actions = [];
   for (const id of directories) {
     const items = byInitiative.get(id) ?? []; let tree = trees.get(id);
-    if (!tree) { tree = { id, title: `Iniciativa ${id}`, status: "READY", phases: [] }; actions.push({ action: "create-tree", initiative_id: id }); }
+    if (!tree) {
+      const archived = await readArchivedTree(root, id).catch(() => null);
+      tree = { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: mergedSequences(archived), phases: [] };
+      actions.push({ action: "create-tree", initiative_id: id });
+    }
     const present = treeReferences(tree);
     const missing = items.filter((item) => !present.has(item.id));
-    if (missing.length) { tree.phases = [...(tree.phases ?? []), recoveryBranch(id, missing)]; actions.push({ action: "recover-units", initiative_id: id, units: missing.map((item) => item.id) }); }
+    if (missing.length) { tree.phases = [...(tree.phases ?? []), recoveryBranch(tree, missing, await readArchivedTree(root, id).catch(() => null))]; actions.push({ action: "recover-units", initiative_id: id, units: missing.map((item) => item.id) }); }
     normalizeTreeStatus(tree, new Map(items.map((item) => [item.id, item]))); trees.set(id, tree);
   }
   const expectedManifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories };
@@ -368,6 +390,9 @@ function filteredTree(tree, ids) {
 
 function mergeArchivedTree(existing, incoming) {
   const output = existing ? JSON.parse(JSON.stringify(existing)) : { ...incoming, phases: [] };
+  // El archivo guarda también las secuencias: una initiative archivada entera y
+  // reabierta sigue numerando donde se quedó.
+  output.sequences = mergedSequences(existing, incoming);
   for (const phase of incoming.phases ?? []) {
     let targetPhase = (output.phases ?? []).find((candidate) => candidate.id === phase.id);
     if (!targetPhase) { output.phases.push(phase); continue; }
@@ -471,7 +496,14 @@ export async function readWorkPlan(project = ".") {
 export async function writeWorkPlan({ project = ".", plan, agentId, claimId, delegationId, planningContext }) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
   await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: null });
-  const normalized = validateWorkPlan(plan, await listWorkItems(root));
+  // Nilo numera los nodos nuevos y rechaza un id que no asignó (7.0.0).
+  const numbered = { ...assertObject(plan, "work-plan"), initiatives: [] };
+  for (const initiative of Array.isArray(plan.initiatives) ? plan.initiatives : []) {
+    assertObject(initiative, "work-plan.initiative");
+    const current = await readFile(join(paths.work, "queue", String(initiative.id), "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
+    numbered.initiatives.push(numberInitiativeTree(initiative, current, await readArchivedTree(root, initiative.id).catch(() => null)));
+  }
+  const normalized = validateWorkPlan(numbered, await listWorkItems(root));
   const locations = await unitLocations(root);
   for (const row of rows(normalized)) {
     if (locations.get(row.unit.work_item_id)?.initiative_id !== row.initiative.id) {
