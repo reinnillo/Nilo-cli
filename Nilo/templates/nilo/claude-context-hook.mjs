@@ -49,7 +49,7 @@ function runNilo(args, cwd) {
  * entrara, el estado "cambiaría" en cada turno y el hook volvería a reinyectar
  * lo mismo. La acción de contexto sí entra: cruzar un umbral es un cambio.
  */
-const VOLATILE_KEYS = new Set(["generated_at", "estimated_pct", "expires_in_seconds", "renewed_while_waiting_for_owner"]);
+const VOLATILE_KEYS = new Set(["generated_at", "used_pct", "used_tokens", "expires_in_seconds", "renewed_while_waiting_for_owner"]);
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);
@@ -116,8 +116,8 @@ const full = [
   "Estado real del proyecto segun Nilo, recalculado ahora. Si tu contexto o el",
   "resumen de una compactacion dicen otra cosa, manda este payload. Ejecuta el",
   "comando de `next` en vez de inferir el siguiente paso de la documentacion.",
-  "Politica de sesion: entrega el trabajo por HANDOFF antes de compactar; prepara el relevo al 30% del",
-  "contexto y releva al 50%. En los turnos siguientes solo recibes el estado cuando cambia.",
+  "Politica de sesion: `session` mide tu contexto real y su `action` dice cuando preparar el relevo y",
+  "cuando relevar; no trabajes hasta la compactacion. En los turnos siguientes solo recibes el estado cuando cambia.",
   state,
   "</nilo-estado-autoritativo>",
 ].join("\n");

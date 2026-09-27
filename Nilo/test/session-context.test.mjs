@@ -73,7 +73,9 @@ test("la statusline guarda la ventana y el uso reales y el hook los lleva a next
   await writeFile(transcript, `${line({ type: "user", message: { content: "x".repeat(4_000_000) } })}\n`, "utf8");
   const session = await hookSession(data.root, { session_id: "sesion-real", transcript_path: transcript });
   assert.equal(session.measured, true);
-  assert.equal(session.estimated_pct, 18);
+  assert.equal(session.used_pct, 18);
+  assert.equal(session.window, 1_000_000);
+  assert.equal(session.source, "statusline");
 
   // Sin datos del proveedor, no medido: nunca un número inventado.
   assert.equal((await hookSession(data.root, { session_id: "otra", transcript_path: transcript })).measured, false);
@@ -102,7 +104,9 @@ test("sin statusline, el último turno principal del transcript da los tokens", 
   assert.deepEqual(await measureSessionContext({ root: data.root, sessionId: "s", transcriptPath: transcript, env: { NILO_CONTEXT_LIMIT: "200000" } }),
     { tokens: 183_795, window: 200_000, source: "transcript", window_source: "env", model: "claude-opus-5-5" });
   const session = await hookSession(data.root, { session_id: "s", transcript_path: transcript }, { NILO_CONTEXT_LIMIT: "1000000" });
-  assert.equal(session.estimated_pct, 18);
+  assert.equal(session.used_pct, 18);
+  assert.equal(session.source, "transcript");
+  assert.equal(session.window_source, "env");
 });
 
 test("una statusline que se quedó atrás cede los tokens al transcript y conserva su ventana", async (t) => {

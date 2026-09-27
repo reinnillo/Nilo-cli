@@ -43,10 +43,11 @@ const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
 /** Margen para renovar un claim vivo antes de que venza a mitad de una operación. */
 const CLAIM_RENEWAL_SECONDS = 120;
 
-// Umbrales de contexto del propietario: preparar el relevo al 30%, relevar al
-// 50%. El objetivo es no llegar nunca a la compactación, que degrada el
-// rendimiento justo cuando el trabajo ya es largo.
-export const CONTEXT_BUDGET = Object.freeze({ prepare_handoff_pct: 30, hand_off_pct: 50 });
+// Umbrales de contexto del propietario sobre la ventana real: preparar el relevo
+// al 20 % y relevar al 30 %. Una sesión nueva empieza en 0 con el estado de Nilo
+// cargado; seguir en la vieja sólo acumula contexto que degrada el trabajo, y
+// compactar arrastra resúmenes de resúmenes.
+export const CONTEXT_BUDGET = Object.freeze({ prepare_handoff_pct: 20, hand_off_pct: 30 });
 
 function claimFor(claims, unitId) {
   const claim = claims.find((entry) => entry.work_item_id === unitId);
@@ -821,26 +822,27 @@ async function blockersFor(root, audited) {
 /**
  * Presupuesto de contexto de la sesión.
  *
- * Nilo no puede medir el contexto del agente: se lo tiene que pasar quien sí lo
- * ve (el hook del proveedor). La estimación es aproximada a propósito y se
- * declara como tal; para decidir "releva ahora" no hace falta más precisión.
+ * Nilo no ve el contexto del agente: la medida llega de los datos reales de la
+ * sesión (`#agents/session-context`) o de quien pasa los tokens explícitos. El
+ * veredicto dice de dónde sale (`source`: statusline, transcript o explicit) y
+ * sobre qué ventana; sin medida no inventa un porcentaje.
  */
-export function contextVerdict({ contextTokens, contextLimit } = {}) {
+export function contextVerdict({ contextTokens, contextLimit, source = "explicit", windowSource = source } = {}) {
   if (!Number.isFinite(contextTokens) || !Number.isFinite(contextLimit) || contextLimit <= 0) {
     return { measured: false, ...CONTEXT_BUDGET,
-      policy: "Entrega el trabajo por HANDOFF antes de compactar: una sesión compactada pierde precisión justo donde el trabajo ya es largo." };
+      policy: "Sin medida real del contexto: registra la statusline de Nilo (`nilo agents:hooks:sync --apply`) o pasa --context-tokens y --context-limit." };
   }
   const pct = Math.round((contextTokens / contextLimit) * 100);
   const action = pct >= CONTEXT_BUDGET.hand_off_pct
     ? "HAND-OFF-NOW"
     : pct >= CONTEXT_BUDGET.prepare_handoff_pct ? "PREPARE-HANDOFF" : "CONTINUE";
   const advice = {
-    "HAND-OFF-NOW": "Cierra lo que esté a medias, escribe HANDOFF.md y termina la sesión. No sigas hasta la compactación.",
+    "HAND-OFF-NOW": "Releva la sesión: deja el trabajo en un punto recuperable y HANDOFF.md al día; la sesión nueva empieza en 0 con el estado de Nilo. No sigas hasta la compactación.",
     "PREPARE-HANDOFF": "Delega el trabajo pesado a subagentes y mantén tu propio contexto corto; el relevo se acerca.",
     CONTINUE: "Sigue; delega lecturas grandes a subagentes para no gastar contexto propio.",
   };
-  return { measured: true, estimated_pct: pct, action, advice: advice[action], ...CONTEXT_BUDGET,
-    estimate: "aproximada: el proveedor la calcula del transcript" };
+  return { measured: true, used_pct: pct, used_tokens: contextTokens, window: contextLimit, source,
+    ...(windowSource === source ? {} : { window_source: windowSource }), action, advice: advice[action], ...CONTEXT_BUDGET };
 }
 
 /**
@@ -965,7 +967,8 @@ function pruneEmpty(value) {
 export function compactNext(payload) {
   const { generated_at: _generated, project: _project, authority: _authority, session = {}, ...state } = payload;
   const verdict = session.measured
-    ? { measured: true, estimated_pct: session.estimated_pct, action: session.action,
+    ? { measured: true, used_pct: session.used_pct, window: session.window, source: session.source,
+      window_source: session.window_source, action: session.action,
       ...(session.action === "CONTINUE" ? {} : { advice: session.advice }) }
     : { measured: false };
   return pruneEmpty({ ...state, session: verdict });
@@ -977,7 +980,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // reales de la sesión del proveedor (statusline o transcript).
   const measured = Number.isFinite(contextTokens) || !(sessionId || transcriptPath) ? null
     : await measureSessionContext({ root, sessionId, transcriptPath });
-  const context = measured ? { contextTokens: measured.tokens, contextLimit: measured.window } : { contextTokens, contextLimit };
+  const context = measured
+    ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source }
+    : { contextTokens, contextLimit };
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
   const open = items.filter((item) => item.status !== "DONE");

@@ -178,17 +178,25 @@ test("el veredicto de escritura nunca deniega y protege el estado del harness", 
   assert.equal([...new Set(["allow", "ask"])].includes(writeVerdict(active, "src/a.mjs").decision), true);
 });
 
-// El propietario no quiere llegar nunca a la compactación: el relevo se prepara
-// al 30% y ocurre al 50%.
-test("el veredicto de contexto ordena relevar antes de compactar", () => {
-  assert.equal(contextVerdict({ contextTokens: 10, contextLimit: 100 }).action, "CONTINUE");
-  assert.equal(contextVerdict({ contextTokens: 35, contextLimit: 100 }).action, "PREPARE-HANDOFF");
-  const relevo = contextVerdict({ contextTokens: 60, contextLimit: 100 });
-  assert.equal(relevo.action, "HAND-OFF-NOW");
+// El propietario no quiere llegar nunca a la compactación: sobre la ventana
+// real, el relevo se prepara al 20 % y ocurre al 30 % (C2, 6.0.0).
+test("el veredicto de contexto releva al 30 % de la ventana real y dice de dónde sale la medida", () => {
+  const window = 1_000_000;
+  const at = (pct) => contextVerdict({ contextTokens: (pct * window) / 100, contextLimit: window, source: "statusline" });
+  for (const pct of [0, 10, 19]) assert.equal(at(pct).action, "CONTINUE", `${pct} %`);
+  for (const pct of [20, 25, 29]) assert.equal(at(pct).action, "PREPARE-HANDOFF", `${pct} %`);
+  for (const pct of [30, 50, 128]) assert.equal(at(pct).action, "HAND-OFF-NOW", `${pct} %`);
+  const relevo = at(30);
+  assert.equal(relevo.used_pct, 30);
+  assert.equal(relevo.window, window);
+  assert.equal(relevo.source, "statusline");
+  assert.equal(relevo.window_source, undefined, "la ventana sale de la misma fuente");
   assert.match(relevo.advice, /HANDOFF\.md/);
+  assert.equal(contextVerdict({ contextTokens: 10, contextLimit: 100 }).source, "explicit");
+  assert.equal(contextVerdict({ contextTokens: 10, contextLimit: 100, source: "transcript", windowSource: "env" }).window_source, "env");
   // Sin medición no se inventa un porcentaje.
   assert.equal(contextVerdict({}).measured, false);
-  assert.equal(contextVerdict({}).estimated_pct, undefined);
+  assert.equal(contextVerdict({}).used_pct, undefined);
 });
 
 
