@@ -1,3 +1,4 @@
+import { UPPER_ID } from "#core/json";
 import { unitLocations } from "#work/unit-storage";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -16,7 +17,6 @@ import { resolveExecutionRoute } from "#work/execution-profile";
  * plan y sí lo desincroniza. La proyección no concede escritura alguna.
  */
 
-const INITIATIVE_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const MAX_PROJECTED_UNITS = 200;
 
 const RULES = Object.freeze([
@@ -39,7 +39,7 @@ function hierarchy(tree) {
 }
 
 export async function buildPlanningProjection(root, planningContext) {
-  const valid = INITIATIVE_ID.test(planningContext);
+  const valid = UPPER_ID.test(planningContext);
   const found = valid ? await readInitiativeTree(root, planningContext) : null;
   const tree = found?.tree ?? null;
   const entries = [...(await unitLocations(root)).values()]

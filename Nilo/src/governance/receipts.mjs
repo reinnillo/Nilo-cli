@@ -1,9 +1,10 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { readJson, sha256 } from "#core/json";
+import { UPPER_ID, readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 
-const CLOSE_NAME = /^close-[a-z0-9]+-[A-Z0-9][A-Z0-9._-]{2,79}-\d+\.json$/;
+/** `close-<run>-<clave de la unit>-<ms>.json`: la clave es la de `#work/unit-ref`. */
+const CLOSE_NAME = new RegExp(`^close-[a-z0-9]+-${UPPER_ID.source.slice(1, -1)}-\\d+\\.json$`);
 
 export function validateCloseReceipt(receipt, name = "receipt") {
   const errors = [];

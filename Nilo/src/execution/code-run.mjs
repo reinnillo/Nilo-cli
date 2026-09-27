@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
@@ -92,7 +92,6 @@ const REOPEN_EVENT = "reopen-uncertifiable";
  */
 export const CONTRACT_AMEND_EVENT = "contract-amend";
 
-const RUN_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const MAX_OUTPUT = 65_536;
 const MAX_READ_FILES = 500;
 const MAX_BRIEF_READ_FILES = 40;
@@ -170,7 +169,7 @@ export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROU
 }
 
 function runUnit(id) {
-  if (typeof id !== "string" || !RUN_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
+  if (typeof id !== "string" || !UPPER_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
   return id;
 }
 

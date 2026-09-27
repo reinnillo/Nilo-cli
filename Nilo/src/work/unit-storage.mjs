@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { sha256, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
 import { generatedNodeId, placeUnitInTree } from "#work/unit-placement";
 
@@ -25,10 +25,9 @@ import { generatedNodeId, placeUnitInTree } from "#work/unit-placement";
  */
 
 const MAX_SLUG = 40;
-const INITIATIVE_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 
 function assertInitiativeId(value) {
-  if (typeof value !== "string" || !INITIATIVE_ID.test(value)) throw new Error("initiative debe ser un ID en MAYÚSCULAS de 3 a 80 caracteres");
+  if (typeof value !== "string" || !UPPER_ID.test(value)) throw new Error("initiative debe ser un ID en MAYÚSCULAS de 3 a 80 caracteres");
   return value;
 }
 
@@ -117,9 +116,9 @@ export async function unregisteredInitiatives(root) {
   try {
     const manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
     if (manifest.schema_version === "3.0.0" && Array.isArray(manifest.initiatives)) {
-      for (const id of manifest.initiatives) if (typeof id === "string" && INITIATIVE_ID.test(id)) registered.add(id);
+      for (const id of manifest.initiatives) if (typeof id === "string" && UPPER_ID.test(id)) registered.add(id);
     } else if (manifest.schema_version === "2.0.0" && Array.isArray(manifest.initiatives)) {
-      for (const entry of manifest.initiatives) if (INITIATIVE_ID.test(entry?.id ?? "")) registered.add(entry.id);
+      for (const entry of manifest.initiatives) if (UPPER_ID.test(entry?.id ?? "")) registered.add(entry.id);
     } else errors.push("work-plan inválido o con schema no soportado");
   } catch (error) { errors.push(`work-plan ilegible: ${error.message}`); }
   const found = new Set((await unitFiles(root)).map((entry) => entry.initiative_id));

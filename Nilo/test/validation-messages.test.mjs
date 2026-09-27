@@ -55,3 +55,26 @@ test("todo patrón que valida un identificador declara su formato legible", asyn
   }
   assert.deepEqual([...new Set(sinDescripcion)], []);
 });
+
+// Los patrones de id de units, initiatives y nodos del árbol tienen un solo
+// dueño. Una copia en línea diverge en cuanto el formato cambia: la que
+// quedaba en un módulo seguía aceptando sólo MAYÚSCULAS cuando el resto ya no.
+test("ningún módulo define en línea un patrón de id de unit, initiative o nodo", async () => {
+  const src = fileURLToPath(new URL("../src", import.meta.url));
+  const files = (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".mjs") && !name.endsWith("json.mjs"));
+  const family = /\[A-Z0-9\]\[A-Z0-9\._-\]|\[PSBU\]-\d|U-\d\{3|\[a-z\]\[a-zA-Z0-9\]/;
+  const inline = [];
+  for (const name of files) {
+    const lines = (await readFile(join(src, name), "utf8")).split("\n");
+    lines.forEach((line, index) => { if (family.test(line)) inline.push(`${name}:${index + 1}`); });
+  }
+  assert.deepEqual(inline, []);
+});
+
+test("los patrones de id de 7.0.0 viven en #core/json y dicen su formato", async () => {
+  const json = await import("#core/json");
+  for (const name of ["UPPER_ID", "INITIATIVE_SLUG", "INITIATIVE_ID", "NODE_SEQ_ID", "UNIT_REF"]) {
+    assert.ok(json[name] instanceof RegExp, `${name} exportado`);
+    assert.throws(() => assertString("?", name, { pattern: json[name] }), /\(esperado: (?!el patrón)/, `${name} describe su formato`);
+  }
+});

@@ -57,9 +57,36 @@ export function describedPattern(pattern, description) {
   return pattern;
 }
 
-/** Identificador de units, fases, findings y contratos: el mismo en todos los módulos. */
+/**
+ * Identificador de findings, contratos y demás registros, y el id legado de
+ * units, initiatives y nodos del árbol anteriores a 7.0.0: el mismo en todos los
+ * módulos. Los ids legados siguen siendo válidos para leer porque están dentro
+ * de evidencia firmada; ninguno nuevo nace con esta forma.
+ */
 export const UPPER_ID = describedPattern(/^[A-Z0-9][A-Z0-9._-]{2,79}$/,
   "MAYÚSCULAS, 3-80 caracteres de A-Z, 0-9, punto, guion o guion bajo");
+
+const body = (pattern) => pattern.source.replace(/^\^|\$$/g, "");
+
+/**
+ * Nombre de una initiative desde 7.0.0: un slug que dice qué es. Empieza en
+ * minúscula (así nunca se confunde con un id legado) y separa palabras con un
+ * solo guion: `--` queda libre como separador de la clave de fichero de una unit.
+ */
+export const INITIATIVE_SLUG = describedPattern(/^(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*$/,
+  "slug de 3-80 caracteres que empieza en minúscula, con letras y dígitos separados por un solo guion (creacion-componente-btnSubmint)");
+
+/** Id de una initiative: su slug, o el id legado en MAYÚSCULAS de una anterior a 7.0.0. */
+export const INITIATIVE_ID = describedPattern(new RegExp(`^(?:${body(INITIATIVE_SLUG)}|${body(UPPER_ID)})$`),
+  "slug de initiative (creacion-componente-btnSubmint) o id legado en MAYÚSCULAS");
+
+/** Número de un nodo del árbol: el nivel y su secuencia dentro de la initiative. */
+export const NODE_SEQ_ID = describedPattern(/^[PSBU]-\d{3,}$/,
+  "P-000, S-000, B-000 o U-000: el nivel y un número de al menos tres dígitos que asigna Nilo");
+
+/** Referencia de una unit: `<slug>/U-000`, o el id legado en MAYÚSCULAS de una anterior a 7.0.0. */
+export const UNIT_REF = describedPattern(new RegExp(`^(?:${body(INITIATIVE_SLUG)}/U-\\d{3,}|${body(UPPER_ID)})$`),
+  "referencia de unit <initiative>/U-000 (creacion-componente-btnSubmint/U-000) o id legado en MAYÚSCULAS");
 /** Identificador de skills y conectores. */
 export const LOWER_ID = describedPattern(/^[a-z0-9][a-z0-9._-]{2,79}$/,
   "minúsculas, 3-80 caracteres de a-z, 0-9, punto, guion o guion bajo");

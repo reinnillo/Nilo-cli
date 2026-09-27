@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { sha256, writeJsonAtomic } from "#core/json";
+import { UPPER_ID, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 
 /**
@@ -33,7 +33,6 @@ import { exists, harnessPaths } from "#core/paths";
  * esos ids: si un nodo lleva un id de relleno es porque nadie lo eligió.
  */
 
-const NODE_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 const KINDS = Object.freeze(["phase", "session", "block"]);
 const CHILDREN = Object.freeze({ phase: "sessions", session: "blocks", block: "units" });
 export const UNPLACED_INITIATIVE = "UNASSIGNED";
@@ -66,7 +65,7 @@ export function normalizePlacement({ phase, phaseTitle, session, sessionTitle, b
   const placement = {};
   for (const kind of KINDS) {
     const { id, title } = raw[kind];
-    if (!NODE_ID.test(String(id))) throw new Error(`UNIT-PLACEMENT-INVALID-ID: ${kind} debe ser un ID en MAYÚSCULAS de 3 a 80 caracteres, recibido: ${id}`);
+    if (!UPPER_ID.test(String(id))) throw new Error(`UNIT-PLACEMENT-INVALID-ID: ${kind} debe ser un ID en MAYÚSCULAS de 3 a 80 caracteres, recibido: ${id}`);
     if (initiativeId && isGeneratedNodeId(id, kind, initiativeId)) {
       throw new Error(`UNIT-PLACEMENT-RESERVED-ID: ${id} es un id de relleno reservado; elige un id que describa la ${kind}`);
     }

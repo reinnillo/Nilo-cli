@@ -1,3 +1,4 @@
+import { UPPER_ID } from "#core/json";
 import { scopedRelativePath } from "#core/paths";
 
 /**
@@ -17,7 +18,6 @@ import { scopedRelativePath } from "#core/paths";
 
 export const CODE_UNIT_SCHEMA_VERSION = "1.0.0";
 
-const UNIT_ID = /^[A-Z0-9][A-Z0-9._-]{2,79}$/;
 
 /**
  * `parseCommand` vive en `execution.mjs` junto al carril gobernado entero
@@ -275,8 +275,8 @@ function reviewExternalContracts(value, errors) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) { errors.push(`external_contract_refs[${index}] debe ser un objeto`); return; }
     const allowed = ["service_id", "contract_id", "required_aspects"];
     for (const key of Object.keys(entry)) if (!allowed.includes(key)) errors.push(`external_contract_refs[${index}].${key} es una clave desconocida`);
-    const service = typeof entry.service_id === "string" && UNIT_ID.test(entry.service_id) ? entry.service_id : null;
-    const contract = typeof entry.contract_id === "string" && UNIT_ID.test(entry.contract_id) ? entry.contract_id : null;
+    const service = typeof entry.service_id === "string" && UPPER_ID.test(entry.service_id) ? entry.service_id : null;
+    const contract = typeof entry.contract_id === "string" && UPPER_ID.test(entry.contract_id) ? entry.contract_id : null;
     if (!service) errors.push(`external_contract_refs[${index}].service_id inválido`);
     if (!contract) errors.push(`external_contract_refs[${index}].contract_id inválido`);
     const aspects = textListAt(entry.required_aspects, `external_contract_refs[${index}].required_aspects`, 1, errors);
@@ -352,7 +352,7 @@ export function reviewCodeUnit(value) {
   const root = objectAt(value, "", errors);
   if (!root) return { ok: false, errors, unit: null };
 
-  const id = typeof root.id === "string" && UNIT_ID.test(root.id.trim()) ? root.id.trim() : null;
+  const id = typeof root.id === "string" && UPPER_ID.test(root.id.trim()) ? root.id.trim() : null;
   if (!id) errors.push("id debe seguir el formato de unit: mayúsculas, dígitos, punto, guion o guion bajo (3-80)");
   const title = textAt(root.title, "title", 8, errors);
 
