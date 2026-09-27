@@ -143,6 +143,9 @@ export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch",
   // Los invocan los hooks de Claude Code y el propio relevo, no un agente.
   "relay:hook", "relay:watch"]);
 
+/** Bloqueos seguidos del hook Stop que Claude Code admite en un proyecto de Nilo. */
+export const STOP_HOOK_BLOCK_CAP = 40;
+
 /** Prefijo exacto y prefijo con argumentos: el proveedor distingue las dos formas. */
 function permissionRules() {
   return FLOW_COMMANDS.flatMap((command) => [`Bash(nilo ${command})`, `Bash(nilo ${command}:*)`]);
@@ -210,7 +213,10 @@ export async function syncClaudeHooks({ project = ".", apply = false, mcp = fals
   // (X3): identificadores, rutas y resultado, con ref al documento completo.
   // La sesión y sus subagentes heredan este env; el resto del del propietario
   // se conserva.
-  const next = { ...current, hooks, permissions, env: { ...(current.env ?? {}), NILO_JSON_ERRORS: "1", NILO_AGENT: "1" } };
+  // El hook Stop hace seguir a la sesión mientras el trabajo avance (A2); el
+  // tope de Claude Code (8 bloqueos seguidos) cortaría una unit a medias.
+  const next = { ...current, hooks, permissions, env: { ...(current.env ?? {}), NILO_JSON_ERRORS: "1", NILO_AGENT: "1",
+    CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(STOP_HOOK_BLOCK_CAP) } };
 
   const result = { status: apply ? "configured" : "preview", provider: "claude",
     events: EVENTS.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),

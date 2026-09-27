@@ -163,12 +163,12 @@ test("un relevo no adoptado se detiene al relevarse; uno adoptado por el propiet
   assert.deepEqual(third.detachedCalls, [], "una sesión adoptada es del propietario");
 });
 
-test("no releva con trabajo en segundo plano, la autonomía desactivada, otro relevo vivo o por debajo del 30 %", async (t) => {
+test("no releva con trabajo en segundo plano, la autonomía desactivada, otro relevo vivo ni por debajo del 30 %", async (t) => {
   const data = await fixture("guardas"); t.after(data.cleanup);
   await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
   const cli = fakeCli();
   await measure(data.root, OWNER, 29);
-  assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
+  assert.equal((await stop(data.root, OWNER, { cli })).decision, "block", "por debajo del 30 % sigue en la misma sesión (A2), sin relevar");
   await measure(data.root, OWNER, 40);
   assert.deepEqual(await stop(data.root, OWNER, { cli }, { background_tasks: [{ id: "bash-1" }] }), {});
   assert.deepEqual(await stop(data.root, OWNER, { cli }, { session_crons: [{ id: "cron-1" }] }), {});
@@ -336,4 +336,42 @@ test("un relevo adoptado por el propietario no lo detiene un /clear en el chat a
   assert.match(start.hookSpecificOutput.additionalContext, /es una sesión tuya/);
   assert.equal(cli.calls.filter((args) => args[0] === "stop").length, 0);
   assert.equal((await relayStatus({ project: data.root, deps: { cli } })).live.short_id, RELAY_SHORT);
+});
+
+/**
+ * La sesión sigue sin el propietario (A2, 6.0.0): al terminar un turno con un
+ * paso ejecutable que no es suyo, Stop la hace seguir con ese paso, mientras el
+ * trabajo avance.
+ */
+test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, y la deja parar sin él", async (t) => {
+  const data = await fixture("seguir"); t.after(data.cleanup);
+  await measure(data.root, OWNER, 12);
+  const cli = fakeCli();
+  const first = await stop(data.root, OWNER, { cli });
+  assert.equal(first.decision, "block");
+  assert.match(first.reason, /nilo claim --id UNIT-RELEVO/);
+  const second = await stop(data.root, OWNER, { cli }, { stop_hook_active: true });
+  assert.equal(second.decision, "block");
+  assert.match(second.reason, /no cambió/);
+  assert.deepEqual(await stop(data.root, OWNER, { cli }, { stop_hook_active: true }), {}, "dos bloqueos sin progreso: para");
+
+  // El trabajo avanza (la unit cambia): vuelve a seguir.
+  await updateWorkItem(data.root, "UNIT-RELEVO", { status: "IN_PROGRESS" });
+  assert.equal((await stop(data.root, OWNER, { cli })).decision, "block");
+  // Sin medida real también sigue: la auto-compactación queda como red de seguridad.
+  assert.equal((await stop(data.root, "sin-medida", { cli })).decision, "block");
+
+  // Una decisión del propietario, trabajo en vuelo o la autonomía desactivada: para.
+  assert.deepEqual(await stop(data.root, OWNER, { cli }, { background_tasks: [{ id: "agente-1" }] }), {});
+  await configureAutonomy({ project: data.root, enabled: false });
+  assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
+  await configureAutonomy({ project: data.root, enabled: true });
+  await updateWorkItem(data.root, "UNIT-RELEVO", { awaiting_owner: { question: "¿Seguimos con la unit?", asked_by: "orchestrator", asked_at: new Date().toISOString() } });
+  assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0, "por debajo del 30 % nunca se releva");
+
+  // El sync sube el tope de bloqueos seguidos de Claude Code.
+  await syncClaudeHooks({ project: data.root, apply: true });
+  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
+  assert.equal(settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, "40");
 });

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { git } from "#core/git";
-import { readJson, writeJsonAtomic } from "#core/json";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
@@ -193,6 +193,39 @@ export async function relaySession({ root, input, payload, cli, chain, presence 
   return { systemMessage: `Nilo: contexto al ${payload.session?.used_pct ?? "?"} % y el propietario ausente. ${where}` };
 }
 
+/** Bloqueos seguidos sin progreso tras los que la sesión deja de empujarse y para. */
+export const MAX_BLOCKS_WITHOUT_PROGRESS = 2;
+
+/**
+ * Progreso: lo que avanza cuando el trabajo avanza —la unit, su estado, la ronda
+ * del code run, el paso de `next` y HEAD—, no el reloj ni el porcentaje de
+ * contexto, que cambian solos en cada turno.
+ */
+function progressKey(root, payload) {
+  const active = payload.active ?? {};
+  return sha256({ unit: active.unit_id ?? null, status: active.status ?? null, run: active.code_run?.state ?? null,
+    round: active.code_run?.round ?? null, command: payload.next?.command ?? null,
+    head: git(root, ["rev-parse", "HEAD"], { optional: true }) });
+}
+
+/**
+ * Sigue sin el propietario (A2): bloquea el fin de turno con el paso de `next`
+ * como razón, mientras el trabajo avance. Si dos bloqueos seguidos no mueven
+ * nada, deja parar: empujar otra vez sólo gastaría contexto.
+ */
+async function continueSession(root, input, payload) {
+  const path = relayPaths(root).progress(input.session_id);
+  const previous = (await exists(path)) ? await readJson(path).catch(() => null) : null;
+  const key = progressKey(root, payload);
+  const unchanged = previous?.key === key ? (previous.unchanged ?? 0) + 1 : 0;
+  await writeJsonAtomic(path, { key, unchanged, at: new Date().toISOString() });
+  if (unchanged >= MAX_BLOCKS_WITHOUT_PROGRESS) return {};
+  const step = payload.next;
+  return { decision: "block",
+    reason: [`Nilo: sigue sin esperar al propietario. Paso: ${step.do} — \`${step.command}\``, step.why ? `(${step.why})` : null,
+      unchanged ? "El estado no cambió desde el último aviso: si no puedes avanzar, dilo y para." : null].filter(Boolean).join(" ") };
+}
+
 /** Arranca `relay:watch`, que vuelve a mirar cuando vence la presencia. */
 export function spawnWatcher(root, sessionId) {
   const child = spawn(process.execPath, [cliEntry(), "relay:watch", "--project", root, "--session-id", sessionId],
@@ -240,7 +273,7 @@ export async function evaluateTurnEnd({ root, input, deps: given, fromWatch = fa
   const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path });
   if (!executableStep(payload).ok) return {};
   const session = payload.session ?? {};
-  if (!(session.measured && session.action === "HAND-OFF-NOW")) return {};
+  if (!(session.measured && session.action === "HAND-OFF-NOW")) return fromWatch ? {} : continueSession(root, input, payload);
   const now = deps.now();
   const presence = presenceOf(await readPresence(root), input.session_id, { now, minutes: settings.presence_minutes });
   if (presence.present) {
