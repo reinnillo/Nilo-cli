@@ -2,6 +2,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/agents";
+import { addTokens, emptyTokens, responseUsage, totalTokens } from "#runtime/transcript-usage";
 
 /**
  * Métricas de cada subagente (S1, 6.0.0).
@@ -19,12 +20,6 @@ export function subagentMetricsPath(root) {
   return join(harnessPaths(root).runtime, "metrics", "subagents.jsonl");
 }
 
-function usageTokens(usage = {}) {
-  const value = (key) => (Number.isFinite(usage[key]) ? usage[key] : 0);
-  return { input: value("input_tokens"), output: value("output_tokens"),
-    cache_creation: value("cache_creation_input_tokens"), cache_read: value("cache_read_input_tokens") };
-}
-
 /** Texto del primer mensaje: el prompt con que se lanzó el subagente. */
 function promptText(message) {
   const content = message?.content;
@@ -39,13 +34,15 @@ function promptText(message) {
  * herramientas por bloque.
  */
 export function transcriptMetrics(text) {
-  const responses = new Map();
+  const lines = String(text).split("\n");
+  // Los tokens, con el mismo sumador que la sesión principal.
+  const responses = responseUsage(lines);
   const tools = {};
   let prompt = null;
   let first = null;
   let last = null;
   let model = null;
-  for (const line of String(text).split("\n")) {
+  for (const line of lines) {
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
     if (entry?.timestamp && !Number.isNaN(Date.parse(entry.timestamp))) {
@@ -59,12 +56,11 @@ export function transcriptMetrics(text) {
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (block?.type === "tool_use" && block.name) tools[block.name] = (tools[block.name] ?? 0) + 1;
     }
-    if (message.usage) responses.set(message.id ?? `linea-${responses.size}`, usageTokens(message.usage));
   }
-  const totals = { input: 0, output: 0, cache_creation: 0, cache_read: 0 };
+  const totals = emptyTokens();
   let peak = 0;
   for (const usage of responses.values()) {
-    for (const key of Object.keys(totals)) totals[key] += usage[key];
+    addTokens(totals, usage);
     peak = Math.max(peak, usage.input + usage.cache_creation + usage.cache_read);
   }
   return { prompt, started_at: first, ended_at: last,
@@ -99,6 +95,14 @@ export async function recordSubagentMetrics({ project = ".", input = {} } = {}) 
   return { recorded: true, line };
 }
 
+/** Lo que consumieron los subagentes ya terminados de una sesión: la suma de sus líneas en `subagents.jsonl`. */
+export async function subagentSessionTokens(root, sessionId) {
+  const tokens = emptyTokens();
+  const lines = (await readSubagentMetrics(root)).filter((line) => sessionId && line.session_id === sessionId);
+  for (const line of lines) addTokens(tokens, line.tokens);
+  return { tokens, total: totalTokens(tokens), subagents: lines.length };
+}
+
 export async function readSubagentMetrics(root) {
   const path = subagentMetricsPath(root);
   if (!(await exists(path))) return [];
@@ -112,8 +116,8 @@ function aggregate(lines) {
   const average = (values) => (values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null);
   const tools = {};
   for (const line of lines) for (const [name, count] of Object.entries(line.tools ?? {})) tools[name] = (tools[name] ?? 0) + count;
-  const tokens = { input: 0, output: 0, cache_creation: 0, cache_read: 0 };
-  for (const line of lines) for (const key of Object.keys(tokens)) tokens[key] += line.tokens?.[key] ?? 0;
+  const tokens = emptyTokens();
+  for (const line of lines) addTokens(tokens, line.tokens);
   return { runs: lines.length, avg_duration_ms: average(numbers("duration_ms")), avg_turns: average(numbers("turns")),
     avg_peak_context: average(numbers("peak_context")), max_peak_context: numbers("peak_context").reduce((max, value) => Math.max(max, value), 0),
     tokens, top_tools: Object.entries(tools).sort(([, left], [, right]) => right - left).slice(0, 5).map(([name, count]) => ({ name, count })) };

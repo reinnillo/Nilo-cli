@@ -2,6 +2,8 @@ import { createInterface } from "node:readline";
 import { resolveProject } from "#core/paths";
 import { VERSION } from "#core/version";
 import { compactNext, contextVerdict, nextAction } from "#work/next";
+import { readSessionUsage, totalTokens } from "#runtime/transcript-usage";
+import { subagentSessionTokens } from "#runtime/subagent-metrics";
 import { roleBrief } from "#agents/briefs";
 import { readGuide, GUIDE_TOPICS } from "#agents/guides";
 import { BRIEF_ROLES } from "#agents/roles";
@@ -176,7 +178,10 @@ export const MCP_TOOLS = Object.freeze([
     run: async (server, input) => (await nextAction({ project: server.root, writePath: input.path })).write },
   { name: "context", description: "El contexto real de la sesión (statusline de Nilo), si toca preparar o hacer el relevo, y dónde está la unit activa, cuánto mide su initiative y con quién está.",
     inputSchema: { type: "object", properties: { session_id: string("Sesión de Claude Code; por defecto la de este servidor") }, additionalProperties: false },
-    run: async (server, input) => ({ ...(await sessionContext(server.root, input)), ...activePosition((await nextAction({ project: server.root })).active) }) },
+    run: async (server, input) => {
+      const context = await sessionContext(server.root, input);
+      return { ...context, ...activePosition((await nextAction({ project: server.root })).active), usage: await tokenUsage(server.root, context.session_id) };
+    } },
 ]);
 
 /**
@@ -194,6 +199,17 @@ async function sessionContext(root, input) {
   const latest = await latestSessionId(root);
   return { session_id: latest, session_source: latest ? "latest-statusline" : null,
     ...contextFor(latest ? await measureSessionContext({ root, sessionId: latest }) : null) };
+}
+
+/**
+ * Lo consumido en la sesión, con su desglose: la sesión principal (lo que la
+ * statusline sumó de su transcript) y los subagentes que ya terminaron.
+ */
+async function tokenUsage(root, sessionId) {
+  if (!sessionId) return null;
+  const session = await readSessionUsage(root, sessionId);
+  return { session: session ? { tokens: session.tokens, total: session.total ?? totalTokens(session.tokens) } : null,
+    subagents: await subagentSessionTokens(root, sessionId) };
 }
 
 /** Lo que `next.active` dice de la posición de la unit: lo mismo que deja el hook de contexto para la statusline. */
