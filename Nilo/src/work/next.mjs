@@ -16,6 +16,8 @@ import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { unitKey } from "#work/unit-ref";
 import { NEW_NODE_FLAGS } from "#work/unit-placement";
+import { restructurePending, workTreeOrder } from "#work/work-plan";
+import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations } from "#agents/agents";
@@ -722,6 +724,22 @@ async function firstUnitStep(root, claims) {
       + "Ejecuta los prerequisites en orden y vuelve a pedir next: los valores que ya existan llegan escritos" };
 }
 
+/**
+ * Un árbol anterior al estándar de fases no admite units nuevas: antes de
+ * planificar más en él, el planner lo reescribe tipado. Sus units ya creadas se
+ * siguen eligiendo; esto sólo sale cuando no queda trabajo elegible.
+ */
+async function restructureStep(root, claims, pending) {
+  const { prerequisites, identity } = await plannerRoute(root, claims, { context: pending.initiative_id });
+  return { do: `Reestructurar ${pending.initiative_id} con el estándar de fases`,
+    command: `nilo work:plan:write --plan PATH ${identity}`,
+    prerequisites,
+    why: `${pending.initiative_id} es un árbol anterior al estándar de fases${pending.reason ? ` (${pending.reason})` : ""}: sus units se siguen trabajando, `
+      + `pero no admite units nuevas hasta que work:plan:write lo reescriba con cada fase tipada y sin ${RESTRUCTURE_MARK}. `
+      + `Le falta: ${pending.errors.join("; ")}. Una unit sin kind o sin rol no cabe en ninguna fase tipada: termínala en este árbol `
+      + "o abre el trabajo nuevo en otra initiative" };
+}
+
 /** Sin aislamiento, ¿tiene el propietario clave y hay una firma vigente para este candidato y este auditor? */
 async function signatureFor(root, item, run, claim, isolated) {
   if (isolated || run?.state !== "AUDITING" || !claim || claim.expired) return null;
@@ -1002,7 +1020,12 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     : { contextTokens, contextLimit };
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
-  const open = items.filter((item) => item.status !== "DONE");
+  // En orden del árbol: fase, sesión, bloque y unit por su número (7.0.0). Una
+  // unit fuera de todo árbol va detrás, por su id.
+  const order = await workTreeOrder(root);
+  const rank = (item) => order.get(item.id) ?? Infinity;
+  const open = items.filter((item) => item.status !== "DONE").sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
+  const restructure = await restructurePending(root);
   const audited = open.filter(requiresCertification);
   const byId = new Map(items.map((item) => [item.id, item]));
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
@@ -1080,6 +1103,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
       command: `nilo history --id ${dependencies[0]}`,
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
+  } else if (restructure.length) {
+    // Antes de planificar más: el árbol legado no admite units nuevas.
+    step = await restructureStep(root, claims, restructure[0]);
   } else {
     step = await firstUnitStep(root, claims);
   }
@@ -1090,6 +1116,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     active, next: guided.step, blockers: guided.blockers, isolation_verified,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
+    ...(restructure.length ? { restructure } : {}),
     session: contextVerdict(context),
     ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root) } }) };
 }

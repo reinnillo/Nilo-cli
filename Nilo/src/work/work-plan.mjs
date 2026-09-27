@@ -450,6 +450,57 @@ async function loadManifestPlan(paths, items, trees = null) {
   return validateWorkPlan({ $schema: manifest.$schema, schema_version: "2.0.0", initiatives }, items);
 }
 
+/** Los árboles activos tal como están en disco, en el orden del manifiesto; uno ilegible no cuenta. */
+async function activeTrees(paths) {
+  const manifest = await readFile(paths.workPlan, "utf8").then(JSON.parse).catch(() => null);
+  const trees = [];
+  for (const id of [...(manifest?.initiatives ?? [])].filter((entry) => typeof entry === "string").sort()) {
+    const tree = await readFile(join(paths.queue, id, "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
+    if (tree && typeof tree === "object") trees.push(tree);
+  }
+  return trees;
+}
+
+const byNumber = (nodes) => [...(Array.isArray(nodes) ? nodes : [])].sort((left, right) => {
+  const number = (node) => { const value = Number(String(node?.id ?? "").slice(2)); return Number.isInteger(value) ? value : Infinity; };
+  return number(left) - number(right);
+});
+
+/**
+ * El orden en que se trabaja el plan (7.0.0): initiative por su id y, dentro,
+ * fase, sesión, bloque y unit por su número. Devuelve `work_item_id → rango`.
+ * Hasta 6.x `next` elegía por id de unit, que con `U-000` en cada initiative
+ * intercalaría initiatives y no respetaría las fases.
+ */
+export async function workTreeOrder(project = ".") {
+  const root = await resolveProject(project);
+  const order = new Map();
+  for (const tree of await activeTrees(harnessPaths(root))) {
+    for (const phase of byNumber(tree.phases)) for (const session of byNumber(phase.sessions)) for (const block of byNumber(session.blocks)) {
+      for (const unit of byNumber(block.units)) if (typeof unit?.work_item_id === "string" && !order.has(unit.work_item_id)) order.set(unit.work_item_id, order.size);
+    }
+  }
+  return order;
+}
+
+/**
+ * Initiatives anteriores al estándar de fases (marcadas por el upgrade) y lo
+ * que su árbol incumpliría escrito tal cual sin la marca: lo que el planner
+ * tiene que resolver con `work:plan:write` antes de añadirles units.
+ */
+export async function restructurePending(project = ".") {
+  const root = await resolveProject(project);
+  const locations = [...(await unitLocations(root)).values()];
+  const pending = [];
+  for (const tree of await activeTrees(harnessPaths(root))) {
+    if (!isMarkedForRestructure(tree)) continue;
+    const { [RESTRUCTURE_MARK]: mark, ...unmarked } = tree;
+    const items = new Map(locations.filter((entry) => entry.initiative_id === tree.id).map((entry) => [entry.item.id, entry.item]));
+    pending.push({ initiative_id: tree.id, reason: mark.reason ?? null, errors: initiativeTreeErrors(unmarked, items) });
+  }
+  return pending;
+}
+
 export async function readWorkPlan(project = ".") {
   const root = await resolveProject(project); const paths = harnessPaths(root); const items = await listWorkItems(root);
   if (!(await exists(paths.workPlan))) throw new Error("Workspace de iniciativas inexistente; ejecuta work:migrate");
