@@ -146,8 +146,12 @@ export function harnessPaths(root) {
  * Reestampar aqui es lo que distingue un cambio gobernado de una deriva: pasar
  * por el CLI actualiza la huella, editar el fichero a mano sigue apareciendo
  * como deriva. Soltarlo del manifest, en cambio, dejaria de detectar ambas.
+ *
+ * Es el detalle interno de `writeManagedJson`: nadie lo llama por su cuenta,
+ * porque la regla «cada escritor se acuerda de reestampar» es la que dejaba
+ * deriva cada vez que un escritor nuevo no la conocia.
  */
-export async function restampManagedFile(root, relativePath) {
+async function restampManagedFile(root, relativePath) {
   const paths = harnessPaths(root);
   if (!(await exists(paths.manifest))) return null;
   const manifest = await readJson(paths.manifest);
@@ -158,4 +162,24 @@ export async function restampManagedFile(root, relativePath) {
   entry.sha256 = sha256(await readFile(absolute));
   await writeJsonAtomic(paths.manifest, manifest);
   return entry.sha256;
+}
+
+/**
+ * La unica via para que un comando gobernado escriba un JSON del proyecto:
+ * escribe de forma atomica y, si el fichero es `managed`, reestampa su sha256
+ * en el manifest. Un fichero fuera del proyecto (catalogos globales o de
+ * ecosistema) o sin entrada en el manifest se escribe igual y no toca nada mas.
+ *
+ * Devuelve el sha256 reestampado, o `null` si el fichero no es gestionado.
+ *
+ * Semantica: se reestampa lo que queda escrito. Un escritor que lee, modifica y
+ * reescribe (config, catalogos) conserva una edicion a mano previa y la deja
+ * reestampada con el; uno que regenera el fichero entero desde su modelo
+ * (`work-plan.json`) la sobrescribe.
+ */
+export async function writeManagedJson(root, path, value) {
+  await writeJsonAtomic(path, value);
+  const relativePath = relative(root, path);
+  if (!relativePath || relativePath.startsWith("..") || isAbsolute(relativePath)) return null;
+  return restampManagedFile(root, relativePath.split(sep).join("/"));
 }

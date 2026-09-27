@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject, restampManagedFile } from "#core/paths";
+import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { safeSessionName } from "#agents/session-context";
 
 /**
@@ -51,9 +51,8 @@ export async function configureAutonomy({ project = ".", enabled, presenceMinute
   const config = await readJson(path);
   const autonomy = { ...(config.agent_runtime?.autonomy ?? {}),
     ...(enabled === undefined ? {} : { enabled }), ...(presenceMinutes === undefined ? {} : { presence_minutes: presenceMinutes }) };
-  await writeJsonAtomic(path, { ...config, agent_runtime: { ...config.agent_runtime, autonomy } });
-  // Un cambio gobernado de la config no es deriva: se reestampa en el manifest.
-  await restampManagedFile(root, ".Nilo/config.json");
+  // Un cambio gobernado de la config no es deriva: la via comun lo reestampa en el manifest.
+  await writeManagedJson(root, path, { ...config, agent_runtime: { ...config.agent_runtime, autonomy } });
   return { status: "configured", autonomy: await autonomySettings(root) };
 }
 

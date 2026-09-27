@@ -1,13 +1,11 @@
-import { readFile } from "node:fs/promises";
 import { parseCommand } from "#execution/execution";
-import { assertString, describedPattern, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject, safeRelativePath } from "#core/paths";
+import { assertString, describedPattern, readJson } from "#core/json";
+import { harnessPaths, resolveProject, safeRelativePath, writeManagedJson } from "#core/paths";
 import { coverageDeclaration } from "#quality/quality-coverage";
 import { withLock } from "#core/lock";
 
 const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
   "minúsculas, 2 o más caracteres de a-z, 0-9, punto, guion o guion bajo");
-const MANAGED_CONFIG = ".Nilo/config.json";
 
 // Mirrors templates/nilo/config.schema.json. Kept as an explicit list so a
 // bad category fails here, with a readable message, instead of surviving until
@@ -128,23 +126,6 @@ export function isGlobalHealthCommand(command) {
   return scope !== "integrity";
 }
 
-/**
- * `.Nilo/config.json` is a managed file: the manifest carries its sha256 and
- * `validate` reports drift when the bytes stop matching. Editing it by hand is
- * therefore not a configuration change, it is unexplained drift. Re-stamping
- * here is what makes a declared validation a governed change instead.
- */
-async function restampManagedConfig(root) {
-  const paths = harnessPaths(root);
-  if (!(await exists(paths.manifest))) return null;
-  const manifest = await readJson(paths.manifest);
-  const entry = (manifest.managed ?? []).find((candidate) => candidate.path === MANAGED_CONFIG);
-  if (!entry) return null;
-  entry.sha256 = sha256(await readFile(paths.config));
-  await writeJsonAtomic(paths.manifest, manifest);
-  return entry.sha256;
-}
-
 function readValidations(config) {
   return [...(config.quality?.validations ?? [])];
 }
@@ -155,8 +136,9 @@ async function writeValidations(root, config, validations) {
     ...config,
     quality: { ...config.quality, validations: [...validations].sort((a, b) => a.id.localeCompare(b.id)) },
   };
-  await writeJsonAtomic(paths.config, next);
-  const stamped = await restampManagedConfig(root);
+  // `.Nilo/config.json` es gestionado: declarar una validacion es un cambio
+  // gobernado, no deriva, y la via comun lo reestampa en el manifest.
+  const stamped = await writeManagedJson(root, paths.config, next);
   return { validations: next.quality.validations, config_sha256: stamped };
 }
 
