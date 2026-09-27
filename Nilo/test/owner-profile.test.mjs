@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { loadOwnerProfile, parseOwnerProfile, setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
-import { syncClaudeHooks } from "#agents/hooks";
+import { syncAgentIntegration } from "#agents/hooks";
 import { writeVerdict } from "#work/next";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
@@ -145,7 +145,7 @@ test("el veredicto de escritura deniega el perfil del propietario y su confirmac
 
 test("el write-gate de Claude deniega Write y Edit sobre los dos OWNER.md", async (t) => {
   const data = await fixture("gate"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const gate = join(data.root, ".Nilo", "hooks", "claude-write-gate.mjs");
   const run = (tool, filePath) => new Promise((resolve) => {
     const child = execFile(process.execPath, [gate], { cwd: data.root, env: { ...process.env, NILO_HOME: data.home } },

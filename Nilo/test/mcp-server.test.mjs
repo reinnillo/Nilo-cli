@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { syncClaudeHooks } from "#agents/hooks";
+import { syncAgentIntegration } from "#agents/hooks";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -102,20 +102,16 @@ test("una herramienta inexistente o de mutación no existe, y una entrada mal ti
   assert.match(ruta.result.content[0].text, /INDEX-PATH-INVALID/);
 });
 
-test("el registro en .mcp.json es opt-in, con preview, y conserva lo que el propietario tenía", async (t) => {
+test("el registro en .mcp.json va con la integración, con preview, y conserva lo que el propietario tenía", async (t) => {
   const data = await fixture("registro"); t.after(data.cleanup);
-  const sin = await syncClaudeHooks({ project: data.root, apply: true });
-  assert.equal(sin.mcp.registered, false);
-  await assert.rejects(() => readFile(join(data.root, ".mcp.json"), "utf8"));
-
   await writeFile(join(data.root, ".mcp.json"), JSON.stringify({ mcpServers: { propio: { command: "propio-mcp", args: [] } }, otro: true }), "utf8");
-  const preview = await syncClaudeHooks({ project: data.root, mcp: true });
+  const preview = await syncAgentIntegration({ project: data.root });
   assert.equal(preview.status, "preview");
   assert.equal(preview.mcp.preserved_servers, 1);
   assert.equal(JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8")).mcpServers.nilo, undefined, "preview no escribe");
 
-  await syncClaudeHooks({ project: data.root, mcp: true, apply: true });
-  await syncClaudeHooks({ project: data.root, mcp: true, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const config = JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8"));
   assert.deepEqual(config.mcpServers.propio, { command: "propio-mcp", args: [] });
   assert.equal(config.otro, true);

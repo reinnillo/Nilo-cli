@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
-import { syncClaudeHooks } from "#agents/hooks";
+import { syncAgentIntegration } from "#agents/hooks";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { roleBrief } from "#agents/briefs";
@@ -115,7 +115,7 @@ async function medir(root) {
   measured["code:run:show:compact"] = bytes(nilo(root, ["code:run:show", "--id", UNIT], { NILO_AGENT: "1" }).trim());
   measured["next:compact"] = bytes(nilo(root, ["next", "--context-tokens", "1000", "--context-limit", "200000"], { NILO_AGENT: "1" }).trim());
 
-  await syncClaudeHooks({ project: root, apply: true });
+  await syncAgentIntegration({ project: root, apply: true });
   const hook = (event) => new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [join(root, ".Nilo", "hooks", "claude-context-hook.mjs")], { cwd: root },
       (error, stdout) => (error ? reject(error) : resolve(JSON.parse(stdout).hookSpecificOutput.additionalContext)));

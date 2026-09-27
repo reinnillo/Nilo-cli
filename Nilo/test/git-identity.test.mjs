@@ -9,7 +9,7 @@ import { resolveProject } from "#core/paths";
 import { setOwnerProfile } from "#governance/owner-profile";
 import { applyGitIdentity, checkGitIdentity, gitIdentityBlockers, guardGitIdentity, installGitHooks, normalizeRemote, resolveGitAccount, showGitIdentity } from "#install/git-identity";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { syncClaudeHooks } from "#agents/hooks";
+import { syncAgentIntegration } from "#agents/hooks";
 import { startAgentSession } from "#agents/agents";
 import { sendFeedback } from "#runtime/harness-feedback";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
@@ -212,7 +212,7 @@ test("un core.hooksPath existente (como husky) sigue ejecutándose, encadenado",
 
 test("el hook de Claude deniega git push con la cuenta equivocada y calla con la del repo", async (t) => {
   const { root } = await repoConGlobalAjeno(t);
-  await syncClaudeHooks({ project: root, apply: true });
+  await syncAgentIntegration({ project: root, apply: true });
   const handler = join(root, ".Nilo", "hooks", "claude-git-guard.mjs");
   const run = (command) => new Promise((resolveRun) => {
     const child = execFile(process.execPath, [handler], { cwd: root, env: process.env }, (error, stdout) => resolveRun({ error, stdout }));
@@ -326,7 +326,7 @@ test("un issue o comentario a mano contra el tracker de Nilo se redirige a harne
     assert.notEqual((await guard(command)).code, "FEEDBACK-CHANNEL-REQUIRED", command);
   }
   // Por el hook de Claude instalado, con su propio mensaje.
-  await syncClaudeHooks({ project: root, apply: true });
+  await syncAgentIntegration({ project: root, apply: true });
   const handler = join(root, ".Nilo", "hooks", "claude-git-guard.mjs");
   const output = await new Promise((resolveRun) => {
     const child = execFile(process.execPath, [handler], { cwd: root, env: process.env }, (error, stdout) => resolveRun(stdout));

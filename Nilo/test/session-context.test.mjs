@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { syncClaudeHooks } from "#agents/hooks";
+import { syncAgentIntegration } from "#agents/hooks";
 import { measureSessionContext, sessionContextPath, statuslineRecord } from "#agents/session-context";
 
 /**
@@ -25,7 +25,7 @@ async function fixture(name) {
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Contexto" }));
   const root = await resolveProject(created);
-  await syncClaudeHooks({ project: root, apply: true });
+  await syncAgentIntegration({ project: root, apply: true });
   return { root, parent, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 

@@ -9,7 +9,7 @@ import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
-import { syncClaudeHooks } from "#agents/hooks";
+import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { absenceReport, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
 import { configureAutonomy } from "#agents/relay-state";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
@@ -78,17 +78,17 @@ Uso:
   nilo legacy:migrate:rollback --backup ABSOLUTE [--project PATH] [--apply]
   nilo doctor [--project PATH]
   nilo validate [--project PATH] [--scope global-health|integrity]
-  nilo agents:hooks:sync [--project PATH] [--mcp] [--apply]
-    Instala hooks de Claude que reinyectan el estado de next al abrir sesion
-    (incluido despues de /clear), en cada turno y antes de compactar, para que el
-    agente no dependa de lo que recuerde. Anade ademas un gate que consulta el
-    write_set al momento de editar: pregunta, y solo deniega editar el perfil del
-    propietario (OWNER.md), que unicamente cambia con owner:set. Y autoriza por
-    adelantado los comandos nilo del ciclo de una unit, para que el flujo no
-    interrumpa al propietario en cada paso; los comandos que conceden autoridad
-    —aislamiento, red, capacidades, conocimiento publicado, instalacion— quedan
-    fuera y siguen preguntando. Opt-in: init y upgrade nunca lo crean.
-    --mcp registra ademas el servidor MCP de solo lectura (nilo mcp) en .mcp.json, conservando los demas.
+  nilo agents:integration [--project PATH] [--apply] [--remove]
+    Integracion de agente con Claude Code, activa por defecto (init la instala y upgrade la activa): hooks que
+    reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
+    gate que consulta el write_set al editar (pregunta, y solo deniega el perfil del propietario); el indice tras
+    cada edicion; el relevo autonomo de la sesion; la statusline que mide el contexto real; el servidor MCP de
+    solo lectura (nilo mcp) en .mcp.json, pre-aprobado; los comandos nilo del ciclo de una unit autorizados por
+    adelantado (los que conceden autoridad siguen preguntando); y el env de los agentes. Todo va a
+    .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
+    quitan las entradas de Nilo y se conserva lo ajeno. Una statusline previa se guarda y --remove la restaura.
+  nilo agents:hooks:sync [--project PATH] [--apply]
+    Alias de agents:integration.
   nilo relay:status [--project PATH]
     Relevo autonomo de la sesion: la cadena de relevos, el relevo vivo, su estado segun Claude Code y el ultimo
     fallo. Al 30 % de la ventana real sin el propietario, la sesion se releva sola a una nueva en segundo
@@ -478,8 +478,8 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
-  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild", "--mcp": "mcp",
-  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off",
+  "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
+  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove",
 });
 
 /**
@@ -1028,7 +1028,10 @@ export async function runCli(args) {
 
   // `next` responde la única pregunta que el agente tenía que inferir de prosa,
   // y por eso es lo primero que perdía al crecer o compactarse la sesión.
-  if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
+  if (command === "agents:integration" || command === "agents:hooks:sync") {
+    printJson(await (options.remove ? removeAgentIntegration(options) : syncAgentIntegration(options)));
+    return;
+  }
   // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
   if (command === "mcp") { await serveMcp({ project: options.project }); return; }
   // La respuesta es la del hook de Claude Code: JSON en una línea, sin el modo agente.

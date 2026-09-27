@@ -9,7 +9,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
-import { syncClaudeHooks } from "#agents/hooks";
+import { syncAgentIntegration } from "#agents/hooks";
 import { describeCliError, EXIT_CODES } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -117,10 +117,10 @@ test("la clase se deriva del mensaje: infraestructura y el resto", () => {
 test("agents:hooks:sync activa el modo JSON para los agentes y conserva el env del propietario", async (t) => {
   const data = await fixture("hooks"); t.after(data.cleanup);
   await mkdir(join(data.root, ".claude"), { recursive: true });
-  await writeFile(join(data.root, ".claude", "settings.json"), JSON.stringify({ env: { MI_VARIABLE: "1" } }), "utf8");
-  const result = await syncClaudeHooks({ project: data.root, apply: true });
+  await writeFile(join(data.root, ".claude", "settings.local.json"), JSON.stringify({ env: { MI_VARIABLE: "1" } }), "utf8");
+  const result = await syncAgentIntegration({ project: data.root, apply: true });
   assert.equal(result.json_errors, true);
-  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
-  assert.deepEqual(settings.env, { MI_VARIABLE: "1", NILO_JSON_ERRORS: "1", NILO_AGENT: "1" });
+  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
+  assert.deepEqual(settings.env, { MI_VARIABLE: "1", NILO_JSON_ERRORS: "1", NILO_AGENT: "1", CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: "40" });
   assert.equal(result.agent_output, "compact");
 });

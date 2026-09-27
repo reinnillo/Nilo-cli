@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { syncClaudeHooks } from "#agents/hooks";
+import { syncAgentIntegration } from "#agents/hooks";
 import { nextAction } from "#work/next";
 import { sessionContextPath } from "#agents/session-context";
 import { absenceReport, executableStep, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
@@ -217,9 +217,9 @@ test("sin `claude --bg` o con un modo que no se puede reproducir, no releva, lo 
 
 test("el hook de relevo, ejecutado como lo ejecuta Claude Code, releva con el claude sustituido", async (t) => {
   const data = await fixture("hook"); t.after(data.cleanup);
-  const applied = await syncClaudeHooks({ project: data.root, apply: true });
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.ok(applied.events.some((entry) => entry.event === "Stop"));
-  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
+  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   assert.match(settings.hooks.Stop[0].hooks[0].command, /claude-relay-hook\.mjs/);
   assert.equal(settings.hooks.Stop[0].hooks[0].timeout, 120);
 
@@ -371,7 +371,7 @@ test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, 
   assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0, "por debajo del 30 % nunca se releva");
 
   // El sync sube el tope de bloqueos seguidos de Claude Code.
-  await syncClaudeHooks({ project: data.root, apply: true });
-  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   assert.equal(settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, "40");
 });

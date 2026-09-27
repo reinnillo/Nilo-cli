@@ -835,7 +835,7 @@ async function blockersFor(root, audited) {
 export function contextVerdict({ contextTokens, contextLimit, source = "explicit", windowSource = source } = {}) {
   if (!Number.isFinite(contextTokens) || !Number.isFinite(contextLimit) || contextLimit <= 0) {
     return { measured: false, ...CONTEXT_BUDGET,
-      policy: "Sin medida real del contexto: registra la statusline de Nilo (`nilo agents:hooks:sync --apply`) o pasa --context-tokens y --context-limit." };
+      policy: "Sin medida real del contexto: instala la integración de agente (`nilo agents:integration --apply`) o pasa --context-tokens y --context-limit." };
   }
   const pct = Math.round((contextTokens / contextLimit) * 100);
   const action = pct >= CONTEXT_BUDGET.hand_off_pct

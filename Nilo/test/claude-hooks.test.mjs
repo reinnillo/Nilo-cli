@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { FLOW_COMMANDS, OUT_OF_FLOW_COMMANDS, OWNER_GATE_COMMANDS, syncClaudeHooks } from "#agents/hooks";
+import { FLOW_COMMANDS, OUT_OF_FLOW_COMMANDS, OWNER_GATE_COMMANDS, syncAgentIntegration } from "#agents/hooks";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-hooks-"));
@@ -17,23 +17,23 @@ async function fixture(name) {
   return { root: await resolveProject(created), cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
-const settingsOf = async (root) => JSON.parse(await readFile(join(root, ".claude", "settings.json"), "utf8"));
+const settingsOf = async (root) => JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8"));
 
-test("el sync es opt-in: sin --apply no escribe nada", async (t) => {
+test("el sync sin --apply es una vista previa: no escribe nada", async (t) => {
   const data = await fixture("preview"); t.after(data.cleanup);
-  const preview = await syncClaudeHooks({ project: data.root });
+  const preview = await syncAgentIntegration({ project: data.root });
   assert.equal(preview.status, "preview");
-  assert.equal(preview.policy, "explicit-sync-only");
-  await assert.rejects(() => readFile(join(data.root, ".claude", "settings.json"), "utf8"));
+  assert.equal(preview.policy, "default-on");
+  await assert.rejects(() => readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   await assert.rejects(() => readFile(join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs"), "utf8"));
 });
 
 test("el sync registra los cuatro eventos con la forma que el esquema exige", async (t) => {
   const data = await fixture("aplicado"); t.after(data.cleanup);
-  const applied = await syncClaudeHooks({ project: data.root, apply: true });
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.equal(applied.status, "configured");
   const settings = await settingsOf(data.root);
-  // Los eventos viven bajo la clave `hooks` del settings.json, no en la raíz.
+  // Los eventos viven bajo la clave `hooks` de la configuración, no en la raíz.
   for (const event of ["SessionStart", "UserPromptSubmit", "PreCompact"]) {
     const context = settings.hooks[event].filter((entry) => /claude-context-hook\.mjs/.test(entry.hooks[0].command));
     assert.equal(context.length, 1);
@@ -57,16 +57,16 @@ test("el sync registra los cuatro eventos con la forma que el esquema exige", as
   }
 });
 
-// Un settings.json es del propietario: el sync no puede pisar lo que ya tenía,
+// La configuración de .claude es del propietario: el sync no puede pisar lo que ya tenía,
 // ni acumular copias de sí mismo al repetirse.
 test("el sync conserva los hooks ajenos y es idempotente", async (t) => {
   const data = await fixture("ajenos"); t.after(data.cleanup);
   await mkdir(join(data.root, ".claude"), { recursive: true });
   const propio = { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mio" }] }] }, theme: "dark" };
-  await writeFile(join(data.root, ".claude", "settings.json"), JSON.stringify(propio), "utf8");
+  await writeFile(join(data.root, ".claude", "settings.local.json"), JSON.stringify(propio), "utf8");
 
-  await syncClaudeHooks({ project: data.root, apply: true });
-  const repetido = await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const repetido = await syncAgentIntegration({ project: data.root, apply: true });
   assert.equal(repetido.preserved_hooks.SessionStart, 1);
 
   const settings = await settingsOf(data.root);
@@ -80,7 +80,7 @@ test("el sync conserva los hooks ajenos y es idempotente", async (t) => {
 // stdin, JSON por stdout— devuelve el estado real y nunca falla la sesión.
 test("el handler responde el contrato del hook y reancla con el estado real", async (t) => {
   const data = await fixture("contrato"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const handler = join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs");
 
   const run = (input) => new Promise((resolve) => {
@@ -103,7 +103,7 @@ test("el handler responde el contrato del hook y reancla con el estado real", as
 // estado tiene que viajar dentro del resumen y el aviso tiene que verse.
 test("PreCompact mete el estado en el resumen y avisa al propietario", async (t) => {
   const data = await fixture("precompact"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const handler = join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs");
   const { error, stdout } = await new Promise((resolve) => {
     const child = execFile(process.execPath, [handler], { cwd: data.root }, (e, out) => resolve({ error: e, stdout: out }));
@@ -120,7 +120,7 @@ test("PreCompact mete el estado en el resumen y avisa al propietario", async (t)
 // pregunte, sino que NUNCA deniegue y que nunca rompa la sesión.
 test("el gate de escritura pregunta sin claim, permite el estado del harness y jamás deniega", async (t) => {
   const data = await fixture("gate"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const gate = join(data.root, ".Nilo", "hooks", "claude-write-gate.mjs");
 
   const run = (toolInput) => new Promise((resolve) => {
@@ -147,7 +147,7 @@ test("el gate de escritura pregunta sin claim, permite el estado del harness y j
 
 test("un transcript ilegible no rompe el hook: sigue reanclando sin medición", async (t) => {
   const data = await fixture("transcript"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const handler = join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs");
   const { error, stdout } = await new Promise((resolve) => {
     const child = execFile(process.execPath, [handler], { cwd: data.root }, (e, out) => resolve({ error: e, stdout: out }));
@@ -163,7 +163,7 @@ test("un transcript ilegible no rompe el hook: sigue reanclando sin medición", 
 // el gate que de verdad importa se pierde entre el ruido.
 test("el sync autoriza los comandos del flujo y deja preguntando los gates del propietario", async (t) => {
   const data = await fixture("permisos"); t.after(data.cleanup);
-  const applied = await syncClaudeHooks({ project: data.root, apply: true });
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
   const settings = await settingsOf(data.root);
   const allow = settings.permissions.allow;
 
@@ -186,15 +186,15 @@ test("el sync autoriza los comandos del flujo y deja preguntando los gates del p
   assert.ok(!allow.includes("Bash(nilo quality:approve:*)"));
 });
 
-// Un settings.json es del propietario también en sus permisos.
+// La configuración de .claude es del propietario también en sus permisos.
 test("el sync conserva los permisos del propietario y no se duplica al repetirse", async (t) => {
   const data = await fixture("permisos-ajenos"); t.after(data.cleanup);
   await mkdir(join(data.root, ".claude"), { recursive: true });
-  await writeFile(join(data.root, ".claude", "settings.json"),
+  await writeFile(join(data.root, ".claude", "settings.local.json"),
     JSON.stringify({ permissions: { allow: ["Bash(git status)", "Bash(nilo next:*)"], deny: ["Bash(rm:*)"] } }), "utf8");
 
-  await syncClaudeHooks({ project: data.root, apply: true });
-  const repetido = await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const repetido = await syncAgentIntegration({ project: data.root, apply: true });
   const allow = (await settingsOf(data.root)).permissions.allow;
   assert.equal(allow.filter((rule) => rule === "Bash(nilo next:*)").length, 1, "una regla de Nilo no se acumula");
   assert.ok(allow.includes("Bash(git status)"), "una regla ajena se conserva");
@@ -239,7 +239,7 @@ async function hookRunner(root) {
 
 test("sin cambios de estado, el segundo turno recibe una sola línea", async (t) => {
   const data = await fixture("diferencia"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const hook = await hookRunner(data.root);
 
   const inicio = await hook("SessionStart");
@@ -259,7 +259,7 @@ test("sin cambios de estado, el segundo turno recibe una sola línea", async (t)
 
 test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan completo", async (t) => {
   const data = await fixture("cambio"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const hook = await hookRunner(data.root);
   await hook("SessionStart");
   assert.match(await hook("UserPromptSubmit"), /sin cambios/);
@@ -282,7 +282,7 @@ test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan com
 
 test("si la caché no se puede leer ni escribir, el turno inyecta completo", async (t) => {
   const data = await fixture("cache-rota"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const hook = await hookRunner(data.root);
   await hook("SessionStart");
   // Un directorio donde va el fichero de caché: ni se lee ni se escribe.
@@ -337,7 +337,7 @@ test("una edición seguida de find devuelve el cambio sin refresco perezoso", as
   await mkdir(join(data.root, "src"), { recursive: true });
   await writeFile(join(data.root, "src", "rutas.mjs"), "export const base = 1;\n", "utf8");
   await buildProjectIndex({ project: data.root });
-  const applied = await syncClaudeHooks({ project: data.root, apply: true });
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.deepEqual(applied.events.find((entry) => entry.event === "PostToolUse"), { event: "PostToolUse", matcher: "Edit|Write|NotebookEdit" });
   assert.match((await settingsOf(data.root)).hooks.PostToolUse[0].hooks[0].command, /claude-index-hook\.mjs/);
 
@@ -354,7 +354,7 @@ test("una edición seguida de find devuelve el cambio sin refresco perezoso", as
 
 test("un fallo del hook de índice nunca bloquea la edición", async (t) => {
   const data = await fixture("indice-fallo"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   for (const input of ["no es json", {}, { tool_input: { file_path: join(tmpdir(), "fuera-del-proyecto.mjs") } },
     { cwd: data.root, tool_input: { file_path: join(data.root, "src", "sin-indice.mjs") } }]) {
     const run = await indexHook(data.root, input);
@@ -367,10 +367,69 @@ test("un fallo del hook de índice nunca bloquea la edición", async (t) => {
 
 test("las consultas del índice se autorizan por adelantado: son de sólo lectura y no conceden autoridad", async (t) => {
   const data = await fixture("indice-permisos"); t.after(data.cleanup);
-  await syncClaudeHooks({ project: data.root, apply: true });
+  await syncAgentIntegration({ project: data.root, apply: true });
   const allow = (await settingsOf(data.root)).permissions.allow;
   for (const command of ["find", "outline", "related", "where", "brief", "guide", "index"]) {
     assert.ok(FLOW_COMMANDS.includes(command), `nilo ${command} sin clasificar`);
     assert.ok(allow.includes(`Bash(nilo ${command}:*)`), `nilo ${command} pediría permiso en cada consulta`);
   }
+});
+
+// I1 (6.0.0): toda la integración lleva rutas de esta máquina y va a la
+// configuración local, que no se comparte. De la compartida sólo sale lo de Nilo.
+test("el sync escribe la integración en settings.local.json y saca las entradas de Nilo de settings.json", async (t) => {
+  const data = await fixture("local"); t.after(data.cleanup);
+  await mkdir(join(data.root, ".claude"), { recursive: true });
+  // Lo que dejaba una versión anterior en el fichero compartido, junto a lo ajeno.
+  const legacyHook = { hooks: [{ type: "command", command: `"node" "${join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs")}"` }] };
+  await writeFile(join(data.root, ".claude", "settings.json"), JSON.stringify({ theme: "dark",
+    hooks: { SessionStart: [legacyHook, { hooks: [{ type: "command", command: "echo compartido" }] }], PreCompact: [legacyHook] },
+    permissions: { allow: ["Bash(nilo next:*)", "Bash(git status)"] }, env: { NILO_AGENT: "1", EQUIPO: "si" } }), "utf8");
+
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.equal(applied.settings, ".claude/settings.local.json");
+  assert.equal(applied.shared_settings.nilo_entries_removed, true);
+  const shared = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
+  assert.deepEqual(shared, { theme: "dark", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo compartido" }] }] },
+    permissions: { allow: ["Bash(git status)"] }, env: { EQUIPO: "si" } });
+
+  const local = await settingsOf(data.root);
+  assert.match(local.statusLine.command, /claude-statusline\.mjs/);
+  assert.deepEqual(local.enabledMcpjsonServers, ["nilo"], "Nilo pre-aprueba sólo su propio servidor");
+  assert.equal(local.env.NILO_AGENT, "1");
+  assert.ok(local.permissions.allow.includes("Bash(nilo next:*)"));
+  const mcp = JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8"));
+  assert.deepEqual(mcp.mcpServers.nilo.args.slice(1), ["mcp", "--project", data.root]);
+  assert.match(await readFile(join(data.root, ".gitignore"), "utf8"), /^\/\.claude\/settings\.local\.json$/m);
+  const record = JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "agents", "integration.json"), "utf8"));
+  assert.equal(record.version, applied.version);
+
+  // Un segundo sync no duplica nada, ni aquí ni en .gitignore.
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const again = await settingsOf(data.root);
+  assert.deepEqual(again, local);
+  assert.equal((await readFile(join(data.root, ".gitignore"), "utf8")).match(/settings\.local\.json/g).length, 1);
+});
+
+test("una statusline previa se guarda al reemplazarla y --remove la restaura con todo lo ajeno", async (t) => {
+  const data = await fixture("statusline"); t.after(data.cleanup);
+  await mkdir(join(data.root, ".claude"), { recursive: true });
+  const mine = { type: "command", command: "mi-statusline.sh" };
+  await writeFile(join(data.root, ".claude", "settings.local.json"), JSON.stringify({ statusLine: mine,
+    enabledMcpjsonServers: ["otro"], permissions: { allow: ["Bash(ls)"] } }), "utf8");
+  await writeFile(join(data.root, ".mcp.json"), JSON.stringify({ mcpServers: { otro: { command: "otro" } } }), "utf8");
+
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.equal(applied.statusline.replaced, true);
+  assert.match((await settingsOf(data.root)).statusLine.command, /claude-statusline\.mjs/);
+  assert.deepEqual((await settingsOf(data.root)).enabledMcpjsonServers, ["otro", "nilo"]);
+  // Un segundo sync no guarda la de Nilo como «anterior».
+  await syncAgentIntegration({ project: data.root, apply: true });
+
+  const { removeAgentIntegration } = await import("#agents/hooks");
+  const removed = await removeAgentIntegration({ project: data.root, apply: true });
+  assert.equal(removed.statusline_restored, true);
+  assert.deepEqual(await settingsOf(data.root), { statusLine: mine, enabledMcpjsonServers: ["otro"], permissions: { allow: ["Bash(ls)"] } });
+  assert.deepEqual(JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8")), { mcpServers: { otro: { command: "otro" } } });
+  await assert.rejects(() => readFile(join(data.root, ".Nilo", "runtime", "agents", "integration.json"), "utf8"));
 });
