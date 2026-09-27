@@ -11,6 +11,8 @@ import { ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { unitFileName, unitLocations } from "#work/unit-storage";
+import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
+import { RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 
@@ -325,6 +327,99 @@ async function unitStorageMigration(root) {
 }
 
 
+const LEVELS = Object.freeze([["phase", "phases"], ["session", "sessions"], ["block", "blocks"], ["unit", "units"]]);
+
+async function treeFiles(root) {
+  const work = join(root, ".Nilo", "work");
+  const found = new Map();
+  for (const [scope, base] of [["active", join(work, "queue")], ["archived", join(work, "history")]]) {
+    if (!(await exists(base))) continue;
+    for (const entry of await readdir(base, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === "events") continue;
+      const path = join(base, entry.name, "initiative.json");
+      if (!(await exists(path))) continue;
+      const tree = JSON.parse(await readFile(path, "utf8"));
+      const files = found.get(entry.name) ?? {};
+      files[scope] = { path, relative_path: normalized(relative(root, path)), tree };
+      found.set(entry.name, files);
+    }
+  }
+  return found;
+}
+
+function unnumbered(tree) {
+  let missing = !tree.sequences;
+  const visit = (node, depth) => {
+    const [level, plural] = LEVELS[depth];
+    for (const child of Array.isArray(node?.[plural]) ? node[plural] : []) {
+      if (!isNodeNumber(child?.id, level)) missing = true;
+      if (depth < 3) visit(child, depth + 1);
+    }
+  };
+  visit(tree, 0);
+  return missing;
+}
+
+/**
+ * 7.0.0: los árboles anteriores al estándar de nombres y de fases.
+ *
+ * Renumera fases, sesiones y bloques de cada initiative, activa y archivada,
+ * en orden del árbol y desde `000`, y numera sus nodos de unit (`U-###`). Una
+ * sola correspondencia por initiative para los dos árboles: el archivo se
+ * fusiona con el activo por id, así que un nodo tiene el mismo número en ambos.
+ * Conserva `work_item_id` y el id de la initiative: están en grants firmados,
+ * waivers, findings con `body_sha256` y recibos encadenados, y renombrarlos los
+ * invalidaría. El tipo de una fase no se adivina: una fase sin tipo válido queda
+ * `kind: null` y el árbol activo, marcado para reestructurar.
+ */
+async function treeStandardMigration(root) {
+  const targets = []; const correspondences = []; const trees = new Map();
+  const markedAt = new Date().toISOString();
+  for (const [initiativeId, files] of await treeFiles(root)) {
+    const renumber = Object.values(files).some(({ tree }) => unnumbered(tree));
+    const mark = files.active && !isMarkedForRestructure(files.active.tree)
+      && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind));
+    if (!renumber && !mark) continue;
+    const next = { phase: 0, session: 0, block: 0, unit: 0 };
+    const mapping = { phase: new Map(), session: new Map(), block: new Map(), unit: new Map() };
+    const numberOf = (level, node) => {
+      const key = level === "unit" ? node.work_item_id : node.id;
+      if (!mapping[level].has(key)) {
+        const to = `${NODE_LEVELS[level]}-${String(next[level]).padStart(3, "0")}`;
+        next[level] += 1;
+        mapping[level].set(key, to);
+        correspondences.push({ initiative_id: initiativeId, level, from: node.id ?? null, to, ...(level === "unit" ? { work_item_id: node.work_item_id } : {}) });
+      }
+      return mapping[level].get(key);
+    };
+    const rewrite = (node, depth) => {
+      const [level, plural] = LEVELS[depth];
+      const children = (Array.isArray(node[plural]) ? node[plural] : []).map((child) => {
+        const numbered = renumber ? { ...child, id: numberOf(level, child) } : child;
+        return depth < 3 ? rewrite(numbered, depth + 1) : numbered;
+      });
+      return { ...node, [plural]: children };
+    };
+    const rewritten = {};
+    for (const scope of ["active", "archived"]) {
+      if (!files[scope]) continue;
+      let tree = rewrite(files[scope].tree, 0);
+      if (scope === "active" && mark) {
+        tree = { ...tree, [RESTRUCTURE_MARK]: { reason: "árbol anterior al estándar de fases de 7.0.0", marked_at: markedAt },
+          phases: tree.phases.map((phase) => (isPhaseKind(phase.kind) ? phase : { ...phase, kind: null })) };
+      }
+      rewritten[scope] = tree;
+    }
+    // Las secuencias siguen donde acabó la numeración, en los dos árboles.
+    for (const scope of Object.keys(rewritten)) {
+      const tree = renumber ? { ...rewritten[scope], sequences: { ...next } } : rewritten[scope];
+      targets.push(target(root, files[scope].relative_path, `${JSON.stringify(tree, null, 2)}\n`, "runtime-state"));
+      if (scope === "active") trees.set(initiativeId, tree);
+    }
+  }
+  return { targets, correspondences, trees };
+}
+
 async function buildTargets(discovery, config) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".Nilo/docs" };
@@ -450,6 +545,7 @@ export async function planUpgrade({ project = "." } = {}) {
   // no en un fichero regenerable, asi que el indice puede reconstruirse siempre
   // sin destruir curacion. Se acabo la rama "workspace curado".
   const storage = await unitStorageMigration(discovery.project);
+  const treeRenumbering = [];
   targets.push(...storage.targets);
   if (!storage.targets.length) {
     const reassigned = await reassignedUnits(discovery.project);
@@ -469,7 +565,12 @@ export async function planUpgrade({ project = "." } = {}) {
       }
       return changes;
     }) };
-    const workspace = await buildInitiativesWorkspace(discovery.project, patched);
+    // 7.0.0: los árboles se renumeran y se marcan antes de derivar el índice,
+    // que se construye con ellos, no con los de disco.
+    const standard = await treeStandardMigration(discovery.project);
+    targets.push(...standard.targets);
+    treeRenumbering.push(...standard.correspondences);
+    const workspace = await buildInitiativesWorkspace(discovery.project, patched, { trees: standard.trees });
     for (const file of workspace.files) targets.push(target(discovery.project, `.Nilo/work/${file.path}`, file.content, "runtime-state"));
   }
   const workspaceRegenerated = true;
@@ -494,7 +595,8 @@ export async function planUpgrade({ project = "." } = {}) {
   }
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
-  return { ...planBody, ...(feedback.drafts.length ? { discarded_feedback_drafts: feedback.drafts } : {}), workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
+  return { ...planBody, ...(feedback.drafts.length ? { discarded_feedback_drafts: feedback.drafts } : {}),
+    ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}), workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
 }
 
 async function assertQueueSnapshot(plan) {
