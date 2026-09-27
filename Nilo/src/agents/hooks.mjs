@@ -23,7 +23,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index-hook)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -43,6 +43,11 @@ const EVENTS = Object.freeze([
   { event: "PreToolUse", handler: "git", matcher: "Bash" },
   // Índice del proyecto (K5): tras cada edición, sólo el fichero tocado.
   { event: "PostToolUse", handler: "index", matcher: "Edit|Write|NotebookEdit" },
+  // Relevo autónomo (A1): presencia del propietario, arranque de un relevo y la
+  // decisión al terminar cada turno.
+  { event: "UserPromptSubmit", handler: "relay" },
+  { event: "SessionStart", handler: "relay" },
+  { event: "Stop", handler: "relay" },
 ]);
 
 const HANDLERS = Object.freeze({
@@ -50,6 +55,9 @@ const HANDLERS = Object.freeze({
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
   index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
+  // Lanzar un relevo abre una sesión con `claude --bg` y regenera el HANDOFF:
+  // necesita más margen que un reanclaje.
+  relay: { file: "claude-relay-hook.mjs", template: "claude-relay-hook.mjs", timeout: 120 },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.
   statusline: { file: "claude-statusline.mjs", template: "claude-statusline.mjs" },
@@ -80,7 +88,7 @@ export const FLOW_COMMANDS = Object.freeze([
   "delegation:list", "knowledge:search", "knowledge:fact:list", "quality:validation:list",
   "storage:list", "storage:inspect", "usage:report", "logs:discover", "candidate:list",
   "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
-  "work:verify", "git:identity:show",
+  "work:verify", "git:identity:show", "relay:status",
   // Índice del proyecto: derivado y descartable, sólo escribe .Nilo/runtime/index.
   "index", "find", "outline", "related", "where", "brief", "guide",
   // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
@@ -121,6 +129,8 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
   "owner:show", "owner:set", "owner:key:init", "owner:sign", "owner:waive", "owner:attest-evidence", "owner:revoke",
   // Escribe en .git/config del propietario: la cuenta de cada repo la decide él.
   "git:identity:apply", "git:hooks:install", "git:identity:check",
+  // La autonomía y el relevo vivo son del propietario: detenerlo corta trabajo en curso.
+  "agents:autonomy", "relay:stop",
 ]);
 
 /**
@@ -129,14 +139,16 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
  * Se declaran para que ningún comando quede sin clasificar por olvido, que es
  * como una lista escrita a mano se desincroniza de la CLI.
  */
-export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential", "git:identity:guard", "mcp"]);
+export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential", "git:identity:guard", "mcp",
+  // Los invocan los hooks de Claude Code y el propio relevo, no un agente.
+  "relay:hook", "relay:watch"]);
 
 /** Prefijo exacto y prefijo con argumentos: el proveedor distingue las dos formas. */
 function permissionRules() {
   return FLOW_COMMANDS.flatMap((command) => [`Bash(nilo ${command})`, `Bash(nilo ${command}:*)`]);
 }
 
-function cliEntry() {
+export function cliEntry() {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "nilo.mjs");
 }
 
@@ -145,8 +157,8 @@ function isNiloHook(entry) {
   return (entry?.hooks ?? []).some((hook) => typeof hook?.command === "string" && MARKER.test(hook.command));
 }
 
-function hookEntry(handlerPath, matcher) {
-  const entry = { hooks: [{ type: "command", command: `"${process.execPath}" "${handlerPath}"`, timeout: 15 }] };
+function hookEntry(handlerPath, matcher, timeout = 15) {
+  const entry = { hooks: [{ type: "command", command: `"${process.execPath}" "${handlerPath}"`, timeout }] };
   return matcher ? { matcher, ...entry } : entry;
 }
 
@@ -184,7 +196,7 @@ export async function syncClaudeHooks({ project = ".", apply = false, mcp = fals
   // de Nilo (PreToolUse: escritura y Git), así que se agrupan por evento.
   for (const event of new Set(EVENTS.map((entry) => entry.event))) {
     const others = (hooks[event] ?? []).filter((entry) => !isNiloHook(entry));
-    hooks[event] = [...others, ...EVENTS.filter((entry) => entry.event === event).map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher))];
+    hooks[event] = [...others, ...EVENTS.filter((entry) => entry.event === event).map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout))];
   }
   // Las reglas del propietario se conservan tal cual y las de Nilo no se
   // duplican: este sync se ejecuta más de una vez sobre el mismo settings.json.

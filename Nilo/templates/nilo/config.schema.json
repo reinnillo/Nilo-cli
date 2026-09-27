@@ -238,6 +238,19 @@
         },
         "skill_decision_required": {
           "const": true
+        },
+        "autonomy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "presence_minutes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
         }
       }
     },

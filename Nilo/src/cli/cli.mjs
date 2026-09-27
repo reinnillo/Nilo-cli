@@ -10,6 +10,8 @@ import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { syncClaudeHooks } from "#agents/hooks";
+import { relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
+import { configureAutonomy } from "#agents/relay-state";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
@@ -87,6 +89,19 @@ Uso:
     —aislamiento, red, capacidades, conocimiento publicado, instalacion— quedan
     fuera y siguen preguntando. Opt-in: init y upgrade nunca lo crean.
     --mcp registra ademas el servidor MCP de solo lectura (nilo mcp) en .mcp.json, conservando los demas.
+  nilo relay:status [--project PATH]
+    Relevo autonomo de la sesion: la cadena de relevos, el relevo vivo, su estado segun Claude Code y el ultimo
+    fallo. Al 30 % de la ventana real sin el propietario, la sesion se releva sola a una nueva en segundo
+    plano (claude --bg) con contexto 0; con el propietario presente, se le pide /clear.
+  nilo relay:stop [--project PATH]
+    Detiene el relevo vivo (claude stop) y cierra la cadena.
+  nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
+    Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario
+    cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.
+  nilo relay:hook [--project PATH]
+    Uso interno del hook de relevo: lee la entrada del hook por stdin y escribe su respuesta.
+  nilo relay:watch --session-id ID [--project PATH]
+    Uso interno: vuelve a evaluar la sesion cuando vence la presencia del propietario.
   nilo mcp [--project PATH]
     Servidor MCP por stdio, sin red: herramientas next, brief, guide, find, outline, related y where con
     esquemas tipados. No expone mutaciones, ejecucion ni aprobaciones; el proyecto se fija al arrancar.
@@ -461,7 +476,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild", "--mcp": "mcp",
-  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents",
+  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off",
 });
 
 /**
@@ -533,6 +548,7 @@ function parseArgs(args) {
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
     else if (arg === "--transcript") options.transcriptPath = args[++index];
+    else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
     else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
     else if (arg === "--expires-in") options.expiresInSeconds = Number(args[++index]);
@@ -1012,6 +1028,21 @@ export async function runCli(args) {
   if (command === "agents:hooks:sync") { printJson(await syncClaudeHooks(options)); return; }
   // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
   if (command === "mcp") { await serveMcp({ project: options.project }); return; }
+  // La respuesta es la del hook de Claude Code: JSON en una línea, sin el modo agente.
+  if (command === "relay:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    process.stdout.write(JSON.stringify(await relayHook({ project: options.project, input: JSON.parse(raw || "{}") })));
+    return;
+  }
+  if (command === "relay:watch") { printJson(await watchSession({ project: options.project, sessionId: options.sessionId })); return; }
+  if (command === "relay:status") { printJson(await relayStatus({ project: options.project })); return; }
+  if (command === "relay:stop") { printJson(await stopRelay({ project: options.project })); return; }
+  if (command === "agents:autonomy") {
+    printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
+      presenceMinutes: options.presenceMinutes }));
+    return;
+  }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
   if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
   if (command === "git:identity:apply") { printJson(await applyGitIdentity(options)); return; }

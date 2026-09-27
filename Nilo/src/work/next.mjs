@@ -24,6 +24,7 @@ import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-pr
 import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { measureSessionContext } from "#agents/session-context";
+import { pendingFailure } from "#agents/relay-state";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -816,6 +817,10 @@ async function blockersFor(root, audited) {
   }
   blockers.push(...await ownerProfileBlockers(root));
   blockers.push(...await gitIdentityBlockers(root));
+  // Una sesión que debía relevarse y no pudo está esperando: lo dice aquí, no
+  // sólo en el aviso de un turno que el propietario quizá no vio.
+  const relayFailure = await pendingFailure(root);
+  if (relayFailure) blockers.push({ code: "SESSION-RELAY-FAILED", detail: relayFailure.reason, command: "nilo relay:status" });
   return { blockers, isolation_verified: isolated };
 }
 

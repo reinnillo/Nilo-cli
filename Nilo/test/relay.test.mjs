@@ -1,0 +1,253 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { syncClaudeHooks } from "#agents/hooks";
+import { nextAction } from "#work/next";
+import { sessionContextPath } from "#agents/session-context";
+import { executableStep, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
+import { RELAY_MARKER, configureAutonomy, readChain, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
+
+/**
+ * Relevo autónomo (A1, 6.0.0).
+ *
+ * Al 30 % de la ventana real, la sesión sin el propietario se releva sola a una
+ * sesión nueva en segundo plano (`claude --bg`) con contexto 0; con el
+ * propietario presente, se le pide `/clear`. `claude` se sustituye siempre: las
+ * pruebas nunca abren sesiones reales.
+ */
+
+const OWNER = "11111111-aaaa-bbbb-cccc-000000000001";
+const RELAY_SHORT = "abcd1234";
+
+async function fixture(name) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-relevo-"));
+  const created = join(parent, name);
+  await mkdir(created);
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Relevo" }));
+  const root = await resolveProject(created);
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-RELEVO", goal: "Unit para probar el relevo autonomo", risk: "low",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  return { root, parent, cleanup: () => rm(parent, { recursive: true, force: true }) };
+}
+
+/** La medida que dejaría la statusline: `pct` % de una ventana de 1M. */
+async function measure(root, sessionId, pct, model = "claude-opus-5-5") {
+  const path = sessionContextPath(root, sessionId);
+  await mkdir(join(root, ".Nilo", "runtime", "context"), { recursive: true });
+  await writeFile(path, JSON.stringify({ window: 1_000_000, tokens: pct * 10_000, pct, model, at: new Date().toISOString() }), "utf8");
+}
+
+/** Un `claude` falso en proceso: registra las llamadas y lista las sesiones que lanzó. */
+function fakeCli({ launch = { code: 0, stdout: `\u001b[36mbackgrounded · ${RELAY_SHORT}\u001b[0m · nilo-relevo-1\n` }, sessions = [] } = {}) {
+  const calls = [];
+  const detachedCalls = [];
+  return { calls, detachedCalls, sessions,
+    run: async (args) => {
+      calls.push(args);
+      if (args[0] === "--bg") {
+        if (launch.code === 0) sessions.push({ sessionId: `${launch.stdout.match(/([0-9a-f]{8})/)[1]}-0000-0000`, kind: "background", status: "busy" });
+        return { stderr: "", ...launch };
+      }
+      if (args[0] === "agents") return { code: 0, stdout: JSON.stringify(sessions), stderr: "" };
+      if (args[0] === "stop") return { code: 0, stdout: "", stderr: "" };
+      return { code: 1, stdout: "", stderr: "desconocido" };
+    },
+    detached: (args) => { detachedCalls.push(args); } };
+}
+
+const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000);
+const stop = (root, sessionId, deps, extra = {}) => relayHook({ project: root, deps,
+  input: { hook_event_name: "Stop", cwd: root, session_id: sessionId, permission_mode: "default", stop_hook_active: false, background_tasks: [], ...extra } });
+
+test("al 30 % sin el propietario, la sesión se releva a una nueva con el mismo modo y registra la cadena", async (t) => {
+  const data = await fixture("ausente"); t.after(data.cleanup);
+  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(25) });
+  await measure(data.root, OWNER, 31);
+  const cli = fakeCli();
+  const response = await stop(data.root, OWNER, { cli, spawnWatcher: () => assert.fail("ausente: no hay nada que vigilar") });
+
+  const launch = cli.calls.find((args) => args[0] === "--bg");
+  assert.ok(launch, "el relevo abre una sesión en segundo plano");
+  assert.deepEqual(launch.slice(0, 5), ["--bg", "--permission-mode", "manual", "-n", "nilo-relevo-1"], "default → manual; nunca un modo más alto");
+  assert.equal(launch[launch.indexOf("--model") + 1], "claude-opus-5-5[1m]", "la ventana de 1M se conserva");
+  assert.ok(launch.at(-1).startsWith(RELAY_MARKER), "el primer mensaje del relevo no cuenta como presencia");
+  assert.match(response.systemMessage, new RegExp(`claude attach ${RELAY_SHORT}`));
+  assert.equal(cli.detachedCalls.length, 0, "la sesión del propietario nunca se detiene");
+
+  const [relay] = (await readChain(data.root)).filter((entry) => entry.event === "relay");
+  assert.equal(relay.short_id, RELAY_SHORT);
+  assert.equal(relay.from_session, OWNER);
+  assert.equal(relay.measure.used_pct, 31);
+  assert.equal(relay.handoff, "regenerado");
+  assert.match(await readFile(join(data.root, ".Nilo", "HANDOFF.md"), "utf8"), /UNIT-RELEVO/);
+
+  // Nunca dos relevos vivos: otra sesión (o la misma) al 30 % no lanza otro.
+  const again = await stop(data.root, OWNER, { cli });
+  assert.deepEqual(again, {});
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 1);
+  assert.equal((await relayStatus({ project: data.root, deps: { cli } })).live.short_id, RELAY_SHORT);
+});
+
+test("con el propietario presente no releva: pide /clear y vigila por si se va sin hacerlo", async (t) => {
+  const data = await fixture("presente"); t.after(data.cleanup);
+  const wrote = minutesAgo(2);
+  await recordPresence(data.root, OWNER, "sigue", { now: wrote });
+  await measure(data.root, OWNER, 30);
+  const cli = fakeCli();
+  const armed = [];
+  const response = await stop(data.root, OWNER, { cli, spawnWatcher: (_root, session) => { armed.push(session); return 999_999_999; } });
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0);
+  assert.match(response.systemMessage, /\/clear/);
+  assert.deepEqual(armed, [OWNER]);
+  const watch = JSON.parse(await readFile(relayPaths(data.root).watch(OWNER), "utf8"));
+  assert.equal(watch.deadline, new Date(wrote.getTime() + 10 * 60_000).toISOString());
+  assert.equal(watch.permission_mode, "default");
+
+  // Si escribe antes de que venza, el vigilante no releva.
+  await recordPresence(data.root, OWNER, "sigo aquí");
+  const idle = await watchSession({ project: data.root, sessionId: OWNER,
+    deps: { cli, now: () => new Date(Date.now() + 9 * 60_000), sleep: async () => {} } });
+  assert.equal(idle.status, "idle");
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0);
+
+  // Se fue sin hacer /clear: al vencer la presencia, el vigilante releva.
+  await recordPresence(data.root, OWNER, "me voy", { now: minutesAgo(30) });
+  await stop(data.root, OWNER, { cli, now: () => minutesAgo(25), spawnWatcher: () => 999_999_999 });
+  const slept = [];
+  const relayed = await watchSession({ project: data.root, sessionId: OWNER,
+    deps: { cli, sleep: async (ms) => { slept.push(ms); } } });
+  assert.equal(relayed.status, "evaluated");
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 1);
+});
+
+test("un relevo no adoptado se detiene al relevarse; uno adoptado por el propietario, nunca", async (t) => {
+  const data = await fixture("cadena"); t.after(data.cleanup);
+  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
+  await measure(data.root, OWNER, 35);
+  const cli = fakeCli();
+  await stop(data.root, OWNER, { cli });
+  const relaySession = `${RELAY_SHORT}-0000-0000`;
+
+  // El relevo arranca con su identidad y el HANDOFF; su primer mensaje no es presencia.
+  const start = await relayHook({ project: data.root, input: { hook_event_name: "SessionStart", source: "startup", cwd: data.root, session_id: relaySession } });
+  assert.match(start.hookSpecificOutput.additionalContext, /Eres nilo-relevo-1/);
+  assert.match(start.hookSpecificOutput.additionalContext, /UNIT-RELEVO/);
+  await relayHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: relaySession,
+    prompt: `${RELAY_MARKER} Relevo 1 de Nilo: sigue el trabajo` } });
+  assert.equal((await readPresence(data.root))[relaySession], undefined);
+
+  // El relevo llega al 30 %: lanza el siguiente y se detiene a sí mismo.
+  await measure(data.root, relaySession, 32);
+  const second = fakeCli({ launch: { code: 0, stdout: "backgrounded · ef567890 · nilo-relevo-2" }, sessions: cli.sessions });
+  const response = await stop(data.root, relaySession, { cli: second });
+  assert.equal(second.calls.find((args) => args[0] === "--bg")[4], "nilo-relevo-2");
+  assert.deepEqual(second.detachedCalls, [["stop", RELAY_SHORT]]);
+  assert.match(response.systemMessage, /relevo 1 relevado/);
+  const chain = await readChain(data.root);
+  assert.ok(chain.some((entry) => entry.event === "stopped" && entry.short_id === RELAY_SHORT));
+
+  // Adoptado: el propietario escribió en él con `claude attach`. Ya no se detiene solo.
+  const adopted = "ef567890-0000-0000";
+  await recordPresence(data.root, adopted, "sigo desde aquí", { now: minutesAgo(40) });
+  await measure(data.root, adopted, 33);
+  const third = fakeCli({ launch: { code: 0, stdout: "backgrounded · 99990000 · nilo-relevo-3" }, sessions: second.sessions });
+  await stop(data.root, adopted, { cli: third });
+  assert.equal(third.calls.filter((args) => args[0] === "--bg").length, 1);
+  assert.deepEqual(third.detachedCalls, [], "una sesión adoptada es del propietario");
+});
+
+test("no releva con trabajo en segundo plano, la autonomía desactivada, otro relevo vivo o por debajo del 30 %", async (t) => {
+  const data = await fixture("guardas"); t.after(data.cleanup);
+  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
+  const cli = fakeCli();
+  await measure(data.root, OWNER, 29);
+  assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
+  await measure(data.root, OWNER, 40);
+  assert.deepEqual(await stop(data.root, OWNER, { cli }, { background_tasks: [{ id: "bash-1" }] }), {});
+  assert.deepEqual(await stop(data.root, OWNER, { cli }, { session_crons: [{ id: "cron-1" }] }), {});
+  await configureAutonomy({ project: data.root, enabled: false });
+  assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
+  await configureAutonomy({ project: data.root, enabled: true });
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0);
+
+  // Un relevo que Claude Code ya no lista está cerrado: no impide el siguiente.
+  await stop(data.root, OWNER, { cli });
+  cli.sessions.length = 0;
+  await stop(data.root, OWNER, { cli });
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 2);
+  assert.ok((await readChain(data.root)).some((entry) => entry.event === "closed"));
+  assert.equal((await stopRelay({ project: data.root, deps: { cli } })).status, "stopped");
+  assert.equal((await relayStatus({ project: data.root, deps: { cli } })).live, null, "detenido, la cadena queda cerrada");
+});
+
+test("sólo un paso ejecutable y ajeno al propietario justifica seguir sin él", () => {
+  const base = { open_units: 1, next: { command: "nilo claim --id U --owner O --role R" } };
+  assert.equal(executableStep(base).ok, true);
+  assert.equal(executableStep({ ...base, open_units: 0 }).ok, false);
+  assert.equal(executableStep({ ...base, next: { ...base.next, owner_decision: true } }).ok, false);
+  assert.equal(executableStep({ ...base, active: { awaiting_owner: { question: "¿Sí?" } } }).ok, false);
+  assert.equal(executableStep({ ...base, next: { command: "nilo quality:runner:configure --image X --apply" } }).ok, false);
+  assert.equal(executableStep({ ...base, next: null }).ok, false);
+});
+
+test("sin `claude --bg` o con un modo que no se puede reproducir, no releva, lo dice y next lo publica", async (t) => {
+  const data = await fixture("sin-bg"); t.after(data.cleanup);
+  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
+  await measure(data.root, OWNER, 45);
+  const cli = fakeCli({ launch: { code: 1, stdout: "", stderr: "error: unknown option '--bg'" } });
+  const response = await stop(data.root, OWNER, { cli });
+  assert.match(response.systemMessage, /no pudo relevar.*unknown option/);
+  const blocker = (await nextAction({ project: data.root })).blockers.find((entry) => entry.code === "SESSION-RELAY-FAILED");
+  assert.match(blocker.detail, /claude --bg no abrió la sesión/);
+  assert.equal(blocker.command, "nilo relay:status");
+
+  const unknown = await stop(data.root, OWNER, { cli: fakeCli() }, { permission_mode: "otro" });
+  assert.match(unknown.systemMessage, /modo de permisos otro no se puede reproducir/);
+  // Un relevo que sí sale deja atrás el fallo.
+  await stop(data.root, OWNER, { cli: fakeCli() });
+  assert.equal((await nextAction({ project: data.root })).blockers.some((entry) => entry.code === "SESSION-RELAY-FAILED"), false);
+});
+
+test("el hook de relevo, ejecutado como lo ejecuta Claude Code, releva con el claude sustituido", async (t) => {
+  const data = await fixture("hook"); t.after(data.cleanup);
+  const applied = await syncClaudeHooks({ project: data.root, apply: true });
+  assert.ok(applied.events.some((entry) => entry.event === "Stop"));
+  const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.json"), "utf8"));
+  assert.match(settings.hooks.Stop[0].hooks[0].command, /claude-relay-hook\.mjs/);
+  assert.equal(settings.hooks.Stop[0].hooks[0].timeout, 120);
+
+  const log = join(data.parent, "claude-calls.jsonl");
+  const fake = join(data.parent, "claude-falso.mjs");
+  await writeFile(fake, [
+    'import { appendFileSync } from "node:fs";',
+    `appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+    'const args = process.argv.slice(2);',
+    `if (args[0] === "--bg") process.stdout.write("backgrounded · ${RELAY_SHORT} · nilo-relevo-1\\n");`,
+    'else if (args[0] === "agents") process.stdout.write("[]");',
+  ].join("\n"), "utf8");
+  await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
+  await measure(data.root, OWNER, 50);
+  const hook = join(data.root, ".Nilo", "hooks", "claude-relay-hook.mjs");
+  const { error, stdout } = await new Promise((resolve) => {
+    const child = execFile(process.execPath, [hook], { env: { ...process.env, NILO_CLAUDE_BIN: fake } }, (e, out) => resolve({ error: e, stdout: out }));
+    child.stdin.end(JSON.stringify({ hook_event_name: "Stop", cwd: data.root, session_id: OWNER, permission_mode: "acceptEdits", background_tasks: [] }));
+  });
+  assert.equal(error, null, "un hook que falla bloquearía la sesión del propietario");
+  assert.match(JSON.parse(stdout).systemMessage, /claude attach abcd1234/);
+  const calls = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(calls.find((args) => args[0] === "--bg").slice(0, 3), ["--bg", "--permission-mode", "acceptEdits"]);
+
+  // Un fallo del CLI no rompe la sesión: queda en el log del relevo.
+  const broken = await new Promise((resolve) => {
+    const child = execFile(process.execPath, [hook], (e, out) => resolve({ error: e, stdout: out }));
+    child.stdin.end(JSON.stringify({ hook_event_name: "Stop", cwd: join(data.parent, "no-existe") }));
+  });
+  assert.equal(broken.error, null);
+  assert.equal(broken.stdout, "");
+});
