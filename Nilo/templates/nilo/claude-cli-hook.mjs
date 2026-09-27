@@ -1,20 +1,20 @@
 #!/usr/bin/env node
-// Generado por `nilo agents:hooks:sync`; fuente de verdad: .Nilo. No editar.
+// Generado por `nilo agents:integration`; fuente de verdad: .Nilo. No editar.
 //
-// Relevo autónomo de la sesión. Claude Code lo lanza en UserPromptSubmit
-// (presencia del propietario), SessionStart (arranque de un relevo) y Stop
-// (seguir, relevar o dejar parar). La decisión es de `nilo relay:hook`; este
-// fichero sólo le pasa la entrada y devuelve su respuesta.
+// Hook cuya decisión es de un comando de Nilo: `nilo {{NILO_COMMAND}}`. Este
+// fichero sólo le pasa la entrada del hook por stdin y devuelve su respuesta.
+// El relevo autónomo (relay:hook) y las métricas de subagentes
+// (metrics:subagent:hook) se generan de esta misma plantilla.
 //
 // Contrato del hook: JSON por stdin, JSON por stdout y SIEMPRE código 0. Un
-// fallo no bloquea la sesión; queda en .Nilo/runtime/relay/hook-errors.log.
+// fallo no bloquea la sesión; queda en .Nilo/runtime/hooks/errors.log.
 
 import { spawn } from "node:child_process";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const RELAY_DIRECTORY = join(dirname(dirname(fileURLToPath(import.meta.url))), "runtime", "relay");
+const LOG_DIRECTORY = join(dirname(dirname(fileURLToPath(import.meta.url))), "runtime", "hooks");
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -29,8 +29,8 @@ function readStdin() {
 
 async function logError(detail) {
   try {
-    await mkdir(RELAY_DIRECTORY, { recursive: true });
-    await appendFile(join(RELAY_DIRECTORY, "hook-errors.log"), `${new Date().toISOString()} ${detail.trim()}\n`, "utf8");
+    await mkdir(LOG_DIRECTORY, { recursive: true });
+    await appendFile(join(LOG_DIRECTORY, "errors.log"), `${new Date().toISOString()} {{NILO_COMMAND}} ${detail.trim()}\n`, "utf8");
   } catch { /* sin log no hay más que hacer: la sesión sigue */ }
 }
 
@@ -41,7 +41,7 @@ const cwd = input.cwd || process.cwd();
 
 // Ruta absoluta al CLI que generó este hook, fijada en el sync.
 const result = await new Promise((resolve) => {
-  const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "relay:hook", "--project", cwd],
+  const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "{{NILO_COMMAND}}", "--project", cwd],
     { cwd, shell: false, windowsHide: true, env: { ...process.env, NILO_AGENT: "1" } });
   let stdout = "";
   let stderr = "";

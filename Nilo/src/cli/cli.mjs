@@ -12,6 +12,7 @@ import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { absenceReport, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
 import { configureAutonomy } from "#agents/relay-state";
+import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
@@ -402,6 +403,11 @@ Uso:
   nilo memory:audit --source ABSOLUTE [--source ABSOLUTE]
   nilo memory:purge --project PATH --source ABSOLUTE --label ID --apply
   nilo metrics [--id ID] [--project PATH]
+  nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
+    Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
+    Nilo y por tipo, desde .Nilo/runtime/metrics/subagents.jsonl. Las registra el hook SubagentStop; no limitan nada.
+  nilo metrics:subagent:hook [--project PATH]
+    Uso interno del hook SubagentStop: lee su entrada por stdin y registra las metricas del subagente.
   nilo usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
   nilo usage:report [--id ID] [--project PATH]
   nilo logs:discover [--project PATH]
@@ -552,6 +558,7 @@ function parseArgs(args) {
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
     else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--presence-minutes") options.presenceMinutes = Number(args[++index]);
+    else if (arg === "--since") options.since = args[++index];
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
     else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
     else if (arg === "--expires-in") options.expiresInSeconds = Number(args[++index]);
@@ -1041,6 +1048,15 @@ export async function runCli(args) {
     process.stdout.write(JSON.stringify(await relayHook({ project: options.project, input: JSON.parse(raw || "{}") })));
     return;
   }
+  if (command === "metrics:subagent:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    await recordSubagentMetrics({ project: options.project, input: JSON.parse(raw || "{}") });
+    // SubagentStop sólo mide: la respuesta del hook nunca bloquea.
+    process.stdout.write("{}");
+    return;
+  }
+  if (command === "metrics:subagents") { printJson(await summarizeSubagentMetrics({ project: options.project, since: options.since, role: options.role })); return; }
   if (command === "relay:watch") { printJson(await watchSession({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "relay:status") { printJson(await relayStatus({ project: options.project })); return; }
   if (command === "relay:stop") { printJson(await stopRelay({ project: options.project })); return; }

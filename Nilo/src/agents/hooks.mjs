@@ -27,7 +27,7 @@ import { VERSION } from "#core/version";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -52,6 +52,8 @@ const EVENTS = Object.freeze([
   { event: "UserPromptSubmit", handler: "relay" },
   { event: "SessionStart", handler: "relay" },
   { event: "Stop", handler: "relay" },
+  // Métricas de subagentes (S1): cada uno deja las suyas al terminar; nunca bloquea.
+  { event: "SubagentStop", handler: "subagent" },
 ]);
 
 const HANDLERS = Object.freeze({
@@ -61,7 +63,8 @@ const HANDLERS = Object.freeze({
   index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
   // Lanzar un relevo abre una sesión con `claude --bg` y regenera el HANDOFF:
   // necesita más margen que un reanclaje.
-  relay: { file: "claude-relay-hook.mjs", template: "claude-relay-hook.mjs", timeout: 120 },
+  relay: { file: "claude-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", timeout: 120 },
+  subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30 },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.
   statusline: { file: "claude-statusline.mjs", template: "claude-statusline.mjs" },
@@ -92,7 +95,7 @@ export const FLOW_COMMANDS = Object.freeze([
   "delegation:list", "knowledge:search", "knowledge:fact:list", "quality:validation:list",
   "storage:list", "storage:inspect", "usage:report", "logs:discover", "candidate:list",
   "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
-  "work:verify", "git:identity:show", "relay:status", "relay:report",
+  "work:verify", "git:identity:show", "relay:status", "relay:report", "metrics:subagents",
   // Índice del proyecto: derivado y descartable, sólo escribe .Nilo/runtime/index.
   "index", "find", "outline", "related", "where", "brief", "guide",
   // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
@@ -145,7 +148,7 @@ export const OWNER_GATE_COMMANDS = Object.freeze([
  */
 export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential", "git:identity:guard", "mcp",
   // Los invocan los hooks de Claude Code y el propio relevo, no un agente.
-  "relay:hook", "relay:watch"]);
+  "relay:hook", "relay:watch", "metrics:subagent:hook"]);
 
 /** Bloqueos seguidos del hook Stop que Claude Code admite en un proyecto de Nilo. */
 export const STOP_HOOK_BLOCK_CAP = 40;
@@ -301,7 +304,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const handlers = {};
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
-    handlers[name] = { path: join(paths.hooks, definition.file), content: template.replaceAll("{{NILO_CLI}}", cliEntry()) };
+    handlers[name] = { path: join(paths.hooks, definition.file),
+      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "") };
   }
 
   const local = (await readOptional(paths.local)) ?? {};
