@@ -52,8 +52,12 @@ const EVENTS = Object.freeze([
   { event: "UserPromptSubmit", handler: "relay" },
   { event: "SessionStart", handler: "relay" },
   { event: "Stop", handler: "relay" },
-  // Métricas de subagentes (S1): cada uno deja las suyas al terminar; nunca bloquea.
+  // Subagentes (S1, SL1): cada uno se registra vivo al arrancar, deja sus métricas
+  // al terminar y sale del registro; al abrir sesión el registro empieza vacío.
+  // Nunca bloquea.
+  { event: "SubagentStart", handler: "subagent" },
   { event: "SubagentStop", handler: "subagent" },
+  { event: "SessionStart", handler: "subagent" },
 ]);
 
 const HANDLERS = Object.freeze({

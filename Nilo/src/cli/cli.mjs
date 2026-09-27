@@ -14,6 +14,7 @@ import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { absenceReport, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
 import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
+import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
@@ -416,7 +417,8 @@ Uso:
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
     Nilo y por tipo, desde .Nilo/runtime/metrics/subagents.jsonl. Las registra el hook SubagentStop; no limitan nada.
   nilo metrics:subagent:hook [--project PATH]
-    Uso interno del hook SubagentStop: lee su entrada por stdin y registra las metricas del subagente.
+    Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
+    registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas.
   nilo usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
   nilo usage:report [--id ID] [--project PATH]
   nilo logs:discover [--project PATH]
@@ -1065,8 +1067,14 @@ export async function runCli(args) {
   if (command === "metrics:subagent:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
-    await recordSubagentMetrics({ project: options.project, input: JSON.parse(raw || "{}") });
-    // SubagentStop sólo mide: la respuesta del hook nunca bloquea.
+    const input = JSON.parse(raw || "{}");
+    // El registro de vivos y las métricas son independientes: uno que falla no
+    // se lleva al otro, y el fallo queda en el log del hook (código distinto de 0).
+    const results = await Promise.allSettled([trackSubagent({ project: options.project, input }),
+      input.hook_event_name === "SubagentStop" ? recordSubagentMetrics({ project: options.project, input }) : null]);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+    // Sólo registra y mide: la respuesta del hook nunca bloquea.
     process.stdout.write("{}");
     return;
   }
