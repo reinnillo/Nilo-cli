@@ -135,3 +135,37 @@ test("history only satisfies dependencies for readable terminal units", async (t
   await writeFile(join(historyUnits, "ghost.json"), "{ broken");
   await assert.rejects(generateWorkIndex(data.root), /depends_on huérfano: UNIT-TWO -> UNIT-GHOST/);
 });
+
+// Fase, sesión y bloque son únicos dentro de su initiative: dos initiatives con
+// los mismos ids de nodo conviven en el índice, y el brief de una unit ve sólo
+// a los hermanos del bloque que la contiene.
+test("dos initiatives con los mismos ids de fase, sesión y bloque conviven en el índice y en los briefs", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const { roleBrief } = await import("#agents/briefs");
+  const base = { project: data.root, risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
+  const node = (session, block) => ({ phase: "P-X", phaseTitle: "Fase compartida", session, sessionTitle: `Sesión ${session}`, block, blockTitle: `Bloque ${block}` });
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-A", goal: "Primera unit del bloque de la initiative uno", initiativeId: "INIT-UNO", ...node("S-X", "B-X") });
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-B", goal: "Segunda unit del bloque de la initiative uno", initiativeId: "INIT-UNO", ...node("S-X", "B-X") });
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-C", goal: "Unit de otro bloque homónimo en la initiative uno", initiativeId: "INIT-UNO", ...node("S-Y", "B-X") });
+  await addAuthorizedWorkItem({ ...base, id: "UNIT-DOS-A", goal: "Unit del bloque homónimo de la initiative dos", initiativeId: "INIT-DOS", ...node("S-X", "B-X") });
+
+  const brief = await roleBrief({ project: data.root, role: "planner", id: "UNIT-UNO-A" });
+  assert.deepEqual(brief.related_units.map((unit) => unit.id), ["UNIT-UNO-B"]);
+  assert.deepEqual(brief.position.session, { id: "S-X", title: "Sesión S-X" });
+
+  // Un bloque homónimo bajo otra sesión de la misma initiative no es un nodo
+  // aparte en el estándar (los ids son únicos por initiative); se retira antes
+  // de indexar para medir sólo lo que distingue a las initiatives.
+  const { removeUnitFromTree, readInitiativeTree, writeInitiativeTree } = await import("#work/unit-placement");
+  const uno = await readInitiativeTree(data.root, "INIT-UNO");
+  removeUnitFromTree(uno.tree, "UNIT-UNO-C");
+  await writeInitiativeTree(uno.path, uno.tree);
+  await rm((await getWorkItem(data.root, "UNIT-UNO-C")).path);
+
+  const index = await generateWorkIndex(data.root);
+  assert.equal(index.sessions["INIT-UNO/S-X"].phase_id, "P-X");
+  assert.equal(index.sessions["INIT-DOS/S-X"].initiative_id, "INIT-DOS");
+  assert.deepEqual(index.blocks["INIT-UNO/B-X"].unit_ids, ["UNIT-UNO-A", "UNIT-UNO-B"]);
+  assert.deepEqual(index.blocks["INIT-DOS/B-X"].unit_ids, ["UNIT-DOS-A"]);
+  assert.equal((await verifyWorkTree({ project: data.root })).ok, true);
+});

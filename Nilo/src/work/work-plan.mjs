@@ -38,6 +38,12 @@ export function validateWorkPlan(value, items = []) {
   return { ...plan, initiatives };
 }
 
+/** 2.2.0: fase, sesión y bloque se indexan por initiative (ver `nodeKey`). */
+const INDEX_VERSION = "2.2.0";
+
+/** Clave de una fase, sesión o bloque en el índice: su id es único dentro de su initiative. */
+const nodeKey = (initiativeId, id) => `${initiativeId}/${id}`;
+
 function rows(plan) { const out = []; for (const initiative of plan.initiatives) for (const phase of initiative.phases) for (const session of phase.sessions) for (const block of session.blocks) for (const unit of block.units) out.push({ initiative, phase, session, block, unit }); return out; }
 function legacyTree(items) {
   const units = items.map((item) => ({ id: `NODE-${item.id}`, title: item.goal, status: unitStatus(item.status), work_item_id: item.id })); if (!units.length) return [];
@@ -142,13 +148,17 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null) 
   }
   const hierarchyMaps = { initiatives: {}, phases: {}, sessions: {}, blocks: {} };
   for (const unit of units) {
-    const add = (map, id, value, childKey, child) => { if (!map[id]) map[id] = { id, ...value, [childKey]: [] }; if (!map[id][childKey].includes(child)) map[id][childKey].push(child); };
-    add(hierarchyMaps.initiatives, unit.initiative_id, { title: unit.initiative_title }, "phase_ids", unit.phase_id);
-    add(hierarchyMaps.phases, unit.phase_id, { title: unit.phase_title, initiative_id: unit.initiative_id }, "session_ids", unit.session_id);
-    add(hierarchyMaps.sessions, unit.session_id, { title: unit.session_title, phase_id: unit.phase_id }, "block_ids", unit.block_id);
-    add(hierarchyMaps.blocks, unit.block_id, { title: unit.block_title, session_id: unit.session_id }, "unit_ids", unit.id);
+    // Fase, sesión y bloque son únicos dentro de su initiative, no en el
+    // proyecto: el mapa los indexa por `<initiative>/<id>` y cada hijo se
+    // nombra por su id mostrable, que se resuelve con la initiative del padre.
+    const add = (map, key, id, value, childKey, child) => { if (!map[key]) map[key] = { id, ...value, [childKey]: [] }; if (!map[key][childKey].includes(child)) map[key][childKey].push(child); };
+    const scoped = (id) => nodeKey(unit.initiative_id, id);
+    add(hierarchyMaps.initiatives, unit.initiative_id, unit.initiative_id, { title: unit.initiative_title }, "phase_ids", unit.phase_id);
+    add(hierarchyMaps.phases, scoped(unit.phase_id), unit.phase_id, { title: unit.phase_title, initiative_id: unit.initiative_id }, "session_ids", unit.session_id);
+    add(hierarchyMaps.sessions, scoped(unit.session_id), unit.session_id, { title: unit.session_title, initiative_id: unit.initiative_id, phase_id: unit.phase_id }, "block_ids", unit.block_id);
+    add(hierarchyMaps.blocks, scoped(unit.block_id), unit.block_id, { title: unit.block_title, initiative_id: unit.initiative_id, session_id: unit.session_id }, "unit_ids", unit.id);
   }
-  const index = { schema_version: "2.1.0", generated: true, source: ".Nilo/work/queue",
+  const index = { schema_version: INDEX_VERSION, generated: true, source: ".Nilo/work/queue",
     snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })),
     ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])),
     edges: queue.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]) };
@@ -196,6 +206,7 @@ export async function inspectInitiativesWorkspace(project = ".") {
 
 export async function validateInitiativesWorkspace(project = ".", snapshot = null) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const expected = snapshot ?? await snapshotQueue(root); const index = JSON.parse(await readFile(paths.workIndex, "utf8"));
+  if (index.schema_version !== INDEX_VERSION) throw new Error(`work index ${index.schema_version ?? "sin versión"} no es ${INDEX_VERSION}; regenéralo con work:index:rebuild --apply`);
   const source = new Set(expected.entries.map((entry) => entry.id)); const actual = new Set(Object.keys(index.units ?? {}));
   if (source.size !== actual.size || [...source].some((id) => !actual.has(id))) throw new Error("work index no tiene igualdad exacta con queue");
   detectCycles(expected.entries, await archivedTerminalIds(paths));
@@ -204,15 +215,17 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
   const maps = ["initiatives", "phases", "sessions", "blocks"];
   if (maps.some((key) => !index[key] || typeof index[key] !== "object" || Array.isArray(index[key]))) throw new Error("work index sin mapas jerárquicos v2");
   for (const unit of Object.values(index.units)) {
-    const block = index.blocks[unit.block_id]; const session = index.sessions[unit.session_id]; const phase = index.phases[unit.phase_id]; const initiative = index.initiatives[unit.initiative_id];
+    const scoped = (id) => nodeKey(unit.initiative_id, id);
+    const block = index.blocks[scoped(unit.block_id)]; const session = index.sessions[scoped(unit.session_id)]; const phase = index.phases[scoped(unit.phase_id)]; const initiative = index.initiatives[unit.initiative_id];
     if (!block || !session || !phase || !initiative) throw new Error(`work index con padre inexistente: ${unit.id}`);
     if (!block.unit_ids.includes(unit.id) || !session.block_ids.includes(unit.block_id) || !phase.session_ids.includes(unit.session_id) || !initiative.phase_ids.includes(unit.phase_id)) throw new Error(`work index con hijo fuera de jerarquía: ${unit.id}`);
     if (block.session_id !== unit.session_id || session.phase_id !== unit.phase_id || phase.initiative_id !== unit.initiative_id) throw new Error(`work index con relación de padre inválida: ${unit.id}`);
   }
-  for (const [id, block] of Object.entries(index.blocks)) for (const child of block.unit_ids) if (!index.units[child] || index.units[child].block_id !== id) throw new Error(`block con unit inválida: ${id}`);
-  for (const [id, session] of Object.entries(index.sessions)) for (const child of session.block_ids) if (!index.blocks[child] || index.blocks[child].session_id !== id) throw new Error(`session con block inválido: ${id}`);
-  for (const [id, phase] of Object.entries(index.phases)) for (const child of phase.session_ids) if (!index.sessions[child] || index.sessions[child].phase_id !== id) throw new Error(`phase con session inválida: ${id}`);
-  for (const [id, initiative] of Object.entries(index.initiatives)) for (const child of initiative.phase_ids) if (!index.phases[child] || index.phases[child].initiative_id !== id) throw new Error(`initiative con phase inválida: ${id}`);
+  const childOf = (map, parent, child) => map[nodeKey(parent.initiative_id, child)];
+  for (const [key, block] of Object.entries(index.blocks)) for (const child of block.unit_ids) if (!index.units[child] || index.units[child].block_id !== block.id || index.units[child].initiative_id !== block.initiative_id) throw new Error(`block con unit inválida: ${key}`);
+  for (const [key, session] of Object.entries(index.sessions)) for (const child of session.block_ids) if (childOf(index.blocks, session, child)?.session_id !== session.id) throw new Error(`session con block inválido: ${key}`);
+  for (const [key, phase] of Object.entries(index.phases)) for (const child of phase.session_ids) if (childOf(index.sessions, phase, child)?.phase_id !== phase.id) throw new Error(`phase con session inválida: ${key}`);
+  for (const [id, initiative] of Object.entries(index.initiatives)) for (const child of initiative.phase_ids) if (childOf(index.phases, { initiative_id: id }, child)?.initiative_id !== id) throw new Error(`initiative con phase inválida: ${id}`);
   for (const entry of expected.entries) {
     const unit = index.units[entry.id];
     // La unit ya no se espeja: el indice apunta al fichero que ES la unit, y lo

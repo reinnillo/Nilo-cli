@@ -141,9 +141,11 @@ async function plannerSections(root, item, _run, index, scope, initiativeId) {
   const placement = found ? locateUnitInTree(found.tree, item.id) : null;
   const open = (await listWorkItems(root)).filter((entry) => entry.status !== "DONE" && entry.id !== item.id);
   const siblings = new Set();
+  // Los hermanos son los del bloque que contiene la unit, no los de cualquier
+  // bloque que se llame igual: un id de bloque sólo es único bajo su padre.
   if (found && placement) {
     for (const phase of found.tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
-      if (block.id === placement.block.id) for (const unit of block.units ?? []) siblings.add(unit.work_item_id);
+      if ((block.units ?? []).some((unit) => unit.work_item_id === item.id)) for (const unit of block.units) siblings.add(unit.work_item_id);
     }
   }
   const related = open.filter((entry) => siblings.has(entry.id) || (item.depends_on ?? []).includes(entry.id) || (entry.depends_on ?? []).includes(item.id))
