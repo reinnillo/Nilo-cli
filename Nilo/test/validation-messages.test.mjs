@@ -45,10 +45,16 @@ test("todo patrón que valida un identificador declara su formato legible", asyn
   const src = fileURLToPath(new URL("../src", import.meta.url));
   const files = (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".mjs"));
   const sinDescripcion = [];
+  // Los de #core/json se declaran allí con su descripción y se importan.
+  const core = await readFile(join(src, "core", "json.mjs"), "utf8");
+  const described = new Set([...core.matchAll(/export const ([A-Z_]+) = describedPattern\(/g)].map(([, name]) => name));
   for (const name of files) {
     const text = await readFile(join(src, name), "utf8");
+    const imported = new Set([...text.matchAll(/import \{([^}]*)\} from "#core\/json"/g)]
+      .flatMap(([, names]) => names.split(",").map((entry) => entry.trim())));
     for (const [, constant] of text.matchAll(/\{ pattern: ([A-Z_]+) \}/g)) {
-      const declared = new RegExp(`const ${constant} = (UPPER_ID|LOWER_ID|describedPattern\\()`).test(text);
+      const declared = new RegExp(`const ${constant} = (UPPER_ID|LOWER_ID|describedPattern\\()`).test(text)
+        || (imported.has(constant) && described.has(constant));
       if (!declared) sinDescripcion.push(`${name}: ${constant}`);
     }
     for (const [inline] of text.matchAll(/\{ pattern: \/[^}]*\}/g)) sinDescripcion.push(`${name}: ${inline}`);

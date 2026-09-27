@@ -224,12 +224,12 @@ test("el planner recibe la jerarquia y las dependencias de su initiative como pr
   await addAuthorizedWorkItem(unitInput(data.root, "PLAN-BASE"));
   await addAuthorizedWorkItem({ ...unitInput(data.root, "PLAN-NEXT", { executionProfile: { ...FIXTURE_EXECUTION_PROFILE, ambiguity: "high" } }), dependsOn: ["PLAN-BASE"] });
 
-  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "planner-session", supportsSubagents: true, planningContext: "FIXTURE" });
-  const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "FIXTURE", role: "planner",
+  const session = await startAgentSession({ project: data.root, provider: "claude", sessionId: "planner-session", supportsSubagents: true, planningContext: "fixture" });
+  const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "fixture", role: "planner",
     agentId: "planner-1", mode: "sequential", objective: "Planificar la initiative FIXTURE con su jerarquia.", skillDecision: { mode: "none", reason: "Sin capability adicional." } });
   const projection = delegation.planning_projection;
   assert.equal(projection.read_only, true);
-  assert.equal(projection.initiative_id, "FIXTURE");
+  assert.equal(projection.initiative_id, "fixture");
   assert.deepEqual(projection.tree.map((phase) => phase.id), ["FIXTURE-EJECUCION"]);
   assert.deepEqual([...projection.tree[0].sessions[0].blocks[0].units].sort(), ["PLAN-BASE", "PLAN-NEXT"]);
   const next = projection.units.find((unit) => unit.id === "PLAN-NEXT");
@@ -239,7 +239,7 @@ test("el planner recibe la jerarquia y las dependencias de su initiative como pr
   assert.equal(projection.units.find((unit) => unit.id === "PLAN-BASE").route, "execution");
   assert.deepEqual(projection.derived_views.map((view) => [view.path, view.editable]),
     [[".Nilo/work/index.json", false], [".Nilo/work/snapshot.json", false]]);
-  assert.ok(projection.sources.some((source) => source.path === ".Nilo/work/queue/FIXTURE/initiative.json" && source.present === true));
+  assert.ok(projection.sources.some((source) => source.path === ".Nilo/work/queue/fixture/initiative.json" && source.present === true));
 
   // Una initiative sin arbol todavia no rompe la delegacion: la proyeccion lo dice.
   const empty = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "NUEVA-INITIATIVE", role: "planner",
@@ -252,7 +252,7 @@ test("el arnes rechaza una unit sin ubicacion, con dependencia ausente o sin per
   const data = await fixture(); t.after(data.cleanup);
   // (a) sin los cuatro niveles.
   await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-PLACE"), placed: false }), /UNIT-PLACEMENT-REQUIRED/);
-  await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-PLACE"), initiativeId: "FIXTURE", phase: "FIXTURE-EJECUCION", phaseTitle: "Ejecucion" }), /UNIT-PLACEMENT-INCOMPLETE/);
+  await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-PLACE"), initiativeId: "fixture", phase: "FIXTURE-EJECUCION", phaseTitle: "Ejecucion" }), /UNIT-PLACEMENT-INCOMPLETE/);
   // (b) dependencia inexistente.
   await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "REJECT-DEP"), dependsOn: ["NO-EXISTE"] }), /inexistente/);
   // (c) perfil sin senal requerida.
@@ -264,7 +264,7 @@ test("el arnes rechaza una unit sin ubicacion, con dependencia ausente o sin per
     assert.equal(verdict.decision, "ask", path);
     assert.match(verdict.reason, /vista derivada/);
   }
-  assert.equal(writeVerdict(null, ".Nilo/work/queue/FIXTURE/initiative.json").decision, "allow");
+  assert.equal(writeVerdict(null, ".Nilo/work/queue/fixture/initiative.json").decision, "allow");
 });
 
 test("los schemas instalados describen el perfil y el routing", async () => {

@@ -8,7 +8,7 @@ import { getWorkItem, placeWorkItem, reviewUnitPlacements, reviewWorkItems } fro
 import { normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
 import { addAuthorizedWorkItem, placeAuthorizedWorkItem } from "./support/planning.mjs";
 
-const INITIATIVE = "AISLAMIENTO";
+const INITIATIVE = "aislamiento-tenants";
 const PLACEMENT = {
   phase: "IMPLEMENTACION", phaseTitle: "Implementación",
   session: "CANDIDATO", sessionTitle: "Aislamiento de candidato",
@@ -39,16 +39,16 @@ function unit(id, extra = {}) {
  * quedaria forma de probar la migracion contra el producto real.
  */
 async function seedLegacyUnit(root, id) {
-  const created = await addAuthorizedWorkItem({ project: root, ...unit(id), ...PLACEMENT, initiativeId: "TRANSITORIA" });
-  const source = join(root, ".Nilo", "work", "queue", "TRANSITORIA", "units");
+  const created = await addAuthorizedWorkItem({ project: root, ...unit(id), ...PLACEMENT, initiativeId: "transitoria" });
+  const source = join(root, ".Nilo", "work", "queue", "transitoria", "units");
   const [file] = await readdir(source);
   const legacy = join(root, ".Nilo", "work", "queue", "UNASSIGNED", "units");
   await mkdir(legacy, { recursive: true });
   await writeFile(join(legacy, file), await readFile(join(source, file)));
-  await rm(join(root, ".Nilo", "work", "queue", "TRANSITORIA"), { recursive: true, force: true });
+  await rm(join(root, ".Nilo", "work", "queue", "transitoria"), { recursive: true, force: true });
   const manifestPath = join(root, ".Nilo", "work", "work-plan.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  await writeFile(manifestPath, JSON.stringify({ ...manifest, initiatives: manifest.initiatives.filter((entry) => entry !== "TRANSITORIA") }, null, 2));
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, initiatives: manifest.initiatives.filter((entry) => entry !== "transitoria") }, null, 2));
   return created;
 }
 
@@ -108,7 +108,7 @@ test("la ubicación es todo o nada y rechaza ids de relleno y renombrados silenc
   assert.throws(() => normalizePlacement({ ...PLACEMENT, phase: "minusculas" }, INITIATIVE), /UNIT-PLACEMENT-INVALID-ID/);
   // Si un id de relleno pudiera declararse a mano, dejaria de ser marca de
   // "nadie eligio esto".
-  assert.throws(() => normalizePlacement({ ...PLACEMENT, phase: `${INITIATIVE}-PHASE` }, INITIATIVE), /UNIT-PLACEMENT-RESERVED-ID/);
+  assert.throws(() => normalizePlacement({ ...PLACEMENT, phase: "AISLAMIENTO-PHASE" }, "AISLAMIENTO"), /UNIT-PLACEMENT-RESERVED-ID/);
   assert.equal(normalizePlacement({}, INITIATIVE), null);
 
   await assert.rejects(

@@ -1,4 +1,4 @@
-import { UPPER_ID } from "#core/json";
+import { INITIATIVE_ID, UPPER_ID } from "#core/json";
 import { readHarnessConfig } from "#install/install";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readdir, readFile } from "node:fs/promises";
@@ -95,9 +95,10 @@ function validateConsumerStatus(value) {
   const object = (entry, keys) => { if (!entry || typeof entry !== "object" || Array.isArray(entry) || Object.keys(entry).length !== keys.length || keys.some((key) => !Object.hasOwn(entry, key))) bad(); };
   const sortedIds = (entries, field = "id") => entries.every((entry, index) => index === 0 || entries[index - 1][field].localeCompare(entry[field]) < 0);
   const id = (entry) => typeof entry === "string" && UPPER_ID.test(entry);
+  const initiativeId = (entry) => typeof entry === "string" && INITIATIVE_ID.test(entry);
   const unit = (entry) => { object(entry, ["id", "status", "depends_on"]); if (!id(entry.id) || !UNIT_STATUSES.includes(entry.status) || !Array.isArray(entry.depends_on) || !entry.depends_on.every(id) || !sortedIds(entry.depends_on.map((value) => ({ id: value })))) bad(); };
   const phase = (entry) => { object(entry, ["id", "status", "units"]); if (!id(entry.id) || !PHASE_STATUSES.includes(entry.status) || !Array.isArray(entry.units) || !sortedIds(entry.units)) bad(); entry.units.forEach(unit); };
-  const initiative = (entry) => { object(entry, ["id", "status", "phases"]); if (!id(entry.id) || !PHASE_STATUSES.includes(entry.status) || !Array.isArray(entry.phases) || !sortedIds(entry.phases)) bad(); entry.phases.forEach(phase); };
+  const initiative = (entry) => { object(entry, ["id", "status", "phases"]); if (!initiativeId(entry.id) || !PHASE_STATUSES.includes(entry.status) || !Array.isArray(entry.phases) || !sortedIds(entry.phases)) bad(); entry.phases.forEach(phase); };
   object(value, ["$schema", "schema_version", "generated_at", "project", "current", "summary", "initiatives", "dependencies"]);
   if (value.$schema !== "./schema/consumer-status.schema.json" || value.schema_version !== CONSUMER_STATUS_SCHEMA_VERSION || typeof value.generated_at !== "string" || Number.isNaN(Date.parse(value.generated_at))) bad();
   object(value.project, ["name", "adoption_mode"]); if (typeof value.project.name !== "string" || typeof value.project.adoption_mode !== "string") bad();

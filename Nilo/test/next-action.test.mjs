@@ -279,7 +279,7 @@ test("con la ventana viva, next entrega las rutas de proposal y approval", async
 
 /** Valores de contenido que pone quien planifica; nada que el estado ya sepa. */
 const CONTENIDO = {
-  SESSION: "SESION-N1", INITIATIVE: "INICIATIVA-N1", PLANNER: "planner-n1", "claude|codex|generic": "codex",
+  SESSION: "SESION-N1", INITIATIVE: "iniciativa-n1", PLANNER: "planner-n1", "claude|codex|generic": "codex",
 };
 const TEXTOS = { goal: "Registrar la primera unit del proyecto", objective: "Planificar la primera unit del proyecto",
   "skill-reason": "La planificación no necesita capability adicional", "phase-title": "Fase inicial", "session-title": "Tramo inicial",

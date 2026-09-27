@@ -9,6 +9,6 @@
   "properties": {
     "$schema": { "const": "../schema/work-plan.schema.json" },
     "schema_version": { "enum": ["2.0.0", "3.0.0"] },
-    "initiatives": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" } }
+    "initiatives": { "type": "array", "items": { "type": "string", "pattern": "^(?:[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})$", "minLength": 3, "maxLength": 80 } }
   }
 }

@@ -36,7 +36,7 @@ test("la identidad es el campo id, no el nombre del fichero", async (t) => {
     risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
   const before = await getWorkItem(data.root, "AI-PANEL-CUTOVER");
   assert.equal(relative(data.root, before.path).replaceAll("\\", "/"),
-    ".Nilo/work/queue/FIXTURE/units/ai-panel-cutover.json");
+    ".Nilo/work/queue/fixture/units/ai-panel-cutover.json");
 
   // Renombrar el fichero no pierde la unit: el nombre es una etiqueta.
   const renamed = join(before.path, "..", "otro-nombre.json");
@@ -49,11 +49,11 @@ test("la identidad es el campo id, no el nombre del fichero", async (t) => {
 test("la unit vive dentro de su iniciativa y el listado recorre el arbol", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-PANEL", goal: "Trabajo agrupado en la iniciativa panel",
-    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"], initiativeId: "PANEL" });
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"], initiativeId: "panel" });
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-OTRA", goal: "Trabajo agrupado en otra iniciativa",
-    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"], initiativeId: "OTRA" });
-  assert.equal((await getWorkItem(data.root, "UNIT-PANEL")).initiative_id, "PANEL");
-  assert.equal((await getWorkItem(data.root, "UNIT-OTRA")).initiative_id, "OTRA");
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"], initiativeId: "otra" });
+  assert.equal((await getWorkItem(data.root, "UNIT-PANEL")).initiative_id, "panel");
+  assert.equal((await getWorkItem(data.root, "UNIT-OTRA")).initiative_id, "otra");
   // Desde 5.0.0 no existe la unit fuera de una iniciativa: el listado recorre
   // el arbol y cada unit cuelga de la suya.
   assert.deepEqual((await listWorkItems(data.root)).map((entry) => entry.id), ["UNIT-OTRA", "UNIT-PANEL"]);

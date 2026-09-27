@@ -39,7 +39,7 @@ async function withAuthority(project, context, operation) {
  * verifican el rechazo llaman a `addWorkItem` directamente.
  */
 export const FIXTURE_PLACEMENT = Object.freeze({
-  initiativeId: "FIXTURE", phase: "FIXTURE-EJECUCION", phaseTitle: "Ejecución",
+  initiativeId: "fixture", phase: "FIXTURE-EJECUCION", phaseTitle: "Ejecución",
   session: "FIXTURE-TRAMO", sessionTitle: "Tramo de prueba",
   block: "FIXTURE-BLOQUE", blockTitle: "Bloque de prueba",
 });

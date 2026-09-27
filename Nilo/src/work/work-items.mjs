@@ -1,12 +1,12 @@
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { UPPER_ID, assertObject, assertString, assertStringArray, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, UPPER_ID, assertObject, describePattern, assertString, assertStringArray, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
-import { archivedUnitLocations, ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
+import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
 import { normalizePlacement, placeUnitInTree, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { pathMatchesPattern, reviewCodeUnit, validateCodeUnit } from "#execution/code-unit";
@@ -277,6 +277,9 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   // al final, cuando el trabajo ya estaba hecho.
   if (!placement) throw new Error(requiredPlacementError(initiativeId));
   if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase, sesion y bloque viven dentro de una initiative; declara --initiative");
+  // Una initiative nueva se nombra con un slug y no puede chocar con otra: se
+  // comprueba antes de validar nada más, también en --dry-run.
+  await assertInitiativeAvailable(root, initiativeId);
   // Una unit de código nace con su perfil: lo observable se deriva del
   // code_unit y sólo lo semántico lo declara el planner. Una unit que no es de
   // código no tiene perfil que declarar.
@@ -383,7 +386,7 @@ const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placeme
 const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "session", "session_title", "block", "block_title"];
 const EXAMPLES = Object.freeze({
   id: '"UNIT-HELPER-RUTAS"', goal: '"Normalizar las rutas del proyecto en el helper compartido"', kind: '"code" o "general"',
-  risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"INICIATIVA-RUTAS"', phase: '"FASE-HELPERS"',
+  risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"normalizacion-rutas"', phase: '"FASE-HELPERS"',
   session: '"TRAMO-RUTAS"', block: '"BLOQUE-NORMALIZAR"', title: '"Normalización de rutas"',
   execution_profile: '{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}',
   depends_on: '["UNIT-PREVIA"]', code_unit: '{"id":"UNIT-HELPER-RUTAS","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
@@ -409,7 +412,8 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (!RISKS.has(risk)) fail("risk", `desconocido: ${JSON.stringify(risk)} (${[...RISKS].join("|")})`);
   if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", `desconocido: ${JSON.stringify(spec.deliverable)}`);
   if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", "una unit kind=code entrega código ejecutable, no un informe", '"code"');
-  for (const node of ["initiative", "phase", "session", "block"]) {
+  if (typeof where.initiative !== "string" || !INITIATIVE_ID.test(where.initiative)) fail("placement.initiative", `falta o tiene formato inválido: ${JSON.stringify(where.initiative)} (${describePattern(INITIATIVE_ID)})`);
+  for (const node of ["phase", "session", "block"]) {
     if (typeof where[node] !== "string" || !ID.test(where[node])) fail(`placement.${node}`, `falta o tiene formato inválido: ${JSON.stringify(where[node])}`);
   }
   for (const node of ["phase", "session", "block"]) {

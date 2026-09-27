@@ -1,4 +1,4 @@
-import { UPPER_ID } from "#core/json";
+import { INITIATIVE_ID } from "#core/json";
 import { unitLocations } from "#work/unit-storage";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -39,7 +39,7 @@ function hierarchy(tree) {
 }
 
 export async function buildPlanningProjection(root, planningContext) {
-  const valid = UPPER_ID.test(planningContext);
+  const valid = INITIATIVE_ID.test(planningContext);
   const found = valid ? await readInitiativeTree(root, planningContext) : null;
   const tree = found?.tree ?? null;
   const entries = [...(await unitLocations(root)).values()]

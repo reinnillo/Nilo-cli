@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { UPPER_ID, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, UPPER_ID, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
-import { unitFiles, unitLocations } from "#work/unit-storage";
+import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 
 const ID = UPPER_ID;
@@ -13,7 +13,7 @@ const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLO
 
 function validateNode(value, kind, items) {
   const node = assertObject(value, `work-plan.${kind}`);
-  assertString(node.id, `work-plan.${kind}.id`, { pattern: ID }); assertString(node.title, `work-plan.${kind}.title`, { min: 3 });
+  assertString(node.id, `work-plan.${kind}.id`, { pattern: kind === "initiative" ? INITIATIVE_ID : ID }); assertString(node.title, `work-plan.${kind}.title`, { min: 3 });
   if (!STATUSES.has(node.status)) throw new Error(`work-plan.${kind}.status desconocido: ${node.status}`);
   if (kind === "unit") {
     assertString(node.work_item_id, "work-plan.unit.work_item_id", { pattern: ID });
@@ -295,7 +295,7 @@ async function readableQueueUnits(root) {
 export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const diagnostics = [];
   const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root); diagnostics.push(...scan.diagnostics);
-  for (const id of directories) if (!ID.test(id)) diagnostics.push(`WORK-QUEUE-INVALID-INITIATIVE-ID: ${id}`);
+  for (const id of directories) if (!INITIATIVE_ID.test(id)) diagnostics.push(`WORK-QUEUE-INVALID-INITIATIVE-ID: ${id}`);
   const byInitiative = new Map(directories.map((id) => [id, []]));
   for (const entry of scan.entries) byInitiative.get(entry.initiative_id)?.push(entry.item);
   let manifest = null;
@@ -441,7 +441,7 @@ const MANIFEST_VERSIONS = new Set(["2.0.0", "3.0.0"]);
  */
 async function resolveInitiativeEntry(paths, entry) {
   if (typeof entry !== "string") return entry;
-  assertString(entry, "work-plan.initiatives[]", { pattern: ID });
+  assertString(entry, "work-plan.initiatives[]", { pattern: INITIATIVE_ID });
   const path = join(paths.work, "queue", entry, "initiative.json");
   if (!(await exists(path))) throw new Error(`work-plan referencia una iniciativa sin árbol curado: ${entry} (${path})`);
   return assertObject(JSON.parse(await readFile(path, "utf8")), `initiative-plan.${entry}`);
@@ -485,7 +485,7 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
     if (await exists(path)) {
       const current = await readFile(path, "utf8").then(JSON.parse).catch(() => null);
       if (!current || current.id !== initiative.id) throw new Error(`initiative.json en colisión o inválido: ${initiative.id}`);
-    }
+    } else await assertInitiativeAvailable(root, initiative.id);
   }
   for (const initiative of normalized.initiatives) {
     const path = join(paths.work, "queue", initiative.id, "initiative.json");

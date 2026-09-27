@@ -13,7 +13,7 @@ import { addWorkItemFromSpec, listWorkItems } from "#work/work-items";
 import { runCli } from "#cli/cli";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-const CONTEXT = "INICIATIVA-RUTAS";
+const CONTEXT = "normalizacion-rutas";
 
 /** Proyecto con la autoridad del planner ya concedida: claim de planificación y delegación. */
 async function fixture(name) {

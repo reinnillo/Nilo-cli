@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { UPPER_ID, sha256, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
 import { generatedNodeId, placeUnitInTree } from "#work/unit-placement";
 
@@ -27,8 +27,39 @@ import { generatedNodeId, placeUnitInTree } from "#work/unit-placement";
 const MAX_SLUG = 40;
 
 function assertInitiativeId(value) {
-  if (typeof value !== "string" || !UPPER_ID.test(value)) throw new Error("initiative debe ser un ID en MAYÚSCULAS de 3 a 80 caracteres");
-  return value;
+  return assertString(value, "initiative", { pattern: INITIATIVE_ID });
+}
+
+/** Initiatives que ya existen, activas (manifiesto) o archivadas (`history/`). */
+async function knownInitiatives(root, manifest = null) {
+  const paths = harnessPaths(root); const known = new Set();
+  let entries = manifest?.initiatives;
+  if (!entries && await exists(paths.workPlan)) entries = JSON.parse(await readFile(paths.workPlan, "utf8")).initiatives;
+  for (const entry of entries ?? []) if (typeof (entry?.id ?? entry) === "string") known.add(entry?.id ?? entry);
+  const history = join(paths.work, "history");
+  if (await exists(history)) {
+    for (const entry of await readdir(history, { withFileTypes: true })) if (entry.isDirectory() && entry.name !== "events") known.add(entry.name);
+  }
+  return known;
+}
+
+/**
+ * Lo que se exige para abrir una initiative nueva: un slug que diga qué es, y
+ * que no coincida con otra —activa o archivada— sin distinguir mayúsculas. En
+ * Windows `btnSubmit` y `btnsubmit` son el mismo directorio, así que dos
+ * initiatives así compartirían árbol y units. Continuar una que ya existe (el
+ * mismo id exacto, legado o no) no abre nada y no pasa por aquí.
+ */
+export async function assertInitiativeAvailable(root, id, manifest = null) {
+  const known = await knownInitiatives(root, manifest);
+  if (known.has(id)) return id;
+  if (typeof id !== "string" || !INITIATIVE_SLUG.test(id)) {
+    throw new Error(`INITIATIVE-SLUG-REQUIRED: una initiative nueva se nombra con un slug que dice qué es: ${JSON.stringify(id)} `
+      + `(esperado: ${describePattern(INITIATIVE_SLUG)})`);
+  }
+  const clash = [...known].find((existing) => existing.toLowerCase() === id.toLowerCase());
+  if (clash) throw new Error(`INITIATIVE-SLUG-TAKEN: ${id} coincide sin distinguir mayúsculas con la initiative ${clash}; usa ${clash} o elige otro nombre`);
+  return id;
 }
 
 const nodeId = generatedNodeId;
@@ -98,6 +129,7 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
     const current = JSON.parse(await readFile(path, "utf8"));
     initiative = placement ? placeUnitInTree(current, item, placement) : appendBootstrapUnit(current, item);
   } else {
+    await assertInitiativeAvailable(root, id, manifest);
     initiative = placement
       ? placeUnitInTree({ id, title: `Iniciativa ${id}`, status: "READY", phases: [] }, item, placement)
       : bootstrapInitiative(id, item);
@@ -116,9 +148,9 @@ export async function unregisteredInitiatives(root) {
   try {
     const manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
     if (manifest.schema_version === "3.0.0" && Array.isArray(manifest.initiatives)) {
-      for (const id of manifest.initiatives) if (typeof id === "string" && UPPER_ID.test(id)) registered.add(id);
+      for (const id of manifest.initiatives) if (typeof id === "string" && INITIATIVE_ID.test(id)) registered.add(id);
     } else if (manifest.schema_version === "2.0.0" && Array.isArray(manifest.initiatives)) {
-      for (const entry of manifest.initiatives) if (UPPER_ID.test(entry?.id ?? "")) registered.add(entry.id);
+      for (const entry of manifest.initiatives) if (INITIATIVE_ID.test(entry?.id ?? "")) registered.add(entry.id);
     } else errors.push("work-plan inválido o con schema no soportado");
   } catch (error) { errors.push(`work-plan ilegible: ${error.message}`); }
   const found = new Set((await unitFiles(root)).map((entry) => entry.initiative_id));

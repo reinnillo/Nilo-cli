@@ -199,10 +199,10 @@ async function aceptarLimitacion(root, findingId) {
 }
 
 function assertAmendStep(step) {
-  assert.match(step.command, new RegExp(`^nilo work:amend --id ${UNIT} --from PATH --reason TEXT --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context FIXTURE$`));
+  assert.match(step.command, new RegExp(`^nilo work:amend --id ${UNIT} --from PATH --reason TEXT --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context fixture$`));
   const prerequisites = step.prerequisites.map((entry) => entry.command).join("\n");
-  assert.match(prerequisites, /nilo claim:planning --planning-context FIXTURE/);
-  assert.match(prerequisites, /nilo delegation:add .*--planning-context FIXTURE --role planner/);
+  assert.match(prerequisites, /nilo claim:planning --planning-context fixture/);
+  assert.match(prerequisites, /nilo delegation:add .*--planning-context fixture --role planner/);
 }
 
 for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-or-owner-decision"], ["CROSS_MODULE_REGRESSION", "scope-decision"]]) {

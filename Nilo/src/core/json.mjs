@@ -51,6 +51,11 @@ export function assertObject(value, label) {
  */
 const FORMATS = new Map();
 
+/** La descripción legible de un patrón registrado. */
+export function describePattern(pattern) {
+  return FORMATS.get(pattern) ?? `el patrón ${pattern.source}`;
+}
+
 /** Registra la descripción de un patrón y lo devuelve, para declararlo en una línea. */
 export function describedPattern(pattern, description) {
   FORMATS.set(pattern, description);
