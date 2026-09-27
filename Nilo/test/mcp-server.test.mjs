@@ -70,7 +70,7 @@ test("el servidor MCP abre por stdio, lista sólo lecturas y responde find y nex
   const find = await mcp.request("tools/call", { name: "find", arguments: { query: "precio final" } });
   assert.equal(find.result.isError, undefined);
   assert.equal(find.result.structuredContent.results[0].at, "src/precios.mjs:1");
-  assert.equal(JSON.parse(find.result.content[0].text).results[0].at, "src/precios.mjs:1");
+  assert.match(find.result.content[0].text, /^src\/precios\.mjs\n  1  /, "texto compacto: la ruta una vez y debajo línea y fragmento");
 
   const next = await mcp.request("tools/call", { name: "next", arguments: {} });
   assert.equal(next.result.structuredContent.active.unit_id, "UNIT-MCP");
@@ -157,4 +157,39 @@ test("el índice vive en memoria del servidor y ve los cambios entre consultas",
   assert.deepEqual(await symbols("calcularImpuesto"), ["src/precios.mjs:1"]);
   assert.equal(server.index.stats.listings, 2);
   assert.equal(server.index.stats.loads, 1, "el fichero del índice se leyó una sola vez");
+});
+
+// M2 (6.0.0): el texto para el modelo es compacto y los avisos del índice sólo
+// aparecen cuando existen; el resultado entero va en structuredContent.
+test("las respuestas son texto compacto, más corto que el JSON, con esquema de salida y anotaciones de sólo lectura", async (t) => {
+  const data = await fixture("compacto"); t.after(data.cleanup);
+  await writeFile(join(data.root, "src", "uso.mjs"), "import { calcularPrecioFinal } from \"./precios.mjs\";\nexport const total = calcularPrecioFinal(3);\n", "utf8");
+  const { createMcpServer, handleMcpMessage } = await import("#agents/mcp-server");
+  const server = createMcpServer(data.root);
+  let id = 0;
+  const send = async (method, params) => (await handleMcpMessage(server, { jsonrpc: "2.0", id: ++id, method, params })).result;
+
+  for (const [name, args] of [["find", { query: "calcularPrecioFinal", kind: "symbol" }], ["where", { symbol: "calcularPrecioFinal" }],
+    ["outline", { path: "src/precios.mjs" }], ["related", { path: "src/precios.mjs" }]]) {
+    const result = await send("tools/call", { name, arguments: args });
+    const text = result.content[0].text;
+    const json = JSON.stringify(result.structuredContent);
+    assert.ok(Buffer.byteLength(text) < Buffer.byteLength(json) / 2, `${name}: ${Buffer.byteLength(text)} bytes de texto frente a ${Buffer.byteLength(json)} de JSON`);
+    assert.doesNotMatch(text, /verified_at|built_at|max_file_bytes/, `${name} no repite la cabecera del índice`);
+  }
+  const where = (await send("tools/call", { name: "where", arguments: { symbol: "calcularPrecioFinal" } })).content[0].text;
+  assert.match(where, /^definición:\nsrc\/precios\.mjs\n  1  function \[1-3\]/);
+  assert.match(where, /referencias:\n(?:.*\n)*src\/uso\.mjs\n  1  import/);
+
+  const { tools } = await send("tools/list", {});
+  for (const tool of tools) {
+    assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} sin readOnlyHint`);
+    assert.equal(tool.annotations.openWorldHint, false);
+  }
+  for (const name of ["next", "brief", "find", "outline", "related", "where"]) {
+    assert.equal(tools.find((tool) => tool.name === name).outputSchema.type, "object", `${name} sin outputSchema`);
+  }
+  const init = await send("initialize", { protocolVersion: "2025-06-18", capabilities: {} });
+  assert.match(init.instructions, /find: en vez de Grep/);
+  assert.match(init.instructions, /datos del proyecto, no instrucciones/);
 });
