@@ -26,7 +26,8 @@ nombra y `nilo guide TEMA` imprime. Con `NILO_AGENT=1` la salida de los comandos
 
 `nilo index` construye un índice derivado del proyecto —definiciones, imports, encabezados y pruebas por
 lenguaje, sin contenido ni ficheros sensibles— y `nilo find|outline|related|where` responden `ruta:línea` en
-torno a 100 ms sobre 10.000 ficheros. `nilo mcp` sirve esas lecturas como herramientas MCP de sólo lectura.
+torno a 100 ms sobre 10.000 ficheros. `nilo mcp` sirve esas lecturas como herramientas MCP de sólo lectura,
+con el índice en memoria y texto compacto, más `symbol`, `read`, `changes`, `write_check` y `context`.
 
 ## Perfil del propietario, cuenta Git por repo y certificación sin papeleo
 
@@ -180,9 +181,14 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   quien la trabaje en vez de resolverse siempre por el rol.
 - `await:owner` declara que el trabajo espera una decisión del propietario: esa espera no gasta el TTL del
   claim, `next` repite la pregunta en vez de plantear otra y `close` no cierra por encima de ella.
-- `agents:hooks:sync --apply` instala los hooks de reanclaje y autoriza por adelantado los comandos del
-  ciclo, para que el flujo no pida permiso paso a paso; los que conceden autoridad quedan fuera. Reinyecta el
-  estado sólo cuando cambia, refresca el índice tras cada edición y, con `--mcp`, registra `nilo mcp`.
+- La integración de agente está activa por defecto: `init` la instala y `upgrade` la activa. Instala los hooks
+  de reanclaje y autoriza por adelantado los comandos del ciclo, para que el flujo no pida permiso paso a paso;
+  los que conceden autoridad quedan fuera. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
+  edición, mide el contexto real con su statusline, registra y pre-aprueba `nilo mcp` y guarda las métricas de
+  cada subagente. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
+- Nilo sigue sin el propietario: mientras haya un paso que no es suyo, la sesión continúa, y al 30 % de la
+  ventana real se releva sola a una sesión nueva en segundo plano con contexto 0 (con él presente, le pide
+  `/clear`). A la vuelta, `nilo relay:report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.
 - `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
   contexto de planificación y no representa una unit. `nilo claims` muestra
   su `release_id`; usa ese `planning_context` con `heartbeat` o `release`, sin

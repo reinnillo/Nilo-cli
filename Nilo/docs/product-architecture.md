@@ -172,9 +172,14 @@ reinyecta en cada turno. El estado del proyecto no vive en el contexto del
 agente —que se degrada al crecer la sesión y se pierde al compactar—, así que
 reanclarlo cuesta un comando y no depende de lo que el agente recuerde.
 
-`agents:hooks:sync --apply` automatiza ese reanclaje en Claude y hace tres cosas
-distintas, todas explícitas y opt-in: ni `init` ni `upgrade` las crean, porque
-escriben en `.claude`, que es del propietario.
+La integración de agente con Claude automatiza ese reanclaje y está activa por
+defecto: `init` la instala, `upgrade` la activa en proyectos que no la tienen o
+la tienen de otra versión, y `next` publica `AGENT-INTEGRATION-STALE` mientras
+falte. `nilo agents:integration --apply` la reescribe (`agents:hooks:sync` es su
+alias) y `--remove` la quita. Todo lo que escribe lleva rutas de esta máquina,
+así que va a `.claude/settings.local.json`, que se añade al `.gitignore`; de
+`.claude/settings.json` sólo saca las entradas de Nilo que dejaron versiones
+anteriores. Una statusline previa se guarda y `--remove` la restaura. Hace esto:
 
 - Reinyecta la salida de `next` al abrir sesión —lo que incluye después de un
   `/clear`— y antes de compactar, donde el estado viaja dentro del resumen que la
@@ -199,10 +204,52 @@ escriben en `.claude`, que es del propietario.
   uno. La clasificación se declara entera y una prueba la contrasta contra la
   CLI: un comando nuevo sin clasificar rompe la suite.
 
+- Instala la statusline de Nilo, registra el relevo autónomo (Stop,
+  SessionStart y UserPromptSubmit) y las métricas de subagentes (SubagentStop),
+  registra `nilo mcp` en `.mcp.json` y lo pre-aprueba (`enabledMcpjsonServers`),
+  sólo a él, y fija el env de los agentes.
+
 Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
 sync no acumula copias de sí mismo. El hook de contexto pasa `--renew-claim`,
 que sólo actúa mientras haya una espera del propietario declarada: correr en
 cada turno suyo es la señal de que la sesión sigue viva.
+
+## Contexto real y relevo autónomo
+
+Ningún hook recibe la ventana de contexto; la statusline sí. La de Nilo guarda
+por sesión la ventana y el uso del último turno que le da Claude Code en
+`.Nilo/runtime/context/session-<id>.json`, y pinta la unit, el paso y el
+contexto. `next --session-id --transcript` mide con ese registro; si la
+statusline no escribió o se quedó atrás, con el `usage` del último turno
+principal del transcript y la ventana conocida o `NILO_CONTEXT_LIMIT`; sin datos,
+la sesión queda sin medir, nunca con un número inventado. El veredicto `session`
+dice de dónde sale la medida y sobre qué ventana: prepara el relevo al 20 % y
+releva al 30 % de la ventana real. Los subagentes tienen su propia ventana y no
+cuentan.
+
+Al terminar cada turno, el hook Stop pide `next`. Si el paso es ejecutable (no es
+una decisión del propietario ni un gate suyo), no hay trabajo en segundo plano y
+la autonomía está activa (`agent_runtime.autonomy`, `nilo agents:autonomy`):
+
+- por debajo del 30 %, la sesión sigue con ese paso mientras el trabajo avance;
+  dos bloqueos seguidos sin progreso la dejan parar;
+- al 30 % con el propietario presente (escribió hace menos de
+  `presence_minutes`, 10 por defecto), se le pide `/clear`, que abre una sesión
+  con contexto 0 y el estado de Nilo cargado; si se va sin hacerlo, un vigilante
+  vuelve a mirar cuando vence la presencia;
+- al 30 % sin el propietario, Nilo regenera `HANDOFF.md` y abre una sesión nueva
+  en segundo plano (`claude --bg`, mismo modo de permisos, nunca uno más alto),
+  que empieza en 0 y recibe el estado y el HANDOFF al arrancar. La relevada, si
+  era un relevo que el propietario no adoptó, se detiene; la suya nunca. Sólo hay
+  un relevo vivo por proyecto. La auto-compactación de Claude Code no se toca:
+  queda como red de seguridad.
+
+A la vuelta, `nilo relay:report` resume desde su último mensaje los relevos, las
+units que cambiaron, los commits, las decisiones abiertas y el paso actual,
+sacado del estado de Nilo y de git. Un `/clear` en su chat detiene el relevo vivo
+y le trae ese parte; escribir sin `/clear` le avisa una vez; escribir en la sesión
+del relevo (`claude attach`) la adopta, y deja de detenerse sola.
+`nilo relay:status` y `nilo relay:stop` gobiernan la cadena.
 
 ## Contexto justo a tiempo
 
@@ -245,16 +292,30 @@ priorizada (lo que importa lo que escribe, sus pruebas y sus importadores), y
 aceptación que no ejecuta las pruebas relacionadas.
 
 `nilo mcp` sirve por stdio, sin red, las mismas lecturas (`next`, `brief`,
-`guide` y las consultas del índice) como herramientas MCP con esquemas tipados.
-No expone mutaciones, ejecución ni aprobaciones, y el proyecto se fija al
-arrancar. `agents:hooks:sync --mcp` lo registra en `.mcp.json`, opt-in y con
-preview.
+`guide` y las consultas del índice) y cinco más: `symbol` (el código de una
+definición, acotado), `read` (un rango de líneas con las exclusiones del
+índice), `changes` (lo que el candidato de una unit cambió frente a su alcance),
+`write_check` (el veredicto de `next --write-path`) y `context` (la medida de la
+sesión). No expone mutaciones, ejecución ni aprobaciones; todas declaran
+`readOnlyHint` y el proyecto se fija al arrancar. El índice vive en memoria del
+servidor: cada consulta sólo mira los modificados y los no rastreados, relista
+el índice de git cuando cambia y persiste sólo si algo cambió. El texto para el
+modelo es compacto (`ruta:línea  fragmento`, agrupado por fichero); el resultado
+entero va en `structuredContent`. La integración lo registra y lo pre-aprueba.
+
+## Métricas de subagentes
+
+El hook SubagentStop lee el transcript de cada subagente y añade una línea a
+`.Nilo/runtime/metrics/subagents.jsonl`: tipo, rol y unit de la delegación de
+Nilo que lo lanzó (por el `delegation_id` de su `launch_prompt`), duración,
+turnos, herramientas, tokens y contexto pico. Sólo mide: no limita ni bloquea.
+`nilo metrics:subagents [--since] [--role]` lo resume por rol y por tipo.
 
 ## Perfil del propietario
 
 El propietario tiene un perfil en dos niveles. `~/.nilo/OWNER.md` (o `NILO_HOME`) guarda su identidad, sus cuentas Git, la clave pública con la que firma y sus valores por defecto. `.Nilo/OWNER.md`, que se commitea, sólo referencia su alias (`owner`), fija la cuenta Git del repo y declara las aprobaciones permanentes del proyecto; no lleva correos, claves ni tokens. El formato es un frontmatter JSON entre `---`, que Nilo lee, seguido de prosa libre, que Nilo conserva. Nilo no guarda secretos: los tokens siguen en el llavero de `gh` o de SSH.
 
-Un archivo que el agente puede editar no es autoridad. Por eso sólo `nilo owner:set` escribe el perfil, y queda fuera del auto-allow de `agents:hooks:sync`; el write-gate de Claude deniega editar cualquiera de los dos `OWNER.md`; y Nilo registra el hash de cada frontmatter. Si cambia por fuera de `owner:set`, el nivel queda en deriva (`OWNER-PROFILE-DRIFT` en `next`) y no aporta ni identidad ni aprobaciones permanentes hasta que `nilo owner:set --scope NIVEL --apply` lo reconfirme. Sin perfil, o con la plantilla vacía que crea `init`, todo se comporta como si no existiera.
+Un archivo que el agente puede editar no es autoridad. Por eso sólo `nilo owner:set` escribe el perfil, y queda fuera del auto-allow de la integración de agente; el write-gate de Claude deniega editar cualquiera de los dos `OWNER.md`; y Nilo registra el hash de cada frontmatter. Si cambia por fuera de `owner:set`, el nivel queda en deriva (`OWNER-PROFILE-DRIFT` en `next`) y no aporta ni identidad ni aprobaciones permanentes hasta que `nilo owner:set --scope NIVEL --apply` lo reconfirme. Sin perfil, o con la plantilla vacía que crea `init`, todo se comporta como si no existiera.
 
 Con perfil, `--approved-by` (y `--corrected-by` de `work:risk`) se puede omitir: la aprobación toma el `id` del propietario y registra su origen en `approver: { id, source, profile_sha256 }`, dentro de lo que firma su hash. Una flag distinta del propietario se acepta, pero queda escrita como `source: flag` junto al propietario que el perfil declaraba. Un perfil en deriva no aporta identidad y el error de siempre lo dice.
 

@@ -12,5 +12,5 @@
 - Pide decisión sólo en la frontera del rol: aislamiento o red, pruebas activas L5, capacidades nuevas,
   conocimiento publicado, limitaciones aceptadas, corrección de riesgo o cambios de instalación. Los pasos
   del ciclo (`next`, `claim`, `delegation:add`, `code:run:*`, `quality:*`, `close`) no necesitan permiso.
-- Si el proveedor pide confirmación por cada comando del ciclo, lo que falta es `nilo agents:hooks:sync --apply`:
+- Si el proveedor pide confirmación por cada comando del ciclo, lo que falta es `nilo agents:integration --apply`:
   dilo una vez y sigue.
