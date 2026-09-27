@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { TREE_LIMITS, declarationErrors } from "#work/phase-kinds";
 import { initiativeTreeErrors } from "#work/unit-placement";
-import { readWorkPlan } from "#work/work-plan";
-import { addAuthorizedWorkItem, addWorkItemAsPlanner, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { readWorkPlan, reconcileWorkTree } from "#work/work-plan";
+import { getWorkItem, listWorkItems } from "#work/work-items";
+import { addAuthorizedWorkItem, addWorkItemAsPlanner, amendAuthorizedContract, placeAuthorizedWorkItem, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "estandar-arbol";
 
@@ -144,4 +145,55 @@ test("work:plan:write rechaza un árbol que amontona units en un bloque", async 
   await assert.rejects(writeAuthorizedWorkPlan({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [flat] } }),
     /WORK-TREE-LIMIT: el bloque B-000 «Bloque» tiene 5 units y el máximo es 4/);
   assert.equal(refs.length, 5);
+});
+
+// F3: el árbol tiene un solo validador. Un árbol que incumple el estándar lo
+// rechaza cada camino que lo muta, con la misma lista de errores que da el
+// validador, y ninguno escribe nada.
+test("el mismo árbol inválido lo rechazan work:add, work:place, work:amend, work:plan:write y work:reconcile con la misma lista", async (t) => {
+  const { parent, root } = await fixture();
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const a = await addAuthorizedWorkItem({ ...unit("a"), project: root, ...PHASE, ...SESSION, ...BLOCK });
+  const b = await addAuthorizedWorkItem({ ...unit("b"), project: root, phase: "P-000", session: "S-000", ...BLOCK });
+  // Editado a mano: la fase pierde su criterio de salida y la sesión su objetivo.
+  const path = join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json");
+  const valid = await tree(root);
+  const { exit_criteria: dropped, ...phase } = valid.phases[0];
+  const { goal, ...session } = phase.sessions[0];
+  const invalid = { ...valid, phases: [{ ...phase, sessions: [session] }] };
+  await writeFile(path, JSON.stringify(invalid, null, 2));
+  const expected = initiativeTreeErrors(invalid, new Map([[a.id, a], [b.id, b]]));
+  assert.deepEqual(expected, [
+    "WORK-TREE-DECLARATION: la fase P-000 «Análisis» no declara exit_criteria (--phase-exit-criteria TEXT, al menos 3 caracteres)",
+    "WORK-TREE-DECLARATION: la sesión S-000 «Sesión» no declara goal (--session-goal TEXT, al menos 3 caracteres)",
+  ]);
+  const before = await readFile(path, "utf8");
+  const same = (error) => { assert.equal(error.code, "WORK-TREE-INVALID", error.message); assert.deepEqual(error.errors, expected); return true; };
+
+  await assert.rejects(addAuthorizedWorkItem({ ...unit("c"), project: root, phase: "P-000", session: "S-000", block: "B-000" }), same);
+  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: a.id, initiativeId: INITIATIVE, phase: "P-000", session: "S-000", block: "B-001", apply: true }), same);
+  await assert.rejects(amendAuthorizedContract({ project: root, id: a.id, contract: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe la unit a" }), same);
+  await assert.rejects(writeWorkPlanAsPlanner({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [invalid] } }), same);
+  const reconciled = await reconcileWorkTree({ project: root, apply: true });
+  assert.equal(reconciled.applied, false);
+  assert.deepEqual(reconciled.diagnostics, [...expected].sort());
+
+  // Nada se escribió: ni el árbol, ni la unit enmendada, ni una unit nueva.
+  assert.equal(await readFile(path, "utf8"), before);
+  assert.deepEqual((await getWorkItem(root, a.id)).item.write_set, ["docs/**"]);
+  assert.equal((await listWorkItems(root)).length, 2);
+  assert.equal(dropped, PHASE.phaseExitCriteria);
+  assert.equal(goal, SESSION.sessionGoal);
+});
+
+test("work:amend no puede sacar lo que escribe una unit del ámbito de su bloque", async (t) => {
+  const { parent, root } = await fixture();
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const a = await addAuthorizedWorkItem({ ...unit("a"), project: root, ...PHASE, ...SESSION, ...BLOCK });
+  await assert.rejects(amendAuthorizedContract({ project: root, id: a.id, contract: { write_set: [".Nilo/docs/a.md"] }, reason: "Mover lo que escribe fuera del bloque" }),
+    (error) => { assert.deepEqual(error.errors, [`WORK-TREE-SCOPE: ${a.id} escribe .Nilo/docs/a.md fuera del ámbito del bloque B-000 «Bloque» (docs/**); `
+      + "va en un bloque cuyo ámbito lo cubra o abre uno con --block-title TEXT --block-scope PATH"]); return true; });
+  assert.deepEqual((await getWorkItem(root, a.id)).item.write_set, ["docs/**"]);
+  await amendAuthorizedContract({ project: root, id: a.id, contract: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe dentro del bloque" });
+  assert.deepEqual((await getWorkItem(root, a.id)).item.write_set, ["docs/a.md"]);
 });

@@ -7,7 +7,7 @@ import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
-import { NODE_FLAGS_BY_LEVEL, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
+import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
@@ -669,15 +669,31 @@ function withDerivedProfile(item, patch) {
     architecture_dependency: item.execution_profile.architecture_dependency, justification: item.execution_profile.justification }) };
 }
 
+/** Lo que el árbol comprueba de cada unit: su fase la admite (rol, kind, deliverable) y su bloque cubre lo que escribe. */
+const TREE_FIELDS = Object.freeze(["assigned_role", "kind", "deliverable", "write_set"]);
+
 export async function updateWorkItem(root, id, patch, authority = null) {
-  const { path, item } = await getWorkItem(root, id);
+  const { path, item, initiative_id: initiativeId } = await getWorkItem(root, id);
   const update = withDerivedProfile(item, patch);
   if (Object.keys(update).some((key) => PLANNING_FIELDS.has(key))) {
     await requirePlanningAuthority(root, { ...authority, unitId: item.id, planningContext: authority?.planningContext ?? item.initiative_id });
   }
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
+  if (TREE_FIELDS.some((field) => field in update)) await assertTreeAdmits(root, initiativeId, next);
   await writeJsonAtomic(path, next);
   return next;
+}
+
+/**
+ * Cambiar lo que el árbol comprueba de una unit es mutar el árbol: se valida
+ * con la unit cambiada dentro, antes de escribir nada, como en work:add y
+ * work:place. Una unit que no está en el árbol activo no tiene árbol que validar.
+ */
+async function assertTreeAdmits(root, initiativeId, next) {
+  const found = await readInitiativeTree(root, initiativeId);
+  if (!found || !locateUnitInTree(found.tree, next.id)) return;
+  const items = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId).map((entry) => [entry.item.id, entry.item]));
+  assertInitiativeTree(found.tree, items.set(next.id, next));
 }
 
 /**
@@ -868,6 +884,9 @@ export async function amendedWorkItem(root, item, contract) {
   } catch (error) { throw invalid(error.message); }
   const { blocking } = addOversizeSignals(reviewUnitDefinition(next), next);
   if (blocking.length) throw invalid(blocking.join("; "));
+  // Antes de que work:amend toque nada (el run abierto incluido): el árbol
+  // tiene que admitir la unit enmendada.
+  if (TREE_FIELDS.some((field) => field in patch)) await assertTreeAdmits(root, (await getWorkItem(root, item.id)).initiative_id, next);
   return { patch, next };
 }
 

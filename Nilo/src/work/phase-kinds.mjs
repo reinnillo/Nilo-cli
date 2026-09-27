@@ -169,12 +169,6 @@ export function isMarkedForRestructure(tree) {
   return Boolean(tree?.[RESTRUCTURE_MARK]);
 }
 
-/** El tipo de una fase del árbol: del catálogo o, sólo en un árbol marcado, `null`. */
-export function assertTreePhaseKind(tree, phase, label = `phase ${phase?.id}.kind`) {
-  if (phase?.kind === null && isMarkedForRestructure(tree)) return null;
-  return assertPhaseKind(phase?.kind, label);
-}
-
 /** Lo que se exige para colgar trabajo de un árbol: que no esté marcado. */
 export function assertTreeWritable(tree) {
   if (!isMarkedForRestructure(tree)) return;

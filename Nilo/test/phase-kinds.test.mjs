@@ -150,7 +150,7 @@ test("work:place y work:plan:write rechazan una unit en una fase que no la admit
     /PHASE-KIND-MISMATCH: desarrollo no admite kind=general/);
   const untyped = { ...current, phases: current.phases.map(({ kind, ...phase }) => phase) };
   await assert.rejects(writeAuthorizedWorkPlan({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [untyped] } }),
-    /PHASE-KIND-UNKNOWN: work-plan.phase P-000.kind null/);
+    /WORK-TREE-DECLARATION: la fase P-000 «Fase de verificacion» no declara su tipo \(--phase-kind/);
 });
 
 test("los schemas del árbol validan los números de nodo con el patrón de #core/json", async () => {
@@ -188,7 +188,7 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   const plan = (initiative) => ({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [initiative] });
   await assert.rejects(writeAuthorizedWorkPlan({ project: root, plan: plan(legacy) }), /WORK-PLAN-RESTRUCTURE-MARK/);
   const { restructure_required: mark, ...unmarked } = legacy;
-  await assert.rejects(writeAuthorizedWorkPlan({ project: root, plan: plan(unmarked) }), /PHASE-KIND-UNKNOWN/);
+  await assert.rejects(writeAuthorizedWorkPlan({ project: root, plan: plan(unmarked) }), /WORK-TREE-DECLARATION: la fase P-000 «Fase de analisis» no declara su tipo/);
   await writeAuthorizedWorkPlan({ project: root, plan: plan({ ...unmarked, phases: unmarked.phases.map((phase) => ({ ...phase, kind: "analisis" })) }) });
   const restructured = await tree(root);
   assert.equal(restructured.restructure_required, undefined);
@@ -197,7 +197,7 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
 
   // Sin la marca, una fase sin tipo no se lee.
   await writeFile(path, JSON.stringify({ ...restructured, phases: restructured.phases.map((phase) => ({ ...phase, kind: null })) }, null, 2));
-  await assert.rejects(readWorkPlan(root), /PHASE-KIND-UNKNOWN: work-plan.phase P-000.kind null/);
+  await assert.rejects(readWorkPlan(root), /WORK-TREE-DECLARATION: la fase P-000 «Fase de analisis» no declara su tipo/);
 });
 
 test("work:add exige el kind: una unit sin él no cabe en ninguna fase", async (t) => {

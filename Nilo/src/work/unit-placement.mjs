@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { NODE_SEQ_ID, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { NODE_DECLARATIONS, TREE_LIMITS, assertTreeWritable, declarationErrors, declarationFlag, isMarkedForRestructure, isPhaseKind,
   normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
@@ -225,17 +225,44 @@ export function placeUnitInTree(initiative, item, placement, { archived = null }
 const LEVEL_NAMES = Object.freeze({ phase: "la fase", session: "la sesión", block: "el bloque" });
 const nodeLabel = (level, node) => `${LEVEL_NAMES[level]} ${node.id ?? "nueva"} «${node.title}»`;
 
+const TREE_STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
+const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
+
 /**
- * Todo lo que el árbol de una initiative incumple del estándar, a la vez: el
- * tipo de cada fase y las units que admite (F1), lo que declara cada nivel, los
- * topes y el ámbito de cada bloque (F2). `items` es la unit de cada
- * `work_item_id`, y la que falta no se comprueba: su existencia es de quien lee
- * el árbol. Un árbol marcado para reestructurar es anterior al estándar: sólo
- * se comprueba que una fase con tipo lo tenga válido y admita sus units.
+ * Todo lo que el árbol de una initiative incumple, a la vez. Es el único
+ * validador del árbol: lo usan `work:add`, `work:place`, `work:amend`,
+ * `work:plan:write`, `work:reconcile` y toda lectura del plan, así que el mismo
+ * árbol da la misma lista en todos.
+ *
+ *   - la forma: números asignados por Nilo (N2) y únicos en la initiative,
+ *     título, estado, hijos, y units que existen y están en un solo bloque;
+ *   - el tipo de cada fase y las units que admite (F1);
+ *   - lo que declara cada nivel, los topes y el ámbito de cada bloque (F2).
+ *
+ * `items` es la unit de cada `work_item_id` de este árbol. Un árbol marcado
+ * para reestructurar es anterior al estándar: de F1 y F2 sólo se comprueba que
+ * una fase con tipo lo tenga válido y admita sus units.
  */
 export function initiativeTreeErrors(tree, items = new Map()) {
+  if (!isRecord(tree)) return ["WORK-TREE-SHAPE: el árbol de una initiative es un objeto"];
   const errors = [];
   const marked = isMarkedForRestructure(tree);
+  const numbers = new Map(); const refs = new Map();
+  const count = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+  const shape = (level, node, label, plural) => {
+    if (level !== "initiative" && !isNodeNumber(node.id, level)) {
+      // Un árbol anterior a 7.0.0 nombra sus nodos a mano; el upgrade los numera.
+      errors.push(`WORK-TREE-UNNUMBERED: ${level} ${JSON.stringify(node.id ?? null)} no es un número asignado por Nilo (${NODE_LEVELS[level]}-000); `
+        + "un árbol anterior a 7.0.0 se renumera con nilo upgrade --apply");
+    } else if (level !== "initiative") count(numbers, node.id);
+    if (typeof node.title !== "string" || node.title.trim().length < 3) errors.push(`WORK-TREE-SHAPE: ${label} no tiene título (al menos 3 caracteres)`);
+    if (!TREE_STATUSES.has(node.status)) errors.push(`WORK-TREE-SHAPE: ${label} tiene un status desconocido: ${JSON.stringify(node.status ?? null)}`);
+    if (plural && !listOf(node[plural]).length) errors.push(`WORK-TREE-SHAPE: ${label} no tiene ${plural}`);
+    if (plural && Array.isArray(node[plural]) && listOf(node[plural]).length !== node[plural].length) errors.push(`WORK-TREE-SHAPE: ${label} tiene ${plural} que no son objetos`);
+  };
+  if (typeof tree.id !== "string" || !INITIATIVE_ID.test(tree.id)) errors.push(`WORK-TREE-SHAPE: la initiative ${JSON.stringify(tree.id ?? null)} no tiene un id válido (${describePattern(INITIATIVE_ID)})`);
+  shape("initiative", tree, `la initiative ${tree.id}`, "phases");
   const declarations = (level, node) => {
     if (marked) return;
     for (const { problem } of declarationErrors(level, node)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
@@ -243,24 +270,33 @@ export function initiativeTreeErrors(tree, items = new Map()) {
   const limit = (level, node, count, max, what, next) => {
     if (!marked && count > max) errors.push(`WORK-TREE-LIMIT: ${nodeLabel(level, node)} tiene ${count} ${what} y el máximo es ${max}; ${next}`);
   };
-  for (const phase of tree.phases ?? []) {
-    if (marked && phase.kind !== null && !isPhaseKind(phase.kind)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel("phase", phase)} PHASE-KIND-UNKNOWN: ${JSON.stringify(phase.kind)}`);
+  for (const phase of listOf(tree.phases)) {
+    shape("phase", phase, nodeLabel("phase", phase), "sessions");
+    if (marked && phase.kind !== null && !isPhaseKind(phase.kind)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel("phase", phase)} PHASE-KIND-UNKNOWN: ${JSON.stringify(phase.kind ?? null)}`);
     declarations("phase", phase);
-    const sessions = phase.sessions ?? [];
+    const sessions = listOf(phase.sessions);
     limit("phase", phase, sessions.length, TREE_LIMITS.sessions_per_phase, "sesiones", `abre otra fase ${phase.kind ?? ""} con ${newNodeFlags("phase")}`);
     for (const session of sessions) {
+      shape("session", session, nodeLabel("session", session), "blocks");
       declarations("session", session);
-      const blocks = session.blocks ?? [];
+      const blocks = listOf(session.blocks);
       limit("session", session, blocks.length, TREE_LIMITS.blocks_per_session, "bloques", `abre otra sesión con ${newNodeFlags("session")}`);
       for (const block of blocks) {
+        shape("block", block, nodeLabel("block", block), "units");
         declarations("block", block);
-        const units = block.units ?? [];
+        const units = listOf(block.units);
         limit("block", block, units.length, TREE_LIMITS.units_per_block, "units", `abre otro bloque con ${newNodeFlags("block")}`);
         let scope = null;
         try { scope = marked ? null : normalizeScope(block.scope); } catch { /* ya es un WORK-TREE-DECLARATION */ }
         for (const unit of units) {
+          shape("unit", unit, `la unit ${unit.id} (${unit.work_item_id})`, null);
+          if (typeof unit.work_item_id !== "string" || !UNIT_REF.test(unit.work_item_id)) {
+            errors.push(`WORK-TREE-SHAPE: la unit ${unit.id} no referencia una unit (work_item_id ${JSON.stringify(unit.work_item_id ?? null)})`);
+            continue;
+          }
+          count(refs, unit.work_item_id);
           const item = items.get(unit.work_item_id);
-          if (!item) continue;
+          if (!item) { errors.push(`WORK-TREE-UNKNOWN-UNIT: la unit ${unit.id} referencia ${unit.work_item_id}, que no existe en la initiative`); continue; }
           if (isPhaseKind(phase.kind) && phaseKindMismatches(phase.kind, item).length) errors.push(phaseKindError(tree, phase, item).message);
           const outside = scope ? (item.write_set ?? []).filter((path) => !scopeFitsWorkSet(scope, [path])) : [];
           if (outside.length) {
@@ -271,6 +307,11 @@ export function initiativeTreeErrors(tree, items = new Map()) {
       }
     }
   }
+  // Los números son únicos en toda la initiative, no sólo entre hermanos.
+  const repeated = [...numbers].filter(([, times]) => times > 1).map(([id]) => id);
+  if (repeated.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} repite números: ${repeated.join(", ")}`);
+  const twice = [...refs].filter(([, times]) => times > 1).map(([ref]) => ref);
+  if (twice.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} tiene en más de un bloque: ${twice.join(", ")}`);
   return errors;
 }
 

@@ -5,52 +5,33 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { NODE_FLAGS_BY_LEVEL, NODE_LEVELS, assertInitiativeTree, isNodeNumber, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
-import { RESTRUCTURE_MARK, assertTreePhaseKind, isMarkedForRestructure } from "#work/phase-kinds";
+import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
+import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
 const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
-function validateNode(value, kind, items) {
-  const node = assertObject(value, `work-plan.${kind}`);
-  if (kind === "initiative") assertString(node.id, "work-plan.initiative.id", { pattern: INITIATIVE_ID });
-  else if (!isNodeNumber(node.id, kind)) {
-    // Un árbol anterior a 7.0.0 nombra sus nodos a mano; el upgrade los numera.
-    throw new Error(`WORK-TREE-UNNUMBERED: ${kind} ${JSON.stringify(node.id)} no es un número asignado por Nilo (${NODE_LEVELS[kind]}-000); `
-      + "un árbol anterior a 7.0.0 se renumera con nilo upgrade --apply");
-  }
-  assertString(node.title, `work-plan.${kind}.title`, { min: 3 });
-  if (!STATUSES.has(node.status)) throw new Error(`work-plan.${kind}.status desconocido: ${node.status}`);
-  if (kind === "unit") {
-    assertString(node.work_item_id, "work-plan.unit.work_item_id", { pattern: UNIT_REF });
-    if (!items.has(node.work_item_id)) throw new Error(`work-plan.unit referencia una unit inexistente: ${node.work_item_id}`);
-    return { ...node, status: unitStatus(items.get(node.work_item_id).status) };
-  }
-  const child = kind === "initiative" ? "phase" : kind === "phase" ? "session" : kind === "session" ? "block" : "unit";
-  const plural = `${child}s`; if (!Array.isArray(node[plural]) || !node[plural].length) throw new Error(`work-plan.${kind}.${plural} debe tener hijos`);
-  const children = node[plural].map((x) => validateNode(x, child, items));
-  if (new Set(children.map((x) => x.id)).size !== children.length) throw new Error(`work-plan.${kind}.${plural} contiene ids duplicados`);
-  // Los números son únicos en toda la initiative, no sólo entre hermanos.
-  if (kind === "initiative") {
-    const numbers = [];
-    for (const phase of children) { numbers.push(phase.id); for (const session of phase.sessions) { numbers.push(session.id); for (const block of session.blocks) { numbers.push(block.id); numbers.push(...block.units.map((unit) => unit.id)); } } }
-    const repeated = numbers.filter((id, index) => numbers.indexOf(id) !== index);
-    if (repeated.length) throw new Error(`work-plan.initiative ${node.id} repite números: ${[...new Set(repeated)].join(", ")}`);
-    // El estándar del árbol (tipos de fase, declaraciones, topes y ámbitos) es
-    // del validador del árbol; aquí sólo se exige que la fase sin tipo esté
-    // en un árbol marcado.
-    for (const phase of children) assertTreePhaseKind(node, phase, `work-plan.phase ${phase.id}.kind`);
-    assertInitiativeTree({ ...node, phases: children }, items);
-  }
-  return { ...node, status: derive(children), [plural]: children };
+/**
+ * Un árbol del plan: lo valida entero el validador del árbol (forma, tipos,
+ * declaraciones, topes y ámbitos, todos los errores a la vez) y aquí sólo se
+ * deriva el estado de cada nodo del de sus units.
+ */
+function validateInitiative(value, items) {
+  const tree = assertInitiativeTree(assertObject(value, "work-plan.initiative"), items);
+  const level = (node, plural, child) => {
+    const children = node[plural].map(child);
+    return { ...node, status: derive(children), [plural]: children };
+  };
+  const unit = (node) => ({ ...node, status: unitStatus(items.get(node.work_item_id).status) });
+  return level(tree, "phases", (phase) => level(phase, "sessions", (session) => level(session, "blocks", (block) => level(block, "units", unit))));
 }
 
 export function validateWorkPlan(value, items = []) {
   const plan = assertObject(value, "work-plan");
   if (plan.schema_version !== "2.0.0" || plan.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 en .Nilo/work/work-plan.json");
   if (!Array.isArray(plan.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
-  const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateNode(x, "initiative", map));
+  const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateInitiative(x, map));
   if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error("work-plan.initiatives contiene ids duplicados");
   const allRows = rows({ initiatives });
   if (new Set(allRows.map((row) => row.unit.work_item_id)).size !== allRows.length) throw new Error("work-plan contiene una unit en más de un block");
@@ -315,6 +296,12 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
     const present = tree ? treeReferences(tree) : new Map();
     for (const item of items.filter((entry) => !present.has(entry.id))) diagnostics.push(orphanPlacement(item.id, id, Boolean(tree)));
   }
+  // Reconciliar reescribe los árboles: el que incumple el estándar se reporta
+  // con los mismos errores que daría cualquier otro escritor, y no se aplica.
+  for (const id of directories) {
+    const tree = trees.get(id);
+    if (tree) diagnostics.push(...initiativeTreeErrors(tree, new Map((byInitiative.get(id) ?? []).map((item) => [item.id, item]))));
+  }
   if (diagnostics.length) return { ok: false, applied: false, diagnostics: diagnostics.sort(), actions: [] };
   const actions = [];
   const empty = directories.filter((id) => !trees.get(id) && !(byInitiative.get(id) ?? []).length);
@@ -439,7 +426,7 @@ const MANIFEST_VERSIONS = new Set(["2.0.0", "3.0.0"]);
  * Un elemento del manifiesto es un id (curado en `queue/<id>/initiative.json`,
  * fuente de verdad separada del manifiesto) o, en manifiestos schema_version
  * 2.0.0 heredados, el arbol de la iniciativa inline. Ambas formas terminan
- * validandose por el mismo `validateNode`, asi que un proyecto viejo sigue
+ * validandose por el mismo `validateInitiative`, asi que un proyecto viejo sigue
  * leyendo sin migrar nada a la fuerza.
  */
 async function resolveInitiativeEntry(paths, entry) {

@@ -214,6 +214,12 @@ export async function addWorkItemAsPlanner(input) {
   return withAuthority(input.project, context, (identity) => addWorkItem({ ...input, ...identity, planningContext: context }));
 }
 
+/** `work:plan:write` tal cual lo recibe el producto, sin declaraciones del fixture: para probar sus rechazos. */
+export async function writeWorkPlanAsPlanner(input) {
+  const context = input.planningContext ?? input.plan.initiatives[0]?.id;
+  return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, ...identity, planningContext: context }));
+}
+
 export async function placeAuthorizedWorkItem(input) {
   const context = input.planningContext ?? input.initiativeId ?? "UNASSIGNED";
   return withAuthority(input.project, context, (identity) => placeWorkItem({ ...withDeclarations(input), ...identity, planningContext: context }));
