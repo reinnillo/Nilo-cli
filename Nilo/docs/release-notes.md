@@ -1,5 +1,58 @@
 # Notas de release
 
+## 6.0.0
+
+Nilo mide el contexto real de la sesión, sigue trabajando sin el propietario y
+se releva solo al 30 % de la ventana, con la integración de agente activa por
+defecto y un MCP más rápido y con más herramientas. Es major: `init` y
+`upgrade` pasan a escribir en `.claude/` y la sesión continúa sola.
+
+- **Contexto real, no estimado.** El hook estimaba bytes del transcript / 4
+  sobre 200k fijos: el doble de lo real y sin ventanas de 1M (una sesión a medias
+  marcaba 128 %). La statusline de Nilo guarda por sesión la ventana y el uso que
+  le da Claude Code; `next` mide con eso o, si falta, con el `usage` del último
+  turno del transcript, y sin datos dice «sin medir». El veredicto `session`
+  declara la fuente (`source`) y la ventana (`window`); `estimated_pct` pasa a
+  `used_pct`.
+- **Relevo al 20 % y al 30 %.** Prepara al 20 % y releva al 30 % de la ventana
+  real. Sin el propietario, la sesión abre una nueva en segundo plano
+  (`claude --bg`, mismo modo de permisos) con contexto 0 y el estado de Nilo
+  cargado; la relevada, si era un relevo no adoptado, se detiene. Con el
+  propietario presente (escribió hace menos de 10 minutos), le pide `/clear`; si
+  se va sin hacerlo, un vigilante releva al vencer la presencia. Nunca hay dos
+  relevos vivos, y un relevo que no se pudo lanzar sale en `next`
+  (`SESSION-RELAY-FAILED`).
+- **La sesión sigue sin el propietario.** Al terminar un turno con un paso que no
+  es suyo, el hook Stop la hace seguir con ese paso mientras el trabajo avance;
+  para con una decisión suya, con trabajo en segundo plano o tras dos turnos sin
+  progreso. `nilo agents:autonomy --off` lo desactiva; `--presence-minutes`
+  ajusta la presencia.
+- **La vuelta del propietario.** `nilo relay:report` resume relevos, units,
+  commits, decisiones abiertas y paso actual desde su último mensaje. Un `/clear`
+  en su chat detiene el relevo vivo y le trae el parte; escribir en la sesión del
+  relevo (`claude attach`) la adopta. `nilo relay:status` y `nilo relay:stop`
+  gobiernan la cadena.
+- **Integración por defecto, en la configuración local.** Hooks, statusline,
+  permisos del flujo, env y el servidor MCP pre-aprobado van a
+  `.claude/settings.local.json` (añadido al `.gitignore`); de
+  `.claude/settings.json` salen las entradas de Nilo y se conserva lo ajeno. Una
+  statusline previa se guarda y `nilo agents:integration --remove` la restaura.
+  `init` la instala, `upgrade --apply` la activa y `next` publica
+  `AGENT-INTEGRATION-STALE` si falta o es de otra versión. `agents:hooks:sync`
+  queda como alias; `--mcp` desaparece.
+- **MCP más rápido y compacto.** El índice vive en memoria del servidor y cada
+  consulta sólo mira lo modificado y lo no rastreado. Las respuestas son texto
+  compacto (`ruta:línea  fragmento`) con el resultado entero en
+  `structuredContent`, `outputSchema` y `readOnlyHint`. Herramientas nuevas:
+  `symbol`, `read`, `changes`, `write_check` y `context`.
+- **Métricas de subagentes.** El hook SubagentStop deja en
+  `.Nilo/runtime/metrics/subagents.jsonl` tipo, rol y unit, duración, turnos,
+  herramientas, tokens y contexto pico de cada subagente; `nilo
+  metrics:subagents` los resume. No limita nada.
+- **Cómo actualizar.** En cada proyecto, `nilo upgrade --apply` activa la
+  integración. Requiere Claude Code con `claude --bg` y la carpeta de confianza
+  para relevar; sin ellos, la sesión no se releva y `next` lo dice.
+
 ## 5.23.0
 
 Un `human_gate` ya se puede cumplir: con la decisión registrada del
