@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { findInProject, outlineFile, relatedToFile, whereSymbol } from "#knowledge/project-index";
+import { findInProject, outlineFile, projectGraph, relatedToFile, whereSymbol } from "#knowledge/project-index";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -137,4 +137,17 @@ test("con diez mil ficheros, una búsqueda responde dentro del objetivo holgado"
   assert.equal(find.results[0].at, "pkg/m42/f7.mjs:1");
   assert.ok(latencia < 5_000, `find sobre 10k ficheros tardó ${latencia} ms`);
   t.diagnostic(`find sobre 10k ficheros: ${latencia} ms`);
+});
+
+test("importadores y pruebas salen en orden de ruta, se cargara el índice en el orden que fuera", () => {
+  // El índice es un Map: su orden es el de carga o actualización de cada
+  // fichero, que cambia con cada edición y con la concurrencia de la suite.
+  const record = (path, imports) => [path, { path, language: "javascript", imports }];
+  const index = { records: new Map([
+    record("test/precios.test.mjs", ["../src/precios.mjs"]),
+    record("src/precios.mjs", []),
+    record("src/carrito.mjs", ["./precios.mjs"]),
+  ]) };
+  const graph = projectGraph(index);
+  assert.deepEqual(graph.importers.get("src/precios.mjs"), ["src/carrito.mjs", "test/precios.test.mjs"]);
 });

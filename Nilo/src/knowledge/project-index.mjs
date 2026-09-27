@@ -354,8 +354,11 @@ export async function buildProjectIndex(options = {}) {
 }
 
 /** Los registros consultables: nunca un fichero excluido. */
+// En orden de ruta: el `Map` guarda el orden en que se cargó o actualizó cada
+// fichero, y de este orden salen importadores, pruebas y documentos.
 export function indexedRecords(index) {
-  return [...index.records.values()].filter((record) => !record.excluded);
+  return [...index.records.values()].filter((record) => !record.excluded)
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 }
 
 // --- grafo (K2) -------------------------------------------------------------------
