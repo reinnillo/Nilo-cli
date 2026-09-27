@@ -23,6 +23,7 @@ import { planMatchesHead, readUnitPlan } from "#quality/plan-identity";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 import { gitIdentityBlockers } from "#install/git-identity";
+import { measureSessionContext } from "#agents/session-context";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -970,8 +971,13 @@ export function compactNext(payload) {
   return pruneEmpty({ ...state, session: verdict });
 }
 
-export async function nextAction({ project = ".", contextTokens, contextLimit, writePath, renewClaim = false } = {}) {
+export async function nextAction({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, renewClaim = false } = {}) {
   const root = await resolveProject(project);
+  // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
+  // reales de la sesión del proveedor (statusline o transcript).
+  const measured = Number.isFinite(contextTokens) || !(sessionId || transcriptPath) ? null
+    : await measureSessionContext({ root, sessionId, transcriptPath });
+  const context = measured ? { contextTokens: measured.tokens, contextLimit: measured.window } : { contextTokens, contextLimit };
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
   const open = items.filter((item) => item.status !== "DONE");
@@ -1062,6 +1068,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, w
     active, next: guided.step, blockers: guided.blockers, isolation_verified,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
-    session: contextVerdict({ contextTokens, contextLimit }),
+    session: contextVerdict(context),
     ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root) } }) };
 }

@@ -1,0 +1,117 @@
+import { open, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { harnessPaths } from "#core/paths";
+
+/**
+ * Medida real del contexto de una sesión del proveedor.
+ *
+ * Nilo estimaba los tokens como bytes del transcript / 4 sobre un límite fijo de
+ * 200k. El transcript es JSONL con metadatos y no se reduce al compactar, así
+ * que la estimación duplicaba la medida real y no conocía ventanas de 1M: un
+ * medidor que decía 128 % en una sesión a medias. Aquí sólo cuentan datos que
+ * el proveedor calculó:
+ *
+ * 1. la statusline, que recibe la ventana y el uso del último turno (documentado
+ *    por Claude Code) y los deja en `.Nilo/runtime/context/session-<id>.json`;
+ * 2. si la statusline no escribió o se quedó atrás, el `usage` del último turno
+ *    principal del transcript, con la ventana conocida de la sesión o
+ *    `NILO_CONTEXT_LIMIT`.
+ *
+ * Sin ninguna de las dos, la sesión queda «no medida»: nunca un número inventado.
+ */
+
+/** Hasta dónde se lee el final del transcript buscando el último turno. */
+const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
+const TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024;
+
+/** Un session_id es texto del proveedor: se reduce a un nombre de fichero seguro. */
+export function safeSessionName(sessionId) {
+  const safe = String(sessionId ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100);
+  return safe && !/^\.+$/.test(safe) ? safe : null;
+}
+
+export function sessionContextPath(root, sessionId) {
+  const safe = safeSessionName(sessionId);
+  return safe ? join(harnessPaths(root).runtime, "context", `session-${safe}.json`) : null;
+}
+
+const positive = (value) => (Number.isFinite(value) && value > 0 ? value : null);
+
+function usageTokens(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  const total = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+    .reduce((sum, key) => sum + (Number.isFinite(usage[key]) ? usage[key] : 0), 0);
+  return positive(total);
+}
+
+/**
+ * Lo que la statusline deja por sesión a partir de su entrada. Es la única
+ * traducción de la entrada del proveedor: la plantilla de la statusline la
+ * replica tal cual y la prueba de la statusline las compara.
+ */
+export function statuslineRecord(input, now = new Date()) {
+  const window = positive(input?.context_window?.context_window_size);
+  const tokens = usageTokens(input?.context_window?.current_usage);
+  if (!window || !tokens) return null;
+  return { window, tokens, pct: Math.round((tokens / window) * 100), model: input?.model?.id ?? null, at: now.toISOString() };
+}
+
+async function readRecord(path) {
+  if (!path) return null;
+  try {
+    const record = JSON.parse(await readFile(path, "utf8"));
+    return positive(record.window) && positive(record.tokens) && !Number.isNaN(Date.parse(record.at)) ? record : null;
+  } catch { return null; }
+}
+
+/**
+ * Último turno principal con `usage` del transcript. Una compactación posterior
+ * lo deja obsoleto (el contexto ya no es ese), así que entonces no hay medida.
+ * Los subagentes (`isSidechain`) tienen su propia ventana y no cuentan.
+ */
+export async function lastTranscriptUsage(transcriptPath) {
+  if (!transcriptPath) return null;
+  let handle;
+  try {
+    const { size } = await stat(transcriptPath);
+    handle = await open(transcriptPath, "r");
+    for (let span = Math.min(size, TRANSCRIPT_TAIL_BYTES); span > 0; span = Math.min(size, span * 4)) {
+      const buffer = Buffer.alloc(span);
+      await handle.read(buffer, 0, span, size - span);
+      const lines = buffer.toString("utf8").split("\n");
+      // Si no se leyó desde el principio, la primera línea puede estar cortada.
+      if (span < size) lines.shift();
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        let entry;
+        try { entry = JSON.parse(lines[index]); } catch { continue; }
+        if (entry?.isSidechain) continue;
+        if (entry?.type === "system" && entry.subtype === "compact_boundary") return null;
+        if (entry?.type !== "assistant") continue;
+        const tokens = usageTokens(entry.message?.usage);
+        if (tokens) return { tokens, model: entry.message?.model ?? null, at: entry.timestamp ?? null };
+      }
+      if (span >= size || span >= TRANSCRIPT_MAX_BYTES) return null;
+    }
+    return null;
+  } catch { return null; } finally { await handle?.close().catch(() => {}); }
+}
+
+/**
+ * Medida de la sesión, con la fuente de los tokens (`statusline` o
+ * `transcript`) y la de la ventana (`statusline` o `env`), o `null` si no hay
+ * datos reales.
+ */
+export async function measureSessionContext({ root, sessionId, transcriptPath, env = process.env } = {}) {
+  const record = await readRecord(sessionContextPath(root, sessionId));
+  const turn = await lastTranscriptUsage(transcriptPath);
+  // La statusline se pinta tras cada respuesta: si el transcript tiene un turno
+  // posterior a su última escritura, se quedó atrás y manda el transcript.
+  const recordCurrent = record && (!turn?.at || Date.parse(record.at) >= Date.parse(turn.at));
+  if (recordCurrent) {
+    return { tokens: record.tokens, window: record.window, source: "statusline", window_source: "statusline", model: record.model ?? null };
+  }
+  if (!turn) return null;
+  const window = positive(record?.window) ?? positive(Number(env.NILO_CONTEXT_LIMIT));
+  if (!window) return null;
+  return { tokens: turn.tokens, window, source: "transcript", window_source: record ? "statusline" : "env", model: turn.model };
+}

@@ -145,7 +145,7 @@ Uso:
     identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
   nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
-  nilo next [--project PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim] [--compact] [--full]
+  nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim] [--compact] [--full]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
     y reemplaza inferir el paso desde la documentacion.
@@ -532,6 +532,7 @@ function parseArgs(args) {
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
+    else if (arg === "--transcript") options.transcriptPath = args[++index];
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
     else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
     else if (arg === "--expires-in") options.expiresInSeconds = Number(args[++index]);

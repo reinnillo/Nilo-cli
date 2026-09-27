@@ -12,15 +12,9 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-
-// Sin medición real del contexto no se inventa un número: la estimación sale del
-// tamaño del transcript y se declara como estimación. Para decidir "releva
-// ahora" no hace falta más precisión.
-const CHARS_PER_TOKEN = 4;
-const DEFAULT_CONTEXT_LIMIT = Number(process.env.NILO_CONTEXT_LIMIT) || 200_000;
 
 // Este fichero vive en <proyecto>/.Nilo/hooks: la caché de estado es suya y
 // está en el runtime del mismo arnés, no donde diga el cwd de la sesión.
@@ -35,14 +29,6 @@ function readStdin() {
     process.stdin.on("error", () => resolve(""));
     setTimeout(() => resolve(raw), 2_000).unref();
   });
-}
-
-async function estimatedTokens(transcriptPath) {
-  if (!transcriptPath) return null;
-  try {
-    const { size } = await stat(transcriptPath);
-    return Math.round(size / CHARS_PER_TOKEN);
-  } catch { return null; }
 }
 
 function runNilo(args, cwd) {
@@ -100,7 +86,6 @@ async function writeCache(path, entry) {
 const input = JSON.parse((await readStdin()) || "{}");
 const cwd = input.cwd || process.cwd();
 const event = input.hook_event_name || "SessionStart";
-const tokens = await estimatedTokens(input.transcript_path);
 
 // Ruta absoluta al CLI que generó este hook. Se fija en el sync porque `nilo`
 // en PATH es un shim .cmd en Windows y spawn sin shell no lo ejecuta. Si el CLI
@@ -108,8 +93,12 @@ const tokens = await estimatedTokens(input.transcript_path);
 // `--renew-claim` sólo actúa si la unit está esperando una decisión del
 // propietario: este hook corre en cada turno suyo, así que es la señal de que
 // la sesión sigue viva y la espera es de quien decide, no del agente.
+// La medida del contexto la hace Nilo con los datos reales de esta sesión: la
+// statusline guarda la ventana y el uso por session_id, y el transcript da el
+// último turno si la statusline no escribió.
 const args = [String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--renew-claim", "--compact"];
-if (tokens !== null) args.push("--context-tokens", String(tokens), "--context-limit", String(DEFAULT_CONTEXT_LIMIT));
+if (input.session_id) args.push("--session-id", String(input.session_id));
+if (input.transcript_path) args.push("--transcript", String(input.transcript_path));
 
 const output = await runNilo(args, cwd);
 if (!output) process.exit(0);
@@ -145,7 +134,10 @@ if (event === "UserPromptSubmit") {
 }
 // Sin caché escrita, el turno siguiente no podría decir "sin cambios" con
 // fundamento: se entrega completo, nunca menos.
-if (!(await writeCache(path, { hash, event, at: new Date().toISOString() }))) context = full;
+// La unit y el paso van también a la caché: la statusline los pinta sin
+// recalcular `next`.
+if (!(await writeCache(path, { hash, event, at: new Date().toISOString(),
+  unit: payload.active?.unit_id ?? null, step: payload.next?.do ?? null }))) context = full;
 
 // En PreCompact el payload va al resumen, que es justo lo que el agente
 // conservará: sin esto, la compactación se lleva el estado por delante. El aviso

@@ -50,6 +50,9 @@ const HANDLERS = Object.freeze({
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
   index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
+  // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
+  // que ningún hook recibe, y los deja para `next`.
+  statusline: { file: "claude-statusline.mjs", template: "claude-statusline.mjs" },
 });
 
 /**
