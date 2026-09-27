@@ -1,5 +1,34 @@
 # Notas de release
 
+## 6.0.2
+
+Un `.Nilo` que no está en la raíz de su repositorio Git ya no mide el candidato
+contra el repositorio entero. Ahora falla cerrado y dice cómo salir (#74).
+
+- **El síntoma.** Un proyecto en `finance/`, dentro de un repositorio con un
+  Harness antiguo en su raíz, fallaba cada ronda de `code:run` por alcance. Había
+  más de cien rutas `.harness/**` «fuera de write_paths» aunque la unit cambiaba
+  un solo fichero. La unit agotaba sus rondas y quedaba bloqueada sin relación con
+  su candidato.
+- **La causa.** Nilo mide candidato, alcance y evidencia con las rutas que
+  devuelve git. `git status` y `git diff` son relativas a la raíz del repositorio
+  y listan el repositorio entero. `init` ya exigía que el proyecto fuera esa raíz;
+  el resto de comandos no lo comprobaba. Desde un subdirectorio, los cambios del
+  repositorio padre contaban como del candidato, e incluso el fichero de la unit
+  salía fuera de alcance con el prefijo del subdirectorio.
+- **Ahora.** Toda operación git de Nilo comprueba antes que el proyecto es la
+  raíz de su repositorio. Si no lo es, falla con `NILO_REPOSITORY_ROOT_REQUIRED`,
+  que nombra la raíz real. Los comandos sin git (`validate`,
+  `harness:feedback`) siguen funcionando, y un worktree vinculado también.
+- **Qué hacer si te pasa.** Hay dos salidas. Instala Nilo en la raíz del
+  repositorio: un monorepo se gobierna con una sola instalación, con cada unit
+  acotada a su paquete e imágenes por ámbito con
+  `quality:runner:configure --path`. O convierte el subdirectorio en su propio
+  repositorio (`git init`).
+- **El índice responde siempre en el mismo orden.** `related` y los briefs
+  listaban importadores, pruebas y documentos en el orden en que el índice cargó
+  cada fichero, que cambia con cada edición. Ahora salen en orden de ruta.
+
 ## 6.0.1
 
 Una escritura gobernada de un fichero gestionado ya no deja `validate` avisando
