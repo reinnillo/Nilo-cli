@@ -86,9 +86,11 @@ export const MCP_TEXT = Object.freeze({
     ...(result.candidate.length ? ["candidato:", ...result.candidate.map(scopeLine)] : ["candidato: sin cambios frente a la base"]),
     ...(result.undelivered.length ? ["sin entregar (árbol de trabajo):", ...result.undelivered.map(scopeLine)] : [])].join("\n"),
   write_check: (result) => `${result.decision}: ${result.path} — ${result.reason}`,
-  context: (result) => (result.measured
+  context: (result) => [result.measured
     ? `contexto ${result.used_pct} % de ${result.window} tokens (${result.source}) · ${result.action}${result.advice ? ` · ${result.advice}` : ""}`
-    : `contexto sin medir: ${result.policy}`),
+    : `contexto sin medir: ${result.policy}`,
+    ...(result.placement ? [`unit ${result.unit_id} en ${["phase", "session", "block", "unit"].map((level) => result.placement[level]).join("/")} con ${result.actor_role}`
+      + (result.initiative_size ? ` · initiative ${result.placement.initiative}: ${Object.entries(result.initiative_size).map(([level, count]) => `${count} ${level}`).join(", ")}` : "")] : [])].join("\n"),
 });
 
 /** Código con su número de línea, para citarlo o editarlo sin volver a leerlo. */
@@ -116,7 +118,8 @@ const OUTPUT_SCHEMAS = Object.freeze({
   write_check: { type: "object", required: ["path", "decision"], properties: { path: { type: "string" },
     decision: { type: "string", enum: ["allow", "ask", "deny"] }, reason: { type: "string" } } },
   context: { type: "object", required: ["measured"], properties: { measured: { type: "boolean" }, used_pct: { type: "integer" },
-    window: { type: "integer" }, action: { type: "string" }, session_id: { type: ["string", "null"] } } },
+    window: { type: "integer" }, action: { type: "string" }, session_id: { type: ["string", "null"] }, unit_id: { type: ["string", "null"] },
+    placement: { type: ["object", "null"] }, initiative_size: { type: ["object", "null"] }, actor_role: { type: ["string", "null"] } } },
 });
 
 const SERVER_INSTRUCTIONS = [
@@ -171,9 +174,9 @@ export const MCP_TOOLS = Object.freeze([
   { name: "write_check", description: "Si escribir en una ruta cae dentro de lo que autoriza la unit activa (el mismo veredicto que next --write-path).",
     inputSchema: { type: "object", properties: { path: string("Ruta relativa al proyecto") }, required: ["path"], additionalProperties: false },
     run: async (server, input) => (await nextAction({ project: server.root, writePath: input.path })).write },
-  { name: "context", description: "El contexto real de la sesión (statusline de Nilo) y si toca preparar o hacer el relevo.",
+  { name: "context", description: "El contexto real de la sesión (statusline de Nilo), si toca preparar o hacer el relevo, y dónde está la unit activa, cuánto mide su initiative y con quién está.",
     inputSchema: { type: "object", properties: { session_id: string("Sesión de Claude Code; por defecto la de este servidor") }, additionalProperties: false },
-    run: (server, input) => sessionContext(server.root, input) },
+    run: async (server, input) => ({ ...(await sessionContext(server.root, input)), ...activePosition((await nextAction({ project: server.root })).active) }) },
 ]);
 
 /**
@@ -192,6 +195,10 @@ async function sessionContext(root, input) {
   return { session_id: latest, session_source: latest ? "latest-statusline" : null,
     ...contextFor(latest ? await measureSessionContext({ root, sessionId: latest }) : null) };
 }
+
+/** Lo que `next.active` dice de la posición de la unit: lo mismo que deja el hook de contexto para la statusline. */
+const activePosition = (active) => ({ unit_id: active?.unit_id ?? null, placement: active?.placement ?? null,
+  initiative_size: active?.initiative_size ?? null, actor_role: active?.actor_role ?? null });
 
 const contextFor = (measured) => contextVerdict(measured
   ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source } : {});

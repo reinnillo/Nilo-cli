@@ -134,10 +134,12 @@ if (event === "UserPromptSubmit") {
 }
 // Sin caché escrita, el turno siguiente no podría decir "sin cambios" con
 // fundamento: se entrega completo, nunca menos.
-// La unit y el paso van también a la caché: la statusline los pinta sin
-// recalcular `next`.
+// La unit, su posición en el árbol, el tamaño de su initiative, con quién está y
+// el paso van también a la caché: la statusline los pinta sin recalcular `next`.
 if (!(await writeCache(path, { hash, event, at: new Date().toISOString(),
-  unit: payload.active?.unit_id ?? null, step: payload.next?.do ?? null }))) context = full;
+  unit: payload.active?.unit_id ?? null, step: payload.next?.do ?? null,
+  placement: payload.active?.placement ?? null, initiative_size: payload.active?.initiative_size ?? null,
+  actor_role: payload.active?.actor_role ?? null }))) context = full;
 
 // En PreCompact el payload va al resumen, que es justo lo que el agente
 // conservará: sin esto, la compactación se lleva el estado por delante. El aviso

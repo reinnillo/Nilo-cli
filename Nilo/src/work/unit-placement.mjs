@@ -440,6 +440,36 @@ export async function readArchivedTree(root, initiativeId) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
+/**
+ * Dónde está una unit, con los ids que se muestran (`P-000/S-001/B-009/U-000`),
+ * y el tamaño de su initiative: cuántas fases, sesiones, bloques y units tiene,
+ * contando las archivadas. El tamaño real lo dice el árbol, no el nombre.
+ */
+export async function unitPosition(root, initiativeId, workItemId) {
+  const trees = [(await readInitiativeTree(root, initiativeId))?.tree, await readArchivedTree(root, initiativeId)].filter(Boolean);
+  const seen = { phase: new Set(), session: new Set(), block: new Set(), unit: new Set() };
+  let placement = null;
+  for (const tree of trees) {
+    for (const phase of listOf(tree.phases)) {
+      seen.phase.add(phase.id);
+      for (const session of listOf(phase.sessions)) {
+        seen.session.add(session.id);
+        for (const block of listOf(session.blocks)) {
+          seen.block.add(block.id);
+          for (const unit of listOf(block.units)) {
+            seen.unit.add(unit.work_item_id);
+            if (!placement && unit.work_item_id === workItemId) {
+              placement = { initiative: initiativeId, phase: phase.id, session: session.id, block: block.id, unit: unit.id ?? null };
+            }
+          }
+        }
+      }
+    }
+  }
+  return { placement, initiative_size: trees.length
+    ? { phases: seen.phase.size, sessions: seen.session.size, blocks: seen.block.size, units: seen.unit.size } : null };
+}
+
 export async function writeInitiativeTree(path, tree) {
   const { $schema, schema_version: version, ...rest } = tree;
   await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...rest });
