@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
-import { emptySequences, generatedNodeId, placeUnitInTree, readArchivedTree } from "#work/unit-placement";
+import { emptySequences, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 
 /**
  * Almacenamiento de units.
@@ -62,20 +62,6 @@ export async function assertInitiativeAvailable(root, id, manifest = null) {
   return id;
 }
 
-const nodeId = generatedNodeId;
-
-function bootstrapInitiative(id, item) {
-  const phase = nodeId("PHASE", id); const session = nodeId("SESSION", id); const block = nodeId("BLOCK", id);
-  return { id, title: `Iniciativa ${id}`, status: "READY", phases: [{ id: phase, title: "Planificación inicial", status: "READY", sessions: [{ id: session, title: "Trabajo inicial", status: "READY", blocks: [{ id: block, title: "Units sin clasificar", status: "READY", units: [{ id: nodeId("NODE", item.id), title: item.goal, status: "READY", work_item_id: item.id }] }] }] }] };
-}
-
-function appendBootstrapUnit(initiative, item) {
-  const units = initiative.phases?.[0]?.sessions?.[0]?.blocks?.[0]?.units;
-  if (!Array.isArray(units)) throw new Error(`initiative ${initiative.id} requiere work:plan:write para ubicar la nueva unit`);
-  if (!units.some((entry) => entry.work_item_id === item.id)) units.push({ id: nodeId("NODE", item.id), title: item.goal, status: "READY", work_item_id: item.id });
-  return initiative;
-}
-
 /**
  * Nombre de fichero: literal pero resumido. Se conserva el id reconocible en
  * minusculas y se corta en frontera de segmento; si el corte o una colision
@@ -108,35 +94,31 @@ export function initiativeDirectory(root, initiativeId) {
 }
 
 /**
- * Registra una iniciativa y ubica la unit en su árbol.
- *
- * Con `placement` la unit aterriza en la fase, sesión y bloque declarados y los
- * nodos que falten se crean. Sin él se conserva el árbol de relleno, que es la
- * forma que esta versión sigue aceptando con advertencia y que la siguiente
- * major rechaza: ver `unit-placement.mjs`.
+ * Registra una iniciativa y ubica la unit en su árbol, en la fase, sesión y
+ * bloque declarados: los nodos existentes se referencian por su número y los
+ * nuevos se crean y se numeran. No hay ubicación por defecto.
  */
-export async function registerInitiativeUnit(root, initiativeId, item, placement = null) {
+export async function registerInitiativeUnit(root, initiativeId, item, placement) {
   const id = assertInitiativeId(initiativeId); const paths = harnessPaths(root);
+  if (!placement) throw new Error(requiredPlacementError(id));
   let manifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] };
   if (await exists(paths.workPlan)) manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
   if (manifest.$schema !== "../schema/work-plan.schema.json" || manifest.schema_version !== "3.0.0" || !Array.isArray(manifest.initiatives)) {
     throw new Error("work:add requiere work-plan schema 3.0.0 para registrar --initiative");
   }
   const path = join(initiativeDirectory(root, id), "initiative.json");
-  let initiative; let node = null;
+  let initiative;
   // El árbol archivado cuenta para numerar: un número archivado no se reutiliza.
-  const archived = placement ? await readArchivedTree(root, id) : null;
+  const archived = await readArchivedTree(root, id);
   if (manifest.initiatives.includes(id)) {
     if (!(await exists(path))) throw new Error(`initiative registrada sin initiative.json: ${id}`);
     initiative = JSON.parse(await readFile(path, "utf8"));
-    if (placement) node = placeUnitInTree(initiative, item, placement, { archived });
-    else appendBootstrapUnit(initiative, item);
   } else {
     await assertInitiativeAvailable(root, id, manifest);
-    initiative = placement ? { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: emptySequences(), phases: [] } : bootstrapInitiative(id, item);
-    if (placement) node = placeUnitInTree(initiative, item, placement, { archived });
+    initiative = { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: emptySequences(), phases: [] };
     manifest = { ...manifest, initiatives: [...manifest.initiatives, id].sort() };
   }
+  const node = placeUnitInTree(initiative, item, placement, { archived });
   await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative });
   // `work-plan.json` esta en `managed` y crece en cada `work:add`: la via comun
   // lo reestampa para que `validate` no avise deriva de lo que Nilo escribio.
@@ -172,7 +154,7 @@ export async function unregisteredInitiatives(root) {
     } else errors.push("work-plan inválido o con schema no soportado");
   } catch (error) { errors.push(`work-plan ilegible: ${error.message}`); }
   const found = new Set((await unitFiles(root)).map((entry) => entry.initiative_id));
-  const unregistered = [...found].filter((id) => id !== "UNASSIGNED" && !registered.has(id)).sort();
+  const unregistered = [...found].filter((id) => !registered.has(id)).sort();
   return { registered: [...registered].sort(), unregistered, errors };
 }
 

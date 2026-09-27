@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { NODE_LEVELS, isNodeNumber, mergedSequences, nextNodeNumber, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
+import { NODE_LEVELS, isNodeNumber, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
 
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
 const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
@@ -58,12 +58,6 @@ const INDEX_VERSION = "2.2.0";
 const nodeKey = (initiativeId, id) => `${initiativeId}/${id}`;
 
 function rows(plan) { const out = []; for (const initiative of plan.initiatives) for (const phase of initiative.phases) for (const session of phase.sessions) for (const block of session.blocks) for (const unit of block.units) out.push({ initiative, phase, session, block, unit }); return out; }
-function legacyTree(items) {
-  const units = items.map((item) => ({ id: `NODE-${item.id}`, title: item.goal, status: unitStatus(item.status), work_item_id: item.id })); if (!units.length) return [];
-  const block = { id: "LEGACY-BLOCK", title: "Units existentes", status: derive(units), units }; const session = { id: "LEGACY-SESSION", title: "Trabajo existente", status: derive([block]), blocks: [block] }; const phase = { id: "LEGACY-PHASE", title: "Trabajo sin migrar", status: derive([session]), sessions: [session] };
-  return [{ id: "LEGACY-INITIATIVE", title: "Iniciativa migrada", status: derive([phase]), phases: [phase] }];
-}
-
 // Queue is intentionally read as a snapshot.  This migration never creates a
 // work item, so the set being mirrored cannot grow because of its own bookkeeping.
 export async function snapshotQueue(project = ".") {
@@ -80,43 +74,22 @@ export async function snapshotQueue(project = ".") {
 }
 
 /**
- * Jerarquía de una unit. El plan curado manda cuando la contiene. Cuando no, la
- * jerarquía se deriva del directorio donde el fichero vive de verdad, y la
- * cadena entera se ancla a esa iniciativa: mezclar la iniciativa del árbol con
- * fases de otra produce un índice cuyos padres no se corresponden.
+ * Jerarquía de una unit: la de su bloque en el árbol curado de su initiative,
+ * o `null` si no está en ninguno. Una unit huérfana no recibe jerarquía
+ * inventada —ni "Sin fase asignada" ni un nodo de relleno—: el índice la lista
+ * como huérfana y `work:reconcile` la bloquea con el comando que la ubica.
  */
-function hierarchyFor(item, planRows, initiativeId = "UNASSIGNED") {
-  const row = planRows.get(item.id);
-  if (row) {
-    return { initiative_id: row.initiative.id, initiative_title: row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title,
-      session_id: row.session.id, session_title: row.session.title, block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title };
-  }
-  return { initiative_id: initiativeId, initiative_title: initiativeId === "UNASSIGNED" ? "Trabajo sin clasificación" : initiativeId,
-    phase_id: `${initiativeId}-PHASE`, phase_title: "Sin fase asignada",
-    session_id: `${initiativeId}-SESSION`, session_title: "Sin sesión asignada",
-    block_id: `${initiativeId}-BLOCK`, block_title: "Sin bloque asignado", unit_title: item.goal };
+function hierarchyFor(entry, planRows) {
+  const row = planRows.get(entry.item.id);
+  if (!row || row.initiative.id !== entry.initiative_id) return null;
+  return { initiative_id: row.initiative.id, initiative_title: row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title,
+    session_id: row.session.id, session_title: row.session.title, block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title };
 }
 
-async function hierarchyRows(paths, items) {
-  // A populated 2.0 plan wins.  Older projects stored phases directly in the
-  // root work-plan, so retain that hierarchy instead of flattening it.
-  if (await exists(paths.workPlan)) {
-    try {
-      const current = await loadManifestPlan(paths, items);
-      if (current.initiatives.length) return rows(current);
-    } catch { /* fall through to legacy compatibility */ }
-  }
-  if (await exists(paths.legacyWorkPlan)) {
-    const legacy = assertObject(JSON.parse(await readFile(paths.legacyWorkPlan, "utf8")), "work-plan legado");
-    if (legacy.schema_version !== "1.0.0" || !Array.isArray(legacy.phases)) throw new Error("work-plan legado inválido");
-    // Sus nodos llevan ids elegidos a mano: se leen numerados, como los deja el upgrade.
-    const strip = (nodes, depth) => nodes.map(({ id, ...node }) => depth === 3 ? node
-      : { ...node, [["sessions", "blocks", "units"][depth]]: strip(node[["sessions", "blocks", "units"][depth]] ?? [], depth + 1) });
-    const initiative = { id: "LEGACY-INITIATIVE", title: "Iniciativa migrada", status: "READY", phases: strip(legacy.phases, 0) };
-    const converted = validateWorkPlan({ $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: legacy.phases.length ? [numberInitiativeTree(initiative)] : [] }, items);
-    return rows(converted);
-  }
-  return [];
+/** Las filas del plan curado. Un árbol inválido es un error, no una jerarquía vacía. */
+async function hierarchyRows(paths, items, trees = null) {
+  if (!(await exists(paths.workPlan))) return [];
+  return rows(await loadManifestPlan(paths, items, trees));
 }
 
 async function archivedTerminalIds(paths) {
@@ -151,20 +124,18 @@ function detectCycles(entries, terminalIds = new Set()) {
  * `writeWorkPlan`) y esta funcion solo lo lee para derivar jerarquia, nunca
  * lo sobrescribe.
  */
-export async function buildInitiativesWorkspace(project = ".", snapshot = null) {
+export async function buildInitiativesWorkspace(project = ".", snapshot = null, { trees = null } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
   detectCycles(queue.entries, await archivedTerminalIds(paths));
-  const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item))).map((row) => [row.unit.work_item_id, row]));
+  const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees)).map((row) => [row.unit.work_item_id, row]));
   const files = []; const units = [];
   for (const entry of queue.entries) {
-    // La iniciativa del arbol manda sobre la derivada del plan: es donde el
-    // fichero vive de verdad.
-    const hierarchy = hierarchyFor(entry.item, planRows, entry.initiative_id ?? "UNASSIGNED");
-    units.push({ id: entry.id, title: hierarchy.unit_title, path: entry.file, sha256: entry.sha256,
-      status: entry.item.status, ...hierarchy });
+    const hierarchy = hierarchyFor(entry, planRows);
+    units.push({ id: entry.id, title: hierarchy?.unit_title ?? entry.item.goal, path: entry.file, sha256: entry.sha256,
+      status: entry.item.status, ...(hierarchy ?? { initiative_id: entry.initiative_id, orphan: true }) });
   }
   const hierarchyMaps = { initiatives: {}, phases: {}, sessions: {}, blocks: {} };
-  for (const unit of units) {
+  for (const unit of units.filter((entry) => !entry.orphan)) {
     // Fase, sesión y bloque son únicos dentro de su initiative, no en el
     // proyecto: el mapa los indexa por `<initiative>/<id>` y cada hijo se
     // nombra por su id mostrable, que se resuelve con la initiative del padre.
@@ -178,6 +149,7 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null) 
   const index = { schema_version: INDEX_VERSION, generated: true, source: ".Nilo/work/queue",
     snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })),
     ...hierarchyMaps, units: Object.fromEntries(units.map((unit) => [unit.id, unit])),
+    orphans: units.filter((unit) => unit.orphan).map((unit) => unit.id),
     edges: queue.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]) };
   files.push({ path: "index.json", content: Buffer.from(`${JSON.stringify(index, null, 2)}
 `) });
@@ -231,7 +203,11 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
   if (canonicalJson(index.edges) !== canonicalJson(expectedEdges)) throw new Error("work index tiene edges distintos a queue");
   const maps = ["initiatives", "phases", "sessions", "blocks"];
   if (maps.some((key) => !index[key] || typeof index[key] !== "object" || Array.isArray(index[key]))) throw new Error("work index sin mapas jerárquicos v2");
+  if (!Array.isArray(index.orphans) || canonicalJson(index.orphans) !== canonicalJson(Object.values(index.units).filter((unit) => unit.orphan).map((unit) => unit.id))) {
+    throw new Error("work index con lista de huérfanas inconsistente");
+  }
   for (const unit of Object.values(index.units)) {
+    if (unit.orphan) continue;
     const scoped = (id) => nodeKey(unit.initiative_id, id);
     const block = index.blocks[scoped(unit.block_id)]; const session = index.sessions[scoped(unit.session_id)]; const phase = index.phases[scoped(unit.phase_id)]; const initiative = index.initiatives[unit.initiative_id];
     if (!block || !session || !phase || !initiative) throw new Error(`work index con padre inexistente: ${unit.id}`);
@@ -254,15 +230,6 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
     if (unit.status !== entry.item.status) throw new Error(`estado desactualizado en el índice: ${entry.id}`);
   }
   return { ok: true, units: actual.size };
-}
-
-const RECOVERY_TITLES = Object.freeze({ phase: "Recuperación pendiente de reclasificación", session: "Recuperación pendiente de reclasificación", block: "Recuperación pendiente de reclasificación" });
-
-function recoveryBranch(tree, items, archived = null) {
-  tree.sequences = mergedSequences(tree, archived);
-  const phase = nextNodeNumber(tree, "phase", archived); const session = nextNodeNumber(tree, "session", archived); const block = nextNodeNumber(tree, "block", archived);
-  const units = items.map((item) => ({ id: nextNodeNumber(tree, "unit", archived), title: item.goal ?? item.id, status: unitStatus(item.status ?? "READY"), work_item_id: item.id }));
-  return { id: phase, title: RECOVERY_TITLES.phase, status: derive([{ status: derive([{ status: derive(units) }]) }]), sessions: [{ id: session, title: RECOVERY_TITLES.session, status: derive([{ status: derive(units) }]), blocks: [{ id: block, title: RECOVERY_TITLES.block, status: derive(units), units }] }] };
 }
 
 function treeReferences(tree) {
@@ -305,10 +272,18 @@ async function readableQueueUnits(root) {
   return { entries, diagnostics: [...new Set(diagnostics)] };
 }
 
+/** El comando que ubica una unit huérfana: lo que `work:reconcile` le pide al planner. */
+function orphanPlacement(id, directory, hasTree) {
+  return `WORK-UNIT-ORPHAN: ${id} vive en queue/${directory} y no está en ningún bloque de un árbol; ubícala con `
+    + `nilo work:place --id ${id} --initiative ${hasTree ? directory : "SLUG"} --phase P-000|--phase-title TEXT `
+    + "--session S-000|--session-title TEXT --block B-000|--block-title TEXT --apply";
+}
+
 /**
  * Reconciliación nativa del árbol activo. El preview jamás escribe; --apply
- * sólo rellena árboles/manifest recuperables y nunca intenta escoger entre
- * identidades contradictorias.
+ * sólo sincroniza manifest e índice y retira directorios vacíos. No inventa
+ * ubicación: una unit que no está en ningún árbol bloquea con el comando que
+ * la ubica, y nunca se intenta escoger entre identidades contradictorias.
  */
 export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const diagnostics = [];
@@ -330,26 +305,24 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
       treeReferences(tree); trees.set(id, tree);
     } catch (error) { diagnostics.push(`WORK-TREE-AMBIGUOUS: ${id}: ${error.message}`); }
   }
+  for (const id of directories) {
+    const items = byInitiative.get(id) ?? []; const tree = trees.get(id);
+    const present = tree ? treeReferences(tree) : new Map();
+    for (const item of items.filter((entry) => !present.has(entry.id))) diagnostics.push(orphanPlacement(item.id, id, Boolean(tree)));
+  }
   if (diagnostics.length) return { ok: false, applied: false, diagnostics: diagnostics.sort(), actions: [] };
   const actions = [];
-  for (const id of directories) {
-    const items = byInitiative.get(id) ?? []; let tree = trees.get(id);
-    if (!tree) {
-      const archived = await readArchivedTree(root, id).catch(() => null);
-      tree = { id, title: archived?.title ?? `Iniciativa ${id}`, status: "READY", sequences: mergedSequences(archived), phases: [] };
-      actions.push({ action: "create-tree", initiative_id: id });
-    }
-    const present = treeReferences(tree);
-    const missing = items.filter((item) => !present.has(item.id));
-    if (missing.length) { tree.phases = [...(tree.phases ?? []), recoveryBranch(tree, missing, await readArchivedTree(root, id).catch(() => null))]; actions.push({ action: "recover-units", initiative_id: id, units: missing.map((item) => item.id) }); }
-    normalizeTreeStatus(tree, new Map(items.map((item) => [item.id, item]))); trees.set(id, tree);
-  }
-  const expectedManifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories };
-  if (canonicalJson(manifest) !== canonicalJson(expectedManifest)) actions.push({ action: "synchronize-manifest", initiatives: directories });
+  const empty = directories.filter((id) => !trees.get(id) && !(byInitiative.get(id) ?? []).length);
+  for (const id of empty) actions.push({ action: "remove-empty-directory", initiative_id: id });
+  const curated = directories.filter((id) => trees.get(id));
+  for (const id of curated) normalizeTreeStatus(trees.get(id), new Map((byInitiative.get(id) ?? []).map((item) => [item.id, item])));
+  const expectedManifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: curated };
+  if (canonicalJson(manifest) !== canonicalJson(expectedManifest)) actions.push({ action: "synchronize-manifest", initiatives: curated });
   try { await validateInitiativesWorkspace(root); }
   catch (error) { actions.push({ action: "rebuild-index", reason: error.message }); }
   if (!apply) return { ok: true, applied: false, diagnostics: [], actions };
-  for (const [id, tree] of trees) await writeJsonAtomic(join(paths.queue, id, "initiative.json"), { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...tree });
+  for (const id of empty) await rm(join(paths.queue, id), { recursive: true, force: true });
+  for (const id of curated) await writeJsonAtomic(join(paths.queue, id, "initiative.json"), { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...trees.get(id) });
   await writeManagedJson(paths.workPlan, expectedManifest);
   const index = await generateWorkIndex(root);
   const archive = await archiveDoneWork({ project: root });
@@ -473,24 +446,22 @@ async function resolveInitiativeEntry(paths, entry) {
 }
 
 /**
- * Lee y valida el manifiesto curado, sin el fallback a `legacyTree`: eso es
- * decisión de cada llamador (`readWorkPlan` sí lo aplica; `hierarchyRows` no,
- * para que las units sin iniciativa curada sigan cayendo en UNASSIGNED en vez
- * de agruparse bajo una iniciativa sintética).
+ * Lee y valida el manifiesto curado. `trees` (id → árbol) sustituye a lo que
+ * hay en disco: el upgrade valida los árboles que va a escribir antes de
+ * escribirlos. No hay árbol sintético para las units sin initiative curada.
  */
-async function loadManifestPlan(paths, items) {
+async function loadManifestPlan(paths, items, trees = null) {
   const manifest = assertObject(JSON.parse(await readFile(paths.workPlan, "utf8")), "work-plan");
   if (!MANIFEST_VERSIONS.has(manifest.schema_version) || manifest.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 o 3.0.0 en .Nilo/work/work-plan.json");
   if (!Array.isArray(manifest.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
-  const initiatives = await Promise.all(manifest.initiatives.map((entry) => resolveInitiativeEntry(paths, entry)));
+  const initiatives = await Promise.all(manifest.initiatives.map((entry) => (typeof entry === "string" && trees?.has(entry) ? trees.get(entry) : resolveInitiativeEntry(paths, entry))));
   return validateWorkPlan({ $schema: manifest.$schema, schema_version: "2.0.0", initiatives }, items);
 }
 
 export async function readWorkPlan(project = ".") {
   const root = await resolveProject(project); const paths = harnessPaths(root); const items = await listWorkItems(root);
   if (!(await exists(paths.workPlan))) throw new Error("Workspace de iniciativas inexistente; ejecuta work:migrate");
-  const plan = await loadManifestPlan(paths, items);
-  return plan.initiatives.length || !items.length ? plan : validateWorkPlan({ ...plan, initiatives: legacyTree(items) }, items);
+  return loadManifestPlan(paths, items);
 }
 
 export async function writeWorkPlan({ project = ".", plan, agentId, claimId, delegationId, planningContext }) {
@@ -501,7 +472,7 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
   for (const initiative of Array.isArray(plan.initiatives) ? plan.initiatives : []) {
     assertObject(initiative, "work-plan.initiative");
     const current = await readFile(join(paths.work, "queue", String(initiative.id), "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
-    numbered.initiatives.push(numberInitiativeTree(initiative, current, await readArchivedTree(root, initiative.id).catch(() => null)));
+    numbered.initiatives.push(numberInitiativeTree(initiative, current, await readArchivedTree(root, initiative.id)));
   }
   const normalized = validateWorkPlan(numbered, await listWorkItems(root));
   const locations = await unitLocations(root);

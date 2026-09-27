@@ -115,9 +115,9 @@ test("la ubicación es todo o nada y el planner no elige ids", async (t) => {
   assert.equal(normalizePlacement({}), null);
 
   // Un número que no existe en la initiative no se inventa.
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("sin nodos"), ...FIRST }), /UNIT-PLACEMENT-NODE-UNKNOWN: phase P-000 no existe/);
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("sin nodos"), ...FIRST }), /UNIT-PLACEMENT-UNKNOWN-NUMBER: phase P-000 no existe/);
   await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("primera"), ...NEW_NODES });
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("fase ajena"), ...FIRST, phase: "P-004" }), /UNIT-PLACEMENT-NODE-UNKNOWN: phase P-004/);
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("fase ajena"), ...FIRST, phase: "P-004" }), /UNIT-PLACEMENT-UNKNOWN-NUMBER: phase P-004/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, ...unit("sin initiative"), ...NEW_NODES }), /UNIT-PLACEMENT-INITIATIVE-REQUIRED/);
   // El id de la unit tampoco lo elige el planner.
   await assert.rejects(addWorkItemAsPlanner({ project: root, initiativeId: INITIATIVE, id: "UNIT-ELEGIDA", ...unit("con id"), ...FIRST }), /WORK-ADD-ID-ASSIGNED/);
@@ -175,7 +175,7 @@ test("work:plan:write numera los nodos nuevos y rechaza un id que Nilo no asign�
     [{ id: "P-007", title: "Fase", sessions: [{ title: "Sesión", blocks: [{ title: "Bloque", units }] }] }],
     [{ id: "P-000", title: "Fase", sessions: [{ id: "S-003", title: "Sesión", blocks: [{ title: "Bloque", units }] }] }],
     [{ title: "Fase", sessions: [{ title: "Sesión", blocks: [{ title: "Bloque", units: [{ ...units[0], id: "U-009" }, units[1]] }] }] }],
-  ]) await assert.rejects(writeAuthorizedWorkPlan(plan(phases)), /WORK-PLAN-ID-UNASSIGNED/);
+  ]) await assert.rejects(writeAuthorizedWorkPlan(plan(phases)), /WORK-PLAN-ID-FOREIGN/);
 
   // P-000 se conserva, la sesión y el bloque nuevos se numeran y las units conservan su número.
   const written = await writeAuthorizedWorkPlan(plan([{ id: "P-000", title: "Implementación", sessions: [

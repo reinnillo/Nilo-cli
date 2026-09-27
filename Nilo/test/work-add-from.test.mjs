@@ -108,7 +108,7 @@ test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación",
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: sinTitulo, dryRun: true, ...data.identity }), /placement\.block\.title/);
   // Y un número que la initiative no tiene, también.
   const inventado = specDeCodigo({ placement: { initiative: CONTEXT, phase: "P-003", session: "S-000", block: "B-000" } });
-  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: inventado, dryRun: true, ...data.identity }), /UNIT-PLACEMENT-NODE-UNKNOWN/);
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: inventado, dryRun: true, ...data.identity }), /UNIT-PLACEMENT-UNKNOWN-NUMBER/);
   // El ensayo dice qué referencia y qué nodos recibiría.
   assert.equal(ensayo.id, `${CONTEXT}/U-000`);
   assert.equal(ensayo.placement.phase.id, "P-000");

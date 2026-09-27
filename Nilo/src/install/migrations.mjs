@@ -221,7 +221,9 @@ async function legacyFeedbackDrafts(root) {
  * Antes habia dos copias del mismo dato con una sola autoridad, y el espejo en
  * Markdown se pudria en silencio. Ahora hay una sola copia y el indice vuelve a
  * ser una vista. La agrupacion se toma del indice anterior para no perder la
- * curacion del propietario; lo que el indice no cubra cae en UNASSIGNED.
+ * curacion del propietario. Lo que el indice no cubra se guarda en
+ * `queue/UNASSIGNED/`, un almacén sin árbol y no una initiative: sus units son
+ * huérfanas y `work:reconcile` bloquea hasta que el planner las ubique.
  *
  * El nombre del fichero es literal pero resumido; la identidad sigue siendo el
  * campo `id` de dentro, asi que acortarlo no pierde nada.

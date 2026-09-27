@@ -9,7 +9,7 @@ import { initializeKnowledge } from "#knowledge/knowledge";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { sha256 } from "#core/json";
 import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
-import { inspectInitiativesWorkspace, validateInitiativesWorkspace, writeWorkPlan } from "#work/work-plan";
+import { inspectInitiativesWorkspace, reconcileWorkTree, validateInitiativesWorkspace, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { exists, isDerivedView } from "#core/paths";
 import { roleMatrixDoctor } from "#agents/agents";
@@ -224,15 +224,17 @@ test("la agrupacion en iniciativas sobrevive al movimiento", async (t) => {
 
   await applyUpgrade({ project: data.root, apply: true });
   assert.ok(await exists(join(data.root, ".Nilo", "work", "queue", "PANEL", "units", "unit-curated.json")));
-  // `initiative.json` ya no se autogenera aqui: la agrupacion sobrevive en el
-  // indice derivado, no en un fichero por iniciativa sin curar.
+  // `initiative.json` no se autogenera: sin árbol, la unit conserva su directorio
+  // pero no recibe jerarquía inventada. El índice la lista como huérfana.
   const index = JSON.parse(await readFile(join(data.root, ".Nilo", "work", "index.json"), "utf8"));
   assert.equal(index.units["UNIT-CURATED"].initiative_id, "PANEL");
-  assert.ok(index.initiatives.PANEL);
+  assert.equal(index.units["UNIT-CURATED"].orphan, true);
+  assert.deepEqual(index.orphans, ["UNIT-CURATED"]);
+  assert.equal(index.initiatives.PANEL, undefined);
   assert.equal((await getWorkItem(data.root, "UNIT-CURATED")).initiative_id, "PANEL");
 });
 
-test("upgrade conserva la jerarquia work-plan legacy y detecta una unit alterada", async (t) => {
+test("upgrade no inventa jerarquía para una unit sin árbol: queda huérfana y el índice detecta una unit alterada", async (t) => {
   const data = await installed("harness-migration-legacy-hierarchy-"); t.after(data.cleanup);
   // La unit se siembra en disco, no con `work:add`: desde 5.0.0 toda unit nace
   // dentro de una initiative con arbol curado, y un arbol curado gana sobre el
@@ -255,8 +257,12 @@ test("upgrade conserva la jerarquia work-plan legacy y detecta una unit alterada
 `);
   await applyUpgrade({ project: data.root, apply: true });
   const index = JSON.parse(await readFile(join(data.root, ".Nilo", "work", "index.json"), "utf8"));
-  assert.equal(index.units["UNIT-LEGACY-HIER"].phase_id, "P-000");
-  assert.deepEqual(index.initiatives["LEGACY-INITIATIVE"].phase_ids, ["P-000"]);
+  // Ni "LEGACY-INITIATIVE" ni nodos de relleno: la unit no está en ningún árbol.
+  assert.deepEqual(index.orphans, ["UNIT-LEGACY-HIER"]);
+  assert.deepEqual(index.initiatives, {});
+  const reconcile = await reconcileWorkTree({ project: data.root });
+  assert.equal(reconcile.ok, false);
+  assert.match(reconcile.diagnostics.join("\n"), /WORK-UNIT-ORPHAN: UNIT-LEGACY-HIER vive en queue\/UNASSIGNED .*nilo work:place --id UNIT-LEGACY-HIER --initiative SLUG/);
 
   // Ya no hay espejo que alterar: lo verificable es que el indice apunte al
   // fichero real y sin modificar.

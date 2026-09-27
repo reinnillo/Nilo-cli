@@ -8,7 +8,7 @@ import { addWorkItem, getWorkItem, reviewWorkItems } from "#work/work-items";
 import { generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { migrateHistoryEvents, readHistory } from "#work/history";
-import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, placeAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-work-plan-"));
@@ -72,21 +72,38 @@ test("estado del padre se deriva de sus hijos y persiste sólo en la unit", asyn
   assert.equal((await getWorkItem(data.root, "UNIT-ONE")).item.status, "DONE");
 });
 
-test("reconciliation recovers only verifiable hierarchy and is idempotent", async (t) => {
+// Una unit fuera de todo árbol no se cuelga de una rama de recuperación: bloquea
+// la reconciliación con el comando exacto que la ubica.
+test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin inventar ubicación", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const work = join(data.root, ".Nilo", "work");
   await unlink(join(work, "queue", "fixture", "initiative.json"));
-  await writeFile(join(work, "work-plan.json"), `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: ["GHOST"] }, null, 2)}\n`);
-  const before = await reconcileWorkTree({ project: data.root });
-  assert.equal(before.applied, false);
-  assert.ok(before.actions.some((action) => action.action === "create-tree"));
+  await writeFile(join(work, "work-plan.json"), `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: ["GHOST"] }, null, 2)}
+`);
+  for (const apply of [false, true]) {
+    const blocked = await reconcileWorkTree({ project: data.root, apply });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.applied, false);
+    for (const id of ["UNIT-ONE", "UNIT-TWO"]) {
+      assert.ok(blocked.diagnostics.includes(`WORK-UNIT-ORPHAN: ${id} vive en queue/fixture y no está en ningún bloque de un árbol; ubícala con `
+        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --session S-000|--session-title TEXT --block B-000|--block-title TEXT --apply`),
+        blocked.diagnostics.join("\n"));
+    }
+  }
+  // Nada se escribió: ni árbol de recuperación ni manifiesto.
+  await assert.rejects(readFile(join(work, "queue", "fixture", "initiative.json")));
   assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["GHOST"]);
-  const repaired = await reconcileWorkTree({ project: data.root, apply: true });
-  assert.ok(repaired.actions.some((action) => action.action === "recover-units"));
+
+  // El planner las ubica y la reconciliación sincroniza el manifiesto y retira un directorio vacío.
+  await placeAuthorizedWorkItem({ project: data.root, id: "UNIT-ONE", initiativeId: "entrega-auth", phaseTitle: "Entrega", sessionTitle: "Tokens", blockTitle: "Emisión", apply: true });
+  await placeAuthorizedWorkItem({ project: data.root, id: "UNIT-TWO", initiativeId: "entrega-auth", phase: "P-000", session: "S-000", block: "B-000", apply: true });
+  await mkdir(join(work, "queue", "vacia"));
+  const preview = await reconcileWorkTree({ project: data.root });
+  assert.equal(preview.ok, true);
+  assert.deepEqual(preview.actions.map((action) => action.action).filter((action) => action !== "rebuild-index").sort(), ["remove-empty-directory", "remove-empty-directory", "synchronize-manifest"]);
+  await reconcileWorkTree({ project: data.root, apply: true });
+  assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["entrega-auth"]);
   assert.equal((await verifyWorkTree({ project: data.root })).units, 2);
-  const tree = JSON.parse(await readFile(join(work, "queue", "fixture", "initiative.json"), "utf8"));
-  assert.equal(tree.phases[0].id, "P-000");
-  assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["fixture"]);
   assert.deepEqual((await reconcileWorkTree({ project: data.root })).actions, []);
 });
 

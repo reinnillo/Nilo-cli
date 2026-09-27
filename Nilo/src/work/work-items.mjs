@@ -69,9 +69,6 @@ function addOversizeSignals(baseReview, item) {
   };
 }
 
-/** Iniciativa por defecto de una unit creada sin agrupacion explicita. */
-export const DEFAULT_INITIATIVE = "UNASSIGNED";
-
 const ID = UPPER_ID;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
@@ -261,7 +258,7 @@ export function validateWorkItem(value) {
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, session, sessionTitle, block, blockTitle, dryRun = false,
-  agentId, claimId, delegationId, planningContext = initiativeId ?? DEFAULT_INITIATIVE }) {
+  agentId, claimId, delegationId, planningContext = initiativeId }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Nilo no esta instalado");
@@ -535,8 +532,9 @@ export async function addWorkItemFromSpec({ project = ".", spec, source = "--fro
 /**
  * Reubica una unit existente en una fase, sesion y bloque reales.
  *
- * Es la salida para lo que ya existe: units en `UNASSIGNED` sin arbol y units
- * apiladas en el bloque de relleno. Mover una unit es planificacion, asi que
+ * Es la salida para las units huérfanas que `work:reconcile` bloquea: las que
+ * no están en ningún bloque, como las de un almacén sin árbol. Mover una unit
+ * es planificacion, asi que
  * exige la misma autoridad de planner que crearla; nadie mas puede recolocar
  * el trabajo de un plan.
  *
@@ -634,7 +632,7 @@ export async function updateWorkItem(root, id, patch, authority = null) {
   const { path, item } = await getWorkItem(root, id);
   const update = withDerivedProfile(item, patch);
   if (Object.keys(update).some((key) => PLANNING_FIELDS.has(key))) {
-    await requirePlanningAuthority(root, { ...authority, unitId: item.id, planningContext: authority?.planningContext ?? item.initiative_id ?? DEFAULT_INITIATIVE });
+    await requirePlanningAuthority(root, { ...authority, unitId: item.id, planningContext: authority?.planningContext ?? item.initiative_id });
   }
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
   await writeJsonAtomic(path, next);

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { NODE_SEQ_ID, sha256, writeJsonAtomic } from "#core/json";
+import { NODE_SEQ_ID, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 
 /**
@@ -22,31 +22,15 @@ import { exists, harnessPaths } from "#core/paths";
  * prompt no lo arregla: los prompts son advisory y el planner los interpreta.
  * Lo vinculante es esto.
  *
- * ## Los ids de relleno son el marcador
- *
- * Saber si una unit está ubicada de verdad tiene que derivarse de los datos que
- * ya existen, sin migrar nada ni añadir campos a un schema cerrado. Los nodos
- * que el arranque fabricaba tienen ids con forma propia
- * —`<INITIATIVE>-PHASE`, `<INITIATIVE>-SESSION`, `<INITIATIVE>-BLOCK`, y su
- * variante `PHASE-<hash>` para ids largos—, así que esa forma *es* la marca.
- * Para que la marca no sea ambigua, una ubicación explícita no puede reutilizar
- * esos ids: si un nodo lleva un id de relleno es porque nadie lo eligió.
+ * Desde 7.0.0 no queda ningún camino que fabrique ubicación: ni el árbol de
+ * relleno, ni `UNASSIGNED` como destino, ni la rama de recuperación. Todo nodo
+ * lo declara el planner y lo numera Nilo, y una unit que no está en ningún
+ * árbol es una huérfana que `work:reconcile` bloquea con el comando que la
+ * ubica, no una unit colgada de un nodo que nadie eligió.
  */
 
 const KINDS = Object.freeze(["phase", "session", "block"]);
 const CHILDREN = Object.freeze({ phase: "sessions", session: "blocks", block: "units" });
-export const UNPLACED_INITIATIVE = "UNASSIGNED";
-
-export function generatedNodeId(prefix, value) {
-  const direct = `${value}-${prefix}`;
-  return direct.length <= 80 ? direct : `${prefix}-${sha256(value).slice(0, 16).toUpperCase()}`;
-}
-
-/** ¿Este id lo eligió alguien, o lo fabricó el arranque? */
-export function isGeneratedNodeId(id, kind, initiativeId) {
-  const prefix = kind.toUpperCase();
-  return id === generatedNodeId(prefix, initiativeId) || new RegExp(`^${prefix}-[A-F0-9]{16}$`).test(String(id));
-}
 
 /**
  * Número de cada nivel del árbol (7.0.0).
@@ -176,7 +160,7 @@ function findOrCreate(tree, parent, plural, node, kind, archived) {
     const existing = children.find((entry) => entry.id === node.id);
     if (!existing) {
       const known = children.map((entry) => entry.id).join(", ") || "ninguna";
-      throw new Error(`UNIT-PLACEMENT-NODE-UNKNOWN: ${kind} ${node.id} no existe en ${tree.id} bajo ese padre (existen: ${known}); `
+      throw new Error(`UNIT-PLACEMENT-UNKNOWN-NUMBER: ${kind} ${node.id} no existe en ${tree.id} bajo ese padre (existen: ${known}); `
         + `referencia una existente o declara una nueva con ${FLAG_NAMES[kind]}-title TEXT`);
     }
     return existing;
@@ -260,7 +244,7 @@ export function numberInitiativeTree(incoming, current = null, archived = null) 
   const number = (node, level) => {
     if (node.id === undefined || node.id === null) return { ...node, id: nextNodeNumber(tree, level, archived), status: node.status ?? "READY" };
     if (!assigned[level].has(node.id)) {
-      throw new Error(`WORK-PLAN-ID-UNASSIGNED: ${level} ${node.id} no es un número que Nilo haya asignado en ${incoming.id}; `
+      throw new Error(`WORK-PLAN-ID-FOREIGN: ${level} ${node.id} no es un número que Nilo haya asignado en ${incoming.id}; `
         + "quita el id de un nodo nuevo y Nilo lo numera");
     }
     if (seen[level].has(node.id)) throw new Error(`WORK-PLAN-ID-DUPLICATE: ${level} ${node.id} aparece dos veces en ${incoming.id}`);
@@ -270,7 +254,7 @@ export function numberInitiativeTree(incoming, current = null, archived = null) 
   const unitNode = (node) => {
     const kept = assigned.unit.get(node.work_item_id) ?? unitNumberOf(node.work_item_id, incoming.id);
     if (node.id !== undefined && node.id !== null && node.id !== kept) {
-      throw new Error(`WORK-PLAN-ID-UNASSIGNED: la unit ${node.work_item_id} tiene el número ${kept ?? "(ninguno)"}, no ${node.id}; omite el id de la unit`);
+      throw new Error(`WORK-PLAN-ID-FOREIGN: la unit ${node.work_item_id} tiene el número ${kept ?? "(ninguno)"}, no ${node.id}; omite el id de la unit`);
     }
     const id = kept ?? nextNodeNumber(tree, "unit", archived);
     if (seen.unit.has(id)) throw new Error(`WORK-PLAN-ID-DUPLICATE: unit ${id} aparece dos veces en ${incoming.id}`);
@@ -337,16 +321,11 @@ export async function writeInitiativeTree(path, tree) {
 /**
  * ¿Está esta unit ubicada de verdad?
  *
- * Tres formas de no estarlo, y el informe las distingue porque la salida es
- * distinta en cada una: la iniciativa por defecto no tiene árbol que arreglar,
- * un árbol sin la unit es una incoherencia del plan, y un nodo de relleno es
- * una unit que nadie clasificó.
+ * Dos formas de no estarlo, y el informe las distingue porque la salida es
+ * distinta en cada una: un directorio sin árbol no es una initiative, y un
+ * árbol sin la unit es una incoherencia del plan.
  */
 export async function reviewUnitPlacement(root, initiativeId, workItemId) {
-  if (initiativeId === UNPLACED_INITIATIVE) {
-    return { ok: false, code: "UNIT-PLACEMENT-UNASSIGNED", placement: null,
-      reason: `la unit vive en ${UNPLACED_INITIATIVE}, que no es una initiative y no tiene fase, sesión ni bloque` };
-  }
   const found = await readInitiativeTree(root, initiativeId);
   if (!found) {
     return { ok: false, code: "UNIT-PLACEMENT-TREE-MISSING", placement: null,
@@ -356,11 +335,6 @@ export async function reviewUnitPlacement(root, initiativeId, workItemId) {
   if (!placement) {
     return { ok: false, code: "UNIT-PLACEMENT-ABSENT", placement: null,
       reason: `la unit no aparece en ningún bloque de ${initiativeId}` };
-  }
-  const generated = KINDS.filter((kind) => isGeneratedNodeId(placement[kind].id, kind, initiativeId));
-  if (generated.length) {
-    return { ok: false, code: "UNIT-PLACEMENT-GENERATED", placement,
-      reason: `la unit cuelga de ${generated.join(", ")} de relleno que nadie eligió (${generated.map((kind) => placement[kind].id).join(", ")})` };
   }
   return { ok: true, code: null, placement, reason: null };
 }
@@ -394,4 +368,4 @@ export function placementWarning(review) {
     + "close rechaza una unit sin ubicar.";
 }
 
-export const unitPlacementConstants = Object.freeze({ kinds: [...KINDS], unplaced_initiative: UNPLACED_INITIATIVE });
+export const unitPlacementConstants = Object.freeze({ kinds: [...KINDS] });
