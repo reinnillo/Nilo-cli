@@ -2,7 +2,7 @@ import { access, readdir, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { documentsForProfile } from "#install/catalog";
-import { createFileSafely } from "#core/files";
+import { createFileSafely, mergeGitignore } from "#core/files";
 import { renderDocumentation, renderRolePrompt, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
@@ -90,17 +90,6 @@ async function collectFiles(root) {
     }
   }
   return files.sort();
-}
-
-async function mergeRootGitignore(root, entries) {
-  const path = join(root, ".gitignore");
-  const current = (await exists(path)) ? await readFile(path, "utf8") : "";
-  const lines = new Set(current.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
-  const missing = entries.filter((entry) => !lines.has(entry));
-  if (!missing.length) return false;
-  const separator = current && !current.endsWith("\n") ? "\n" : "";
-  await writeFile(path, `${current}${separator}${missing.join("\n")}\n`, "utf8");
-  return true;
 }
 
 /**
@@ -564,7 +553,7 @@ export async function applyInstallPlan(plan, { dryRun = false } = {}) {
     result.replaced.push(action.relativePath);
   }
   for (const action of plan.actions.filter((entry) => entry.action === "merge")) {
-    if (await mergeRootGitignore(plan.root, action.entries)) result.updated.push(action.relativePath);
+    if (await mergeGitignore(plan.root, action.entries)) result.updated.push(action.relativePath);
     else result.preserved.push(action.relativePath);
   }
   return result;
