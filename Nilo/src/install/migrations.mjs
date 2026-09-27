@@ -11,7 +11,8 @@ import { ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { unitFileName, unitLocations } from "#work/unit-storage";
-import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, isHarnessProductRepo } from "#install/install";
+import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
+import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 
 const TARGET_VERSION = "2.1.0";
 const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"]);
@@ -615,10 +616,17 @@ export async function verifyBackup(backupRoot, options = {}) {
 export async function applyUpgrade({ project = ".", apply = false } = {}) {
   const plan = await planUpgrade({ project });
   const publicPlan = Object.fromEntries(Object.entries(plan).filter(([key]) => !key.startsWith("_")));
+  // La integración de agente se activa también cuando no hay nada más que
+  // migrar (I2, 6.0.0): un proyecto sin ella, o con la de otra versión, la
+  // recibe con el upgrade.
+  const integration = await agentIntegrationStatus(plan.project);
+  publicPlan.agent_integration = integration.status === "current" ? { status: "current", action: "noop" }
+    : { status: integration.status, detail: integration.detail, action: "sync" };
   if (!apply) return publicPlan;
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
-    return { ...publicPlan, applied: true, idempotent: true, backup: null, history_events: history, archive };
+    const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
+    return { ...publicPlan, applied: true, idempotent: true, backup: null, history_events: history, archive, agent_integration: synced };
   }
   await assertQueueSnapshot(plan);
   const { backupRoot } = await createBackup(plan);
@@ -655,7 +663,10 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     backup: backupRoot, applied_at: new Date().toISOString(), workspace_drift: workspace.drift,
     actions: plan.actions.filter((entry) => entry.action !== "noop") };
   await writeJsonAtomic(join(backupRoot, "apply-receipt.json"), receipt);
-  return { ...publicPlan, applied: true, idempotent: false, backup: backupRoot, workspace_drift: workspace.drift, receipt };
+  // Fuera del backup: la integración vive en .claude y .mcp.json, y
+  // `agents:integration --remove` es quien la deshace.
+  const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
+  return { ...publicPlan, applied: true, idempotent: false, backup: backupRoot, workspace_drift: workspace.drift, receipt, agent_integration: synced };
 }
 
 function resolveBackupRoot(project, backup) {

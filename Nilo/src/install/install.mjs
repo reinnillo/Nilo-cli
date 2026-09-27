@@ -11,6 +11,7 @@ import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles"
 import { exploreProject } from "#knowledge/exploration";
 import { importKnowledge } from "#knowledge/knowledge";
 import { projectProfileTemplate } from "#governance/owner-profile";
+import { syncAgentIntegration } from "#agents/hooks";
 
 // Auto-test del propio repositorio del Harness. Categoría `harness`, no `e2e`:
 // una categoría es una obligación de cobertura del Quality Plan, y declararla
@@ -511,7 +512,7 @@ export async function buildInstallPlan({
     if (content !== source.content) existingKnowledge.push({ path: source.path, relativePath: source.relativePath });
   }
   if (!docsOnly) existingKnowledge.push(...await memorySources(root));
-  return { root, projectName, docsProfile, actions, exploration, existingKnowledge };
+  return { root, projectName, docsProfile, actions, exploration, existingKnowledge, docsOnly };
 }
 
 export async function applyInstallPlan(plan, { dryRun = false } = {}) {
@@ -556,7 +557,16 @@ export async function applyInstallPlan(plan, { dryRun = false } = {}) {
     if (await mergeGitignore(plan.root, action.entries)) result.updated.push(action.relativePath);
     else result.preserved.push(action.relativePath);
   }
+  // La integración de agente está activa por defecto (I2, 6.0.0): un proyecto
+  // nuevo sale reanclado, medido y con el relevo autónomo.
+  if (!dryRun && !plan.docsOnly) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
   return result;
+}
+
+/** Lo que el recibo de init y upgrade dice de la integración escrita. */
+export function integrationSummary(integration) {
+  return { status: integration.status, version: integration.version, settings: integration.settings,
+    statusline_replaced: integration.statusline.replaced, remove: "nilo agents:integration --remove --apply" };
 }
 
 export async function readHarnessConfig(project = ".") {

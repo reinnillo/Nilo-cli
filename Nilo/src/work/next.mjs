@@ -25,6 +25,7 @@ import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
+import { agentIntegrationStatus } from "#agents/hooks";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -820,6 +821,14 @@ async function blockersFor(root, audited) {
   // Una sesión que debía relevarse y no pudo está esperando: lo dice aquí, no
   // sólo en el aviso de un turno que el propietario quizá no vio.
   const relayFailure = await pendingFailure(root);
+  // Sin la integración, el agente no se reancla, no se mide el contexto ni se
+  // releva la sesión: se dice con el comando que la instala.
+  if (await exists(harnessPaths(root).config)) {
+    const integration = await agentIntegrationStatus(root);
+    if (integration.status !== "current") {
+      blockers.push({ code: "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command, owner_decision: true });
+    }
+  }
   if (relayFailure) blockers.push({ code: "SESSION-RELAY-FAILED", detail: relayFailure.reason, command: "nilo relay:status" });
   return { blockers, isolation_verified: isolated };
 }

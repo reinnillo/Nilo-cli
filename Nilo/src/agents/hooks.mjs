@@ -251,6 +251,37 @@ export async function readAgentIntegration(project = ".") {
 }
 
 /**
+ * ¿Está la integración escrita y al día? Falta si no hay registro o si la
+ * configuración local ya no lleva los hooks de Nilo; está desfasada si la
+ * escribió otra versión o si el CLI que citan sus handlers ya no está donde
+ * estaba. En los dos casos, el comando que la arregla.
+ */
+export async function agentIntegrationStatus(project = ".") {
+  const root = await resolveProject(project);
+  const paths = integrationPaths(root);
+  const fix = "nilo agents:integration --apply";
+  let record;
+  let local;
+  try {
+    record = await readOptional(paths.record);
+    local = await readOptional(paths.local);
+  } catch (error) {
+    return { status: "stale", detail: `la configuración de la integración no se puede leer: ${error.message}`, command: fix };
+  }
+  const hooked = Object.values(local?.hooks ?? {}).some((entries) => (entries ?? []).some(isNiloHook));
+  if (!record || !hooked) {
+    return { status: "missing", detail: "la integración de agente (hooks, statusline, MCP) no está instalada en .claude/settings.local.json", command: fix };
+  }
+  if (record.version !== VERSION) {
+    return { status: "stale", detail: `la integración la escribió Nilo ${record.version}; el CLI es ${VERSION}`, command: fix };
+  }
+  if (record.cli !== cliEntry() || !(await exists(record.cli))) {
+    return { status: "stale", detail: `los handlers citan un CLI que ya no está ahí (${record.cli})`, command: fix };
+  }
+  return { status: "current" };
+}
+
+/**
  * Integración de agente de Nilo con Claude Code, en un solo sync (I1, 6.0.0).
  *
  * Hooks de reanclaje, gate de escritura, índice y relevo; la statusline que

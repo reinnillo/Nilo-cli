@@ -21,6 +21,9 @@ const settingsOf = async (root) => JSON.parse(await readFile(join(root, ".claude
 
 test("el sync sin --apply es una vista previa: no escribe nada", async (t) => {
   const data = await fixture("preview"); t.after(data.cleanup);
+  // init ya la instala (I2): se parte de un proyecto sin ella.
+  await rm(join(data.root, ".claude"), { recursive: true, force: true });
+  await rm(join(data.root, ".Nilo", "hooks"), { recursive: true, force: true });
   const preview = await syncAgentIntegration({ project: data.root });
   assert.equal(preview.status, "preview");
   assert.equal(preview.policy, "default-on");
