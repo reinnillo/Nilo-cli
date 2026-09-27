@@ -1,5 +1,35 @@
 # Notas de release
 
+## 6.0.1
+
+Una escritura gobernada de un fichero gestionado ya no deja `validate` avisando
+`managed modified` para siempre. El aviso vuelve a significar lo que debe: que
+alguien editó a mano un fichero de Nilo (#73).
+
+- **Toda escritura gobernada reestampa su huella.** El manifest fija el sha256 de
+  cada fichero gestionado, y sólo algunos comandos lo actualizaban después de
+  escribir. `work:reconcile --apply`, el archivado del trabajo `DONE`,
+  `quality:runner:configure --apply`, `skills:approve`, `connectors:register`,
+  `approve` y `revoke`, `knowledge:fact:publish`, `knowledge:approve`,
+  `knowledge:import` y el storage (config e índice) no lo hacían. Ahora todos
+  escriben por la misma vía, que reestampa el fichero si es gestionado. Un
+  catálogo de ámbito `ECOSYSTEM` se reestampa en el manifest de la autoridad, que
+  es su dueño. Una edición a mano sigue saliendo como deriva.
+- **`init` y `upgrade` gestionan lo mismo.** Un proyecto recién instalado fijaba
+  el hash de `.Nilo/work/index.json`, una vista que se regenera del árbol, y
+  avisaba deriva desde su primera unit. `upgrade` ya lo soltaba. `init` tampoco
+  registraba `AGENTS.md` ni `CLAUDE.md`, que `upgrade` sí gestionaba. Ahora los
+  dos usan las mismas reglas.
+- **`agents:sync` deja de tocar el manifest por su cuenta.** Reestampa el adapter
+  por la vía común. Ya no registra otros destinos dentro del proyecto ni sube
+  la versión del manifest: eso sólo lo hace `upgrade`.
+- **Cómo limpiar un aviso que ya tienes.** Un hash viejo no se arregla solo.
+  `nilo upgrade --apply` suelta `index.json` del manifest. Para `work-plan.json`,
+  `nilo work:reconcile --apply` lo regenera desde el árbol y lo reestampa aunque
+  no haya nada que recuperar. Para otro fichero gestionado, repite con esta
+  versión el comando que lo escribió. Si el aviso sigue, el fichero se editó a
+  mano: revísalo.
+
 ## 6.0.0
 
 Nilo mide el contexto real de la sesión, sigue trabajando sin el propietario y
