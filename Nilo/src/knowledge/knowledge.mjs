@@ -2,7 +2,7 @@ import { chmod, cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } fr
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createFileSafely } from "#core/files";
-import { UPPER_ID, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { UNIT_REF, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject, writeManagedFile, writeManagedJson } from "#core/paths";
 import { ownerDecisionBlock, ROLE_IDS, subagentGuardLine } from "#agents/roles";
 // `unit-storage` solo depende de rutas y JSON. No se puede usar `work-items`
@@ -166,7 +166,7 @@ async function currentWorkItem(project, workItemId) {
   const current = await exists(currentPath) ? await readJson(currentPath) : null;
   const id = workItemId ?? current?.work_item_id;
   if (!id) return null;
-  if (typeof id !== "string" || !UPPER_ID.test(id)) throw new Error("workItemId inválido");
+  if (typeof id !== "string" || !UNIT_REF.test(id)) throw new Error("workItemId inválido");
   // 2.2.0 movio la unit a `.Nilo/work/queue/<INICIATIVA>/units/<slug>.json` y
   // borro la ruta plana `.Nilo/queue/<ID>.json`. Esta funcion se quedo
   // construyendo la ruta vieja, asi que `context:build` abortaba con "unit de

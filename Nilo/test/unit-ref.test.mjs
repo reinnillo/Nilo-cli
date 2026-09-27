@@ -32,7 +32,7 @@ test("fichero y directorio de la unit salen de la misma clave", () => {
 
 // Todo directorio del runtime que guarda por unit: si una ruta hacia uno de
 // ellos lleva el id pelado, esa unit no tiene la clave de este módulo.
-const PER_UNIT = /\b(claims|codeRuns|findings|workHistoryEvents|history|telemetry|securityAuthorizations|recovery|"audits"|"runs"|"plans"|"proposals")\b/;
+const PER_UNIT = /\b(claims|codeRuns|code-runs|findings|workHistoryEvents|history|telemetry|securityAuthorizations|recovery|"audits"|"runs"|"plans"|"proposals")\b/;
 const RAW_ID = /\$\{(id|unitId|item\.id|[\w.]*work_item_id|[\w.]*unit_id)\}|, (id|unitId|[\w.]*work_item_id|[\w.]*unit_id)\)/;
 
 test("ninguna ruta por unit del runtime se construye fuera de unit-ref", async () => {
@@ -43,7 +43,7 @@ test("ninguna ruta por unit del runtime se construye fuera de unit-ref", async (
     const lines = (await readFile(join(src, name), "utf8")).split("\n");
     lines.forEach((text, index) => {
       const line = text.replace(/unit(File|Directory)\((?:[^()]|\([^()]*\))*\)/g, "");
-      if ((line.includes("join(") || line.includes(".Nilo/runtime/")) && PER_UNIT.test(line) && RAW_ID.test(line)) raw.push(`${name}:${index + 1}`);
+      if ((line.includes("join(") || line.includes(".Nilo/runtime/") || line.includes("RUNTIME}/")) && PER_UNIT.test(line) && RAW_ID.test(line)) raw.push(`${name}:${index + 1}`);
     });
   }
   assert.deepEqual(raw, []);

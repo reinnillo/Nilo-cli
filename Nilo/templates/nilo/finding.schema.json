@@ -39,7 +39,7 @@
         },
         "source_work_item_id": {
           "type": "string",
-          "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$"
+          "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$"
         },
         "classification": {
           "enum": [

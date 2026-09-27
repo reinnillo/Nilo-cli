@@ -12,7 +12,7 @@
       "required": ["schema_version", "work_item_id", "authorized_by", "objective", "environment", "targets", "rollback", "safe_test", "scope", "grants_automatic_permission", "issued_at", "expires_at"],
       "properties": {
         "schema_version": { "const": "1.2.0" },
-        "work_item_id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{2,79}$" },
+        "work_item_id": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" },
         "authorized_by": { "type": "string", "minLength": 1 },
         "objective": { "type": "string", "minLength": 12 },
         "environment": { "type": "string", "minLength": 3 },

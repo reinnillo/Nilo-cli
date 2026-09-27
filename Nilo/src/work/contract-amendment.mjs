@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { UPPER_ID, assertString, readJson, sha256 } from "#core/json";
+import { UNIT_REF, assertString, readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { amendedWorkItem, contractChanges, getWorkItem, unitContract, updateWorkItem } from "#work/work-items";
@@ -22,7 +22,6 @@ import { endRunForAmendment, readCodeRun } from "#execution/code-run";
  * constancia y la auditoría independiente del ciclo nuevo.
  */
 
-const UNIT_ID = UPPER_ID;
 /** Tras el PASS del run el contrato vigente ya está certificado: cambiarlo no lo descertifica. */
 const CERTIFIED = new Set(["AWAITING_ORCHESTRATOR", "AWAITING_SECURITY_RETEST", "DONE"]);
 const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
@@ -46,7 +45,7 @@ export async function amendWorkContract({ project = ".", id, contract, reason, a
   // La autoridad va primero, como en work:add: quien no puede planificar no sondea el estado de la unit.
   const authority = { agentId, claimId, delegationId, planningContext };
   await requirePlanningAuthority(root, { ...authority, unitId: id });
-  assertString(id, "id", { pattern: UNIT_ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   assertString(reason, "reason", { min: 12 });
   const { item } = await getWorkItem(root, id);
   const run = item.kind === "code" ? await runOf(root, id) : null;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { UPPER_ID, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
@@ -169,7 +169,7 @@ export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROU
 }
 
 function runUnit(id) {
-  if (typeof id !== "string" || !UPPER_ID.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
+  if (typeof id !== "string" || !UNIT_REF.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
   return id;
 }
 

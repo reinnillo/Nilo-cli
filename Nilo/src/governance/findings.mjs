@@ -1,6 +1,6 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { UPPER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { UNIT_REF, UPPER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { blobAt, candidate, isAncestor, isClean } from "#core/git";
 import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
@@ -38,7 +38,7 @@ function validateClassification({ classification, targetId, causality, paths, ev
   if (!CLASSIFICATIONS.has(classification)) throw new Error(`Clasificacion desconocida: ${classification}`);
   if (!evidence.length) throw new Error(`${classification} requiere evidencia minima`);
   if (classification === "RELATED-FOLLOW-UP") {
-    assertString(targetId, "target-id", { pattern: FINDING_ID });
+    assertString(targetId, "target-id", { pattern: UNIT_REF });
     assertString(causality, "causality", { min: 12 });
     if (!paths.length) throw new Error("RELATED-FOLLOW-UP requiere rutas afectadas");
   } else if (targetId) {
@@ -61,7 +61,7 @@ export async function createFinding({
   evidence = [],
   targetId = null,
 }) {
-  assertString(id, "id", { pattern: FINDING_ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(summary, "summary", { min: 12 });
   const normalizedPaths = unique(paths.map((path) => safeRelativePath(path, "path")));
@@ -268,7 +268,7 @@ async function lostEvidence(root, finding) {
  * la firma. Nada se re-fija ni se da por verificado.
  */
 export async function attestLostEvidence({ project = ".", id, findingId, reason, askPassphrase } = {}) {
-  assertString(id, "id", { pattern: FINDING_ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(reason, "reason", { min: 12 });
   const root = await resolveProject(project);
@@ -293,7 +293,7 @@ export async function attestLostEvidence({ project = ".", id, findingId, reason,
 export async function resolveFinding({
   project = ".", id, findingId, claimId, owner, qualityPlan, qualityRun, evidence = [], head = "HEAD",
 }) {
-  assertString(id, "id", { pattern: FINDING_ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(claimId, "claim-id");
   assertString(owner, "owner");
@@ -377,7 +377,7 @@ export async function resolveFinding({
 export async function acceptFindingLimitation({
   project = ".", id, findingId, approvedBy, reason, evidence = [], apply = false,
 }) {
-  assertString(id, "id", { pattern: FINDING_ID });
+  assertString(id, "id", { pattern: UNIT_REF });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(reason, "reason", { min: 12 });
   if (!apply) throw new Error("finding:accept-limitation requiere --apply");

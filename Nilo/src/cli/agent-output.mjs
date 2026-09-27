@@ -1,4 +1,5 @@
 import { compactNext } from "#work/next";
+import { unitKey } from "#work/unit-ref";
 
 /**
  * Salida de la CLI para agentes (X3, 5.13.0).
@@ -67,7 +68,7 @@ function delegation(value) {
 
 function claim(value) {
   return { ...essentials(value, ["work_item_id", "write_set", "planning_context"]),
-    ref: value.work_item_id ? `${RUNTIME}/claims/${value.work_item_id}.json` : undefined };
+    ref: value.work_item_id ? `${RUNTIME}/claims/${unitKey(value.work_item_id)}.json` : undefined };
 }
 
 function session(value) {
@@ -99,7 +100,7 @@ function codeRun(value) {
     last_round: roundSummary(value.rounds?.at(-1)),
     ...(lastDebug ? { last_debug: { index: lastDebug.index, outcome: lastDebug.outcome, agent_id: lastDebug.agent_id } } : {}),
     ...(value.escalation ? { escalation: { class: value.escalation.recovery?.class ?? null, route: value.escalation.recovery?.route ?? null } } : {}),
-    ref: `${RUNTIME}/code-runs/${value.unit_id}.json`,
+    ref: `${RUNTIME}/code-runs/${unitKey(value.unit_id)}.json`,
   };
 }
 

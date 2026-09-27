@@ -89,16 +89,16 @@ export async function proyecto(parent, name, { kind = "code", risk = "medium", s
   return root;
 }
 
-export async function claimVivo(root) {
-  return (await listClaims(root)).find((claim) => claim.work_item_id === UNIT) ?? null;
+export async function claimVivo(root, unit = UNIT) {
+  return (await listClaims(root)).find((claim) => claim.work_item_id === unit) ?? null;
 }
 
-export async function delegar(root, agentId, role) {
+export async function delegar(root, agentId, role, unit = UNIT) {
   const delegationId = `delegacion-${role}-${agentId}-${Date.now()}`;
   const directory = join(harnessPaths(root).runtime, "agents", "delegations");
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({
-    delegation_id: delegationId, work_item_id: UNIT, agent_id: agentId, to_role: role, status: "DISPATCHED",
+    delegation_id: delegationId, work_item_id: unit, agent_id: agentId, to_role: role, status: "DISPATCHED",
     dispatched_at: new Date().toISOString() }), "utf8");
   return delegationId;
 }
@@ -135,14 +135,16 @@ export function parsear(command) {
 /** Lo que haría el agente con cada comando que `next` le da. */
 export async function ejecutar(root, command) {
   const { name, flags } = parsear(command);
-  const claim = await claimVivo(root);
+  // La unit es la del comando: el conductor sirve a cualquier unit, no sólo a UNIT.
+  const unit = typeof flags.id === "string" ? flags.id : typeof flags["work-item-id"] === "string" ? flags["work-item-id"] : UNIT;
+  const claim = await claimVivo(root, unit);
   const owner = (value, role) => (value === "OWNER" || value === "ID" ? ACTORS[role] ?? claim?.owner : value);
   if (name === "claim") {
     const role = flags.role === "ROLE" ? "developer" : flags.role;
     return claimWorkItem({ project: root, id: flags.id, owner: owner(flags.owner, role), role, ttlSeconds: 900 });
   }
   // El claim de un rol delegado lo toma su subagente (#61): next delega primero.
-  if (name === "delegation:add") return delegar(root, owner(flags["agent-id"], flags.role), flags.role);
+  if (name === "delegation:add") return delegar(root, owner(flags["agent-id"], flags.role), flags.role, unit);
   if (name === "release") {
     assert.equal(claim?.owner, flags.owner, "next manda soltar un claim que no es el vivo");
     return releaseClaim({ project: root, id: flags.id, claimId: claim.claim_id, owner: claim.owner });
@@ -152,7 +154,7 @@ export async function ejecutar(root, command) {
   if (name === "code:run:develop") {
     const path = await escribir(root, "entrega");
     return recordDeveloperRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
-      delegationId: await delegar(root, claim.owner, "developer"),
+      delegationId: await delegar(root, claim.owner, "developer", unit),
       response: { summary: `Implementado el helper en ${path}`, files_changed: [path], assumptions: [],
         direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
   }
@@ -164,13 +166,13 @@ export async function ejecutar(root, command) {
   if (name === "code:run:audit") {
     // Sin Docker en la prueba: el runner aislado lo pone el conductor, como en el resto de la suite.
     return auditRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
-      delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runCommand: ejecuta() });
+      delegationId: await delegar(root, claim.owner, "auditor", unit), checkResults: [PASS_CHECK], runCommand: ejecuta() });
   }
   if (name === "code:run:debug:open") return openDebuggingTask({ project: root, id: flags.id });
   if (name === "code:run:debug") {
     await escribir(root, "arreglo");
     return recordDebuggerRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
-      delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: flags.outcome.split("|")[0] });
+      delegationId: await delegar(root, claim.owner, "debugger", unit), diagnosis: DIAGNOSIS, outcome: flags.outcome.split("|")[0] });
   }
   if (name === "code:run:reopen") {
     return reopenCodeRun({ project: root, id: flags.id, agentId: flags["agent-id"], claimId: claim.claim_id, reason: "reapertura que indica next" });
