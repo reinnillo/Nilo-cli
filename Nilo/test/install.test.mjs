@@ -8,7 +8,10 @@ import { doctor } from "#validation/doctor";
 import { documentationProfiles } from "#install/catalog";
 import { createFileSafely } from "#core/files";
 import { uninstallGenerated } from "#install/uninstall";
-import { resolveRepositoryRoot } from "#core/paths";
+import { DERIVED_VIEW_PATHS, resolveRepositoryRoot } from "#core/paths";
+import { applyUpgrade } from "#install/migrations";
+import { validateProject } from "#validation/validate";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { VERSION } from "#core/version";
 import packageJson from "../package.json" with { type: "json" };
 
@@ -326,4 +329,37 @@ test("los errores del dashboard preservan el resultado de instalación exitosa",
   // Verify project config is still intact
   const config = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8"));
   assert.equal(config.project.name, "Error Test", "configuración del proyecto debería estar intacta");
+});
+
+// `init` y `upgrade` clasifican igual qué es gestionado: la misma lista de
+// vistas derivadas y los mismos adapters de raiz. Antes, `init` fijaba el hash
+// de `.Nilo/work/index.json` (deriva en cuanto el arbol se regeneraba) y no
+// el de `AGENTS.md`/`CLAUDE.md`, que `upgrade` si gestionaba.
+const hashChecked = (manifest) => manifest.managed
+  .filter((entry) => entry.kind !== "documentation" && entry.kind !== "runtime-state")
+  .map((entry) => `${entry.path} ${entry.kind}`).sort();
+
+test("init no gestiona las vistas derivadas y regenerar el arbol no deja deriva", async (t) => {
+  const { root, cleanup } = await fixture();
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Derived" }));
+  const manifest = JSON.parse(await readFile(join(root, ".Nilo", "manifest.json"), "utf8"));
+  const paths = manifest.managed.map((entry) => entry.path);
+  for (const derived of DERIVED_VIEW_PATHS) assert.equal(paths.includes(derived), false, derived);
+  assert.ok(paths.includes("AGENTS.md") && paths.includes("CLAUDE.md"));
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-ONE", goal: "Implementar una unit que regenera el arbol", risk: "low",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Funciona"], tests: ["node --test"] });
+  const report = await validateProject(root);
+  assert.deepEqual(report.warnings.filter((warning) => warning.startsWith("managed modified")), []);
+});
+
+test("init y upgrade producen la misma clasificacion de lo gestionado", async (t) => {
+  const { root, cleanup } = await fixture();
+  t.after(cleanup);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Same classification" }));
+  const installed = hashChecked(JSON.parse(await readFile(join(root, ".Nilo", "manifest.json"), "utf8")));
+  await applyUpgrade({ project: root, apply: true });
+  const upgraded = hashChecked(JSON.parse(await readFile(join(root, ".Nilo", "manifest.json"), "utf8")));
+  assert.deepEqual(upgraded, installed);
+  assert.deepEqual((await validateProject(root)).warnings.filter((warning) => warning.startsWith("managed")), []);
 });

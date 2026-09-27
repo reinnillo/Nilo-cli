@@ -6,6 +6,7 @@ import { createFileSafely, mergeGitignore } from "#core/files";
 import { renderDocumentation, renderRolePrompt, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
+import { isDerivedView } from "#core/paths";
 import { PRODUCT_NAME, VERSION } from "#core/version";
 import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { exploreProject } from "#knowledge/exploration";
@@ -477,8 +478,13 @@ export async function buildInstallPlan({
       entries: ROOT_GITIGNORE_ENTRIES, action: "merge" });
   }
   if (!docsOnly) {
+    // Se gestiona lo que `init` escribe entero, como hace `upgrade`: lo creado y
+    // los adapters de raiz que reemplaza. Las vistas derivadas se crean pero no
+    // se gestionan: se regeneran del arbol y su sha256 fijado seria deriva en
+    // cuanto cambie la primera unit. Es la misma lista con la que `upgrade`
+    // las suelta del manifest.
     const managed = actions
-      .filter((action) => action.action === "create")
+      .filter((action) => (action.action === "create" || action.action === "replace") && !isDerivedView(action.relativePath))
       .map((action) => ({ path: action.relativePath, sha256: sha256(action.content), kind: action.kind }));
     const manifestPath = join(root, ".Nilo", "manifest.json");
     actions.push({

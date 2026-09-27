@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { renderRolePrompt, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { PRODUCT_NAME, VERSION } from "#core/version";
@@ -418,14 +418,13 @@ async function buildManifest(root, targets, retirements = []) {
   manifest.schema_version = "2.0.0";
   manifest.product = { name: PRODUCT_NAME, version: VERSION };
   const retired = new Set(retirements.filter((entry) => entry.root === root).map((entry) => entry.relative_path));
-  // Una vista derivada deja de estar gestionada. `index.json` y `snapshot.json`
-  // se regeneran del arbol, asi que fijar su sha256 en el manifest garantiza un
-  // `WARN managed modified` permanente: el fichero cambia legitimamente sin que
-  // haya un upgrade que reestampe. Se sueltan del manifest en vez de mentir
-  // sobre ellos.
-  const derived = new Set(targets.filter((candidate) => candidate.root === root && candidate.kind === "runtime-state").map((candidate) => candidate.relative_path));
+  // Una vista derivada (`DERIVED_VIEW_PATHS`, la misma lista que usa `init`)
+  // no esta gestionada: se regenera del arbol, asi que fijar su sha256 en el
+  // manifest garantiza un `WARN managed modified` permanente. Tampoco lo esta
+  // el estado de ejecucion que este upgrade reescribe (units migradas).
+  const runtimeState = new Set(targets.filter((candidate) => candidate.root === root && candidate.kind === "runtime-state").map((candidate) => candidate.relative_path));
   manifest.managed = (manifest.managed ?? []).filter((entry) => !entry.path.startsWith(".Nilo/runtime/findings/")
-    && !retired.has(entry.path) && !derived.has(entry.path));
+    && !retired.has(entry.path) && !runtimeState.has(entry.path) && !isDerivedView(entry.path));
   for (const item of targets.filter((candidate) => candidate.root === root && candidate.kind !== "runtime-state")) {
     const digest = sha256(item.content);
     const entry = manifest.managed.find((candidate) => candidate.path === item.relative_path);
