@@ -15,8 +15,8 @@ async function fixture() {
   const root = join(parent, "project");
   await mkdir(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Work plan" }));
-  await addAuthorizedWorkItem({ project: root, id: "UNIT-ONE", goal: "Implementar una unit jerárquica verificable", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Funciona"], tests: ["node --test"] });
-  await addAuthorizedWorkItem({ project: root, id: "UNIT-TWO", goal: "Implementar una segunda unit verificable", risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Funciona"], tests: ["node --test"] });
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-ONE", goal: "Implementar una unit jerárquica verificable", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"] });
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-TWO", goal: "Implementar una segunda unit verificable", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"] });
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
@@ -57,7 +57,7 @@ test("work:add registra la initiative y los gates detectan directorios huérfano
 
 test("estado del padre se deriva de sus hijos y persiste sólo en la unit", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await writeAuthorizedWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "fixture", title: "Entrega de autenticación", status: "READY", phases: [{ title: "Entrega de autenticación", status: "READY", sessions: [{ title: "Implementación", status: "READY", blocks: [{ title: "Tokens", status: "READY", units: [
+  await writeAuthorizedWorkPlan({ project: data.root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "fixture", title: "Entrega de autenticación", status: "READY", phases: [{ title: "Entrega de autenticación", kind: "entrega", status: "READY", sessions: [{ title: "Implementación", status: "READY", blocks: [{ title: "Tokens", status: "READY", units: [
     { title: "Primera unit", status: "READY", work_item_id: "UNIT-ONE" },
     { title: "Segunda unit", status: "READY", work_item_id: "UNIT-TWO" },
   ] }] }] }] }] } });
@@ -86,7 +86,7 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
     assert.equal(blocked.applied, false);
     for (const id of ["UNIT-ONE", "UNIT-TWO"]) {
       assert.ok(blocked.diagnostics.includes(`WORK-UNIT-ORPHAN: ${id} vive en queue/fixture y no está en ningún bloque de un árbol; ubícala con `
-        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --session S-000|--session-title TEXT --block B-000|--block-title TEXT --apply`),
+        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --phase-kind analisis|diseno|desarrollo|verificacion|entrega --session S-000|--session-title TEXT --block B-000|--block-title TEXT --apply`),
         blocked.diagnostics.join("\n"));
     }
   }
@@ -95,7 +95,7 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
   assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["GHOST"]);
 
   // El planner las ubica y la reconciliación sincroniza el manifiesto y retira un directorio vacío.
-  await placeAuthorizedWorkItem({ project: data.root, id: "UNIT-ONE", initiativeId: "entrega-auth", phaseTitle: "Entrega", sessionTitle: "Tokens", blockTitle: "Emisión", apply: true });
+  await placeAuthorizedWorkItem({ project: data.root, id: "UNIT-ONE", initiativeId: "entrega-auth", phaseTitle: "Entrega", phaseKind: "entrega", sessionTitle: "Tokens", blockTitle: "Emisión", apply: true });
   await placeAuthorizedWorkItem({ project: data.root, id: "UNIT-TWO", initiativeId: "entrega-auth", phase: "P-000", session: "S-000", block: "B-000", apply: true });
   await mkdir(join(work, "queue", "vacia"));
   const preview = await reconcileWorkTree({ project: data.root });
@@ -159,8 +159,8 @@ test("history only satisfies dependencies for readable terminal units", async (t
 test("dos initiatives con los mismos números de fase, sesión y bloque conviven en el índice y en los briefs", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const { roleBrief } = await import("#agents/briefs");
-  const base = { project: data.root, risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
-  const nuevo = { phaseTitle: "Fase compartida", sessionTitle: "Sesión inicial", blockTitle: "Bloque inicial" };
+  const base = { project: data.root, kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
+  const nuevo = { phaseTitle: "Fase compartida", phaseKind: "analisis", sessionTitle: "Sesión inicial", blockTitle: "Bloque inicial" };
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-A", goal: "Primera unit del bloque de la initiative uno", initiativeId: "init-uno", ...nuevo });
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-B", goal: "Segunda unit del bloque de la initiative uno", initiativeId: "init-uno", phase: "P-000", session: "S-000", block: "B-000" });
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-C", goal: "Unit de otra sesión en la initiative uno", initiativeId: "init-uno", phase: "P-000", sessionTitle: "Otra sesión", blockTitle: "Otro bloque" });
@@ -184,7 +184,7 @@ test("dos initiatives con los mismos números de fase, sesión y bloque conviven
 // en MAYÚSCULAS sigue valiendo para lo que ya existe.
 test("una initiative nueva se nombra con un slug único sin distinguir mayúsculas", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  const base = { project: data.root, risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
+  const base = { project: data.root, kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
   const created = await addAuthorizedWorkItem({ ...base, id: "UNIT-SLUG", goal: "Crear la initiative con un slug descriptivo", initiativeId: "creacion-componente-btnSubmint" });
   assert.equal((await getWorkItem(data.root, created.id)).initiative_id, "creacion-componente-btnSubmint");
   for (const invalid of ["Creacion", "a--b", "ab", "abc-", "UNA-NUEVA", "con_guion_bajo", "a".repeat(81)]) {
@@ -210,7 +210,7 @@ test("una initiative legada en MAYÚSCULAS se sigue leyendo y admite trabajo", a
   await writeFile(join(work, "queue", "LEGADA", "initiative.json"), JSON.stringify({ ...legacy, id: "LEGADA", phases: [] }));
   const manifest = JSON.parse(await readFile(join(work, "work-plan.json"), "utf8"));
   await writeFile(join(work, "work-plan.json"), JSON.stringify({ ...manifest, initiatives: [...manifest.initiatives, "LEGADA"].sort() }));
-  const added = await addAuthorizedWorkItem({ project: data.root, id: "UNIT-EN-LEGADA", goal: "Seguir trabajando dentro de una initiative legada", risk: "low",
+  const added = await addAuthorizedWorkItem({ project: data.root, id: "UNIT-EN-LEGADA", goal: "Seguir trabajando dentro de una initiative legada", kind: "general", assignedRole: "planner", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/legada.md"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "LEGADA" });
   assert.equal((await getWorkItem(data.root, added.id)).initiative_id, "LEGADA");
   assert.ok((await readWorkPlan(data.root)).initiatives.some((entry) => entry.id === "LEGADA"));

@@ -116,5 +116,6 @@ test("work:add kind=code sin --assigned-role asigna developer, y otro rol declar
   const item = await addAuthorizedWorkItem(unit("CODE-SIN-ROL"));
   assert.equal(item.assigned_role, "developer");
   assert.deepEqual(requiredRoleStatus(item, null).map((entry) => [entry.role, entry.status]), [["auditor", "CONDITIONAL"]]);
-  await assert.rejects(addAuthorizedWorkItem({ ...unit("CODE-AUDITOR"), assignedRole: "auditor" }), /CODE-UNIT-ROLE-MISMATCH/);
+  // Lo rechaza el tipo de la fase: desarrollo sólo admite developer.
+  await assert.rejects(addAuthorizedWorkItem({ ...unit("CODE-AUDITOR"), assignedRole: "auditor" }), /PHASE-KIND-MISMATCH: desarrollo no admite el rol auditor/);
 });

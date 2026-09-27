@@ -42,7 +42,7 @@ const codeUnit = () => ({
 
 const specDeCodigo = (overrides = {}) => ({
   goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
-  placement: { initiative: CONTEXT, phase: { title: "Helpers compartidos" }, session: { title: "Rutas" }, block: { title: "Normalizar rutas" } },
+  placement: { initiative: CONTEXT, phase: { title: "Helpers compartidos", kind: "desarrollo" }, session: { title: "Rutas" }, block: { title: "Normalizar rutas" } },
   execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
     justification: "Cambio acotado a un módulo con aceptación por comando" },
   code_unit: codeUnit(),
@@ -73,7 +73,8 @@ test("una unit de código sale en un solo intento: alcance, aceptación, tests y
 test("un fichero con cinco errores los devuelve los cinco, con su campo y un ejemplo", async (t) => {
   const data = await fixture("cinco-errores"); t.after(data.cleanup);
   const spec = { id: "unit-rutas", goal: "corto", kind: "general", risk: "extremo", deliverable: "video",
-    placement: { initiative: CONTEXT, phase: { title: "Helpers" }, session: { title: "Rutas" } } };
+    assigned_role: "planner",
+    placement: { initiative: CONTEXT, phase: { title: "Helpers", kind: "analisis" }, session: { title: "Rutas" } } };
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, source: "unit.json", ...data.identity }), (error) => {
     assert.equal(error.code, "WORK-ADD-INVALID");
     assert.deepEqual(error.errors.map((entry) => entry.field).sort(), ["deliverable", "goal", "id", "placement.block", "risk"]);

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NODE_SEQ_ID, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
+import { PHASE_KIND_IDS, assertPhaseKind, assertTreeWritable, assertUnitFitsPhase } from "#work/phase-kinds";
 
 /**
  * Ubicación semántica de una unit dentro de su iniciativa.
@@ -104,9 +105,10 @@ const FLAG_NAMES = Object.freeze({ phase: "--phase", session: "--session", block
  * asignado se rechaza: el planner ya no elige ids. Fallar aquí, antes de tocar
  * disco, impide una unit persistida con media ubicación.
  */
-export function normalizePlacement({ phase, phaseTitle, session, sessionTitle, block, blockTitle } = {}) {
+export function normalizePlacement({ phase, phaseTitle, phaseKind, session, sessionTitle, block, blockTitle } = {}) {
   const raw = { phase: [phase, phaseTitle], session: [session, sessionTitle], block: [block, blockTitle] };
-  const given = (kind) => raw[kind].some((value) => value !== undefined && value !== null);
+  const extra = { phase: { kind: phaseKind }, session: {}, block: {} };
+  const given = (kind) => [...raw[kind], ...Object.values(extra[kind])].some((value) => value !== undefined && value !== null);
   const declared = KINDS.filter(given);
   if (!declared.length) return null;
   if (declared.length !== KINDS.length) {
@@ -115,22 +117,29 @@ export function normalizePlacement({ phase, phaseTitle, session, sessionTitle, b
   const placement = {};
   for (const kind of KINDS) {
     const [reference, title] = raw[kind];
+    const fields = Object.fromEntries(Object.entries(extra[kind]).filter(([, value]) => value !== undefined && value !== null));
     if (reference !== undefined && reference !== null && typeof reference === "object" && !Array.isArray(reference)) {
-      placement[kind] = declaredNode(kind, { ...reference, title: reference.title ?? title });
+      placement[kind] = declaredNode(kind, { ...fields, ...reference, title: reference.title ?? title });
       continue;
     }
     if (reference !== undefined && reference !== null) {
       if (title !== undefined && title !== null) {
         throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${FLAG_NAMES[kind]}-title declara una nueva; usa uno de los dos`);
       }
+      // Lo que declara un nodo (su tipo, en una fase) es de un nodo nuevo; el
+      // existente ya lo tiene y no se redefine al colgarle una unit.
+      const declared = Object.keys(fields);
+      if (declared.length) {
+        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${declared.map((field) => `${FLAG_NAMES[kind]}-${field}`).join(", ")} declara una nueva; usa uno de los dos`);
+      }
       if (!isNodeNumber(String(reference), kind)) {
         throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: ${reference} no es un número de ${kind} asignado por Nilo (${NODE_LEVELS[kind]}-000). `
-          + `Para referenciar una ${kind} existente usa su número; para una nueva omite ${FLAG_NAMES[kind]} y declárala con ${FLAG_NAMES[kind]}-title TEXT: Nilo le asigna el número`);
+          + `Para referenciar una ${kind} existente usa su número; para una nueva omite ${FLAG_NAMES[kind]} y declárala con ${newNodeFlags(kind)}: Nilo le asigna el número`);
       }
       placement[kind] = { id: String(reference) };
       continue;
     }
-    placement[kind] = declaredNode(kind, { title });
+    placement[kind] = declaredNode(kind, { ...fields, title });
   }
   // Un nodo nuevo no tiene hijos todavía: referenciar uno existente debajo de él
   // sería colgarlo de dos padres.
@@ -151,6 +160,13 @@ function declaredNode(kind, fields) {
   if (id !== undefined && id !== null) {
     throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: una ${kind} nueva no trae id; Nilo le asigna el número`);
   }
+  // Una fase admite un solo tipo de trabajo, y lo declara al nacer (7.0.0).
+  if (kind === "phase") {
+    if (rest.kind === undefined || rest.kind === null) {
+      throw new Error(`UNIT-PLACEMENT-PHASE-KIND: una fase nueva declara su tipo (--phase-kind ${PHASE_KIND_IDS.join("|")})`);
+    }
+    assertPhaseKind(rest.kind, "--phase-kind");
+  }
   return { ...rest, id: null, title };
 }
 
@@ -161,7 +177,7 @@ function findOrCreate(tree, parent, plural, node, kind, archived) {
     if (!existing) {
       const known = children.map((entry) => entry.id).join(", ") || "ninguna";
       throw new Error(`UNIT-PLACEMENT-UNKNOWN-NUMBER: ${kind} ${node.id} no existe en ${tree.id} bajo ese padre (existen: ${known}); `
-        + `referencia una existente o declara una nueva con ${FLAG_NAMES[kind]}-title TEXT`);
+        + `referencia una existente o declara una nueva con ${newNodeFlags(kind)}`);
     }
     return existing;
   }
@@ -180,11 +196,13 @@ function findOrCreate(tree, parent, plural, node, kind, archived) {
  * retira de su bloque antes de insertarla, para que no acabe en dos sitios.
  */
 export function placeUnitInTree(initiative, item, placement, { archived = null } = {}) {
+  assertTreeWritable(initiative);
   initiative.sequences = mergedSequences(initiative, archived);
   // Los nodos referenciados se resuelven antes de retirar la unit de su bloque:
   // la poda de nodos vacíos no puede llevarse la fase a la que se reubica.
   const previous = item.id ? unitNodes(initiative).find((entry) => entry.work_item_id === item.id) ?? null : null;
   const phase = findOrCreate(initiative, initiative, "phases", placement.phase, "phase", archived);
+  assertUnitFitsPhase(initiative, phase, item);
   const session = findOrCreate(initiative, phase, "sessions", placement.session, "session", archived);
   const block = findOrCreate(initiative, session, "blocks", placement.block, "block", archived);
   const number = isNodeNumber(previous?.id, "unit") ? previous.id
@@ -292,7 +310,7 @@ export function locateUnitInTree(initiative, workItemId) {
     for (const session of phase.sessions ?? []) {
       for (const block of session.blocks ?? []) {
         if ((block.units ?? []).some((entry) => entry.work_item_id === workItemId)) {
-          return { phase: { id: phase.id, title: phase.title }, session: { id: session.id, title: session.title }, block: { id: block.id, title: block.title } };
+          return { phase: { id: phase.id, title: phase.title, kind: phase.kind ?? null }, session: { id: session.id, title: session.title }, block: { id: block.id, title: block.title } };
         }
       }
     }
@@ -348,10 +366,23 @@ export async function reviewUnitPlacement(root, initiativeId, workItemId) {
 export function requiredPlacementError(initiativeId = null) {
   const initiative = initiativeId ?? "INITIATIVE";
   return "UNIT-PLACEMENT-REQUIRED: toda unit vive en una posicion del arbol y esa posicion se declara al crearla. "
-    + `Anade: --initiative ${initiative} y, por nivel, el numero de un nodo existente (--phase P-000 --session S-000 --block B-000) `
-    + "o un nodo nuevo con su titulo (--phase-title TEXT --session-title TEXT --block-title TEXT). "
+    + `Anade: --initiative ${initiative} y, por nivel, el numero de un nodo existente (${EXISTING_NODE_FLAGS}) `
+    + `o un nodo nuevo con lo que declara (${NEW_NODE_FLAGS}). `
     + "Nilo numera los nodos nuevos y la unit.";
 }
+
+/** Cómo se referencia un nodo que existe y cómo se declara uno nuevo: el texto que citan todos los mensajes. */
+const NEW_NODE_BY_LEVEL = Object.freeze({
+  phase: `--phase-title TEXT --phase-kind ${PHASE_KIND_IDS.join("|")}`,
+  session: "--session-title TEXT",
+  block: "--block-title TEXT",
+});
+const newNodeFlags = (level) => NEW_NODE_BY_LEVEL[level];
+export const EXISTING_NODE_FLAGS = KINDS.map((level) => `${FLAG_NAMES[level]} ${NODE_LEVELS[level]}-000`).join(" ");
+export const NEW_NODE_FLAGS = KINDS.map(newNodeFlags).join(" ");
+/** Por nivel, la referencia a uno existente o la declaración de uno nuevo. */
+export const NODE_FLAGS_BY_LEVEL = Object.freeze(Object.fromEntries(KINDS.map((level) =>
+  [level, `${FLAG_NAMES[level]} ${NODE_LEVELS[level]}-000|${newNodeFlags(level)}`])));
 
 /**
  * El diagnostico de lo que ya existe: units nacidas antes de 5.0.0.
@@ -364,7 +395,7 @@ export function placementWarning(review) {
   if (review.ok) return null;
   return `UNIT-PLACEMENT-REQUIRED (${review.code}): ${review.reason}. `
     + "Ubicala con work:place --id UNIT --initiative INITIATIVE, por nivel el numero de un nodo existente "
-    + "(--phase P-000 --session S-000 --block B-000) o uno nuevo con su titulo (--phase-title TEXT --session-title TEXT --block-title TEXT), y --apply. "
+    + `(${EXISTING_NODE_FLAGS}) o uno nuevo con lo que declara (${NEW_NODE_FLAGS}), y --apply. `
     + "close rechaza una unit sin ubicar.";
 }
 

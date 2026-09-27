@@ -1,0 +1,132 @@
+import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
+
+/**
+ * Tipos de fase (7.0.0): la única fuente de qué trabajo admite una fase.
+ *
+ * Hasta 6.x lo que era una fase sólo estaba escrito en el prompt del planner, y
+ * los prompts son orientativos: ningún dato del árbol decía qué admitía una
+ * fase, así que ningún validador podía rechazar edición de código en una fase
+ * de diseño. Ahora cada fase declara exactamente un tipo, y una unit cuyo rol,
+ * `kind` o `deliverable` no encaja con él se rechaza. Un tipo puede repetirse
+ * (dos fases de desarrollo); una fase no mezcla tipos.
+ *
+ * Tocar producto no es una columna aparte: una unit `general` no admite un
+ * `write_set` de producto (`validateWorkItem`), así que sólo `desarrollo`, que
+ * es la única que admite `kind=code`, puede tocarlo.
+ *
+ * Todo rol asignable está en alguna fila: `debugger` diagnostica un fallo, que
+ * es verificar; `security-adversary` hace el discovery y el retest L5.
+ */
+export const PHASE_KINDS = Object.freeze({
+  analisis: phaseKind("entender el problema y el sistema", ["architect", "planner", "skill-curator"], ["general"], ["report"]),
+  diseno: phaseKind("decidir la forma: arquitectura, interfaz y contratos", ["architect", "product-designer"], ["general"], ["report"]),
+  desarrollo: phaseKind("construir el producto", ["developer"], ["code"], ["code"]),
+  verificacion: phaseKind("validar lo integrado: auditoría, seguridad, rendimiento y diagnóstico",
+    ["auditor", "security-adversary", "debugger"], ["general"], ["report"]),
+  entrega: phaseKind("documentación de usuario, notas de la release y guía de migración", ["planner", "architect"], ["general"], ["report"]),
+});
+
+function phaseKind(purpose, roles, kinds, deliverables) {
+  return Object.freeze({ purpose, roles: Object.freeze(roles), kinds: Object.freeze(kinds), deliverables: Object.freeze(deliverables) });
+}
+
+export const PHASE_KIND_IDS = Object.freeze(Object.keys(PHASE_KINDS));
+
+const unclassified = ASSIGNABLE_ROLE_IDS.filter((role) => !PHASE_KIND_IDS.some((id) => PHASE_KINDS[id].roles.includes(role)));
+if (unclassified.length) throw new Error(`PHASE-KIND-CATALOG: roles asignables sin tipo de fase: ${unclassified.join(", ")}`);
+
+export function isPhaseKind(value) {
+  return typeof value === "string" && Object.hasOwn(PHASE_KINDS, value);
+}
+
+export function assertPhaseKind(value, label = "phase.kind") {
+  if (!isPhaseKind(value)) {
+    throw new Error(`PHASE-KIND-UNKNOWN: ${label} ${JSON.stringify(value ?? null)} no es un tipo de fase (${PHASE_KIND_IDS.join("|")})`);
+  }
+  return value;
+}
+
+/**
+ * Lo que un tipo de fase no admite de esta unit, o `[]`. Un `deliverable` sin
+ * declarar no contradice nada; un rol sin declarar sí, porque es un permiso:
+ * cualquiera podría reclamar la unit, también un rol que esa fase no admite.
+ */
+export function phaseKindMismatches(kind, unit) {
+  const catalog = PHASE_KINDS[assertPhaseKind(kind)];
+  const mismatches = [];
+  const unitKind = unit?.kind ?? "general";
+  if (!catalog.kinds.includes(unitKind)) mismatches.push(`kind=${unitKind}`);
+  if (unit?.assigned_role === undefined || unit?.assigned_role === null) mismatches.push(`una unit sin rol asignado (declara uno de ${catalog.roles.join(", ")})`);
+  else if (!catalog.roles.includes(unit.assigned_role)) mismatches.push(`el rol ${unit.assigned_role}`);
+  if (unit?.deliverable !== undefined && unit?.deliverable !== null && !catalog.deliverables.includes(unit.deliverable)) {
+    mismatches.push(`deliverable=${unit.deliverable}`);
+  }
+  return mismatches;
+}
+
+/** Los tipos de fase que admiten esta unit. */
+export function phaseKindsFor(unit) {
+  return PHASE_KIND_IDS.filter((kind) => {
+    const catalog = PHASE_KINDS[kind];
+    return catalog.kinds.includes(unit?.kind ?? "general") && (!unit?.assigned_role || catalog.roles.includes(unit.assigned_role))
+      && (unit?.deliverable === undefined || unit?.deliverable === null || catalog.deliverables.includes(unit.deliverable));
+  });
+}
+
+/**
+ * El rechazo: qué no admite la fase y dónde puede ir la unit. Nombra las fases
+ * de la misma initiative cuyo tipo la admite o, si no hay ninguna, cómo abrir
+ * una; sin esa salida, la regla sería una pared.
+ */
+export function phaseKindError(tree, phase, unit, mismatches = phaseKindMismatches(phase.kind, unit)) {
+  const kinds = phaseKindsFor(unit);
+  const fitting = (tree?.phases ?? []).filter((candidate) => candidate !== phase && candidate.id && kinds.includes(candidate.kind));
+  const where = fitting.length
+    ? `va en ${fitting.map((candidate) => `${candidate.id} (${candidate.kind}, --phase ${candidate.id})`).join(" o ")}`
+    : kinds.length
+      ? `abre una fase ${kinds.join(" o ")} con --phase-title TEXT --phase-kind ${kinds[0]}`
+      : "ningún tipo de fase la admite tal como está declarada: revisa su rol, kind y deliverable";
+  const label = phase.id ? `${phase.id} «${phase.title}»` : `la fase nueva «${phase.title}»`;
+  return new Error(`PHASE-KIND-MISMATCH: ${phase.kind} no admite ${mismatches.join(", ")} (${label} en ${tree?.id ?? "la initiative"}); ${where}`);
+}
+
+/**
+ * Lanza `PHASE-KIND-MISMATCH` si la fase no admite la unit. Una fase sin tipo
+ * sólo existe en un árbol marcado para reestructurar, y ahí no hay tipo contra
+ * el que comprobar: sus units son de antes del estándar y se siguen trabajando.
+ */
+export function assertUnitFitsPhase(tree, phase, unit) {
+  if (phase.kind === null && isMarkedForRestructure(tree)) return;
+  const mismatches = phaseKindMismatches(phase.kind, unit);
+  if (mismatches.length) throw phaseKindError(tree, phase, unit, mismatches);
+}
+
+/**
+ * Un árbol anterior al estándar (7.0.0).
+ *
+ * El tipo de una fase no se puede adivinar de lo que contiene, así que el
+ * upgrade deja las fases legadas con `kind: null` y marca el árbol. La marca es
+ * lo único que hace legible una fase sin tipo: sus units se leen y se trabajan,
+ * porque no se para trabajo en curso por un cambio de estándar, pero el árbol
+ * no admite units nuevas ni reubicaciones hasta que el planner lo reescriba
+ * entero con `work:plan:write`, ya tipado y sin la marca.
+ */
+export const RESTRUCTURE_MARK = "restructure_required";
+
+export function isMarkedForRestructure(tree) {
+  return Boolean(tree?.[RESTRUCTURE_MARK]);
+}
+
+/** El tipo de una fase del árbol: del catálogo o, sólo en un árbol marcado, `null`. */
+export function assertTreePhaseKind(tree, phase, label = `phase ${phase?.id}.kind`) {
+  if (phase?.kind === null && isMarkedForRestructure(tree)) return null;
+  return assertPhaseKind(phase?.kind, label);
+}
+
+/** Lo que se exige para colgar trabajo de un árbol: que no esté marcado. */
+export function assertTreeWritable(tree) {
+  if (!isMarkedForRestructure(tree)) return;
+  throw new Error(`WORK-TREE-RESTRUCTURE-REQUIRED: ${tree.id} es un árbol anterior al estándar de fases (${tree[RESTRUCTURE_MARK].reason}); `
+    + `sus units se siguen trabajando, pero no admite units nuevas ni reubicaciones hasta reestructurarlo: `
+    + `nilo work:plan:write con cada fase tipada (kind ${PHASE_KIND_IDS.join("|")}) y sin ${RESTRUCTURE_MARK}`);
+}

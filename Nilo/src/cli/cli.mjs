@@ -201,13 +201,15 @@ Uso:
     La unit en un JSON del proyecto: goal, kind, risk, deliverable, placement {initiative, phase, session, block},
     depends_on, security y, con kind=code, code_unit sin id (objeto o ruta) y execution_profile {deterministic,
     ambiguity, architecture_dependency, justification}. Cada nivel de placement es el numero de un nodo existente
-    ("P-000") o uno nuevo con sus campos ({"title": ...}). Nilo asigna la referencia (<initiative>/U-000) y los
+    ("P-000") o uno nuevo con sus campos ({"title": ...}; una fase, tambien {"kind": ...}). Nilo asigna la referencia (<initiative>/U-000) y los
     numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
     write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
     devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
-  nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--phase P-000|--phase-title TEXT] [--session S-000|--session-title TEXT] [--block B-000|--block-title TEXT] [--risk LEVEL] [--read PATH] [--write PATH]
+  nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND] [--session S-000|--session-title TEXT] [--block B-000|--block-title TEXT] [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative y, por nivel, el numero de un nodo existente (--phase P-000)
-    o uno nuevo con su titulo (--phase-title TEXT). Nilo numera los nodos nuevos y asigna la referencia de la
+    o uno nuevo con su titulo (--phase-title TEXT). Una fase nueva declara su tipo (--phase-kind analisis|diseno|
+    desarrollo|verificacion|entrega) y solo admite las units de ese tipo: rol, kind y deliverable (PHASE-KIND-MISMATCH).
+    Una unit general declara --assigned-role con un rol que su fase admita. Nilo numera los nodos nuevos y asigna la referencia de la
     unit (<initiative>/U-000); no hay --id. Omitir la ubicacion se rechaza con UNIT-PLACEMENT-REQUIRED. Una
     initiative nueva se nombra con un slug que dice que es (creacion-componente-btnSubmint).
     [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
@@ -228,7 +230,7 @@ Uso:
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND] [--human-gate TEXT]
   nilo work:list [--project PATH]
-  nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT] [--session S-000|--session-title TEXT]
+  nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND] [--session S-000|--session-title TEXT]
     [--block B-000|--block-title TEXT] --agent-id ID --claim-id UUID --delegation-id UUID --apply
     Reubica una unit existente en una fase, sesion y bloque reales; conserva su numero.
   nilo work:placement [--project PATH]
@@ -532,6 +534,7 @@ function parseArgs(args) {
     else if (arg === "--initiative") options.initiativeId = args[++index];
     else if (arg === "--phase") options.phase = args[++index];
     else if (arg === "--phase-title") options.phaseTitle = args[++index];
+    else if (arg === "--phase-kind") options.phaseKind = args[++index];
     else if (arg === "--session") options.session = args[++index];
     else if (arg === "--session-title") options.sessionTitle = args[++index];
     else if (arg === "--block") options.block = args[++index];
@@ -1154,7 +1157,6 @@ export async function runCli(args) {
   }
 
   if (command === "work:add") {
-    if (options.kind === undefined) throw new Error("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code");
     if (options.codeUnitPath !== undefined) options.codeUnit = await readProjectJson(options.project, options.codeUnitPath, "--code-unit");
     const item = await addWorkItem({ ...options, executionProfile: options.profile });
     await generateCurrent(options.project);

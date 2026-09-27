@@ -30,7 +30,7 @@ async function proyecto(parent) {
   for (const initiativeId of ["alfa-uno", "beta-dos"]) {
     const created = await addAuthorizedWorkItem({ project: root, initiativeId, goal: `Unit de ${initiativeId} que llega a DONE`, risk: "medium",
       readSet: ["src/**"], writeSet: ["src/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"],
-      kind: "code", codeUnit: CONTRATO, phaseTitle: "Desarrollo", sessionTitle: "Helper", blockTitle: "Rutas" });
+      kind: "code", codeUnit: CONTRATO, phaseTitle: "Desarrollo", phaseKind: "desarrollo", sessionTitle: "Helper", blockTitle: "Rutas" });
     assert.equal(created.id, `${initiativeId}/U-000`);
   }
   gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
