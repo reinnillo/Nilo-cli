@@ -103,6 +103,16 @@ declare. No hay flag de bypass ni modo permisivo. Las units creadas antes
 siguen legibles, pero `close` las bloquea hasta que `work:place` las reubique;
 `work:placement` lista lo que falta.
 
+7.0.0 hace estándar el árbol. Sólo la initiative lleva nombre, un slug que dice
+qué es; Nilo numera lo demás por initiative desde `000`
+(`P-000/S-001/B-009/U-000`) y la referencia de una unit es `<initiative>/U-000`.
+Cada fase admite un solo tipo de trabajo (`analisis`, `diseno`, `desarrollo`,
+`verificacion`, `entrega`), cada nivel declara lo que lo define y tiene tope, y
+un solo validador lo hace cumplir en toda escritura del plan. `upgrade` renumera
+los árboles anteriores sin tocar ninguna evidencia y los marca para
+reestructurar. La statusline pinta en dos líneas quién tiene el trabajo, dónde
+está en el árbol y cuánto consume la sesión.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se

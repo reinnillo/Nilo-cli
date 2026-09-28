@@ -179,8 +179,14 @@ operativo vigente. Lo que explica cómo se llegó a él vive aquí.
   ubicación omitida con `UNIT-PLACEMENT-REQUIRED`.
 - Las units anteriores a 5.0.0 siguen sin ubicar y `close` las bloquea:
   consúltalas con `nilo work:placement` y reubícalas con `work:place --apply`.
-- Los ids `<INITIATIVE>-PHASE`, `-SESSION` y `-BLOCK` están reservados como
-  relleno y el CLI los rechaza.
+- Desde 7.0.0 el planner no elige ids: nombra la initiative con un slug y Nilo
+  numera fases, sesiones, bloques y units por initiative desde `000`. Los ids
+  de relleno y el árbol de arranque desaparecieron.
+- Desde 7.0.0 cada fase declara su tipo (`analisis`, `diseno`, `desarrollo`,
+  `verificacion`, `entrega`) y sólo admite las units de ese tipo; cada nivel
+  declara lo que lo define y tiene tope. El prompt enseña la tabla y el código
+  la hace cumplir (`src/work/phase-kinds.mjs`): antes estaba sólo en el prompt,
+  que es orientativo, y el árbol plano era el camino barato.
 - Una unit de código se certifica ejecutando su `acceptance.test_command`; por
   eso `kind: "code"` no admite `deliverable: report`. Una unit de informe
   resuelta en el tier de ejecución produce un PASS sin ejecución.

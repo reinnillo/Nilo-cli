@@ -61,13 +61,21 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 
 Una unit define objetivo, alcance de lectura/escritura, riesgo, aceptación y pruebas. Para unidades de código, el contrato incluye además no objetivos, guía de implementación y límites explícitos. El planner debe completar ese contrato antes de persistirlo.
 
-`work:add --initiative` exige un ID en mayúsculas y registra una iniciativa bootstrap, visible de inmediato en `work-plan.json` e `initiative.json`. El árbol bootstrap se refina con `work:plan:write`, cuyo archivo de entrada es siempre un manifiesto `work-plan` 2.0.0 completo con `initiatives[]` inline; el comando materializa los `initiative.json` y deja el manifiesto 3.0.0 con sólo sus IDs. `validate` y `work:review` rechazan una carpeta de iniciativa no registrada, salvo el fallback histórico `UNASSIGNED`.
+Una initiative nueva se nombra con un slug que dice qué es (`creacion-componente-btnSubmint`), único entre activas y archivadas sin distinguir mayúsculas; una legada en mayúsculas se sigue leyendo. `work:add --initiative` la registra en `work-plan.json` y en su `initiative.json`. El árbol se reescribe con `work:plan:write`, cuyo archivo de entrada es siempre un manifiesto `work-plan` 2.0.0 completo con `initiatives[]` inline; el comando materializa los `initiative.json` y deja el manifiesto 3.0.0 con sólo sus ids. `validate` y `work:review` rechazan una carpeta de iniciativa no registrada.
 
 `work:reconcile` inspecciona la cola, el manifiesto, cada árbol y el índice; su preview no escribe y `--apply` sólo completa datos recuperables. `work:verify` exige igualdad persistida exacta. Al llegar una unit a `DONE`, Nilo sincroniza los padres, archiva la unit y regenera las vistas automáticamente: el agente no ejecuta scripts de mantenimiento. `work:archive`, `history:migrate` y `work:index:rebuild` son recuperaciones explícitas y requieren `--apply`.
 
 `work:add --from FILE` lee la unit entera de un JSON del proyecto —identidad, ubicación y, en una unit de código, `code_unit` y `execution_profile`— y la valida de una vez: devuelve todos los errores juntos (`WORK-ADD-INVALID`), cada uno con su campo y un ejemplo, en vez del primero de cada intento. En una unit de código, `read_set`, `write_set`, `acceptance`, `tests` y el rol se derivan del `code_unit`; si además vienen escritos tienen que coincidir. `--dry-run` recorre las mismas validaciones, ensaya la ubicación sobre una copia del árbol y no escribe. La vía por flags sigue igual.
 
-Toda unit vive en una posicion del arbol y el planner la declara al crearla: Initiative (espacio de trabajo durable) -> Phase (etapa) -> Session (tramo coordinado) -> Block (grupo coherente de units) -> Unit. `work:add` recibe la ubicacion completa y crea los nodos que falten con su titulo; reutiliza por id los que existan, y renombrarlos es trabajo de `work:plan:write`. Omitirla no es una opcion: `work:add` rechaza y no crea nada. `close` mantiene su propio gate para las units nacidas antes de 5.0.0: cerrar una unit sin ubicar daria por terminado un trabajo que el plan no sabe donde ocurrio. `work:place` reubica lo existente y `work:placement` lista lo que falta.
+Toda unit vive en una posicion del arbol y el planner la declara al crearla: Initiative (espacio de trabajo durable) -> Phase (etapa) -> Session (tramo coordinado) -> Block (grupo coherente de units) -> Unit. Sólo la initiative lleva nombre; Nilo numera fases, sesiones, bloques y units por initiative desde `000` (`P-000/S-001/B-009/U-000`), secuenciales en toda la initiative y sin reutilizar nunca un número, y la referencia de una unit es `<initiative>/U-000`. `work:add` recibe la ubicacion completa: por nivel, el número de un nodo existente o uno nuevo con lo que lo define, y rechaza un id que Nilo no asignó. Omitirla no es una opcion: `work:add` rechaza y no crea nada. `work:place` reubica lo existente y `work:placement` lista lo que falta.
+
+El árbol tiene un estándar que el código hace cumplir, con un solo validador (`initiativeTreeErrors`, `src/work/unit-placement.mjs`) que usan todos los escritores —`work:add`, `work:place`, `work:amend`, `work:plan:write`, `work:reconcile`— y toda lectura del plan, y que devuelve todos los incumplimientos a la vez:
+
+- **Tipo de fase** (`src/work/phase-kinds.mjs`): cada fase admite un solo tipo de trabajo —`analisis`, `diseno`, `desarrollo`, `verificacion`, `entrega`—, y una unit cuyo rol, `kind` o `deliverable` no encaja falla con `PHASE-KIND-MISMATCH`, que nombra la fase de la initiative donde cabe o cómo abrirla. Sólo `desarrollo` admite `kind: "code"`, así que sólo ella toca producto.
+- **Declaraciones y topes**: la fase declara lo que produce y cuándo termina, la sesión su objetivo y el bloque las rutas que cubre (toda unit suya escribe dentro). Un bloque tiene como mucho 4 units, una sesión 3 bloques y una fase 4 sesiones; un árbol de 1·1·1·1 es válido.
+- **Árbol anterior al estándar**: el upgrade renumera los árboles de 6.x y deja sus fases sin tipo (`kind: null`), marcadas con `restructure_required`. Sus units se leen y se trabajan, pero el árbol no admite units nuevas hasta que `work:plan:write` lo reescriba tipado; `next` lo lista en `restructure` y, sin trabajo elegible, ése es su paso.
+
+`next` trabaja el plan en orden del árbol: initiative por su id y, dentro, fase, sesión, bloque y unit por su número.
 
 Una unit que declara una integración externa enlaza contratos inmutables bajo `.Nilo/knowledge/external-contracts/`. Cada referencia nombra el servicio, el contrato observado y los aspectos consumidos. La validación vuelve a leer las rutas observadas, por eso una unit sin integración declarada conserva compatibilidad y una con contrato ajeno, incompleto o mutado falla cerrada. La evidencia fija una revisión observada; no asegura que el proveedor no cambie después.
 
@@ -206,8 +214,9 @@ anteriores. Una statusline previa se guarda y `--remove` la restaura. Hace esto:
   uno. La clasificación se declara entera y una prueba la contrasta contra la
   CLI: un comando nuevo sin clasificar rompe la suite.
 
-- Instala la statusline de Nilo, registra el relevo autónomo (Stop,
-  SessionStart y UserPromptSubmit) y las métricas de subagentes (SubagentStop),
+- Instala la statusline de Nilo (repintada cada 5 s, `refreshInterval`), registra
+  el relevo autónomo (Stop, SessionStart y UserPromptSubmit) y el registro de
+  subagentes vivos con sus métricas (SubagentStart, SubagentStop y SessionStart),
   registra `nilo mcp` en `.mcp.json` y lo pre-aprueba (`enabledMcpjsonServers`),
   sólo a él, y fija el env de los agentes.
 
@@ -220,8 +229,15 @@ cada turno suyo es la señal de que la sesión sigue viva.
 
 Ningún hook recibe la ventana de contexto; la statusline sí. La de Nilo guarda
 por sesión la ventana y el uso del último turno que le da Claude Code en
-`.Nilo/runtime/context/session-<id>.json`, y pinta la unit, el paso y el
-contexto. `next --session-id --transcript` mide con ese registro; si la
+`.Nilo/runtime/context/session-<id>.json`. La traducción de esa entrada y el
+render son de `src/agents/statusline.mjs`; la plantilla instalada sólo lee stdin
+y lo importa del CLI. Pinta dos líneas: quién tiene el trabajo (los roles de los
+subagentes vivos, o el `actor_role` de `next`), la initiative y la ruta
+`P/S/B/U` de la unit, y el paso; y la barra de contexto (llena en el umbral del
+relevo), los tokens consumidos por la sesión y sus subagentes (sumados del
+transcript con el mismo sumador que las métricas, de forma incremental), la
+caché, los límites de 5 h y 7 d y el estado del relevo. Lo que no llega se
+omite. `next --session-id --transcript` mide con ese registro; si la
 statusline no escribió o se quedó atrás, con el `usage` del último turno
 principal del transcript y la ventana conocida o `NILO_CONTEXT_LIMIT`; sin datos,
 la sesión queda sin medir, nunca con un número inventado. El veredicto `session`
