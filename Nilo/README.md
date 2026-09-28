@@ -1,4 +1,4 @@
-# Nilo 7.0.0
+# Nilo 7.1.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -112,6 +112,14 @@ un solo validador lo hace cumplir en toda escritura del plan. `upgrade` renumera
 los árboles anteriores sin tocar ninguna evidencia y los marca para
 reestructurar. La statusline pinta en dos líneas quién tiene el trabajo, dónde
 está en el árbol y cuánto consume la sesión.
+
+7.1.0 corre la suite del proyecto una vez por bloque, no una vez por unit: cada
+unit certifica con su aceptación y la última del bloque corre la regresión. El
+runner ve un repositorio hermano en su ruta del host, y una dependencia enlazada
+que no ve bloquea como infraestructura sin gastar rondas. `code:run:try` deja al
+developer correr la aceptación donde se audita. La sesión trabaja una initiative
+y `next` la sigue, el gate de escritura mira todos los claims vivos y el claim
+del planner sólo escribe su initiative.
 
 ## Distribución privada y actualizaciones
 

@@ -1,5 +1,70 @@
 # Notas de release
 
+## 7.1.0
+
+Menos pruebas repetidas y menos rondas perdidas: la suite del proyecto corre una
+vez por bloque y no una vez por unit, y el runner ve las dependencias externas
+como las ve el host. La sesión, `next`, el gate de escritura y la autoridad del
+planner siguen la initiative que se trabaja (#75–#80).
+
+- **La regresión corre una vez por bloque.** Hasta ahora, al certificar cada unit
+  de código, después de su aceptación corría la suite `unit` entera del
+  proyecto, cambiara lo que cambiara. Ahora la exige la certificación de una unit
+  cuando ninguna otra unit de su bloque sigue en desarrollo. Mientras otra lo
+  está, el plan la difiere (`deferred_categories`, `covered_by: acceptance`) y la
+  unit certifica con su aceptación. La última en llegar a auditoría la corre
+  sobre un HEAD con el trabajo de todas. Si dos llegan a la vez, la corren las
+  dos: puede repetirse, nunca saltarse. Si la suite sale en rojo, el motivo nombra
+  el bloque y las units que cubre. Una unit sola en su bloque, fuera de todo árbol
+  o que no es de código se certifica como antes.
+- **El planner dimensiona las pruebas por lo que cambia (#75).** `test_command`
+  prueba sólo lo que la unit cambia. `work:add` y `work:review` avisan, sin
+  bloquear, cuando una unit de código sólo escribe pruebas y ninguna otra unit
+  abierta de su initiative escribe lo que prueban. `work:review` lo vuelve a mirar
+  con el plan completo.
+- **Un hermano se monta en su ruta del host (#76).** `--extra-mount ../repo` ya no
+  va a `/external/N`: el contenedor lo ve en la misma ruta que el host (en
+  Windows, `/c/...`). Un symlink de `node_modules` creado por `file:/ruta`, o una
+  config con la ruta absoluta, resuelven como fuera. `configure` rechaza un
+  destino que el contenedor ya usa (`DOCKER-EXTRA-MOUNT-DESTINATION-RESERVED`).
+  **Ruptura:** una config que nombrara `/external/0` a mano deja de valer.
+- **Una dependencia enlazada que el runner no ve es infraestructura (#76, #77).**
+  Nilo lee los enlaces de `node_modules` que Node recorre desde la superficie de
+  la unit. Un enlace absoluto fuera del proyecto y sin mount es
+  `EXTERNAL-MOUNT-REQUIRED`, con su `--extra-mount`. Uno relativo que sale del
+  proyecto es `EXTERNAL-LINK-RELATIVE`, porque ningún mount lo resuelve. Una
+  auditoría que falla así queda BLOCKED como `INFRASTRUCTURE` y no gasta ronda.
+  `execution:doctor` y `quality:doctor` lo dicen antes de auditar.
+- **Una repetición se mide por el síntoma (#77).** Cuando el auditor aprueba sus
+  checks y la aceptación sale en rojo, el fallo que escribe el arnés lleva en
+  `observed` el exit code y la cola de la salida. Antes llevaba sólo el exit code,
+  así que dos causas distintas del mismo comando contaban como `REPEATED_FAILURE`.
+- **`code:run:try` (#78).** El developer corre la aceptación por el mismo carril
+  que la auditoría, con su claim y en su ronda. Obtiene el exit code, la salida y
+  los diagnósticos del runner, sin registrar ronda ni certificar nada. Un verde en
+  el host (Node 22) ya no llega a auditar como rojo en el runner (Node 20). El
+  brief del developer se lo pide antes de entregar.
+- **La sesión trabaja una initiative (#79).** `session:start` guarda la
+  initiative de su unit o de su `--planning-context`, y `delegation:add` delega
+  cualquier unit de ella. Si la unit es de otra, falla con
+  `DELEGATION-OUTSIDE-SESSION` y el comando para abrir la sesión que toca.
+  `next` toma como foco la initiative de la última sesión del orchestrator: ya no
+  ofrece una unit de backlog de otra initiative mientras tenga trabajo en la suya.
+  `active.focus` dice de dónde sale el foco y si la unit cae fuera.
+- **El gate de escritura mira todos los claims vivos (#80).** Autoriza lo que
+  cubre el write-set de cualquier unit reclamada, no sólo el de la que eligió
+  `next`. Si la ruta es de una unit delegada que nadie reclamó, responde `deny` con
+  el `nilo claim` exacto para el subagente, en vez de preguntar al propietario en
+  cada edición.
+- **El claim de planificación es el cerrojo de su initiative.** `work:add`,
+  `work:place`, `work:amend`, `work:risk`, `work:profile` y `work:plan:write` sólo
+  escriben la initiative que cubren el claim y la delegación del planner. Antes, un
+  planner con el claim de una initiative podía escribir otra declarando otro
+  `--planning-context`, y en `work:add` y `work:plan:write` el contexto no se
+  comprobaba. La initiative de una unit sale de su ubicación, y en los comandos de
+  una unit `--planning-context` es opcional. **Ruptura:** un planner que crea un
+  follow-up en otra initiative necesita el claim de esa initiative.
+
 ## 7.0.0
 
 El plan de trabajo tiene un estándar que el código hace cumplir. Los nombres son
