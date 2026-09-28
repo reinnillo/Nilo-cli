@@ -903,8 +903,15 @@ export function contextVerdict({ contextTokens, contextLimit, source = "explicit
  * El write_set ya se verificaba al ejecutar y al cerrar, es decir después de
  * haber escrito. Exponerlo aquí permite que el gate del proveedor lo consulte en
  * el momento del edit, que es cuando la respuesta todavía sirve.
+ *
+ * Se juzga contra todos los claims vivos, no sólo contra la unit que eligió
+ * `next`: con dos units en paralelo, la segunda preguntaba al propietario aunque
+ * su claim estuviera vivo. Y lo que sólo el agente puede arreglar se le dice a él
+ * (#80): una ruta de una unit delegada que nadie ha reclamado es `deny` con el
+ * `nilo claim` exacto, no `ask`, que llegaba al propietario en cada edición de un
+ * subagente que se saltó el claim.
  */
-export function writeVerdict(active, relativePath, root = null) {
+export function writeVerdict(active, relativePath, root = null, { claims = [], delegations = [], items = [] } = {}) {
   if (!relativePath) return { decision: "ask", reason: "no se pudo determinar la ruta a escribir" };
   const path = String(relativePath).replaceAll("\\", "/");
   // La única denegación: el perfil del propietario es su identidad y sus
@@ -923,6 +930,21 @@ export function writeVerdict(active, relativePath, root = null) {
       reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con work:add, work:place o work:plan:write.` };
   }
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
+  const writeSetOf = (id) => items.find((item) => item.id === id)?.write_set ?? [];
+  const covers = (writeSet) => writeSet.some((pattern) => pathMatchesPattern(path, pattern));
+  const claimed = claims.filter((claim) => claim.work_item_id && !claim.expired);
+  const owner = claimed.find((claim) => covers(claim.write_set?.length ? claim.write_set : writeSetOf(claim.work_item_id)));
+  if (owner) return { decision: "allow", reason: `dentro del write_set de ${owner.work_item_id}, reclamada por ${owner.owner}` };
+  const unclaimed = delegations.find((delegation) => delegation.status === "DISPATCHED" && delegation.work_item_id
+    && !claimed.some((claim) => claim.work_item_id === delegation.work_item_id) && covers(writeSetOf(delegation.work_item_id)));
+  if (unclaimed) {
+    return { decision: "deny", reason: `${path} es de ${unclaimed.work_item_id}, delegada a ${unclaimed.agent_id} (${unclaimed.to_role}), y nadie la ha reclamado: `
+      + `reclámala antes de escribir: nilo claim --id ${unclaimed.work_item_id} --owner ${unclaimed.agent_id} --role ${unclaimed.to_role}` };
+  }
+  if (!active?.claim && claimed.length) {
+    return { decision: "ask", reason: `${path} queda fuera del write_set de las units reclamadas (${claimed.map((claim) => claim.work_item_id).join(", ")}). `
+      + "Ampliar el alcance es una decisión del propietario, no un efecto secundario de la edición." };
+  }
   if (!active?.claim) {
     return { decision: "ask",
       reason: `sin claim activo no hay autorización para modificar ${path}. Reclama la unit con \`nilo claim\` o confirma que esta edición va fuera del flujo.` };
@@ -1148,5 +1170,5 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
     ...(restructure.length ? { restructure } : {}),
     session: contextVerdict(context),
-    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root) } }) };
+    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root, { claims, delegations: agents.delegations, items }) } }) };
 }

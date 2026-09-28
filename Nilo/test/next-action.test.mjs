@@ -470,3 +470,31 @@ test("con el human gate pendiente, next y close:prepare llevan a plantearlo y re
   await resolveOwnerDecision({ ...who, decision: "Confirmado en producción: los estilos se ven bien" });
   assert.match((await nextAction({ project: data.root })).next.command, /^nilo close:prepare --id UNIT-GATE /);
 });
+
+// #80: el write-gate juzgaba sólo contra la unit que elegía next, y una edición
+// sin claim preguntaba al propietario aunque sólo el agente pudiera arreglarla.
+test("el write-gate autoriza lo que cubre cualquier claim vivo y pide el claim al agente delegado que no lo tomó", async (t) => {
+  const data = await fixture("gate-paralelo"); t.after(data.cleanup);
+  for (const [id, path] of [["UNIT-B", "lib/**"], ["UNIT-C", "web/**"]]) {
+    await addAuthorizedWorkItem({ project: data.root, id, goal: `Trabajar ${id} en paralelo`, risk: "medium",
+      readSet: [path], writeSet: [path], acceptance: ["ok"], tests: ["node --version"] });
+  }
+  await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev-1", role: "developer", ttlSeconds: 300 });
+  await claimWorkItem({ project: data.root, id: "UNIT-B", owner: "dev-2", role: "developer", ttlSeconds: 300 });
+  // UNIT-C está delegada y su subagente escribe sin haberla reclamado.
+  const delegations = join(harnessPaths(data.root).runtime, "agents", "delegations");
+  await mkdir(delegations, { recursive: true });
+  await writeFile(join(delegations, "delegacion-c.json"), JSON.stringify({ delegation_id: "delegacion-c", work_item_id: "UNIT-C",
+    agent_id: "dev-3", to_role: "developer", status: "DISPATCHED" }), "utf8");
+
+  const gate = async (path) => (await nextAction({ project: data.root, writePath: path })).write;
+  assert.equal((await gate("src/a.mjs")).decision, "allow");
+  const segunda = await gate("lib/b.mjs");
+  assert.equal(segunda.decision, "allow", "el claim vivo de la segunda unit la autoriza aunque next elija la primera");
+  assert.match(segunda.reason, /UNIT-B.*dev-2/);
+  const sinClaim = await gate("web/c.mjs");
+  assert.equal(sinClaim.decision, "deny", "lo arregla el agente, no el propietario");
+  assert.match(sinClaim.reason, /nilo claim --id UNIT-C --owner dev-3 --role developer/);
+  assert.ok(checkCliCommand(sinClaim.reason.slice(sinClaim.reason.indexOf("nilo claim"))).ok);
+  assert.equal((await gate("otro/d.mjs")).decision, "ask", "fuera de todo write-set sigue siendo del propietario");
+});

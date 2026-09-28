@@ -170,7 +170,7 @@ Uso:
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
     y reemplaza inferir el paso desde la documentacion.
-    --write-path anade el veredicto del write_set para esa ruta (allow|ask).
+    --write-path anade el veredicto del write_set para esa ruta (allow|ask|deny).
     --renew-claim renueva el claim del orquestador mientras la unit espera una
     decision del propietario: esa espera no es del agente y no deberia gastar el
     TTL. Lo pide quien sabe que la sesion sigue viva (el hook del proveedor, en
