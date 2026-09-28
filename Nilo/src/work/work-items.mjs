@@ -10,9 +10,9 @@ import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, pre
 import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
-import { reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
+import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { assertExecutionProfile, deriveExecutionProfile, normalizeSemanticProfile } from "#work/execution-profile";
+import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { requireApprover } from "#governance/owner-profile";
 
@@ -280,6 +280,8 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
     write_set: normalizePaths(writeSet, "write_set") };
   const preview = await previewInitiativeUnit(root, initiativeId, shape, placement);
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
+  const baseline = testsWithoutChange(item, initiativeId, [...(await unitLocations(root)).values()]);
+  if (baseline) definition.advisory.push(baseline);
   // --dry-run: todo lo anterior ya se validó, ubicación y numeración incluidas
   // (sobre una copia del árbol); lo que queda es escribir.
   if (dryRun) {
@@ -319,6 +321,31 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
  * dependencias— sin autoridad, ubicación ni escritura, que son de `work:add`.
  * Devuelve también `build`, para rehacerla con otra referencia.
  */
+/**
+ * Pruebas de algo que ninguna unit va a cambiar (#75).
+ *
+ * En una initiative de rediseño de UI, el planner creó dos units de línea base
+ * con 124 tests sobre utils que estaban en los `forbidden_paths` de todas las
+ * siguientes: horas de develop, audit y debug para proteger código que nada iba
+ * a tocar. La prueba se dimensiona por la superficie de cambio. Una unit de
+ * código que sólo escribe pruebas se justifica por lo que prueba: si ninguna otra
+ * unit abierta de su initiative escribe nada de lo que lee (fuera de las propias
+ * pruebas), se avisa. No bloquea: el planner puede saber algo que el plan todavía
+ * no dice, y `work:review` lo vuelve a mirar con el plan completo.
+ */
+export function testsWithoutChange(item, initiativeId, locations) {
+  const writes = item.write_set ?? [];
+  if (item.kind !== "code" || !writes.length || !writes.every(isTestPath)) return null;
+  const subjects = [...new Set([...(item.read_set ?? []), ...(item.code_unit?.scope?.read_paths ?? [])])].filter((path) => !isTestPath(path));
+  if (!subjects.length) return null;
+  const changing = locations.filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id && entry.item.status !== "DONE")
+    .flatMap((entry) => (entry.item.write_set ?? []).filter((path) => !isTestPath(path)));
+  if (subjects.some((subject) => changing.some((write) => pathsOverlap(subject, write)))) return null;
+  return `sólo escribe pruebas, y ninguna otra unit abierta de ${initiativeId} escribe lo que prueban (${subjects.join(", ")}): `
+    + "una línea base de código que no va a cambiar no protege ningún cambio. Prueba sólo lo que un write_set del plan toca, "
+    + "o justifica en el execution_profile por qué hace falta";
+}
+
 export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [],
   kind, codeUnit, deliverable = null, executionProfile }, ref) {
@@ -710,6 +737,8 @@ export async function reviewWorkItems(project = ".") {
   for (const item of items) {
     const review = addOversizeSignals(reviewUnitDefinition(item), item);
     const initiative = locations.get(item.id)?.initiative_id;
+    const baseline = item.status === "DONE" ? null : testsWithoutChange(item, initiative, [...locations.values()]);
+    if (baseline) review.advisory.push(baseline);
     const missing = initiativeReport.unregistered.includes(initiative);
     // La ubicacion viaja en cada fila y en un contador propio, pero NO se
     // mezcla con `advisory`: ese contador mide la definicion de la unit y

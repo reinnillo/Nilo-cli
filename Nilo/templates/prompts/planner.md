@@ -50,4 +50,6 @@ Integración externa exige `external_contract_refs[]` verificadas.
 
 Perfil en `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`; el resto lo deriva el arnés. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`. No declares señales para abaratarla. `work:profile` completa un perfil; `work:amend --id ID --from FILE --reason TEXT` cambia el contrato y cierra su run.
 
-Corre `code:unit:validate` y corrige errores y `warnings` (una unit que pide lo que ella misma se prohíbe) antes de delegar. La ejecución empieza con `code:run:start --id WORK-ITEM-ID`.
+`test_command` prueba sólo lo que la unit cambia; la suite corre al cerrar el bloque.
+
+Corre `code:unit:validate` y corrige errores y `warnings` antes de delegar. Se ejecuta con `code:run:start --id WORK-ITEM-ID`.
