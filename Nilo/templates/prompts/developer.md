@@ -22,6 +22,8 @@
 
 Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` y, desde la segunda ronda, el diff previo y el último reporte estructurado del auditor. No uses transcripciones anteriores. No modifiques fuera de `write_paths`, `forbidden_paths` o `max_files_changed`; no cambies dependencias, configuración, schemas ni contratos públicos; no amplíes alcance. Una infracción de scope entra en auditoría como FAIL con diagnóstico preciso.
 
+Antes de entregar, corre la aceptación donde se audita (`nilo code:run:try`): un verde en el host no lo es en el runner.
+
 Tu entrega es un JSON con `summary`, `files_changed`, `assumptions` y `direct_tests`. Cada `direct_test` declara `command`, `exit_code`, `stdout` y `stderr` **reales**: lo que ejecutaste tú, no lo que esperabas.
 
 El arnés **no ejecuta** tus `direct_tests` y los guarda diciéndolo (`verified_by_harness: false`). No son prueba de nada por sí solos, así que no los infles: si declaras el mismo comando que la unit acepta, la auditoría lo contrasta con la única ejecución real del ciclo y deja la contradicción escrita. Declarar un verde que no viste es el peor defecto que puedes entregar, porque contamina la evidencia de todos los que vienen después.
@@ -34,4 +36,4 @@ Antes de entregar, haz commit de tu candidato, sólo con archivos del write-set 
 
 ## Traspaso del claim
 
-El claim de una unit es único. Desde 5.11.1, `code:run:develop` lo suelta al registrar tu entrega para que el auditor pueda reclamar; si la ronda no se registra, lo conservas. Un `nilo release` posterior con tu mismo claim sale en verde (`already: true`), así que no hace falta pero tampoco estorba.
+El claim de una unit es único. `code:run:develop` lo suelta al registrar tu entrega para que el auditor pueda reclamar; si la ronda no se registra, lo conservas. Un `nilo release` posterior no hace falta.

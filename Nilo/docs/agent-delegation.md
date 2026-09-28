@@ -45,7 +45,13 @@ una categoría explícita seleccionan Terra. Los dos contratos usan esfuerzo
    sesión declara subagentes por defecto; `--without-subagents` lo niega cuando
    el runtime no expone `Agent`/`spawn_agent`. `generic` sólo los declara con
    `--supports-subagents`.
-2. Crea la delegación con `nilo delegation:add`.
+2. Crea la delegación con `nilo delegation:add`. La sesión trabaja una
+   initiative: la de su unit (`--work-item-id`) o su `--planning-context`, y
+   desde ella se delega cualquier unit de esa initiative. Una unit de otra
+   initiative se rechaza con `DELEGATION-OUTSIDE-SESSION`, que dice qué sesión
+   abrir. `next` toma como foco la initiative de la última sesión del
+   orchestrator: primero sus units, y sólo sin nada elegible en ella, las demás
+   (`active.focus.outside`).
 3. La respuesta incluye `role_profile`, `launch_contract` y `launch_prompt`. El
    contrato declara el modelo, el esfuerzo, el launcher y los argumentos que
    deben usarse para crear el subagente; `launch_prompt` es su instrucción
@@ -250,6 +256,19 @@ proyección de sólo lectura. `index.json` y `snapshot.json` van marcados como
 vistas derivadas y el gate de escritura (`next --write-path`) pregunta antes de
 permitir editarlas.
 
+El claim de planificación es el cerrojo de su initiative: `work:add`,
+`work:place`, `work:amend`, `work:risk`, `work:profile` y `work:plan:write` sólo
+escriben la initiative que cubren el claim y la delegación del planner. La de una
+unit sale de su ubicación, y en los comandos de una unit `--planning-context` es
+opcional. Si se declara otro, se rechaza con `PLANNING-AUTHORITY-CONTEXT-MISMATCH`.
+`work:place` entre initiatives necesita la de destino: la de origen sólo pierde la
+unit.
+
+El gate de escritura juzga contra todos los claims vivos: autoriza lo que cubre el
+write-set de cualquier unit reclamada. Si la ruta es de una unit delegada que nadie
+reclamó, responde `deny` con el `nilo claim` exacto para el subagente, porque sólo
+él lo puede arreglar. Fuera de todo write-set, pregunta al propietario.
+
 ## Taxonomía de fallos de auditoría
 
 Cada auditoría FAIL o BLOCKED de `code:run:audit` guarda en
@@ -261,7 +280,7 @@ explica.
 |---|---|---|
 | `INFRASTRUCTURE` | derivada | la salida del comando identifica infraestructura o binding de forma inequívoca (produce BLOCKED) |
 | `LOCAL_IMPLEMENTATION` | derivada o auditor | fallo funcional o diff fuera del write-set corregible dentro del alcance |
-| `REPEATED_FAILURE` | derivada | el mismo check con el mismo observado ya falló en una auditoría anterior de la unit |
+| `REPEATED_FAILURE` | derivada | el mismo check con el mismo observado ya falló en una auditoría anterior de la unit; cuando el fallo lo escribe el arnés (el comando de aceptación en rojo con los checks aprobados), su observado lleva el exit code y la cola de la salida, así que otra causa del mismo comando no es repetición |
 | `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, `ARCHITECTURAL_CONFLICT` | auditor | el arnés no puede leerlo del código; se declara con `failure_class` en el check FAIL |
 
 Precedencia: infraestructura medida, clase semántica declarada, repetición

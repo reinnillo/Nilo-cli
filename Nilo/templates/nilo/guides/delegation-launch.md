@@ -20,5 +20,8 @@
   `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
   su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el
   objetivo. No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
+  Si escribe sin reclamar, el gate le rechaza la edición con el `nilo claim` exacto.
+- La sesión delega cualquier unit de su initiative; para otra initiative, abre su sesión
+  (`DELEGATION-OUTSIDE-SESSION` trae el comando).
 - Las delegaciones del planner cuelgan de un `planning-context`: complétalas tú con `nilo delegation:complete`
   cuando entregue su plan; `close --apply` sólo cierra las de la unit.
