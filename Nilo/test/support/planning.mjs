@@ -262,7 +262,7 @@ export async function writeAuthorizedWorkPlan(input) {
 }
 
 export async function correctAuthorizedWorkItemRisk(input) {
-  const context = input.planningContext ?? "UNASSIGNED";
+  const context = input.planningContext ?? (await getWorkItem(input.project, input.id)).initiative_id;
   return withAuthority(input.project, context, (identity) => correctWorkItemRisk({ ...input, ...identity, planningContext: context }));
 }
 

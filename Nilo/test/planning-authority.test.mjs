@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { startAgentSession, createDelegation, completeDelegation } from "#agents/agents";
 import { claimPlanningContext } from "#work/claims";
-import { addWorkItem } from "#work/work-items";
+import { addWorkItem, placeWorkItem, updateWorkItem } from "#work/work-items";
+import { amendWorkContract } from "#work/contract-amendment";
 import { writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 
@@ -67,6 +68,62 @@ for (const [nombre, ligar] of [["sole-open-unit", {}], ["explícita", { workItem
     /Delegación fuera de la unit de sesión/, "la sesión sigue sin delegar trabajo de otra unit");
   });
 }
+
+// 7.1.0: el claim de planificación es el cerrojo de su initiative. La puerta
+// comparaba el contexto que declaraba quien escribía, no lo que escribía: con el
+// claim de init-a se enmendaba, reubicaba o creaba en init-b, y `updateWorkItem`
+// tomaba por defecto un campo que la unit no tiene (`item.initiative_id`).
+async function otherPlanner(root, context, agentId) {
+  const sessionId = `planning-${context}`;
+  await startAgentSession({ project: root, provider: "codex", sessionId, supportsSubagents: true });
+  const delegation = await createDelegation({ project: root, sessionId, planningContext: context, role: "planner", agentId,
+    objective: `Planificar la iniciativa ${context} con units verificables`, skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+  const claim = await claimPlanningContext({ project: root, planningContext: context, owner: agentId });
+  return { agentId, claimId: claim.claim_id, delegationId: delegation.delegation_id };
+}
+
+const treeOf = async (root, id) => JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", id, "initiative.json"), "utf8"));
+const bare = ({ $schema, schema_version: version, ...tree }) => tree;
+
+test("una escritura de planificación sólo toca la initiative que cubre el claim", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const own = await addWorkItem(unit(data));
+  const b = await otherPlanner(data.root, "init-b", "planner-2");
+  const foreign = await addWorkItem(unit(data, { initiativeId: "init-b", ...b, planningContext: undefined }));
+  const a = identity(data, { planningContext: undefined });
+  const declaringA = identity(data);
+  const mismatch = /PLANNING-AUTHORITY-(CLAIM-)?CONTEXT-MISMATCH/;
+  const writes = {
+    "updateWorkItem": (who) => updateWorkItem(data.root, foreign.id, { goal: "Otro objetivo verificable de init-b" }, who),
+    "work:amend": (who) => amendWorkContract({ project: data.root, id: foreign.id, contract: { goal: "Otro objetivo verificable de init-b" },
+      reason: "Cambio de objetivo desde otra initiative", ...who }),
+    "work:place": (who) => placeWorkItem({ project: data.root, id: foreign.id, initiativeId: "init-b", phase: "P-000", session: "S-000", block: "B-000", apply: true, ...who }),
+    "work:add": (who) => addWorkItem(unit(data, { initiativeId: "init-b", phase: "P-000", session: "S-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined,
+      phaseDeliverable: undefined, phaseExitCriteria: undefined, sessionTitle: undefined, sessionGoal: undefined, blockTitle: undefined, blockScope: undefined, ...who })),
+    "work:plan:write (cambia init-b)": async (who) => writeWorkPlan({ project: data.root, ...who, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [bare(await treeOf(data.root, "init-a")),
+      { ...bare(await treeOf(data.root, "init-b")), title: "Iniciativa B renombrada" }] } }),
+    "work:plan:write (retira init-b)": async (who) => writeWorkPlan({ project: data.root, ...who, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [bare(await treeOf(data.root, "init-a"))] } }),
+  };
+  for (const [name, write] of Object.entries(writes)) {
+    await assert.rejects(write(a), mismatch, `${name} sin contexto declarado`);
+    await assert.rejects(write(declaringA), mismatch, `${name} declarando init-a`);
+  }
+  // El defecto original: sin contexto declarado, updateWorkItem no tenía de dónde sacarlo.
+  const updated = await updateWorkItem(data.root, own.id, { goal: "Objetivo verificable de init-a, reescrito" }, a);
+  assert.equal(updated.goal, "Objetivo verificable de init-a, reescrito");
+  const amended = await amendWorkContract({ project: data.root, id: own.id, contract: { goal: "Objetivo verificable de init-a, enmendado" },
+    reason: "Enmienda dentro de su initiative", ...a });
+  assert.equal(amended.item.goal, "Objetivo verificable de init-a, enmendado");
+  // Un plan que trae init-b sin cambios no la toca.
+  const plan = await writeWorkPlan({ project: data.root, ...a, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ ...bare(await treeOf(data.root, "init-a")), title: "Iniciativa A renombrada" },
+    bare(await treeOf(data.root, "init-b"))] } });
+  assert.deepEqual(plan.initiatives.map((entry) => entry.title), ["Iniciativa A renombrada", bare(await treeOf(data.root, "init-b")).title]);
+  // La identidad se rechaza antes de leer la unit: no se puede sondear si existe.
+  await assert.rejects(updateWorkItem(data.root, own.id, { goal: "Objetivo que nadie autorizó escribir" }, { ...a, agentId: "intruso" }),
+    /PLANNING-AUTHORITY-CLAIM-IDENTITY-MISMATCH/);
+  await assert.rejects(amendWorkContract({ project: data.root, id: "init-a/U-999", contract: { goal: "Objetivo de una unit inexistente" },
+    reason: "Sondeo de una unit que no existe", ...a, agentId: "intruso" }), /PLANNING-AUTHORITY-CLAIM-IDENTITY-MISMATCH/);
+});
 
 // Un claim de planificación no apunta a una unit (`work_item_id: null`): validate
 // lo trataba como un claim huérfano y fallaba con `claim-work-item: null`.

@@ -509,18 +509,29 @@ export async function readWorkPlan(project = ".") {
 
 export async function writeWorkPlan({ project = ".", plan, agentId, claimId, delegationId, planningContext }) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: null });
   // Nilo numera los nodos nuevos y rechaza un id que no asignó (7.0.0).
   const numbered = { ...assertObject(plan, "work-plan"), initiatives: [] };
-  for (const initiative of Array.isArray(plan.initiatives) ? plan.initiatives : []) {
-    assertObject(initiative, "work-plan.initiative");
-    // Escribir el árbol es reestructurarlo: el que se escribe ya cumple el estándar.
-    if (isMarkedForRestructure(initiative)) {
-      throw new Error(`WORK-PLAN-RESTRUCTURE-MARK: ${initiative.id} se escribe reestructurado; quita ${RESTRUCTURE_MARK} y declara el tipo de cada fase`);
+  // Lo que toca la escritura: los árboles nuevos o cambiados, y los que el plan
+  // deja fuera del índice. Uno idéntico al vigente no se toca aunque viaje en el plan.
+  const touched = async () => {
+    const changed = [];
+    for (const initiative of Array.isArray(plan.initiatives) ? plan.initiatives : []) {
+      assertObject(initiative, "work-plan.initiative");
+      // Escribir el árbol es reestructurarlo: el que se escribe ya cumple el estándar.
+      if (isMarkedForRestructure(initiative)) {
+        throw new Error(`WORK-PLAN-RESTRUCTURE-MARK: ${initiative.id} se escribe reestructurado; quita ${RESTRUCTURE_MARK} y declara el tipo de cada fase`);
+      }
+      const current = await readFile(join(paths.work, "queue", String(initiative.id), "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
+      const tree = numberInitiativeTree(initiative, current, await readArchivedTree(root, initiative.id));
+      numbered.initiatives.push(tree);
+      const { $schema, schema_version: version, ...stored } = current ?? {};
+      if (!current || canonicalJson(stored) !== canonicalJson(tree)) changed.push(tree.id);
     }
-    const current =await readFile(join(paths.work, "queue", String(initiative.id), "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
-    numbered.initiatives.push(numberInitiativeTree(initiative, current, await readArchivedTree(root, initiative.id)));
-  }
+    const kept = new Set(numbered.initiatives.map((initiative) => initiative.id));
+    const indexed = (await exists(paths.workPlan)) ? JSON.parse(await readFile(paths.workPlan, "utf8")).initiatives ?? [] : [];
+    return [...changed, ...indexed.filter((id) => !kept.has(id))];
+  };
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: touched });
   const normalized = validateWorkPlan(numbered, await listWorkItems(root));
   const locations = await unitLocations(root);
   for (const row of rows(normalized)) {

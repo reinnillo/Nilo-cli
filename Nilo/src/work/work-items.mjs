@@ -245,14 +245,14 @@ export function validateWorkItem(value) {
 export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
-  agentId, claimId, delegationId, planningContext = initiativeId }) {
+  agentId, claimId, delegationId, planningContext }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (!(await exists(paths.config))) throw new Error("Nilo no esta instalado");
   // La autoridad va primero, siempre. Quien no puede planificar no tiene por
   // que enterarse de si su ubicacion era valida: el rechazo por autoridad es
   // cerrado y no se puede sondear con peticiones bien formadas.
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: null });
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiativeId] });
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
   // elegido por el planner repetiría números y no diría el nivel.
   if (id !== undefined && id !== null) throw new Error(`WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit (${initiativeId ?? "INITIATIVE"}/U-000); quita --id`);
@@ -565,8 +565,7 @@ export function workAddSpecError(errors, source) {
 export async function addWorkItemFromSpec({ project = ".", spec, source = "--from", codeUnit, dryRun = false, agentId, claimId, delegationId, planningContext } = {}) {
   const { errors, options } = await reviewWorkAddSpec({ project, spec, codeUnit });
   if (errors.length) throw workAddSpecError(errors, source);
-  return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId,
-    planningContext: planningContext ?? options.initiativeId });
+  return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId, planningContext });
 }
 
 /**
@@ -584,14 +583,15 @@ export async function addWorkItemFromSpec({ project = ".", spec, source = "--fro
  */
 export async function placeWorkItem({ project = ".", id, initiativeId, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle,
   sessionGoal, block, blockTitle, blockScope,
-  apply = false, agentId, claimId, delegationId, planningContext = initiativeId }) {
+  apply = false, agentId, claimId, delegationId, planningContext }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   const placement = normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
   if (!placement) throw new Error(`UNIT-PLACEMENT-REQUIRED: work:place exige, por nivel, el número de un nodo existente o uno nuevo: ${Object.values(NODE_FLAGS_BY_LEVEL).join(" ")}`);
   if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: work:place exige --initiative");
   const current = await getWorkItem(root, id);
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id });
+  // Reubicar toca el árbol de destino; el de origen sólo pierde la unit.
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id, touches: [initiativeId] });
   const from = current.initiative_id;
   // Una referencia `<initiative>/U-000` lleva su initiative dentro: moverla a
   // otra dejaría una clave de runtime que dice una initiative y vive en otra.
@@ -676,7 +676,7 @@ export async function updateWorkItem(root, id, patch, authority = null) {
   const { path, item, initiative_id: initiativeId } = await getWorkItem(root, id);
   const update = withDerivedProfile(item, patch);
   if (Object.keys(update).some((key) => PLANNING_FIELDS.has(key))) {
-    await requirePlanningAuthority(root, { ...authority, unitId: item.id, planningContext: authority?.planningContext ?? item.initiative_id });
+    await requirePlanningAuthority(root, { ...authority, unitId: item.id });
   }
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
   if (TREE_FIELDS.some((field) => field in update)) await assertTreeAdmits(root, initiativeId, next);

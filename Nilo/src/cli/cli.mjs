@@ -244,10 +244,10 @@ Uso:
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
   nilo project:explore [--project PATH] [--record]
-  nilo work:profile --id ID --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+  nilo work:profile --id ID --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
     Declara el perfil de ejecucion de una unit de codigo existente (las anteriores a 5.5.0 se enrutan a control hasta entonces).
-  nilo work:risk --id ID --risk LEVEL [--corrected-by OWNER] --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
-  nilo work:amend --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
+  nilo work:risk --id ID --risk LEVEL [--corrected-by OWNER] --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
+  nilo work:amend --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
     Sustituye el contrato de una unit existente y deja constancia en contract_amendments. FILE trae, en kind=code, {"code_unit": ...}
     (objeto o ruta; alcance, aceptación y tests se derivan de él) y, en kind=general, read_set, write_set, acceptance o tests; goal en ambos.
     Si el run de la unit está abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
