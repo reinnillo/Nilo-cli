@@ -1,5 +1,79 @@
 # Notas de release
 
+## 7.0.0
+
+El plan de trabajo tiene un estándar que el código hace cumplir. Los nombres son
+de Nilo, cada fase admite un solo tipo de trabajo y el árbol tiene tope. La
+statusline dice quién trabaja, dónde y cuánto consume. Es una major: cambian
+los flags de `work:add` y `work:plan:write`, el formato de las referencias, los
+schemas del árbol y el orden en que `next` elige.
+
+- **Sólo la initiative lleva nombre.** Una initiative nueva se nombra con un
+  slug que dice qué es (`creacion-componente-btnSubmint`), único entre activas y
+  archivadas sin distinguir mayúsculas. Nilo numera lo demás por initiative
+  desde `000`, secuencial en toda la initiative y sin reutilizar un número:
+  `P-000/S-001/B-009/U-000`. La referencia de una unit nueva es
+  `<initiative>/U-000`, y es la que reciben `claim`, `code:run:*`, `close` y el
+  resto. `work:add` ya no acepta `--id`; `work:add` y `work:plan:write` rechazan
+  un número que Nilo no asignó. Desaparecen los ids de relleno, el árbol de
+  arranque y la rama de recuperación: una unit fuera de todo árbol bloquea
+  `work:reconcile` con el comando que la ubica.
+- **Cada fase admite un solo tipo de trabajo.** `analisis`, `diseno`,
+  `desarrollo`, `verificacion` y `entrega`, cada una con los roles, el `kind` y
+  el `deliverable` que admite. Sólo `desarrollo` admite `kind: "code"`, así que
+  una fase de diseño no puede tener edición de código. Una unit que su fase no
+  admite falla con `PHASE-KIND-MISMATCH`, que nombra la fase donde cabe o cómo
+  abrirla. Una unit general declara un rol que su fase admita, y `work:add` exige
+  `kind` también fuera del CLI.
+- **Cada nivel declara lo suyo y tiene tope.** Una fase nueva declara su tipo, lo
+  que produce y cuándo termina (`--phase-kind`, `--phase-deliverable`,
+  `--phase-exit-criteria`). Una sesión declara su objetivo (`--session-goal`) y
+  un bloque las rutas que cubre (`--block-scope`, repetible); toda unit del
+  bloque escribe dentro. En `--from` son campos del nodo nuevo. Topes: 4 units
+  por bloque, 3 bloques por sesión, 4 sesiones por fase. Un árbol de 1·1·1·1 es
+  válido.
+- **Un solo validador del árbol.** `work:add`, `work:place`, `work:amend` (al
+  cambiar rol, `kind`, `deliverable` o `write_set`), `work:plan:write`,
+  `work:reconcile` y toda lectura del plan usan el mismo validador. Devuelve
+  todos los incumplimientos a la vez, así que el mismo árbol da la misma lista en
+  todos, y nada se escribe si no cumple.
+- **`next` trabaja en orden del árbol.** Primero la initiative por su id y,
+  dentro, fase, sesión, bloque y unit por su número. Antes elegía por id de unit.
+  `next.active` lleva además la posición (`placement`), el tamaño de la
+  initiative (`initiative_size`) y con quién está (`actor_role`).
+- **Statusline de dos líneas.** La primera dice quién tiene el trabajo (los
+  subagentes vivos, agrupados, o el rol de `next`), la initiative y la ruta de la
+  unit. La segunda, la barra de contexto (llena en el umbral del relevo), los
+  tokens consumidos por la sesión y sus subagentes, la caché, los límites de 5 h
+  y 7 d y el estado del relevo. Lo que no llega se omite. Respeta `NO_COLOR` y
+  `COLUMNS`, y se repinta cada 5 s para seguir a los subagentes en background.
+  Un hook nuevo en `SubagentStart` mantiene el registro de subagentes vivos.
+
+### Migración
+
+`nilo upgrade --apply` lleva los árboles de 6.x al estándar, con backup y
+rollback como siempre:
+
+- **Renumera** fases, sesiones y bloques de cada initiative, activa y archivada,
+  en orden del árbol y desde `000`, y numera sus nodos de unit (`U-###`). La tabla
+  vieja → nueva va en `tree_renumbering`, en el plan y en el resultado.
+- **Conserva** el id de cada unit (`work_item_id`) y de cada initiative. Están en
+  grants firmados, waivers, findings y recibos encadenados, y el upgrade no
+  reescribe ninguna evidencia: todo sigue verificando.
+- **Marca** para reestructurar cada árbol cuyas fases no tienen tipo, porque el
+  tipo no se puede adivinar: esas fases quedan `kind: null` y el árbol lleva
+  `restructure_required`.
+
+Con un árbol marcado, sus units se siguen trabajando, pero no admite units
+nuevas ni reubicaciones. `next` lo lista en `restructure` con lo que le falta,
+y el planner lo reescribe entero con `work:plan:write`, con cada fase tipada y
+sin la marca. Una unit legada sin `kind` o sin rol no cabe en ninguna fase
+tipada: termínala en el árbol legado o abre el trabajo nuevo en otra initiative.
+Al terminar, el archivo la saca del árbol activo.
+
+Los agentes con prompts viejos reciben el rechazo con la forma exacta del
+comando nuevo.
+
 ## 6.0.2
 
 Un `.Nilo` que no está en la raíz de su repositorio Git ya no mide el candidato
