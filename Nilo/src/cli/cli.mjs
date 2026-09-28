@@ -57,7 +57,7 @@ import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
-import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, reopenCodeRun, startCodeRun } from "#execution/code-run";
+import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, reopenCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { provisionPostgres, releasePostgres } from "#execution/postgres-service";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
@@ -457,6 +457,9 @@ Uso:
     posicion en el arbol, units relacionadas y rutas candidatas con sus dependientes; architect, stack,
     contratos externos y modulos afectados. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
+  nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
+    Corre acceptance.test_command en el runner de la auditoria, con el claim del developer y en su ronda
+    abierta: exit code, cola de la salida y diagnosticos del runner. No registra la ronda ni certifica.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
   nilo code:run:reopen --id ID --agent-id ID --claim-id ID --reason TEXT
@@ -1642,6 +1645,12 @@ export async function runCli(args) {
 
   if (command === "brief") {
     printJson(await roleBrief({ project: options.project, role: options.role, id: options.id, budget: options.budget }));
+    return;
+  }
+
+  if (command === "code:run:try") {
+    printJson(await tryAcceptance({ project: options.project, id: options.id, agentId: options.agentId,
+      claimId: options.claimId, delegationId: options.delegationId }));
     return;
   }
 

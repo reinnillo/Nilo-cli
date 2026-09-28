@@ -15,7 +15,7 @@ import { readHistory, recordHistory } from "#work/history";
 import { auditorCertificationWindow } from "#work/certification";
 import {
   DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
-  recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun,
+  recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun, tryAcceptance,
   completionLeavesNoCertification, reopenCodeRun, uncertifiableCompletion,
 } from "#execution/code-run";
 import { approveExecutionProposal, approveQualityExecution, createExecutionProposal } from "#execution/execution";
@@ -2887,6 +2887,41 @@ async function entregaCommiteada(data, files = ["src/feature1.mjs"]) {
   gitEn(data.root, ["add", ...files]); gitEn(data.root, ["commit", "-m", "candidato"]);
   return documento;
 }
+
+// #78: el developer verificaba en el host (Node 22) y el auditor certificaba en la
+// imagen del runner (Node 20). code:run:try le da la ejecución de la auditoría.
+test("code:run:try corre la aceptación en el runner de la auditoría sin tocar el run", async (t) => {
+  const data = await fixture("probar-aceptacion"); t.after(data.cleanup);
+  const { runnerOptions, calls } = await habilitarRunnerFalso(data.root);
+  const documento = await startPersistedCodeRun({ project: data.root });
+  const id = documento.unit_id;
+  const actor = await actorBinding(data.root, id, "dev-1", "developer");
+  const claimPath = join(harnessPaths(data.root).claims, `${id}.json`);
+  await writeFile(claimPath, JSON.stringify({ ...JSON.parse(await readFile(claimPath, "utf8")), write_set: unidad().scope.write_paths }), "utf8");
+  const antes = await readFile(join(harnessPaths(data.root).codeRuns, `${id}.json`), "utf8");
+
+  const verde = await tryAcceptance({ project: data.root, id, agentId: "dev-1", ...actor, runnerOptions });
+  assert.deepEqual([verde.exit_code, verde.runner, verde.round], [0, "docker", 1]);
+  assert.deepEqual(verde.runner_diagnostics, []);
+  assert.equal(calls.filter((args) => args[0] === "run").length, 1, "la aceptación corrió en el runner");
+  assert.equal(await readFile(join(harnessPaths(data.root).codeRuns, `${id}.json`), "utf8"), antes, "el run no cambia");
+
+  // Lo que la auditoría diagnosticaría del runner, lo ve el developer antes de entregar.
+  const soloLectura = { invoke: async (executable, args) => {
+    const now = new Date().toISOString();
+    return args[0] === "image" ? { exit_code: 0, stdout: `sha256:${DIGEST_FALSO}\n`, stderr: "", started_at: now, finished_at: now }
+      : { exit_code: 1, stdout: "", stderr: "Error: EROFS: read-only file system, open '/workspace/src/.cache/x'", started_at: now, finished_at: now };
+  } };
+  const rojo = await tryAcceptance({ project: data.root, id, agentId: "dev-1", ...actor, runnerOptions: soloLectura });
+  assert.equal(rojo.exit_code, 1);
+  assert.match(rojo.output_tail, /EROFS/);
+  assert.deepEqual(rojo.runner_diagnostics.map((entry) => entry.code), ["RUNNER-READ-ONLY-PATH"]);
+
+  // Sólo el developer de la ronda: ni otro agente ni otro rol.
+  await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "intruso", ...actor, runnerOptions }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
+  const auditor = await actorBinding(data.root, id, "aud-1", "auditor");
+  await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "aud-1", ...auditor, runnerOptions }), /CODE-RUN-ACTOR-/);
+});
 
 // 7.1.0: la suite `unit` registrada corría en la certificación de cada unit.
 // Ahora la corre la unit que cierra su bloque; las demás certifican con su aceptación.

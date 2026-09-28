@@ -449,6 +449,33 @@ export async function readCodeRunLog(project = ".", id) {
  * No cambia la entrega ni una ronda registrada: deja una transición auditable
  * que ata el run al claim y la delegación vivos del developer sustituto.
  */
+/**
+ * La aceptación, corrida donde se va a juzgar (#78).
+ *
+ * El developer verificaba en el host y el auditor certifica en la imagen del
+ * runner: con Node 22 en el host y 20 en la imagen, `jsdom@30` pasó en local y
+ * costó una ronda. \`code:run:try\` corre \`acceptance.test_command\` por el mismo
+ * carril que la auditoría (unit-policy, con el claim del developer) y devuelve lo
+ * que la auditoría vería: exit code, cola de la salida y los diagnósticos del
+ * runner. No registra ronda, no mueve el run ni certifica nada: la auditoría
+ * vuelve a ejecutar la aceptación por su cuenta.
+ */
+export async function tryAcceptance({ project = ".", id, agentId, claimId, delegationId, runCommand, runner, runnerOptions } = {}) {
+  const root = await resolveProject(project);
+  const { item } = await getWorkItem(root, id);
+  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
+  const document = await loadRun(root, id);
+  assertState(document, "DEVELOPING", "tryAcceptance");
+  const command = await runAcceptanceCommand({ root, workItemId: id, unit: document.unit, runCommand, claimId, owner: agentId, runner, runnerOptions });
+  const failed = command.exit_code !== 0;
+  return { schema_version: "1.0.0", work_item_id: id, round: document.round, command: command.command, exit_code: command.exit_code,
+    output_tail: tailOf(command.stderr) || tailOf(command.stdout) || null, duration_ms: command.duration_ms ?? null,
+    runner: command.enforcement?.runner ?? null, image: command.enforcement?.image ?? null,
+    runner_diagnostics: failed ? runnerDiagnostics(command, { writeSet: item.write_set }) : [],
+    mount_deficits: failed ? await runnerVisibilityDiagnostics(root, [item]) : [],
+    note: "no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación" };
+}
+
 export async function recoverCodeRun({ project = ".", id, agentId, claimId, delegationId, reason } = {}) {
   if (!usefulText(reason, 8)) throw new Error("CODE-RUN-RECOVERY-REASON-REQUIRED: explica por qué se reasigna la ronda");
   return mutateRun(project, id, async ({ root, paths, document, log }) => {
@@ -597,6 +624,8 @@ function renderPrompt(document, context) {
     "## Aceptación",
     ...unit.acceptance.checks.map((check) => `- ${check}`),
     `- Comando de aceptación: ${unit.acceptance.test_command}`,
+    // #78: el host no es el runner (otra versión de Node, otra imagen): verde en local no dice verde en la auditoría.
+    `- Antes de entregar, córrelo donde se audita: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
     "",
     "## Salida requerida",
     "Devuelve un JSON con estos campos, que `code:run:develop` valida uno por uno:",
