@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { updateWorkItem } from "#work/work-items";
+import { startAgentSession } from "#agents/agents";
+import { claimWorkItem } from "#work/claims";
 import { workTreeOrder } from "#work/work-plan";
 import { addAuthorizedWorkItem, placeAuthorizedWorkItem } from "./support/planning.mjs";
 import { checkedNextAction } from "./support/next-contract.mjs";
@@ -33,6 +35,9 @@ test("next trabaja en orden del árbol: P-000/…/U-001 antes que P-001/…/U-00
     sessionTitle: "Sesión posterior", blockTitle: "Bloque posterior", apply: true });
   await addAuthorizedWorkItem({ project: root, ...unit("beta", "otra initiative"), ...PHASE });
   assert.deepEqual([...(await workTreeOrder(root)).keys()], ["alfa/U-001", "alfa/U-000", "beta/U-000"]);
+  // Sin foco: las sesiones de planificación del fixture fijarían el de beta, la última planificada (#79).
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  await startAgentSession({ project: root, provider: "claude", sessionId: "sin-foco", supportsSubagents: true });
   assert.equal((await checkedNextAction({ project: root })).active.unit_id, second.id);
   // Terminada la de P-000, sigue la de P-001 y después la otra initiative.
   await updateWorkItem(root, second.id, { status: "DONE" });
@@ -70,4 +75,37 @@ test("sin árboles marcados next no añade restructure al payload", async (t) =>
   t.after(() => rm(parent, { recursive: true, force: true }));
   await addAuthorizedWorkItem({ project: root, ...unit("tipada", "trabajo normal"), ...PHASE });
   assert.equal("restructure" in (await checkedNextAction({ project: root })), false);
+});
+
+// #79: next ofrecía una unit de backlog de otra initiative, anterior en el árbol,
+// mientras la sesión del orchestrator trabajaba otra por orden del propietario.
+test("next prioriza la initiative de la última sesión del orchestrator y sólo sale de ella cuando no tiene nada elegible", async (t) => {
+  const { parent, root } = await fixture();
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const backlog = await addAuthorizedWorkItem({ project: root, ...unit("backlog", "un follow-up sin relación"), ...PHASE });
+  const marco = await addAuthorizedWorkItem({ project: root, ...unit("upg-gastos-marco", "la unit que pidió el propietario"), ...PHASE });
+  assert.deepEqual([...(await workTreeOrder(root)).keys()], [backlog.id, marco.id], "backlog va antes en el árbol");
+  // La sesión más reciente decide el foco; dos abiertas en el mismo milisegundo no se pueden ordenar.
+  const abrir = async (options) => { await new Promise((resolve) => { setTimeout(resolve, 5); });
+    return startAgentSession({ project: root, provider: "claude", supportsSubagents: true, ...options }); };
+
+  // Una sesión sin unit ni contexto no fija foco: orden del árbol.
+  await abrir({ sessionId: "sesion-libre" });
+  const libre = await checkedNextAction({ project: root });
+  assert.equal(libre.active.unit_id, backlog.id);
+  assert.equal(libre.active.focus, undefined);
+
+  await abrir({ sessionId: "sesion-marco", workItemId: marco.id });
+  const enFoco = await checkedNextAction({ project: root });
+  assert.equal(enFoco.active.unit_id, marco.id);
+  assert.deepEqual(enFoco.active.focus, { initiative_id: "upg-gastos-marco", session_id: "sesion-marco", outside: false });
+  // Un claim vivo fuera del foco no se lo lleva.
+  await claimWorkItem({ project: root, id: backlog.id, owner: "planner-otro", role: "planner", ttlSeconds: 300 });
+  assert.equal((await checkedNextAction({ project: root })).active.unit_id, marco.id);
+
+  // Sin nada elegible en el foco, sigue lo demás y lo dice.
+  await updateWorkItem(root, marco.id, { status: "DONE" });
+  const fuera = await checkedNextAction({ project: root });
+  assert.equal(fuera.active.unit_id, backlog.id);
+  assert.equal(fuera.active.focus.outside, true);
 });

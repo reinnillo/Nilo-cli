@@ -382,7 +382,7 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
 
   // Sin delegación de auditor, el claim no es del orchestrator: primero se delega (#61).
   const sinClaim = (await nextAction({ project: data.root })).next;
-  assert.match(sinClaim.command, /^nilo delegation:add --session-id SESSION --id UNIT-NEXT --role auditor --agent-id ID /);
+  assert.match(sinClaim.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id UNIT-NEXT --role auditor --agent-id ID /);
   assert.doesNotMatch(sinClaim.why, /venci/);
 
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "aud-1", role: "auditor", ttlSeconds: 900 });
@@ -398,7 +398,7 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
   const claimPath = join(harnessPaths(data.root).claims, "UNIT-NEXT.json");
   await writeFile(claimPath, JSON.stringify({ ...claim, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
   const vencido = (await nextAction({ project: data.root })).next;
-  assert.match(vencido.command, /^nilo delegation:add --session-id SESSION --id UNIT-NEXT --role auditor --agent-id aud-1 /);
+  assert.match(vencido.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id UNIT-NEXT --role auditor --agent-id aud-1 /);
   assert.match(vencido.why, /el claim del auditor aud-1 venció/);
 });
 
@@ -406,7 +406,7 @@ test("el claim de un rol delegado lo toma el subagente: next delega primero y de
   const data = await fixture("claim-delegado", { code: true }); t.after(data.cleanup);
   await startCodeRun({ project: data.root, workItemId: "UNIT-NEXT" });
   const sinDelegacion = (await nextAction({ project: data.root })).next;
-  assert.match(sinDelegacion.command, /^nilo delegation:add --session-id SESSION --id UNIT-NEXT --role developer --agent-id ID /);
+  assert.match(sinDelegacion.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id UNIT-NEXT --role developer --agent-id ID /);
   assert.equal(sinDelegacion.guide, "delegation-launch");
   assert.match(sinDelegacion.why, /DEVELOPING/, "conserva por qué toca este rol");
 

@@ -20,7 +20,8 @@ import { restructurePending, workTreeOrder } from "#work/work-plan";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
-import { listAgentSessions, listDelegations } from "#agents/agents";
+import { listAgentSessions, listDelegations, sessionInitiative } from "#agents/agents";
+import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { isValidationProposal } from "#quality/quality";
 import { planMatchesHead, readUnitPlan } from "#quality/plan-identity";
@@ -776,6 +777,14 @@ function actorRole(delegations, unitId, claim) {
   return open?.to_role ?? (claim && !claim.expired ? claim.role : null) ?? "orchestrator";
 }
 
+/** La initiative que trabaja la última sesión del orchestrator, o null si esa sesión no trabaja ninguna. */
+async function sessionFocus(root, sessions) {
+  const latest = sessions.filter((session) => session.default_role === "orchestrator")
+    .sort((left, right) => String(right.started_at ?? "").localeCompare(String(left.started_at ?? "")))[0];
+  const initiative = await sessionInitiative(root, latest);
+  return initiative ? { initiative_id: initiative, session_id: latest.session_id } : null;
+}
+
 async function knownAgents(root) {
   return { delegations: await listDelegations(root).catch(() => []), sessions: await listAgentSessions(root).catch(() => []) };
 }
@@ -787,7 +796,7 @@ async function knownAgents(root) {
  * delegación abierta, el paso nombra al subagente y el claim de su
  * launch_prompt; sin ella, lo que toca es delegar.
  */
-function delegatedClaim(step, { delegations, sessions }, unitId) {
+function delegatedClaim(step, { delegations, sessions, initiative = null }, unitId) {
   const [, owner, role] = step.command.match(/^nilo claim --id \S+ --owner (\S+) --role (\S+)/) ?? [];
   if (!DELEGATE_ROLE_IDS.includes(role)) return step;
   const named = owner === "OWNER" ? null : owner;
@@ -798,7 +807,9 @@ function delegatedClaim(step, { delegations, sessions }, unitId) {
       why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const orchestrators = sessions.filter((session) => session.default_role === "orchestrator");
+  // Una sesión de la initiative de la unit la puede delegar (#79).
   const session = orchestrators.find((entry) => entry.work_item_id === unitId)
+    ?? orchestrators.find((entry) => initiative && entry.initiative_id === initiative)
     ?? orchestrators.find((entry) => !entry.work_item_id && entry.planning_context === undefined);
   return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --id ${unitId} --role ${role} --agent-id ${named ?? "ID"} `
@@ -1040,10 +1051,17 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     (item.depends_on ?? []).filter((dependency) => byId.get(dependency)?.status === "BLOCKED")]).filter(([, dependencies]) => dependencies.length));
   const eligible = open.filter((item) => !blockedDependencies.has(item.id));
 
-  // La unit activa es la que alguien reclamó: es el único estado que dice en qué
-  // está trabajando esta sesión, y sobrevive a cualquier compactación.
-  const claimed = eligible.filter((item) => claims.some((claim) => claim.work_item_id === item.id));
-  const target = claimed[0] ?? eligible.find((item) => item.status !== "BLOCKED") ?? eligible[0] ?? null;
+  // El foco es la initiative que trabaja la última sesión del orchestrator (#79):
+  // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
+  // mientras la sesión trabajaba otra initiative. Dentro del foco, y después
+  // fuera de él, la unit activa es la que alguien reclamó: es el único estado que
+  // dice en qué se está trabajando, y sobrevive a cualquier compactación.
+  const agents = await knownAgents(root);
+  const focus = await sessionFocus(root, agents.sessions);
+  const initiativeOf = focus ? new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id])) : new Map();
+  const inFocus = (item) => Boolean(focus) && initiativeOf.get(item.id) === focus.initiative_id;
+  const choose = (pool) => pool.find((item) => claims.some((claim) => claim.work_item_id === item.id)) ?? pool.find((item) => item.status !== "BLOCKED") ?? null;
+  const target = choose(eligible.filter(inFocus)) ?? choose(eligible) ?? eligible[0] ?? null;
 
   const { blockers, isolation_verified } = await blockersFor(root, audited);
   const mountDeficits = await externalMountDiagnostics(root, audited);
@@ -1062,13 +1080,14 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
     if (qualityGap) blockers.push(qualityGap.blocker);
     const certification = [...AFTER_AUDITOR_PASS, "AWAITING_AUDIT"].includes(target.status) ? await certificationFor(root, target, run, history) : null;
-    const agents = await knownAgents(root);
-    const position = await unitPosition(root, (await getWorkItem(root, target.id)).initiative_id, target.id);
+    const targetInitiative = (await getWorkItem(root, target.id)).initiative_id;
+    const position = await unitPosition(root, targetInitiative, target.id);
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
       goal: target.goal, write_set: target.write_set ?? [], claim,
       // Dónde está, cuánto mide su initiative y quién la tiene ahora: lo que
       // pinta la statusline sin recalcular next.
       placement: position.placement, initiative_size: position.initiative_size, actor_role: actorRole(agents.delegations, target.id, claim),
+      ...(focus ? { focus: { ...focus, outside: !inFocus(target) } } : {}),
       awaiting_owner: target.awaiting_owner ?? null,
       execution_window: execution,
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
@@ -1108,7 +1127,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       blockers.push(unknown.blocker);
       step = unknown.step;
     }
-    step = withKnownValues(step, claim, agents, target.id);
+    step = withKnownValues(step, claim, { ...agents, initiative: targetInitiative }, target.id);
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,

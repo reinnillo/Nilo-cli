@@ -63,9 +63,17 @@ for (const [nombre, ligar] of [["sole-open-unit", {}], ["explícita", { workItem
       phase: "P-000", session: "S-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined, phaseDeliverable: undefined, phaseExitCriteria: undefined,
       sessionTitle: undefined, sessionGoal: undefined, blockTitle: undefined, blockScope: undefined }));
     assert.equal(second.id, "init-a/U-001");
-    await assert.rejects(createDelegation({ project: data.root, sessionId: session.session_id, id: second.id, role: "developer", agentId: "dev-1",
-      objective: "Implementar la unit destino del follow-up", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } }),
-    /Delegación fuera de la unit de sesión/, "la sesión sigue sin delegar trabajo de otra unit");
+    // 7.1.0 (#79): la sesión trabaja la initiative de su unit, no sólo esa unit. Otra
+    // unit de init-a se delega desde ella; una de otra initiative, no.
+    assert.equal(session.initiative_id, "init-a");
+    const misma = await createDelegation({ project: data.root, sessionId: session.session_id, id: second.id, role: "planner", agentId: "planner-3",
+      objective: "Trabajar la unit destino del follow-up", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
+    assert.equal(misma.work_item_id, second.id);
+    const b = await otherPlanner(data.root, "init-b", "planner-2");
+    const ajena = await addWorkItem(unit(data, { initiativeId: "init-b", ...b, planningContext: undefined }));
+    await assert.rejects(createDelegation({ project: data.root, sessionId: session.session_id, id: ajena.id, role: "planner", agentId: "planner-4",
+      objective: "Trabajar una unit de otra initiative", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } }),
+    /DELEGATION-OUTSIDE-SESSION: init-b\/U-000 es de init-b y la sesión .* trabaja init-a/);
   });
 }
 

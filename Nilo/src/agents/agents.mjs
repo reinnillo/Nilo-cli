@@ -65,6 +65,8 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   if (workItemId !== undefined && planningContext !== undefined) throw new Error("session no puede mezclar work-item-id y planning-context");
   const active = workItemId ? (await getWorkItem(root, workItemId)).item : planningContext !== undefined ? null : candidates.length === 1 ? candidates[0] : null;
   if (active && !candidates.some((item) => item.id === active.id)) throw new Error("La unit seleccionada no está abierta");
+  // La sesión trabaja una initiative (#79): la de su unit o su contexto de planificación.
+  const initiativeId = active ? (await getWorkItem(root, active.id)).initiative_id : planningContext ?? null;
   const claims = await listClaims(root);
   const config = await readHarnessConfig(root);
   const execution = await executionDoctor(root);
@@ -85,6 +87,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     knowledge_mode: discovery.config.mode,
     work_item_id: active?.id ?? null,
     ...(planningContext === undefined ? {} : { planning_context: planningContext }),
+    initiative_id: initiativeId,
     work_item_status: active?.status ?? null,
     risk: active?.risk ?? null,
     conflicts: claims.length,
@@ -129,6 +132,18 @@ function providerBlockers(provider, target) {
       + `--provider nombra la familia del runtime, no la superficie: ${PROVIDER_IDS.join(" y ")} valen en cualquier terminal, app o IDE `
       + "de su familia. Si tu runtime es uno de ellos, reabre la sesión con ese id; si no, declara --provider generic.",
     command: `nilo session:start --provider ${PROVIDER_IDS.join("|")} ${target}`.trim() }];
+}
+
+/**
+ * La initiative que trabaja una sesión (#79): la que guardó al abrirse, o, en una
+ * sesión anterior a 7.1.0, la de su unit o su contexto de planificación. Una
+ * sesión sin unit ni contexto no trabaja ninguna en concreto.
+ */
+export async function sessionInitiative(root, session) {
+  if (!session) return null;
+  if (session.initiative_id !== undefined) return session.initiative_id;
+  if (session.work_item_id) return (await getWorkItem(root, session.work_item_id).catch(() => null))?.initiative_id ?? null;
+  return session.planning_context ?? null;
 }
 
 export async function listAgentSessions(project = ".") {
@@ -252,9 +267,18 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session, { id, planningContext });
   if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
   const item = id === undefined ? null : (await getWorkItem(root, id)).item;
-  // La unit de sesión acota qué unit se delega. Planificar no es trabajo sobre
-  // otra unit: la unit destino de un follow-up la crea el planner (#67).
-  if (id !== undefined && session.work_item_id && session.work_item_id !== id) throw new Error("Delegación fuera de la unit de sesión");
+  // La initiative de la sesión acota qué unit se delega (#79): el propietario
+  // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir
+  // otra por cada unit. Planificar no es trabajo sobre otra unit: la unit destino
+  // de un follow-up la crea el planner (#67).
+  const scope = await sessionInitiative(root, session);
+  if (id !== undefined && scope) {
+    const { initiative_id: unitInitiative } = await getWorkItem(root, id);
+    if (unitInitiative !== scope) {
+      throw new Error(`DELEGATION-OUTSIDE-SESSION: ${id} es de ${unitInitiative} y la sesión ${sessionId} trabaja ${scope}; `
+        + `para delegarla, abre una sesión para esa initiative: nilo session:start --provider ${session.provider} --work-item-id ${id}`);
+    }
+  }
   // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
   // unit entrega y el riesgo que declara cambian qué hace falta para hacerla.
   const executionRoute = item ? resolveExecutionRoute(item) : null;
