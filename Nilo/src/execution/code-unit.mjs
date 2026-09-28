@@ -160,6 +160,24 @@ function normalizeGlob(glob) {
     .join("/");
 }
 
+function literalPrefix(path) {
+  const index = path.search(/[*?[]/);
+  return (index === -1 ? path : path.slice(0, index)).replace(/\/+$/, "");
+}
+
+/**
+ * ¿Pueden dos patrones de ruta nombrar el mismo fichero? Se compara su parte
+ * literal: si una contiene a la otra, se solapan, y un patrón sin parte literal
+ * (`**`) se solapa con todo. La usan los claims (dos write-sets no se pisan) y la
+ * revisión de una unit que sólo escribe pruebas (#75).
+ */
+export function pathsOverlap(left, right) {
+  const a = literalPrefix(left);
+  const b = literalPrefix(right);
+  if (!a || !b) return true;
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
 /**
  * Coincidencia de una ruta contra un patrón de alcance.
  *

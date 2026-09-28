@@ -11,26 +11,9 @@ import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit, unitHasC
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
+import { pathsOverlap } from "#execution/code-unit";
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
-
-function hasMagic(path) {
-  return /[*?[]/.test(path);
-}
-
-function staticPrefix(path) {
-  const index = path.search(/[*?[]/);
-  return (index === -1 ? path : path.slice(0, index)).replace(/\/+$/, "");
-}
-
-export function pathsOverlap(left, right) {
-  const a = staticPrefix(left);
-  const b = staticPrefix(right);
-  if (!a || !b) return true;
-  if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) return true;
-  if (!hasMagic(left) && !hasMagic(right)) return false;
-  return false;
-}
 
 function writeSetsOverlap(left, right) {
   return left.some((a) => right.some((b) => pathsOverlap(a, b)));
