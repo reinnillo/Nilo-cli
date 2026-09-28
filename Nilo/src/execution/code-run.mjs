@@ -1327,8 +1327,11 @@ async function certifyPass({ root, id, agentId, claimId, document, executionRunI
   }
   const reused = report.results.filter((result) => result.reused_from === "acceptance").map((result) => result.id);
   if (!report.ok) {
+    // La suite del bloque corre con su última unit: un rojo puede venir de cualquiera de ellas.
+    const regression = plan.plan.block_regression?.closes_block
+      ? `; incluye la regresión del bloque ${plan.plan.block_regression.block}, que cubre también ${plan.plan.block_regression.units.filter((unit) => unit !== id).join(", ")}` : "";
     return { ...pending("CERTIFICATION-QUALITY-RUN-FAILED", `la Quality Run ${runId} no terminó en verde: `
-      + report.results.filter((result) => !["PASS", "CACHED"].includes(result.result_status)).map((result) => `${result.id}=${result.result_status}`).join(", ")),
+      + report.results.filter((result) => !["PASS", "CACHED"].includes(result.result_status)).map((result) => `${result.id}=${result.result_status}`).join(", ") + regression),
       quality_plan: planPath, quality_run: report.path };
   }
   let receipt;

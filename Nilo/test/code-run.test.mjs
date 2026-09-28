@@ -2846,6 +2846,33 @@ async function entregaCommiteada(data, files = ["src/feature1.mjs"]) {
   return documento;
 }
 
+// 7.1.0: la suite `unit` registrada corría en la certificación de cada unit.
+// Ahora la corre la unit que cierra su bloque; las demás certifican con su aceptación.
+test("la certificación corre la suite unit sólo cuando ninguna otra unit del bloque sigue en desarrollo", async (t) => {
+  for (const [otra, ejecuciones] of [["READY", 1], ["AWAITING_ORCHESTRATOR", 2]]) {
+    const data = await fixture(`regresion-bloque-${otra.toLowerCase()}`); t.after(data.cleanup);
+    const { runnerOptions, calls } = await habilitarRunnerFalso(data.root);
+    const configPath = join(data.root, ".Nilo", "config.json");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    config.quality.validations = [{ id: "suite", category: "unit", scope: ".", command: "node --test" }];
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    const hermana = unidad({ id: "CODE-UNIT-HERMANA", title: "Anadir el formateador de rutas" });
+    await addAuthorizedWorkItem({ project: data.root, id: hermana.id, goal: "Desarrollar otra unit del mismo bloque", kind: "code", codeUnit: hermana,
+      risk: "medium", readSet: hermana.scope.read_paths, writeSet: hermana.scope.write_paths, acceptance: hermana.acceptance.checks,
+      tests: [hermana.acceptance.test_command], assignedRole: "developer" });
+    await updateWorkItem(data.root, hermana.id, { status: otra });
+    const documento = await entregaCommiteada(data);
+    const actor = await auditorConWriteSet(data.root, documento.unit_id);
+    const auditado = await rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor, checkResults: [aprobado()], runnerOptions });
+    const certificacion = auditado.rounds.at(-1).audit.certification;
+    assert.equal(certificacion.status, "CERTIFIED", `${otra}: ${JSON.stringify(certificacion)}`);
+    assert.equal(calls.filter((args) => args[0] === "run").length, ejecuciones, `${otra}: aceptación${ejecuciones > 1 ? " y suite" : " sola"}`);
+    const plan = JSON.parse(await readFile(join(data.root, certificacion.quality_plan), "utf8"));
+    assert.equal(plan.block_regression.closes_block, otra !== "READY", otra);
+    assert.equal(Boolean(plan.deferred_categories), otra === "READY", otra);
+  }
+});
+
 test("con runner aislado, un único code:run:audit certifica el PASS y la unit queda lista para cerrar", async (t) => {
   const data = await fixture("certifica-en-el-mismo-comando"); t.after(data.cleanup);
   const { runnerOptions, calls } = await habilitarRunnerFalso(data.root);

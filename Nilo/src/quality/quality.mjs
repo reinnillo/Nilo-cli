@@ -4,7 +4,9 @@ import { changedPaths, candidate, git, workingTreePaths } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
-import { pinningReceipt } from "#work/history";
+import { AFTER_AUDITOR_PASS, pinningReceipt } from "#work/history";
+import { readInitiativeTree } from "#work/unit-placement";
+import { unitLocations } from "#work/unit-storage";
 import { readHarnessConfig } from "#install/install";
 import { readTelemetry } from "#runtime/telemetry";
 import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, packageForPath, resolveScopePackage } from "#execution/workspace-graph";
@@ -371,12 +373,52 @@ export class QualityPlanError extends Error {
   }
 }
 
+/**
+ * Estados de una unit que ya entregó su trabajo a auditoría o la pasó: lo que
+ * cambió está en el candidato con que se certifica el resto de su bloque.
+ */
+const DELIVERED = new Set(["AWAITING_AUDIT", ...AFTER_AUDITOR_PASS, "DONE"]);
+
+/**
+ * La regresión del bloque (7.1.0).
+ *
+ * La suite `unit` del proyecto corría en la certificación de cada unit de
+ * código, cambiara lo que cambiara: la aceptación de la unit ya prueba lo suyo,
+ * y la suite, que busca regresiones en todo lo demás, se repetía unit tras unit.
+ * Ahora la corre una vez el bloque: la exige la certificación de una unit sólo
+ * si ninguna otra unit de su bloque sigue en desarrollo. Las demás la difieren
+ * y certifican con su aceptación.
+ *
+ * La regla no necesita lock: la última unit del bloque en llegar a auditoría ve
+ * a las demás entregadas y la corre, sobre un HEAD que ya tiene su trabajo. Dos
+ * que llegan a la vez se ven entregadas y la corren las dos: se puede repetir,
+ * nunca saltar. Una unit que vuelve a desarrollo tras un FAIL deja de contar
+ * como entregada, y su nueva entrega vuelve a decidir.
+ *
+ * Sólo difiere una unit de código, cuya aceptación corrió el auditor. Sin árbol,
+ * o sola en su bloque, no hay nada que diferir: no saber nunca relaja.
+ */
+async function blockRegression(root, initiativeId, item) {
+  if (item.kind !== "code" || !initiativeId) return null;
+  const found = await readInitiativeTree(root, initiativeId);
+  let at = null;
+  for (const phase of found?.tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
+    if ((block.units ?? []).some((unit) => unit.work_item_id === item.id)) at = { id: `${phase.id}/${session.id}/${block.id}`, block };
+  }
+  const units = (at?.block.units ?? []).map((unit) => unit.work_item_id).filter((unit) => typeof unit === "string");
+  if (units.length < 2) return null;
+  const locations = await unitLocations(root);
+  // Una unit archivada ya terminó; una que no está en ningún sitio no tiene trabajo que esperar.
+  const developing = units.filter((unit) => unit !== item.id && locations.has(unit) && !DELIVERED.has(locations.get(unit).item.status));
+  return { initiative_id: initiativeId, block: at.id, units, developing, closes_block: developing.length === 0 };
+}
+
 export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
   const root = await resolveProject(project);
   // El repositorio de gobierno conserva estado y autoridad; el de diff es una
   // entrada explícita y no se deduce del write_set.
   const diffRoot = diffProject ? await resolveProject(diffProject) : root;
-  const { item } = await getWorkItem(root, id);
+  const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
   if (!base) throw new QualityPlanError("QUALITY-PLAN-BASE-REQUIRED", "quality:plan requiere --base");
   let changes;
   try { changes = changedPaths(diffRoot, base, head); }
@@ -477,7 +519,17 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     const evidence = (await exists(evidencePath)) ? await readJson(evidencePath) : null;
     validation.reuse_candidate = reusableEvidence(evidence, identity.sha256);
   }
-  const categoryReasons = requiredQualityCategoryReasons(validationSurface, effectiveRisk, item.acceptance);
+  const regression = await blockRegression(root, initiativeId, item);
+  const allReasons = requiredQualityCategoryReasons(validationSurface, effectiveRisk, item.acceptance);
+  const deferredCategories = regression && !regression.closes_block && allReasons.some((entry) => entry.category === "unit")
+    ? [{ category: "unit", until: "block-close", block: regression.block, developing_units: regression.developing, covered_by: "acceptance" }] : [];
+  const deferred = new Set(deferredCategories.map((entry) => entry.category));
+  for (const validation of selected) {
+    if (validation.selection_bucket !== "required" || !deferred.has(validation.category)) continue;
+    Object.assign(validation, { selection_bucket: "recommended", trigger: "block-regression-deferred",
+      reason: `la suite ${validation.category} corre al cerrar el bloque ${regression.block}: siguen en desarrollo ${regression.developing.join(", ")}; esta unit certifica con su aceptación` });
+  }
+  const categoryReasons = allReasons.filter((entry) => !deferred.has(entry.category));
   const requiredCategories = [...new Set(categoryReasons.map((entry) => entry.category))].sort();
   // Una categoría obligatoria sólo deja de exigirse con la excepción firmada por
   // el propietario para este candidato (#57), falte su validación o no pueda
@@ -500,7 +552,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   const waivedCategories = waived.map((category) => ({ ...waivers.waived.get(category),
     validations: buckets.recommended.filter((entry) => entry.trigger === "owner-waiver" && entry.category === category).map((entry) => entry.id) }));
   const missingCategories = uncovered.filter((category) => !waivers.waived.has(category));
-  const ready = !missingCategories.length && (buckets.required.length || effectiveRisk === "docs");
+  const ready = !missingCategories.length && (buckets.required.length || effectiveRisk === "docs" || deferredCategories.length);
   const generatedAt = git(diffRoot, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
@@ -517,6 +569,9 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     required_categories: requiredCategories, missing_required_categories: missingCategories,
     // Sólo con excepciones: un plan sin ellas conserva sus bytes de siempre.
     ...(waivedCategories.length ? { waived_categories: waivedCategories } : {}),
+    // Sólo en un bloque de varias units: el plan de una unit sola no cambia.
+    ...(regression ? { block_regression: { block: regression.block, units: regression.units, closes_block: regression.closes_block } } : {}),
+    ...(deferredCategories.length ? { deferred_categories: deferredCategories } : {}),
     remediation: ready ? null : remediationFor({
       workItemId: id, missingCategories, reasons: categoryReasons, classified, effectiveRisk,
       declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),
