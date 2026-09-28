@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { externalMountDiagnostics } from "#execution/mount-scope";
+import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { candidate, git } from "#core/git";
 import { configurationRequiredError } from "#core/errors";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -1472,7 +1472,7 @@ export async function executionDoctor(project = ".") {
   const errors = [];
   const warnings = [];
   const items = await listWorkItems(root);
-  const mountDeficits = await externalMountDiagnostics(root, items.filter((item) => item.status !== "DONE"));
+  const mountDeficits = await runnerVisibilityDiagnostics(root, items.filter((item) => item.status !== "DONE"));
   let proposals = 0;
   let approvals = 0;
   for (const [directory, kind] of [[paths.proposals, "proposal"], [paths.approvals, "approval"]]) {
@@ -1498,7 +1498,7 @@ export async function executionDoctor(project = ".") {
       + "Configura el aislamiento con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply` "
       + "o provee un broker externo de autoridad.");
   }
-  for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}`);
+  for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}${deficit.detail ? ` (${deficit.detail})` : ""}`);
   return { ok: errors.length === 0, mode: "approval-required", isolation_verified: isolated,
     runner: runner?.name ?? null, proposals, approvals, errors, warnings, owner_decisions: mountDeficits };
 }

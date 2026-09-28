@@ -112,9 +112,9 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
   if (result === "PASS") return null;
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
   if (blocked && mountDeficits.length) {
-    const named = mountDeficits.map((entry) => `${entry.code} ${entry.mode} ${entry.path}`).join("; ");
+    const named = mountDeficits.map((entry) => `${entry.code} ${entry.mode} ${entry.path}${entry.link ? ` (enlazado en ${entry.link})` : ""}`).join("; ");
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
-      basis: `la superficie declarada de la unit no está montada en el runner (${named}); el candidato no se puede juzgar`,
+      basis: `lo que la unit necesita ver en el runner no está montado (${named}); el candidato no se puede juzgar`,
       evidence_refs: mountDeficits.map((_, index) => `audit.mount_scope_deficits[${index}]`) };
   }
   if (blocked && runnerDeficits.length) {

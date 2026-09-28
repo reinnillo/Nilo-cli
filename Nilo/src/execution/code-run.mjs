@@ -19,7 +19,7 @@ import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
-import { externalMountDiagnostics } from "#execution/mount-scope";
+import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { requiresCertification } from "#agents/role-requirements";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
@@ -1395,7 +1395,8 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // fallo del candidato, pero el arnés sí sabe si la superficie declarada de la
   // unit está montada en el runner. Sin ese mount la evidencia no juzga el
   // candidato: es infraestructura, medida aquí y no leída del stderr.
-  const mountDeficits = passed ? [] : await externalMountDiagnostics(root, [item]);
+  // Y lo mismo con una dependencia enlazada fuera del proyecto que el runner no ve (#76).
+  const mountDeficits = passed ? [] : await runnerVisibilityDiagnostics(root, [item]);
   // Lo mismo con el runner: un executable que la imagen no trae o una escritura
   // en el workspace de sólo lectura fallan igual con cualquier código (#44, #45).
   const runnerDeficits = passed ? [] : runnerDiagnostics(commands[0], { writeSet: item.write_set });

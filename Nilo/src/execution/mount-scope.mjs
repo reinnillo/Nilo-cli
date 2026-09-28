@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readdir, readlink, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readHarnessConfig } from "#install/install";
 
 function staticPath(pattern) {
@@ -64,4 +65,89 @@ export function mountFlagFor(deficit) {
 
 export async function externalMountDiagnostics(root, items) {
   return mountScopeDeficits(root, await readHarnessConfig(root), items);
+}
+
+/**
+ * Los `node_modules` que Node recorre desde la superficie de la unit: el de cada
+ * directorio de su alcance y el de cada antecesor, hasta la raíz del proyecto.
+ */
+async function resolutionModules(root, item) {
+  const found = new Set();
+  for (const entry of scopePaths(item)) {
+    const base = staticPath(entry.path);
+    if (!base) continue;
+    let directory = resolve(root, base);
+    if (!contains(root, directory)) continue;
+    for (;;) {
+      const modules = join(directory, "node_modules");
+      if (await isDirectory(modules)) found.add(modules);
+      if (directory === root) break;
+      directory = dirname(directory);
+    }
+  }
+  return [...found].sort();
+}
+
+const isDirectory = (path) => stat(path).then((info) => info.isDirectory(), () => false);
+
+/** Enlaces de primer nivel y de cada scope (`@x/y`) de un `node_modules`. */
+async function moduleLinks(modules) {
+  const links = [];
+  const visit = async (directory, depth) => {
+    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+      const path = join(directory, entry.name);
+      if (entry.isSymbolicLink()) links.push({ path, target: await readlink(path) });
+      else if (depth === 0 && entry.isDirectory() && entry.name.startsWith("@")) await visit(path, 1);
+    }
+  };
+  await visit(modules, 0);
+  return links;
+}
+
+/**
+ * Dependencias enlazadas fuera del proyecto que el runner no ve (#76, #77).
+ *
+ * Un `file:` de npm enlaza en `node_modules` un directorio de fuera del
+ * proyecto. El runner monta el proyecto en `/workspace` y cada hermano en su ruta
+ * del host, así que un enlace absoluto resuelve si hay un mount que cubre su
+ * destino, y uno relativo que sale del proyecto nunca: en el contenedor sube desde
+ * `/workspace`, no desde la ruta del host. Sin esto, el import fallaba como un
+ * FAIL del candidato (Vite `Failed to resolve import`) y gastaba rondas. Se mide
+ * en disco, no se lee del stderr de ninguna herramienta.
+ *
+ * Lee disco: la usan la auditoría que falla y el doctor, no `next`, que corre en
+ * cada hook.
+ */
+export async function dependencyLinkDeficits(root, config, items) {
+  const mounts = configuredMounts(root, config);
+  const deficits = [];
+  for (const item of items) {
+    const seen = new Set();
+    for (const modules of await resolutionModules(root, item)) {
+      for (const link of await moduleLinks(modules)) {
+        const target = isAbsolute(link.target) ? resolve(link.target) : resolve(dirname(link.path), link.target);
+        if (contains(root, target)) continue;
+        const code = !isAbsolute(link.target) ? "EXTERNAL-LINK-RELATIVE"
+          : mounts.some((mount) => contains(mount.absolute, target)) ? null : "EXTERNAL-MOUNT-REQUIRED";
+        if (!code) continue;
+        const path = relative(root, target).replaceAll("\\", "/");
+        const key = `${code}|${path}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deficits.push({ unit_id: item.id, path, mode: "read", code, mount: null, source: "dependency-link",
+          link: relative(root, link.path).replaceAll("\\", "/"),
+          detail: code === "EXTERNAL-LINK-RELATIVE"
+            ? `${relative(root, link.path).replaceAll("\\", "/")} enlaza ${path} con una ruta relativa que sale del proyecto: en el runner sube desde /workspace `
+              + "y ningún mount la resuelve; declara la dependencia con su ruta absoluta (file:/ruta) y monta ese directorio"
+            : `${relative(root, link.path).replaceAll("\\", "/")} enlaza ${target}, fuera del proyecto y sin mount: ${mountFlagFor({ path, mode: "read" })}` });
+      }
+    }
+  }
+  return deficits;
+}
+
+/** Todo lo que la unit necesita ver en el runner y no está montado: su superficie declarada y sus dependencias enlazadas. */
+export async function runnerVisibilityDiagnostics(root, items) {
+  const config = await readHarnessConfig(root);
+  return [...mountScopeDeficits(root, config, items), ...await dependencyLinkDeficits(root, config, items)];
 }

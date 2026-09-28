@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -2476,7 +2476,7 @@ test("un FAIL con la superficie externa sin montar se deriva INFRASTRUCTURE con 
   assert.deepEqual(audit.mount_scope_deficits.map((entry) => [entry.code, entry.mode, entry.path]),
     [["EXTERNAL-MOUNT-REQUIRED", "write", "../core-data-service/database/**"]]);
   assert.deepEqual(audit.classification.evidence_refs, ["audit.mount_scope_deficits[0]"]);
-  assert.match(audit.classification.basis, /no está montada en el runner.*EXTERNAL-MOUNT-REQUIRED write \.\.\/core-data-service\/database/);
+  assert.match(audit.classification.basis, /no está montado.*EXTERNAL-MOUNT-REQUIRED write \.\.\/core-data-service\/database/);
   assert.deepEqual([bloqueado.escalation.recovery.route, bloqueado.escalation.recovery.gate], ["configuration", "configuration"]);
 
   // Un mount de sólo lectura no cubre una ruta de escritura.
@@ -2485,6 +2485,48 @@ test("un FAIL con la superficie externa sin montar se deriva INFRASTRUCTURE con 
   await entregar(lectura.root, corrida.unit_id, ["src/feature.mjs"]);
   const soloLectura = await audita(lectura, corrida.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
   assert.equal(soloLectura.rounds[0].audit.mount_scope_deficits[0].code, "EXTERNAL-MOUNT-WRITE-REQUIRED");
+});
+
+// #76/#77: `file:/home/USER/page-components-service` enlaza en node_modules un
+// directorio de fuera del proyecto. Sin mount, Vite no resuelve el import en el
+// runner y la auditoría lo contaba como un FAIL del candidato, gastando rondas.
+const IMPORT_SIN_RESOLVER = "Error: Failed to resolve import \"@itresolve/page-components\" from \"src/pages/N8nExpensesPage.jsx\"";
+
+async function enlazarHermano(data) {
+  const hermano = join(data.root, "..", "page-components-service");
+  await mkdir(hermano, { recursive: true });
+  await mkdir(join(data.root, "node_modules", "@itresolve"), { recursive: true });
+  // Absoluto, como lo deja npm con `file:/ruta`; en Windows, una junction.
+  await symlink(hermano, join(data.root, "node_modules", "@itresolve", "page-components"), "junction");
+  await writeFile(join(data.root, ".git", "info", "exclude"), "node_modules/\n", "utf8");
+}
+
+test("una dependencia enlazada fuera del proyecto y sin mount bloquea la auditoría como infraestructura, sin gastar ronda", async (t) => {
+  const data = await fixture("enlace-hermano"); t.after(data.cleanup);
+  await enlazarHermano(data);
+  const inicial = await startPersistedCodeRun({ project: data.root });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const bloqueado = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: IMPORT_SIN_RESOLVER }) });
+  const audit = bloqueado.rounds[0].audit;
+  assert.equal(audit.result, "BLOCKED");
+  assert.equal(bloqueado.round, 1, "no consume ronda");
+  assert.equal(audit.classification.class, "INFRASTRUCTURE");
+  assert.deepEqual(audit.mount_scope_deficits.map(({ code, path, link, source }) => ({ code, path, link, source })),
+    [{ code: "EXTERNAL-MOUNT-REQUIRED", path: "../page-components-service", link: "node_modules/@itresolve/page-components", source: "dependency-link" }]);
+  assert.match(audit.mount_scope_deficits[0].detail, /--extra-mount \.\.\/page-components-service:read-only/);
+
+  // Con el mount, el enlace resuelve en el runner: el mismo FAIL vuelve a ser del candidato.
+  const montado = await fixture("enlace-hermano-montado"); t.after(montado.cleanup);
+  await enlazarHermano(montado);
+  const configPath = join(montado.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.runners.docker.extra_mounts = [{ host_path: "../page-components-service", read_only: true }];
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+  const corrida = await startPersistedCodeRun({ project: montado.root });
+  await entregar(montado.root, corrida.unit_id, ["src/feature.mjs"]);
+  const fallo = await audita(montado, corrida.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: IMPORT_SIN_RESOLVER }) });
+  assert.equal(fallo.rounds[0].audit.result, "FAIL");
+  assert.equal(fallo.rounds[0].audit.mount_scope_deficits, undefined);
 });
 
 test("con el mount completo el mismo FAIL sigue local y luego repetido, y un PASS con déficit sigue PASS", async (t) => {

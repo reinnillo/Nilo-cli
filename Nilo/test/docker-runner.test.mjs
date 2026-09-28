@@ -6,7 +6,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, externalMountDestination, gitBinding, repairDockerQualityRunner, runnerConfigForUnit } from "#execution/execution";
-import { mountScopeDeficits } from "#execution/mount-scope";
+import { dependencyLinkDeficits, mountScopeDeficits } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { describeCliError } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -74,6 +74,38 @@ test("Docker resuelve mounts desde gobierno y mantiene el worktree aislado como 
   assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\governance\\.git\\nilo-candidates\\candidate,dst=/workspace,readonly"));
   assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service\\app\\routers,dst=/c/workspace/core-data-service/app/routers"));
   assert.equal(invocation.cwd, "C:\\workspace\\governance\\.git\\nilo-candidates\\candidate");
+});
+
+// #76: lo que Node resuelve desde la superficie de la unit también tiene que verse en el runner.
+test("un enlace de node_modules que sale del proyecto sin mount es un déficit, en cualquier nivel que Node recorre", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-enlaces-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, "proyecto");
+  const hermano = join(parent, "hermano");
+  await mkdir(hermano, { recursive: true });
+  await mkdir(join(root, "apps", "web", "src"), { recursive: true });
+  await mkdir(join(root, "apps", "web", "node_modules", "@x"), { recursive: true });
+  await mkdir(join(root, "node_modules"), { recursive: true });
+  await mkdir(join(root, "libs", "propio"), { recursive: true });
+  // En el paquete de la unit, bajo un scope; en la raíz, un enlace que no sale del proyecto.
+  await symlink(hermano, join(root, "apps", "web", "node_modules", "@x", "y"), "junction");
+  await symlink(join(root, "libs", "propio"), join(root, "node_modules", "propio"), "junction");
+  const item = { id: "WEB", read_set: [], write_set: ["apps/web/src/**"] };
+  const sinMount = await dependencyLinkDeficits(root, config, [item]);
+  assert.deepEqual(sinMount.map(({ code, path, link }) => ({ code, path, link })),
+    [{ code: "EXTERNAL-MOUNT-REQUIRED", path: "../hermano", link: "apps/web/node_modules/@x/y" }]);
+  const conMount = structuredClone(config);
+  conMount.execution.runners.docker.extra_mounts = [{ host_path: "../hermano", read_only: true }];
+  assert.deepEqual(await dependencyLinkDeficits(root, conMount, [item]), []);
+  // Una unit cuya superficie no pasa por apps/web no resuelve ese node_modules.
+  assert.deepEqual(await dependencyLinkDeficits(root, config, [{ id: "LIB", read_set: [], write_set: ["libs/**"] }]), []);
+  // Un enlace relativo que sale del proyecto sube desde /workspace en el runner: ningún mount lo arregla.
+  // Crearlo en Windows exige privilegios de symlink; sin ellos, el caso no se puede montar aquí.
+  const relativo = await symlink(join("..", "..", "hermano"), join(root, "node_modules", "relativo"), "dir").then(() => true, () => false);
+  if (relativo) {
+    assert.deepEqual((await dependencyLinkDeficits(root, conMount, [item])).map(({ code, path }) => ({ code, path })),
+      [{ code: "EXTERNAL-LINK-RELATIVE", path: "../hermano" }]);
+  }
 });
 
 test("el diagnóstico exige el mount y el modo mínimo para scopes externos", () => {
