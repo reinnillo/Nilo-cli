@@ -297,7 +297,7 @@ Uso:
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
-     Un --extra-mount hermano (../repo) se monta en /external/N; uno dentro del
+     Un --extra-mount hermano (../repo) se monta en su misma ruta del host (/c/... en Windows); uno dentro del
      proyecto, en su ruta bajo /workspace y sólo read-only: read-write dentro del
      proyecto se rechaza porque abriría el candidato del host al contenedor.
      --scratch RUTA monta un tmpfs vacío y descartable en /workspace/RUTA para la

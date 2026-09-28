@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { EPHEMERAL_PREFIX, createDockerQualityRunner } from "#execution/execution";
+import { EPHEMERAL_PREFIX, createDockerQualityRunner, externalMountDestination } from "#execution/execution";
 
 /**
  * El runner aislado con Docker real y un `runner.user` no-root (5.18.0, K2).
@@ -60,15 +60,16 @@ const WRITES = Object.freeze({
   "/workspace/.cache-declarada/sonda": "scratch declarado en scratch_paths",
   "/workspace/web/vite.config.js.timestamp-sonda": "copia efímera junto a la config (#42, #47)",
   "/workspace/web/creado/sonda": "directorio que crea el contenedor en la copia efímera (#53)",
-  "/external/0/sonda": "montaje externo escribible",
 });
 
-const SCRIPT = [
+const script = (writes) => [
   "w() { if (echo ok > \"$1\") 2>/dev/null; then echo \"ESCRIBE $1\"; else echo \"NO-ESCRIBE $1\"; fi; }",
   "mkdir -p /workspace/web/creado 2>/dev/null",
-  ...Object.keys(WRITES).map((path) => `w ${path}`),
+  ...Object.keys(writes).map((path) => `w ${path}`),
   "w /workspace/sonda-solo-lectura",
   "w /workspace/web/node_modules/sonda-excluido",
+  // #76: un enlace de node_modules a la ruta absoluta del hermano resuelve dentro del contenedor.
+  "if [ -f /workspace/node_modules/@hermano/paquete/marca ]; then echo RESUELVE-ENLACE; else echo NO-RESUELVE-ENLACE; fi",
 ].join("\n");
 
 async function ephemeralCopies() {
@@ -95,6 +96,11 @@ test("con Docker real y runner.user no-root, cada clase escribible se escribe, e
   // Un montaje externo escribible depende de los permisos del host, que Nilo no
   // cambia: el propietario lo deja escribible para el uid del runner.
   if (process.platform !== "win32") await chmod(sibling, 0o777);
+  // El montaje externo está en la ruta del host (#76): un enlace absoluto hacia él resuelve igual que fuera.
+  await writeFile(join(sibling, "marca"), "ok\n", "utf8");
+  await mkdir(join(project, "node_modules", "@hermano"), { recursive: true });
+  if (process.platform !== "win32") await symlink(sibling, join(project, "node_modules", "@hermano", "paquete"));
+  const writes = { ...WRITES, [`${externalMountDestination(sibling)}/sonda`]: "montaje externo escribible" };
 
   const image = localImage();
   const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image, user: "65534:65534",
@@ -105,11 +111,12 @@ test("con Docker real y runner.user no-root, cada clase escribible se escribe, e
     { network: true, credentials: true, workspace: true });
 
   const before = await ephemeralCopies();
-  const result = await runner.run({ requested_executable: "sh", executable: "sh", args: ["-c", SCRIPT], cwd: ".", network_policy: "deny" }, project);
+  const result = await runner.run({ requested_executable: "sh", executable: "sh", args: ["-c", script(writes)], cwd: ".", network_policy: "deny" }, project);
   const lines = new Set(result.stdout.trim().split(/\r?\n/));
-  for (const [path, label] of Object.entries(WRITES)) {
+  for (const [path, label] of Object.entries(writes)) {
     assert.ok(lines.has(`ESCRIBE ${path}`), `${label}: el usuario no-root no pudo escribir ${path}\n${result.stdout}\n${result.stderr}`);
   }
+  if (process.platform !== "win32") assert.ok(lines.has("RESUELVE-ENLACE"), `el enlace absoluto al hermano no resuelve en el contenedor\n${result.stdout}`);
   assert.ok(lines.has("NO-ESCRIBE /workspace/sonda-solo-lectura"), `el workspace es escribible desde el contenedor\n${result.stdout}`);
   assert.ok(lines.has("NO-ESCRIBE /workspace/web/node_modules/sonda-excluido"), `lo excluido de la copia efímera es escribible\n${result.stdout}`);
   assert.equal(result.enforcement.user, "65534:65534");

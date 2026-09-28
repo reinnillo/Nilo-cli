@@ -265,18 +265,40 @@ function extraMountPath(value) {
 
 const insidePath = (path, base) => path === base || path.startsWith(`${base}${process.platform === "win32" ? "\\" : "/"}`);
 
+// Directorios que el contenedor ya usa: un mount externo no puede ser ninguno de
+// ellos, ni caer dentro de los que son del runner o del kernel.
+const RESERVED_DESTINATIONS = Object.freeze(["/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/media", "/mnt", "/opt",
+  "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var", "/workspace", "/nilo-ephemeral"]);
+const RESERVED_TREES = Object.freeze(["/workspace", "/proc", "/sys", "/dev", "/nilo-ephemeral"]);
+
 /**
- * Un mount hermano (`../x`) va a `/external/N`. Uno dentro del proyecto va a su
- * propia ruta bajo `/workspace`, que es donde la herramienta lo busca: antes
- * también iba a `/external/N` y no tenía ningún efecto (#45). Su origen es el
- * del candidato que corre, no el del proyecto de gobierno: montar el directorio
- * del árbol principal sobre un worktree aislado sustituiría el candidato.
+ * Dónde ve el contenedor un mount hermano: en su misma ruta del host (#76). En
+ * `/external/N` quedaba colgada cualquier referencia a su ruta real —un symlink
+ * de `node_modules` por `file:/ruta`, una config—, y el runner fallaba donde
+ * el host resolvía. En Windows la ruta es su forma posix (`C:\x` → `/c/x`).
+ */
+export function externalMountDestination(hostAbsolute) {
+  const slash = String(hostAbsolute).replaceAll("\\", "/");
+  const drive = /^([A-Za-z]):(?:\/(.*))?$/.exec(slash);
+  const destination = (drive ? `/${drive[1].toLowerCase()}/${drive[2] ?? ""}` : slash).replace(/\/+$/, "") || "/";
+  if (RESERVED_DESTINATIONS.includes(destination) || RESERVED_TREES.some((tree) => destination.startsWith(`${tree}/`))) {
+    throw new Error(`DOCKER-EXTRA-MOUNT-DESTINATION-RESERVED: ${hostAbsolute} se montaría en ${destination}, que el contenedor ya usa; `
+      + "monta un directorio más concreto o mueve el repositorio hermano");
+  }
+  return destination;
+}
+
+/**
+ * Un mount hermano (`../x`) va a su ruta del host (`externalMountDestination`).
+ * Uno dentro del proyecto va a su propia ruta bajo `/workspace`, que es donde la
+ * herramienta lo busca: antes iba a `/external/N` y no tenía ningún efecto (#45).
+ * Su origen es el del candidato que corre, no el del proyecto de gobierno: montar
+ * el directorio del árbol principal sobre un worktree aislado sustituiría el candidato.
  */
 function configuredExtraMounts(runner, root, workspace = root) {
   const seen = new Set();
   // Las copias efímeras (W4) no son mounts del host: las monta cada ejecución.
-  // La posición fija el /external/N, así que se omiten después de numerar.
-  return (runner.extra_mounts ?? []).map((entry, index) => {
+  return (runner.extra_mounts ?? []).map((entry) => {
     if (entry?.mode === "ephemeral") return null;
     const hostPath = extraMountPath(entry?.host_path);
     const governanceHost = resolve(root, hostPath);
@@ -289,7 +311,7 @@ function configuredExtraMounts(runner, root, workspace = root) {
       if (!inner) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID");
       return { host_path: hostPath, host: resolve(workspace, inner), read_only: entry.read_only, destination: `/workspace/${inner}`, inner: true };
     }
-    return { host_path: hostPath, host: governanceHost, read_only: entry.read_only, destination: `/external/${index}` };
+    return { host_path: hostPath, host: governanceHost, read_only: entry.read_only, destination: externalMountDestination(governanceHost) };
   }).filter(Boolean);
 }
 
@@ -857,6 +879,7 @@ async function normalizeExtraMounts(root, entries = []) {
         + "si la herramienta escribe junto a su configuración, usa --extra-mount RUTA:ephemeral (copia escribible que se descarta).");
     }
     if (target === project) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID: el proyecto ya es /workspace");
+    if (!insidePath(target, project)) externalMountDestination(requested);
     const key = process.platform === "win32" ? target.toLowerCase() : target;
     if (canonical.has(key)) throw new Error("DOCKER-EXTRA-MOUNT-DUPLICATE");
     canonical.add(key);

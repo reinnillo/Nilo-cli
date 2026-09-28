@@ -5,7 +5,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, wri
 import { basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, gitBinding, repairDockerQualityRunner, runnerConfigForUnit } from "#execution/execution";
+import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, externalMountDestination, gitBinding, repairDockerQualityRunner, runnerConfigForUnit } from "#execution/execution";
 import { mountScopeDeficits } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { describeCliError } from "#cli/cli";
@@ -46,9 +46,23 @@ test("Docker runner monta un hermano declarado sin abrir el workspace", () => {
   withSibling.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service", read_only: false }];
   const external = { ...operation, cwd: "../core-data-service/tests" };
   const invocation = buildDockerInvocation(withSibling, external, "C:/workspace/project");
-  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/external/0"));
-  assert.equal(invocation.args[invocation.args.indexOf("--workdir") + 1], "/external/0/tests");
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/c/workspace/core-data-service"));
+  assert.equal(invocation.args[invocation.args.indexOf("--workdir") + 1], "/c/workspace/core-data-service/tests");
   assert.throws(() => buildDockerInvocation(config, external, "C:/workspace/project"), /DOCKER-EXTRA-MOUNT-REQUIRED/);
+});
+
+// #76: en /external/N quedaba colgado un symlink de node_modules hacia la ruta
+// real del hermano (`file:/home/USER/page-components-service`). El contenedor lo
+// ve ahora en su ruta del host, y no puede ocupar un directorio que ya usa.
+test("un mount hermano se ve en el contenedor en su ruta del host, salvo donde el contenedor ya vive (#76)", () => {
+  for (const [host, destination] of [["/home/user/page-components-service", "/home/user/page-components-service"],
+    ["C:\\workspace\\sibling", "/c/workspace/sibling"], ["D:/repos/hermano/", "/d/repos/hermano"], ["/tmp/nilo-x/hermano", "/tmp/nilo-x/hermano"],
+    ["/var/lib/jenkins/workspace/hermano", "/var/lib/jenkins/workspace/hermano"]]) {
+    assert.equal(externalMountDestination(host), destination, host);
+  }
+  for (const host of ["/workspace/hermano", "/workspace", "/usr", "/tmp", "/home", "/", "/proc/self", "/nilo-ephemeral/x"]) {
+    assert.throws(() => externalMountDestination(host), /DOCKER-EXTRA-MOUNT-DESTINATION-RESERVED/, host);
+  }
 });
 
 test("Docker resuelve mounts desde gobierno y mantiene el worktree aislado como workspace", () => {
@@ -58,7 +72,7 @@ test("Docker resuelve mounts desde gobierno y mantiene el worktree aislado como 
   const isolatedRoot = "C:/workspace/governance/.git/nilo-candidates/candidate";
   const invocation = buildDockerInvocation(withSibling, operation, isolatedRoot, governanceRoot);
   assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\governance\\.git\\nilo-candidates\\candidate,dst=/workspace,readonly"));
-  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service\\app\\routers,dst=/external/0"));
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service\\app\\routers,dst=/c/workspace/core-data-service/app/routers"));
   assert.equal(invocation.cwd, "C:\\workspace\\governance\\.git\\nilo-candidates\\candidate");
 });
 
@@ -404,7 +418,7 @@ test("las capacidades miran todos los mounts: sólo un bind efímero o un tmpfs 
   assert.equal(confined(withFlags("--mount", "type=bind,src=C:\\workspace\\project\\web,dst=/workspace/web")), false);
   // En sólo lectura, o fuera de /workspace, no.
   assert.equal(confined(withFlags("--mount", "type=bind,src=C:\\workspace\\project\\web,dst=/workspace/web,readonly")), true);
-  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\\workspace\\sibling,dst=/external/0")), true);
+  assert.equal(confined(withFlags("--mount", "type=bind,src=C:\\workspace\\sibling,dst=/c/workspace/sibling")), true);
   // Un tmpfs bajo /workspace es memoria del contenedor, no el host.
   assert.equal(confined(withFlags("--tmpfs", "/workspace/node_modules/.vite-temp:rw,nosuid,size=64m")), true);
   // Una copia efímera de Nilo sí puede montarse read-write; cualquier otro directorio temporal no.
@@ -438,14 +452,14 @@ test("una ejecución que cambia el candidato en el host falla cerrada y no firma
   assert.deepEqual(result.enforcement.ephemeral_paths, []);
 });
 
-test("un mount extra dentro del proyecto aterriza en su ruta bajo /workspace y el hermano en /external (#42, #45)", () => {
+test("un mount extra dentro del proyecto aterriza en su ruta bajo /workspace y el hermano en su ruta del host (#42, #45, #76)", () => {
   const mixed = structuredClone(config);
   mixed.execution.runners.docker.extra_mounts = [
     { host_path: "../core-data-service", read_only: true },
     { host_path: "../project/rrhh-web/public", read_only: true },
   ];
   const invocation = buildDockerInvocation(mixed, { ...operation, cwd: "rrhh-web/public" }, "C:/workspace/project");
-  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/external/0,readonly"));
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/c/workspace/core-data-service,readonly"));
   assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\project\\rrhh-web\\public,dst=/workspace/rrhh-web/public,readonly"));
   assert.equal(invocation.args[invocation.args.indexOf("--workdir") + 1], "/workspace/rrhh-web/public");
   assert.equal(dockerInvocationCapabilities(invocation).confines_workspace, true);
