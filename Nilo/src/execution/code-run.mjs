@@ -1063,12 +1063,19 @@ function tailOf(text, lines = 5) {
   return String(text ?? "").split(/\r?\n/).filter((line) => line.trim()).slice(-lines).join(" | ");
 }
 
+/**
+ * El fallo que escribe el arnés cuando el auditor aprueba sus checks y la
+ * aceptación sale en rojo. Su `observed` lleva el síntoma que midió —exit code y
+ * últimas líneas de la salida—, no sólo el exit code: la repetición compara
+ * check y observado, y con el exit code solo dos causas distintas del mismo
+ * comando contaban como el mismo fallo (#77).
+ */
 function commandFailure(command, unit) {
   const evidence = tailOf(command.stderr) || tailOf(command.stdout) || "el comando no emitió salida";
   return {
     check: `comando de aceptación ${unit.acceptance.test_command}`,
     expected: `exit code 0 al ejecutar ${unit.acceptance.test_command}`,
-    observed: `exit code ${command.exit_code} al ejecutar ${unit.acceptance.test_command}`,
+    observed: `exit code ${command.exit_code} al ejecutar ${unit.acceptance.test_command}: ${evidence}`,
     evidence: `últimas líneas de la salida: ${evidence}`,
     constraint: `acceptance.test_command declarado por la unit ${unit.id}: ${unit.acceptance.test_command}`,
     recommendation: `reproduce ${unit.acceptance.test_command} en local y corrige lo que señala esa salida antes de volver a entregar`,

@@ -2042,6 +2042,29 @@ test("el mismo fallo en una ronda posterior es REPEATED_FAILURE; un sintoma dist
   assert.equal(distinto.rounds[1].audit.classification.class, "LOCAL_IMPLEMENTATION", "otro observado no es repeticion");
 });
 
+// #77: cuando el auditor aprueba sus checks y la aceptación sale en rojo, el
+// fallo lo escribe el arnés, y su observado era sólo el exit code. Dos causas
+// distintas del mismo comando (jsdom contra Node 20; después un import no
+// montado) contaban como el mismo fallo y el run escalaba como REPEATED_FAILURE.
+test("el fallo del comando que escribe el arnés se repite sólo si su salida se repite", async (t) => {
+  const salidas = {
+    "misma salida": ["TypeError: webidl.util.markAsUncloneable is not a function", "TypeError: webidl.util.markAsUncloneable is not a function", "REPEATED_FAILURE"],
+    "otra causa": ["TypeError: webidl.util.markAsUncloneable is not a function", "Error: Failed to resolve import \"@itresolve/page-components\"", "LOCAL_IMPLEMENTATION"],
+    "mismo exit code, otro test": ["✖ calcula el total (1 fallo)", "✖ filtra por fecha (1 fallo)", "LOCAL_IMPLEMENTATION"],
+  };
+  for (const [caso, [primera, segunda, clase]] of Object.entries(salidas)) {
+    const data = await fixture(`taxonomia-comando-${caso.replaceAll(" ", "-").replaceAll(",", "")}`); t.after(data.cleanup);
+    const inicial = await startPersistedCodeRun({ project: data.root });
+    await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+    await audita(data, inicial.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: primera }) });
+    await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
+    const tras = await audita(data, inicial.unit_id, { checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: segunda }) });
+    const audit = tras.rounds[1].audit;
+    assert.equal(audit.classification.class, clase, caso);
+    assert.match(audit.failures[0].observed, new RegExp(segunda.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `${caso}: el observado lleva el síntoma medido`);
+  }
+});
+
 test("la repeticion pesa mas que LOCAL_IMPLEMENTATION declarado, pero no que una clase semantica declarada", async (t) => {
   const data = await fixture("taxonomia-precedencia"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
