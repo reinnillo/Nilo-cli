@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { syncAgentIntegration } from "#agents/hooks";
-import { measureSessionContext, sessionContextPath, statuslineRecord } from "#agents/session-context";
+import { measureSessionContext, sessionContextPath } from "#agents/session-context";
+import { statuslineRecord } from "#agents/statusline";
 
 /**
  * Contexto real (C1, 6.0.0).
@@ -56,11 +57,11 @@ async function hookSession(root, input, env = {}) {
 test("la statusline guarda la ventana y el uso reales y el hook los lleva a next", async (t) => {
   const data = await fixture("statusline"); t.after(data.cleanup);
   const statusline = join(data.root, ".Nilo", "hooks", "claude-statusline.mjs");
-  const painted = await runScript(statusline, statuslineInput("sesion-real"));
+  const painted = await runScript(statusline, statuslineInput("sesion-real"), { NO_COLOR: "1" });
   assert.equal(painted.error, null, "una statusline rota estorbaría la sesión");
-  assert.match(painted.stdout, /^Nilo · .*ctx 18% de 1M$/);
+  assert.equal(painted.stdout, "Nilo {orchestrator}\nctx ▓▓▓▓▓▓░░░░ 18% de 1M · relevo: no");
 
-  // La plantilla replica la traducción del módulo: mismo registro salvo la hora.
+  // La plantilla no traduce nada: el registro es el del módulo, salvo la hora.
   const written = JSON.parse(await readFile(sessionContextPath(data.root, "sesion-real"), "utf8"));
   const { at: _at, ...expected } = statuslineRecord(statuslineInput("sesion-real"));
   const { at, ...record } = written;

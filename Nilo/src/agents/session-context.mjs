@@ -20,6 +20,13 @@ import { harnessPaths } from "#core/paths";
  * Sin ninguna de las dos, la sesión queda «no medida»: nunca un número inventado.
  */
 
+// Umbrales de contexto del propietario sobre la ventana real: preparar el relevo
+// al 20 % y relevar al 30 %. Una sesión nueva empieza en 0 con el estado de Nilo
+// cargado; seguir en la vieja sólo acumula contexto que degrada el trabajo, y
+// compactar arrastra resúmenes de resúmenes. Viven aquí, con la medida, para que
+// `next` y la statusline los importen sin cargarse el uno al otro.
+export const CONTEXT_BUDGET = Object.freeze({ prepare_handoff_pct: 20, hand_off_pct: 30 });
+
 /** Hasta dónde se lee el final del transcript buscando el último turno. */
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
 const TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024;
@@ -37,23 +44,12 @@ export function sessionContextPath(root, sessionId) {
 
 const positive = (value) => (Number.isFinite(value) && value > 0 ? value : null);
 
-function usageTokens(usage) {
+/** Lo que ocupa la ventana un turno: su entrada, también la de caché. La salida no ocupa contexto hasta el turno siguiente. */
+export function occupiedTokens(usage) {
   if (!usage || typeof usage !== "object") return null;
   const total = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
     .reduce((sum, key) => sum + (Number.isFinite(usage[key]) ? usage[key] : 0), 0);
   return positive(total);
-}
-
-/**
- * Lo que la statusline deja por sesión a partir de su entrada. Es la única
- * traducción de la entrada del proveedor: la plantilla de la statusline la
- * replica tal cual y la prueba de la statusline las compara.
- */
-export function statuslineRecord(input, now = new Date()) {
-  const window = positive(input?.context_window?.context_window_size);
-  const tokens = usageTokens(input?.context_window?.current_usage);
-  if (!window || !tokens) return null;
-  return { window, tokens, pct: Math.round((tokens / window) * 100), model: input?.model?.id ?? null, at: now.toISOString() };
 }
 
 async function readRecord(path) {
@@ -87,7 +83,7 @@ export async function lastTranscriptUsage(transcriptPath) {
         if (entry?.isSidechain) continue;
         if (entry?.type === "system" && entry.subtype === "compact_boundary") return null;
         if (entry?.type !== "assistant") continue;
-        const tokens = usageTokens(entry.message?.usage);
+        const tokens = occupiedTokens(entry.message?.usage);
         if (tokens) return { tokens, model: entry.message?.model ?? null, at: entry.timestamp ?? null };
       }
       if (span >= size || span >= TRANSCRIPT_MAX_BYTES) return null;

@@ -172,6 +172,9 @@ function isNiloHook(entry) {
 }
 
 const STATUSLINE_MARKER = /[\\/]hooks[\\/]claude-statusline\.mjs/i;
+/** Cada cuántos segundos se repinta la statusline aunque no haya eventos. */
+export const STATUSLINE_REFRESH_SECONDS = 5;
+
 const isNiloStatusline = (statusLine) => typeof statusLine?.command === "string" && STATUSLINE_MARKER.test(statusLine.command);
 
 /**
@@ -331,7 +334,9 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const next = { ...base, hooks,
     permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, ...rules] },
     env: { ...(base.env ?? {}), ...integrationEnv() },
-    statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0 },
+    // refreshInterval (s): la línea sigue a los subagentes en background mientras la
+    // sesión principal espera; sin él sólo se repinta con cada evento.
+    statusLine: { type: "command", command: `"${process.execPath}" "${handlers.statusline.path}"`, padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS },
     enabledMcpjsonServers: [...(base.enabledMcpjsonServers ?? []), "nilo"] };
   const cleanedShared = shared ? withoutNiloEntries(shared) : null;
   const registration = await mcpRegistration(root);

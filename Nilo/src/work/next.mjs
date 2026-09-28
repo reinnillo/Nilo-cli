@@ -27,7 +27,7 @@ import { planMatchesHead, readUnitPlan } from "#quality/plan-identity";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { measureSessionContext } from "#agents/session-context";
+import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
 import { agentIntegrationStatus } from "#agents/hooks";
 
@@ -49,11 +49,6 @@ const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
 /** Margen para renovar un claim vivo antes de que venza a mitad de una operación. */
 const CLAIM_RENEWAL_SECONDS = 120;
 
-// Umbrales de contexto del propietario sobre la ventana real: preparar el relevo
-// al 20 % y relevar al 30 %. Una sesión nueva empieza en 0 con el estado de Nilo
-// cargado; seguir en la vieja sólo acumula contexto que degrada el trabajo, y
-// compactar arrastra resúmenes de resúmenes.
-export const CONTEXT_BUDGET = Object.freeze({ prepare_handoff_pct: 20, hand_off_pct: 30 });
 
 function claimFor(claims, unitId) {
   const claim = claims.find((entry) => entry.work_item_id === unitId);
