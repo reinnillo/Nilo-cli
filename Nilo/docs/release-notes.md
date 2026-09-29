@@ -1,5 +1,17 @@
 # Notas de release
 
+## 7.1.2
+
+Una unit `general` asignada a `auditor` ya puede registrar `COMPLETED` desde
+`IN_PROGRESS` y volver al orquestador (#82). La autorización sigue limitada al
+auditor asignado y a su claim activo; no abre el estado a cualquier auditor.
+
+Un `code-run` aprobado sin rutas entregadas ya puede generar y ejecutar su
+Quality Plan cuando su PASS pendiente acredita el mismo candidato vacío (#83).
+El plan mantiene las validaciones que impone el riesgo y la aceptación. Un rango
+Git vacío sin ese run, PASS, identidad y huella intacta continúa fallando con
+`QUALITY-NO-DIFF`.
+
 ## 7.1.1
 
 La resolución de findings `DIRECT-CANDIDATE` continúa dentro de una certificación
