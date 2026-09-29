@@ -1,6 +1,6 @@
-import { readdir, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { readJson } from "#core/json";
+import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { pendingHumanGate } from "#work/owner-decision";
@@ -446,11 +446,32 @@ function releaseFor(unitId, claim, next, why) {
  * certificado que `close` exige sólo lo firma el auditor que dio el PASS. Si su
  * claim venció, la firma sigue pendiente y es él quien vuelve (#40).
  */
-function pendingCertificationStep(unitId, run, claim, pending) {
+function pendingCertificationStep(unitId, run, claim, pending, openDirect = [], retest = null) {
   const live = claim && !claim.expired;
   const automatic = automaticCertification(run);
   const stalled = automatic?.status === "PENDING" ? `; code:run:audit intentó certificar y quedó PENDING (${automatic.code}): ${automatic.detail}` : "";
   if (live && claim.role === "auditor" && claim.owner === pending.agent_id) {
+    if (openDirect.length) {
+      const findingId = openDirect[0];
+      if (automatic?.code === "CERTIFICATION-CANDIDATE-UNCOMMITTED") {
+        return { do: "Commitear el contenido que aprobó el auditor antes de resolver el finding",
+          command: `git status --short`,
+          why: `${findingId} permanece OPEN y quality:plan mide el candidato commiteado; commitea sólo el contenido ya auditado, sin alterarlo${stalled}` };
+      }
+      if (!retest) {
+        return { do: "Preparar el retest auditor del candidato corregido antes de resolver el finding",
+          command: `nilo quality:plan --id ${unitId} --base SHA`,
+          why: `${findingId} permanece OPEN; ejecuta el plan como auditor con el claim vigente y conserva su Quality Run PASS${stalled}` };
+      }
+      if (!retest.run) {
+        return { do: "Ejecutar el retest auditor del candidato corregido antes de resolver el finding",
+          command: `nilo quality:run --quality-plan ${retest.plan} --role auditor --run-id ID --claim-id UUID --owner ${claim.owner}`,
+          why: `${findingId} permanece OPEN y el Quality Plan ya está READY; si el runner no ofrece el carril aislado, aprueba primero la ejecución${stalled}` };
+      }
+      return { do: `Resolver ${findingId} con evidencia nueva y el retest auditor PASS`,
+        command: `nilo finding:resolve --id ${unitId} --finding-id ${findingId} --claim-id UUID --owner ${claim.owner} --quality-plan ${retest.plan} --quality-run ${retest.run} --evidence PATH`,
+        why: `${openDirect.length} finding(s) DIRECT-CANDIDATE siguen OPEN; después de resolverlos, el mismo auditor emite el recibo sin otra ronda${stalled}` };
+    }
     return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
       command: `nilo audit:create --id ${unitId} --auditor-agent ${claim.owner} --verdict PASS --run-id ID --quality-plan PATH`,
       why: `close exige un audit receipt PASS, que sólo firma el auditor que dio el PASS; antes, ${CERTIFY_WITH_CLAIM}${stalled}` };
@@ -469,8 +490,8 @@ function pendingCertificationStep(unitId, run, claim, pending) {
 function closingStep(item, run, claim, certification) {
   const unitId = item.id;
   const live = claim && !claim.expired;
-  const { pending, receipt, infra, uncertifiable, required } = certification;
-  if (pending?.ok) return pendingCertificationStep(unitId, run, claim, pending);
+  const { pending, receipt, infra, uncertifiable, required, openDirect, retest } = certification;
+  if (pending?.ok) return pendingCertificationStep(unitId, run, claim, pending, openDirect, retest);
   // #41: un debug-complete fuera del carril INFRASTRUCTURE no deja firma posible.
   if (uncertifiable?.ok) {
     if (live && claim.role !== "orchestrator") {
@@ -593,7 +614,7 @@ function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualit
     // sigue con su claim firma ahora; si no, se firma después del retest.
     const pending = certification?.pending;
     if (live && claim.role === "auditor" && pending?.ok && claim.owner === pending.agent_id) {
-      return pendingCertificationStep(item.id, run, claim, pending);
+      return pendingCertificationStep(item.id, run, claim, pending, certification.openDirect, certification.retest);
     }
     if (live && claim.role === "security-adversary") {
       return { do: "Registrar el retest de seguridad",
@@ -624,13 +645,37 @@ function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualit
  * Lo que decide cómo sale una unit de AWAITING_ORCHESTRATOR: firma pendiente
  * (#40), cierre sin ruta (#41), recibo emitido o carril INFRASTRUCTURE.
  */
+async function pendingFindingRetest(root, id, auditor) {
+  if (!auditor) return null;
+  const current = await readUnitPlan(root, id);
+  if (!current || current.plan.status !== "READY" || !planMatchesHead(current.plan, root)) return null;
+  const planPath = relative(root, current.path).replaceAll("\\", "/");
+  const planHash = sha256(await readFile(current.path));
+  const directory = join(harnessPaths(root).runtime, "quality", "runs", unitKey(id));
+  if (!(await exists(directory))) return { plan: planPath, run: null };
+  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort().reverse()) {
+    const path = join(directory, name);
+    const report = await readJson(path).catch(() => null);
+    if (report?.work_item_id !== id || report.role !== "auditor" || report.agent_id !== auditor
+      || report.quality_plan !== planPath || report.quality_plan_sha256 !== planHash || !report.ok
+      || report.binding_unchanged !== true || sha256(report.candidate) !== sha256(current.plan.head)
+      || !(report.results ?? []).every((entry) => entry.exit_code === 0 && ["PASS", "CACHED"].includes(entry.result_status))) continue;
+    return { plan: planPath, run: relative(root, path).replaceAll("\\", "/") };
+  }
+  return { plan: planPath, run: null };
+}
+
 async function certificationFor(root, item, run, history) {
   const pending = await pendingCertification(root, item.id);
   const terminal = run?.transitions?.at(-1);
   const receipt = pending.receipt ?? (terminal
     ? await passReceiptFor(root, item.id, { run_id: null, recorded_at: terminal.at }) : null);
   const candidate = producedCandidate(history, run);
-  return { pending, receipt, candidate,
+  const openDirect = (await listFindings(root, item.id))
+    .filter(({ finding }) => finding.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "OPEN")
+    .map(({ finding }) => finding.body.finding_id);
+  return { pending, receipt, candidate, openDirect,
+    retest: pending.ok && openDirect.length ? await pendingFindingRetest(root, item.id, pending.agent_id) : null,
     infra: run?.state === "COMPLETED" && await infrastructureDebugCompleted(root, item.id),
     uncertifiable: run ? await uncertifiableCompletion(root, run, item) : { ok: false },
     required: requiresCertification(item) && candidate };

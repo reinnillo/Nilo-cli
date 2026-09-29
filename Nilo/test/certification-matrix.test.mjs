@@ -296,13 +296,16 @@ test("un PASS pendiente permite al auditor resolver el finding sin otra entrega"
   const passed = await auditar(root);
   assert.equal(passed.state, "COMPLETED");
   assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_ORCHESTRATOR");
+  assert.match((await nextAction({ project: root })).next.command, /^nilo quality:(?:plan|run) /);
   const claim = await claimVivo(root);
   const plan = await buildQualityPlan({ project: root, id: UNIT, base: BASES.get(root) });
   const planPath = plan.path.slice(root.length + 1).replaceAll("\\", "/");
+  assert.match((await nextAction({ project: root })).next.command, /^nilo quality:run /);
   const approval = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
     allowUnrestrictedNetwork: true, apply: true, claimId: claim.claim_id, owner: claim.owner });
   const retest = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId: "finding-retest",
     executionApproval: approval.path, executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
+  assert.match((await nextAction({ project: root })).next.command, /^nilo finding:resolve /);
   await writeFile(join(evidenceDir, "resolution.txt"), "resultado del retest\n");
   await assert.rejects(resolveFinding({ project: root, id: UNIT, findingId: "DIRECT-001", claimId: claim.claim_id,
     owner: "dev-a", qualityPlan: planPath, qualityRun: retest.path,
@@ -314,6 +317,7 @@ test("un PASS pendiente permite al auditor resolver el finding sin otra entrega"
     owner: claim.owner, qualityPlan: planPath, qualityRun: retest.path,
     evidence: [".Nilo/runtime/evidence/resolution.txt"] });
   assert.equal(resolved.finding.lifecycle.status, "RESOLVED");
+  assert.match((await nextAction({ project: root })).next.command, /^nilo audit:create /);
   await assert.rejects(resolveFinding({ project: root, id: UNIT, findingId: "DIRECT-001", claimId: claim.claim_id,
     owner: claim.owner, qualityPlan: planPath, qualityRun: retest.path,
     evidence: [".Nilo/runtime/evidence/resolution.txt"] }), /OPEN -> RESOLVED/);
