@@ -14,6 +14,10 @@ import { unitDirectory, unitFile } from "#work/unit-ref";
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
 
+function isAssignedGeneralAuditor(item) {
+  return item.kind === "general" && item.assigned_role === "auditor";
+}
+
 /**
  * Estados a los que lleva un PASS del auditor: el retest de seguridad de una
  * unit L5 mitigation-retest, y después o en su lugar el cierre. La firma de ese
@@ -44,6 +48,10 @@ function destination(item, role, outcome, counters) {
     return "AWAITING_ORCHESTRATOR";
   }
   if (role === "auditor") {
+    // En una unit general el auditor puede ser el ejecutor asignado, no el
+    // certificador de un candidato. `next` le prescribe COMPLETED como a los
+    // demás roles asignados; exigir PASS aquí no dejaba salida desde IN_PROGRESS.
+    if (outcome === "COMPLETED" && isAssignedGeneralAuditor(item)) return "AWAITING_ORCHESTRATOR";
     if (outcome === "PASS") {
       const [retest, closing] = AFTER_AUDITOR_PASS;
       return item.risk === "l5" && item.security?.phase === "mitigation-retest" ? retest : closing;
@@ -73,7 +81,7 @@ function destination(item, role, outcome, counters) {
 }
 
 function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary";
+  if (item.status === "IN_PROGRESS") return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary" || (role === "auditor" && isAssignedGeneralAuditor(item));
   if (item.status === "AWAITING_AUDIT") return role === "auditor";
   if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";

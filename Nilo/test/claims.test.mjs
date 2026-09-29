@@ -61,6 +61,19 @@ test("READY e IN_PROGRESS conservan assigned_role", async (t) => {
   await releaseClaim({ project: data.root, id: "CLAIM-003", claimId: developer.claim_id, owner: "developer-1" });
 });
 
+test("un auditor asignado completa una unit general desde IN_PROGRESS (#82)", async (t) => {
+  const data = await fixture("assigned-auditor"); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ project: data.root, id: "CLAIM-005", goal: "Verificar la evidencia de la migracion",
+    kind: "general", risk: "docs", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["La evidencia queda revisada"],
+    tests: ["node --version"], assignedRole: "auditor" });
+
+  await assert.rejects(claimWorkItem({ project: data.root, id: "CLAIM-005", owner: "developer-1", role: "developer", ttlSeconds: 60 }), /requiere rol auditor/);
+  const auditor = await claimWorkItem({ project: data.root, id: "CLAIM-005", owner: "auditor-1", role: "auditor", ttlSeconds: 60 });
+  await recordHistory({ project: data.root, id: "CLAIM-005", role: "auditor", outcome: "COMPLETED", runId: "audit-complete", agentId: "auditor-1" });
+  assert.equal((await getWorkItem(data.root, "CLAIM-005")).item.status, "AWAITING_ORCHESTRATOR");
+  await releaseClaim({ project: data.root, id: "CLAIM-005", claimId: auditor.claim_id, owner: "auditor-1" });
+});
+
 test("auditor recupera un code-run legado en AUDITING sin reabrir desarrollo", async (t) => {
   const data = await fixture("legacy-code-run"); t.after(data.cleanup);
   await addDeveloperUnit(data.root, "CLAIM-004");
