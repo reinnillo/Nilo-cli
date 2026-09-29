@@ -1,5 +1,16 @@
 # Notas de release
 
+## 7.1.1
+
+La resolución de findings `DIRECT-CANDIDATE` continúa dentro de una certificación
+pendiente tras el PASS del auditor (#81). El auditor que dio ese PASS puede
+resolverlos con su claim, evidencia nueva y un retest PASS del candidato corregido,
+sin abrir otra ronda ni repetir una Quality Run todavía válida.
+
+`nilo next` guía los prerrequisitos según lo que ya existe: plan, ejecución,
+resolución y recibo. El PASS por sí solo no resuelve los findings; si el contenido
+auditado cambia, la certificación del PASS deja de valer.
+
 ## 7.1.0
 
 Menos pruebas repetidas y menos rondas perdidas: la suite del proyecto corre una
