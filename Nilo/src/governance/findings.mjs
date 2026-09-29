@@ -8,6 +8,7 @@ import { unitDirectory, unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { requireApprover } from "#governance/owner-profile";
 import { evidenceAttestations, signEvidenceAttestation } from "#governance/evidence-attestation";
+import { certifyingAuditor } from "#work/certification";
 
 const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
@@ -302,7 +303,8 @@ export async function resolveFinding({
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
-    if (item.status !== "AWAITING_AUDIT") throw new Error(`${id} no espera auditoria`);
+    const admission = await certifyingAuditor(root, item, owner);
+    if (!admission.ok) throw new Error(`${admission.code}: ${admission.detail}`);
     const claimPath = unitFile(harness.claims, id);
     if (!(await exists(claimPath))) throw new Error("finding:resolve requiere claim activo del auditor");
     const claim = await readJson(claimPath);

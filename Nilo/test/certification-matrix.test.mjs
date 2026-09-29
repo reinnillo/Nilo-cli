@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { harnessPaths } from "#core/paths";
@@ -8,9 +8,13 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound } from "#execution/code-run";
 import { createAuditReceipt } from "#governance/audit";
+import { createFinding, resolveFinding } from "#governance/findings";
+import { buildQualityPlan } from "#quality/quality";
+import { approveQualityExecution } from "#execution/execution";
+import { executeQualityPlan } from "#quality/quality-executor";
 import { prepareClose } from "#governance/close";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { ACTORS, DIAGNOSIS, DISCOVERY_L5, PASS_CHECK, RETEST_L5, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
+import { ACTORS, BASES, DIAGNOSIS, DISCOVERY_L5, PASS_CHECK, RETEST_L5, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
   completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, runnerDePrueba, soltar,
   vencer } from "./support/code-cycle.mjs";
 
@@ -272,4 +276,48 @@ test("claim, audit:create, close:prepare y next responden lo mismo en cada estad
       if (paso.name === "close:prepare" && !paso.flags["audit-receipt"]) assert.equal(recibo, false, "next manda cerrar sin recibo y close lo exige");
     });
   }
+});
+
+test("un PASS pendiente permite al auditor resolver el finding sin otra entrega", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-finding-pending-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "pending");
+  await entregar(root);
+  commitearSiHaceFalta(root);
+  const evidenceDir = join(root, ".Nilo", "runtime", "evidence");
+  await mkdir(evidenceDir, { recursive: true });
+  await writeFile(join(evidenceDir, "failure.txt"), "reproducción del fallo\n");
+  await createFinding({ project: root, id: UNIT, findingId: "DIRECT-001", classification: "DIRECT-CANDIDATE",
+    summary: "El helper todavía devuelve una ruta incorrecta", causality: "La entrega original no normaliza la ruta",
+    paths: ["src/base.mjs"], evidence: [".Nilo/runtime/evidence/failure.txt"] });
+  await auditar(root, { result: "FAIL" });
+  await entregar(root);
+  commitearSiHaceFalta(root);
+  const passed = await auditar(root);
+  assert.equal(passed.state, "COMPLETED");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_ORCHESTRATOR");
+  const claim = await claimVivo(root);
+  const plan = await buildQualityPlan({ project: root, id: UNIT, base: BASES.get(root) });
+  const planPath = plan.path.slice(root.length + 1).replaceAll("\\", "/");
+  const approval = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
+    allowUnrestrictedNetwork: true, apply: true, claimId: claim.claim_id, owner: claim.owner });
+  const retest = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId: "finding-retest",
+    executionApproval: approval.path, executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
+  await writeFile(join(evidenceDir, "resolution.txt"), "resultado del retest\n");
+  await assert.rejects(resolveFinding({ project: root, id: UNIT, findingId: "DIRECT-001", claimId: claim.claim_id,
+    owner: "dev-a", qualityPlan: planPath, qualityRun: retest.path,
+    evidence: [".Nilo/runtime/evidence/resolution.txt"] }), /CERTIFICATION-AUDITOR-NOT-INDEPENDENT/);
+  await assert.rejects(resolveFinding({ project: root, id: UNIT, findingId: "DIRECT-001", claimId: "claim-ajeno",
+    owner: claim.owner, qualityPlan: planPath, qualityRun: retest.path,
+    evidence: [".Nilo/runtime/evidence/resolution.txt"] }), /propietario del claim activo/);
+  const resolved = await resolveFinding({ project: root, id: UNIT, findingId: "DIRECT-001", claimId: claim.claim_id,
+    owner: claim.owner, qualityPlan: planPath, qualityRun: retest.path,
+    evidence: [".Nilo/runtime/evidence/resolution.txt"] });
+  assert.equal(resolved.finding.lifecycle.status, "RESOLVED");
+  await assert.rejects(resolveFinding({ project: root, id: UNIT, findingId: "DIRECT-001", claimId: claim.claim_id,
+    owner: claim.owner, qualityPlan: planPath, qualityRun: retest.path,
+    evidence: [".Nilo/runtime/evidence/resolution.txt"] }), /OPEN -> RESOLVED/);
+  const receipt = await createAuditReceipt({ project: root, id: UNIT, auditorAgent: claim.owner, verdict: "PASS",
+    runId: "finding-retest", qualityPlan: planPath });
+  assert.equal(receipt.receipt.body.verdict, "PASS");
 });
