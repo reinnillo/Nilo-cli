@@ -23,6 +23,12 @@ vuelve a reclamar con el mismo `agent_id`: la firma pendiente es tuya.
   `nilo quality:approve --quality-plan PATH` sólo si las validaciones no caben en el carril automático,
   `nilo quality:run --quality-plan PATH --role auditor --run-id ID --claim-id UUID --owner AGENT_ID` y
   `nilo audit:create --id UNIT --auditor-agent AGENT_ID --verdict PASS --run-id ID --quality-plan PATH`.
+- Si el PASS deja findings `DIRECT-CANDIDATE` abiertos, el mismo auditor del PASS conserva o recupera su claim,
+  commitea el contenido ya auditado sin cambiarlo, y usa un Quality Plan READY y una Quality Run auditor PASS
+  del candidato corregido. Por cada finding: `nilo finding:resolve --id UNIT --finding-id ID --claim-id UUID
+  --owner AGENT_ID --quality-plan PATH --quality-run PATH --evidence PATH`, con evidencia nueva. Después emite
+  el recibo con `audit:create`. Un PASS no resuelve findings por sí solo; el mismo contenido commiteado no exige
+  otra entrega ni otra ronda. Repite la auditoría sólo si el contenido del candidato cambió desde el PASS.
 - Sólo con el recibo, `nilo release --id UNIT --claim-id UUID --owner AGENT_ID`.
 
 ## El veredicto

@@ -95,6 +95,13 @@ Calidad, auditoría y cierre comparan el candidato del plan contra el HEAD del �
 
 Un `RELATED-FOLLOW-UP` conserva su hallazgo abierto en la unit fuente y enlaza una unit destino responsable. Si la relación bidireccional sigue íntegra y el destino llega a `DONE`, el drift de la evidencia histórica se conserva como warning: el cambio puede ser la corrección esperada. No relaja findings directos, evidencia de resolución ni relaciones incompletas.
 
+Si el PASS deja findings `DIRECT-CANDIDATE` abiertos, el recibo queda pendiente aunque el code-run ya esté
+`COMPLETED` y la unit pase al orquestador. `finding:resolve` pregunta a `certifyingAuditor`: sólo el auditor
+que dio ese PASS, con claim vivo, puede resolverlos en la ventana pendiente. Exige un candidato corregido
+distinto del hallazgo, Quality Plan y Quality Run auditor PASS vinculados al mismo candidato, y evidencia nueva.
+`next` muestra el primer prerrequisito disponible y después el recibo. Commitear el mismo contenido que juzgó
+el PASS no abre otra ronda; cambiarlo sí invalida esa continuidad.
+
 ## Claims y autoridad temporal
 
 Un `claim` pertenece a una unit existente y da autoridad temporal a un rol y

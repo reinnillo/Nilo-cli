@@ -431,6 +431,8 @@ Uso:
   nilo finding:list --id ID [--project PATH]
   nilo finding:verify --id ID [--project PATH]
   nilo finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
+    Tras un PASS con certificación pendiente, lo usa el auditor de ese PASS con su claim vigente, retest auditor
+    PASS del candidato corregido y evidencia nueva. No requiere otra ronda si el contenido auditado sigue igual.
   nilo finding:accept-limitation --id ID --finding-id ID [--approved-by OWNER] --reason TEXT --evidence PATH --apply
   nilo security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
   nilo security:verify --security-authorization PATH [--id ID]

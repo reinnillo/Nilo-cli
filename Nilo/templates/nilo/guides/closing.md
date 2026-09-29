@@ -15,6 +15,9 @@
   sobre otra pregunta no lo cumple.
 - `CLOSE-AUDIT-RECEIPT-REQUIRED` trae el paso que consigue el recibo: síguelo. El recibo lo firma sólo el auditor
   que dio el PASS, con su claim; no lo intentes con `nilo audit:create` desde el claim del orchestrator.
+- Si el PASS conserva findings `DIRECT-CANDIDATE` abiertos, el auditor del PASS los resuelve con retest PASS y
+  evidencia nueva antes del recibo. `nilo next` señala el prerrequisito vigente. El orchestrator suelta su claim
+  antes de que ese auditor vuelva a reclamar; no abre una ronda de desarrollo vacía.
 - El recibo fija el Quality Plan por sha256: con el recibo emitido, `quality:plan` devuelve ese plan (`pinned_by`)
   y no lo reescribe. Si el recibo falla con `quality plan ausente o modificado`, sigue el paso del error: el
   auditor del PASS vuelve a certificar el mismo candidato con un `run-id` nuevo.
