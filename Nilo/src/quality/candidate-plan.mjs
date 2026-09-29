@@ -6,6 +6,7 @@ import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/certification";
+import { candidateBase } from "#work/candidate-base";
 import { passReceiptFor } from "#work/history";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { QualityPlanError, buildQualityPlan } from "#quality/quality";
@@ -26,29 +27,7 @@ import { planDiffRoot, planMatchesHead, readUnitPlan } from "#quality/plan-ident
  * de esto.
  */
 
-/**
- * De qué commit parte el candidato de la unit: la base desde la que se midió la
- * primera entrega (el rango que declaró o el HEAD con que se abrió su ronda), y
- * si no, el HEAD con que se abrió el run. Sólo un run sin `base_commit` cae al
- * HEAD sobre el que se entregó.
- *
- * El candidato es todo lo que el run entregó, no la última ronda. Antes la
- * firma tomaba la última ronda del developer y la certificación, la entrega que
- * juzgó el PASS: con la ronda anterior ya commiteada, una ronda sin cambios no
- * tenía diff (#56) y una ronda con cambios certificaba sólo los suyos (5.18.0, Q2).
- * El HEAD de la entrega no sirve de base si el developer commiteó antes de
- * registrarla, como le pide su prompt: ya es su commit y `base..HEAD` queda
- * vacío (#64).
- *
- * Un run abierto sobre otro de la misma unit que no se certificó parte de la
- * base de ese (`inherited`, #65): su trabajo sigue en HEAD y es parte del
- * candidato. Medirlo desde el HEAD con que se abrió el run nuevo dejaba ese
- * trabajo sin certificar y convertía en violación devolver algo a la base.
- */
-export function candidateBase(run) {
-  const first = (run?.rounds ?? []).find((round) => round.developer);
-  return run?.inherited?.base_commit ?? first?.developer?.diff?.base ?? run?.base_commit ?? first?.developer?.candidate?.base?.commit_sha ?? null;
-}
+export { candidateBase } from "#work/candidate-base";
 
 /** Todo lo que entregó el candidato: lo heredado, las rondas del developer y las vueltas del debugger. */
 export function deliveredPaths(run) {
