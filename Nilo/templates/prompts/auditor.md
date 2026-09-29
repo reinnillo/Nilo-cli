@@ -13,6 +13,3 @@
   con lo observado y su evidencia real.
 - El orden completo hasta el audit receipt, el caso `PENDING` y cómo escribir el veredicto están en
   `nilo guide certification`. `next` te lo señala con `guide: certification`.
-- Si tu PASS queda pendiente por findings `DIRECT-CANDIDATE` abiertos, conserva el claim; usa el plan y el
-  retest PASS del candidato corregido para resolverlos con evidencia nueva y luego firma el recibo. Si el claim
-  venció, vuelve a reclamar con el mismo `agent_id`. El PASS no los resuelve automáticamente.
