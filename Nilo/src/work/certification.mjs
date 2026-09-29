@@ -1,11 +1,12 @@
 import { join } from "node:path";
 import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { git, hashWorkingFile } from "#core/git";
+import { candidate, git, hashWorkingFile } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { unitFile } from "#work/unit-ref";
 import { AFTER_AUDITOR_PASS, contentFingerprint, passReceiptFor, readHistory } from "#work/history";
 import { CANDIDATE_ROLES } from "#work/certification-scope";
+import { candidateBase } from "#work/candidate-base";
 
 /**
  * Estado de certificación de una unit: si hay candidato y quién lo entregó, qué
@@ -215,6 +216,29 @@ export async function pendingCertification(project = ".", id) {
         : `el run no conserva la huella del candidato que aprobó ${last.agent_id}; no se puede afirmar que siga igual` };
   }
   return { ok: true, agent_id: last.agent_id, pass: last };
+}
+
+/**
+ * Un candidato vacío no es simplemente un rango Git vacío: sólo existe cuando
+ * el code-run que no entregó rutas terminó en PASS y la firma de ese PASS sigue
+ * pendiente. `quality:plan` usa esta prueba para no convertir una base errada
+ * o una unit sin trabajo en un certificado.
+ */
+export async function emptyCandidateCertification(root, id, { base, head = "HEAD" } = {}) {
+  const pending = await pendingCertification(root, id);
+  if (!pending.ok) return { ok: false, code: pending.code, detail: pending.detail };
+  const run = await readUnitCodeRun(root, id);
+  const entry = passedEntry(run);
+  const delivery = entry?.developer ?? entry;
+  const paths = delivery?.diff?.changed_paths ?? [];
+  if (paths.length) return { ok: false, code: "CERTIFICATION-CANDIDATE-NOT-EMPTY", detail: `${id} entregó ${paths.length} ruta(s)` };
+  const current = candidate(root);
+  const requestedBase = candidate(root, base).commit_sha;
+  const requestedHead = candidate(root, head);
+  if (candidateBase(run) !== requestedBase || requestedHead.commit_sha !== current.commit_sha || requestedHead.tree_sha !== current.tree_sha) {
+    return { ok: false, code: "CERTIFICATION-CANDIDATE-IDENTITY-MISMATCH", detail: `${id} no conserva el candidato vacío que cerró el code-run` };
+  }
+  return { ok: true, agent_id: pending.agent_id, run_id: run.run_id };
 }
 
 /**

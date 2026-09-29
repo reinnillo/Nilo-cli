@@ -4,6 +4,7 @@ import { changedPaths, candidate, git, workingTreePaths } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
+import { emptyCandidateCertification } from "#work/certification";
 import { AFTER_AUDITOR_PASS, pinningReceipt } from "#work/history";
 import { readInitiativeTree } from "#work/unit-placement";
 import { unitLocations } from "#work/unit-storage";
@@ -423,6 +424,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   let changes;
   try { changes = changedPaths(diffRoot, base, head); }
   catch (error) { throw new QualityPlanError("QUALITY-DIFF-PROJECT-INVALID", `QUALITY-DIFF-PROJECT-INVALID: ${diffRoot}: ${error.message}`); }
+  let emptyCandidate = null;
   if (!changes.length) {
     // El developer puede entregar con el árbol sin commitear (`code:run` lo
     // acepta), pero el plan mide `base..head`: sin commit no hay diff que medir.
@@ -432,7 +434,11 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
       throw new QualityPlanError("QUALITY-CANDIDATE-UNCOMMITTED", `No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
         + "Haz commit del candidato dentro del write-set de la unit y repite quality:plan.");
     }
-    throw new QualityPlanError("QUALITY-NO-DIFF", `No hay diff entre ${base} y ${head}`);
+    // Una entrega vacía sólo se certifica si el PASS cerrado del code-run la
+    // identifica como tal. No se generaliza a cualquier base==head: sin esa
+    // evidencia seguiría siendo indistinguible de una base equivocada.
+    emptyCandidate = diffRoot === root ? await emptyCandidateCertification(root, id, { base, head }) : null;
+    if (!emptyCandidate?.ok) throw new QualityPlanError("QUALITY-NO-DIFF", `No hay diff entre ${base} y ${head}`);
   }
   const workspaceGraph = await buildWorkspaceGraph(diffRoot);
   const classified = changes.map((change) => {
@@ -561,6 +567,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     base_sha: candidate(diffRoot, base).commit_sha, head: candidateHead,
     diff_project: { root: diffRoot, governance_root: root, base_sha: candidate(diffRoot, base).commit_sha, head: candidateHead }, risk: effectiveRisk,
     declared_risk: item.risk, derived_risk: derivedRisk, effective_risk: effectiveRisk,
+    ...(emptyCandidate ? { candidate_mode: "verified-empty-code-run", empty_candidate: { run_id: emptyCandidate.run_id, auditor_agent: emptyCandidate.agent_id } } : {}),
     changed_files: classified.map(({ status, path }) => ({ status, path })),
     affected_packages: affectedPackages, affected_workspaces: affectedWorkspaces, workspace_graph: workspaceGraph,
     validation_surface: validationSurface, impact_map: classified,

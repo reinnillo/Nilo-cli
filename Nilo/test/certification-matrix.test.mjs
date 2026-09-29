@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { harnessPaths } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
-import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound } from "#execution/code-run";
+import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { createAuditReceipt } from "#governance/audit";
 import { createFinding, resolveFinding } from "#governance/findings";
 import { buildQualityPlan } from "#quality/quality";
@@ -14,7 +14,7 @@ import { approveQualityExecution } from "#execution/execution";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { prepareClose } from "#governance/close";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { ACTORS, BASES, DIAGNOSIS, DISCOVERY_L5, PASS_CHECK, RETEST_L5, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger,
+import { ACTORS, BASES, DIAGNOSIS, DISCOVERY_L5, PASS_CHECK, RETEST_L5, UNIT, auditar, certificar, claimVivo, commitearSiHaceFalta, completadoPorDebugger, ejecuta,
   completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, runnerDePrueba, soltar,
   vencer } from "./support/code-cycle.mjs";
 
@@ -244,6 +244,40 @@ const FILAS = [
       await soltar(root);
     } },
 ];
+
+test("un PASS de code-run sin entrega certifica un candidato vacío acreditado (#83)", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-empty-candidate-"));
+  const root = await proyecto(parent, "empty-candidate", { risk: "high" });
+  t.after(() => rm(parent, { recursive: true, force: true }));
+
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const developer = await reclamar(root, "developer");
+  await recordDeveloperRound({ project: root, id: UNIT, agentId: developer.owner, claimId: developer.claim_id,
+    delegationId: await delegar(root, developer.owner, "developer"), response: {
+      summary: "La corrección ya está presente y la aceptación la cubre sin cambios nuevos.", files_changed: [], assumptions: [],
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }],
+    } });
+  const auditor = await reclamar(root, "auditor");
+  const passed = await auditRound({ project: root, id: UNIT, agentId: auditor.owner, claimId: auditor.claim_id,
+    delegationId: await delegar(root, auditor.owner, "auditor"), checkResults: [PASS_CHECK], runCommand: ejecuta() });
+  assert.equal(passed.rounds.at(-1).audit.certification.status, "PENDING");
+
+  const built = await buildQualityPlan({ project: root, id: UNIT, base: BASES.get(root) });
+  const { plan } = built;
+  assert.equal(plan.status, "READY");
+  assert.equal(plan.candidate_mode, "verified-empty-code-run");
+  assert.deepEqual(plan.changed_files, []);
+  assert.ok(plan.required.some((validation) => validation.category === "integration"), "el riesgo high conserva integration");
+  const planPath = built.path.slice(root.length + 1).replaceAll("\\", "/");
+  const approval = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
+    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: auditor.owner });
+  const qualityRun = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId: "empty-candidate-run",
+    executionApproval: approval.path, executionRunner: runnerDePrueba(), claimId: auditor.claim_id, owner: auditor.owner });
+  assert.equal(qualityRun.ok, true);
+  const receipt = await createAuditReceipt({ project: root, id: UNIT, auditorAgent: auditor.owner, verdict: "PASS",
+    runId: "empty-candidate-run", qualityPlan: planPath });
+  assert.equal(receipt.receipt.body.verdict, "PASS");
+});
 
 test("claim, audit:create, close:prepare y next responden lo mismo en cada estado de certificación", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-certificacion-"));
