@@ -75,92 +75,26 @@ const HANDLERS = Object.freeze({
 });
 
 /**
- * Permisos: el flujo se para en cada comando porque nadie declaró cuáles son suyos.
+ * Permisos: todos los comandos de Nilo, con una sola regla (P1, 8.0.0).
  *
- * El ciclo de una unit son decenas de comandos `nilo` encadenados —next, claim,
- * delegation:add, code:run:*, quality:*, close— y el proveedor pide confirmación
- * para cada uno porque no sabe distinguirlos de cualquier otro comando de shell.
- * El resultado es un flujo que se anuncia autónomo y en la práctica interrumpe al
- * propietario en cada paso, hasta que deja de leer lo que aprueba. Eso no es
- * gobierno: es ruido que entrena a decir que sí.
- *
- * Estos son los comandos que Nilo ya gobierna por sí mismo. Ninguno concede
- * autoridad: cada uno vuelve a comprobar claim, delegación, alcance y
- * aislamiento, y falla cerrado si algo falta. Autorizarlos aquí no relaja ningún
- * gate; sólo deja de preguntar por lo que el propio arnés ya verifica.
+ * Hasta 7.1.2 se autorizaba una lista del flujo y otra quedaba preguntando al
+ * propietario comando a comando. Ninguna confirmación decide si el código está
+ * bien —eso lo prueban el runner, las pruebas y un auditor independiente— y
+ * cada una paraba el flujo hasta que el propietario volviera. Cada comando sigue
+ * comprobando claim, delegación, alcance y aislamiento, y falla cerrado si algo
+ * falta; lo que de verdad es suyo se le pregunta por adelantado en un Human-Gate.
+ * Una regla de prefijo cubre también los comandos que la CLI añada después, así
+ * que no hay lista que se desincronice.
  */
-export const FLOW_COMMANDS = Object.freeze([
-  // Estado y diagnóstico: no mutan nada.
-  "next", "status", "status:consumer", "context", "context:build", "claims", "history", "metrics",
-  "doctor", "validate", "filesystem:doctor", "roles:list", "roles:doctor", "agents:doctor",
-  "execution:doctor", "quality:doctor", "storage:doctor", "knowledge:doctor", "skills:doctor",
-  "code:run:show", "code:run:log", "code:run:brief", "work:list", "work:review", "work:placement",
-  "work:search", "work:plan", "work:definition-report", "finding:list", "skills:list", "session:list",
-  "delegation:list", "knowledge:search", "knowledge:fact:list", "quality:validation:list",
-  "storage:list", "storage:inspect", "usage:report", "logs:discover", "candidate:list",
-  "connectors:list", "connectors:doctor", "memory:audit", "security:verify", "knowledge:survey",
-  "work:verify", "git:identity:show", "relay:status", "relay:report", "metrics:subagents",
-  // Índice del proyecto: derivado y descartable, sólo escribe .Nilo/runtime/index.
-  "index", "find", "outline", "related", "where", "brief", "guide",
-  // Avance del ciclo: cada uno exige su propio claim, delegación y evidencia.
-  "session:start", "delegation:add", "delegation:complete", "claim", "claim:planning", "heartbeat",
-  "release", "history:record", "await:owner", "await:owner:resolve", "work:add", "work:place", "work:profile",
-  "work:amend", "work:plan:write", "work:plan:status",
-  "project:explore", "generate", "code:unit:validate", "external:contract:show", "code:run:start", "code:run:try", "code:run:develop", "code:run:recover", "code:run:reopen",
-  "code:run:audit", "code:run:debug:open", "code:run:debug", "quality:plan", "quality:run",
-  "candidate:isolate", "candidate:release", "audit:create", "audit:verify", "finding:add",
-  "finding:resolve", "finding:verify", "close:prepare", "close", "harness:feedback", "harness:feedback:list", "harness:feedback:show", "harness:feedback:comment",
-  "docs:ensure", "execution:plan", "execution:run", "quality:validation:add", "knowledge:init",
-  "knowledge:propose", "knowledge:reconcile", "knowledge:fact:reconcile", "skills:request",
-  "storage:init", "storage:submit", "storage:run", "storage:review", "storage:update",
-  "usage:import", "logs:request",
-]);
+export const NILO_RULE = "Bash(nilo:*)";
 
-/**
- * Lo que nunca se autoriza por adelantado, y por qué.
- *
- * No es una lista de comandos peligrosos: es la frontera del rol. Cada uno
- * concede autoridad (aislamiento, red, credenciales, conocimiento publicado,
- * capacidades nuevas) o cambia la instalación. Que el propietario los apruebe uno
- * a uno es el gate, no una molestia que convenga quitar.
- */
-export const OWNER_GATE_COMMANDS = Object.freeze([
-  "init", "mount", "setup", "setup:plan", "setup:apply", "uninstall", "upgrade", "upgrade:rollback",
-  "upgrade:verify", "legacy:migrate", "legacy:migrate:rollback", "storage:upgrade",
-  "agents:integration", "agents:hooks:sync", "agents:profiles:sync", "agents:sync",
-  "quality:runner:configure", "quality:runner:repair", "test:postgres:provision", "test:postgres:release", "quality:approve", "execution:approve", "execution:rebind", "security:authorize",
-  "knowledge:share", "knowledge:approve", "knowledge:import", "memory:purge", "external:contract:record",
-  "skills:approve", "skills:install", "skills:register",
-  "connectors:register", "connectors:approve", "connectors:revoke",
-  "work:risk", "work:migrate", "knowledge:fact:publish", "quality:validation:remove",
-  "work:reconcile", "work:archive", "history:migrate", "work:index:rebuild",
-  "finding:accept-limitation",
-  // El perfil del propietario es su identidad y sus permisos de antemano:
-  // autorizar su escritura por adelantado anularía el único gate que lo protege.
-  "owner:show", "owner:set", "owner:key:init", "owner:sign", "owner:waive", "owner:attest-evidence", "owner:revoke",
-  // Escribe en .git/config del propietario: la cuenta de cada repo la decide él.
-  "git:identity:apply", "git:hooks:install", "git:identity:check",
-  // La autonomía y el relevo vivo son del propietario: detenerlo corta trabajo en curso.
-  "agents:autonomy", "relay:stop",
-]);
+/** Las reglas por comando que escribieron versiones anteriores: eran de Nilo y la regla única las sustituye. */
+const LEGACY_COMMAND_RULE = /^Bash\(nilo [a-z0-9:_-]+?(?::\*)?\)$/;
 
-/**
- * Ni flujo ni gate: comandos que no pertenecen al ciclo de una unit.
- *
- * Se declaran para que ningún comando quede sin clasificar por olvido, que es
- * como una lista escrita a mano se desincroniza de la CLI.
- */
-export const OUT_OF_FLOW_COMMANDS = Object.freeze(["dashboard", "storage:watch", "git:credential", "git:identity:guard", "mcp",
-  // Los invocan los hooks de Claude Code y el propio relevo, no un agente.
-  "relay:hook", "relay:watch", "metrics:subagent:hook"]);
+const isNiloRule = (rule) => rule === NILO_RULE || LEGACY_COMMAND_RULE.test(rule);
 
 /** Bloqueos seguidos del hook Stop que Claude Code admite en un proyecto de Nilo. */
 export const STOP_HOOK_BLOCK_CAP = 40;
-
-/** Prefijo exacto y prefijo con argumentos: el proveedor distingue las dos formas. */
-function permissionRules() {
-  return FLOW_COMMANDS.flatMap((command) => [`Bash(nilo ${command})`, `Bash(nilo ${command}:*)`]);
-}
 
 export function cliEntry() {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "nilo.mjs");
@@ -206,9 +140,8 @@ function withoutNiloEntries(document) {
   const next = { ...document };
   const hooks = withoutNiloHooks(document.hooks);
   if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
-  const owned = new Set(permissionRules());
   if (document.permissions) {
-    const allow = (document.permissions.allow ?? []).filter((rule) => !owned.has(rule));
+    const allow = (document.permissions.allow ?? []).filter((rule) => !isNiloRule(rule));
     next.permissions = { ...document.permissions, allow };
     if (!allow.length) delete next.permissions.allow;
     if (!Object.keys(next.permissions).length) delete next.permissions;
@@ -295,8 +228,8 @@ export async function agentIntegrationStatus(project = ".") {
  * Integración de agente de Nilo con Claude Code, en un solo sync (I1, 6.0.0).
  *
  * Hooks de reanclaje, gate de escritura, índice y relevo; la statusline que
- * mide el contexto real; el servidor MCP de sólo lectura, pre-aprobado; los
- * comandos del flujo autorizados; y el env de los agentes. Todo lleva rutas de
+ * mide el contexto real; el servidor MCP de sólo lectura, pre-aprobado; todos
+ * los comandos de Nilo autorizados; y el env de los agentes. Todo lleva rutas de
  * esta máquina, así que va a `.claude/settings.local.json`, que no se comparte,
  * y no a `.claude/settings.json`: de ahí se sacan las entradas de Nilo que
  * dejaron versiones anteriores y se conserva lo ajeno.
@@ -326,13 +259,12 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     hooks[event] = [...(hooks[event] ?? []), ...EVENTS.filter((entry) => entry.event === event)
       .map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout))];
   }
-  const rules = permissionRules();
   const preservedAllow = base.permissions?.allow ?? [];
   const saved = await readOptional(paths.previousStatusline);
   const previous = local.statusLine && !isNiloStatusline(local.statusLine)
     ? { statusLine: local.statusLine, saved_at: new Date().toISOString() } : saved;
   const next = { ...base, hooks,
-    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, ...rules] },
+    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, NILO_RULE] },
     env: { ...(base.env ?? {}), ...integrationEnv() },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
     // sesión principal espera; sin él sólo se repinta con cada evento.
@@ -350,10 +282,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     // decisión del propietario, no un efecto secundario del edit. La única
     // denegación es el perfil del propietario, que sólo cambia con owner:set.
     write_gate: "ask; deny-owner-profile",
-    // El flujo deja de pedir permiso paso a paso, y lo que sí es decisión del
-    // propietario sigue preguntando porque no está en la lista.
-    permissions: { allowed_commands: FLOW_COMMANDS.length, rules: rules.length,
-      preserved_allow: preservedAllow.length, owner_gates: [...OWNER_GATE_COMMANDS] },
+    // Ningún comando de Nilo pide permiso; lo que es del propietario va al Human-Gate.
+    permissions: { rule: NILO_RULE },
     preserved_hooks: Object.fromEntries(EVENTS.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
     shared_settings: shared ? { path: ".claude/settings.json", nilo_entries_removed: JSON.stringify(cleanedShared) !== JSON.stringify(shared) } : null,

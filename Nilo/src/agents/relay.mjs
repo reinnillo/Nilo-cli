@@ -7,7 +7,7 @@ import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { pendingHumanGate } from "#work/owner-decision";
 import { generateCurrent } from "#work/handoff";
-import { OWNER_GATE_COMMANDS, cliEntry } from "#agents/hooks";
+import { cliEntry } from "#agents/hooks";
 import { measureSessionContext } from "#agents/session-context";
 import { RELAY_MARKER, appendChain, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
   readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, shortId } from "#agents/relay-state";
@@ -113,16 +113,14 @@ export async function workSince(root, base) {
 
 /**
  * ¿Hay algo que la sesión pueda hacer sin el propietario? No si no hay units
- * abiertas, si el paso es una decisión suya o si su comando es un gate que él
- * aprueba comando a comando.
+ * abiertas o si el paso es una decisión suya. Ningún comando de Nilo es por sí
+ * mismo un gate del propietario (P1, 8.0.0).
  */
 export function executableStep(payload) {
   if (!payload?.open_units) return { ok: false, reason: "no hay units abiertas" };
   const step = payload.next;
   if (!step?.command) return { ok: false, reason: "next no da un comando" };
   if (step.owner_decision || payload.active?.awaiting_owner) return { ok: false, reason: "el paso es una decisión del propietario" };
-  const command = String(step.command).match(/^nilo\s+(\S+)/)?.[1];
-  if (command && OWNER_GATE_COMMANDS.includes(command)) return { ok: false, reason: `nilo ${command} lo aprueba el propietario` };
   return { ok: true };
 }
 

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { FLOW_COMMANDS, OUT_OF_FLOW_COMMANDS, OWNER_GATE_COMMANDS, syncAgentIntegration } from "#agents/hooks";
+import { NILO_RULE, syncAgentIntegration } from "#agents/hooks";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-hooks-"));
@@ -161,69 +161,39 @@ test("un transcript ilegible no rompe el hook: sigue reanclando sin medición", 
   assert.match(context, /"measured":false/);
 });
 
-// El flujo de una unit son decenas de comandos `nilo` encadenados. Si el
-// proveedor pregunta por cada uno, el propietario deja de leer lo que aprueba y
-// el gate que de verdad importa se pierde entre el ruido.
-test("el sync autoriza los comandos del flujo y deja preguntando los gates del propietario", async (t) => {
+// P1 (8.0.0): ningún comando de Nilo decide si el código está bien; preguntar
+// por ellos sólo detiene el flujo. Una regla los cubre todos, también los que
+// la CLI añada después, y no hay lista que se desincronice.
+test("el sync autoriza todos los comandos de Nilo con una sola regla", async (t) => {
   const data = await fixture("permisos"); t.after(data.cleanup);
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
-  const settings = await settingsOf(data.root);
-  const allow = settings.permissions.allow;
-
-  for (const command of ["next", "claim", "delegation:add", "code:run:start", "code:run:develop",
-    "code:run:audit", "code:run:debug:open", "code:run:debug", "quality:run", "close:prepare", "close"]) {
-    assert.ok(allow.includes(`Bash(nilo ${command}:*)`), `el flujo se para en nilo ${command}`);
-    assert.ok(allow.includes(`Bash(nilo ${command})`), `nilo ${command} sin argumentos también es el flujo`);
+  const allow = (await settingsOf(data.root)).permissions.allow;
+  assert.deepEqual(allow.filter((rule) => rule.startsWith("Bash(nilo")), [NILO_RULE]);
+  assert.deepEqual(applied.permissions, { rule: NILO_RULE });
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  const commands = [...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]);
+  assert.ok(commands.length > 100, "la ayuda lista los comandos");
+  // Lo que antes preguntaba siempre queda cubierto por la misma regla.
+  for (const command of ["init", "upgrade", "quality:approve", "execution:approve", "finding:accept-limitation", "work:risk", ...commands]) {
+    assert.ok(`nilo ${command}`.startsWith(NILO_RULE.slice("Bash(".length, -":*)".length)), `nilo ${command} pediría permiso`);
   }
-
-  // La frontera del rol: conceder aislamiento, red, capacidades o conocimiento
-  // publicado sigue siendo una decisión del propietario, comando a comando.
-  for (const gate of ["quality:runner:configure", "quality:approve", "execution:approve", "skills:install",
-    "knowledge:share", "external:contract:record", "security:authorize", "init", "uninstall", "upgrade",
-    "owner:show", "owner:set"]) {
-    assert.ok(!allow.some((rule) => rule.startsWith(`Bash(nilo ${gate}`)), `nilo ${gate} no puede autorizarse por adelantado`);
-    assert.ok(applied.permissions.owner_gates.includes(gate));
-  }
-  // `close` está autorizado y `close:prepare` también; ningún prefijo puede
-  // colarse hasta un gate que empiece igual.
-  assert.ok(!allow.includes("Bash(nilo quality:approve:*)"));
 });
 
-// La configuración de .claude es del propietario también en sus permisos.
-test("el sync conserva los permisos del propietario y no se duplica al repetirse", async (t) => {
+// La configuración de .claude es del propietario también en sus permisos; las
+// reglas por comando que escribieron versiones anteriores eran de Nilo.
+test("el sync conserva los permisos ajenos, quita las reglas por comando anteriores y no se duplica", async (t) => {
   const data = await fixture("permisos-ajenos"); t.after(data.cleanup);
   await mkdir(join(data.root, ".claude"), { recursive: true });
   await writeFile(join(data.root, ".claude", "settings.local.json"),
-    JSON.stringify({ permissions: { allow: ["Bash(git status)", "Bash(nilo next:*)"], deny: ["Bash(rm:*)"] } }), "utf8");
+    JSON.stringify({ permissions: { allow: ["Bash(git status)", "Bash(nilo next:*)", "Bash(nilo next)", "Bash(nilo code:run:audit:*)"], deny: ["Bash(rm:*)"] } }), "utf8");
 
   await syncAgentIntegration({ project: data.root, apply: true });
   const repetido = await syncAgentIntegration({ project: data.root, apply: true });
   const allow = (await settingsOf(data.root)).permissions.allow;
-  assert.equal(allow.filter((rule) => rule === "Bash(nilo next:*)").length, 1, "una regla de Nilo no se acumula");
-  assert.ok(allow.includes("Bash(git status)"), "una regla ajena se conserva");
+  assert.deepEqual(allow, ["Bash(git status)", NILO_RULE]);
   assert.deepEqual((await settingsOf(data.root)).permissions.deny, ["Bash(rm:*)"]);
-  assert.equal(repetido.permissions.preserved_allow, 1);
-});
-
-// Una lista de comandos escrita a mano se desincroniza con la CLI en silencio:
-// autorizar un comando que ya no existe es inofensivo, pero olvidar uno nuevo
-// devuelve la interrupción, y autorizar un gate la quita donde hacía falta.
-test("la lista de permisos corresponde con los comandos reales de la CLI", async () => {
-  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
-  const commands = new Set([...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]));
-  for (const command of FLOW_COMMANDS) assert.ok(commands.has(command), `nilo ${command} ya no existe en la CLI`);
-  for (const gate of OWNER_GATE_COMMANDS) assert.ok(commands.has(gate), `nilo ${gate} ya no existe en la CLI`);
-  const allowed = new Set(FLOW_COMMANDS);
-  for (const gate of OWNER_GATE_COMMANDS) assert.ok(!allowed.has(gate), `nilo ${gate} no puede estar en las dos listas`);
-  const clasificados = new Set([...FLOW_COMMANDS, ...OWNER_GATE_COMMANDS, ...OUT_OF_FLOW_COMMANDS]);
-  const sinClasificar = [...commands].filter((command) => !clasificados.has(command));
-  assert.deepEqual(sinClasificar, [], "todo comando nuevo se clasifica: flujo, gate del propietario o fuera del ciclo");
-  for (const fuera of OUT_OF_FLOW_COMMANDS) assert.ok(commands.has(fuera), `nilo ${fuera} ya no existe en la CLI`);
-  // El perfil del propietario concede autoridad: ningún owner:* se autoriza por adelantado.
-  const owner = [...commands].filter((command) => command.startsWith("owner:"));
-  assert.ok(owner.length >= 2);
-  for (const command of owner) assert.ok(OWNER_GATE_COMMANDS.includes(command), `nilo ${command} tiene que preguntar siempre`);
+  assert.equal(repetido.status, "configured");
 });
 
 // X1 (5.13.0): el estado se reinyectaba entero en cada turno aunque no hubiera
@@ -372,10 +342,7 @@ test("las consultas del índice se autorizan por adelantado: son de sólo lectur
   const data = await fixture("indice-permisos"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const allow = (await settingsOf(data.root)).permissions.allow;
-  for (const command of ["find", "outline", "related", "where", "brief", "guide", "index"]) {
-    assert.ok(FLOW_COMMANDS.includes(command), `nilo ${command} sin clasificar`);
-    assert.ok(allow.includes(`Bash(nilo ${command}:*)`), `nilo ${command} pediría permiso en cada consulta`);
-  }
+  assert.ok(allow.includes(NILO_RULE), "las consultas del índice pedirían permiso en cada consulta");
 });
 
 // I1 (6.0.0): toda la integración lleva rutas de esta máquina y va a la
@@ -400,7 +367,7 @@ test("el sync escribe la integración en settings.local.json y saca las entradas
   assert.match(local.statusLine.command, /claude-statusline\.mjs/);
   assert.deepEqual(local.enabledMcpjsonServers, ["nilo"], "Nilo pre-aprueba sólo su propio servidor");
   assert.equal(local.env.NILO_AGENT, "1");
-  assert.ok(local.permissions.allow.includes("Bash(nilo next:*)"));
+  assert.deepEqual(local.permissions.allow, [NILO_RULE], "la regla por comando que dejó la versión anterior no se arrastra");
   const mcp = JSON.parse(await readFile(join(data.root, ".mcp.json"), "utf8"));
   assert.deepEqual(mcp.mcpServers.nilo.args.slice(1), ["mcp", "--project", data.root]);
   assert.match(await readFile(join(data.root, ".gitignore"), "utf8"), /^\/\.claude\/settings\.local\.json$/m);
