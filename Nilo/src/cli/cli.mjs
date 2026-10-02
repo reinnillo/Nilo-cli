@@ -33,6 +33,7 @@ import { claimPlanningContext, claimWorkItem, heartbeatClaim, listClaims, releas
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
+import { declareQuestions } from "#work/human-gate";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -272,6 +273,14 @@ Uso:
   nilo release --id ID --claim-id UUID --owner OWNER
     ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
   nilo claims [--project PATH]
+  nilo human-gate:add --initiative ID --from FILE (--agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] | --id UNIT --claim-id UUID --owner OWNER) [--project PATH]
+    Añade preguntas al Human-Gate de la initiative: lo unico que Nilo pregunta al propietario, en lote y
+    por adelantado, con la herramienta de opcion multiple. FILE es {"questions":[...]} con, por pregunta,
+    header (<=12), question (termina en ?), options [{label, description}] (2-4), recommended,
+    multi_select, kind decision|authorization, affects [UNIT] (vacio = toda la initiative) y
+    needed_before work|close. El planner las declara al planificar con su autoridad; un rol con el claim
+    vivo de una unit sólo añade preguntas que retienen esa unit. Una pregunta pendiente sólo retiene
+    lo que afecta: el resto del flujo sigue.
   nilo await:owner --id ID --claim-id UUID --owner OWNER [--question TEXT] [--project PATH]
     Declara que la unit esta parada esperando una decision del propietario. Esa
     espera no es del agente: mientras siga abierta, next --renew-claim mantiene
@@ -1327,6 +1336,15 @@ export async function runCli(args) {
     const result = await releaseClaim(options);
     await generateCurrent(options.project);
     printJson(result);
+    return;
+  }
+
+  if (command === "human-gate:add") {
+    if (options.from === undefined) throw new Error("HUMAN-GATE-QUESTION-INVALID: human-gate:add exige --from FILE con las preguntas");
+    const input = await readProjectJson(options.project, options.from, "--from");
+    printJson(await declareQuestions({ project: options.project, initiative: options.initiativeId, id: options.id,
+      questions: Array.isArray(input) ? input : input?.questions, agentId: options.agentId, claimId: options.claimId,
+      delegationId: options.delegationId, planningContext: options.planningContext, owner: options.owner }));
     return;
   }
 

@@ -8,8 +8,10 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
-import { AUTHORIZE, DENY, addQuestions, answerQuestions, humanGatePath, pendingQuestions, readHumanGate, unitHolds } from "#work/human-gate";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { AUTHORIZE, DENY, addQuestions, answerQuestions, declareQuestions, humanGatePath, pendingQuestions, readHumanGate, unitHolds } from "#work/human-gate";
+import { claimWorkItem } from "#work/claims";
+import { fileURLToPath } from "node:url";
+import { addAuthorizedWorkItem, declareHumanGateAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "fixture";
 const PLANNER = { source: "planner", openedBy: { role: "planner", agent_id: "planner-1" } };
@@ -131,4 +133,37 @@ test("al archivar la initiative entera, su gate se conserva en el historial", as
   await assert.rejects(access(join(data.root, ".Nilo", "work", "queue", INITIATIVE)));
   const archived = JSON.parse(await readFile(join(data.root, ".Nilo", "work", "history", INITIATIVE, "human-gate.json"), "utf8"));
   assert.equal(archived.questions[0].answer.choice, "Stripe");
+});
+
+// H2: el planner declara el gate al planificar la initiative, con su autoridad
+// de planificación; un rol bloqueado sólo puede retener su propia unit.
+test("el planner declara las preguntas de su initiative con su autoridad de planificación", async (t) => {
+  const data = await fixture("planner"); t.after(data.cleanup);
+  const declared = await declareHumanGateAsPlanner({ project: data.root, initiative: INITIATIVE, questions: [pagos()] });
+  assert.deepEqual(declared.added, ["Q-001"]);
+  const [question] = (await readHumanGate(data.root, INITIATIVE)).questions;
+  assert.equal(question.source, "planner");
+  assert.equal(question.opened_by.role, "planner");
+  await assert.rejects(declareQuestions({ project: data.root, initiative: INITIATIVE, questions: [pagos()],
+    agentId: "intruso", claimId: "inventado", delegationId: "inventada" }), /PLANNING-AUTHORITY/);
+});
+
+test("un rol bloqueado añade una pregunta que sólo retiene su unit", async (t) => {
+  const data = await fixture("rol"); t.after(data.cleanup);
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-PAGOS", owner: "dev-1", role: "developer", ttlSeconds: 300 });
+  const role = { project: data.root, id: "UNIT-PAGOS", claimId: claim.claim_id, owner: "dev-1" };
+  const declared = await declareQuestions({ ...role, questions: [pagos({ affects: [] })] });
+  const [question] = (await readHumanGate(data.root, INITIATIVE)).questions;
+  assert.deepEqual(declared.added, ["Q-001"]);
+  assert.deepEqual(question.affects, ["UNIT-PAGOS"], "sin affects, retiene sólo la unit de quien pregunta");
+  assert.deepEqual({ source: question.source, opened_by: question.opened_by }, { source: "role", opened_by: { role: "developer", agent_id: "dev-1" } });
+  await assert.rejects(declareQuestions({ ...role, questions: [pagos({ affects: ["UNIT-UI"] })] }), /HUMAN-GATE-ROLE-SCOPE/);
+  await assert.rejects(declareQuestions({ ...role, owner: "otro", questions: [pagos()] }), /HUMAN-GATE-CLAIM-MISMATCH/);
+  await assert.rejects(declareQuestions({ ...role, id: "UNIT-UI", questions: [pagos({ affects: [] })] }), /HUMAN-GATE-CLAIM-REQUIRED/);
+});
+
+test("la CLI declara el gate desde un fichero", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  assert.match(help, /^\s{2}nilo human-gate:add --initiative ID --from FILE /m);
 });

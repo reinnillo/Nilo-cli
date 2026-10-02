@@ -3,6 +3,7 @@ import { claimPlanningContext } from "#work/claims";
 import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, placeWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { writeWorkPlan } from "#work/work-plan";
 import { amendWorkContract } from "#work/contract-amendment";
+import { declareQuestions } from "#work/human-gate";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
@@ -259,6 +260,11 @@ export async function writeAuthorizedWorkPlan(input) {
   const context = input.planningContext ?? input.plan.initiatives[0]?.id;
   const plan = await planWithDeclarations(await resolveProject(input.project), input.plan);
   return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, plan, ...identity, planningContext: context }));
+}
+
+export async function declareHumanGateAsPlanner(input) {
+  const context = input.planningContext ?? input.initiative;
+  return withAuthority(input.project, context, (identity) => declareQuestions({ ...input, ...identity, planningContext: context }));
 }
 
 export async function correctAuthorizedWorkItemRisk(input) {
