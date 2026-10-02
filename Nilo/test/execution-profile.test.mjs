@@ -258,11 +258,11 @@ test("el arnes rechaza una unit sin ubicacion, con dependencia ausente o sin per
   // (c) perfil sin senal requerida.
   await assert.rejects(() => addAuthorizedWorkItem(unitInput(data.root, "REJECT-PROFILE", { executionProfile: { deterministic: true, ambiguity: "low" } })), /EXECUTION-PROFILE-INCOMPLETE/);
   for (const id of ["REJECT-PLACE", "REJECT-DEP", "REJECT-PROFILE"]) await assert.rejects(() => getWorkItem(data.root, id), /inexistente/);
-  // (d) una escritura directa de una vista derivada no se autoriza: pregunta al propietario.
+  // (d) una escritura directa de una vista derivada no se autoriza: se deniega con la vía que cambia el plan.
   for (const path of [".Nilo/work/index.json", ".Nilo/work/snapshot.json"]) {
     const verdict = writeVerdict(null, path);
-    assert.equal(verdict.decision, "ask", path);
-    assert.match(verdict.reason, /vista derivada/);
+    assert.equal(verdict.decision, "deny", path);
+    assert.match(verdict.reason, /vista derivada.*nilo work:add/);
   }
   assert.equal(writeVerdict(null, ".Nilo/work/queue/fixture/initiative.json").decision, "allow");
 });

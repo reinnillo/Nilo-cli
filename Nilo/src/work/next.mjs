@@ -950,33 +950,32 @@ export function contextVerdict({ contextTokens, contextLimit, source = "explicit
  * el momento del edit, que es cuando la respuesta todavía sirve.
  *
  * Se juzga contra todos los claims vivos, no sólo contra la unit que eligió
- * `next`: con dos units en paralelo, la segunda preguntaba al propietario aunque
- * su claim estuviera vivo. Y lo que sólo el agente puede arreglar se le dice a él
- * (#80): una ruta de una unit delegada que nadie ha reclamado es `deny` con el
- * `nilo claim` exacto, no `ask`, que llegaba al propietario en cada edición de un
- * subagente que se saltó el claim.
+ * `next` (#80). Y nunca se pregunta (P3, 8.0.0): cada `ask` llegaba al
+ * propietario por algo que sólo el flujo puede arreglar —reclamar la unit,
+ * ampliar su contrato con el planner o planificar otro trabajo—, así que el
+ * veredicto es `allow` o un `deny` con el comando que lo resuelve. Lo que no es
+ * de ninguna unit abierta, sin nadie trabajando en el flujo, queda fuera de él y
+ * se permite.
  */
 export function writeVerdict(active, relativePath, root = null, { claims = [], delegations = [], items = [] } = {}) {
-  if (!relativePath) return { decision: "ask", reason: "no se pudo determinar la ruta a escribir" };
+  if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
   const path = String(relativePath).replaceAll("\\", "/");
-  // La única denegación: el perfil del propietario es su identidad y sus
-  // permisos de antemano. Un archivo que el agente puede editar no sería
-  // autoridad, así que sólo owner:set lo cambia, y eso pregunta siempre.
+  // El perfil del propietario es su identidad: un archivo que el agente puede
+  // editar no sería autoridad, así que sólo `owner:set` lo cambia.
   if (isOwnerAuthorityPath(path, root)) {
-    return { decision: "deny",
-      reason: `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`, que el propietario aprueba comando a comando.` };
+    return { decision: "deny", reason: `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` };
   }
   // El propio estado del harness no es producto: gobernarlo con el write_set de
-  // una unit dejaría al propietario sin poder registrar nada.
+  // una unit dejaría al flujo sin poder registrar nada.
   // Salvo las vistas derivadas: se regeneran desde el árbol y las units, así que
   // editarlas a mano no cambia el plan y sí lo desincroniza.
   if (isDerivedView(path)) {
-    return { decision: "ask",
-      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con work:add, work:place o work:plan:write.` };
+    return { decision: "deny",
+      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:place o nilo work:plan:write.` };
   }
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
   const writeSetOf = (id) => items.find((item) => item.id === id)?.write_set ?? [];
-  const covers = (writeSet) => writeSet.some((pattern) => pathMatchesPattern(path, pattern));
+  const covers = (writeSet) => (writeSet ?? []).some((pattern) => pathMatchesPattern(path, pattern));
   const claimed = claims.filter((claim) => claim.work_item_id && !claim.expired);
   const owner = claimed.find((claim) => covers(claim.write_set?.length ? claim.write_set : writeSetOf(claim.work_item_id)));
   if (owner) return { decision: "allow", reason: `dentro del write_set de ${owner.work_item_id}, reclamada por ${owner.owner}` };
@@ -986,21 +985,29 @@ export function writeVerdict(active, relativePath, root = null, { claims = [], d
     return { decision: "deny", reason: `${path} es de ${unclaimed.work_item_id}, delegada a ${unclaimed.agent_id} (${unclaimed.to_role}), y nadie la ha reclamado: `
       + `reclámala antes de escribir: nilo claim --id ${unclaimed.work_item_id} --owner ${unclaimed.agent_id} --role ${unclaimed.to_role}` };
   }
-  if (!active?.claim && claimed.length) {
-    return { decision: "ask", reason: `${path} queda fuera del write_set de las units reclamadas (${claimed.map((claim) => claim.work_item_id).join(", ")}). `
-      + "Ampliar el alcance es una decisión del propietario, no un efecto secundario de la edición." };
+  const amend = (id) => `nilo work:amend --id ${id} --from PATH --reason TEXT`;
+  const outside = (id) => `Si la unit la necesita, el planner amplía su contrato con ${amend(id)}; si es otro trabajo, se planifica con nilo work:add.`;
+  if (active?.claim) {
+    const writeSet = active.write_set ?? [];
+    if (!writeSet.length) {
+      return { decision: "deny", reason: `la unit ${active.unit_id} no declara write_set, así que no autoriza ${path}: el planner lo declara con ${amend(active.unit_id)}.` };
+    }
+    if (covers(writeSet)) return { decision: "allow", reason: `dentro del write_set de ${active.unit_id}` };
+    return { decision: "deny", reason: `${path} queda fuera del write_set de ${active.unit_id} (${writeSet.join(", ")}). ${outside(active.unit_id)}` };
   }
-  if (!active?.claim) {
-    return { decision: "ask",
-      reason: `sin claim activo no hay autorización para modificar ${path}. Reclama la unit con \`nilo claim\` o confirma que esta edición va fuera del flujo.` };
+  if (claimed.length) {
+    return { decision: "deny", reason: `${path} queda fuera del write_set de las units reclamadas (${claimed.map((claim) => claim.work_item_id).join(", ")}). `
+      + outside(claimed[0].work_item_id) };
   }
-  const writeSet = active.write_set ?? [];
-  if (!writeSet.length) return { decision: "ask", reason: `la unit ${active.unit_id} no declara write_set, así que no autoriza ${path}` };
-  if (writeSet.some((pattern) => pathMatchesPattern(path, pattern))) {
-    return { decision: "allow", reason: `dentro del write_set de ${active.unit_id}` };
+  // Nadie trabaja: una ruta de una unit abierta espera a que alguien la reclame.
+  const open = [...(active?.unit_id ? [{ id: active.unit_id, write_set: active.write_set }] : []), ...items.filter((item) => item.status !== "DONE")];
+  const pending = open.find((unit) => covers(unit.write_set?.length ? unit.write_set : writeSetOf(unit.id)));
+  if (pending) {
+    const role = items.find((item) => item.id === pending.id)?.assigned_role ?? "ROLE";
+    return { decision: "deny", reason: `${path} es de ${pending.id}, que nadie ha reclamado: reclámala antes de escribir: `
+      + `nilo claim --id ${pending.id} --owner AGENT_ID --role ${role}` };
   }
-  return { decision: "ask",
-    reason: `${path} queda fuera del write_set de ${active.unit_id} (${writeSet.join(", ")}). Ampliar el alcance es una decisión del propietario, no un efecto secundario de la edición.` };
+  return { decision: "allow", reason: `${path} no es de ninguna unit abierta y nadie trabaja en el flujo: la edición queda fuera de él` };
 }
 
 /**

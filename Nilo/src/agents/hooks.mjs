@@ -278,10 +278,9 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     handlers: Object.fromEntries(Object.entries(handlers).map(([name, entry]) => [name, relative(root, entry.path).replaceAll("\\", "/")])),
     settings: ".claude/settings.local.json",
     cli: cliEntry(), policy: "default-on", json_errors: true, agent_output: "compact",
-    // El gate de escritura pregunta: ampliar el alcance de una unit es una
-    // decisión del propietario, no un efecto secundario del edit. La única
-    // denegación es el perfil del propietario, que sólo cambia con owner:set.
-    write_gate: "ask; deny-owner-profile",
+    // El gate de escritura nunca pregunta: permite, o deniega con el comando
+    // que lo resuelve (P3). El perfil del propietario se deniega siempre.
+    write_gate: "allow|deny-with-remedy; deny-owner-profile",
     // Ningún comando de Nilo pide permiso; lo que es del propietario va al Human-Gate.
     permissions: { rule: NILO_RULE },
     preserved_hooks: Object.fromEntries(EVENTS.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),

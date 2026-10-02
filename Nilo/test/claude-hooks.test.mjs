@@ -119,12 +119,13 @@ test("PreCompact mete el estado en el resumen y avisa al propietario", async (t)
   assert.match(output.systemMessage, /HANDOFF/);
 });
 
-// El gate ejecutado como lo ejecuta Claude. Lo que importa aquí no es sólo que
-// pregunte, sino que NUNCA deniegue y que nunca rompa la sesión.
-test("el gate de escritura pregunta sin claim, permite el estado del harness y jamás deniega", async (t) => {
+// El gate ejecutado como lo ejecuta Claude. Nunca pregunta (P3, 8.0.0) y nunca
+// rompe la sesión.
+test("el gate de escritura nunca pregunta, permite lo que no es del flujo y el estado del harness", async (t) => {
   const data = await fixture("gate"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const gate = join(data.root, ".Nilo", "hooks", "claude-write-gate.mjs");
+  assert.doesNotMatch(await readFile(gate, "utf8"), /"ask"/, "la plantilla no emite ask");
 
   const run = (toolInput) => new Promise((resolve) => {
     const child = execFile(process.execPath, [gate], { cwd: data.root }, (error, stdout) => resolve({ error, stdout }));
@@ -132,11 +133,13 @@ test("el gate de escritura pregunta sin claim, permite el estado del harness y j
   });
 
   const producto = await run({ file_path: join(data.root, "src", "app.mjs") });
-  assert.equal(producto.error, null, "un gate que falla bloquearía el trabajo del propietario");
+  assert.equal(producto.error, null, "un gate que falla bloquearía el trabajo");
   const decision = JSON.parse(producto.stdout).hookSpecificOutput;
-  assert.equal(decision.permissionDecision, "ask");
-  assert.notEqual(decision.permissionDecision, "deny");
-  assert.match(decision.permissionDecisionReason, /sin claim activo/);
+  assert.equal(decision.permissionDecision, "allow", "sin units ni claims, la edición no es del flujo");
+
+  const derivada = JSON.parse((await run({ file_path: join(data.root, ".Nilo", "work", "index.json") })).stdout).hookSpecificOutput;
+  assert.equal(derivada.permissionDecision, "deny");
+  assert.match(derivada.permissionDecisionReason, /^Nilo: .*nilo work:add/);
 
   const harness = await run({ file_path: join(data.root, ".Nilo", "runtime", "nota.json") });
   assert.equal(JSON.parse(harness.stdout).hookSpecificOutput.permissionDecision, "allow");

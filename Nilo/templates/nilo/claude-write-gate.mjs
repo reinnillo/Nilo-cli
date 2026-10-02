@@ -5,14 +5,14 @@
 // escribir. Aquí se consulta en el momento del edit, que es cuando la respuesta
 // todavía evita el trabajo perdido.
 //
-// Devuelve `ask`: ampliar el alcance de una unit es una decisión del
-// propietario, y un `deny` automático lo dejaría sin poder tocar su propio
-// repositorio cuando trabaja fuera del flujo. El gate hace visible el límite;
-// no suplanta a quien decide.
+// Nunca pregunta (8.0.0): `next` responde `allow` o un `deny` con el comando que
+// lo resuelve (reclamar la unit, ampliar su contrato con el planner, planificar
+// otro trabajo). Lo que no es de ninguna unit abierta, sin nadie trabajando en
+// el flujo, se permite: el propietario sigue pudiendo tocar su repositorio.
 //
-// La única excepción es el perfil del propietario (OWNER.md y su confirmación):
-// ahí `next` responde `deny`, porque un archivo que el agente puede editar no
-// sería autoridad. Sólo cambia con `nilo owner:set`, que pregunta siempre.
+// El perfil del propietario (OWNER.md y su confirmación) se deniega siempre: un
+// archivo que el agente puede editar no sería autoridad. Sólo cambia con
+// `nilo owner:set`.
 //
 // Contrato (verificado contra el esquema de settings.json): JSON por stdin, JSON
 // por stdout, SIEMPRE exit 0. Un gate que falla no puede bloquear la sesión.
@@ -69,8 +69,9 @@ try { verdict = JSON.parse(output).write; } catch { verdict = null; }
 if (!verdict) { process.stdout.write(""); process.exit(0); }
 if (verdict.decision === "allow") { process.stdout.write(allow(verdict.reason)); process.exit(0); }
 
+// Nunca se pregunta (8.0.0): lo que no se permite se deniega con el comando que
+// lo resuelve, para que el agente siga sin esperar al propietario.
 process.stdout.write(JSON.stringify({
-  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: verdict.decision === "deny" ? "deny" : "ask",
-    permissionDecisionReason: `Nilo: ${verdict.reason}` },
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Nilo: ${verdict.reason}` },
 }));
 process.exit(0);

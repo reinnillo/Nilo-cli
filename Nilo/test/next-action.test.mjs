@@ -151,31 +151,39 @@ test("next responde el veredicto de write_set para una ruta concreta", async (t)
   assert.equal(dentro.write.path, "src/app.mjs");
 
   const fuera = await nextAction({ project: data.root, writePath: "otro/app.mjs" });
-  assert.equal(fuera.write.decision, "ask");
+  assert.equal(fuera.write.decision, "deny");
   assert.match(fuera.write.reason, /fuera del write_set de UNIT-NEXT/);
+  assert.match(fuera.write.reason, /nilo work:amend --id UNIT-NEXT /);
 
   // Sin --write-path el payload no crece: se reinyecta en cada turno.
   assert.equal((await nextAction({ project: data.root })).write, undefined);
 });
 
-test("el veredicto de escritura nunca deniega y protege el estado del harness", () => {
+// P3 (8.0.0): cada `ask` llegaba al propietario por algo que sólo el flujo
+// puede arreglar. El gate permite o deniega, y cada denegación lleva el
+// comando con el que el agente sigue sin esperar a nadie.
+test("el veredicto de escritura nunca pregunta: permite o deniega con el comando que lo resuelve", () => {
   const active = { unit_id: "U", claim: { claim_id: "c" }, write_set: ["src/**"] };
+  const items = [{ id: "U", status: "IN_PROGRESS", write_set: ["src/**"], assigned_role: "developer" }];
   // Gobernar .Nilo con el write_set de una unit dejaría al propietario sin poder
   // registrar nada del propio flujo.
   assert.equal(writeVerdict(active, ".Nilo/runtime/claims/U.json").decision, "allow");
   assert.equal(writeVerdict(active, ".claude/settings.json").decision, "allow");
+  assert.equal(writeVerdict(active, "src/a.mjs").decision, "allow");
+  // Sin trabajo reclamado y sin unit abierta que la cubra, la escritura no es del flujo.
+  assert.equal(writeVerdict(null, "notas/idea.md", null, { claims: [], items }).decision, "allow");
 
-  // Ampliar el alcance es decisión del propietario: se pregunta, no se deniega.
-  for (const caso of [
-    writeVerdict(active, "docs/otro.md"),
-    writeVerdict({ unit_id: "U", claim: null, write_set: ["src/**"] }, "src/app.mjs"),
-    writeVerdict({ unit_id: "U", claim: { claim_id: "c" }, write_set: [] }, "src/app.mjs"),
-    writeVerdict(active, null),
-  ]) {
-    assert.equal(caso.decision, "ask");
-    assert.ok(caso.reason);
+  const casos = {
+    "fuera del write_set": [writeVerdict(active, "docs/otro.md"), /nilo work:amend --id U /],
+    "unit sin claim": [writeVerdict({ unit_id: "U", claim: null, write_set: ["src/**"] }, "src/app.mjs", null, { items }), /nilo claim --id U --owner AGENT_ID --role developer/],
+    "unit sin write_set": [writeVerdict({ unit_id: "U", claim: { claim_id: "c" }, write_set: [] }, "src/app.mjs"), /nilo work:amend --id U /],
+    "sin ruta": [writeVerdict(active, null), /ruta/],
+    "vista derivada": [writeVerdict(active, ".Nilo/work/index.json"), /nilo work:(add|place|plan:write)/],
+  };
+  for (const [caso, [verdict, remedy]] of Object.entries(casos)) {
+    assert.equal(verdict.decision, "deny", caso);
+    assert.match(verdict.reason, remedy, caso);
   }
-  assert.equal([...new Set(["allow", "ask"])].includes(writeVerdict(active, "src/a.mjs").decision), true);
 });
 
 // El propietario no quiere llegar nunca a la compactación: sobre la ventana
@@ -496,5 +504,7 @@ test("el write-gate autoriza lo que cubre cualquier claim vivo y pide el claim a
   assert.equal(sinClaim.decision, "deny", "lo arregla el agente, no el propietario");
   assert.match(sinClaim.reason, /nilo claim --id UNIT-C --owner dev-3 --role developer/);
   assert.ok(checkCliCommand(sinClaim.reason.slice(sinClaim.reason.indexOf("nilo claim"))).ok);
-  assert.equal((await gate("otro/d.mjs")).decision, "ask", "fuera de todo write-set sigue siendo del propietario");
+  const fuera = await gate("otro/d.mjs");
+  assert.equal(fuera.decision, "deny", "fuera de todo write-set lo resuelve el planner, no el propietario");
+  assert.match(fuera.reason, /nilo work:amend --id UNIT-NEXT .*nilo work:add/);
 });
