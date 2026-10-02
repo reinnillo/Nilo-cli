@@ -7,6 +7,7 @@ import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
+import { HUMAN_GATE_FILE } from "#work/human-gate";
 
 const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
 const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
@@ -381,6 +382,23 @@ function mergeArchivedTree(existing, incoming) {
  * Si un rename falla, el JSON DONE queda intacto en queue y la próxima llamada
  * reintenta; un destino ya escrito se reconoce por hash y no se duplica.
  */
+/**
+ * Lleva el Human-Gate de una initiative que sale entera de `queue/` a su
+ * historial. Si ya había uno archivado (la initiative se reabrió), las preguntas
+ * nuevas se añaden detrás con la numeración siguiente: ninguna se pierde.
+ */
+async function archiveHumanGate(source, archiveRoot) {
+  const current = join(source, HUMAN_GATE_FILE);
+  if (!(await exists(current))) return;
+  const gate = JSON.parse(await readFile(current, "utf8"));
+  const destination = join(archiveRoot, HUMAN_GATE_FILE);
+  const archived = (await exists(destination)) ? JSON.parse(await readFile(destination, "utf8")) : null;
+  if (!archived) { await writeJsonAtomic(destination, gate); return; }
+  let last = Math.max(0, ...archived.questions.map((question) => Number(String(question.id).slice(2))).filter(Number.isInteger));
+  const appended = gate.questions.map((question) => ({ ...question, id: `Q-${String(++last).padStart(3, "0")}` }));
+  await writeJsonAtomic(destination, { ...archived, questions: [...archived.questions, ...appended] });
+}
+
 export async function archiveDoneWork({ project = "." } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const actions = []; const pending = [];
   for (const initiativeId of await queueDirectories(paths)) {
@@ -408,7 +426,12 @@ export async function archiveDoneWork({ project = "." } = {}) {
       }
       const activeIds = new Set(local.filter((entry) => entry.item.status !== "DONE").map((entry) => entry.item.id));
       if (activeIds.size) await writeJsonAtomic(treePath, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...normalizeTreeStatus(filteredTree(tree, activeIds), new Map(local.filter((entry) => activeIds.has(entry.item.id)).map((entry) => [entry.item.id, entry.item]))) });
-      else await rm(source, { recursive: true, force: false });
+      else {
+        // El Human-Gate es la prueba de lo que decidió el propietario: sale de
+        // queue/ con la initiative y se conserva en el historial.
+        await archiveHumanGate(source, archiveRoot);
+        await rm(source, { recursive: true, force: false });
+      }
       actions.push({ initiative_id: initiativeId, archived: [...doneIds].sort(), queue_removed: activeIds.size === 0 });
     } catch (error) { pending.push({ initiative_id: initiativeId, error: error.message }); }
   }
