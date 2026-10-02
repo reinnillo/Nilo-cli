@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
-import { AUTHORIZE, DENY, addQuestions, answerHumanGate, answerQuestions, declareQuestions, humanGatePath, listHumanGates, pendingQuestions, readHumanGate, requireAuthorization, unitHolds } from "#work/human-gate";
+import { AUTHORIZE, DENY, addQuestions, answerHumanGate, answerQuestions, declareQuestions, gatePhase, humanGatePath, listHumanGates, pendingQuestions, readHumanGate, requireAuthorization, unitHolds } from "#work/human-gate";
 import { nextAction } from "#work/next";
 import { executableStep } from "#agents/relay";
 import { prepareClose } from "#governance/close";
@@ -329,4 +329,20 @@ test("un No autorizar del propietario impide la operación y lo dice", async (t)
   await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: DENY, note: "todavía no, falta revisar textos" }], { via: "ask" });
   await assert.rejects(requireAuthorization(data.root, "UNIT-UI", { question: "¿Autorizas la release de la UI?" }),
     /HUMAN-GATE-AUTHORIZATION-DENIED: .*"No autorizar".*Q-001.*todavía no, falta revisar textos/);
+});
+
+// T1: lo que falta para certificar (el runner) retiene sólo la certificación:
+// el desarrollo sigue, y una unit ya certificada cierra.
+test("una pregunta de certificación retiene sólo la fase de auditoría", async (t) => {
+  const data = await fixture("certifica"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, [pagos({ key: "provision:docker", affects: [], needed_before: "certify" })], { source: "nilo" });
+  const gate = await readHumanGate(data.root, INITIATIVE);
+  assert.equal(gate.questions[0].key, "provision:docker");
+  assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", "work"), [], "desarrollar no necesita el runner");
+  assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", "certify").map((question) => question.id), ["Q-001"]);
+  assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", "close"), [], "una unit ya certificada cierra");
+  assert.deepEqual([gatePhase({ status: "IN_PROGRESS" }), gatePhase({ status: "AWAITING_AUDIT" }), gatePhase({ status: "AWAITING_ORCHESTRATOR" })],
+    ["work", "certify", "close"]);
+  await assert.rejects(addQuestions(data.root, INITIATIVE, [pagos({ header: "Otra", question: "¿Una clave que no es texto?", key: 7 })], PLANNER),
+    /HUMAN-GATE-QUESTION-INVALID/);
 });

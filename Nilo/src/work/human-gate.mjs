@@ -33,14 +33,14 @@ export const HUMAN_GATE_SCHEMA_VERSION = "1.0.0";
 export const AUTHORIZE = "Autorizar";
 export const DENY = "No autorizar";
 const KINDS = new Set(["decision", "authorization"]);
-const PHASES = new Set(["work", "close"]);
+const PHASES = new Set(["work", "certify", "close"]);
 const SOURCES = new Set(["planner", "role", "nilo"]);
 const MAX_HEADER = 12;
 const MAX_LABEL_WORDS = 5;
 
 const AUTHORIZATION_OPTIONS = Object.freeze([
   { label: AUTHORIZE, description: "Nilo ejecuta la operación cuando llegue, sin volver a preguntar" },
-  { label: DENY, description: "La operación no se ejecuta y las units que afecta quedan bloqueadas con este motivo" },
+  { label: DENY, description: "La operación no se ejecuta: las units que afecta no la harán" },
 ]);
 
 export function humanGatePath(root, initiativeId) {
@@ -99,11 +99,14 @@ export function normalizeQuestion(input, { units, id, source, openedBy, now }) {
     throw invalid(`${label}: affects nombra units de esta initiative (${[...units].sort().join(", ") || "ninguna"}); vacío es toda la initiative`);
   }
   const neededBefore = input?.needed_before ?? "work";
-  if (!PHASES.has(neededBefore)) throw invalid(`${label}: needed_before es work o close`);
+  if (!PHASES.has(neededBefore)) throw invalid(`${label}: needed_before es work, certify o close`);
+  // Una clave estable para las preguntas que añade Nilo (p. ej. provision:docker): por ella las reencuentra.
+  const key = input?.key ?? null;
+  if (key !== null && !(typeof key === "string" && /^[a-z0-9:_.-]{1,80}$/.test(key))) throw invalid(`${label}: key es un identificador corto (a-z, 0-9, : _ . -)`);
   if (!SOURCES.has(source)) throw invalid(`${label}: source es planner, role o nilo`);
   return { id, kind, header, question, options, recommended,
     multi_select: kind === "authorization" ? false : input?.multi_select === true,
-    affects: [...new Set(affects)].sort(), needed_before: neededBefore, source,
+    affects: [...new Set(affects)].sort(), needed_before: neededBefore, source, ...(key ? { key } : {}),
     opened_by: openedBy ?? null, opened_at: now, answer: null };
 }
 
@@ -192,12 +195,11 @@ export const pendingQuestions = (gate) => (gate?.questions ?? []).filter((questi
 /**
  * Las preguntas pendientes que retienen una unit en una fase: las que la
  * afectan (o a toda la initiative) y se necesitan antes de esa fase. `work`
- * retiene todo el trabajo de la unit; `close`, sólo su cierre, así que para
- * cerrar cuentan las dos.
+ * retiene todo el trabajo de la unit; `certify`, sólo su auditoría (lo que
+ * falta para certificar, como el runner); `close`, sólo su cierre.
  */
 export function unitHolds(gate, unitId, phase) {
-  const phases = phase === "close" ? new Set(["work", "close"]) : new Set(["work"]);
-  return pendingQuestions(gate).filter((question) => phases.has(question.needed_before)
+  return pendingQuestions(gate).filter((question) => (question.needed_before === "work" || question.needed_before === phase)
     && (!question.affects.length || question.affects.includes(unitId)));
 }
 
@@ -319,8 +321,8 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
   return { initiative_id: initiative, answered: entries.map((entry) => entry.question_id).sort(), pending: pendingQuestions(gate).length };
 }
 
-/** La fase del Human-Gate en que está una unit: cerrar o trabajar. Única regla para `next`, `close` y el handoff. */
-export const gatePhase = (item) => (item?.status === "AWAITING_ORCHESTRATOR" ? "close" : "work");
+/** La fase del Human-Gate en que está una unit: trabajar, certificar o cerrar. Única regla para `next`, `close` y el handoff. */
+export const gatePhase = (item) => (item?.status === "AWAITING_ORCHESTRATOR" ? "close" : item?.status === "AWAITING_AUDIT" ? "certify" : "work");
 
 /** Las preguntas pendientes que retienen esta unit ahora mismo, en su fase. */
 export async function heldBy(root, item) {

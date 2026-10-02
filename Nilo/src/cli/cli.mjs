@@ -34,6 +34,7 @@ import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
+import { ensureTools, toolsStatus } from "#install/provision";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -460,6 +461,12 @@ Uso:
   nilo external:contract:show --id ID [--project PATH]
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
   nilo code:run:show --id ID [--project PATH]
+  nilo tools:status
+    Que herramientas del arnes hay en esta maquina (Docker: cliente y daemon) y que registro la ultima provision.
+  nilo tools:ensure docker [--apply] [--project PATH]
+    Deja Docker instalado y en marcha sin interaccion (winget, colima o el script oficial). Lo que el sistema
+    reserva al propietario (elevacion, reinicio) queda PENDING y entra como pregunta en el Human-Gate de las
+    initiatives que certifican, reteniendo solo su auditoria; con "Instalar ahora", el siguiente intento lo hace.
   nilo guide [TEMA] [--project PATH]
     Imprime el procedimiento de un momento del ciclo (.Nilo/guides/TEMA.md, o la del paquete si falta).
     next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.
@@ -525,7 +532,7 @@ const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: la consulta, la ruta o el
  * símbolo. En el resto, un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["find", "outline", "related", "where", "guide"]);
+const POSITIONAL_COMMANDS = new Set(["tools:ensure", "find", "outline", "related", "where", "guide"]);
 
 /** Las consultas del índice son para agentes: compactas por defecto, --full las da con sangría. */
 const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
@@ -1693,6 +1700,12 @@ export async function runCli(args) {
   }
 
   // La guía es texto para leer, no un documento: se imprime tal cual.
+  if (command === "tools:status") { printJson(await toolsStatus()); return; }
+  if (command === "tools:ensure") {
+    printJson(await ensureTools({ project: options.project, tools: [options.positional ?? "docker"], apply: Boolean(options.apply) }));
+    return;
+  }
+
   if (command === "guide") {
     const guide = await readGuide({ project: options.project, topic: options.positional });
     if (guide.content) process.stdout.write(guide.content);
