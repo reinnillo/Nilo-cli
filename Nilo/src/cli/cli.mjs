@@ -33,7 +33,7 @@ import { claimPlanningContext, claimWorkItem, heartbeatClaim, listClaims, releas
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
-import { declareQuestions } from "#work/human-gate";
+import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -281,6 +281,14 @@ Uso:
     needed_before work|close. El planner las declara al planificar con su autoridad; un rol con el claim
     vivo de una unit sólo añade preguntas que retienen esa unit. Una pregunta pendiente sólo retiene
     lo que afecta: el resto del flujo sigue.
+  nilo human-gate:list [--initiative ID] [--project PATH]
+    Las preguntas pendientes del Human-Gate, por initiative, en lotes de hasta 4 con la forma exacta del
+    parametro questions de la herramienta de opcion multiple (AskUserQuestion), y el comando que registra
+    la respuesta. La recomendada va primera, marcada (Recomendada).
+  nilo human-gate:answer --initiative ID (--answers FILE | --question Q-NNN (--choice LABEL[,LABEL] | --other TEXT) [--note TEXT]) [--project PATH]
+    Registra lo que respondio el propietario. FILE es el objeto answers que devuelve la herramienta (clave =
+    pregunta), o {"answers": {...}, "annotations": {...}}; una pregunta que no esta pendiente invalida el
+    fichero entero. Una respuesta que no es una opcion se guarda como texto propio.
   nilo await:owner --id ID --claim-id UUID --owner OWNER [--question TEXT] [--project PATH]
     Declara que la unit esta parada esperando una decision del propietario. Esa
     espera no es del agente: mientras siga abierta, next --renew-claim mantiene
@@ -583,6 +591,10 @@ function parseArgs(args) {
     else if (arg === "--state") options.state = args[++index];
     else if (arg === "--write-path") options.writePath = args[++index];
     else if (arg === "--question") options.question = args[++index];
+    else if (arg === "--answers") options.answers = args[++index];
+    else if (arg === "--choice") options.choice = args[++index];
+    else if (arg === "--other") options.other = args[++index];
+    else if (arg === "--note") options.note = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
@@ -1345,6 +1357,20 @@ export async function runCli(args) {
     printJson(await declareQuestions({ project: options.project, initiative: options.initiativeId, id: options.id,
       questions: Array.isArray(input) ? input : input?.questions, agentId: options.agentId, claimId: options.claimId,
       delegationId: options.delegationId, planningContext: options.planningContext, owner: options.owner }));
+    return;
+  }
+
+  if (command === "human-gate:list") {
+    printJson(await listHumanGates({ project: options.project, initiative: options.initiativeId }));
+    return;
+  }
+
+  if (command === "human-gate:answer") {
+    const file = options.answers === undefined ? undefined : await readProjectJson(options.project, options.answers, "--answers");
+    const wrapped = file && typeof file.answers === "object" && !Array.isArray(file.answers);
+    printJson(await answerHumanGate({ project: options.project, initiative: options.initiativeId,
+      answers: wrapped ? file.answers : file, annotations: wrapped ? file.annotations : undefined,
+      questionId: options.question, choice: options.choice, other: options.other, note: options.note }));
     return;
   }
 

@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, UNIT_REF, assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -130,7 +131,13 @@ export async function addQuestions(root, initiativeId, questions, { source, open
     const now = new Date().toISOString();
     const added = [];
     for (const input of questions) {
-      added.push(normalizeQuestion(input, { units, id: nextId([...gate.questions, ...added]), source, openedBy, now }));
+      const question = normalizeQuestion(input, { units, id: nextId([...gate.questions, ...added]), source, openedBy, now });
+      // La herramienta devuelve las respuestas por el texto de la pregunta: dos
+      // pendientes con el mismo texto no se podrían distinguir.
+      if ([...pendingQuestions(gate), ...added].some((entry) => entry.question === question.question)) {
+        throw invalid(`${question.id}: la initiative ya tiene pendiente la misma pregunta ("${question.question}")`);
+      }
+      added.push(question);
     }
     return writeGate(root, { ...gate, questions: [...gate.questions, ...added] });
   });
@@ -225,4 +232,89 @@ export async function answerQuestions(root, initiativeId, answers, { via } = {})
     return writeGate(root, { ...gate, questions: gate.questions.map((question) => (answered.has(question.id)
       ? { ...question, answer: answered.get(question.id) } : question)) });
   });
+}
+
+/** Lo que la herramienta de opción múltiple acepta en cada llamada. */
+export const ASK_BATCH_SIZE = 4;
+/** La recomendada va primera y lo dice, como pide la herramienta. */
+export const RECOMMENDED_SUFFIX = " (Recomendada)";
+
+/** Una pregunta en la forma exacta de un elemento de `questions` de AskUserQuestion. */
+export function toolQuestion(question) {
+  const options = question.options.map((option) => ({ label: option.label, description: option.description }));
+  const index = options.findIndex((option) => option.label === question.recommended);
+  if (index >= 0) {
+    const [recommended] = options.splice(index, 1);
+    options.unshift({ ...recommended, label: `${recommended.label}${RECOMMENDED_SUFFIX}` });
+  }
+  return { question: question.question, header: question.header, options, multiSelect: question.multi_select };
+}
+
+const chunks = (values, size) => Array.from({ length: Math.ceil(values.length / size) }, (_, index) => values.slice(index * size, (index + 1) * size));
+
+async function activeInitiatives(root) {
+  const queue = harnessPaths(root).queue;
+  if (!(await exists(queue))) return [];
+  return (await readdir(queue, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+}
+
+/**
+ * `nilo human-gate:list`: las preguntas pendientes, por initiative, en lotes
+ * listos para la herramienta de opción múltiple, y el comando con el que se
+ * registra lo que devuelva.
+ */
+export async function listHumanGates({ project = ".", initiative } = {}) {
+  const root = await resolveProject(project);
+  const ids = initiative === undefined ? await activeInitiatives(root) : [assertString(initiative, "initiative", { pattern: INITIATIVE_ID })];
+  const initiatives = [];
+  for (const id of ids) {
+    const pending = pendingQuestions(await readHumanGate(root, id));
+    if (!pending.length) continue;
+    initiatives.push({ initiative_id: id,
+      questions: pending.map(({ id: questionId, kind, header, question, affects, needed_before: neededBefore, source }) => ({
+        id: questionId, kind, header, question, affects, needed_before: neededBefore, source })),
+      batches: chunks(pending.map(toolQuestion), ASK_BATCH_SIZE),
+      answer: `nilo human-gate:answer --initiative ${id} --answers FILE` });
+  }
+  return { pending: initiatives.reduce((total, entry) => total + entry.questions.length, 0), initiatives };
+}
+
+/** La respuesta de la herramienta a una pregunta: una etiqueta, varias o texto propio ("Other"). */
+function choiceFromTool(question, value) {
+  const raw = text(value);
+  const labels = question.options.map((option) => option.label);
+  const clean = (entry) => (entry.endsWith(RECOMMENDED_SUFFIX) ? entry.slice(0, -RECOMMENDED_SUFFIX.length) : entry).trim();
+  if (question.multi_select) {
+    const parts = raw.split(/,\s*/).map(clean);
+    if (parts.length && parts.every((part) => labels.includes(part))) return { choice: parts };
+  }
+  const single = clean(raw);
+  if (labels.includes(single)) return { choice: single };
+  if (!raw) throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} no tiene respuesta`);
+  return { other: raw };
+}
+
+/**
+ * `nilo human-gate:answer`: registra lo que respondió el propietario. Con
+ * `answers` (y `annotations`), el objeto que devuelve la herramienta, clave a
+ * clave; una pregunta que la initiative no tiene pendiente invalida el fichero
+ * entero. Con `questionId`, una sola, por etiqueta o con texto propio.
+ */
+export async function answerHumanGate({ project = ".", initiative, answers, annotations = {}, questionId, choice, other, note } = {}) {
+  const root = await resolveProject(project);
+  assertString(initiative, "initiative", { pattern: INITIATIVE_ID });
+  if (answers === undefined) {
+    const values = typeof choice === "string" && choice.includes(",") ? choice.split(/,\s*/) : choice;
+    const gate = await answerQuestions(root, initiative, [{ question_id: questionId, choice: values, other, note }], { via: "cli" });
+    return { initiative_id: initiative, answered: [questionId], pending: pendingQuestions(gate).length };
+  }
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error("HUMAN-GATE-ANSWER-REQUIRED: --answers es el objeto answers de la herramienta");
+  const pending = new Map(pendingQuestions(await readHumanGate(root, initiative)).map((question) => [question.question, question]));
+  const entries = Object.entries(answers).map(([asked, value]) => {
+    const question = pending.get(asked);
+    if (!question) throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiative} no tiene pendiente "${asked}"`);
+    return { question_id: question.id, ...choiceFromTool(question, value), note: annotations?.[asked]?.notes ?? null };
+  });
+  const gate = await answerQuestions(root, initiative, entries, { via: "ask" });
+  return { initiative_id: initiative, answered: entries.map((entry) => entry.question_id).sort(), pending: pendingQuestions(gate).length };
 }

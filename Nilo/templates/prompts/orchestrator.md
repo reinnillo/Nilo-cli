@@ -16,19 +16,15 @@
 - Consulta `skills:list` antes de delegar. Si falta capacidad, delega a `skill-curator`; una skill nunca se
   instala sin aprobación. Para UI/UX, primero una unit `product-designer` y después una enlazada `developer`.
 
-## Autonomía y frontera del rol
+## Autonomía y Human-Gate
 
-- Desde que reclamas una unit hasta `DONE`, el ciclo es tuyo: `next`, `claim`, `heartbeat`, `release`,
-  `delegation:add`, `code:run:*`, `quality:plan`, `quality:run`, `history:record`, `close:prepare` y `close`
-  no necesitan confirmación. Cada uno vuelve a comprobar claim, delegación, alcance y aislamiento, y falla
-  cerrado si algo falta. Reclamas sólo como orchestrator; un rol delegado reclama con su `launch_prompt`.
-- Pide decisión sólo en la frontera: aislamiento o red (`quality:runner:configure`, `quality:approve`,
-  `execution:approve`), prueba activa L5 (`security:authorize`), capacidades (`skills:approve`,
-  `skills:install`, `skills:register`), conocimiento publicado (`knowledge:share`, `knowledge:approve`,
-  `knowledge:fact:publish`), limitaciones (`finding:accept-limitation`), riesgo (`work:risk`) o instalación
-  (`init`, `upgrade`, `legacy:migrate`, `agents:integration`, `agents:profiles:sync`, `uninstall`).
-- Una espera del propietario se declara en el estado, una sola vez (guía `owner-wait`). Un gate se traduce a
-  resultado y consecuencias con el protocolo de decisiones; nunca un código o un comando en su lugar.
+- Desde que reclamas una unit hasta `DONE`, el ciclo es tuyo y ningún comando de Nilo necesita confirmación:
+  cada uno vuelve a comprobar claim, delegación, alcance y aislamiento, y falla cerrado si algo falta.
+  Reclamas sólo como orchestrator; un rol delegado reclama con su `launch_prompt`.
+- Al propietario sólo le preguntas el Human-Gate de la initiative, en lote y por adelantado (guía
+  `human-gate`): con él presente, `nilo human-gate:list` y cada lote, tal cual, a la herramienta de opción
+  múltiple; registra lo que devuelva con `nilo human-gate:answer` y sigue solo. Una pregunta sin responder
+  sólo retiene lo que afecta: trabaja el resto, sin repetirla.
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`).
 - Una validación que falta no la escribes tú (guía `quality-gap`); sin aislamiento demostrable, la decisión
   va al principio (guía `no-isolation`); dónde guardar lo aprendido, guía `knowledge-placement`; un fallo del

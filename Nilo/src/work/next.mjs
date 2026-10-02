@@ -4,6 +4,7 @@ import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { pendingHumanGate } from "#work/owner-decision";
+import { listHumanGates } from "#work/human-gate";
 import { heartbeatClaim, listClaims } from "#work/claims";
 import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
@@ -1044,6 +1045,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:audit|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
   [/^nilo (?:owner:sign|quality:runner:(?:configure|repair))\b/, "no-isolation"],
   [/^nilo await:owner/, "owner-wait"],
+  [/^nilo human-gate:/, "human-gate"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release|heartbeat) /, "claim-handoff"],
   [/^nilo close:prepare\b/, "closing"],
@@ -1215,11 +1217,16 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   }
 
   const guided = withGuides(step, blockers);
+  // Lo que el propietario tiene que decidir, por adelantado: el orchestrator lo
+  // pregunta en lote en cuanto esté presente (H3), sin parar el resto.
+  const gates = await listHumanGates({ project: root });
   return { schema_version: "1.0.0", generated_at: new Date().toISOString(), project: root,
     authority: NEXT_AUTHORITY,
     active, next: guided.step, blockers: guided.blockers, isolation_verified,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     awaiting: open.filter((item) => item.status.startsWith("AWAITING")).map((item) => item.id),
+    ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
+      command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
     session: contextVerdict(context),
     ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root, { claims, delegations: agents.delegations, items }) } }) };

@@ -8,7 +8,8 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
-import { AUTHORIZE, DENY, addQuestions, answerQuestions, declareQuestions, humanGatePath, pendingQuestions, readHumanGate, unitHolds } from "#work/human-gate";
+import { AUTHORIZE, DENY, addQuestions, answerHumanGate, answerQuestions, declareQuestions, humanGatePath, listHumanGates, pendingQuestions, readHumanGate, unitHolds } from "#work/human-gate";
+import { nextAction } from "#work/next";
 import { claimWorkItem } from "#work/claims";
 import { fileURLToPath } from "node:url";
 import { addAuthorizedWorkItem, declareHumanGateAsPlanner } from "./support/planning.mjs";
@@ -166,4 +167,71 @@ test("la CLI declara el gate desde un fichero", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const help = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
   assert.match(help, /^\s{2}nilo human-gate:add --initiative ID --from FILE /m);
+});
+
+// H3: el gate se pregunta en lote con la herramienta de opción múltiple. La
+// forma de cada lote es la del parámetro `questions` de AskUserQuestion, y su
+// respuesta (`answers`, clave = pregunta) se registra tal cual.
+const seis = () => ["Pagos", "Moneda", "Idioma", "Correo", "Marca", "Datos"].map((header, index) => ({ header,
+  question: `¿Qué decides sobre ${header.toLowerCase()} en la pregunta ${index + 1}?`,
+  options: [{ label: "Opción A", description: "La primera" }, { label: "Opción B", description: "La segunda" }],
+  recommended: index === 0 ? "Opción B" : null, multi_select: index === 5 }));
+
+test("human-gate:list da los pendientes en lotes de hasta 4 con la forma de la herramienta", async (t) => {
+  const data = await fixture("lotes"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, seis(), PLANNER);
+  const listed = await listHumanGates({ project: data.root });
+  assert.equal(listed.pending, 6);
+  const [entry] = listed.initiatives;
+  assert.equal(entry.initiative_id, INITIATIVE);
+  assert.deepEqual(entry.batches.map((batch) => batch.length), [4, 2]);
+  const [first] = entry.batches[0];
+  assert.deepEqual(Object.keys(first).sort(), ["header", "multiSelect", "options", "question"]);
+  // La recomendada va primera y lo dice, como pide la herramienta.
+  assert.deepEqual(first.options.map((option) => option.label), ["Opción B (Recomendada)", "Opción A"]);
+  assert.equal(entry.batches[1][1].multiSelect, true);
+  assert.match(entry.answer, /^nilo human-gate:answer --initiative fixture --answers FILE$/);
+  assert.equal((await listHumanGates({ project: data.root, initiative: "otra" })).pending, 0);
+});
+
+test("las respuestas de la herramienta cierran exactamente sus preguntas, y una ajena no escribe nada", async (t) => {
+  const data = await fixture("respuestas"); t.after(data.cleanup);
+  const questions = seis();
+  await addQuestions(data.root, INITIATIVE, questions, PLANNER);
+  const answers = { [questions[0].question]: "Opción B (Recomendada)", [questions[1].question]: "Opción A",
+    [questions[5].question]: "Opción A, Opción B", [questions[2].question]: "Ninguna: lo decido la semana que viene" };
+  await assert.rejects(answerHumanGate({ project: data.root, initiative: INITIATIVE,
+    answers: { ...answers, "¿Una pregunta que no existe?": "Opción A" } }), /HUMAN-GATE-QUESTION-UNKNOWN/);
+  assert.equal(pendingQuestions(await readHumanGate(data.root, INITIATIVE)).length, 6, "un fichero con una pregunta ajena no escribe nada");
+
+  const result = await answerHumanGate({ project: data.root, initiative: INITIATIVE, answers,
+    annotations: { [questions[1].question]: { notes: "la del piloto" } } });
+  assert.deepEqual(result.answered, ["Q-001", "Q-002", "Q-003", "Q-006"]);
+  const gate = await readHumanGate(data.root, INITIATIVE);
+  const choice = (id) => gate.questions.find((question) => question.id === id).answer;
+  assert.equal(choice("Q-001").choice, "Opción B");
+  assert.equal(choice("Q-001").via, "ask");
+  assert.equal(choice("Q-002").note, "la del piloto");
+  assert.deepEqual(choice("Q-003").choice, { other: "Ninguna: lo decido la semana que viene" });
+  assert.deepEqual(choice("Q-006").choice, ["Opción A", "Opción B"]);
+  assert.deepEqual(pendingQuestions(gate).map((question) => question.id), ["Q-004", "Q-005"]);
+
+  // Una a una, por id y etiqueta.
+  await answerHumanGate({ project: data.root, initiative: INITIATIVE, questionId: "Q-004", choice: "Opción A" });
+  const single = (await readHumanGate(data.root, INITIATIVE)).questions[3].answer;
+  assert.deepEqual({ choice: single.choice, via: single.via }, { choice: "Opción A", via: "cli" });
+});
+
+test("dos preguntas pendientes con el mismo texto no se pueden responder por texto: se rechazan al declararlas", async (t) => {
+  const data = await fixture("duplicada"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, [pagos()], PLANNER);
+  await assert.rejects(addQuestions(data.root, INITIATIVE, [pagos({ header: "Otra" })], PLANNER), /HUMAN-GATE-QUESTION-INVALID: .*misma pregunta/);
+});
+
+test("next publica las preguntas pendientes y el comando para hacerlas", async (t) => {
+  const data = await fixture("next"); t.after(data.cleanup);
+  assert.equal((await nextAction({ project: data.root })).human_gate, undefined, "sin preguntas no hay nada que publicar");
+  await addQuestions(data.root, INITIATIVE, [pagos()], PLANNER);
+  const { human_gate: published } = await nextAction({ project: data.root });
+  assert.deepEqual(published, { pending: 1, initiatives: [INITIATIVE], command: "nilo human-gate:list", guide: "human-gate" });
 });
