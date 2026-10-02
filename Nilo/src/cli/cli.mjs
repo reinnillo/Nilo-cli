@@ -118,8 +118,8 @@ Uso:
     Unica via de escritura del perfil: conserva la prosa y registra el hash del frontmatter. VALOR se
     lee como JSON si lo es (null borra el campo) y CLAVE admite puntos (accounts.trabajo). Sin --field
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
-    Con perfil, --approved-by y --corrected-by se pueden omitir: toman el id del propietario y la
-    aprobacion registra su origen (approver.source: flag|owner-profile).
+    El perfil no aporta identidad a quien aprueba: sin --approved-by o --corrected-by, la decision
+    queda a nombre del agente del claim o de --agent-id (approver.source: flag|agent).
     Aprobaciones permanentes: --scope project --field standing_approvals --value '[{"id":"pg",
     "execution_class":"local","network":"allowlist","network_allowlist":["postgres:5432"],
     "max_risk":"medium","commands":"acceptance"}]'. execution:plan crea la aprobacion de lo que encaja,

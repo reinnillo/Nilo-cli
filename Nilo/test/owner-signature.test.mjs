@@ -292,7 +292,7 @@ test("sin aislamiento, una unit high sólo cierra con la limitación aceptada an
   await createFinding({ project: data.root, id: ID, findingId: "ISOLATION-UNVERIFIED", classification: "DIRECT-CANDIDATE",
     summary: "La certificación corre sin aislamiento de red ni de credenciales", causality: "No hay Docker en esta máquina; el propietario firmó el carril local",
     paths: ["src/feature.mjs"], evidence: ["src/feature.mjs"] });
-  await acceptFindingLimitation({ project: data.root, id: ID, findingId: "ISOLATION-UNVERIFIED",
+  await acceptFindingLimitation({ project: data.root, id: ID, findingId: "ISOLATION-UNVERIFIED", approvedBy: "alex",
     reason: "Acepto certificar este candidato sin aislamiento: no hay Docker disponible", evidence: ["src/feature.mjs"], apply: true });
   const aceptado = (await auditar(data)).rounds.at(-1).audit.certification;
   assert.equal(aceptado.status, "CERTIFIED", JSON.stringify(aceptado));

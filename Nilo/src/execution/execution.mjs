@@ -1160,10 +1160,11 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
   allowUnrestrictedNetwork = false } = {}) {
   if (!proposal) throw new Error("execution:approve requiere --proposal");
   const root = await resolveProject(project);
-  const approver = presetApprover ?? await requireApprover(root, approvedBy, "execution:approve requiere --approved-by");
   const proposalPath = underRoot(root, safeRelativePath(proposal, "proposal"));
   const value = await readJson(proposalPath);
   verifyProposalHash(value);
+  // Sin flag, aprueba el agente del claim al que la proposal está ligada (P2).
+  const approver = presetApprover ?? await requireApprover(root, approvedBy, "execution:approve requiere --approved-by", { actor: value.owner });
   if (Date.parse(value.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
   if (value.operation.network_policy === "unrestricted" && !allowUnrestrictedNetwork) {
     throw new Error("network unrestricted requiere --allow-unrestricted-network");
@@ -1211,7 +1212,7 @@ export async function rebindExecutionApproval({ project = ".", proposal, approva
   if (!approval) throw new Error("execution:rebind requiere --approval");
   if (!reason?.trim() || reason.trim().length < 8) throw new Error("EXECUTION-REBIND-REASON-REQUIRED");
   const root = await resolveProject(project);
-  const approver = await requireApprover(root, approvedBy, "execution:rebind requiere --approved-by");
+  const approver = await requireApprover(root, approvedBy, "execution:rebind requiere --approved-by", { actor: owner });
   const proposalPath = underRoot(root, safeRelativePath(proposal, "proposal"));
   const approvalPath = underRoot(root, safeRelativePath(approval, "approval"));
   const lock = await acquireApprovalLock(approvalPath);
@@ -1226,7 +1227,11 @@ export async function rebindExecutionApproval({ project = ".", proposal, approva
     if (approvalValue.status !== "APPROVED" || approvalValue.used_at) await rejectOrReconcileApproval(approvalPath, approvalValue, "approval");
     if (!Number.isFinite(Date.parse(proposalValue.expires_at)) || Date.parse(proposalValue.expires_at) <= Date.now()
       || !Number.isFinite(Date.parse(approvalValue.expires_at)) || Date.parse(approvalValue.expires_at) <= Date.now()) throw new Error("EXECUTION-REBIND-EXPIRED");
-    if (approvalValue.approved_by !== approver.id) throw new Error("EXECUTION-REBIND-APPROVER-MISMATCH");
+    // Una aprobación con nombre (flag) sólo la reata quien la dio. La de un
+    // agente la dio el titular del claim para su propio claim: el titular del
+    // claim equivalente —mismo rol, misma operación, mismo candidato— podría
+    // aprobar otra igual, así que reatarla no transfiere autoridad (P2).
+    if (approvalValue.approver?.source !== "agent" && approvalValue.approved_by !== approver.id) throw new Error("EXECUTION-REBIND-APPROVER-MISMATCH");
     if (!bindingMatches(root, proposalValue.candidate)) throw new Error(`EXECUTION-REBIND-CANDIDATE-DRIFT: ${bindingDrift(root, proposalValue.candidate)}`);
     const { claim } = await requireExecutionClaim(root, proposalValue.work_item_id, { claimId, owner, role: proposalValue.claim_role });
     if (claim.claim_id === proposalValue.claim_id && claim.owner === proposalValue.owner) throw new Error("EXECUTION-REBIND-NOT-NEEDED");
@@ -1513,7 +1518,7 @@ export async function approveQualityExecution({ project = ".", qualityPlan, appr
   if (!qualityPlan) throw new Error("quality:approve requiere --quality-plan");
   const root = await resolveProject(project);
   // El carril efímero no lo aprueba nadie: lo concede la política de la unit.
-  const approver = presetApprover ?? await requireApprover(root, approvedBy, "quality:approve requiere --approved-by");
+  const approver = presetApprover ?? await requireApprover(root, approvedBy, "quality:approve requiere --approved-by", { actor: owner });
   const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
   const planBytes = await readFile(planPath);
   const plan = JSON.parse(planBytes.toString("utf8"));

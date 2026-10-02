@@ -451,37 +451,30 @@ export function projectProfileTemplate() {
 }
 
 /**
- * Quién aprueba: la flag si la hay, si no el propietario del perfil.
+ * Quién decide: la flag si la hay, si no el agente que ejecuta el comando.
  *
- * `--approved-by` era un texto libre que el agente escribía por el propietario.
- * Con perfil, omitirla toma su `id` y la aprobación registra de dónde salió:
- * `{ id, source: "flag"|"owner-profile", profile_sha256 }`. Una flag distinta
- * del propietario del perfil se acepta, pero queda escrita tal cual, junto al
- * propietario que el perfil declaraba. Un perfil en deriva no aporta identidad.
+ * Hasta 7.1.2, omitir `--approved-by` tomaba el `id` del perfil del
+ * propietario. Desde 8.0.0 todos los comandos de Nilo los ejecuta un agente sin
+ * preguntar (P1), así que eso dejaba escrito que el propietario aprobó lo que
+ * aprobó un agente. El perfil ya no aporta identidad a nadie: la decisión queda
+ * con quien la tomó, `{ id, source: "flag"|"agent" }`. Lo que es del
+ * propietario se le pregunta en el Human-Gate de la initiative.
  *
- * @returns {Promise<null | {id: string, source: string, profile_sha256: string|null, profile_owner?: string}>}
+ * @param {string} [flag] el `--approved-by` (o `--corrected-by`) explícito.
+ * @param {{ actor?: string }} [context] el agente que ejecuta: el del claim o `--agent-id`.
+ * @returns {Promise<null | {id: string, source: "flag"|"agent"}>}
  */
-export async function resolveApprover(project, flag) {
-  const profile = await loadOwnerProfile(project).catch(() => null);
-  const owner = profile?.effective.id ?? null;
-  if (typeof flag === "string" && flag.trim()) {
-    const id = flag.trim();
-    return { id, source: "flag", profile_sha256: profile?.profile_sha256 ?? null,
-      ...(owner && owner !== id ? { profile_owner: owner } : {}) };
-  }
-  if (!owner) return null;
-  return { id: owner, source: "owner-profile", profile_sha256: profile.profile_sha256 };
+export async function resolveApprover(_project, flag, { actor } = {}) {
+  if (typeof flag === "string" && flag.trim()) return { id: flag.trim(), source: "flag" };
+  if (typeof actor === "string" && actor.trim()) return { id: actor.trim(), source: "agent" };
+  return null;
 }
 
-/** `resolveApprover` o el error de siempre, con la vía para no volver a escribir la flag. */
-export async function requireApprover(project, flag, missingMessage) {
-  const approver = await resolveApprover(project, flag);
+/** `resolveApprover` o un error que nombra la flag que falta. */
+export async function requireApprover(project, flag, missingMessage, context = {}) {
+  const approver = await resolveApprover(project, flag, context);
   if (approver) return approver;
-  const profile = await loadOwnerProfile(project).catch(() => null);
-  const hint = profile?.drift.length
-    ? `; el perfil del propietario está en deriva (${profile.drift.map((entry) => entry.scope).join(", ")}) y no aporta identidad hasta reconfirmarlo con nilo owner:set --scope ${profile.drift[0].scope} --apply`
-    : "; o declara al propietario una vez con nilo owner:set --scope user --field id --value ID --apply";
-  throw new Error(`${missingMessage}${hint}`);
+  throw new Error(`${missingMessage}: pasa el id del agente que decide`);
 }
 
 /**

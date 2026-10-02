@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { approveExecutionProposal, createExecutionProposal, rebindExecutionApproval } from "#execution/execution";
-import { resolveApprover, setOwnerProfile } from "#governance/owner-profile";
+import { requireApprover, resolveApprover, setOwnerProfile } from "#governance/owner-profile";
 import { addAuthorizedWorkItem, correctAuthorizedWorkItemRisk } from "./support/planning.mjs";
 
 async function fixture(name) {
@@ -30,43 +30,34 @@ async function fixture(name) {
   return data;
 }
 
+
 const declararPropietario = (root) => setOwnerProfile({ project: root, scope: "user", field: "id", value: "alex", apply: true });
 
-test("sin flag y sin perfil, la aprobación falla como hoy y dice cómo evitar la flag", async (t) => {
-  const data = await fixture("sin-perfil"); t.after(data.cleanup);
-  const proposal = await data.proposal();
-  await assert.rejects(approveExecutionProposal({ project: data.root, proposal: proposal.path, apply: true }),
-    /^Error: execution:approve requiere --approved-by; o declara al propietario una vez con nilo owner:set/);
-  assert.equal(await resolveApprover(data.root, undefined), null);
+// P2 (8.0.0): con todos los comandos autorizados los ejecuta un agente. Si la
+// atribución tomara el id del perfil, el registro diría que el propietario
+// aprobó lo que aprobó un agente.
+test("sin flag ni actor no hay aprobador, y el error nombra la flag", async (t) => {
+  const data = await fixture("sin-actor"); t.after(data.cleanup);
+  await declararPropietario(data.root);
+  assert.equal(await resolveApprover(data.root, undefined), null, "el perfil no aporta identidad a quien ejecuta");
+  await assert.rejects(requireApprover(data.root, undefined, "finding:accept-limitation requiere --approved-by"),
+    /^Error: finding:accept-limitation requiere --approved-by: pasa el id del agente que decide$/);
 });
 
-test("sin flag y con perfil, la aprobación lleva el id del propietario y su origen", async (t) => {
+test("sin flag, la aprobación queda atribuida al agente del claim, nunca al propietario del perfil", async (t) => {
   const data = await fixture("con-perfil"); t.after(data.cleanup);
   await declararPropietario(data.root);
   const approval = await approveExecutionProposal({ project: data.root, proposal: (await data.proposal()).path, apply: true });
-  assert.equal(approval.approved_by, "alex");
-  assert.equal(approval.approver.source, "owner-profile");
-  assert.match(approval.approver.profile_sha256, /^[a-f0-9]{64}$/);
-  // El origen forma parte de lo firmado: no se puede cambiar sin romper el hash.
+  assert.equal(approval.approved_by, "dev");
+  assert.deepEqual(approval.approver, { id: "dev", source: "agent" });
   const stored = JSON.parse(await readFile(join(data.root, approval.path), "utf8"));
-  assert.deepEqual(stored.approver, approval.approver);
+  assert.deepEqual(stored.approver, approval.approver, "el origen forma parte de lo que guarda el hash");
 
-  // Una flag distinta del propietario se acepta tal cual, junto al propietario que el perfil declaraba.
   const flagged = await approveExecutionProposal({ project: data.root, proposal: (await data.proposal()).path, approvedBy: "otra-persona", apply: true });
-  assert.equal(flagged.approved_by, "otra-persona");
-  assert.deepEqual({ source: flagged.approver.source, profile_owner: flagged.approver.profile_owner }, { source: "flag", profile_owner: "alex" });
+  assert.deepEqual(flagged.approver, { id: "otra-persona", source: "flag" });
 });
 
-test("un perfil en deriva no aporta identidad", async (t) => {
-  const data = await fixture("deriva"); t.after(data.cleanup);
-  await declararPropietario(data.root);
-  const path = join(data.parent, "home", "OWNER.md");
-  await writeFile(path, (await readFile(path, "utf8")).replace('"id": "alex"', '"id": "impostor"'), "utf8");
-  await assert.rejects(approveExecutionProposal({ project: data.root, proposal: (await data.proposal()).path, apply: true }),
-    /requiere --approved-by; el perfil del propietario está en deriva \(user\)/);
-});
-
-test("rebind toma al aprobador del perfil y sigue exigiendo que sea el mismo humano", async (t) => {
+test("rebind de una aprobación de agente la ata al claim equivalente; una aprobación con nombre sigue exigiendo a quien la dio", async (t) => {
   const data = await fixture("rebind"); t.after(data.cleanup);
   await declararPropietario(data.root);
   const reatar = async (approvedBy) => {
@@ -83,20 +74,18 @@ test("rebind toma al aprobador del perfil y sigue exigiendo que sea el mismo hum
     }
   };
   const rebound = await reatar(undefined);
-  assert.equal(rebound.transition.authorized_by, "alex");
-  assert.equal(rebound.transition.approver.source, "owner-profile");
-  // Aprobada por otra persona, el perfil no puede reatarla en su nombre.
+  assert.equal(rebound.transition.authorized_by, "dev-2");
+  assert.equal(rebound.transition.approver.source, "agent");
   await assert.rejects(reatar("dueño"), /EXECUTION-REBIND-APPROVER-MISMATCH/);
 });
 
-test("work:risk sin --corrected-by registra al propietario del perfil", async (t) => {
+test("work:risk sin --corrected-by registra al planner que corrige, no al propietario del perfil", async (t) => {
   const data = await fixture("riesgo"); t.after(data.cleanup);
-  await assert.rejects(correctAuthorizedWorkItemRisk({ project: data.root, id: "UNIT-APPROVER", risk: "high",
-    reason: "el alcance toca autenticación compartida" }), /corrected-by debe ser texto no vacío/);
   await declararPropietario(data.root);
   const item = await correctAuthorizedWorkItemRisk({ project: data.root, id: "UNIT-APPROVER", risk: "high",
     reason: "el alcance toca autenticación compartida" });
   const correction = item.risk_corrections.at(-1);
-  assert.equal(correction.corrected_by, "alex");
-  assert.equal(correction.corrector.source, "owner-profile");
+  assert.notEqual(correction.corrected_by, "alex");
+  assert.equal(correction.corrector.source, "agent");
+  assert.equal(correction.corrected_by, correction.corrector.id);
 });

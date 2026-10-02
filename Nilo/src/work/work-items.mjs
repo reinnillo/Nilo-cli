@@ -811,7 +811,7 @@ export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy
   assertString(reason, "reason", { min: 12 });
   if (!RISKS.has(risk)) throw new Error(`work-item.risk desconocido: ${risk}`);
   const root = await resolveProject(project);
-  const corrector = await requireApprover(root, correctedBy, "corrected-by debe ser texto no vacío");
+  const corrector = await requireApprover(root, correctedBy, "corrected-by debe ser texto no vacío", { actor: agentId });
   assertString(corrector.id, "corrected-by", { min: 2 });
   const { item } = await getWorkItem(root, id);
   if (item.risk === risk) throw new Error(`${id} ya está declarado ${risk}`);
