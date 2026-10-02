@@ -318,3 +318,14 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
   const gate = await answerQuestions(root, initiative, entries, { via: "ask" });
   return { initiative_id: initiative, answered: entries.map((entry) => entry.question_id).sort(), pending: pendingQuestions(gate).length };
 }
+
+/** La fase del Human-Gate en que está una unit: cerrar o trabajar. Única regla para `next`, `close` y el handoff. */
+export const gatePhase = (item) => (item?.status === "AWAITING_ORCHESTRATOR" ? "close" : "work");
+
+/** Las preguntas pendientes que retienen esta unit ahora mismo, en su fase. */
+export async function heldBy(root, item) {
+  if (!item) return [];
+  const location = (await unitLocations(root)).get(item.id);
+  if (!location) return [];
+  return unitHolds(await readHumanGate(root, location.initiative_id), item.id, gatePhase(item));
+}

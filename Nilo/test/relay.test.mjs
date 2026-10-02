@@ -11,6 +11,7 @@ import { nextAction } from "#work/next";
 import { sessionContextPath } from "#agents/session-context";
 import { absenceReport, executableStep, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
 import { updateWorkItem } from "#work/work-items";
+import { addQuestions } from "#work/human-gate";
 import { RELAY_MARKER, configureAutonomy, readChain, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -192,7 +193,6 @@ test("sólo un paso ejecutable y ajeno al propietario justifica seguir sin él",
   assert.equal(executableStep(base).ok, true);
   assert.equal(executableStep({ ...base, open_units: 0 }).ok, false);
   assert.equal(executableStep({ ...base, next: { ...base.next, owner_decision: true } }).ok, false);
-  assert.equal(executableStep({ ...base, active: { awaiting_owner: { question: "¿Sí?" } } }).ok, false);
   // P1 (8.0.0): ningún comando de Nilo es un gate del propietario.
   for (const command of ["nilo quality:runner:configure --image X --apply", "nilo execution:approve --proposal P --apply",
     "nilo agents:integration --apply", "nilo git:identity:apply --apply"]) {
@@ -284,7 +284,8 @@ test("el parte de ausencia resume relevos, units, commits, decisiones abiertas y
   await writeFile(join(data.root, "nuevo.txt"), "hecho\n", "utf8");
   git(["add", "nuevo.txt"]); git(["commit", "-m", "trabajo del relevo"]);
   await updateWorkItem(data.root, "UNIT-RELEVO", { status: "BLOCKED" });
-  await updateWorkItem(data.root, "UNIT-DECIDIR", { awaiting_owner: { question: "¿Publicamos ya?", asked_by: "orchestrator", asked_at: new Date().toISOString() } });
+  await addQuestions(data.root, "fixture", [{ header: "Publicar", question: "¿Publicamos ya?", affects: ["UNIT-DECIDIR"],
+    options: [{ label: "Sí", description: "Se publica" }, { label: "No", description: "Se espera" }] }], { source: "planner" });
 
   const report = await absenceReport({ project: data.root });
   assert.equal(report.relays.length, 1);
@@ -292,7 +293,7 @@ test("el parte de ausencia resume relevos, units, commits, decisiones abiertas y
   assert.deepEqual(report.units, [{ id: "UNIT-RELEVO", from: "READY", to: "BLOCKED" }]);
   assert.equal(report.commits.length, 1);
   assert.match(report.commits[0], /trabajo del relevo/);
-  assert.deepEqual(report.owner_decisions, [{ id: "UNIT-DECIDIR", question: "¿Publicamos ya?" }]);
+  assert.deepEqual(report.human_gate, [{ initiative_id: "fixture", id: "Q-001", question: "¿Publicamos ya?" }]);
   assert.ok(report.next?.command);
 });
 
@@ -370,7 +371,9 @@ test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, 
   await configureAutonomy({ project: data.root, enabled: false });
   assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
   await configureAutonomy({ project: data.root, enabled: true });
-  await updateWorkItem(data.root, "UNIT-RELEVO", { awaiting_owner: { question: "¿Seguimos con la unit?", asked_by: "orchestrator", asked_at: new Date().toISOString() } });
+  // Con todo el trabajo retenido por el Human-Gate, el paso es preguntarlo: para.
+  await addQuestions(data.root, "fixture", [{ header: "Seguir", question: "¿Seguimos con la unit?",
+    options: [{ label: "Sí", description: "Se sigue" }, { label: "No", description: "Se para" }] }], { source: "planner" });
   assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
   assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0, "por debajo del 30 % nunca se releva");
 

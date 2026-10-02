@@ -7,8 +7,6 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
-import { prepareClose } from "#governance/close";
 import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -208,66 +206,6 @@ test("el veredicto de contexto releva al 30 % de la ventana real y dice de dónd
 });
 
 
-// El TTL de un claim mide cuánto lleva alguien trabajando sin dar señales. Una
-// unit parada en un gate humano no está en esa situación: no hay nada que el
-// agente pueda hacer y el reloj corría igual, de modo que tardar en decidir
-// invalidaba una propuesta de cierre ya preparada.
-test("la espera del propietario no gasta el TTL del claim del orquestador", async (t) => {
-  const data = await fixture("espera-del-propietario"); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-ESPERA", goal: "Unit que espera una decision del propietario",
-    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
-  await updateWorkItem(data.root, "UNIT-ESPERA", { status: "AWAITING_ORCHESTRATOR" });
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-ESPERA", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-
-  // Sin pedirlo, el arnés no renueva nada por su cuenta.
-  const quieto = await nextAction({ project: data.root });
-  assert.equal(quieto.active.claim.renewed_while_waiting_for_owner, undefined);
-  assert.ok(quieto.active.claim.expires_in_seconds <= 60);
-
-  // El hook del proveedor lo pide en cada turno del propietario: es la señal de
-  // que la sesión sigue viva.
-  const renovado = await nextAction({ project: data.root, renewClaim: true });
-  assert.equal(renovado.active.claim.renewed_while_waiting_for_owner, true);
-  assert.ok(renovado.active.claim.expires_in_seconds > 60, "el claim se extendió mientras se espera la decisión");
-  assert.equal(renovado.active.claim.claim_id, claim.claim_id, "se renueva el mismo claim, no se toma otro");
-});
-
-// Renovar sólo cubre la espera del propietario. Un claim de trabajo que se
-// agota es información: alguien lo tomó y no dio señales.
-test("un claim de trabajo no se renueva aunque se pida", async (t) => {
-  const data = await fixture("espera-de-trabajo"); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-TRABAJO", goal: "Unit en curso que nadie ha terminado",
-    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
-  await claimWorkItem({ project: data.root, id: "UNIT-TRABAJO", owner: "dev", role: "developer", ttlSeconds: 60 });
-  const resultado = await nextAction({ project: data.root, renewClaim: true });
-  assert.equal(resultado.active.claim.renewed_while_waiting_for_owner, undefined);
-  assert.ok(resultado.active.claim.expires_in_seconds <= 60);
-});
-
-
-// 5.3.0 renovaba sólo el claim del orquestador, así que un auditor parado
-// esperando una decisión del propietario perdía el claim igual: la espera era
-// del propietario y el reloj se lo cobraba al agente.
-test("la espera declarada renueva el claim del rol que esté esperando", async (t) => {
-  const data = await fixture("espera-declarada"); t.after(data.cleanup);
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev-1", role: "developer", ttlSeconds: 60 });
-  await askOwnerDecision({ project: data.root, id: "UNIT-NEXT", claimId: claim.claim_id, owner: "dev-1",
-    question: "¿El criterio 4 se cubre aquí o lo asume la unit de migración?" });
-
-  const renovado = await nextAction({ project: data.root, renewClaim: true });
-  assert.equal(renovado.active.claim.renewed_while_waiting_for_owner, true);
-  assert.ok(renovado.active.claim.expires_in_seconds > 60);
-  assert.equal(renovado.active.claim.role, "developer", "no es sólo cosa del orquestador");
-
-  // Y el paso siguiente es esperar, con la pregunta delante: repetirla cada
-  // turno es lo que hace que el propietario deje de leerlas.
-  assert.match(renovado.next.do, /Esperar la decisión del propietario/);
-  assert.match(renovado.next.why, /criterio 4/);
-  assert.match(renovado.next.command, /await:owner:resolve --id UNIT-NEXT/);
-  assert.equal(renovado.active.awaiting_owner.asked_by, "developer");
-});
-
-
 // Con la ventana viva, el paso lleva las rutas exactas que code:run:audit exige,
 // y dice cuánto le queda antes de que haya que volver a pedirla.
 test("con la ventana viva, next entrega las rutas de proposal y approval", async (t) => {
@@ -453,30 +391,6 @@ test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar n
     /falta una de --id \| --planning-context/);
   assert.equal(checkCliCommand('nilo execution:plan --work-item-id U --command "node --test --watch" --claim-id UUID --owner OWNER').ok, true,
     "un valor entre comillas no se confunde con flags");
-});
-
-// Un close:prepare que va a fallar no es un paso (#72): con el human gate
-// pendiente, next lleva hasta la decisión que lo cumple, y close la cita.
-test("con el human gate pendiente, next y close:prepare llevan a plantearlo y registrar la decisión", async (t) => {
-  const data = await fixture("human-gate"); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-GATE", goal: "Unit con human gate antes de cerrar",
-    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"],
-    humanGate: "El propietario confirma visualmente el cambio en producción" });
-  await updateWorkItem(data.root, "UNIT-GATE", { status: "AWAITING_ORCHESTRATOR" });
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-GATE", owner: "owner", role: "orchestrator", ttlSeconds: 300 });
-  const who = { project: data.root, id: "UNIT-GATE", claimId: claim.claim_id, owner: "owner" };
-
-  const plantear = await nextAction({ project: data.root });
-  assert.equal(plantear.next.command, `nilo await:owner --id UNIT-GATE --claim-id ${claim.claim_id} --owner owner`);
-  assert.equal(plantear.next.owner_decision, true);
-  await assert.rejects(() => prepareClose(who), /CLOSE-HUMAN-GATE-PENDING[\s\S]*nilo await:owner --id UNIT-GATE/);
-
-  await askOwnerDecision(who);
-  assert.match((await nextAction({ project: data.root })).next.command, /^nilo await:owner:resolve --id UNIT-GATE /);
-  await assert.rejects(() => prepareClose(who), /CLOSE-HUMAN-GATE-PENDING[\s\S]*nilo await:owner:resolve --id UNIT-GATE/);
-
-  await resolveOwnerDecision({ ...who, decision: "Confirmado en producción: los estilos se ven bien" });
-  assert.match((await nextAction({ project: data.root })).next.command, /^nilo close:prepare --id UNIT-GATE /);
 });
 
 // #80: el write-gate juzgaba sólo contra la unit que elegía next, y una edición

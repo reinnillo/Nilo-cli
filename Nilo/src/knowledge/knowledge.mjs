@@ -685,7 +685,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `5. Antes de la primera edición, publica el \`HARNESS-READY ... role=orchestrator ...\` devuelto por \`session:start\`. No afirmes haber leído el Harness si no ejecutaste estos pasos en esta sesión.\n\n` +
     `## Regla para cambios\n\n` +
     `- Una consulta de lectura puede continuar sin unit. Cualquier modificación de producto, configuración o documentación requiere una unit compatible. Si no existe, créala o pide al planner que la defina antes de editar.\n` +
-    `- Confirma read_set, write_set, aceptación, pruebas, riesgo y human_gate. Reclama la unit con el rol correcto. No escribas fuera del write_set ni mezcles otra deuda.\n` +
+    `- Confirma read_set, write_set, aceptación, pruebas y riesgo, y si el Human-Gate de su initiative la retiene. Reclama la unit con el rol correcto. No escribas fuera del write_set ni mezcles otra deuda.\n` +
     `- Preserva cambios ajenos. Architect propone stack/arquitectura y no crea units; product-designer especifica; developer implementa; auditor certifica sin arreglar; orchestrator coordina/cierra; security-adversary no implementa fixes.\n` +
     `- No hagas commit, push, deploy, migraciones reales ni acciones destructivas salvo autorización explícita del propietario.\n\n` +
     `## Skills y capacidades\n\n` +

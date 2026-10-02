@@ -10,9 +10,8 @@
 - `nilo close:prepare --id UNIT --claim-id UUID --owner OWNER [--audit-receipt PATH]` y
   `nilo close --proposal PATH --apply`. Antes de decir "terminado": pruebas, `git diff --check`, findings,
   `generate`, `context:build`, `knowledge:doctor` y `validate`. Si falta un gate, reporta el bloqueo exacto.
-- `CLOSE-HUMAN-GATE-PENDING`: el propietario no ha decidido el `human_gate` de la unit. Plantéalo con
-  `nilo await:owner` sin `--question` y registra su decisión con `nilo await:owner:resolve`; una decisión anterior
-  sobre otra pregunta no lo cumple.
+- `CLOSE-HUMAN-GATE-PENDING`: una pregunta del Human-Gate de la initiative retiene el cierre. No esperes con la
+  unit: `next` sigue con otro trabajo, y cuando el propietario esté se la preguntas en lote (guía `human-gate`).
 - `CLOSE-AUDIT-RECEIPT-REQUIRED` trae el paso que consigue el recibo: síguelo. El recibo lo firma sólo el auditor
   que dio el PASS, con su claim; no lo intentes con `nilo audit:create` desde el claim del orchestrator.
 - Si el PASS conserva findings `DIRECT-CANDIDATE` abiertos, el auditor del PASS los resuelve con retest PASS y

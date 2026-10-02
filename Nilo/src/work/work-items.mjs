@@ -207,7 +207,7 @@ export function validateWorkItem(value) {
   const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
-  if (item.human_gate !== null && typeof item.human_gate !== "string") throw new Error("work-item.human_gate debe ser string o null");
+
   // Estado de ahora mismo, no definición: por eso no es campo de planificación.
   // Lo declara quien tiene el claim y está bloqueado esperando al propietario.
   if (item.awaiting_owner !== undefined && item.awaiting_owner !== null) {
@@ -248,7 +248,7 @@ export function validateWorkItem(value) {
   return { ...item, ...codeContract };
 }
 
-export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null, initiativeId = null,
+export async function addWorkItem({ project = ".", id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext }) {
@@ -279,7 +279,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   // Una initiative nueva se nombra con un slug y no puede chocar con otra: se
   // comprueba antes de validar nada más, también en --dry-run.
   await assertInitiativeAvailable(root, initiativeId);
-  const input = { goal, risk, readSet, writeSet, acceptance, tests, humanGate, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
+  const input = { goal, risk, readSet, writeSet, acceptance, tests, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
     assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile };
   // La fase decide qué trabajo admite: se le pasa lo que la unit declara.
   const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? "developer" : null), deliverable,
@@ -352,7 +352,7 @@ export function testsWithoutChange(item, initiativeId, locations) {
     + "o justifica en el execution_profile por qué hace falta";
 }
 
-export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], humanGate = null,
+export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [],
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [],
   kind, codeUnit, deliverable = null, executionProfile }, ref) {
   // Una unit de código nace con su perfil: lo observable se deriva del
@@ -399,7 +399,6 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
         safe_test: safeTest,
         grants_automatic_permission: false,
       } : null,
-      human_gate: humanGate,
       created_at: now(),
       updated_at: now(),
     });
@@ -432,7 +431,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
 const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fields]) => Object.keys(fields).map((field) => [`${level}_${field}`, level, field]));
 const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "session", "session_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key)];
 const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
-  "read_set", "write_set", "acceptance", "tests", "assigned_role", "human_gate", "security"]);
+  "read_set", "write_set", "acceptance", "tests", "assigned_role", "security"]);
 const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
   exit_criteria: '"La suite del helper pasa en verde"', goal: '"Normalizar las rutas del helper"', scope: '["src/paths.mjs"]' });
 const EXAMPLES = Object.freeze({
@@ -458,7 +457,12 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     fail("(fichero)", "debe ser un objeto JSON con la unit", '{"goal":"...","kind":"code","placement":{...},...}');
     return { errors, options: null };
   }
-  for (const key of Object.keys(spec)) if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
+  for (const key of Object.keys(spec)) {
+    if (key === "human_gate") {
+      fail(key, "se retiró en 8.0.0: lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative "
+        + "(nilo human-gate:add --initiative ID --from FILE)", null);
+    } else if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
+  }
   const where = { ...(spec.placement && typeof spec.placement === "object" ? spec.placement : {}) };
   for (const key of PLACEMENT_KEYS) if (spec[key] !== undefined) where[key] ??= spec[key];
   if (spec.id !== undefined) fail("id", `Nilo asigna la referencia de la unit (${where.initiative ?? "INITIATIVE"}/U-000); quita id del fichero`, null);
@@ -565,7 +569,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     dependsOn: Array.isArray(dependencies) ? dependencies : [],
     readSet: spec.read_set ?? derived.read_set ?? [], writeSet: spec.write_set ?? derived.write_set ?? [],
     acceptance: spec.acceptance ?? derived.acceptance ?? [], tests: spec.tests ?? derived.tests ?? [],
-    assignedRole: spec.assigned_role ?? derived.assigned_role ?? null, humanGate: spec.human_gate ?? null,
+    assignedRole: spec.assigned_role ?? derived.assigned_role ?? null,
     ...(spec.kind === "code" ? { codeUnit: codeUnit ?? spec.code_unit, executionProfile: spec.execution_profile } : {}),
     ...(spec.security ? { securityMode: spec.security.mode, securityPhase: spec.security.phase, securitySurfaces: spec.security.surfaces ?? [],
       rollback: spec.security.rollback ?? null, safeTest: spec.security.safe_test ?? null } : {}) };
@@ -578,7 +582,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
         ...(options.kind === "code" ? { code_unit: { ...options.codeUnit, id: ref } } : {}), status: "READY", risk, deliverable: options.deliverable,
         read_set: normalizePaths(options.readSet, "read_set"), write_set: normalizePaths(options.writeSet, "write_set"),
         acceptance: options.acceptance, tests: options.tests, relations: [], assigned_role: options.assignedRole,
-        depends_on: options.dependsOn, security: null, human_gate: options.humanGate });
+        depends_on: options.dependsOn, security: null });
       for (const problem of addOversizeSignals(reviewUnitDefinition(item), item).blocking) fail("definition", problem, null);
     } catch (error) {
       if (!/security/.test(error.message)) fail("definition", error.message, null);
@@ -688,7 +692,7 @@ export async function getWorkItem(root, id) {
     item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
 
-const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "human_gate", "kind", "code_unit", "deliverable", "execution_profile"]);
+const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "kind", "code_unit", "deliverable", "execution_profile"]);
 
 /**
  * Cambiar el contrato de una unit con perfil cambia lo observable (archivos,

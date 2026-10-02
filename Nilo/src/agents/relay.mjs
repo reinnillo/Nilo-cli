@@ -5,7 +5,7 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
-import { pendingHumanGate } from "#work/owner-decision";
+import { listHumanGates } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { cliEntry } from "#agents/hooks";
 import { measureSessionContext } from "#agents/session-context";
@@ -120,7 +120,7 @@ export function executableStep(payload) {
   if (!payload?.open_units) return { ok: false, reason: "no hay units abiertas" };
   const step = payload.next;
   if (!step?.command) return { ok: false, reason: "next no da un comando" };
-  if (step.owner_decision || payload.active?.awaiting_owner) return { ok: false, reason: "el paso es una decisión del propietario" };
+  if (step.owner_decision) return { ok: false, reason: "el paso es una decisión del propietario" };
   return { ok: true };
 }
 
@@ -316,10 +316,10 @@ async function relayStartContext(root, entry) {
     handoff ? handoff.trim() : "(sin HANDOFF.md)", "</nilo-relevo>"].join("\n");
 }
 
-/** Las decisiones del propietario abiertas: lo que el trabajo autónomo no puede resolver. */
-async function openOwnerDecisions(root) {
-  return (await listWorkItems(root)).filter((item) => item.status !== "DONE" && (item.awaiting_owner || pendingHumanGate(item)))
-    .map((item) => ({ id: item.id, question: item.awaiting_owner?.question ?? pendingHumanGate(item) }));
+/** Las preguntas del Human-Gate sin responder: lo único que el trabajo autónomo espera del propietario. */
+async function pendingHumanGate(root) {
+  return (await listHumanGates({ project: root })).initiatives
+    .flatMap((entry) => entry.questions.map((question) => ({ initiative_id: entry.initiative_id, id: question.id, question: question.question })));
 }
 
 /**
@@ -335,7 +335,7 @@ export async function absenceReport({ project = ".", since = null } = {}) {
   const work = await workSince(root, presence?.snapshot ?? relays[0]?.snapshot ?? null);
   const payload = await nextAction({ project: root });
   return { since: from, relays: relays.map(({ n, name, short_id, at, measure, step }) => ({ n, name, short_id, at, used_pct: measure?.used_pct ?? null, step })),
-    units: work.units, commits: work.commits, owner_decisions: await openOwnerDecisions(root),
+    units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
     next: payload.next ? { do: payload.next.do, command: payload.next.command } : null };
 }
 
@@ -345,7 +345,7 @@ function reportText(report, notice) {
     `Relevos: ${list(report.relays, (entry) => `${entry.name} (${entry.short_id}) ${entry.at}${entry.used_pct === null ? "" : ` al ${entry.used_pct} %`}`)}`,
     `Units: ${list(report.units, (entry) => `${entry.id} ${entry.from ?? "nueva"}→${entry.to}`, "sin cambios")}`,
     `Commits: ${list(report.commits.slice(0, 10), (entry) => entry)}${report.commits.length > 10 ? ` y ${report.commits.length - 10} más` : ""}`,
-    `Decisiones del propietario abiertas: ${list(report.owner_decisions, (entry) => `${entry.id}: ${entry.question}`, "ninguna")}`,
+    `Preguntas del Human-Gate sin responder: ${list(report.human_gate, (entry) => `${entry.initiative_id} ${entry.id}: ${entry.question}`, "ninguna")}`,
     `Paso actual: ${report.next ? `${report.next.do} — ${report.next.command}` : "ninguno"}`,
     "</nilo-parte-de-ausencia>"].filter(Boolean).join("\n");
 }

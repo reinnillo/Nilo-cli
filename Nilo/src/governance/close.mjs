@@ -5,7 +5,7 @@ import { pathMatchesPattern } from "#execution/code-unit";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
-import { pendingHumanGate } from "#work/owner-decision";
+import { heldBy } from "#work/human-gate";
 import { placementWarning, reviewUnitPlacement } from "#work/unit-placement";
 import { listClaims, releaseClaim } from "#work/claims";
 import { verifyAuditReceipt } from "#governance/audit";
@@ -44,12 +44,13 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
   if (item.status !== "AWAITING_ORCHESTRATOR") throw new Error(`${id} no esta AWAITING_ORCHESTRATOR`);
   const claim = (await listClaims(root)).find((entry) => entry.work_item_id === id);
   if (!claim || claim.claim_id !== claimId || claim.owner !== owner) throw new Error("Close requiere claim activo del orquestador");
-  // El gate declarado no bloquea: bloquea el que el propietario no ha decidido (#72).
-  const gate = pendingHumanGate(item);
-  if (gate) throw new Error(`CLOSE-HUMAN-GATE-PENDING: Human gate pendiente: ${gate}. ${describeStep(await closingRoute({ project: root, id }))}`);
-  // Cerrar con una pregunta abierta es cerrar por encima de una decisión que el
-  // propietario no ha tomado.
-  if (item.awaiting_owner) throw new Error(`CLOSE-OWNER-DECISION-PENDING: ${item.awaiting_owner.question}`);
+  // Cerrar con una pregunta del Human-Gate pendiente es cerrar por encima de una
+  // decisión que el propietario no ha tomado. Una respondida no bloquea (#72).
+  const held = await heldBy(root, item);
+  if (held.length) {
+    throw new Error(`CLOSE-HUMAN-GATE-PENDING: el Human-Gate de ${initiativeId} retiene el cierre de ${id}: `
+      + `${held.map((question) => `${question.id} "${question.question}"`).join("; ")}. Pregúntalo con nilo human-gate:list --initiative ${initiativeId}`);
+  }
   // La ventana de migracion es para crear, no para completar. Una unit que
   // nunca se ubico en una fase, sesion y bloque reales no puede llegar a DONE:
   // cerrarla daria por terminado un trabajo que el plan no sabe donde ocurrio.

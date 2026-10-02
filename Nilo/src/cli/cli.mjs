@@ -32,7 +32,6 @@ import { startDashboard } from "#ui/dashboard";
 import { claimPlanningContext, claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
-import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
 import { buildQualityPlan } from "#quality/quality";
@@ -168,15 +167,12 @@ Uso:
     identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
   nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
-  nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--renew-claim] [--compact] [--full]
+  nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--compact] [--full]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
-    y reemplaza inferir el paso desde la documentacion.
-    --write-path anade el veredicto del write_set para esa ruta (allow|ask|deny).
-    --renew-claim renueva el claim del orquestador mientras la unit espera una
-    decision del propietario: esa espera no es del agente y no deberia gastar el
-    TTL. Lo pide quien sabe que la sesion sigue viva (el hook del proveedor, en
-    cada turno), nunca el arnes por su cuenta.
+    y reemplaza inferir el paso desde la documentacion. Una unit retenida por una
+    pregunta del Human-Gate no se elige mientras haya otro trabajo.
+    --write-path anade el veredicto del write_set para esa ruta (allow|deny).
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
   nilo index [--project PATH] [--rebuild] [--max-files N] [--max-file-bytes N] [--path PATH]
@@ -236,7 +232,7 @@ Uso:
       la ambiguedad es baja y no depende de arquitectura; cualquier otra senal sube a control.
     [--accept TEXT] [--test COMMAND]
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
-    [--surface NAME] [--rollback TEXT] [--safe-test COMMAND] [--human-gate TEXT]
+    [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   nilo work:list [--project PATH]
   nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND ...] [--session S-000|--session-title TEXT --session-goal TEXT]
     [--block B-000|--block-title TEXT --block-scope PATH...] --agent-id ID --claim-id UUID --delegation-id UUID --apply
@@ -290,15 +286,6 @@ Uso:
     Registra lo que respondio el propietario. FILE es el objeto answers que devuelve la herramienta (clave =
     pregunta), o {"answers": {...}, "annotations": {...}}; una pregunta que no esta pendiente invalida el
     fichero entero. Una respuesta que no es una opcion se guarda como texto propio.
-  nilo await:owner --id ID --claim-id UUID --owner OWNER [--question TEXT] [--project PATH]
-    Declara que la unit esta parada esperando una decision del propietario. Esa
-    espera no es del agente: mientras siga abierta, next --renew-claim mantiene
-    vivo el claim y close se niega a cerrar por encima de la pregunta. Sin
-    --question plantea el human_gate pendiente de la unit; la decision que lo
-    responda en await:owner:resolve lo cumple.
-  nilo await:owner:resolve --id ID --claim-id UUID --owner OWNER --decision TEXT [--project PATH]
-    Registra lo que el propietario decidio y reanuda el trabajo. La decision se
-    conserva en la unit: es la prueba de por que el trabajo siguio por donde siguio.
   nilo decision:record --id ID --role planner|architect --agent-id ID --delegation-id UUID --decision TEXT [--project PATH]
     El rol delegado registra su decision sobre una escalacion: requisito ambiguo o alcance (planner),
     conflicto de arquitectura (architect). Su autoridad es la delegacion abierta del orchestrator sobre esa
@@ -521,6 +508,10 @@ Reglas de instalacion:
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
   "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
+  // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
+  // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
+  // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
+  // reanclar justo entonces.
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
@@ -536,8 +527,23 @@ const POSITIONAL_COMMANDS = new Set(["find", "outline", "related", "where", "gui
 /** Las consultas del índice son para agentes: compactas por defecto, --full las da con sangría. */
 const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
 
+/**
+ * Lo que 8.0.0 retiró y su sustituto. Un script o un prompt viejo recibe la vía
+ * nueva en el error, no un "desconocido" que obligue a adivinar.
+ */
+const RETIRED = Object.freeze({
+  "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
+  "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
+  "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
+});
+
+function retired(name) {
+  return new Error(`${name} se retiró en 8.0.0: ${RETIRED[name]}`);
+}
+
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
+  if (Object.hasOwn(RETIRED, command)) throw retired(command);
   const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [], extraMounts: [], scratchPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
@@ -645,7 +651,7 @@ function parseArgs(args) {
     else if (arg === "--write") options.writeSet.push(args[++index]);
     else if (arg === "--accept") options.acceptance.push(args[++index]);
     else if (arg === "--test") options.tests.push(args[++index]);
-    else if (arg === "--human-gate") options.humanGate = args[++index];
+    else if (arg === "--human-gate") throw retired("--human-gate");
     else if (arg === "--owner") options.owner = args[++index];
     else if (arg === "--claim-id") options.claimId = args[++index];
     else if (arg === "--ttl") options.ttlSeconds = Number(args[++index]);
@@ -1383,16 +1389,6 @@ export async function runCli(args) {
   if (command === "decision:record") {
     printJson(await recordRoleDecision({ project: options.project, id: options.id, role: options.role,
       agentId: options.agentId, delegationId: options.delegationId, decision: options.decision }));
-    return;
-  }
-
-  if (command === "await:owner") {
-    printJson(await askOwnerDecision(options));
-    return;
-  }
-
-  if (command === "await:owner:resolve") {
-    printJson(await resolveOwnerDecision(options));
     return;
   }
 

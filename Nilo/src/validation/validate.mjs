@@ -7,7 +7,7 @@ import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
-import { renderHandoff, selectCurrent } from "#work/handoff";
+import { currentHumanGate, renderHandoff, selectCurrent } from "#work/handoff";
 import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
 import { agentRuntimeDoctor } from "#agents/agents";
@@ -137,7 +137,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
     check(current.status === selected.status, "current-status", `${current.status} != ${selected.status}`, errors);
     check(current.goal === selected.goal, "current-goal", "no coincide con work-item", errors);
   }
-  const expectedHandoff = renderHandoff(config.project.name, config.paths.docs, selected);
+  const expectedHandoff = renderHandoff(config.project.name, config.paths.docs, selected, await currentHumanGate(root, selected));
   check(await readFile(paths.handoff, "utf8") === expectedHandoff, "handoff", "no coincide con estado/queue; ejecuta generate", errors);
 
   try {

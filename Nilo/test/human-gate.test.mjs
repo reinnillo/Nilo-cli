@@ -10,6 +10,8 @@ import { updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
 import { AUTHORIZE, DENY, addQuestions, answerHumanGate, answerQuestions, declareQuestions, humanGatePath, listHumanGates, pendingQuestions, readHumanGate, unitHolds } from "#work/human-gate";
 import { nextAction } from "#work/next";
+import { executableStep } from "#agents/relay";
+import { prepareClose } from "#governance/close";
 import { claimWorkItem } from "#work/claims";
 import { fileURLToPath } from "node:url";
 import { addAuthorizedWorkItem, declareHumanGateAsPlanner } from "./support/planning.mjs";
@@ -234,4 +236,73 @@ test("next publica las preguntas pendientes y el comando para hacerlas", async (
   await addQuestions(data.root, INITIATIVE, [pagos()], PLANNER);
   const { human_gate: published } = await nextAction({ project: data.root });
   assert.deepEqual(published, { pending: 1, initiatives: [INITIATIVE], command: "nilo human-gate:list", guide: "human-gate" });
+});
+
+// H4: una pregunta sin responder retiene sólo lo que afecta. `next` sigue con
+// el resto y el relevo no se para mientras haya trabajo ejecutable.
+test("una pregunta pendiente no detiene el flujo: next sigue con la unit que no retiene", async (t) => {
+  const data = await fixture("no-bloquea"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, [pagos()], PLANNER);
+  const payload = await nextAction({ project: data.root });
+  assert.equal(payload.active.unit_id, "UNIT-UI", "la unit retenida no es la que se trabaja");
+  assert.ok(!payload.next.owner_decision);
+  assert.equal(executableStep(payload).ok, true, "el relevo sigue");
+  assert.equal(payload.human_gate.pending, 1, "la pregunta sigue a la vista para hacerla cuando el propietario esté");
+
+  // Aunque la unit retenida tenga un claim vivo, no se le da prioridad.
+  await claimWorkItem({ project: data.root, id: "UNIT-PAGOS", owner: "dev-1", role: "developer", ttlSeconds: 300 });
+  assert.equal((await nextAction({ project: data.root })).active.unit_id, "UNIT-UI");
+});
+
+test("con todo retenido, el paso es preguntar el gate; al responder, la unit vuelve donde estaba", async (t) => {
+  const data = await fixture("todo-retenido"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, [pagos({ affects: [] })], PLANNER);
+  const payload = await nextAction({ project: data.root });
+  assert.equal(payload.next.command, "nilo human-gate:list");
+  assert.equal(payload.next.owner_decision, true);
+  assert.equal(payload.next.guide, "human-gate");
+  assert.deepEqual(payload.active.human_gate_holds, ["Q-001"]);
+  assert.equal(executableStep(payload).ok, false, "sin nada ejecutable, el relevo para");
+
+  await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: "Stripe" }], { via: "cli" });
+  const after = await nextAction({ project: data.root });
+  assert.match(after.next.command, /^nilo claim --id UNIT-PAGOS /);
+  assert.equal(after.active.human_gate_holds, undefined);
+});
+
+test("una unit que depende de otra retenida también espera", async (t) => {
+  const data = await fixture("dependiente"); t.after(data.cleanup);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-RECIBOS", goal: "Recibos que dependen de los pagos", risk: "medium",
+    readSet: ["src/recibos/**"], writeSet: ["src/recibos/**"], acceptance: ["ok"], tests: ["node --version"], dependsOn: ["UNIT-PAGOS"] });
+  await addQuestions(data.root, INITIATIVE, [pagos(), { ...pagos(), header: "UI", question: "¿Qué tema visual usa la UI?",
+    recommended: null, affects: ["UNIT-UI"] }], PLANNER);
+  const payload = await nextAction({ project: data.root });
+  assert.equal(payload.next.command, "nilo human-gate:list", "PAGOS y UI retenidas, RECIBOS depende de PAGOS");
+});
+
+test("una pregunta de cierre deja trabajar la unit y sólo retiene su cierre", async (t) => {
+  const data = await fixture("cierre"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, [pagos({ affects: ["UNIT-PAGOS", "UNIT-UI"], needed_before: "close" })], PLANNER);
+  assert.match((await nextAction({ project: data.root })).active.unit_id, /^UNIT-(PAGOS|UI)$/, "se trabaja");
+  await updateWorkItem(data.root, "UNIT-PAGOS", { status: "AWAITING_ORCHESTRATOR" });
+  await updateWorkItem(data.root, "UNIT-UI", { status: "AWAITING_ORCHESTRATOR" });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-PAGOS", owner: "orq-1", role: "orchestrator", ttlSeconds: 300 });
+  await assert.rejects(prepareClose({ project: data.root, id: "UNIT-PAGOS", claimId: claim.claim_id, owner: "orq-1" }),
+    /CLOSE-HUMAN-GATE-PENDING: .*Q-001.*nilo human-gate:list --initiative fixture/);
+  assert.equal((await nextAction({ project: data.root })).next.command, "nilo human-gate:list");
+  await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: "Stripe" }], { via: "cli" });
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo close:prepare --id UNIT-PAGOS /);
+});
+
+test("los comandos retirados nombran a su sustituto", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const run = (args) => { try { execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); return ""; } catch (error) { return error.stderr; } };
+  assert.match(run(["await:owner", "--id", "U"]), /await:owner se retiró en 8\.0\.0.*nilo human-gate:add/);
+  assert.match(run(["await:owner:resolve", "--id", "U"]), /await:owner:resolve se retiró en 8\.0\.0.*nilo human-gate:answer/);
+  assert.match(run(["work:add", "--human-gate", "texto"]), /--human-gate se retiró en 8\.0\.0.*nilo human-gate:add/);
+});
+
+test("el hook de contexto ya no pide renovar claims mientras se espera", async () => {
+  const hook = await readFile(new URL("../templates/nilo/claude-context-hook.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(hook, /--renew-claim/, "esperar al propietario ya no retiene claims (H4)");
 });

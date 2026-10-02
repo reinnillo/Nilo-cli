@@ -290,7 +290,10 @@ test("el next compacto pesa bastante menos que el completo y conserva el estado"
   assert.equal(estado.session.policy, undefined);
   assert.equal(estado.session.action, "CONTINUE");
   const ahorro = 1 - Buffer.byteLength(compacto) / Buffer.byteLength(completo);
-  assert.ok(ahorro >= 0.4, `el compacto sólo ahorra ${Math.round(ahorro * 100)}% (${Buffer.byteLength(compacto)} de ${Buffer.byteLength(completo)} bytes)`);
+  // 0,39 desde 8.0.0: el completo perdió `active.awaiting_owner: null`, que el
+  // compacto ya podaba, y el cociente bajó de ~0,404 a ~0,396 sin que el
+  // compacto creciera un byte.
+  assert.ok(ahorro >= 0.39, `el compacto sólo ahorra ${Math.round(ahorro * 100)}% (${Buffer.byteLength(compacto)} de ${Buffer.byteLength(completo)} bytes)`);
   // --full anula el modo agente.
   const forzado = execFileSync(process.execPath, [cli, "next", "--project", data.root, "--full"],
     { encoding: "utf8", env: { ...process.env, NILO_AGENT: "1" } });

@@ -3,9 +3,8 @@ import { join, relative } from "node:path";
 import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
-import { pendingHumanGate } from "#work/owner-decision";
-import { listHumanGates } from "#work/human-gate";
-import { heartbeatClaim, listClaims } from "#work/claims";
+import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
+import { listClaims } from "#work/claims";
 import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
@@ -126,7 +125,7 @@ function claimOutlivedByWindow(claim, execution) {
   if (!window || claim.expires_in_seconds >= window.expires_in_seconds) return null;
   return `al claim le quedan ${claim.expires_in_seconds}s y a la ${execution.approval && window === execution.approval ? "aprobación" : "propuesta"} `
     + `${window.expires_in_seconds}s: si el claim vence antes, la aprobación queda atada a un claim muerto y hay que replanificar y reaprobar. `
-    + "Renuévalo mientras esperas (nilo heartbeat) o declara la espera con nilo await:owner";
+    + "Renuévalo mientras esperas (nilo heartbeat)";
 }
 
 /**
@@ -513,19 +512,8 @@ function closingStep(item, run, claim, certification) {
       return { do: "Reclamar la unit como orchestrator para cerrarla",
         command: `nilo claim --id ${unitId} --owner OWNER --role orchestrator`, why: `${why} y close exige el claim del orchestrator` };
     }
-    // close rechaza con el gate pendiente (#72): el paso es la decisión que lo cumple, no un cierre que va a fallar.
-    const gate = pendingHumanGate(item);
-    if (gate && item.awaiting_owner) {
-      return { do: "Esperar la decisión del propietario sobre el human gate y registrarla",
-        command: `nilo await:owner:resolve --id ${unitId} --claim-id UUID --owner ${claim.owner} --decision TEXT`,
-        why: `${why}, pero close exige que el propietario decida antes "${item.awaiting_owner.question}"`, owner_decision: true };
-    }
-    if (gate) {
-      return { do: "Plantear al propietario el human gate de la unit",
-        command: `nilo await:owner --id ${unitId} --claim-id UUID --owner ${claim.owner}`,
-        why: `${why}, pero el planner declaró un human gate que close exige cumplido: "${gate}". Sin --question, `
-          + "await:owner plantea ese gate; la decisión que registre await:owner:resolve lo cumple", owner_decision: true };
-    }
+    // Una pregunta del Human-Gate pendiente para el cierre retiene la unit antes
+    // de llegar aquí (H4): este paso no puede ser un cierre que va a fallar (#72).
     return { do: "Preparar el cierre de la unit",
       command: `nilo close:prepare --id ${unitId} --claim-id UUID --owner ${claim.owner}${receipt ? ` --audit-receipt ${receipt}` : ""}`,
       why: `${why}; después, nilo close --proposal PATH --apply con la proposal que devuelve` };
@@ -1008,25 +996,32 @@ export function writeVerdict(active, relativePath, root = null, { claims = [], d
   return { decision: "allow", reason: `${path} no es de ninguna unit abierta y nadie trabaja en el flujo: la edición queda fuera de él` };
 }
 
+
 /**
- * ¿Esta espera es del propietario y no del agente?
- *
- * El TTL de un claim mide cuánto lleva alguien trabajando sin dar señales. Una
- * unit parada en un gate humano no está en esa situación: no hay nada que el
- * agente pueda hacer, y sin embargo el reloj corría igual. Cuando vencía, el
- * claim se archivaba y una propuesta de cierre ya preparada dejaba de valer,
- * porque `close` exige el claim_id y el owner vivos: había que rehacerla
- * entera por haber tardado en decidir.
+ * Units retenidas por el Human-Gate: `id → ids de las preguntas que las
+ * retienen`. Una unit lo está si una pregunta pendiente de su initiative la
+ * afecta en su fase, o si depende de otra retenida: su prerequisito no avanza
+ * hasta que el propietario responda. Esperar no retiene claims ni para el resto.
  */
-function waitingOnOwner(item, claim) {
-  if (!claim || claim.expired) return false;
-  // Declarado en voz alta con `await:owner`: vale para cualquier rol, porque el
-  // que espera no siempre es el orquestador. Un auditor parado hasta que el
-  // propietario decida se ve igual que uno colgado, y sólo él puede decir cuál
-  // de las dos cosas es.
-  if (item.awaiting_owner) return true;
-  if (claim.role !== "orchestrator") return false;
-  return Boolean(pendingHumanGate(item)) || item.status === "AWAITING_ORCHESTRATOR";
+async function humanGateHolds(root, items, initiativeOf) {
+  const gates = new Map();
+  for (const initiative of new Set(items.map((item) => initiativeOf.get(item.id)).filter(Boolean))) {
+    gates.set(initiative, await readHumanGate(root, initiative));
+  }
+  const holds = new Map();
+  for (const item of items) {
+    const questions = unitHolds(gates.get(initiativeOf.get(item.id)), item.id, gatePhase(item)).map((question) => question.id);
+    if (questions.length) holds.set(item.id, questions);
+  }
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const item of items) {
+      if (holds.has(item.id)) continue;
+      const blocking = (item.depends_on ?? []).flatMap((dependency) => holds.get(dependency) ?? []);
+      if (blocking.length) { holds.set(item.id, [...new Set(blocking)]); changed = true; }
+    }
+  }
+  return holds;
 }
 
 /**
@@ -1041,7 +1036,6 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
   [/^nilo (?:code:run:audit|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
   [/^nilo (?:owner:sign|quality:runner:(?:configure|repair))\b/, "no-isolation"],
-  [/^nilo await:owner/, "owner-wait"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release|heartbeat) /, "claim-handoff"],
@@ -1099,7 +1093,7 @@ export function compactNext(payload) {
   return pruneEmpty({ ...state, session: verdict });
 }
 
-export async function nextAction({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, renewClaim = false } = {}) {
+export async function nextAction({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath } = {}) {
   const root = await resolveProject(project);
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
   // reales de la sesión del proveedor (statusline o transcript).
@@ -1131,10 +1125,17 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // dice en qué se está trabajando, y sobrevive a cualquier compactación.
   const agents = await knownAgents(root);
   const focus = await sessionFocus(root, agents.sessions);
-  const initiativeOf = focus ? new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id])) : new Map();
+  const initiativeOf = new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id]));
   const inFocus = (item) => Boolean(focus) && initiativeOf.get(item.id) === focus.initiative_id;
+  // Human-Gate (H4, 8.0.0): una pregunta sin responder retiene sólo las units
+  // que afecta, en su fase, y a las que dependen de ellas. Hasta 7.1.2 una unit
+  // esperando al propietario se elegía primero y su paso era esperar: el relevo
+  // paraba la sesión entera aunque hubiera otro trabajo.
+  const holds = await humanGateHolds(root, eligible, initiativeOf);
+  const workable = eligible.filter((item) => !holds.has(item.id));
   const choose = (pool) => pool.find((item) => claims.some((claim) => claim.work_item_id === item.id)) ?? pool.find((item) => item.status !== "BLOCKED") ?? null;
-  const target = choose(eligible.filter(inFocus)) ?? choose(eligible) ?? eligible[0] ?? null;
+  const target = choose(workable.filter(inFocus)) ?? choose(workable) ?? workable[0]
+    ?? eligible.find(inFocus) ?? eligible[0] ?? null;
 
   const { blockers, isolation_verified } = await blockersFor(root, audited);
   const mountDeficits = await externalMountDiagnostics(root, audited);
@@ -1161,36 +1162,24 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       // pinta la statusline sin recalcular next.
       placement: position.placement, initiative_size: position.initiative_size, actor_role: actorRole(agents.delegations, target.id, claim),
       ...(focus ? { focus: { ...focus, outside: !inFocus(target) } } : {}),
-      awaiting_owner: target.awaiting_owner ?? null,
+      ...(holds.has(target.id) ? { human_gate_holds: holds.get(target.id) } : {}),
       execution_window: execution,
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds, ...routingBrief(run, target) } : null };
     // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
     // una opción: se vuelve a reclamar, y `unitStep` termina ahí. El heartbeat
     // sólo tiene sentido mientras el claim sigue vivo pero se está agotando.
-    // La renovación la pide quien sabe que la sesión sigue viva —el hook del
-    // proveedor la pide en cada turno del propietario—, nunca el propio
-    // arnés por su cuenta: un claim que se renovara solo sería un claim que
-    // nadie puede recuperar cuando la sesión que lo tomó ya no existe.
-    if (renewClaim && waitingOnOwner(target, claim) && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS) {
-      const renewed = await heartbeatClaim({ project: root, id: target.id, claimId: claim.claim_id, owner: claim.owner })
-        .catch(() => null);
-      if (renewed) {
-        active.claim = { ...claim, expires_in_seconds: Math.floor((Date.parse(renewed.expires_at) - Date.now()) / 1000),
-          renewed_while_waiting_for_owner: true };
-      }
-    }
-    step = claim && !claim.expired && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS && !active.claim?.renewed_while_waiting_for_owner
-      ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
-        command: `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
-        why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
-      : target.awaiting_owner
-        // Repetir la pregunta cada turno es lo que hace que el propietario deje
-        // de leerlas. Mientras siga abierta, el paso es esperar, no volver a
-        // preguntar ni seguir por otro lado.
-        ? { do: "Esperar la decisión del propietario, ya planteada",
-          command: `nilo await:owner:resolve --id ${target.id} --claim-id UUID --owner OWNER --decision TEXT`,
-          why: target.awaiting_owner.question, owner_decision: true }
+    step = holds.has(target.id)
+      // Sólo se llega aquí si todo el trabajo elegible está retenido: lo único
+      // que queda es preguntar el gate, una vez y en lote.
+      ? { do: "Preguntar al propietario el Human-Gate que retiene el trabajo",
+        command: "nilo human-gate:list",
+        why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
+          + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
+      : claim && !claim.expired && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS
+        ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
+          command: `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
+          why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
             signature: await signatureFor(root, target, run, claim, isolation_verified),

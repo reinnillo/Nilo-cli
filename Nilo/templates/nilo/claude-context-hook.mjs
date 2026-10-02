@@ -90,13 +90,10 @@ const event = input.hook_event_name || "SessionStart";
 // Ruta absoluta al CLI que generó este hook. Se fija en el sync porque `nilo`
 // en PATH es un shim .cmd en Windows y spawn sin shell no lo ejecuta. Si el CLI
 // se reinstala en otro sitio, vuelve a correr `nilo agents:hooks:sync`.
-// `--renew-claim` sólo actúa si la unit está esperando una decisión del
-// propietario: este hook corre en cada turno suyo, así que es la señal de que
-// la sesión sigue viva y la espera es de quien decide, no del agente.
 // La medida del contexto la hace Nilo con los datos reales de esta sesión: la
 // statusline guarda la ventana y el uso por session_id, y el transcript da el
 // último turno si la statusline no escribió.
-const args = [String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--renew-claim", "--compact"];
+const args = [String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--compact"];
 if (input.session_id) args.push("--session-id", String(input.session_id));
 if (input.transcript_path) args.push("--transcript", String(input.transcript_path));
 
