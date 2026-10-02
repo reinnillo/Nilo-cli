@@ -92,8 +92,9 @@ test("quality:doctor explica la decisión cuando falta V2 para una unit auditada
   const report = await qualityDoctor(data.root);
   assert.equal(report.validations, 0);
   assert.match(report.warnings.join("\n"), /QUALITY-V2-SETUP-REQUIRED/);
-  const decision = report.owner_decisions.find((entry) => entry.code === "QUALITY-V2-SETUP-REQUIRED");
+  const decision = report.decisions.find((entry) => entry.code === "QUALITY-V2-SETUP-REQUIRED");
   assert.equal(decision.unit_id, "WORK-001");
+  assert.equal(decision.actor, "architect", "la propone el architect, no la decide el propietario (F1)");
   assert.match(decision.decision, /pruebas reales/i);
   assert.match(decision.impact, /no podrá certificarse/i);
   assert.match(decision.recommendation, /no inventará comandos/i);
@@ -108,7 +109,7 @@ test("quality:doctor anuncia el bloqueo de aislamiento que aparecerá al certifi
   assert.equal(report.isolation_verified, false);
   assert.equal(report.runner, null);
   assert.match(report.warnings.join("\n"), /EXECUTION-ISOLATION-REQUIRED/);
-  const decision = report.owner_decisions.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
+  const decision = report.decisions.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
   assert.deepEqual(decision.unit_ids, ["WORK-001"]);
   assert.match(decision.impact, /EXTERNAL-AUTHORITY-REQUIRED/);
   assert.match(decision.recommendation, /quality:runner:configure/);

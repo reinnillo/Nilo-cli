@@ -104,7 +104,7 @@ test("quality:doctor lista la decisión de aislamiento de una unit de código de
   const report = await qualityDoctor(data.root);
   assert.equal(report.isolation_verified, false);
   assert.match(report.warnings.join(" | "), /EXECUTION-ISOLATION-REQUIRED/);
-  const decision = report.owner_decisions.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
+  const decision = report.decisions.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
   assert.deepEqual(decision.unit_ids, ["UNIT-NEXT"]);
 });
 

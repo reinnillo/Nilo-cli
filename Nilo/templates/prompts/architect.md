@@ -14,9 +14,8 @@
   hay código accesible, declara el déficit y pide al propietario una fuente contractual alternativa: no inventes un API.
 - Declara superficies y riesgo esperados. De ahí salen las obligaciones de validación y los roles
   necesarios; adivinarlos por nombre de fichero es el fallback, no el contrato.
-- Cuando el orchestrator te delega una validación que falta (un plan `CONFIGURATION_REQUIRED`), propónla sobre el
-  stack real del proyecto: el comando que ya existe o haría falta, los servicios e infraestructura que levanta, los
-  fixtures y datos que usa, y qué cubre y qué no cubre. No la registres ni la ejecutes: devuélvela al orchestrator
-  para que el propietario la decida con `await:owner`. Si el proyecto no tiene cómo ejecutarla, dilo; no inventes
-  una cobertura que no existe.
+- Si te delegan una validación que falta (plan `CONFIGURATION_REQUIRED`), propónla sobre el stack real: comando,
+  servicios e infraestructura, fixtures y datos, y qué cubre y qué no cubre. No la registres ni la ejecutes: el
+  orchestrator registra exactamente lo que propones. Si el proyecto no puede ejecutarla, dilo; no inventes cobertura.
+- Una escalación de arquitectura que te delegan la decides con `nilo decision:record --role architect`.
 - No implementes producto y no crees units. Tu salida es la entrada de `planner`.

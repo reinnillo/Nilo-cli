@@ -239,15 +239,17 @@ export function isValidationProposal(objective, category) {
  * proyecto: el architect lo propone sobre el stack real, el propietario decide y
  * sólo entonces se registra. Nilo no ejecuta ni registra nada de esta secuencia.
  */
-function ownerPathFor(id, category, paths, declareWith) {
+/**
+ * Quién lleva una categoría que falta a una validación declarada: el architect
+ * la propone sobre el stack real y el orchestrator registra lo propuesto. Hasta
+ * 7.1.2 había entre medias una decisión del propietario (F1, 8.0.0).
+ */
+function rolePathFor(id, category, paths, declareWith) {
   return [
     { step: "propose", actor: "architect",
       // Con la decisión de skill que delegation:add exige: sin ella el paso fallaba al ejecutarlo (5.18.0, L1).
       command: `nilo delegation:add --session-id ID --id ${id} --role architect --agent-id ID `
         + `--objective "${validationProposalObjective(category, paths)}" --skill-decision none --skill-reason TEXT` },
-    { step: "decide", actor: "owner",
-      command: `nilo await:owner --id ${id} --claim-id UUID --owner OWNER `
-        + `--question "¿Apruebas la validación ${category} que propone el architect (comando, infraestructura, fixtures y límites)?"` },
     { step: "register", actor: "orchestrator", command: declareWith },
   ];
 }
@@ -263,14 +265,14 @@ function remediationFor({ workItemId, missingCategories, reasons, classified, ef
     const triggeringPaths = [...new Set(paths.map((change) => change.path))].sort();
     const rejected = rejectedWaivers.filter((entry) => entry.category === category).map(({ waiver_id, reason }) => ({ waiver_id, reason }));
     const declareWith = `nilo quality:validation:add --id ${category}-1 --category ${category} --scope ${scope}`
-      + ' --command "<comando aprobado por el propietario>" --apply';
+      + ' --command "<comando que propuso el architect>" --apply';
     return {
       category,
       required_by: why.map(({ trigger, reason }) => ({ trigger, reason })),
       triggering_surfaces: triggeringSurfaces,
       triggering_paths: triggeringPaths,
       declare_with: declareWith,
-      owner_path: ownerPathFor(workItemId, category, triggeringPaths, declareWith),
+      role_path: rolePathFor(workItemId, category, triggeringPaths, declareWith),
       // Si la categoría no aplica, sólo el propietario la exime, con su
       // passphrase; un finding aceptado no lo hace (#57).
       waive_with: `! nilo owner:waive --id ${workItemId} --category ${category} --reason TEXT`,

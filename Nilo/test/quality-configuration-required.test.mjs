@@ -11,7 +11,6 @@ import { buildQualityPlan, requiredQualityCategories, requiredQualityCategoryRea
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { claimWorkItem } from "#work/claims";
 import { updateWorkItem } from "#work/work-items";
-import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 function git(root, args) {
@@ -252,53 +251,53 @@ async function proponer(root, { status = "COMPLETED" } = {}) {
   await writeFile(join(dir, `${delegation.delegation_id}.json`), JSON.stringify(delegation), "utf8");
 }
 
-test("CONFIGURATION_REQUIRED nombra delegación al architect, decisión del propietario y registro", async (t) => {
+// F1 (8.0.0): la validación la propone el architect y la registra el
+// orchestrator; no hay decisión del propietario entre medias.
+test("CONFIGURATION_REQUIRED nombra la propuesta del architect y su registro, sin decisión del propietario", async (t) => {
   const { plan } = await huecoE2e(t);
   assert.equal(plan.status, "CONFIGURATION_REQUIRED");
   assert.deepEqual(plan.missing_required_categories, ["e2e"]);
   const e2e = plan.remediation.missing_categories[0];
-  assert.deepEqual(e2e.owner_path.map((step) => [step.step, step.actor]),
-    [["propose", "architect"], ["decide", "owner"], ["register", "orchestrator"]]);
-  assert.match(e2e.owner_path[0].command, /^nilo delegation:add .*--id WORK-AUTH --role architect .*Proponer la validación e2e para src\/auth\/session\.js/);
-  assert.match(e2e.owner_path[1].command, /^nilo await:owner --id WORK-AUTH /);
-  assert.equal(e2e.owner_path[2].command, e2e.declare_with);
-  assert.match(e2e.declare_with, /<comando aprobado por el propietario>/, "Nilo no inventa el comando");
+  assert.equal(e2e.owner_path, undefined);
+  assert.deepEqual(e2e.role_path.map((step) => [step.step, step.actor]), [["propose", "architect"], ["register", "orchestrator"]]);
+  assert.match(e2e.role_path[0].command, /^nilo delegation:add .*--id WORK-AUTH --role architect .*Proponer la validación e2e para src\/auth\/session\.js/);
+  assert.equal(e2e.role_path[1].command, e2e.declare_with);
+  assert.match(e2e.declare_with, /<comando que propuso el architect>/, "Nilo no inventa el comando");
   assert.deepEqual(plan.commands, [...plan.commands], "el plan no registra ni ejecuta nada nuevo");
 
   const message = configurationRequiredError(plan).message;
   assert.match(message, /1\. architect: nilo delegation:add/);
-  assert.match(message, /2\. owner: nilo await:owner/);
-  assert.match(message, /3\. orchestrator: nilo quality:validation:add/);
+  assert.match(message, /2\. orchestrator: nilo quality:validation:add/);
+  assert.doesNotMatch(message, /await:owner/);
+  // Un plan persistido antes de 8.0.0 se lee sin el paso del propietario.
+  const persisted = { ...plan, remediation: { ...plan.remediation, missing_categories: [{ ...e2e, role_path: undefined,
+    owner_path: [e2e.role_path[0], { step: "decide", actor: "owner", command: "nilo await:owner --id WORK-AUTH" }, e2e.role_path[1]] }] } };
+  assert.doesNotMatch(configurationRequiredError(persisted).message, /await:owner/);
+  assert.match(configurationRequiredError(persisted).message, /2\. orchestrator: nilo quality:validation:add/);
   // Un plan anterior a 5.11.0 no trae la secuencia y conserva la plantilla.
-  const legacy = { ...plan, remediation: { ...plan.remediation, missing_categories: [{ ...e2e, owner_path: undefined }] } };
+  const legacy = { ...plan, remediation: { ...plan.remediation, missing_categories: [{ ...e2e, role_path: undefined }] } };
   assert.match(configurationRequiredError(legacy).message, /Declarala con: nilo quality:validation:add/);
 });
 
-test("next conduce el hueco de calidad: architect, propietario, registro y vuelta a READY", async (t) => {
+test("next conduce el hueco de calidad: architect, registro y vuelta a READY, sin el propietario", async (t) => {
   const { root, base } = await huecoE2e(t);
   const paso = async () => nextAction({ project: root });
 
   let actual = await paso();
   assert.match(actual.next.command, /^nilo delegation:add .*--role architect/);
   const blocker = actual.blockers.find((entry) => entry.code === "QUALITY-VALIDATION-REQUIRED");
-  assert.deepEqual([blocker.unit_id, blocker.categories, blocker.owner_decision], ["WORK-AUTH", ["e2e"], true]);
+  assert.deepEqual([blocker.unit_id, blocker.categories, blocker.owner_decision], ["WORK-AUTH", ["e2e"], undefined]);
 
   await proponer(root, { status: "DISPATCHED" });
   assert.match((await paso()).next.command, /^nilo delegation:complete --delegation-id arch-DISPATCHED/);
 
-  await proponer(root);
-  actual = await paso();
-  assert.match(actual.next.command, /^nilo await:owner --id WORK-AUTH/);
-  assert.match(actual.next.why, /ninguna validación se registra sin esa decisión/);
-
   // Como en #39: la entrega volvió al orchestrator y el plan no es ejecutable.
   await updateWorkItem(root, "WORK-AUTH", { status: "AWAITING_ORCHESTRATOR" });
-  const claim = await claimWorkItem({ project: root, id: "WORK-AUTH", owner: "orq-1", role: "orchestrator", ttlSeconds: 900 });
-  await askOwnerDecision({ project: root, id: "WORK-AUTH", claimId: claim.claim_id, owner: "orq-1", question: "¿Apruebas la validación e2e propuesta?" });
-  assert.match((await paso()).next.command, /^nilo await:owner:resolve/, "mientras la pregunta sigue abierta se espera");
-  await resolveOwnerDecision({ project: root, id: "WORK-AUTH", claimId: claim.claim_id, owner: "orq-1", decision: "Aprobada: npm run test:e2e con el stack de docker compose" });
+  await proponer(root);
   actual = await paso();
   assert.match(actual.next.command, /^nilo quality:validation:add --id e2e-1 --category e2e .*--apply$/);
+  assert.match(actual.next.why, /el architect ya la propuso/);
+  assert.ok(!actual.next.owner_decision);
 
   // Declarada la validación, el plan nuevo sale READY y el hueco desaparece.
   const configPath = join(root, ".Nilo", "config.json");

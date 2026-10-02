@@ -220,6 +220,12 @@ export function validateWorkItem(value) {
   if (item.owner_decisions !== undefined && !Array.isArray(item.owner_decisions)) {
     throw new Error("work-item.owner_decisions debe ser una lista");
   }
+  // Decisiones de rol (F1, 8.0.0): las registra el planner o el architect delegado.
+  if (item.decisions !== undefined && !(Array.isArray(item.decisions) && item.decisions.every((entry) => entry && typeof entry === "object"
+    && typeof entry.role === "string" && typeof entry.agent_id === "string" && typeof entry.decision === "string"
+    && Number.isFinite(Date.parse(entry.decided_at))))) {
+    throw new Error("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }");
+  }
   if (item.deliverable !== undefined && item.deliverable !== null && !DELIVERABLES.has(item.deliverable)) {
     throw new Error(`work-item.deliverable desconocido: ${item.deliverable}`);
   }

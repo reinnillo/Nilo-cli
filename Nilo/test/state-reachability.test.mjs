@@ -199,7 +199,8 @@ const COMBINACIONES = [
   ["code COMPLETED/debug-complete INFRASTRUCTURE sin claim y sin recibo", "DONE", completadoPorInfraestructura],
   ["code ESCALATED/INFRASTRUCTURE sin claim", "OWNER-DECISION", async (root) => {
     await entregar(root); await auditar(root, { result: "PASS", stderr: "ECONNREFUSED: runner no disponible" }); await soltar(root); }],
-  ["code FAILED por el debugger", "OWNER-DECISION", async (root) => {
+  // F1 (8.0.0): repetir el ciclo o enmendar lo deciden orchestrator y planner; el flujo sigue solo.
+  ["code FAILED por el debugger", "DONE", async (root) => {
     await escalarRepetido(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT });
     const claim = await claimVivo(root);
     await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,

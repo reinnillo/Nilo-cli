@@ -26,13 +26,13 @@ import { createFinding } from "#governance/findings";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
 import { verifyRequiredRoles } from "#agents/role-requirements";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { buildRunTrace } from "#execution/routing-trace";
 import { collectMetrics } from "#runtime/metrics";
 import { VERSION } from "#core/version";
 import { FAILURE_CLASSES } from "#execution/failure-taxonomy";
-import { decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
+import { recordRoleDecision } from "#work/role-decision";
+import { addAuthorizedWorkItem, decideAsRole } from "./support/planning.mjs";
 import { describeCliError } from "#cli/cli";
 import { projectForAgent } from "#cli/agent-output";
 
@@ -2127,9 +2127,9 @@ test("cada clase alcanza sólo su estado permitido y no consume ronda cuando no 
     { clase: undefined, estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
     { clase: "LOCAL_IMPLEMENTATION", estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
     { clase: "SPEC_MISMATCH", estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
-    { clase: "AMBIGUOUS_REQUIREMENT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "planner-or-owner-decision", gate: "owner-decision" },
-    { clase: "ARCHITECTURAL_CONFLICT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "architect-decision", gate: "owner-decision" },
-    { clase: "CROSS_MODULE_REGRESSION", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "scope-decision", gate: "owner-decision" },
+    { clase: "AMBIGUOUS_REQUIREMENT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "planner-decision", gate: "role-decision" },
+    { clase: "ARCHITECTURAL_CONFLICT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "architect-decision", gate: "role-decision" },
+    { clase: "CROSS_MODULE_REGRESSION", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "scope-decision", gate: "role-decision" },
   ];
   for (const caso of casos) {
     const data = await fixture(`recuperacion-${caso.clase ?? "default"}`.toLowerCase().replaceAll("_", "-")); t.after(data.cleanup);
@@ -2177,46 +2177,58 @@ test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; el 
   assert.equal((await openDebuggingTask({ project: repetido.root, id })).state, "DEBUGGING");
 });
 
-test("una escalacion que exige decision no se abre al debugger hasta que esa decision existe", async (t) => {
+// F1 (8.0.0): la decisión que exige una escalación es del rol dueño —planner o
+// architect—, delegada y registrada por él; nunca espera al propietario.
+test("una escalacion que exige decision no se abre al debugger hasta que el rol dueño la registra", async (t) => {
   const data = await fixture("recuperacion-decision"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   const id = inicial.unit_id;
   await fallaConClase(data, id, "AMBIGUOUS_REQUIREMENT");
-  const rechazo = /CODE-RUN-DECISION-REQUIRED: .*AMBIGUOUS_REQUIREMENT \(planner-or-owner-decision\).*planner u owner.*await:owner/;
+  const rechazo = /CODE-RUN-DECISION-REQUIRED: .*AMBIGUOUS_REQUIREMENT \(planner-decision\).*el planner delegado.*nilo decision:record --id \S+ --role planner/;
   await assert.rejects(() => openDebuggingTask({ project: data.root, id }), rechazo);
   assert.equal((await readCodeRun(data.root, id)).state, "ESCALATED", "el rechazo no mueve el run");
 
-  // next lo anticipa, paso a paso, con actor, claim y comando.
+  // next lo anticipa: se delega al planner, sin claim del orchestrator ni pregunta al propietario.
   await soltarAuditor(data, id);
   let paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, /nilo claim --id .* --role orchestrator/);
-  assert.match(paso.do, /orchestrator para pedir la decisión de planner u owner/);
-  assert.match(paso.why, /AMBIGUOUS_REQUIREMENT/);
+  assert.match(paso.command, /^nilo delegation:add .*--id \S+ --role planner .*Decidir la escalación AMBIGUOUS_REQUIREMENT/);
+  assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
   assert.match(paso.why, /CODE-RUN-DECISION-REQUIRED/);
-  const claim = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "orchestrator", ttlSeconds: 300 });
-  paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, /nilo await:owner --id .* --question TEXT/);
-  await askOwnerDecision({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1", question: "¿El helper debe normalizar rutas relativas o solo absolutas?" });
-  paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, /nilo await:owner:resolve/);
-  assert.match(paso.why, /normalizar rutas relativas/);
-  await assert.rejects(() => openDebuggingTask({ project: data.root, id }), rechazo, "una pregunta abierta no es una decision");
+  assert.ok(!paso.owner_decision, "lo decide el planner, no el propietario");
 
-  await resolveOwnerDecision({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1", decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
-  await releaseClaim({ project: data.root, id, claimId: claim.claim_id, owner: "orq-1" });
+  // Con la delegación abierta, el paso es que el planner registre su decisión.
+  const delegations = join(data.root, ".Nilo", "runtime", "agents", "delegations");
+  await mkdir(delegations, { recursive: true });
+  await writeFile(join(delegations, "decide-planner.json"), JSON.stringify({ delegation_id: "decide-planner", work_item_id: id,
+    from_role: "orchestrator", to_role: "planner", agent_id: "plan-1", status: "DISPATCHED" }), "utf8");
+  paso = (await nextAction({ project: data.root })).next;
+  assert.match(paso.command, new RegExp(`^nilo decision:record --id ${id} --role planner --agent-id plan-1 --delegation-id decide-planner --decision TEXT$`));
+  await assert.rejects(recordRoleDecision({ project: data.root, id, role: "planner", agentId: "otro", delegationId: "decide-planner",
+    decision: "Una decisión de quien no tiene la delegación" }), /ROLE-DECISION-DELEGATION-MISMATCH/);
+  await assert.rejects(recordRoleDecision({ project: data.root, id, role: "architect", agentId: "plan-1", delegationId: "decide-planner",
+    decision: "Un rol distinto del delegado no decide" }), /ROLE-DECISION-DELEGATION-MISMATCH/);
+  await recordRoleDecision({ project: data.root, id, role: "planner", agentId: "plan-1", delegationId: "decide-planner",
+    decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
   paso = (await nextAction({ project: data.root })).next;
   // La decision elige una lectura del requisito: se aplica al contrato (#70), y la via del debugger queda nombrada.
   assert.match(paso.command, /^nilo work:amend --id /, "con la decision registrada el paso es enmendar el contrato");
-  assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-or-owner-decision\)/);
+  assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
   assert.match(paso.why, /--role debugger/);
   assert.equal((await openDebuggingTask({ project: data.root, id })).state, "DEBUGGING", "el gate ya no bloquea al debugger");
 });
 
+test("una escalacion persistida antes de 8.0.0 se lee con el rol que hoy la decide", () => {
+  for (const [route, role] of [["planner-or-owner-decision", "planner"], ["architect-decision", "architect"], ["scope-decision", "planner"]]) {
+    assert.deepEqual(decisionPolicy({ gate: "owner-decision", route }), { route: route === "planner-or-owner-decision" ? "planner-decision" : route, role });
+  }
+  assert.equal(decisionPolicy({ gate: "configuration", route: "configuration" }), null);
+  assert.equal(decisionPolicy({ gate: null, route: "debugger" }), null);
+});
+
 test("una decision anterior a la escalacion no la satisface", () => {
-  const item = { awaiting_owner: null, owner_decisions: [{ decided_at: "2026-09-01T10:00:00.000Z" }] };
+  const item = { decisions: [{ role: "planner", agent_id: "plan-1", decision: "Una decisión de antes", decided_at: "2026-09-01T10:00:00.000Z" }] };
   assert.equal(decisionRecorded(item, "2026-09-02T10:00:00.000Z"), false);
   assert.equal(decisionRecorded(item, "2026-09-01T09:00:00.000Z"), true);
-  assert.equal(decisionRecorded({ ...item, awaiting_owner: { question: "pendiente de responder" } }, "2026-09-01T09:00:00.000Z"), false);
   assert.equal(decisionRecorded({}, "2026-09-01T09:00:00.000Z"), false);
 });
 
@@ -2233,7 +2245,7 @@ test("la politica cubre cada clase y nunca reintenta lo que el developer no pued
   assert.equal(de("SPEC_MISMATCH", { round: 2 }).route, "debugger");
   // Una desviacion cuya correccion ya no cabe en el write-set se decide, no se reintenta.
   const fuera = de("SPEC_MISMATCH", { scopeOk: false });
-  assert.deepEqual([fuera.action, fuera.route, fuera.gate], ["escalate", "scope-decision", "owner-decision"]);
+  assert.deepEqual([fuera.action, fuera.route, fuera.actor, fuera.gate], ["escalate", "scope-decision", "planner", "role-decision"]);
   // Ninguna clase concede autoridad: la politica sólo elige estado y actor.
   for (const clase of FAILURE_CLASSES) {
     assert.deepEqual(Object.keys(de(clase)).sort().filter((key) => !["schema_version", "class", "action", "route", "actor", "gate", "consumes_round", "reason"].includes(key)), []);
@@ -2245,10 +2257,7 @@ test("tras una vuelta del debugger un fallo local no reabre rondas del developer
   const inicial = await startPersistedCodeRun({ project: data.root });
   await fallaConClase(data, inicial.unit_id, "AMBIGUOUS_REQUIREMENT");
   await soltarAuditor(data, inicial.unit_id);
-  const claim = await claimWorkItem({ project: data.root, id: inicial.unit_id, owner: "orq-1", role: "orchestrator", ttlSeconds: 300 });
-  await askOwnerDecision({ project: data.root, id: inicial.unit_id, claimId: claim.claim_id, owner: "orq-1", question: "¿Que lectura del requisito es la correcta?" });
-  await resolveOwnerDecision({ project: data.root, id: inicial.unit_id, claimId: claim.claim_id, owner: "orq-1", decision: "La lectura estricta: se rechazan entradas vacias." });
-  await releaseClaim({ project: data.root, id: inicial.unit_id, claimId: claim.claim_id, owner: "orq-1" });
+  await decideAsRole(data.root, inicial.unit_id, "planner", "La lectura estricta: se rechazan entradas vacias.");
   await openDebuggingTask({ project: data.root, id: inicial.unit_id });
   const diagnosis = { cause: "La ambiguedad se resolvio: se rechazan entradas vacias", minimal_reproduction: "ejecutar la prueba con ruta vacia", proposed_change: "validar la entrada antes de normalizar" };
   await writeFile(join(data.root, "src", "feature-debug.mjs"), "export const debug = 1;\n", "utf8");

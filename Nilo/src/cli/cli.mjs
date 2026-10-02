@@ -34,6 +34,7 @@ import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
+import { recordRoleDecision } from "#work/role-decision";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -298,6 +299,11 @@ Uso:
   nilo await:owner:resolve --id ID --claim-id UUID --owner OWNER --decision TEXT [--project PATH]
     Registra lo que el propietario decidio y reanuda el trabajo. La decision se
     conserva en la unit: es la prueba de por que el trabajo siguio por donde siguio.
+  nilo decision:record --id ID --role planner|architect --agent-id ID --delegation-id UUID --decision TEXT [--project PATH]
+    El rol delegado registra su decision sobre una escalacion: requisito ambiguo o alcance (planner),
+    conflicto de arquitectura (architect). Su autoridad es la delegacion abierta del orchestrator sobre esa
+    unit. Con ella, code:run:debug:open admite la escalacion; en las de contrato, el planner la aplica antes
+    con work:amend. No se le pregunta al propietario.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
     [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
     Un PASS del auditor sobre una unit que exige audit receipt (kind=code o riesgo high/critical/l5) se
@@ -1371,6 +1377,12 @@ export async function runCli(args) {
     printJson(await answerHumanGate({ project: options.project, initiative: options.initiativeId,
       answers: wrapped ? file.answers : file, annotations: wrapped ? file.annotations : undefined,
       questionId: options.question, choice: options.choice, other: options.other, note: options.note }));
+    return;
+  }
+
+  if (command === "decision:record") {
+    printJson(await recordRoleDecision({ project: options.project, id: options.id, role: options.role,
+      agentId: options.agentId, delegationId: options.delegationId, decision: options.decision }));
     return;
   }
 

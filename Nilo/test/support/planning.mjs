@@ -4,6 +4,7 @@ import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem,
 import { writeWorkPlan } from "#work/work-plan";
 import { amendWorkContract } from "#work/contract-amendment";
 import { declareQuestions } from "#work/human-gate";
+import { recordRoleDecision } from "#work/role-decision";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
@@ -260,6 +261,16 @@ export async function writeAuthorizedWorkPlan(input) {
   const context = input.planningContext ?? input.plan.initiatives[0]?.id;
   const plan = await planWithDeclarations(await resolveProject(input.project), input.plan);
   return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, plan, ...identity, planningContext: context }));
+}
+
+/** El orchestrator delega la decisión de una escalación a `role` y el agente la registra (F1). */
+export async function decideAsRole(project, id, role, decision, agentId = `${role}-decisor`) {
+  const delegationId = `decision-${role}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const directory = join(harnessPaths(project).runtime, "agents", "delegations");
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({ delegation_id: delegationId, work_item_id: id,
+    from_role: "orchestrator", to_role: role, agent_id: agentId, status: "DISPATCHED", dispatched_at: new Date().toISOString() }), "utf8");
+  return recordRoleDecision({ project, id, role, agentId, delegationId, decision });
 }
 
 export async function declareHumanGateAsPlanner(input) {

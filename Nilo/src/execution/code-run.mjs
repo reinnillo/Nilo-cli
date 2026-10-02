@@ -18,7 +18,7 @@ import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
-import { classifyAudit, declaredFailureClass, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
+import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { requiresCertification } from "#agents/role-requirements";
@@ -1556,12 +1556,13 @@ export async function openDebuggingTask({ project = ".", id } = {}) {
     // antes la decisión que su clase declara. Los runs anteriores a 5.5.0 no
     // llevan política y siguen el camino de siempre.
     const recovery = current.escalation?.recovery;
-    if (recovery?.gate === "owner-decision") {
+    const policy = decisionPolicy(recovery);
+    if (policy) {
       const { item } = await getWorkItem(root, current.unit_id);
       if (!decisionRecorded(item, current.escalation.created_at)) {
-        throw new Error(`CODE-RUN-DECISION-REQUIRED: ${current.unit_id} escaló por ${recovery.class} (${recovery.route}); `
-          + `${recovery.reason}. Antes de abrir la depuración registra la decisión de ${recovery.actor}: `
-          + `nilo await:owner --id ${current.unit_id} --claim-id UUID --owner OWNER --question TEXT y luego nilo await:owner:resolve --decision TEXT`);
+        throw new Error(`CODE-RUN-DECISION-REQUIRED: ${current.unit_id} escaló por ${recovery.class} (${policy.route}); `
+          + `${recovery.reason}. Antes de abrir la depuración, el ${policy.role} delegado registra su decisión: `
+          + `nilo decision:record --id ${current.unit_id} --role ${policy.role} --agent-id ID --delegation-id UUID --decision TEXT`);
       }
     }
     applyTransition(current, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });

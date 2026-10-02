@@ -150,6 +150,7 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
     evidence_refs: scopeBreach ? ["audit.scope_verification"] : failures.map((_, index) => `audit.failures[${index}]`) };
 }
 
+
 /**
  * Política de recuperación por clase.
  *
@@ -159,9 +160,10 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
  * que no le corresponde. Aquí la clase decide la transición y quién actúa.
  *
  * `gate` es lo que el arnés exige antes de abrir la depuración:
- *   - `owner-decision`: una decisión registrada (`await:owner`) posterior a la
- *     escalación. Sin ella el debugger no entra: no se le abre un trabajo cuyo
- *     bloqueo no es técnico.
+ *   - `role-decision`: la decisión que registra el rol dueño (`actor`: planner o
+ *     architect) con `decision:record`, posterior a la escalación. Sin ella el
+ *     debugger no entra: no se le abre un trabajo cuyo bloqueo no es técnico.
+ *     Hasta 7.1.2 era `owner-decision` y esperaba al propietario (F1, 8.0.0).
  *   - `configuration`: no bloquea el comando, pero `next` lo anuncia primero,
  *     porque re-auditar sin configurar el runner repite el mismo bloqueo.
  *
@@ -171,11 +173,11 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
 export const RECOVERY_SCHEMA_VERSION = "1.0.0";
 
 const DECISION = Object.freeze({
-  AMBIGUOUS_REQUIREMENT: { route: "planner-or-owner-decision", actor: "planner u owner",
+  AMBIGUOUS_REQUIREMENT: { route: "planner-decision", actor: "planner",
     reason: "la aceptación o el requisito admite más de una lectura: otro reintento del developer sólo elige una al azar" },
-  ARCHITECTURAL_CONFLICT: { route: "architect-decision", actor: "architect u orchestrator",
+  ARCHITECTURAL_CONFLICT: { route: "architect-decision", actor: "architect",
     reason: "el cambio choca con una decisión de arquitectura vigente: no se resuelve dentro de la unit" },
-  CROSS_MODULE_REGRESSION: { route: "scope-decision", actor: "owner u orchestrator",
+  CROSS_MODULE_REGRESSION: { route: "scope-decision", actor: "planner",
     reason: "la regresión cae fuera del alcance de la unit: corregirla exige decidir alcance o abrir otra unit" },
 });
 
@@ -197,22 +199,39 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
         : debuggerRoute("el presupuesto de rondas se agotó con un fallo local");
     case "SPEC_MISMATCH":
       if (!scopeOk) {
-        return { ...base, action: "escalate", route: "scope-decision", actor: "planner u owner", gate: "owner-decision", consumes_round: false,
-          reason: "la corrección ya no cabe en el write-set: ampliar el alcance es decisión de planificación o del propietario" };
+        return { ...base, action: "escalate", route: "scope-decision", actor: "planner", gate: "role-decision", consumes_round: false,
+          reason: "la corrección ya no cabe en el write-set: ampliar el alcance es decisión de planificación" };
       }
       return budget ? { ...retry, reason: "la desviación de la especificación se corrige dentro del write-set y con presupuesto" }
         : debuggerRoute("el presupuesto de rondas se agotó con una desviación de la especificación");
     case "INFRASTRUCTURE":
-      return { ...base, action: "escalate", route: "configuration", actor: "owner u orchestrator", gate: "configuration", consumes_round: false,
+      return { ...base, action: "escalate", route: "configuration", actor: "orchestrator", gate: "configuration", consumes_round: false,
         reason: "el candidato no se pudo juzgar: falta configuración o autoridad de ejecución, no una corrección de código" };
     case "REPEATED_FAILURE":
       return debuggerRoute("el mismo fallo se repitió: otro reintento del developer no cambia el síntoma");
     default: {
       const decision = DECISION[classification.class];
       if (!decision) throw new Error(`CODE-RUN-RECOVERY-UNKNOWN-CLASS: ${classification.class}`);
-      return { ...base, action: "escalate", route: decision.route, actor: decision.actor, gate: "owner-decision", consumes_round: false, reason: decision.reason };
+      return { ...base, action: "escalate", route: decision.route, actor: decision.actor, gate: "role-decision", consumes_round: false, reason: decision.reason };
     }
   }
+}
+
+/**
+ * La decisión que una escalación exige, o null: el rol que decide y su ruta.
+ *
+ * Única lectura de `recovery.gate` para quien pregunta "¿esto espera una
+ * decisión?" (`next`, `code:run:debug:open`). Una escalación persistida antes de
+ * 8.0.0 dice `owner-decision` con actores "planner u owner"; su ruta dice qué rol
+ * la decide hoy, así que se lee igual sin reescribir el run.
+ */
+const LEGACY_ROUTES = Object.freeze({ "planner-or-owner-decision": "planner-decision" });
+const ROUTE_ACTORS = Object.freeze({ "planner-decision": "planner", "architect-decision": "architect", "scope-decision": "planner" });
+
+export function decisionPolicy(recovery) {
+  if (!["role-decision", "owner-decision"].includes(recovery?.gate)) return null;
+  const route = LEGACY_ROUTES[recovery.route] ?? recovery.route;
+  return { route, role: ROUTE_ACTORS[route] ?? "planner" };
 }
 
 /**
@@ -222,17 +241,18 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
  * sólo puede reauditarlo. Un conflicto de arquitectura puede resolverse dentro
  * del contrato vigente y sigue por el debugger.
  */
-const CONTRACT_DECISION_ROUTES = new Set(["scope-decision", "planner-or-owner-decision"]);
+const CONTRACT_DECISION_ROUTES = new Set(["scope-decision", "planner-decision"]);
 
 export function decidesContract(recovery) {
-  return recovery?.gate === "owner-decision" && CONTRACT_DECISION_ROUTES.has(recovery.route);
+  return CONTRACT_DECISION_ROUTES.has(decisionPolicy(recovery)?.route);
 }
 
 /**
- * ¿Existe ya la decisión que la escalación exige? Una decisión anterior a la
- * escalación responde a otra pregunta y no cuenta.
+ * ¿Existe ya la decisión que la escalación exige? La registra un rol con
+ * `decision:record`; una anterior a la escalación responde a otra pregunta y no
+ * cuenta.
  */
 export function decisionRecorded(item, escalatedAt) {
   const since = Date.parse(escalatedAt);
-  return !item.awaiting_owner && (item.owner_decisions ?? []).some((entry) => Date.parse(entry.decided_at) >= since);
+  return (item.decisions ?? []).some((entry) => Date.parse(entry.decided_at) >= since);
 }

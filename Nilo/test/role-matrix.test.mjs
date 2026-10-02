@@ -379,14 +379,17 @@ test("orchestrator y architect conducen una validación que falta sin registrarl
   assert.match(nucleo, /guía `quality-gap`/);
   const orchestrator = await readFile(join(data.root, ".Nilo", "guides", "quality-gap.md"), "utf8");
   assert.match(orchestrator, /QUALITY-CONFIGURATION-REQUIRED[^]*No escribas tú el comando/);
-  const order = ["nilo delegation:add", "nilo await:owner", "nilo quality:validation:add"].map((fragment) => orchestrator.indexOf(fragment, orchestrator.indexOf("QUALITY-CONFIGURATION-REQUIRED")));
+  const order = ["nilo delegation:add", "nilo quality:validation:add"].map((fragment) => orchestrator.indexOf(fragment, orchestrator.indexOf("QUALITY-CONFIGURATION-REQUIRED")));
   order.forEach((position) => assert.notEqual(position, -1));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "propuesta, decisión y registro en ese orden");
-  assert.match(orchestrator, /Ninguna validación se registra sin decisión del propietario/);
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "propuesta y registro en ese orden");
+  // F1 (8.0.0): la propuesta del architect es la decisión; el propietario no está en medio.
+  assert.match(orchestrator, /La decisión es del architect: no se le pregunta al propietario/);
+  assert.doesNotMatch(orchestrator.slice(0, orchestrator.indexOf("Si el propietario decide que la categoría")), /await:owner/);
 
   const architect = await readFile(join(data.root, ".Nilo", "prompts", "architect.md"), "utf8");
   assert.match(architect, /CONFIGURATION_REQUIRED[^]*stack real[^]*fixtures[^]*qué no cubre/);
-  assert.match(architect, /No la registres ni la ejecutes[^]*await:owner/);
+  assert.match(architect, /No la registres ni la ejecutes[^]*registra exactamente lo que propones/);
+  assert.match(architect, /nilo decision:record --role architect/);
   for (const role of ["orchestrator", "architect"]) {
     const prompt = role === "orchestrator" ? nucleo : architect;
     assert.ok(prompt.includes(roleContractBlock(role)), `${role} conserva su bloque de contrato`);

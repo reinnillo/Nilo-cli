@@ -12,7 +12,7 @@ import { requiredRoleStatus, requiresCertification } from "#agents/role-requirem
 import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { decidesContract, decisionRecorded } from "#execution/failure-taxonomy";
+import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { unitKey } from "#work/unit-ref";
@@ -32,6 +32,7 @@ import { gitIdentityBlockers } from "#install/git-identity";
 import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { remediationSteps } from "#core/errors";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -211,7 +212,7 @@ function failedRunStep(item, run, amendment) {
     + (cause ? `; el debugger concluyó: ${cause}` : "");
   const same = `Si el contrato se mantiene, ${start} abre otro ciclo con él`;
   if (amendment && (decidesContract(recovery) || amendment.accepted.length)) return amendStep(item.id, amendment, because, same);
-  return { do: "Abrir un ciclo nuevo o enmendar antes el contrato", command: start, owner_decision: true,
+  return { do: "Abrir un ciclo nuevo o enmendar antes el contrato", command: start,
     why: `${because}. ${start} abre otro ciclo con el mismo contrato y hereda la base; si la causa es del contrato, el planner `
       + `lo enmienda antes con nilo work:amend --id ${item.id} --from PATH --reason TEXT` };
 }
@@ -224,34 +225,32 @@ function failedRunStep(item, run, amendment) {
  * un viaje de ida y vuelta. Devuelve null cuando la ruta es la del debugger de
  * siempre y no hay nada previo que anunciar.
  */
-function recoveryStep(run, unitId, claim, item, amendment = null) {
+function recoveryStep(run, unitId, claim, item, amendment = null, delegations = []) {
   const recovery = run.escalation?.recovery;
   if (!recovery) return null;
-  const because = `${recovery.class} (${recovery.route}): ${recovery.reason}`;
+  const policy = decisionPolicy(recovery);
+  const because = `${recovery.class} (${policy?.route ?? recovery.route}): ${recovery.reason}`;
   const live = claim && !claim.expired;
+  const decided = decisionRecorded(item, run.escalation.created_at);
   // La decisión ya existe y cambia lo que la unit entrega (#70): se aplica al contrato, no la reaudita el debugger.
-  if (decidesContract(recovery) && decisionRecorded(item, run.escalation.created_at) && amendment && !amendment.amended
-    && !(live && claim.role === "debugger")) {
+  if (decidesContract(recovery) && decided && amendment && !amendment.amended && !(live && claim.role === "debugger")) {
     return amendStep(unitId, amendment, `${because}; la decisión ya está registrada`, debuggerAlternative(unitId));
   }
-  if (recovery.gate === "owner-decision" && !decisionRecorded(item, run.escalation.created_at)) {
-    if (item.awaiting_owner) {
-      return { do: `Esperar la decisión de ${recovery.actor} y registrarla`,
-        command: `nilo await:owner:resolve --id ${unitId} --claim-id UUID --owner OWNER --decision TEXT`,
-        why: `la decisión sigue abierta: "${item.awaiting_owner.question}"; ${because}`, owner_decision: true };
+  // La decisión es del rol dueño, no del propietario (F1, 8.0.0): se le delega y
+  // él la registra; no hace falta claim de la unit para decidir.
+  if (policy && !decided) {
+    const open = delegations.find((entry) => entry.status === "DISPATCHED" && entry.work_item_id === unitId && entry.to_role === policy.role);
+    const after = decidesContract(recovery) ? "el planner la aplica al contrato con work:amend o, si lo mantiene, " : "";
+    if (open) {
+      return { do: `Que el ${policy.role} delegado registre su decisión sobre la escalación`,
+        command: `nilo decision:record --id ${unitId} --role ${policy.role} --agent-id ${open.agent_id} --delegation-id ${open.delegation_id} --decision TEXT`,
+        why: `${because}; ${open.agent_id} tiene la delegación abierta. Con la decisión registrada, ${after}el debugger abre la depuración` };
     }
-    if (live && claim.role !== "orchestrator") {
-      return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que el orchestrator pida la decisión`,
-        command: `nilo release --id ${unitId} --claim-id UUID --owner ${claim.owner}`, why: because };
-    }
-    if (!live) {
-      return { do: `Reclamar la unit como orchestrator para pedir la decisión de ${recovery.actor}`,
-        command: `nilo claim --id ${unitId} --owner OWNER --role orchestrator`,
-        why: `${because}; no es trabajo del debugger, y code:run:debug:open rechaza la escalación (CODE-RUN-DECISION-REQUIRED) hasta que la decisión exista` };
-    }
-    return { do: `Pedir la decisión de ${recovery.actor} antes de abrir la depuración`,
-      command: `nilo await:owner --id ${unitId} --claim-id UUID --owner OWNER --question TEXT`,
-      why: `${because}; con la decisión registrada, reclama como debugger y abre la depuración`, owner_decision: true };
+    return { do: `Delegar al ${policy.role} la decisión de la escalación`,
+      command: `nilo delegation:add --session-id ID --id ${unitId} --role ${policy.role} --agent-id ID `
+        + `--objective "Decidir la escalación ${recovery.class} de ${unitId}" --skill-decision none --skill-reason TEXT`,
+      why: `${because}; no es trabajo del debugger ni del propietario: lo decide el ${policy.role}, y code:run:debug:open rechaza `
+        + "la escalación (CODE-RUN-DECISION-REQUIRED) hasta que registre su decisión con nilo decision:record" };
   }
   if (recovery.gate === "configuration" && !(live && claim.role === "debugger")) {
     return { do: "Resolver la configuración o la autoridad de ejecución antes de volver a auditar",
@@ -274,16 +273,15 @@ async function qualityGapFor(root, item) {
   const plan = (await readUnitPlan(root, item.id))?.plan;
   if (plan?.status !== "CONFIGURATION_REQUIRED") return null;
   try { if (!planMatchesHead(plan, root)) return null; } catch { return null; }
-  const entry = (plan.remediation?.missing_categories ?? []).find((value) => value.owner_path?.length === 3);
+  const entry = (plan.remediation?.missing_categories ?? []).find((value) => remediationSteps(value).length === 2);
   if (!entry) return null;
-  const [propose, decide, register] = entry.owner_path;
+  const [propose, register] = remediationSteps(entry);
   const missing = plan.missing_required_categories ?? [entry.category];
   const why = `el Quality Plan de ${item.id} está en CONFIGURATION_REQUIRED para el head vigente: falta ${missing.join(", ")} `
     + `(${entry.required_by.map((reason) => reason.reason).join("; ")}); Nilo no inventa el comando de prueba`;
   const proposals = (await listDelegations(root).catch(() => []))
     .filter((entry_) => entry_.work_item_id === item.id && entry_.to_role === "architect" && isValidationProposal(entry_.objective, entry.category));
-  const proposed = proposals.filter((entry_) => entry_.status === "COMPLETED")
-    .sort((a, b) => Date.parse(a.completed_at) - Date.parse(b.completed_at)).at(-1);
+  const proposed = proposals.some((entry_) => entry_.status === "COMPLETED");
   const open = proposals.find((entry_) => entry_.status === "DISPATCHED");
   let step;
   if (!proposed && open) {
@@ -291,21 +289,20 @@ async function qualityGapFor(root, item) {
       command: `nilo delegation:complete --delegation-id ${open.delegation_id} --outcome COMPLETED --evidence TEXT`, why };
   } else if (!proposed) {
     step = { do: `Delegar al architect la propuesta de la validación ${entry.category}`, command: propose.command, why };
-  } else if (!(item.owner_decisions ?? []).some((decision) => Date.parse(decision.decided_at) >= Date.parse(proposed.completed_at))) {
-    step = { do: `Pedir al propietario que decida la validación ${entry.category} propuesta`, command: decide.command,
-      why: `${why}; la propuesta del architect ya existe y ninguna validación se registra sin esa decisión` };
   } else {
-    step = { do: `Registrar la validación ${entry.category} que aprobó el propietario`, command: register.command,
-      why: `${why}; el propietario ya decidió: registra exactamente el comando aprobado y vuelve a generar quality:plan` };
+    // La propuesta del architect, sobre el stack real, es la decisión (F1,
+    // 8.0.0): el orchestrator la registra sin pasar por el propietario.
+    step = { do: `Registrar la validación ${entry.category} que propuso el architect`, command: register.command,
+      why: `${why}; el architect ya la propuso: registra exactamente el comando propuesto y vuelve a generar quality:plan` };
   }
   return { step, blocker: { code: "QUALITY-VALIDATION-REQUIRED", unit_id: item.id, categories: missing,
-    detail: `El Quality Plan no es ejecutable: falta ${missing.join(", ")} y el comando lo decide el propietario.`,
-    command: step.command, owner_decision: true } };
+    detail: `El Quality Plan no es ejecutable: falta ${missing.join(", ")}; el comando lo propone el architect y lo registra el orchestrator.`,
+    command: step.command } };
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
 function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null,
-  { isolated = false, signature = null, amendment = null } = {}) {
+  { isolated = false, signature = null, amendment = null, delegations = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -383,7 +380,7 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
         + `${execution.approval.expires_in_seconds}s${outlived ? `; ${outlived}` : ""}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
-    const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment) : null;
+    const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, delegations) : null;
     if (recovered) return recovered;
     const recovery = run.escalation?.recovery;
     // Una limitación que el propietario aceptó durante el run es su decisión sobre lo que la unit entrega (#70):
@@ -582,8 +579,8 @@ function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualit
   if (item.status === "AWAITING_ORCHESTRATOR") return closingStep(item, run, claim, certification);
   if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment);
   if (item.status === "BLOCKED") {
-    return { do: "Resolver el bloqueo o pedir la decisión al propietario",
-      command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED", owner_decision: true };
+    return { do: "Resolver el bloqueo: leer su historial y delegar al rol que lo resuelve o replanificar con el planner",
+      command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED; lo que sólo decide el propietario va al Human-Gate de su initiative" };
   }
   if (item.status === "AWAITING_AUDIT") {
     const pending = roles.find((entry) => entry.status === "REQUIRED");
@@ -1197,7 +1194,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
             signature: await signatureFor(root, target, run, claim, isolation_verified),
-            amendment: await amendmentContext(root, target, run, claims) });
+            amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);

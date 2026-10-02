@@ -131,6 +131,10 @@
       ]
     },
     "owner_decisions": { "type": "array", "items": { "type": "object" } },
+    "decisions": { "type": "array", "items": { "type": "object", "required": ["role", "agent_id", "decision", "decided_at"],
+      "properties": { "role": { "enum": ["planner", "architect"] }, "agent_id": { "type": "string" },
+        "delegation_id": { "type": "string" }, "decision": { "type": "string", "minLength": 12 },
+        "decided_at": { "type": "string", "format": "date-time" } } } },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }
   },

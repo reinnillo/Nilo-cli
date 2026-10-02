@@ -8,13 +8,12 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { amendWorkContract } from "#work/contract-amendment";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { claimWorkItem } from "#work/claims";
-import { askOwnerDecision, resolveOwnerDecision } from "#work/owner-decision";
 import { acceptFindingLimitation, createFinding, verifyFindings } from "#governance/findings";
 import {
   ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, claimVivo, delegar, ejecuta, entregar, escalarRepetido,
   proyecto, reclamar, soltar, vencer,
 } from "./support/code-cycle.mjs";
-import { amendAuthorizedContract } from "./support/planning.mjs";
+import { amendAuthorizedContract, decideAsRole } from "./support/planning.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
@@ -180,15 +179,10 @@ async function escalarPorClase(root, failureClass) {
   return run;
 }
 
-/** El orchestrator reclama la unit escalada, pregunta al propietario y registra su decisión; su claim sigue vivo. */
-async function decidir(root) {
+/** El auditor suelta la unit escalada y el rol dueño registra su decisión (F1): nadie pregunta al propietario. */
+async function decidir(root, role = "planner") {
   await soltar(root);
-  const claim = await claimWorkItem({ project: root, id: UNIT, owner: ACTORS.orchestrator, role: "orchestrator", ttlSeconds: 900 });
-  await askOwnerDecision({ project: root, id: UNIT, claimId: claim.claim_id, owner: ACTORS.orchestrator,
-    question: "¿La unit sigue entregando el router o se saca del alcance?" });
-  await resolveOwnerDecision({ project: root, id: UNIT, claimId: claim.claim_id, owner: ACTORS.orchestrator,
-    decision: "El router sale del alcance; la unit entrega sólo el helper." });
-  return claim;
+  await decideAsRole(root, UNIT, role, "El router sale del alcance; la unit entrega sólo el helper.");
 }
 
 async function aceptarLimitacion(root, findingId) {
@@ -205,7 +199,7 @@ function assertAmendStep(step) {
   assert.match(prerequisites, /nilo delegation:add .*--planning-context fixture --role planner/);
 }
 
-for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-or-owner-decision"], ["CROSS_MODULE_REGRESSION", "scope-decision"]]) {
+for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-decision"], ["CROSS_MODULE_REGRESSION", "scope-decision"]]) {
   test(`next: con la decisión de ${route} registrada, el paso es enmendar el contrato y después abrir el ciclo nuevo`, async (t) => {
     const root = await fixture(t, "decision");
     await escalarPorClase(root, failureClass);
@@ -226,11 +220,11 @@ for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-or-owner
 test("next: tras una decisión de arquitectura sigue la vía del debugger", async (t) => {
   const root = await fixture(t, "arquitectura");
   await escalarPorClase(root, "ARCHITECTURAL_CONFLICT");
-  const claim = await decidir(root);
+  await decidir(root, "architect");
   const step = (await nextAction({ project: root })).next;
   assert.doesNotMatch(step.command, /work:amend/);
-  assert.match(step.command, new RegExp(`nilo release --id ${UNIT} --claim-id ${claim.claim_id}`));
-  assert.match(step.why, /debugger/);
+  assert.match(step.command, new RegExp(`^nilo (?:claim|delegation:add) .*--id ${UNIT} .*--role debugger`), "con la decisión registrada sigue el debugger");
+  assert.ok(!step.owner_decision);
 });
 
 test("next: un run FAILED por el debugger propone el ciclo nuevo con la causa, no el paso genérico", async (t) => {
@@ -241,7 +235,7 @@ test("next: un run FAILED por el debugger propone el ciclo nuevo con la causa, n
   assert.match(payload.next.why, /REPEATED_FAILURE/);
   assert.ok(payload.next.why.includes(DIAGNOSIS.cause), payload.next.why);
   assert.match(payload.next.why, /work:amend/);
-  assert.equal(payload.next.owner_decision, true, "repetir el ciclo con el mismo contrato lo decide el propietario");
+  assert.ok(!payload.next.owner_decision, "repetir el ciclo o enmendar lo deciden el orchestrator y el planner, no el propietario");
 
   await aceptarLimitacion(root, "ROUTER-SCOPE-01");
   const accepted = (await nextAction({ project: root })).next;
