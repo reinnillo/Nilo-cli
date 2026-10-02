@@ -14,7 +14,7 @@ import { canonicalJson, sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
 import { addWorkItem } from "#work/work-items";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, authorizeInHumanGate } from "./support/planning.mjs";
 
 function git(root, args) { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
 
@@ -186,7 +186,12 @@ test("release exige aprobación humana de un tag exacto, pero no broker de DB/AP
     command: `git tag -a v1.2.3 ${commit} -m "release 1.2.3"`, networkPolicy: "unrestricted",
     executionClass: "release", ...identity });
   await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true }), /SINGLE-USE-APPROVAL/);
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", allowUnrestrictedNetwork: true, apply: true });
+  // H5 (8.0.0): una release actúa fuera de la máquina: la autoriza por adelantado el Human-Gate de su initiative.
+  const aprobar = () => approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "orq-1", allowUnrestrictedNetwork: true, apply: true });
+  await assert.rejects(aprobar(), /HUMAN-GATE-AUTHORIZATION-PENDING: REL-001 .*Nilo añadió Q-001/);
+  await authorizeInHumanGate(data.root, "REL-001");
+  const approval = await aprobar();
+  assert.equal(approval.human_gate.question_id, "Q-001", "la aprobación cita la pregunta que la autorizó");
   const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true });
   assert.equal(run.authorization.mode, "release-owner-approval-required");
   assert.equal(git(data.root, ["rev-list", "-n", "1", "v1.2.3"]), commit);

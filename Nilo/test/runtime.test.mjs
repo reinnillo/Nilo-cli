@@ -19,7 +19,7 @@ import { createDelegation, listDelegations, startAgentSession } from "#agents/ag
 import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
 import { initializeKnowledge } from "#knowledge/knowledge";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, authorizeInHumanGate } from "./support/planning.mjs";
 import { alterarEvidenciaFijada } from "./support/findings.mjs";
 
 /** Mirrors a host-owned runner: only such a runner earns an implicit local authorization. */
@@ -733,6 +733,13 @@ test("prueba activa L5 exige autorizacion explicita vigente", async (t) => {
   await assert.rejects(claimWorkItem({
     project: root, id: "SEC-001", owner: "red-01", role: "security-adversary", ttlSeconds: 60,
   }), /security-authorization/);
+  // H5 (8.0.0): la prueba activa actúa sobre un entorno: la autoriza el Human-Gate de su initiative, por adelantado.
+  const autorizacion = { project: root, id: "SEC-001", authorizedBy: "owner-01", objective: "Validar el aislamiento del webhook con datos sinteticos",
+    environment: "local-fixture", targets: ["http://127.0.0.1:4010/webhook"], rollback: "Detener fixture local y eliminar datos sinteticos",
+    expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  await assert.rejects(createSecurityAuthorization(autorizacion), /HUMAN-GATE-AUTHORIZATION-PENDING: SEC-001/);
+  await authorizeInHumanGate(root, "SEC-001");
+  assert.ok((await createSecurityAuthorization(autorizacion)).receipt.body.human_gate.question_id);
   const authorization = await createSecurityAuthorization({
     project: root,
     id: "SEC-001",
@@ -854,6 +861,10 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   });
   await releaseClaim({ project: root, id: "SEC-001", claimId: auditor.claim_id, owner: "audit" });
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_SECURITY_RETEST");
+  await createSecurityAuthorization({ project: root, id: "SEC-001", authorizedBy: "owner-01", objective: "Repetir exactamente la prueba segura certificada",
+    environment: "local-fixture", targets: ["tenant-fixture"], rollback: "Revertir el commit candidato y restaurar fixture local",
+    expiresAt: new Date(Date.now() + 60_000).toISOString() }).catch(() => null);
+  await authorizeInHumanGate(root, "SEC-001");
   const authorization = await createSecurityAuthorization({
     project: root,
     id: "SEC-001",

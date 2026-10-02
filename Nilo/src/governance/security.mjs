@@ -6,6 +6,7 @@ import { getWorkItem } from "#work/work-items";
 import { readHistory } from "#work/history";
 import { unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
+import { requireAuthorization } from "#work/human-gate";
 
 const MAX_AUTHORIZATION_MS = 24 * 60 * 60 * 1000;
 
@@ -39,10 +40,14 @@ export async function createSecurityAuthorization({
 
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
+  const { item } = await getWorkItem(root, id);
+  if (item.risk !== "l5" || item.security?.level !== "L5") throw new Error("La autorizacion activa requiere una unit L5");
+  if (item.security.mode !== "active") throw new Error("La unit no declara pruebas activas");
+  // Una prueba activa actúa sobre un entorno: la autoriza el propietario por
+  // adelantado en el Human-Gate de la initiative (H5, 8.0.0), no en el momento.
+  const humanGate = await requireAuthorization(root, id, { header: "Seguridad",
+    question: `¿Autorizas las pruebas de seguridad activas de ${id} contra ${environment}?` });
   return withLock(paths.locks, "control", async () => {
-    const { item } = await getWorkItem(root, id);
-    if (item.risk !== "l5" || item.security?.level !== "L5") throw new Error("La autorizacion activa requiere una unit L5");
-    if (item.security.mode !== "active") throw new Error("La unit no declara pruebas activas");
     const body = {
       schema_version: "1.2.0",
       work_item_id: id,
@@ -54,6 +59,7 @@ export async function createSecurityAuthorization({
       safe_test: item.security.safe_test,
       scope: "active-security-test-only",
       grants_automatic_permission: false,
+      human_gate: humanGate,
       issued_at: new Date(now).toISOString(),
       expires_at: new Date(expiry).toISOString(),
     };

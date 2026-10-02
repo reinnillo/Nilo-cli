@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
-import { AUTHORIZE, DENY, addQuestions, answerHumanGate, answerQuestions, declareQuestions, humanGatePath, listHumanGates, pendingQuestions, readHumanGate, unitHolds } from "#work/human-gate";
+import { AUTHORIZE, DENY, addQuestions, answerHumanGate, answerQuestions, declareQuestions, humanGatePath, listHumanGates, pendingQuestions, readHumanGate, requireAuthorization, unitHolds } from "#work/human-gate";
 import { nextAction } from "#work/next";
 import { executableStep } from "#agents/relay";
 import { prepareClose } from "#governance/close";
@@ -305,4 +305,28 @@ test("los comandos retirados nombran a su sustituto", () => {
 test("el hook de contexto ya no pide renovar claims mientras se espera", async () => {
   const hook = await readFile(new URL("../templates/nilo/claude-context-hook.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(hook, /--renew-claim/, "esperar al propietario ya no retiene claims (H4)");
+});
+
+// H5: lo que actúa fuera de la máquina se autoriza por adelantado en el gate.
+test("una operación externa sin autorización añade la pregunta, espera, y sólo corre con Autorizar", async (t) => {
+  const data = await fixture("autoriza"); t.after(data.cleanup);
+  const pedir = () => requireAuthorization(data.root, "UNIT-PAGOS", { header: "Release", question: "¿Autorizas publicar la release de pagos?" });
+  await assert.rejects(pedir(), /HUMAN-GATE-AUTHORIZATION-PENDING: .*Nilo añadió Q-001 .*sólo retiene UNIT-PAGOS/);
+  const [question] = (await readHumanGate(data.root, INITIATIVE)).questions;
+  assert.deepEqual([question.kind, question.source, question.affects], ["authorization", "nilo", ["UNIT-PAGOS"]]);
+  assert.equal((await nextAction({ project: data.root })).active.unit_id, "UNIT-UI", "el resto del flujo sigue");
+  await assert.rejects(pedir(), /HUMAN-GATE-AUTHORIZATION-PENDING: UNIT-PAGOS espera Q-001/, "no se añade otra");
+  assert.equal((await readHumanGate(data.root, INITIATIVE)).questions.length, 1);
+
+  await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: AUTHORIZE }], { via: "ask" });
+  const authorized = await pedir();
+  assert.deepEqual([authorized.initiative_id, authorized.question_id], [INITIATIVE, "Q-001"]);
+});
+
+test("un No autorizar del propietario impide la operación y lo dice", async (t) => {
+  const data = await fixture("deniega"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, [{ kind: "authorization", header: "Release", question: "¿Autorizas publicar las dos units?" }], PLANNER);
+  await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: DENY, note: "todavía no, falta revisar textos" }], { via: "ask" });
+  await assert.rejects(requireAuthorization(data.root, "UNIT-UI", { question: "¿Autorizas la release de la UI?" }),
+    /HUMAN-GATE-AUTHORIZATION-DENIED: .*"No autorizar".*Q-001.*todavía no, falta revisar textos/);
 });

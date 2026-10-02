@@ -3,7 +3,7 @@ import { claimPlanningContext } from "#work/claims";
 import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, placeWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { writeWorkPlan } from "#work/work-plan";
 import { amendWorkContract } from "#work/contract-amendment";
-import { declareQuestions } from "#work/human-gate";
+import { AUTHORIZE, answerQuestions, declareQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -271,6 +271,15 @@ export async function decideAsRole(project, id, role, decision, agentId = `${rol
   await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({ delegation_id: delegationId, work_item_id: id,
     from_role: "orchestrator", to_role: role, agent_id: agentId, status: "DISPATCHED", dispatched_at: new Date().toISOString() }), "utf8");
   return recordRoleDecision({ project, id, role, agentId, delegationId, decision });
+}
+
+/** El propietario responde "Autorizar" a las preguntas de autorización pendientes que afectan a la unit (H5). */
+export async function authorizeInHumanGate(project, unitId) {
+  const { initiative_id: initiative } = await getWorkItem(project, unitId);
+  const pending = pendingQuestions(await readHumanGate(project, initiative))
+    .filter((question) => question.kind === "authorization" && (!question.affects.length || question.affects.includes(unitId)));
+  if (!pending.length) return null;
+  return answerQuestions(project, initiative, pending.map((question) => ({ question_id: question.id, choice: AUTHORIZE })), { via: "ask" });
 }
 
 export async function declareHumanGateAsPlanner(input) {

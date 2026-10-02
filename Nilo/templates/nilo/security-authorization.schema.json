@@ -21,6 +21,8 @@
         "safe_test": { "type": "string", "minLength": 3 },
         "scope": { "const": "active-security-test-only" },
         "grants_automatic_permission": { "const": false },
+        "human_gate": { "type": "object", "required": ["initiative_id", "question_id", "answered_at"],
+          "properties": { "initiative_id": { "type": "string" }, "question_id": { "type": "string" }, "answered_at": { "type": "string", "format": "date-time" } } },
         "issued_at": { "type": "string", "format": "date-time" },
         "expires_at": { "type": "string", "format": "date-time" }
       }

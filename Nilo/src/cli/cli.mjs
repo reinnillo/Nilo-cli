@@ -407,7 +407,8 @@ Uso:
      una persona, planifica con margen suficiente para su respuesta)
   nilo execution:approve --proposal PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
-    (la approval nunca sobrevive a su proposal: hereda su expires_at)
+    (la approval nunca sobrevive a su proposal: hereda su expires_at). Una operacion release o sensitive
+    exige ademas la autorizacion del propietario en el Human-Gate de la initiative (HUMAN-GATE-AUTHORIZATION-*).
   nilo execution:rebind --proposal PATH --approval PATH --claim-id UUID --owner OWNER
     [--approved-by OWNER] --reason TEXT --apply
   nilo execution:run --proposal PATH --approval PATH --apply
@@ -444,7 +445,9 @@ Uso:
     Tras un PASS con certificación pendiente, lo usa el auditor de ese PASS con su claim vigente, retest auditor
     PASS del candidato corregido y evidencia nueva. No requiere otra ronda si el contenido auditado sigue igual.
   nilo finding:accept-limitation --id ID --finding-id ID [--approved-by OWNER] --reason TEXT --evidence PATH --apply
-  nilo security:authorize --id ID --authorized-by OWNER --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
+  nilo security:authorize --id ID --authorized-by AGENT --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
+    Una prueba activa actua sobre un entorno: exige que el propietario la haya autorizado en el Human-Gate
+    de la initiative (pregunta authorization respondida Autorizar). Sin ella, Nilo la anade y espera; el resto sigue.
   nilo security:verify --security-authorization PATH [--id ID]
   nilo audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
     Con el run de código abierto, el veredicto lo registra code:run:audit (RUN-OWNS-UNIT-TRANSITION);

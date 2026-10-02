@@ -329,3 +329,44 @@ export async function heldBy(root, item) {
   if (!location) return [];
   return unitHolds(await readHumanGate(root, location.initiative_id), item.id, gatePhase(item));
 }
+
+/**
+ * La autorización de una operación que actúa fuera de la máquina (H5, 8.0.0):
+ * una release, una operación `sensitive` sobre un conector, una prueba de
+ * seguridad activa. Hasta 7.1.2 su autoridad era una aprobación del
+ * propietario en el momento. Ahora es una pregunta `authorization` del
+ * Human-Gate de la initiative, respondida por adelantado.
+ *
+ * Única regla para quien ejecuta algo así. Vale la pregunta que afecta a esa
+ * unit o a toda la initiative. Si no hay ninguna, Nilo la añade —sólo retiene
+ * esa unit— y la operación espera; si alguna sigue sin responder, espera; si
+ * alguna dice "No autorizar", no se ejecuta. Devuelve la pregunta que la
+ * autorizó, para que la operación la cite.
+ */
+export async function requireAuthorization(root, unitId, { header = "Autorizar", question } = {}) {
+  const location = (await unitLocations(root)).get(unitId);
+  if (!location) throw new Error(`Work-item inexistente: ${unitId}`);
+  const initiative = location.initiative_id;
+  const list = `nilo human-gate:list --initiative ${initiative}`;
+  const gate = await readHumanGate(root, initiative);
+  const relevant = gate.questions.filter((entry) => entry.kind === "authorization" && (!entry.affects.length || entry.affects.includes(unitId)));
+  if (!relevant.length) {
+    const added = (await addQuestions(root, initiative, [{ kind: "authorization", header, question, affects: [unitId] }],
+      { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } })).questions.at(-1);
+    throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} actúa fuera de la máquina y necesita la autorización del propietario. `
+      + `Nilo añadió ${added.id} ("${added.question}") al Human-Gate de ${initiative}, que sólo retiene ${unitId}: el resto del flujo sigue. `
+      + `Pregúntala cuando el propietario esté: ${list}`);
+  }
+  const pending = relevant.filter((entry) => !entry.answer);
+  if (pending.length) {
+    throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} espera ${pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")} `
+      + `del Human-Gate de ${initiative}: el resto del flujo sigue. Pregúntala cuando el propietario esté: ${list}`);
+  }
+  const denied = relevant.find((entry) => entry.answer.choice !== AUTHORIZE);
+  if (denied) {
+    throw new Error(`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario respondió ${JSON.stringify(denied.answer.choice)} a ${denied.id} `
+      + `("${denied.question}")${denied.answer.note ? `: ${denied.answer.note}` : ""}; la operación de ${unitId} no se ejecuta`);
+  }
+  const latest = [...relevant].sort((left, right) => Date.parse(right.answer.answered_at) - Date.parse(left.answer.answered_at))[0];
+  return { initiative_id: initiative, question_id: latest.id, answered_at: latest.answer.answered_at };
+}

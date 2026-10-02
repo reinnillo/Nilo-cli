@@ -16,6 +16,7 @@ export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntrie
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { getWorkItem, listWorkItems } from "#work/work-items";
+import { requireAuthorization } from "#work/human-gate";
 import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
 import { loadOwnerProfile, matchStandingApproval, requireApprover, standingApprover } from "#governance/owner-profile";
@@ -1165,6 +1166,13 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
   verifyProposalHash(value);
   // Sin flag, aprueba el agente del claim al que la proposal está ligada (P2).
   const approver = presetApprover ?? await requireApprover(root, approvedBy, "execution:approve requiere --approved-by", { actor: value.owner });
+  // Una release o una operación sensitive actúa fuera de la máquina: la
+  // autoriza el propietario por adelantado en el Human-Gate de la initiative
+  // (H5, 8.0.0). Sin esa respuesta no hay aprobación que dar.
+  const humanGate = ["release", "sensitive"].includes(value.operation.execution_class)
+    ? await requireAuthorization(root, value.work_item_id, { header: value.operation.execution_class === "release" ? "Release" : "Externa",
+      question: `¿Autorizas a Nilo a ejecutar \`${[value.operation.requested_executable ?? value.operation.executable, ...value.operation.args].join(" ").slice(0, 140)}\` para ${value.work_item_id}?` })
+    : null;
   if (Date.parse(value.expires_at) <= Date.now()) throw new Error("execution proposal expirada");
   if (value.operation.network_policy === "unrestricted" && !allowUnrestrictedNetwork) {
     throw new Error("network unrestricted requiere --allow-unrestricted-network");
@@ -1184,7 +1192,7 @@ export async function approveExecutionProposal({ project = ".", proposal, approv
   const body = { schema_version: "2.1.0", approval_id: randomUUID(), proposal_id: value.proposal_id,
     proposal_sha256: value.proposal_sha256, approved_by: approver.id, approver, approved_at: new Date().toISOString(),
     expires_at: value.expires_at, single_use: true, network_override: allowUnrestrictedNetwork ? "unrestricted" : null,
-    status: "APPROVED", used_at: null, run_id: null };
+    status: "APPROVED", used_at: null, run_id: null, ...(humanGate ? { human_gate: humanGate } : {}) };
   const approval = { ...body, approval_sha256: sha256(body) };
   if (!apply) return { applied: false, expires_in_seconds: remainingSeconds, approval };
   const path = join(executionPaths(root).approvals, `${approval.approval_id}.json`);
