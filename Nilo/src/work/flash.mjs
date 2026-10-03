@@ -283,6 +283,42 @@ export function flashWritable(flash, path) {
   return flash?.status === "CODING" && Boolean(flash.brief) && covered(path, flash.brief.paths);
 }
 
+/**
+ * El paso exacto de un flash según su estado (X5): lo que `next` da mientras
+ * haya uno abierto, antes que cualquier otra unit. Ninguno espera al
+ * propietario: su petición ya autorizó el despliegue.
+ */
+export function flashStep(flash) {
+  const id = flash.id;
+  const developers = [...new Set(flash.rounds.flatMap((round) => round.deliveries.map((delivery) => delivery.agent_id)))];
+  const round = flash.rounds.at(-1);
+  switch (flash.status) {
+    case "INVESTIGATING":
+      return { do: "Investigar la urgencia y dejar al developer su indicación", command: `nilo flash:brief --id ${id} --agent-id ID --instruction TEXT --path PATH --test COMMAND --deploy COMMAND`,
+        why: `flash ${id}: "${flash.requested.text}". Di qué codear, en qué rutas, con qué prueba específica y cómo se despliega (DEPLOYMENT.md)` };
+    case "CODING":
+      return { do: "Delegar el cambio flash al developer y que entregue con su prueba específica", command: `nilo flash:deliver --id ${id} --agent-id ID --summary TEXT`,
+        why: `flash ${id}, ronda ${round.n} (${round.reason}): ${flash.brief.instruction}. Sólo ${flash.brief.paths.join(", ")}; prueba: ${flash.brief.test}` };
+    case "READY_TO_DEPLOY": {
+      const failed = flash.deployments.at(-1)?.round === round.n && !flash.deployments.at(-1).passed;
+      return { do: "Desplegar el cambio flash, sin commit ni push", command: `nilo flash:deploy --id ${id} --agent-id ID --apply`,
+        why: `flash ${id}: la prueba específica pasó${failed ? `; el último despliegue falló (exit ${flash.deployments.at(-1).exit_code})` : ""}. Despliegue: ${flash.brief.deploy}` };
+    }
+    case "DEPLOYED":
+      return { do: "Delegar al architect la verificación de lo desplegado", command: `nilo flash:verify --id ${id} --agent-id ID --verdict OK|ISSUES --notes TEXT`,
+        why: `flash ${id} está en producción sin commit: el architect comprueba que hace lo pedido; con OK abre la unit de revisión para el auditor` };
+    case "IN_REVIEW":
+      return { do: "Delegar al auditor la unit de revisión del flash", command: `nilo flash:audit --id ${id} --agent-id ID --verdict PASS|FAIL --notes TEXT`,
+        why: `flash ${id}, unit ${flash.review_unit}: el auditor no puede ser ${developers.join(", ") || "quien lo codeó"}; con PASS se commitea y pushea, con FAIL vuelve al developer` };
+    case "APPROVED":
+      return { do: "Commitear y pushear el cambio flash aprobado", command: `nilo flash:commit --id ${id} --agent-id ID --apply`,
+        why: flash.commit?.push_error ? `flash ${id} ya está commiteado (${flash.commit.sha}) y el push falló: ${flash.commit.push_error}`
+          : `flash ${id} tiene el PASS del auditor: se commitea lo que se probó y desplegó` };
+    default:
+      return null;
+  }
+}
+
 export const REVIEW_INITIATIVE = "revisiones-flash";
 
 /**

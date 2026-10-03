@@ -8,7 +8,9 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
 import { getWorkItem } from "#work/work-items";
-import { writeVerdict } from "#work/next";
+import { nextAction, writeVerdict } from "#work/next";
+import { executableStep } from "#agents/relay";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(t, name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-flash-"));
@@ -189,4 +191,31 @@ test("sólo tras el PASS se commitea y pushea lo del flash, y la unit de revisi�
   assert.match(git(["status", "--porcelain"]), /notas-ajenas\.md/, "lo ajeno sigue sin commitear");
   assert.equal((await getWorkItem(root, hecho.review_unit)).item.status, "DONE");
   assert.deepEqual((await listFlashes({ project: root, open: true })).flashes, []);
+});
+
+// X5: un flash abierto va primero en `next`, con el paso exacto de su estado.
+test("next conduce el flash abierto paso a paso antes que el resto, y el relevo lo sigue", async (t) => {
+  const { root } = await fixture(t, "next");
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-NORMAL", goal: "Trabajo normal que puede esperar a la urgencia", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const paso = async () => (await nextAction({ project: root })).next;
+  assert.match((await paso()).command, /^nilo claim --id UNIT-NORMAL /, "sin flash, el flujo normal");
+  const { id } = await startFlash({ project: root, request: "El checkout cobra IVA peninsular en Canarias: urge corregirlo hoy" });
+  const esperado = [
+    [/^nilo flash:brief --id FLASH-001 --agent-id ID --instruction TEXT --path PATH --test COMMAND --deploy COMMAND$/, async () => briefFlash({ project: root, id, ...BRIEF })],
+    [/^nilo flash:deliver --id FLASH-001 --agent-id ID --summary TEXT$/, async () => { await codear(root); await deliverFlash({ project: root, id, agentId: "dev-1", summary: "Aplica 1.07" }); }],
+    [/^nilo flash:deploy --id FLASH-001 --agent-id ID --apply$/, async () => deployFlash({ project: root, id, agentId: "orq-1", apply: true })],
+    [/^nilo flash:verify --id FLASH-001 --agent-id ID --verdict OK\|ISSUES --notes TEXT$/, async () => verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien" })],
+    [/^nilo flash:audit --id FLASH-001 --agent-id ID --verdict PASS\|FAIL --notes TEXT$/, async () => auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto" })],
+    [/^nilo flash:commit --id FLASH-001 --agent-id ID --apply$/, null],
+  ];
+  for (const [command, avanzar] of esperado) {
+    const payload = await nextAction({ project: root });
+    assert.match(payload.next.command, command);
+    assert.equal(payload.next.guide, "flash");
+    assert.ok(!payload.next.owner_decision, "ningún paso del flash espera al propietario");
+    assert.equal(executableStep(payload).ok, true);
+    assert.equal(payload.flash.id, "FLASH-001");
+    if (avanzar) await avanzar();
+  }
 });
