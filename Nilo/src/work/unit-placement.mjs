@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
-import { NODE_DECLARATIONS, TREE_LIMITS, assertTreeWritable, declarationErrors, declarationFlag, isMarkedForRestructure, isPhaseKind,
-  normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
+import { NODE_DECLARATIONS, NODE_OPTIONS, TREE_LIMITS, assertTreeWritable, blockAuditMode, declarationErrors, declarationFlag, declarationFlagName,
+  isMarkedForRestructure, isPhaseKind, normalizeScope, optionErrors, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
 
 /**
@@ -108,10 +108,10 @@ const FLAG_NAMES = Object.freeze({ phase: "--phase", session: "--session", block
  * disco, impide una unit persistida con media ubicación.
  */
 export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal,
-  block, blockTitle, blockScope } = {}) {
+  block, blockTitle, blockScope, blockAudit } = {}) {
   const raw = { phase: [phase, phaseTitle], session: [session, sessionTitle], block: [block, blockTitle] };
   const extra = { phase: { kind: phaseKind, deliverable: phaseDeliverable, exit_criteria: phaseExitCriteria }, session: { goal: sessionGoal },
-    block: { scope: blockScope } };
+    block: { scope: blockScope, audit: blockAudit } };
   const given = (kind) => [...raw[kind], ...Object.values(extra[kind])].some((value) => value !== undefined && value !== null);
   const declared = KINDS.filter(given);
   if (!declared.length) return null;
@@ -134,7 +134,7 @@ export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDelivera
       // nodo nuevo; el existente ya lo tiene y no se redefine al colgarle una unit.
       const declared = Object.keys(fields);
       if (declared.length) {
-        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${declared.map((field) => NODE_DECLARATIONS[kind][field]).join(", ")} declara una nueva; usa uno de los dos`);
+        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${declared.map((field) => declarationFlagName(kind, field)).join(", ")} declara una nueva; usa uno de los dos`);
       }
       if (!isNodeNumber(String(reference), kind)) {
         throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: ${reference} no es un número de ${kind} asignado por Nilo (${NODE_LEVELS[kind]}-000). `
@@ -166,7 +166,7 @@ function declaredNode(kind, fields) {
   }
   // Cada nivel nace con lo que lo define (7.0.0): la fase, su tipo, lo que
   // produce y cuándo termina; la sesión, su objetivo; el bloque, su ámbito.
-  const missing = declarationErrors(kind, rest);
+  const missing = [...declarationErrors(kind, rest), ...optionErrors(kind, rest)];
   if (missing.length) {
     throw new Error(`UNIT-PLACEMENT-DECLARATION: ${LEVEL_NAMES[kind]} ${kind === "block" ? "nuevo" : "nueva"} «${title}» ${missing.map((entry) => entry.problem).join("; ")}`);
   }
@@ -174,6 +174,8 @@ function declaredNode(kind, fields) {
     if (field === "scope") rest.scope = normalizeScope(rest.scope);
     else if (typeof rest[field] === "string") rest[field] = rest[field].trim();
   }
+  // Lo opcional que no se declara no se escribe: vale su primer valor.
+  for (const field of Object.keys(NODE_OPTIONS[kind] ?? {})) if (rest[field] === undefined || rest[field] === null) delete rest[field];
   return { ...rest, id: null, title };
 }
 
@@ -265,7 +267,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
   shape("initiative", tree, `la initiative ${tree.id}`, "phases");
   const declarations = (level, node) => {
     if (marked) return;
-    for (const { problem } of declarationErrors(level, node)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
+    for (const { problem } of [...declarationErrors(level, node), ...optionErrors(level, node)]) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
   };
   const limit = (level, node, count, max, what, next) => {
     if (!marked && count > max) errors.push(`WORK-TREE-LIMIT: ${nodeLabel(level, node)} tiene ${count} ${what} y el máximo es ${max}; ${next}`);
@@ -302,6 +304,11 @@ export function initiativeTreeErrors(tree, items = new Map()) {
           if (outside.length) {
             errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
               + `va en un bloque cuyo ámbito lo cubra o abre uno con ${newNodeFlags("block")}`);
+          }
+          // Un bloque que se audita entero se certifica y se commitea junto: sólo agrupa código (#84).
+          if (blockAuditMode(block) === "block" && item.kind !== "code") {
+            errors.push(`WORK-TREE-BLOCK-AUDIT: ${unit.work_item_id} es kind=${item.kind ?? "sin kind"} y el bloque ${block.id} «${block.title}» `
+              + "se audita entero (audit: block), que sólo agrupa units de código; va en otro bloque o el bloque se audita por unit");
           }
         }
       }

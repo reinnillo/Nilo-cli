@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { emptyCandidateCertification } from "#work/certification";
 import { AFTER_AUDITOR_PASS, pinningReceipt } from "#work/history";
-import { readInitiativeTree } from "#work/unit-placement";
+import { blockContaining } from "#work/blocks";
 import { unitLocations } from "#work/unit-storage";
 import { readHarnessConfig } from "#install/install";
 import { readTelemetry } from "#runtime/telemetry";
@@ -403,17 +403,13 @@ const DELIVERED = new Set(["AWAITING_AUDIT", ...AFTER_AUDITOR_PASS, "DONE"]);
  */
 async function blockRegression(root, initiativeId, item) {
   if (item.kind !== "code" || !initiativeId) return null;
-  const found = await readInitiativeTree(root, initiativeId);
-  let at = null;
-  for (const phase of found?.tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
-    if ((block.units ?? []).some((unit) => unit.work_item_id === item.id)) at = { id: `${phase.id}/${session.id}/${block.id}`, block };
-  }
-  const units = (at?.block.units ?? []).map((unit) => unit.work_item_id).filter((unit) => typeof unit === "string");
+  const block = await blockContaining(root, initiativeId, item.id);
+  const units = block?.units ?? [];
   if (units.length < 2) return null;
   const locations = await unitLocations(root);
   // Una unit archivada ya terminó; una que no está en ningún sitio no tiene trabajo que esperar.
   const developing = units.filter((unit) => unit !== item.id && locations.has(unit) && !DELIVERED.has(locations.get(unit).item.status));
-  return { initiative_id: initiativeId, block: at.id, units, developing, closes_block: developing.length === 0 };
+  return { initiative_id: initiativeId, block: block.path, units, developing, closes_block: developing.length === 0 };
 }
 
 export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
