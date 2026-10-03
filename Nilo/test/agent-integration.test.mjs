@@ -50,6 +50,7 @@ test("un proyecto sin integración la recibe con upgrade --apply, y next avisa m
   const missing = await blocker(data.root);
   assert.match(missing.detail, /no está instalada/);
   assert.equal(missing.command, "nilo agents:integration --apply");
+  assert.equal(missing.owner_decision, undefined, "la instala el agente: no es una decisión del propietario (F2, 8.0.0)");
 
   const preview = await applyUpgrade({ project: data.root });
   assert.deepEqual([preview.agent_integration.status, preview.agent_integration.action], ["missing", "sync"]);

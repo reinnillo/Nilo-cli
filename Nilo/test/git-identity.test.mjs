@@ -234,6 +234,7 @@ test("sin perfil las guardas no bloquean nada; con él, next y session:start pub
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Identidad" }));
   const blockers = (await nextAction({ project: root })).blockers.filter((entry) => entry.code.startsWith("GIT-IDENTITY"));
   assert.deepEqual(blockers.map((entry) => [entry.code, entry.command]), [["GIT-IDENTITY-MISMATCH", "nilo git:identity:apply --apply"]]);
+  assert.equal(blockers[0].owner_decision, undefined, "lo aplica el agente: la cuenta ya la decidió el perfil (F2, 8.0.0)");
   const session = await startAgentSession({ project: root, provider: "codex" });
   assert.equal(session.blockers[0].code, "GIT-IDENTITY-MISMATCH");
   await applyGitIdentity({ project: root, apply: true });

@@ -358,11 +358,11 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
           + "la auditoría. No se pide ninguna aprobación antes porque no concedería la ejecución" };
     }
     if (execution.binding?.claim_id !== claim.claim_id || execution.binding?.owner !== claim.owner || execution.binding?.role !== claim.role) {
-      return { do: "Pedir al mismo humano que aprobó reatar la aprobación al claim vigente equivalente",
+      // Una aprobación de agente la reata el titular del claim equivalente (P2); una con nombre exige a quien la dio.
+      return { do: "Reatar la aprobación al claim vigente equivalente",
         command: `nilo execution:rebind --proposal ${execution.proposal.path} --approval ${execution.approval.path} `
-          + "--claim-id UUID --owner OWNER --approved-by OWNER --reason TEXT --apply",
-        why: "el claim auditor vigente tiene otra identidad; rebind conserva candidato, operación y vencimiento, y no sirve para cambiar ninguno",
-        owner_decision: true };
+          + "--claim-id UUID --owner OWNER --reason TEXT --apply",
+        why: "el claim auditor vigente tiene otra identidad; rebind conserva candidato, operación y vencimiento, y no sirve para cambiar ninguno" };
     }
     return { do: "Delegar la auditoría y registrar su veredicto",
       command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH `
@@ -388,8 +388,7 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
         command: `nilo quality:runner:configure --image REPO@sha256:DIGEST ${unitDeficits.map(mountFlagFor).join(" ")} --apply`,
         why: `code:run está en ${run.state} por ${recovery?.class ?? "un fallo"}, pero la superficie de la unit no está montada en el runner `
           + `(${unitDeficits.map((entry) => `${entry.code} ${entry.path}`).join("; ")}); con el mount, `
-          + `nilo code:run:debug --id ${unitId} --outcome AUDITING reabre la auditoría`,
-        owner_decision: true };
+          + `nilo code:run:debug --id ${unitId} --outcome AUDITING reabre la auditoría` };
     }
     const motivo = recovery ? `; motivo: ${recovery.class} (${recovery.route}): ${recovery.reason}` : "";
     // El debugger trabaja con su propio claim: el del auditor no le sirve, y
@@ -887,7 +886,7 @@ async function blockersFor(root, audited) {
   if (await exists(harnessPaths(root).config)) {
     const integration = await agentIntegrationStatus(root);
     if (integration.status !== "current") {
-      blockers.push({ code: "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command, owner_decision: true });
+      blockers.push({ code: "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command });
     }
   }
   if (relayFailure) blockers.push({ code: "SESSION-RELAY-FAILED", detail: relayFailure.reason, command: "nilo relay:status" });
@@ -1135,7 +1134,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
 
   const { blockers, isolation_verified } = await blockersFor(root, audited);
   const mountDeficits = await externalMountDiagnostics(root, audited);
-  for (const deficit of mountDeficits) blockers.push({ ...deficit, owner_decision: true,
+  for (const deficit of mountDeficits) blockers.push({ ...deficit,
     command: "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply",
     detail: deficit.mode === "write" ? "El mount declarado es de sólo lectura para una ruta del write_set." : "La ruta externa no tiene mount declarado." });
 

@@ -418,7 +418,7 @@ export async function gitIdentityBlockers(project = ".") {
   if (!mismatches.length) return [];
   return [{ code: "GIT-IDENTITY-MISMATCH", account: resolution.alias,
     detail: `el repo espera ${resolution.account.login} (${resolution.reason}) y está configurado distinto: ${mismatches.map((entry) => `${entry.key}=${entry.observed ?? "sin valor"}`).join(", ")}`,
-    command: "nilo git:identity:apply --apply", owner_decision: true }];
+    command: "nilo git:identity:apply --apply" }];
 }
 
 function commitsIn(root, account, range) {
