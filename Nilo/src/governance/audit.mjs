@@ -38,8 +38,8 @@ function failedRunError(id, run, plan, root) {
     "  - Si falla por el candidato: --verdict FAIL con un finding DIRECT-CANDIDATE.",
     "  - Si falla por el entorno: arréglalo y repite quality:run, o registra --verdict BLOCKED.");
   for (const category of categories) {
-    lines.push(`  - Si ${category} no puede certificarse en este entorno para este candidato, la exime el propietario con su passphrase: `
-      + `! nilo owner:waive --id ${id} --category ${category} --reason TEXT; después ${replanCommand(plan, root)} y una Quality Run nueva.`);
+    lines.push(`  - Si ${category} no puede certificarse en este entorno para este candidato, la exime el auditor independiente con su motivo: `
+      + `nilo quality:waive --id ${id} --category ${category} --reason TEXT --claim-id UUID --owner AUDITOR; después ${replanCommand(plan, root)} y una Quality Run nueva.`);
   }
   lines.push("finding:accept-limitation no exime categorías ni validaciones.");
   return new Error(lines.join("\n"));

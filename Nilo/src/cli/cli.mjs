@@ -18,7 +18,7 @@ import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
 import { ownerSign } from "#execution/owner-grant";
-import { ownerWaive } from "#governance/quality-waiver";
+import { auditorWaive } from "#governance/quality-waiver";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
@@ -136,16 +136,15 @@ Uso:
     corra con esa firma queda network_enforced: false y UNVERIFIED. En Claude Code: ! nilo owner:sign --id ID
     Con un runner Docker habilitado, el runner aislado sigue mandando; --without-runner firma además que
     este candidato corra fuera de él (p. ej. si el runner falla por una causa ajena a la seguridad).
-  nilo owner:waive --id ID --category CATEGORIA --reason TEXT [--expires-in SECONDS] [--project PATH]
-    Firma, con la passphrase por terminal, que una categoria que exige el Quality Plan persistido no se
-    exige a ese candidato: le falte validacion o la suya no pueda pasar en su entorno. quality:plan la
-    descuenta, deja de exigir sus validaciones y la declara en waived_categories; otro candidato no la hereda. Vence en 7 dias (maximo 30). Un finding aceptado no exime categorias.
-    En Claude Code: ! nilo owner:waive --id ID --category CATEGORIA --reason TEXT
-  nilo owner:attest-evidence --id ID --finding-id ID --reason TEXT [--project PATH]
-    Firma, con la passphrase por terminal, que la evidencia que fijo un finding ya no se puede recuperar
+  nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR [--expires-in SECONDS] [--project PATH]
+    El auditor con el claim vivo de la unit, que no entrego el candidato, exime una categoria que exige el
+    Quality Plan persistido: le falte validacion o la suya no pueda pasar en su entorno. quality:plan la
+    descuenta, deja de exigir sus validaciones y la declara en waived_categories; otro candidato no la hereda.
+    Vence en 7 dias (maximo 30). Un finding aceptado no exime categorias.
+  nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR [--project PATH]
+    El auditor independiente de la unit registra que la evidencia que fijo un finding ya no se puede recuperar
     (fijada antes de 5.20.1, sin copia, y reescrita despues). Nilo calcula que refs se perdieron; finding:verify
-    las da como aviso que nombra la firma, sin verificar el contenido original. Una copia alterada no se atesta.
-    En Claude Code: ! nilo owner:attest-evidence --id ID --finding-id ID --reason TEXT
+    las da como aviso que nombra al auditor, sin verificar el contenido original. Una copia alterada no se atesta.
   nilo owner:revoke --grant-id ID --apply
     Revoca un grant, una excepcion o una atestacion firmados por el propietario.
   nilo git:identity:show [--project PATH]
@@ -568,6 +567,8 @@ const RETIRED = Object.freeze({
   "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
   "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "quality:runner:repair": "Nilo recupera solo la imagen del runner (la del proyecto y las de cada ámbito): nilo tools:ensure runner --apply",
+  "owner:waive": "la excepción la decide el auditor independiente con su motivo: nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR",
+  "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
 });
 
 function retired(name) {
@@ -1187,8 +1188,6 @@ export async function runCli(args) {
   // La passphrase no tiene flag: initOwnerKey y ownerSign la piden por terminal.
   if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }
   if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds, withoutRunner: options.withoutRunner === true })); return; }
-  if (command === "owner:waive") { printJson(await ownerWaive({ project: options.project, id: options.id, category: options.category, reason: options.reason, ...(options.expiresInSeconds === undefined ? {} : { expiresInSeconds: options.expiresInSeconds }) })); return; }
-  if (command === "owner:attest-evidence") { printJson(await attestLostEvidence({ project: options.project, id: options.id, findingId: options.findingId, reason: options.reason })); return; }
   if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "index") {
@@ -1452,6 +1451,12 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "quality:waive") {
+    printJson(await auditorWaive({ project: options.project, id: options.id, category: options.category, reason: options.reason,
+      claimId: options.claimId, owner: options.owner, ...(options.expiresInSeconds === undefined ? {} : { expiresInSeconds: options.expiresInSeconds }) }));
+    return;
+  }
+
   if (command === "quality:run") {
     const additionalJustifications = await loadJustifications(options.project, options.additionalJustificationPaths);
     const budgetJustification = options.budgetJustificationPath
@@ -1648,6 +1653,12 @@ export async function runCli(args) {
 
   if (command === "finding:accept-limitation") {
     printJson(await acceptFindingLimitation(options));
+    return;
+  }
+
+  if (command === "finding:attest-evidence") {
+    printJson(await attestLostEvidence({ project: options.project, id: options.id, findingId: options.findingId, reason: options.reason,
+      claimId: options.claimId, owner: options.owner }));
     return;
   }
 

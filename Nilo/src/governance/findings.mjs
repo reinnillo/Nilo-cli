@@ -7,8 +7,8 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { unitDirectory, unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { requireApprover } from "#governance/owner-profile";
-import { evidenceAttestations, signEvidenceAttestation } from "#governance/evidence-attestation";
-import { certifyingAuditor } from "#work/certification";
+import { evidenceAttestations, recordEvidenceAttestation } from "#governance/evidence-attestation";
+import { certifyingAuditor, independentAuditor } from "#work/certification";
 
 const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
@@ -220,7 +220,7 @@ function copyWarning(findingId, label, ref, pinned) {
 /** Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia y cuál es la salida (#66). */
 function noCopy(id, findingId) {
   return "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo fijado antes de 5.20.1 no tiene copia). "
-    + `Si no se puede recuperar, el propietario atesta su pérdida: ! nilo owner:attest-evidence --id ${id} --finding-id ${findingId} --reason TEXT`;
+    + `Si no se puede recuperar, el auditor independiente atesta su pérdida: nilo finding:attest-evidence --id ${id} --finding-id ${findingId} --reason TEXT --claim-id UUID --owner AUDITOR`;
 }
 
 /**
@@ -263,16 +263,18 @@ async function lostEvidence(root, finding) {
 }
 
 /**
- * `owner:attest-evidence` (#66): el propietario firma, con su passphrase, que
- * la evidencia fijada de un finding se perdió. Las refs las calcula Nilo, no
- * quien firma, y `verifyFindings` las da desde entonces como aviso que nombra
- * la firma. Nada se re-fija ni se da por verificado.
+ * `finding:attest-evidence` (#66, S2 de 8.0.0): el auditor independiente de la
+ * unit registra, con su motivo, que la evidencia fijada de un finding se perdió.
+ * Las refs las calcula Nilo, no quien atesta, y `verifyFindings` las da desde
+ * entonces como aviso que nombra al auditor. Nada se re-fija ni se da por
+ * verificado. Hasta 7.1.2 lo firmaba el propietario con su passphrase.
  */
-export async function attestLostEvidence({ project = ".", id, findingId, reason, askPassphrase } = {}) {
+export async function attestLostEvidence({ project = ".", id, findingId, reason, claimId, owner } = {}) {
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(reason, "reason", { min: 12 });
   const root = await resolveProject(project);
+  await independentAuditor(root, id, { claimId, owner });
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
@@ -284,10 +286,8 @@ export async function attestLostEvidence({ project = ".", id, findingId, reason,
     if (finding.body.source_work_item_id !== id) throw new Error(`${findingId} no es un finding de ${id}`);
     const lost = await lostEvidence(root, finding);
     if (!lost.length) throw new Error(`ATTEST-NOTHING-LOST: toda la evidencia que fijó ${findingId} sigue recuperable; no hay pérdida que atestar`);
-    const { attestation, path } = await signEvidenceAttestation({ root, id, finding, lost, reason: reason.trim(),
-      ...(askPassphrase ? { askPassphrase } : {}) });
-    return { status: "signed", attestation_id: attestation.id, path, work_item_id: id, finding_id: findingId, lost,
-      revoke_with: `nilo owner:revoke --grant-id ${attestation.id} --apply` };
+    const { attestation, path } = await recordEvidenceAttestation({ root, id, finding, lost, reason: reason.trim(), agentId: owner });
+    return { status: "recorded", attestation_id: attestation.id, path, work_item_id: id, finding_id: findingId, lost };
   });
 }
 
@@ -459,12 +459,12 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
       warnings.push(`${body.finding_id}: la atestación ${rejected.attestation_id} no vale (${rejected.reason})`);
     }
     const attestedLoss = (label, ref) => {
-      const signed = attestations.attested(ref);
-      if (signed) {
-        warnings.push(`${body.finding_id}: ${label} ${ref.path} se perdió; ${signed.signed_by ?? "el propietario"} atestó la pérdida `
-          + `el ${signed.signed_at} (${signed.id}); su contenido original no se verificó`);
+      const attested = attestations.attested(ref);
+      if (attested) {
+        warnings.push(`${body.finding_id}: ${label} ${ref.path} se perdió; el auditor ${attested.decided_by?.agent_id ?? "independiente"} atestó la pérdida `
+          + `el ${attested.at} (${attested.id}): ${attested.reason}; su contenido original no se verificó`);
       }
-      return Boolean(signed);
+      return Boolean(attested);
     };
     // RELATED-FOLLOW-UP no se resuelve en la unit fuente: su cierre consiste
     // en que la unit destino vinculada complete el trabajo. La relación debe

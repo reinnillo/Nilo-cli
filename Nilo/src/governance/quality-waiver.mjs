@@ -4,23 +4,24 @@ import { join, relative } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { planMatchesHead, qualityPlanPath, replanCommand } from "#quality/plan-identity";
-import { verifyAuthorityGrant } from "#governance/approval-authority";
-import { ownerAuthority, signOwnerGrant, ttyPassphrase } from "#governance/owner-signature";
-import { loadOwnerProfile } from "#governance/owner-profile";
+import { independentAuditor } from "#work/certification";
 
 /**
- * `owner:waive` (#57): la única vía para que una categoría obligatoria del
- * Quality Plan no se exija.
+ * `quality:waive` (#57, S2 de 8.0.0): la única vía para que una categoría
+ * obligatoria del Quality Plan no se exija.
  *
- * Un finding `ACCEPTED_LIMITATION` no sirve para eso: `finding:accept-limitation`
- * acepta cualquier `--approved-by` y no pide presencia humana, así que un agente
- * se eximiría de sus propias pruebas. La excepción la firma el propietario con su
- * passphrase, se liga a la unit, a la categoría y al candidato exacto del plan, y
- * vence. Vive fuera de `grants/`: no es un permiso de ejecución y
- * `currentOwnerGrant` no debe leerla nunca como tal.
+ * Un finding `ACCEPTED_LIMITATION` no sirve para eso: es una decisión sobre lo
+ * que la unit entrega, no sobre cómo se prueba. Hasta 7.1.2 la excepción la
+ * firmaba el propietario con su passphrase, para que un agente no se eximiera
+ * de sus propias pruebas. Esa garantía la da el flujo: la decide el auditor con
+ * el claim vivo de la unit, que no entregó el candidato, con su motivo. Se liga
+ * a la unit, a la categoría y al candidato exacto del plan, vence, y el plan, el
+ * recibo y el cierre la nombran.
  */
 
-export const WAIVER_ISSUER = "nilo-owner-waiver";
+export const WAIVER_ISSUER = "nilo-auditor-waiver";
+/** La excepción firmada por el propietario en 7.x: `upgrade` la convierte (M1). */
+export const LEGACY_WAIVER_ISSUER = "nilo-owner-waiver";
 const DEFAULT_EXPIRY = 7 * 86_400;
 const MAX_EXPIRY = 30 * 86_400;
 
@@ -29,10 +30,10 @@ export function waiversDirectory(root) {
 }
 
 /**
- * Las categorías que el propietario puede eximir: las que el plan exige, falte
- * su validación o la tenga (#59). Una validación que no puede pasar en el
- * entorno del candidato deja la categoría tan sin evidencia como la que falta.
- * `quality:plan` y `owner:waive` responden con esta misma regla.
+ * Las categorías que se pueden eximir: las que el plan exige, falte su
+ * validación o la tenga (#59). Una validación que no puede pasar en el entorno
+ * del candidato deja la categoría tan sin evidencia como la que falta.
+ * `quality:plan` y `quality:waive` responden con esta misma regla.
  */
 export function waivableCategories({ required_categories: categories = [], required = [], waived_categories: waived = [] }) {
   return [...new Set([...categories, ...required.map((entry) => entry.category), ...waived.map((entry) => entry.category)])].sort();
@@ -63,14 +64,20 @@ async function waivablePlan(root, id) {
   return plan;
 }
 
-export async function buildQualityWaiver({ project = ".", id, category, reason, expiresInSeconds = DEFAULT_EXPIRY } = {}) {
+/**
+ * `nilo quality:waive`: el auditor independiente exime una categoría que no
+ * aplica a este candidato. No reescribe el plan: el siguiente `quality:plan`
+ * sobre el mismo candidato la aplica.
+ */
+export async function auditorWaive({ project = ".", id, category, reason, claimId, owner, expiresInSeconds = DEFAULT_EXPIRY } = {}) {
   assertString(id, "id");
   assertString(category, "category");
   assertString(reason, "reason", { min: 12 });
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > MAX_EXPIRY) {
-    throw new Error(`OWNER-WAIVE-EXPIRES-INVALID: --expires-in debe estar entre 60 y ${MAX_EXPIRY} segundos`);
+    throw new Error(`QUALITY-WAIVE-EXPIRES-INVALID: --expires-in debe estar entre 60 y ${MAX_EXPIRY} segundos`);
   }
   const root = await resolveProject(project);
+  await independentAuditor(root, id, { claimId, owner });
   const plan = await waivablePlan(root, id);
   const waivable = waivableCategories(plan);
   if (!waivable.includes(category)) {
@@ -78,71 +85,54 @@ export async function buildQualityWaiver({ project = ".", id, category, reason, 
       + `(exige: ${waivable.join(", ") || "ninguna"}); sólo se exime una categoría que el plan exige`);
   }
   const entry = (plan.remediation?.missing_categories ?? []).find((value) => value.category === category);
-  const profile = await loadOwnerProfile(root);
   const now = Date.now();
   const waiver = {
-    id: randomUUID(), issuer: WAIVER_ISSUER, authentication: "passphrase", signed_by: profile.effective.id ?? null,
-    work_item_id: id, category, reason,
+    id: randomUUID(), issuer: WAIVER_ISSUER, decided_by: { role: "auditor", agent_id: owner },
+    work_item_id: id, category, reason: reason.trim(),
     required_by: entry?.required_by ?? [], triggering_paths: entry?.triggering_paths ?? [],
-    // Lo que deja de exigirse, tal como lo vio quien firma (#59).
+    // Lo que deja de exigirse, tal como lo vio quien decide (#59).
     validations: waivedValidations(plan, category),
     base_sha: plan.base_sha, candidate_head: plan.head, candidate_sha256: sha256(plan.head),
     not_before: new Date(now - 5_000).toISOString(), expires_at: new Date(now + expiresInSeconds * 1000).toISOString(),
   };
-  return { root, plan, waiver };
-}
-
-/**
- * Firma y guarda la excepción. No reescribe el plan: el siguiente `quality:plan`
- * sobre el mismo candidato la aplica. La passphrase se pide por terminal, tras
- * decir qué se firma; `askPassphrase` es el canal de las pruebas.
- */
-export async function ownerWaive({ project = ".", id, category, reason, expiresInSeconds = DEFAULT_EXPIRY, askPassphrase = ttyPassphrase } = {}) {
-  const { root, plan, waiver } = await buildQualityWaiver({ project, id, category, reason, expiresInSeconds });
-  const why = waiver.required_by.map((entry) => entry.reason).join("; ") || "requerida por el plan";
-  const dropped = waiver.validations.length ? ` Deja de exigir ${waiver.validations.join(", ")} para este candidato.` : "";
-  const summary = `Eximir ${category} del Quality Plan de ${id} en el candidato ${plan.head.commit_sha.slice(0, 12)} (${why}).${dropped}`;
-  const envelope = await signOwnerGrant({ project: root, grant: waiver, askPassphrase: (prompt) => askPassphrase(`${summary}\n${prompt}`) });
-  verifyAuthorityGrant(envelope, await ownerAuthority(root));
   const path = join(waiversDirectory(root), `${waiver.id}.json`);
-  await writeJsonAtomic(path, envelope);
-  return {
-    status: "signed", waiver_id: waiver.id, path: relative(root, path).replaceAll("\\", "/"), work_item_id: id, category,
-    candidate: plan.head.commit_sha, expires_at: waiver.expires_at,
-    next: replanCommand(plan, root),
-    revoke_with: `nilo owner:revoke --grant-id ${waiver.id} --apply`,
-  };
+  await writeJsonAtomic(path, { waiver, waiver_sha256: sha256(waiver) });
+  return { status: "recorded", waiver_id: waiver.id, path: relative(root, path).replaceAll("\\", "/"), work_item_id: id, category,
+    candidate: plan.head.commit_sha, expires_at: waiver.expires_at, validations: waiver.validations, next: replanCommand(plan, root) };
 }
 
 /**
- * Excepciones que valen para este plan: firmadas con la clave del perfil de
- * usuario, vigentes, no revocadas, de esta unit y de este candidato. Las que no
- * valen se devuelven con su motivo, para que la remediación no calle por qué una
- * excepción firmada no se aplicó.
+ * Excepciones que valen para este plan: íntegras, vigentes, de esta unit y de
+ * este candidato. Las que no valen se devuelven con su motivo, para que la
+ * remediación no calle por qué una excepción no se aplicó.
  */
-export async function validWaivers(project, id, head) {
+export async function validWaivers(project, id, head, { now = Date.now() } = {}) {
   const root = await resolveProject(project);
   const directory = waiversDirectory(root);
   const waived = new Map();
   const rejected = [];
   if (!(await exists(directory))) return { waived, rejected };
-  const envelopes = [];
+  const records = [];
   for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) {
-    const envelope = await readJson(join(directory, name)).catch(() => null);
-    if (envelope?.grant?.issuer === WAIVER_ISSUER && envelope.grant.work_item_id === id) envelopes.push({ name, envelope });
+    const record = await readJson(join(directory, name)).catch(() => null);
+    if (record?.grant?.issuer === LEGACY_WAIVER_ISSUER && record.grant.work_item_id === id) {
+      rejected.push({ waiver_id: record.grant.id ?? name, category: record.grant.category,
+        reason: "WAIVER-LEGACY-SIGNED: excepción firmada en 7.x; nilo upgrade --apply la convierte" });
+      continue;
+    }
+    if (record?.waiver?.issuer === WAIVER_ISSUER && record.waiver.work_item_id === id) records.push({ name, record });
   }
-  if (!envelopes.length) return { waived, rejected };
-  const authority = await ownerAuthority(root);
-  envelopes.sort((left, right) => Date.parse(right.envelope.grant.not_before) - Date.parse(left.envelope.grant.not_before));
-  for (const { name, envelope } of envelopes) {
-    const { grant } = envelope;
+  records.sort((left, right) => Date.parse(right.record.waiver.not_before) - Date.parse(left.record.waiver.not_before));
+  for (const { name, record } of records) {
+    const { waiver } = record;
     let reason = null;
-    try { verifyAuthorityGrant(envelope, authority ?? {}); } catch (error) { reason = error.message; }
-    if (!reason && grant.candidate_sha256 !== sha256(head)) reason = "WAIVER-CANDIDATE-MISMATCH";
-    if (reason) { rejected.push({ waiver_id: grant.id ?? name, category: grant.category, reason }); continue; }
-    if (waived.has(grant.category)) continue;
-    waived.set(grant.category, {
-      category: grant.category, waiver_id: grant.id, signed_by: grant.signed_by, reason: grant.reason, expires_at: grant.expires_at,
+    if (record.waiver_sha256 !== sha256(waiver)) reason = "WAIVER-INTEGRITY";
+    else if (!(Date.parse(waiver.not_before) <= now && Date.parse(waiver.expires_at) > now)) reason = "WAIVER-EXPIRED-OR-NOT-YET-VALID";
+    else if (waiver.candidate_sha256 !== sha256(head)) reason = "WAIVER-CANDIDATE-MISMATCH";
+    if (reason) { rejected.push({ waiver_id: waiver.id ?? name, category: waiver.category, reason }); continue; }
+    if (waived.has(waiver.category)) continue;
+    waived.set(waiver.category, {
+      category: waiver.category, waiver_id: waiver.id, decided_by: waiver.decided_by, reason: waiver.reason, expires_at: waiver.expires_at,
       path: relative(root, join(directory, name)).replaceAll("\\", "/"),
     });
   }

@@ -273,9 +273,9 @@ function remediationFor({ workItemId, missingCategories, reasons, classified, ef
       triggering_paths: triggeringPaths,
       declare_with: declareWith,
       role_path: rolePathFor(workItemId, category, triggeringPaths, declareWith),
-      // Si la categoría no aplica, sólo el propietario la exime, con su
-      // passphrase; un finding aceptado no lo hace (#57).
-      waive_with: `! nilo owner:waive --id ${workItemId} --category ${category} --reason TEXT`,
+      // Si la categoría no aplica, la exime el auditor independiente con su
+      // motivo; un finding aceptado no lo hace (#57, S2 de 8.0.0).
+      waive_with: `nilo quality:waive --id ${workItemId} --category ${category} --reason TEXT --claim-id UUID --owner AUDITOR`,
       ...(rejected.length ? { waiver_rejected: rejected } : {}),
     };
   });
@@ -550,15 +550,15 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   for (const validation of selected) {
     if (validation.selection_bucket !== "required" || !waived.includes(validation.category)) continue;
     const waiver = waivers.waived.get(validation.category);
-    Object.assign(validation, { selection_bucket: "recommended", trigger: "owner-waiver",
-      reason: `categoría ${validation.category} eximida por el propietario (excepción ${waiver.waiver_id}): ${waiver.reason}` });
+    Object.assign(validation, { selection_bucket: "recommended", trigger: "waiver",
+      reason: `categoría ${validation.category} eximida por el auditor ${waiver.decided_by?.agent_id ?? ""} (excepción ${waiver.waiver_id}): ${waiver.reason}` });
   }
   const buckets = { required: [], recommended: [], prohibited_unless_justified: [] };
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
   const uncovered = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
   const waivedCategories = waived.map((category) => ({ ...waivers.waived.get(category),
-    validations: buckets.recommended.filter((entry) => entry.trigger === "owner-waiver" && entry.category === category).map((entry) => entry.id) }));
+    validations: buckets.recommended.filter((entry) => entry.trigger === "waiver" && entry.category === category).map((entry) => entry.id) }));
   const missingCategories = uncovered.filter((category) => !waivers.waived.has(category));
   const ready = !missingCategories.length && (buckets.required.length || effectiveRisk === "docs" || deferredCategories.length);
   const generatedAt = git(diffRoot, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);

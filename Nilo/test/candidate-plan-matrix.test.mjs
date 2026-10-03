@@ -12,8 +12,7 @@ import { buildQualityPlan } from "#quality/quality";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { isolateCandidate, releaseCandidateIsolation } from "#quality/candidate-isolation";
-import { initOwnerKey } from "#governance/owner-signature";
-import { ownerWaive } from "#governance/quality-waiver";
+import { auditorWaive } from "#governance/quality-waiver";
 import { claimWorkItem } from "#work/claims";
 import { checkCliCommand } from "#cli/cli";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
@@ -32,7 +31,6 @@ import { BASES, DIAGNOSIS, PASS_CHECK, UNIT, auditar, claimVivo, commitearSiHace
  * rechazarlo por el mismo motivo. Además, el recibo que sale verifica y cierra.
  */
 
-const PASSPHRASE = "una passphrase larga de prueba";
 const relativo = (root, path) => relative(root, path).replaceAll("\\", "/");
 
 /** Lo que identifica al plan: qué mide, no sus bytes (presupuesto y evidencia cambian con cada ejecución). */
@@ -281,15 +279,15 @@ test("sin la categoría obligatoria, la firma, la aprobación y la certificació
   assert.ok(payload.blockers.some((entry) => entry.code === "QUALITY-VALIDATION-REQUIRED"), JSON.stringify(payload.blockers));
 });
 
-test("con la categoría eximida por el propietario, la firma y la certificación ven el mismo plan READY (#57)", async (t) => {
+test("con la categoría eximida por el auditor, la firma y la certificación ven el mismo plan READY (#57)", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-plan-eximido-"));
   process.env.NILO_HOME = join(parent, "home");
   t.after(() => rm(parent, { recursive: true, force: true }));
   const root = await sinIntegration(parent, "eximido");
   assert.equal((await planDeLaFirma(root)).status, "CONFIGURATION_REQUIRED");
-  await initOwnerKey({ project: root, apply: true, askPassphrase: async () => PASSPHRASE });
-  await ownerWaive({ project: root, id: UNIT, category: "integration", reason: "La unit no integra ningún servicio externo",
-    askPassphrase: async () => PASSPHRASE });
+  const auditor = await claimVivo(root);
+  await auditorWaive({ project: root, id: UNIT, category: "integration", reason: "La unit no integra ningún servicio externo",
+    claimId: auditor.claim_id, owner: auditor.owner });
   const esperado = { base: BASES.get(root), head: gitIn(root, ["rev-parse", "HEAD"]), changed: entregados(root) };
 
   const firma = await planDeLaFirma(root);

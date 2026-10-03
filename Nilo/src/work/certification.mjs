@@ -285,6 +285,28 @@ export async function certifyingAuditor(root, item, owner) {
  * admite, con su claim de auditor vivo: el mismo actor terminando el mismo acto.
  * No permite certificar un veredicto distinto ni certificar dos veces.
  */
+/**
+ * El auditor que puede decidir sobre el candidato de una unit sin firma del
+ * propietario (S2, 8.0.0): eximir una categoría que no aplica o atestar una
+ * evidencia perdida. Tiene el claim vivo de auditor de esa unit y no entregó
+ * parte del candidato: la independencia que impide eximirse de las propias
+ * pruebas es la del flujo, no una passphrase.
+ */
+export async function independentAuditor(root, id, { claimId, owner } = {}) {
+  const claim = await readJson(unitFile(harnessPaths(root).claims, id)).catch(() => null);
+  if (!claim || !(Date.parse(claim.expires_at) > Date.now())) {
+    throw new Error(`AUDITOR-CLAIM-REQUIRED: decide el auditor con el claim vivo de ${id} (nilo claim --id ${id} --owner AGENT_ID --role auditor)`);
+  }
+  if (claim.claim_id !== claimId || claim.owner !== owner || claim.role !== "auditor") {
+    throw new Error(`AUDITOR-CLAIM-MISMATCH: el claim vivo de ${id} es de ${claim.owner} (${claim.role}), no del auditor ${owner}`);
+  }
+  const execution = candidateExecution(await readHistory(root, id), await readUnitCodeRun(root, id));
+  if (execution?.authors.includes(owner)) {
+    throw new Error(`CERTIFICATION-AUDITOR-NOT-INDEPENDENT: ${owner} entregó parte del candidato de ${id} (${execution.source}) y no decide sobre él`);
+  }
+  return claim;
+}
+
 export async function auditorCertificationWindow(project = ".", id, agentId) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
