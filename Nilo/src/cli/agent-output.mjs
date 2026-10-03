@@ -61,14 +61,14 @@ const RUNTIME = ".Nilo/runtime";
  * razonamiento requeridos: repetirlos sólo gastaba contexto (R2, 5.14.5).
  */
 function delegation(value) {
-  return { ...essentials(value, ["to_role", "agent_id", "planning_context", "launch_prompt"]),
+  return { ...essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt"]),
     launch_contract: compactLaunch(value.launch_contract),
     ...(value.skill_decision?.mode === "request" ? { skill_decision: value.skill_decision } : {}),
     ref: `${RUNTIME}/agents/delegations/${value.delegation_id}.json` };
 }
 
 function claim(value) {
-  return { ...essentials(value, ["work_item_id", "write_set", "planning_context"]),
+  return { ...essentials(value, ["work_item_id", "write_set", "planning_context", "block", "work_item_ids"]),
     ref: value.work_item_id ? `${RUNTIME}/claims/${unitKey(value.work_item_id)}.json` : undefined };
 }
 

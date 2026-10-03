@@ -27,7 +27,7 @@ import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
 import { startDashboard } from "#ui/dashboard";
-import { claimPlanningContext, claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
+import { claimBlock, claimPlanningContext, claimWorkItem, heartbeatBlockClaim, heartbeatClaim, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
@@ -256,9 +256,14 @@ Uso:
   nilo work:search --query TEXT [--project PATH]
   nilo work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
   nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
+  nilo claim --block INITIATIVE/B-000 --owner OWNER --role auditor [--ttl SECONDS]
+    Toma entero un bloque que se audita por bloque: un claim de auditor con el mismo claim_id en cada unit sin
+    cerrar, o ninguno (BLOCK-CLAIM-REFUSED nombra la unit y el motivo). Quien entregó parte de una no lo toma.
   nilo claim:planning --planning-context CONTEXT --owner PLANNER [--ttl SECONDS] [--project PATH]
   nilo heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
+  nilo heartbeat --block INITIATIVE/B-000 --claim-id UUID --owner OWNER [--ttl SECONDS]
   nilo release --id ID --claim-id UUID --owner OWNER
+  nilo release --block INITIATIVE/B-000 --claim-id UUID --owner OWNER
     ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
   nilo claims [--project PATH]
   nilo human-gate:add --initiative ID --from FILE (--agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] | --id UNIT --claim-id UUID --owner OWNER) [--project PATH]
@@ -342,7 +347,7 @@ Uso:
     claude y codex declaran subagentes por defecto; --without-subagents lo niega si el runtime no expone
     Agent o spawn_agent. generic sólo los declara con --supports-subagents.
   nilo session:list [--project PATH]
-  nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
+  nilo delegation:add --session-id ID (--id WORK|--planning-context CONTEXT|--block INITIATIVE/B-000) --role ROLE --agent-id ID --objective TEXT [--mode background|sequential]
     --skill-decision none|use|request --skill-reason TEXT [--skill-id ID] [--permission NAME] [--model ID]
     --model debe coincidir con el modelo que el perfil del rol declara para el proveedor de la sesión;
     si se omite se registra el del perfil, y si contradice se rechaza con DELEGATION-MODEL-MISMATCH.
@@ -1378,7 +1383,7 @@ export async function runCli(args) {
   }
 
   if (command === "claim") {
-    const claim = await claimWorkItem(options);
+    const claim = options.block ? await claimBlock(options) : await claimWorkItem(options);
     await generateCurrent(options.project);
     printJson(claim);
     return;
@@ -1387,12 +1392,12 @@ export async function runCli(args) {
   if (command === "claim:planning") { printJson(await claimPlanningContext(options)); return; }
 
   if (command === "heartbeat") {
-    printJson(await heartbeatClaim(options));
+    printJson(options.block ? await heartbeatBlockClaim(options) : await heartbeatClaim(options));
     return;
   }
 
   if (command === "release") {
-    const result = await releaseClaim(options);
+    const result = options.block ? await releaseBlockClaim(options) : await releaseClaim(options);
     await generateCurrent(options.project);
     printJson(result);
     return;

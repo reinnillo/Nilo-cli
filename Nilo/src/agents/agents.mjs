@@ -8,6 +8,8 @@ import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
+import { readBlock } from "#work/blocks";
+import { delegationCovers } from "#agents/delegation-scope";
 import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
 import { gitIdentityBlockers } from "#install/git-identity";
@@ -247,10 +249,11 @@ export async function syncClaudeSubagentProfiles({ project = ".", target } = {})
   return { provider: "claude", directory, profiles: profiles.map(({ role, model, effort, path }) => ({ role, model, effort, path })), policy: "explicit-sync-only" };
 }
 
-export async function createDelegation({ project = ".", sessionId, id, planningContext, role, agentId, mode = "background", objective = "", skillDecision, permissions = [], model } = {}) {
+export async function createDelegation({ project = ".", sessionId, id, planningContext, block: blockRef, role, agentId, mode = "background", objective = "", skillDecision, permissions = [], model } = {}) {
   assertString(sessionId, "session-id");
-  if (id === undefined && planningContext === undefined) throw new Error("delegation requiere id o planning-context");
-  if (id !== undefined && planningContext !== undefined) throw new Error("delegation no puede mezclar id y planning-context");
+  const targets = [id, planningContext, blockRef].filter((value) => value !== undefined);
+  if (!targets.length) throw new Error("delegation requiere id, planning-context o block");
+  if (targets.length > 1) throw new Error("delegation no puede mezclar id, planning-context y block");
   if (id !== undefined) assertString(id, "id");
   if (planningContext !== undefined) assertString(planningContext, "planning-context");
   assertString(role, "role");
@@ -266,17 +269,19 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
   if (mode === "background" && !session.supports_subagents) throw delegationBlocked(session, { id, planningContext });
   if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
-  const item = id === undefined ? null : (await getWorkItem(root, id)).item;
+  const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role);
+  const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
   // La initiative de la sesión acota qué unit se delega (#79): el propietario
   // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir
   // otra por cada unit. Planificar no es trabajo sobre otra unit: la unit destino
   // de un follow-up la crea el planner (#67).
   const scope = await sessionInitiative(root, session);
-  if (id !== undefined && scope) {
-    const { initiative_id: unitInitiative } = await getWorkItem(root, id);
+  if ((id !== undefined || block) && scope) {
+    const unitInitiative = block ? block.initiative_id : (await getWorkItem(root, id)).initiative_id;
     if (unitInitiative !== scope) {
-      throw new Error(`DELEGATION-OUTSIDE-SESSION: ${id} es de ${unitInitiative} y la sesión ${sessionId} trabaja ${scope}; `
-        + `para delegarla, abre una sesión para esa initiative: nilo session:start --provider ${session.provider} --work-item-id ${id}`);
+      const target = block ? block.ref : id;
+      throw new Error(`DELEGATION-OUTSIDE-SESSION: ${target} es de ${unitInitiative} y la sesión ${sessionId} trabaja ${scope}; `
+        + `para delegarla, abre una sesión para esa initiative: nilo session:start --provider ${session.provider} --work-item-id ${block ? block.units[0] : id}`);
     }
   }
   // El perfil se resuelve contra la unit, no sólo contra el rol: lo que la
@@ -298,20 +303,22 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
   const delegationId = randomUUID();
-  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective, agentId, delegationId, item });
+  const launchPrompt = subagentLaunchPrompt({ role, id, planningContext, block, briefCommand, objective, agentId, delegationId, item });
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: delegationId,
     session_id: sessionId,
     work_item_id: id ?? null,
+    // Un bloque se delega entero al auditor que lo audita (8.1.0): cubre cada unit que nombra.
+    ...(block ? { block: block.ref, work_item_ids: block.units } : {}),
     ...(planningContext === undefined ? {} : { planning_context: planningContext }),
     from_role: "orchestrator",
     to_role: role,
     agent_id: agentId,
     mode,
     objective,
-    read_set: item?.read_set ?? [],
-    write_set: item?.write_set ?? [],
+    read_set: block ? block.read_set : item?.read_set ?? [],
+    write_set: block ? block.write_set : item?.write_set ?? [],
     permissions: [...new Set(permissions)].sort(),
     skill_decision: skill,
     role_profile: roleProfile,
@@ -326,6 +333,29 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   await mkdir(paths.delegations, { recursive: true });
   await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
   return briefCommand ? { ...delegation, brief_command: briefCommand } : delegation;
+}
+
+/**
+ * Lo que se delega de un bloque que se audita entero (8.1.0, #84): sus units
+ * sin cerrar, la unión de lo que leen y escriben, y la unit que decide el
+ * perfil del auditor (la de ruta `control` si la hay: el bloque se juzga con el
+ * tier que pide su unit más exigente).
+ */
+async function blockDelegationTarget(root, ref, role) {
+  if (role !== "auditor") {
+    throw new Error(`DELEGATION-BLOCK-ROLE: un bloque se delega sólo al auditor que lo audita entero; ${role} se delega unit a unit (--id UNIT)`);
+  }
+  const block = await readBlock(root, ref);
+  if (block.audit !== "block") throw new Error(`BLOCK-AUDIT-NOT-DECLARED: ${block.ref} se audita por unit; delega cada unit con --id UNIT`);
+  const items = [];
+  for (const unit of block.units) {
+    const { item } = await getWorkItem(root, unit);
+    if (item.status !== "DONE") items.push(item);
+  }
+  if (!items.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units sin cerrar`);
+  const union = (field) => [...new Set(items.flatMap((item) => item[field] ?? []))].sort();
+  return { ...block, units: items.map((item) => item.id), read_set: union("read_set"), write_set: union("write_set"),
+    representative: items.find((item) => resolveExecutionRoute(item)?.route === "control") ?? items[0] };
 }
 
 /**
@@ -361,13 +391,17 @@ function delegationBlocked(session, { id, planningContext }) {
  * claim del mismo rol choca. Aquí están todos los valores que lo forman, así
  * que el prompt lo da entero junto con la identidad con la que registra.
  */
-function subagentLaunchPrompt({ role, id, planningContext, briefCommand, objective, agentId, delegationId, item }) {
-  const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${id ?? `del planning-context ${planningContext}`}.`;
+function subagentLaunchPrompt({ role, id, planningContext, block = null, briefCommand, objective, agentId, delegationId, item }) {
+  const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${id ?? (block ? `del bloque ${block.ref}` : `del planning-context ${planningContext}`)}.`;
   const authorization = role === "security-adversary" && item?.security?.mode === "active" ? " --security-authorization PATH" : "";
-  const claim = id === undefined ? ""
-    : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}${authorization}\`. `
-      + `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
-  const context = briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
+  const register = `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
+  const claim = block
+    ? ` Antes de nada reclama el bloque tú: \`nilo claim --block ${block.ref} --owner ${agentId} --role ${role}\`. ${register}`
+    : id === undefined ? ""
+      : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}${authorization}\`. ${register}`;
+  const context = block
+    ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
+    : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
   return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} No ejecutes session:start ni delegues.`;
 }
 
@@ -396,10 +430,17 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
  */
 export async function completeUnitDelegations({ project = ".", id, evidence = [] } = {}) {
   assertString(id, "id");
+  const root = await resolveProject(project);
   const completed = [];
-  for (const delegation of await listDelegations(project)) {
-    if (delegation.work_item_id !== id || delegation.status !== "DISPATCHED") continue;
-    completed.push(await completeDelegation({ project, delegationId: delegation.delegation_id, outcome: "COMPLETED", evidence }));
+  for (const delegation of await listDelegations(root)) {
+    if (!delegationCovers(delegation, id) || delegation.status !== "DISPATCHED") continue;
+    // La de un bloque sigue abierta mientras quede una unit suya sin cerrar: la
+    // siguiente auditoría del bloque la necesita.
+    const others = (delegation.work_item_ids ?? []).filter((unit) => unit !== id);
+    let open = false;
+    for (const unit of others) if ((await getWorkItem(root, unit)).item.status !== "DONE") open = true;
+    if (open) continue;
+    completed.push(await completeDelegation({ project: root, delegationId: delegation.delegation_id, outcome: "COMPLETED", evidence }));
   }
   return completed;
 }

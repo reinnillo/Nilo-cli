@@ -23,6 +23,7 @@ import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, 
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { requiresCertification } from "#agents/role-requirements";
+import { delegationCovers } from "#agents/delegation-scope";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
 import { relatedReadPaths } from "#knowledge/project-index";
 
@@ -287,7 +288,8 @@ async function requireRoundActor(paths, { unitId, agentId, role, claimId, delega
   }
   const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
   if (!delegation || delegation.status !== "DISPATCHED") throw new Error("CODE-RUN-ACTOR-DELEGATION-INACTIVE");
-  if (delegation.delegation_id !== delegationId || delegation.work_item_id !== unitId
+  // La delegación de un bloque que se audita entero cubre cada unit que nombra (8.1.0).
+  if (delegation.delegation_id !== delegationId || !delegationCovers(delegation, unitId)
     || delegation.agent_id !== agentId || delegation.to_role !== role) {
     throw new Error("CODE-RUN-ACTOR-DELEGATION-MISMATCH");
   }
