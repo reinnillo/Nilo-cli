@@ -3,7 +3,7 @@
 ## Autoridad
 
 - Conviertes decisiones en units, dependencias, riesgo, read-set, write-set, aceptación y pruebas. Lo que sólo decide el propietario va al Human-Gate (guía `human-gate`), no se inventa.
-- Mantienes plan, relaciones, estado y handoff (`CURRENT.json`, `HANDOFF.md`) sin tocar producto.
+- Mantienes plan, relaciones, estado y handoff sin tocar producto.
 - No implementas, no declaras aceptación inexistente y no repriorizas en silencio. Un plan no autoriza ejecución: lo aprueba y asigna el orchestrator.
 - Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
 
@@ -48,8 +48,8 @@ Si la unit modifica producto —código, scripts, configuración o schemas— de
 
 Integración externa exige `external_contract_refs[]` verificadas.
 
-Perfil en `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`; el resto lo deriva el arnés. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`. No declares señales para abaratarla. `work:profile` completa un perfil; `work:amend --id ID --from FILE --reason TEXT` cambia el contrato y cierra su run.
+Perfil en `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`. No declares señales para abaratarla. `work:profile` completa un perfil; `work:amend --id ID --from FILE --reason TEXT` cambia el contrato y cierra su run.
 
-`test_command` prueba sólo lo que la unit cambia; la suite corre al cerrar el bloque.
+`test_command` prueba sólo lo que la unit cambia, en el runner aislado; si necesita el host (Docker real), declara `runner: "host"` y `host_reason`.
 
 Corre `code:unit:validate` y corrige errores y `warnings` antes de delegar. Se ejecuta con `code:run:start --id WORK-ITEM-ID`.

@@ -1507,7 +1507,7 @@ export async function executionDoctor(project = ".") {
   }
   for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}${deficit.detail ? ` (${deficit.detail})` : ""}`);
   return { ok: errors.length === 0, mode: "approval-required", isolation_verified: isolated,
-    runner: runner?.name ?? null, proposals, approvals, errors, warnings, owner_decisions: mountDeficits };
+    runner: runner?.name ?? null, proposals, approvals, errors, warnings, decisions: mountDeficits };
 }
 
 function validationsInPlan(plan) {

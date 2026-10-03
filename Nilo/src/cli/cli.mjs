@@ -85,10 +85,11 @@ Uso:
   nilo agents:integration [--project PATH] [--apply] [--remove]
     Integracion de agente con Claude Code, activa por defecto (init la instala y upgrade la activa): hooks que
     reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
-    gate que consulta el write_set al editar (pregunta, y solo deniega el perfil del propietario); el indice tras
+    gate que consulta el write_set al editar (deja escribir dentro y deniega fuera con el comando que lo resuelve;
+    nunca pregunta); el indice tras
     cada edicion; el relevo autonomo de la sesion; la statusline que mide el contexto real; el servidor MCP de
-    solo lectura (nilo mcp) en .mcp.json, pre-aprobado; los comandos nilo del ciclo de una unit autorizados por
-    adelantado (los que conceden autoridad siguen preguntando); y el env de los agentes. Todo va a
+    solo lectura (nilo mcp) en .mcp.json, pre-aprobado; los comandos de Nilo autorizados con una sola regla,
+    Bash(nilo:*); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
     quitan las entradas de Nilo y se conserva lo ajeno. Una statusline previa se guarda y --remove la restaura.
   nilo agents:hooks:sync [--project PATH] [--apply]
@@ -100,7 +101,7 @@ Uso:
   nilo relay:stop [--project PATH]
     Detiene el relevo vivo (claude stop) y cierra la cadena.
   nilo relay:report [--project PATH]
-    Parte de ausencia: relevos, units que cambiaron, commits, decisiones del propietario abiertas y paso actual
+    Parte de ausencia: relevos, units que cambiaron, commits, preguntas del Human-Gate sin responder y paso actual
     desde la ultima vez que el propietario escribio. Sale del estado de Nilo y de git, no de la conversacion.
   nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
     Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario

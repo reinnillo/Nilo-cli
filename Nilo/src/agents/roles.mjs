@@ -320,16 +320,15 @@ export function ownerDecisionBlock() {
   return [
     "## Decisiones del propietario",
     "",
-    "Pide una decisión sólo si falta autoridad humana, cambia alcance/riesgo/costo o hay alternativas reales. No pidas permiso para pasos normales ya autorizados.",
+    "Lo que sólo decide el propietario (falta autoridad humana, cambia alcance/riesgo/costo o hay alternativas reales) es una pregunta del Human-Gate de la initiative (`nilo human-gate:add`, guía `human-gate`): se pregunta en lote y por adelantado, y lo que no depende de ella sigue. No pidas permiso para pasos normales.",
     "",
-    "Habla en lenguaje del proyecto, no en jerga de Nilo. Usa como máximo 120 palabras y esta forma:",
+    "En lenguaje del proyecto, no en jerga de Nilo:",
     "",
-    "- **Decisión:** una pregunta concreta.",
-    "- **Impacto:** qué cambia para el resultado, plazo, costo o riesgo.",
-    "- **Recomiendo:** una opción y el motivo en una frase.",
-    "- **Opciones:** dos o tres alternativas con su consecuencia principal.",
-    "- **Si no decides ahora:** el bloqueo o el valor seguro que conservarás.",
+    "- **question:** concreta, terminada en «?», con `header` de hasta 12 caracteres.",
+    "- **options:** de 2 a 4, cada una con su consecuencia.",
+    "- **recommended:** la que recomiendas.",
+    "- **affects / needed_before:** qué units retiene y hasta qué fase.",
     "",
-    "Sólo añade `Detalle técnico:` en una línea final si permite verificar la decisión; define cualquier término inevitable. No escondas incertidumbre, costos, datos afectados ni consecuencias irreversibles. Si una opción es claramente segura y reversible, elígela y comunícala en vez de convertirla en una pregunta.",
+    "No escondas incertidumbre, costos ni consecuencias irreversibles. Si una opción es segura y reversible, elígela y comunícala.",
   ].join("\n");
 }

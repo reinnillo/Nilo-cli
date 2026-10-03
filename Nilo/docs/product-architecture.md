@@ -39,7 +39,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Desde dónde corre una validación? | `src/execution/operation-cwd.mjs` (`resolveOperationCwd` al construir el plan, `plannedCwd` al aprobar) | `test/validation-cwd.test.mjs` | #29, #58 |
 | ¿Qué flags acepta un comando? | `src/cli/cli.mjs` (`usageEntries` y `parseArgs`) | `test/cli-surface.test.mjs` | #32 |
 | ¿Qué exige certificación y qué rol entrega lo que se certifica? | `src/work/certification-scope.mjs` (`requiresCertification`, `CANDIDATE_ROLES`) | `test/state-reachability.test.mjs` y `test/certification-matrix.test.mjs` | #62 |
-| ¿Qué prueba la evidencia que fija un finding? | `src/governance/findings.mjs` (`pinFile` al fijar, `pinnedContent` al verificar, `lostEvidence` para atestar) y `src/governance/evidence-attestation.mjs` (el registro firmado) | `test/findings-durability.test.mjs` | #63, #66 |
+| ¿Qué prueba la evidencia que fija un finding? | `src/governance/findings.mjs` (`pinFile` al fijar, `pinnedContent` al verificar, `lostEvidence` para atestar) y `src/governance/evidence-attestation.mjs` (el registro del auditor) | `test/findings-durability.test.mjs` | #63, #66 |
 | ¿Qué cambió el candidato frente al alcance de su unit? | `src/quality/candidate-plan.mjs` (`candidateScopePaths`, `deliveredPaths`, `uncertifiedCandidate`, `foreignDeliveries`) | `test/candidate-scope-matrix.test.mjs` | #65, #71 |
 | ¿Quién mueve la fase de una unit con run abierto? | `src/execution/code-run-status.mjs` (`unitStatusForRunState` al reconciliar, `runContradiction` antes de que un escritor fuera del run la mueva) | `test/run-owned-transitions.test.mjs` | #68, #69 |
 | ¿Quién cambia el contrato de una unit existente? | `src/work/contract-amendment.mjs` (`work:amend`: autoridad de planner, constancia en `contract_amendments`, cierre del run abierto con `endRunForAmendment`), y `decidesContract` en `failure-taxonomy.mjs` para cuándo `next` lo propone | `test/contract-amendment.test.mjs` | #70 |
@@ -50,8 +50,8 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 - **Plan del candidato:** el candidato es todo lo que el run entregó. El plan lo mide desde el HEAD con que se abrió la primera ronda, con cualquier firma, certificación o plan a mano. Cada ronda guarda ese HEAD al abrirse y, sin `--base`, mide lo commiteado desde ahí más lo que siga sin commitear: el developer commitea antes de entregar y su entrega no puede salir vacía (#64). Un run abierto sobre otro de la misma unit que no se certificó hereda su base y sus rutas entregadas, porque ese trabajo sigue en HEAD (#65).
 - **Alcance del candidato:** el write-set se aplica al candidato, no a la ronda. Cuenta toda ruta que alguna ronda entregó y cuyo contenido ya no es el de la base del candidato. Devolver una ruta a esa base deja de ser un cambio, y una violación commiteada en una ronda anterior sigue fallando hasta que se revierte. Lo que otra unit cambió sin que ninguna ronda lo entregara no cuenta (#65). Tampoco lo que otra unit entregó, aunque el rango de una ronda lo arrastre en una rama compartida: una ruta cuyo contenido es el que otra unit registró dentro de su write-set no es del candidato, ni en la ronda ni en lo heredado. Si la unit la cambió después, cuenta, y un commit que ninguna unit registró también (#71).
 - **Fase con run abierto:** mientras el run no termina, sólo él mueve la unit, y `claim` la reconcilia con él. `audit:create` y `history:record` no registran un resultado de rol que el run contradiga: nombran el `code:run:*` que lo registra. La certificación separada con `audit:create` es para después del PASS de `code:run:audit`, con el run ya `COMPLETED` (#68, #69).
-- **Evidencia perdida:** lo fijado antes de 5.20.1 no tiene copia. Si su contenido ya no existe, el propietario lo atesta con su passphrase (`owner:attest-evidence`), y la verificación lo da como aviso que nombra la firma, no como verificado. Una copia alterada no es una pérdida y no se atesta (#66). La identidad del plan frente al árbol (`QUALITY-HEAD-MISMATCH`) se comprueba en un solo sitio, `plan-identity`, que sólo depende de `core` para que la ejecución lo lea sin cerrar un ciclo.
-- **cwd de una validación:** se resuelve al construir el plan y queda en cada validación (`resolved_cwd`). El propietario y el auditor ven dónde correrá cada comando antes de aprobarlo. Un plan anterior a 5.18.0 no trae el campo y se aprueba con la misma regla.
+- **Evidencia perdida:** lo fijado antes de 5.20.1 no tiene copia. Si su contenido ya no existe, el auditor independiente de la unit lo atesta con su motivo (`finding:attest-evidence`), y la verificación lo da como aviso que lo nombra, no como verificado. Una copia alterada no es una pérdida y no se atesta (#66). La identidad del plan frente al árbol (`QUALITY-HEAD-MISMATCH`) se comprueba en un solo sitio, `plan-identity`, que sólo depende de `core` para que la ejecución lo lea sin cerrar un ciclo.
+- **cwd de una validación:** se resuelve al construir el plan y queda en cada validación (`resolved_cwd`). Quien aprueba y el auditor ven dónde correrá cada comando antes de aprobarlo. Un plan anterior a 5.18.0 no trae el campo y se aprueba con la misma regla.
 - **Ayuda y parser:** la sintaxis de un comando es su línea de uso más las líneas de continuación que sólo traen flags. `checkCliCommand`, y con él cada comando que emite `next`, se valida contra eso. Un flag que el parser acepta sin estar en ningún uso figura, con su motivo, en la lista de la prueba.
 - **Alcance de la certificación:** sólo un rol que entrega el candidato (developer, product-designer) lleva la unit a `AWAITING_AUDIT`, y sólo si `requiresCertification`. El security-adversary prueba sin `write_set` y devuelve la unit al orchestrator en `discovery` y en el retest. El módulo es una hoja para que `history`, que decide cada destino, lo lea sin cerrar un ciclo con `certification`. Una unit que quedó en `AWAITING_AUDIT` sin candidato se reconcilia al reclamarla.
 - **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del objeto de git del candidato, de su ruta o de esa copia. Nilo reescribe artefactos de runtime en su ruta (la evidencia de validaciones se nombra por su identidad de entrada, `quality:plan` regenera el plan), así que una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
@@ -89,7 +89,7 @@ La evidencia se exige en los dos sentidos. Un check en `FAIL` necesita cinco cam
 
 Un PASS de `code:run:audit` certifica en el mismo comando y con el mismo claim: arma el Quality Plan del candidato desde su base (`candidateBase`: la heredada de un run anterior sin certificar, o el HEAD con que se abrió la primera ronda del run), lo ejecuta por el carril automático del runner aislado y firma el audit receipt, igual que harían `quality:plan`, `quality:run` y `audit:create` por separado; después suelta el claim del auditor. Una validación requerida que declara el mismo comando, cwd, entorno y red que la aceptación, sobre el mismo commit y sin nada sin commitear en la superficie de la unit, no se vuelve a ejecutar: su evidencia es la aceptación, marcada `reused_from: acceptance`. La suite `unit` del proyecto (su regresión) corre una vez por bloque. La exige la certificación de una unit de código cuando ninguna otra unit de su bloque sigue en desarrollo. Si otra lo está, el plan la difiere (`deferred_categories`, `covered_by: acceptance`) y la unit certifica con su aceptación. La última en llegar a auditoría ve a las demás entregadas y la corre sobre un HEAD que ya tiene su trabajo. Dos que llegan a la vez la corren las dos: se puede repetir, nunca saltar. Una unit sola en su bloque, fuera de todo árbol o que no es de código no difiere nada. Lo que exige al propietario —un candidato sin commitear, un plan `CONFIGURATION_REQUIRED`, una validación fuera del carril— no se fuerza: el PASS se conserva, `audit.certification` queda `PENDING` con su motivo, `next` lo muestra y la ventana de certificación de 5.11.1 con los comandos separados sigue siendo la salida. En una unit L5 `mitigation-retest` el PASS lleva a `AWAITING_SECURITY_RETEST` y no al orquestador: la firma del auditor del PASS vale ahí y sigue pendiente después del retest, porque el security-adversary prueba sin `write_set` y no entrega ni juzga el candidato. Sólo cierra la ventana una entrega o un veredicto posterior, un recibo emitido o un candidato que cambió.
 
-Un Quality Plan que no puede ejecutarse lleva su propia remediación dentro del cuerpo firmado: por cada categoría obligatoria sin validación declarada nombra la regla que la exige, los ficheros del diff que la disparan y el comando `quality:validation:add` con el que se declara; `quality:approve` y `quality:run` propagan ese detalle en vez de un código seco. Nilo no inventa comandos de prueba —esa decisión sigue siendo del proyecto—, pero tampoco deja al operador adivinando frente a un gate mudo cuya salida tentadora era bajar el riesgo hasta que callara. Cada categoría faltante trae un `owner_path` con dueño: el architect propone la validación sobre el stack real (comando, infraestructura, fixtures y límites), el propietario la decide con `await:owner` y sólo entonces el orchestrator la registra con `quality:validation:add`. `next` conduce esa secuencia desde el plan persistido de la unit y del head vigente, con el blocker `QUALITY-VALIDATION-REQUIRED`; un plan de otro head u otra unit se ignora. Ninguna validación se registra sin decisión del propietario, y Nilo no ejecuta, registra ni fabrica cobertura en ningún paso. Si una categoría obligatoria no aplica al candidato (p. ej. `integration` en un módulo sin llamadas de red), sólo la exime el propietario con su passphrase: `nilo owner:waive --id UNIT --category CAT --reason TEXT` firma una excepción ligada a la unit, la categoría y el candidato exacto del plan persistido, que vence (7 días por defecto, 30 como máximo) y se revoca con `owner:revoke`. La excepción vale también para una categoría que tiene validación pero no puede pasar en el entorno del candidato (Docker anidado sin red, un servicio compartido contaminado): `owner:waive` admite toda categoría que el plan exige, falte o no, y la firma nombra las validaciones que deja de exigir. `quality:plan` descuenta de `missing_required_categories` las categorías con una excepción válida, pasa sus validaciones requeridas a `recommended` (`trigger: "owner-waiver"`; siguen corriendo si otra requerida depende de ellas), las declara en `waived_categories` con sus `validations` y las mantiene en `required_categories`. Si `audit:create` rechaza un PASS porque la Quality Run falló, nombra cada validación que no pasó y esta salida. Una ronda posterior no hereda la excepción, y una excepción que no se aplicó aparece en la remediación como `waiver_rejected`, con su motivo. Las categorías eximidas no sustituyen a una validación: el plan necesita al menos una requerida que ejecutar. Un finding `ACCEPTED_LIMITATION` no exime categorías, porque `finding:accept-limitation` no exige presencia humana. El riesgo derivado del diff y el que exige el definidor de units aplican la misma regla de rutas, incluido `.Nilo/`: gobierno es `critical`, `.Nilo/docs/**` es documentación y `.Nilo/work/**` es estado de plan.
+Un Quality Plan que no puede ejecutarse lleva su propia remediación dentro del cuerpo firmado: por cada categoría obligatoria sin validación declarada nombra la regla que la exige, los ficheros del diff que la disparan y el comando `quality:validation:add` con el que se declara; `quality:approve` y `quality:run` propagan ese detalle en vez de un código seco. Nilo no inventa comandos de prueba —esa decisión sigue siendo del proyecto—, pero tampoco deja al operador adivinando frente a un gate mudo cuya salida tentadora era bajar el riesgo hasta que callara. Cada categoría faltante trae un `owner_path` con dueño: el architect propone la validación sobre el stack real (comando, infraestructura, fixtures y límites), el propietario la decide con `await:owner` y sólo entonces el orchestrator la registra con `quality:validation:add`. `next` conduce esa secuencia desde el plan persistido de la unit y del head vigente, con el blocker `QUALITY-VALIDATION-REQUIRED`; un plan de otro head u otra unit se ignora. Ninguna validación se registra sin decisión del propietario, y Nilo no ejecuta, registra ni fabrica cobertura en ningún paso. Si una categoría obligatoria no aplica al candidato (p. ej. `integration` en un módulo sin llamadas de red), la exime el auditor independiente con su motivo: `nilo quality:waive --id UNIT --category CAT --reason TEXT --claim-id UUID --owner AUDITOR` registra una excepción ligada a la unit, la categoría y el candidato exacto del plan persistido, que vence (7 días por defecto, 30 como máximo). Sólo la registra quien tiene el claim vivo de auditor y no entregó ninguna parte del candidato (`independentAuditor`): esa independencia es la que impide eximirse de las propias pruebas, y hasta 7.1.2 la suplía la passphrase del propietario. La excepción vale también para una categoría que tiene validación pero no puede pasar en el entorno del candidato (Docker anidado sin red, un servicio compartido contaminado): `quality:waive` admite toda categoría que el plan exige, falte o no, y el registro nombra las validaciones que deja de exigir. `quality:plan` descuenta de `missing_required_categories` las categorías con una excepción válida, pasa sus validaciones requeridas a `recommended` (`trigger: "waiver"`; siguen corriendo si otra requerida depende de ellas), las declara en `waived_categories` con sus `validations` y las mantiene en `required_categories`. Si `audit:create` rechaza un PASS porque la Quality Run falló, nombra cada validación que no pasó y esta salida. Una ronda posterior no hereda la excepción, y una excepción que no se aplicó aparece en la remediación como `waiver_rejected`, con su motivo. Las categorías eximidas no sustituyen a una validación: el plan necesita al menos una requerida que ejecutar. Un finding `ACCEPTED_LIMITATION` no exime categorías: es una decisión sobre lo que la unit entrega, no sobre cómo se prueba. El riesgo derivado del diff y el que exige el definidor de units aplican la misma regla de rutas, incluido `.Nilo/`: gobierno es `critical`, `.Nilo/docs/**` es documentación y `.Nilo/work/**` es estado de plan.
 
 Calidad, auditoría y cierre comparan el candidato del plan contra el HEAD del árbol donde corren, porque las validaciones ejecutan comandos sobre el árbol de trabajo: una evidencia firmada sobre un commit distinto del que está en disco no prueba nada sobre ese commit. Una unit en un repo hermano lo declara con `quality:plan --diff-project RUTA`: el plan conserva tanto el repo de gobierno como el repo de diff, y aprobación, ejecución y recibo verifican este último. Nilo no deduce repositorios desde el `write_set` ni combina diffs. Cuando caen commits ajenos encima del candidato, `candidate:isolate --head SHA --apply` crea un árbol de trabajo desacoplado sobre ese commit y enlaza su `.Nilo` al del repositorio principal; el carril entero corre ahí con `--project`. El HEAD y la rama del repositorio no se mueven y no se reescribe ningún objeto: Nilo no exige un `checkout` ni un `rebase` como precio de su propia auditoría. `candidate:list` enumera los aislamientos vivos y `candidate:release` los destruye, desenlazando el gobierno antes de borrar el árbol.
 
@@ -111,23 +111,35 @@ ID de work-item. `heartbeat` sólo renueva un claim que sigue vigente y pertenec
 al solicitante; `release` exige esa misma identidad.
 
 El TTL mide cuánto lleva alguien trabajando sin dar señales, y por eso vence:
-un claim que no caduca nunca es uno que nadie puede recuperar. Una unit parada
-porque su propietario todavía no ha decidido no está en esa situación, pero
-desde fuera se veía igual. `await:owner` declara esa espera con su pregunta y
-sólo puede hacerlo quien tiene el claim vivo; mientras siga abierta,
-`next --renew-claim` mantiene el claim del rol que espera, el paso siguiente es
-esperar con la pregunta delante en vez de plantear otra, y `close` se niega a
-cerrar por encima de ella. `await:owner:resolve` registra la decisión junto a su
-pregunta en la propia unit.
+un claim que no caduca nunca es uno que nadie puede recuperar. Nadie espera con
+un claim abierto a que el propietario decida.
 
-El `human_gate` que declara el planner es un requisito, no una espera: se cumple
-con la decisión del propietario que responde a ese gate. `await:owner` sin
-`--question` plantea el gate pendiente, y la decisión que registra
-`await:owner:resolve` queda ligada a él. `close`, `next`, `current.json` y la
-renovación del claim leen el mismo gate pendiente: uno ya decidido no bloquea, y
-una decisión sobre otra pregunta, o sobre un texto del gate que el planner cambió
-después, no lo cumple. El gate no se borra para cerrar: su registro es la prueba
-de que la unit lo tuvo.
+## Human-Gate: lo que sólo decide el propietario
+
+Lo único que Nilo pregunta al propietario es el Human-Gate de cada initiative
+(`.Nilo/work/queue/<INITIATIVE>/human-gate.json`). Cada pregunta tiene la forma
+que acepta la herramienta de opción múltiple del agente: un `header` de hasta 12
+caracteres, la pregunta, de 2 a 4 opciones con su consecuencia, la recomendada y
+si admite varias. Además dice qué units afecta y hasta qué fase hace falta
+(`needed_before: work|certify|close`). Las declara el planner al planificar; un
+rol con claim añade las que aparecen a mitad del trabajo, y Nilo las de lo que él
+no puede hacer solo, como instalar Docker con privilegios.
+
+El gate no bloquea el flujo. Una pregunta sin responder retiene sólo las units que
+afecta, y sus dependientes, desde la fase que declara; `next` elige otro trabajo.
+Si todo lo elegible espera, el paso es preguntar: `nilo human-gate:list` da los
+lotes de 4 preguntas tal como los acepta la herramienta, con la recomendada
+primero, y `human-gate:answer` registra lo que devuelve. Una respuesta no se
+reescribe: es la prueba de por qué el trabajo siguió como siguió. `close` no
+cierra una unit con una pregunta pendiente que le afecte, y una autorización
+(`kind: authorization`) es lo que exigen una release, una operación sensible o
+una prueba de seguridad activa en vez de una aprobación en el momento.
+
+Las demás decisiones del flujo son de sus roles. El architect propone el comando
+de una validación que falta y el orchestrator lo registra. El planner, o el
+architect delegado, decide una escalación de requisito o de alcance
+(`decision:record`). El auditor independiente exime una categoría que no aplica
+(`quality:waive`) o atesta una evidencia perdida.
 
 Cuando una code unit queda bloqueada y entra en depuración, `code:run:debug`
 exige un claim y una delegación `debugger` del mismo agente. No reutiliza ni
@@ -143,8 +155,9 @@ recuperado por el runtime.
 
 Una proposal de ejecución aprobada liga su hash, candidato, operación y claim
 al momento de decidir. `execution:rebind` no es una renovación ni un permiso
-general de transferencia: con claim vigente de la misma unit y rol, el mismo
-humano que aprobó confirma el cambio de identidad. Conserva ambos bindings en
+general de transferencia: con claim vigente de la misma unit y rol, la reata el
+titular del claim si aprobó un agente; si aprobó alguien con nombre
+(`--approved-by`), sólo él. Conserva ambos bindings en
 una transición inmutable y recalcula los hashes derivados sin alargar la
 expiración. Un claim vencido exige replanificar; cambiar unit, rol, candidato,
 operación o aprobador falla cerrado.
@@ -186,9 +199,10 @@ ejecutado de lo leído, no lo es. Una unit `kind: code` no admite
 aceptación y un informe no se certifica ejecutando nada.
 
 Los gates no trasladan el lenguaje interno del Harness a quien toma la
-decisión. Los prompts de todos los roles contienen un protocolo breve de
-`Decisión`, `Impacto`, `Recomiendo`, `Opciones` y `Si no decides ahora`; los
-doctores detectan si ese protocolo desaparece de un prompt instalado.
+decisión. Los prompts de todos los roles explican cómo escribir una pregunta del
+Human-Gate en lenguaje del proyecto: pregunta concreta, opciones con su
+consecuencia, la recomendada y qué units retiene. Los doctores detectan si ese
+protocolo desaparece de un prompt instalado.
 
 ## El siguiente paso, el reanclaje y los permisos
 
@@ -214,22 +228,18 @@ anteriores. Una statusline previa se guarda y `--remove` la restaura. Hace esto:
   estado cambió: guarda por `session_id` una huella del `next` compacto sin lo que
   cambia con el reloj, y un turno sin cambios recibe una línea. Ante cualquier
   fallo de esa caché inyecta el estado completo, nunca menos.
-- Consulta el write-set en el momento del edit, no después de escribir. Ese gate
-  pregunta: ampliar el alcance de una unit es una decisión del propietario, y un
-  `deny` automático lo dejaría sin poder tocar su propio repositorio cuando
-  trabaja fuera del flujo. La única denegación es el perfil del propietario
-  (`OWNER.md` y su confirmación en `.Nilo/runtime`): un archivo que el agente
-  puede editar no sería autoridad, así que sólo cambia con `nilo owner:set`.
-- Autoriza por adelantado los comandos `nilo` del ciclo. El ciclo de una unit son
-  decenas de comandos encadenados, y un proveedor que pregunta por cada uno
-  produce un flujo que se anuncia autónomo mientras interrumpe al propietario en
-  cada paso, hasta que deja de leer lo que aprueba. Ninguno de los autorizados
-  concede autoridad: cada uno vuelve a comprobar claim, delegación, alcance y
-  aislamiento, y falla cerrado si algo falta. Los que sí la conceden
-  —aislamiento y red, prueba activa L5, capacidades, conocimiento publicado,
-  instalación y migración— quedan fuera a propósito y siguen preguntando uno a
-  uno. La clasificación se declara entera y una prueba la contrasta contra la
-  CLI: un comando nuevo sin clasificar rompe la suite.
+- Consulta el write-set en el momento del edit, no después de escribir, y nunca
+  pregunta: dentro del write-set de un claim vivo (o de un flash abierto) deja
+  escribir, y fuera deniega con el comando que lo resuelve (reclamar la unit,
+  o que el planner la enmiende). Preguntar paraba el flujo a esperar a alguien
+  que puede no estar. También deniega el perfil del propietario (`OWNER.md` y su
+  confirmación en `.Nilo/runtime`): un archivo que el agente puede editar no
+  sería autoridad, así que sólo cambia con `nilo owner:set`.
+- Autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, y quita en
+  cada sync las reglas por comando de versiones anteriores. Un permiso no dice si
+  el código está bien: lo dicen las pruebas, el runner y la auditoría. Cada
+  comando vuelve a comprobar claim, delegación, alcance y aislamiento, y falla
+  cerrado si algo falta; lo que sólo decide el propietario está en el Human-Gate.
 
 - Instala la statusline de Nilo (repintada cada 5 s, `refreshInterval`), registra
   el relevo autónomo (Stop, SessionStart y UserPromptSubmit) y el registro de
@@ -238,9 +248,7 @@ anteriores. Una statusline previa se guarda y `--remove` la restaura. Hace esto:
   sólo a él, y fija el env de los agentes.
 
 Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
-sync no acumula copias de sí mismo. El hook de contexto pasa `--renew-claim`,
-que sólo actúa mientras haya una espera del propietario declarada: correr en
-cada turno suyo es la señal de que la sesión sigue viva.
+sync no acumula copias de sí mismo.
 
 ## Contexto real y relevo autónomo
 
@@ -263,7 +271,7 @@ releva al 30 % de la ventana real. Los subagentes tienen su propia ventana y no
 cuentan.
 
 Al terminar cada turno, el hook Stop pide `next`. Si el paso es ejecutable (no es
-una decisión del propietario ni un gate suyo), no hay trabajo en segundo plano y
+preguntar el Human-Gate), no hay trabajo en segundo plano y
 la autonomía está activa (`agent_runtime.autonomy`, `nilo agents:autonomy`):
 
 - por debajo del 30 %, la sesión sigue con ese paso mientras el trabajo avance;
@@ -348,11 +356,11 @@ turnos, herramientas, tokens y contexto pico. Sólo mide: no limita ni bloquea.
 
 ## Perfil del propietario
 
-El propietario tiene un perfil en dos niveles. `~/.nilo/OWNER.md` (o `NILO_HOME`) guarda su identidad, sus cuentas Git, la clave pública con la que firma y sus valores por defecto. `.Nilo/OWNER.md`, que se commitea, sólo referencia su alias (`owner`), fija la cuenta Git del repo y declara las aprobaciones permanentes del proyecto; no lleva correos, claves ni tokens. El formato es un frontmatter JSON entre `---`, que Nilo lee, seguido de prosa libre, que Nilo conserva. Nilo no guarda secretos: los tokens siguen en el llavero de `gh` o de SSH.
+El propietario tiene un perfil en dos niveles. `~/.nilo/OWNER.md` (o `NILO_HOME`) guarda su identidad, sus cuentas Git y sus valores por defecto. `.Nilo/OWNER.md`, que se commitea, sólo referencia su alias (`owner`), fija la cuenta Git del repo y declara las aprobaciones permanentes del proyecto; no lleva correos, claves ni tokens. El formato es un frontmatter JSON entre `---`, que Nilo lee, seguido de prosa libre, que Nilo conserva. Nilo no guarda secretos: los tokens siguen en el llavero de `gh` o de SSH.
 
 Un archivo que el agente puede editar no es autoridad. Por eso sólo `nilo owner:set` escribe el perfil, y queda fuera del auto-allow de la integración de agente; el write-gate de Claude deniega editar cualquiera de los dos `OWNER.md`; y Nilo registra el hash de cada frontmatter. Si cambia por fuera de `owner:set`, el nivel queda en deriva (`OWNER-PROFILE-DRIFT` en `next`) y no aporta ni identidad ni aprobaciones permanentes hasta que `nilo owner:set --scope NIVEL --apply` lo reconfirme. Sin perfil, o con la plantilla vacía que crea `init`, todo se comporta como si no existiera.
 
-Con perfil, `--approved-by` (y `--corrected-by` de `work:risk`) se puede omitir: la aprobación toma el `id` del propietario y registra su origen en `approver: { id, source, profile_sha256 }`, dentro de lo que firma su hash. Una flag distinta del propietario se acepta, pero queda escrita como `source: flag` junto al propietario que el perfil declaraba. Un perfil en deriva no aporta identidad y el error de siempre lo dice.
+Una aprobación (y `--corrected-by` de `work:risk`) queda a nombre de quien actúa: sin `--approved-by`, del agente con el claim (`approver: { id, source: agent }`), y con la flag, de quien nombra (`source: flag`), dentro de lo que firma su hash. El perfil del propietario no aprueba nada por sí solo: atribuirle lo que hizo un agente era la forma de que pareciera presente sin estarlo.
 
 Las aprobaciones permanentes (`standing_approvals`) son reglas cerradas que Nilo evalúa por código: `execution_class: local`, `network: deny|loopback|allowlist` con destinos concretos, `environment_allowlist` con nombres concretos, `max_risk` hasta `high` y `commands: acceptance|required-validations`. `owner:set` rechaza cualquier regla que nombre otra clase, red `unrestricted`, comodines o riesgo `critical`/`l5`. Cuando `execution:plan` propone la aceptación de la unit (o una validación declarada) y la operación encaja con una regla del perfil confirmado —misma clase y red, sus destinos y variables dentro de la regla, la unit sin superar su riesgo—, la aprobación se crea con la proposal firmada por `policy:<regla>@<sha del perfil>` y el recibo de la ejecución nombra la regla. Lo que no encaja pide aprobación como siempre, y con el perfil en deriva ninguna regla aplica. Una operación con lease de PostgreSQL (`allowlist postgres:5432`) sobre el runner Docker se concede como aislada sólo si alguien la aprobó —una persona o una regla—: el carril efímero sin aprobación nunca abre esa red. Las validaciones de `quality:run` no necesitan regla: con el runner aislado van por el carril efímero, y sin él una aprobación tampoco concedería la ejecución.
 
@@ -368,7 +376,15 @@ Lo que ya se commiteó con la cuenta equivocada lo encuentra `nilo git:identity:
 
 ## Ejecución y seguridad
 
-Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La aprobación se liga al candidato commiteado entero y, del estado sin commitear, a la superficie que la unit declara: un fichero ajeno a esa superficie no invalida un permiso que nunca dijo cubrirlo, y cuando algo dentro sí cambia el rechazo nombra la ruta en vez de decir que "el working tree cambió". Una aprobación no se renueva sola —una aprobación que se extiende deja de serlo— pero `next` publica la ventana vigente y sus segundos restantes, para que caduque a la vista y no al chocar. El owner habilita el runner Docker con `nilo quality:runner:configure --image REFERENCIA --apply`; acepta etiqueta, digest o image id de una imagen ya presente en la máquina, consulta a Docker para fijar él mismo la referencia inmutable, verifica las capacidades de aislamiento antes de escribir y restablece usuario no privilegiado, rootfs y workspace de sólo lectura, `no-new-privileges` y `cap-drop ALL`. Cuando esa configuración existe, `quality:run` lo selecciona automáticamente y verifica antes de cada operación la imagen local, red `none` y ausencia de inyección de credenciales. El comando de configuración no construye ni descarga imágenes: si la imagen no está local, el registro se rechaza en el acto con `DOCKER-IMAGE-NOT-FOUND` y no deja configuración escrita. Si la imagen ya registrada desaparece después del host, el runner falla cerrado con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE`, que nombra la imagen y la salida: `nilo quality:runner:repair --apply`, un gate del owner porque sale a la red, descarga la misma referencia `REPO@sha256:DIGEST` —el digest identifica el manifest, así que no cambia lo registrado— sin escribir la configuración; un image id de build local no se descarga y se reconstruye y registra con `quality:runner:configure`. Un monorepo con dos toolchains registra además imágenes por directorio con `--path RUTA` (`execution.runners.docker.scoped_images`): el runner de cada unit usa la del ámbito más largo que contiene todo su `write_set` o, si ninguno, la del proyecto; la invocación, la verificación local de la imagen, el reclamo de la copia efímera y el recibo (`image_scope`) usan esa misma, y los comandos que propone el diagnóstico conservan su `--path` para no reemplazar la imagen del proyecto. Con ese runner, `code:run:audit` ejecuta la aceptación de la unit por el mismo carril efímero `unit-policy` que `quality:run` ya concedía a sus validaciones: la operación se construye desde la unit persistida (clase `local`, red `deny`, sin entorno heredado), no pide proposal ni aprobación y queda registrada como `authorization_mode: unit-local-isolated`; la vía con `--proposal/--execution-approval` sigue existiendo. Sin runner, `next` no manda a planificar ni a aprobar, porque tampoco concedería la ejecución. Si Docker no está habilitado, la clase local no aislada sólo puede proceder con un grant firmado que autoriza la operación exacta; su recibo declara que la red no está impuesta y queda sin verificar. Ese grant lo emite la CLI desde 5.12.0 con la firma del propietario: `nilo owner:key:init --apply` crea una vez un par ed25519 cuya privada queda cifrada (PKCS#8) en `~/.nilo/keys/` y cuya pública va al perfil de usuario, y `nilo owner:sign --id UNIT` firma el carril local de un candidato —la aceptación y, si el candidato está commiteado, las validaciones de su Quality Plan, por el hash exacto de cada operación— ligado al actor con el claim vivo y con vencimiento. Las dos piden una passphrase por terminal, nunca por argumento, entorno ni stdin: es la única señal de presencia humana, y sólo esa firma cuenta como `human_authenticated`. `code:run:audit` y `quality:run` cargan el grant vigente del candidato y verifican su firma con la clave del perfil de usuario, nunca del proyecto; un grant de otro candidato, vencido o revocado (`owner:revoke`) no autoriza. El recibo de auditoría declara `execution_isolation` y el cierre lo refleja; una unit `high`, `critical` o `l5` certificada así sólo cierra si el propietario aceptó antes de auditarla la limitación `ISOLATION-UNVERIFIED` con `finding:accept-limitation`. Sin runner ni firma, `next` propone al propietario `! nilo owner:sign --id UNIT` o habilitar Docker antes de pedir ninguna otra aprobación. Las clases sensitive y release requieren sus propias aprobaciones y límites.
+Nilo separa plan, aprobación y ejecución. Las propuestas describen comando, directorio, red y clase de ejecución. La aprobación se liga al candidato commiteado entero y, del estado sin commitear, a la superficie que la unit declara: un fichero ajeno a esa superficie no invalida un permiso que nunca dijo cubrirlo, y cuando algo dentro sí cambia el rechazo nombra la ruta en vez de decir que "el working tree cambió". Una aprobación no se renueva sola —una aprobación que se extiende deja de serlo— pero `next` publica la ventana vigente y sus segundos restantes, para que caduque a la vista y no al chocar.
+
+La certificación corre en el runner Docker aislado, y Nilo lo aprovisiona sin preguntar: `nilo tools:ensure runner --apply` instala Docker si falta, lo arranca, construye una imagen desde la toolchain del proyecto (Node de `.nvmrc`, `engines` o el host; el gestor de `packageManager`; Python si lo hay), la etiqueta con la huella de esa toolchain y la registra; `tools:ensure docker` hace sólo la primera parte y `tools:status` dice qué hay. Lo que el sistema reserva a una persona —la ventana de administrador, `sudo`, un reinicio— queda `PENDING` y entra como autorización en el Human-Gate de las initiatives que certifican, con `needed_before: certify`: retiene sólo su auditoría y el desarrollo sigue. La provisión es bajo demanda, cuando una certificación la necesita, no al instalar. `nilo quality:runner:configure --image REFERENCIA --apply` sigue registrando una imagen propia: acepta etiqueta, digest o image id de una imagen ya presente, fija la referencia inmutable, verifica las capacidades de aislamiento antes de escribir y restablece usuario no privilegiado, rootfs y workspace de sólo lectura, `no-new-privileges` y `cap-drop ALL`. `quality:run` selecciona el runner configurado y verifica antes de cada operación la imagen local, red `none` y ausencia de inyección de credenciales. Si la imagen desaparece del host, el runner falla cerrado con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y `tools:ensure runner` la rehace, o vuelve a descargar la referencia `REPO@sha256:DIGEST` de una imagen por ámbito. Un monorepo con dos toolchains registra imágenes por directorio con `--path RUTA` (`execution.runners.docker.scoped_images`): el runner de cada unit usa la del ámbito más largo que contiene todo su `write_set` o, si ninguno, la del proyecto, y la invocación, la verificación, la copia efímera y el recibo (`image_scope`) usan esa misma.
+
+Con el runner, `code:run:audit` ejecuta la aceptación por el carril efímero `unit-policy`, el mismo que `quality:run` concede a sus validaciones: la operación se construye desde la unit persistida (clase `local`, red `deny`, sin entorno heredado), no pide proposal ni aprobación y queda como `authorization_mode: unit-local-isolated`. Fuera del runner sólo corre una unit cuyo contrato declara el carril de host (`code_unit.acceptance.runner: host` con `host_reason`), una decisión del planner para pruebas que necesitan el host, como un e2e con Docker real: su operación sigue contenida en red y entorno, pero nada lo impone, y el recibo la registra como `unit-local-host`, `network_enforced: false` y sin verificar. `declaredHostLane` es la única fuente de ese carril para la política, la selección del runner y `next`. Sin runner ni carril declarado, la ejecución local falla con `RUNNER-PROVISION-REQUIRED`, que nombra las dos salidas, y `next` aprovisiona en vez de pedir aprobaciones que tampoco la concederían. Hasta 7.1.2 había una tercera vía, la firma del propietario (`owner:sign`, passphrase por terminal), y una unit `high` certificada sin aislamiento exigía además que aceptara la limitación por escrito; las dos ataban a alguien a la terminal y desaparecen en 8.0.0. Un grant firmado ya no abre el carril local: el broker externo sólo autoriza las clases con conector. El recibo de auditoría declara `execution_isolation` y el cierre lo refleja. Las clases `sensitive` y `release` exigen su autorización en el Human-Gate de la initiative, además de sus límites.
+
+## Modo flash
+
+Una urgencia del propietario —un desarrollo, una corrección o un parche de última hora— no puede esperar al árbol, los claims y la certificación. `nilo flash:start --request TEXT` abre un flash con la petición tal como la dio. Nilo investiga y `flash:brief` deja la indicación para el developer. El developer codea y corre una prueba concreta, que `flash:deliver` registra con lo que cambió. Después el orchestrator despliega con `flash:deploy`, sin commit ni push. Todo queda documentado en `.Nilo/work/flash/FLASH-NNN.md` para retomarlo después con el flujo normal. Desplegado, el architect verifica (`flash:verify`) y, con OK, abre una unit de revisión en la initiative `revisiones-flash` que va directa al auditor (`flash:audit`). Con PASS, `flash:commit` commitea exactamente lo que se probó y desplegó, citando el documento, y lo pushea; si el push falla, repetirlo sólo reintenta el push. Si no pasa, vuelve al developer con el motivo y, tras redesplegar, directamente al auditor. Mientras haya un flash abierto, `next` lo conduce antes que cualquier otro trabajo, y el gate de escritura admite sus rutas.
 
 La seguridad no promete controlar lo que el entorno no puede imponer. Los logs se acotan y redactan; las credenciales no se copian a recibos ni a feedback. Un hallazgo de seguridad pasa por autorización, evidencia y revisión, no por una ejecución implícita.
 

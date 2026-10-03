@@ -83,20 +83,21 @@ proveedor aplica al momento de lanzar el subagente.
 ## Decisiones para el propietario
 
 Un gate conserva una decisión humana; no es una instrucción para que el
-propietario aprenda nombres internos, comandos o estados de Nilo. Cuando falte
-autoridad, el agente debe pedirla en un máximo de 120 palabras con esta forma:
+propietario aprenda nombres internos, comandos o estados de Nilo, ni una espera
+que detenga el flujo. Lo que sólo él decide es una pregunta del Human-Gate de la
+initiative: la declara el planner al planificar o la añade el rol con claim
+(`nilo human-gate:add`), y el orchestrator la pregunta en lote, por adelantado,
+con la herramienta de opción múltiple. Se escribe en lenguaje del proyecto:
 
-- **Decisión:** qué debe elegirse, en una pregunta concreta.
-- **Impacto:** qué cambia en resultado, plazo, costo o riesgo.
-- **Recomiendo:** la alternativa sugerida y un motivo breve.
-- **Opciones:** dos o tres opciones y su consecuencia principal.
-- **Si no decides ahora:** qué queda detenido o qué valor seguro se conserva.
+- **question:** una pregunta concreta, con un `header` de hasta 12 caracteres.
+- **options:** de 2 a 4, cada una con su consecuencia en resultado, plazo, costo o riesgo.
+- **recommended:** la alternativa sugerida; la herramienta la muestra primero.
+- **affects / needed_before:** qué units retiene y hasta qué fase.
 
-Un `Detalle técnico` sólo se incluye si ayuda a verificar la elección, se
-limita a una línea y define sus términos. El agente no debe ocultar
-incertidumbre, datos afectados, costos ni consecuencias irreversibles. Tampoco
-debe convertir un paso normal ya autorizado en una pregunta: si la alternativa
-es segura y reversible, la ejecuta y la comunica.
+El agente no debe ocultar incertidumbre, datos afectados, costos ni
+consecuencias irreversibles. Tampoco debe convertir un paso normal en una
+pregunta: si la alternativa es segura y reversible, la ejecuta y la comunica.
+Mientras una pregunta espera, el trabajo que no depende de ella sigue.
 
 ## Bloqueos que Nilo resuelve o explica
 
@@ -113,15 +114,13 @@ contradecirse.
 `next` completa ese paso con lo que el comando siguiente va a exigir: el claim
 que falta, la ventana de ejecución vigente —proposal y approval, con sus
 segundos restantes— y, cuando no hay ninguna viva, el comando para planificarla
-y aprobarla. Un agente no debería descubrir al chocar que la aprobación caducó
-mientras el propietario decidía.
+y aprobarla. Un agente no debería descubrir al chocar que la aprobación caducó.
 
 Antes de una auditoría, el agente debe ejecutar `nilo quality:doctor`. Cuando
 una unit `high`, `critical` o `l5` no tiene validaciones Quality Plan V2,
-`owner_decisions` devuelve una decisión estructurada: impacto, recomendación,
-opciones y consecuencia de no actuar. Nilo no propone comandos de prueba por
-defecto: el propietario o el equipo técnico debe declarar las pruebas reales
-del proyecto y aprobar su ejecución.
+`decisions` devuelve qué rol actúa y con qué comando. Nilo no inventa comandos
+de prueba: el architect propone el que el proyecto ya usa y el orchestrator lo
+registra con `quality:validation:add` (guía `quality-gap`).
 
 ## Claude Code: perfiles nativos opcionales
 
@@ -267,7 +266,9 @@ unit.
 El gate de escritura juzga contra todos los claims vivos: autoriza lo que cubre el
 write-set de cualquier unit reclamada. Si la ruta es de una unit delegada que nadie
 reclamó, responde `deny` con el `nilo claim` exacto para el subagente, porque sólo
-él lo puede arreglar. Fuera de todo write-set, pregunta al propietario.
+él lo puede arreglar. Fuera de todo write-set también deniega, con el comando
+que lo resuelve; nunca pregunta, porque preguntar paraba el flujo a esperar a
+alguien que puede no estar.
 
 ## Taxonomía de fallos de auditoría
 
@@ -301,24 +302,25 @@ sin mirar la causa.
 | Clase | Transición | Quién actúa | Gate antes de abrir la depuración |
 |---|---|---|---|
 | `LOCAL_IMPLEMENTATION` | reintento del developer mientras haya presupuesto; luego debugger | developer, luego debugger | — |
-| `SPEC_MISMATCH` | reintento sólo si la corrección cabe en el write-set y hay presupuesto; si no, decisión de alcance | developer o planner/owner | `owner-decision` si sale del write-set |
-| `INFRASTRUCTURE` | bloquea sin consumir ronda | owner/orchestrator (configuración o autoridad) | `configuration`: `next` lo anuncia primero |
-| `AMBIGUOUS_REQUIREMENT` | escala aunque quede presupuesto | planner u owner | `owner-decision` |
-| `ARCHITECTURAL_CONFLICT` | escala | architect u orchestrator | `owner-decision` |
-| `CROSS_MODULE_REGRESSION` | escala | owner u orchestrator (alcance) | `owner-decision` |
+| `SPEC_MISMATCH` | reintento sólo si la corrección cabe en el write-set y hay presupuesto; si no, decisión de alcance | developer, o el planner | `role-decision` si sale del write-set |
+| `INFRASTRUCTURE` | bloquea sin consumir ronda | orchestrator (configuración; Nilo aprovisiona el runner) | `configuration`: `next` lo anuncia primero |
+| `AMBIGUOUS_REQUIREMENT` | escala aunque quede presupuesto | planner | `role-decision` |
+| `ARCHITECTURAL_CONFLICT` | escala | architect | `role-decision` |
+| `CROSS_MODULE_REGRESSION` | escala | planner (alcance) | `role-decision` |
 | `REPEATED_FAILURE` | escala | debugger | — |
 
-Escalar no consume ronda. Con gate `owner-decision`, `code:run:debug:open`
-rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que exista una decisión
-registrada con `await:owner` / `await:owner:resolve` posterior a la escalación;
-`next` anticipa cada paso (reclamar como orchestrator, pedir la decisión,
-resolverla, reclamar como debugger). Una decisión de alcance
-(`scope-decision`) o de requisito (`planner-or-owner-decision`) cambia lo que
+Escalar no consume ronda. Con gate `role-decision`, `code:run:debug:open`
+rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que el rol dueño (planner o
+architect, delegado) registre su decisión con `decision:record` después de la
+escalación; `next` anticipa cada paso (delegar al rol, registrar la decisión,
+reclamar como debugger). Hasta 7.1.2 ese gate era `owner-decision` y esperaba
+al propietario; un run de entonces se lee con el rol de su ruta. Una decisión de
+alcance (`scope-decision`) o de requisito (`planner-decision`) cambia lo que
 la unit entrega, y el run audita el contrato con que se abrió: tras registrarla,
 `next` propone que el planner la aplique con `work:amend`, que sustituye el
 contrato, deja constancia en `contract_amendments` y cierra el run abierto
 (`FAILED`, evento `contract-amend`). Después, `code:run:start` abre el ciclo con
-el contrato enmendado. Una limitación que el propietario acepta durante el run
+el contrato enmendado. Una limitación aceptada durante el run
 (`finding:accept-limitation`) cuenta como esa decisión. Si la decisión mantiene el
 contrato, sigue la vía del debugger. Un run `FAILED` lleva a `code:run:start`,
 y antes a `work:amend` si su decisión cambia el contrato. Tras una vuelta del debugger no se reabren

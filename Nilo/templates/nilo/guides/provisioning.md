@@ -17,4 +17,5 @@
 - `RUNNER-EXECUTABLE-MISSING` en una unit de otro directorio con otra toolchain (p. ej. Python en un monorepo
   Node) se resuelve dando a ese directorio su propia imagen: el architect la decide y se registra con
   `nilo quality:runner:configure --image REFERENCIA --path RUTA --apply`, sin cambiar la del proyecto.
-- No edites `.Nilo/config.json` para rodear el runner, ni lo saltes: sin aislamiento no hay certificación.
+- No edites `.Nilo/config.json` para rodear el runner, ni lo saltes. Fuera de él sólo certifica una unit cuyo
+  contrato declara el carril de host (`code_unit.acceptance.runner: host` con `host_reason`), y eso lo decide el planner.

@@ -5,14 +5,38 @@
 Gobernanza portable para proyectos `standalone` y raíces `ecosystem`. Este
 repositorio construye el producto; el paquete instalado lo consume.
 
+## Trabaja solo: Human-Gate, sin permisos y modo flash
+
+Nilo no ata al propietario a la terminal. Lo único que le pregunta es el **Human-Gate** de cada initiative: las
+decisiones que sólo él puede tomar, declaradas por el planner al planificar y preguntadas en lote, por
+adelantado, con la herramienta de opción múltiple (`nilo human-gate:list`, `human-gate:answer`). Una pregunta
+sin responder sólo retiene las units que afecta; el resto del trabajo sigue.
+
+No hay permisos ni firmas. La integración autoriza `Bash(nilo:*)` con una sola regla, y cada comando vuelve a
+comprobar claim, delegación, alcance y aislamiento. El gate de escritura no pregunta: deja escribir dentro del
+write-set y fuera de él deniega con el comando que lo arregla. Las decisiones del flujo son de sus roles. El
+architect propone la validación que falta, el planner o el architect deciden una escalación y el auditor
+independiente exime una categoría que no aplica. La calidad la garantizan los agentes, las pruebas, el runner
+y la auditoría, no una passphrase.
+
+Nilo instala lo que necesita cuando lo necesita: `nilo tools:ensure docker|runner --apply` instala Docker si falta y
+construye la imagen del runner desde la toolchain del proyecto. Lo que exija privilegios del sistema entra en el
+Human-Gate y sólo retiene la certificación.
+
+Una urgencia de última hora abre un **flash** (`nilo flash:start`): Nilo investiga, el developer codea con una
+prueba concreta y el orchestrator despliega sin commit ni push, dejándolo documentado. Después el architect
+verifica y abre una unit de revisión que va directa al auditor. Con PASS se commitea y se pushea; si no, vuelve
+al developer.
+
 ## Runner Docker que certifica proyectos reales
 
 El runner aislado ejecuta exactamente el executable que declara la unit (`--entrypoint`), da a las cachés de
 herramientas un tmpfs escribible dentro de `/workspace` (`.vite-temp`, `.vite`, `.vitest`, `.cache` y lo que se
 declare con `--scratch RUTA`) y, con `--extra-mount RUTA:ephemeral`, una copia escribible de un directorio que se
 borra al terminar. El proyecto del host nunca es escribible. Un executable ausente en la imagen o un EROFS se
-clasifican como infraestructura sin gastar rondas, con el comando que lo arregla. Si el runner no se puede
-arreglar a tiempo, `! nilo owner:sign --id UNIT --without-runner` firma que ese candidato corra fuera de él.
+clasifican como infraestructura sin gastar rondas, con el comando que lo arregla. Una prueba que necesita el
+host (p. ej. Docker real) la declara el planner en el contrato de la unit (`code_unit.acceptance.runner: host`
+con `host_reason`): corre fuera del runner y su recibo queda no aislado.
 
 El feedback va sólo por issue: `nilo harness:feedback` lo abre en un paso y no guarda nada en el proyecto, y lo
 que sigue se comenta en el mismo issue con `harness:feedback:comment`, `:show` y `:list`.
@@ -31,15 +55,14 @@ con el índice en memoria y texto compacto, más `symbol`, `read`, `changes`, `w
 
 ## Perfil del propietario, cuenta Git por repo y certificación sin papeleo
 
-El propietario tiene un perfil: `~/.nilo/OWNER.md` con su identidad, sus cuentas Git y su clave pública de
-firma, y `.Nilo/OWNER.md`, que se commitea sin datos personales. Sólo `nilo owner:set` lo escribe: el
-write-gate de Claude deniega editarlo y una edición a mano lo deja en deriva hasta reconfirmarlo. Con perfil,
-`--approved-by` se puede omitir y las aprobaciones permanentes del proyecto se evalúan por código.
+El propietario tiene un perfil: `~/.nilo/OWNER.md` con su identidad y sus cuentas Git, y `.Nilo/OWNER.md`, que
+se commitea sin datos personales. Sólo `nilo owner:set` lo escribe: el write-gate de Claude deniega editarlo y
+una edición a mano lo deja en deriva hasta reconfirmarlo. Una aprobación queda a nombre del agente que actúa
+(`approver.source: agent`) o de quien nombre `--approved-by`, nunca del perfil.
 
-Con un runner aislado, `code:run:audit` ejecuta la aceptación sin proposal ni aprobación y, con el PASS,
+Con el runner aislado, `code:run:audit` ejecuta la aceptación sin proposal ni aprobación y, con el PASS,
 certifica en el mismo comando: plan de calidad, ejecución reutilizando la aceptación y audit receipt. Sin
-Docker, el propietario firma el carril local de un candidato con `! nilo owner:sign --id UNIT` (passphrase
-por terminal); lo que corre así queda `UNVERIFIED`.
+runner, `next` lo aprovisiona (`nilo tools:ensure runner --apply`); nadie firma nada.
 
 `nilo git:identity:apply --apply` ata cada repo a su cuenta de GitHub con configuración local, sin
 `gh auth switch`; `git:hooks:install`, el hook de Claude y `next` avisan antes de que salga un commit o un
@@ -71,13 +94,13 @@ El lease vence y se elimina con `nilo test:postgres:release --lease-id LEASE_UUI
 
 ## Auditoría con repositorios hermanos y rotación de claim
 
-El runner Docker sólo monta la raíz del proyecto y los repositorios hermanos declarados en `execution.runners.docker.extra_mounts`. `nilo quality:runner:configure` valida esa declaración; no descubre ni monta repositorios automáticamente. Cada mount es relativo, canónico y con el mínimo modo necesario: una ruta externa ausente o un `write_set` bajo un mount de sólo lectura se detiene en `quality:doctor`/`execution:doctor` como decisión del owner.
+El runner Docker sólo monta la raíz del proyecto y los repositorios hermanos declarados en `execution.runners.docker.extra_mounts`. `nilo quality:runner:configure` valida esa declaración; no descubre ni monta repositorios automáticamente. Cada mount es relativo, canónico y con el mínimo modo necesario: una ruta externa ausente o un `write_set` bajo un mount de sólo lectura se detiene en `quality:doctor`/`execution:doctor` con el comando que monta lo que falta.
 
-Si la imagen pineada desaparece del host (p. ej. tras un `docker image prune`), la auditoría falla con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y nombra la imagen. El owner la recupera con `nilo quality:runner:repair --apply`: descarga exactamente la referencia `REPO@sha256:DIGEST` ya registrada y no toca la configuración. Un image id de build local no se puede descargar: se reconstruye y se registra con `quality:runner:configure`.
+Si la imagen pineada desaparece del host (p. ej. tras un `docker image prune`), la auditoría falla con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y nombra la imagen. Nilo la recupera solo con `nilo tools:ensure runner --apply`: descarga la referencia `REPO@sha256:DIGEST` ya registrada, o reconstruye desde la toolchain la que se construyó en local.
 
-Un proyecto con units en dos toolchains (p. ej. `web/` en Node y `service/` en Python) registra una imagen por directorio: `nilo quality:runner:configure --image python:3.12-slim --path service --apply` la guarda en `execution.runners.docker.scoped_images` y conserva la del proyecto. Una unit cuyo `write_set` cae entero bajo un ámbito corre en su imagen (gana el más largo); las demás, en la del proyecto. El recibo nombra imagen y ámbito (`image_scope`), y `quality:runner:repair --path RUTA` recupera la de un ámbito. El perfil endurecido, los mounts y los scratch son los mismos para todas.
+Un proyecto con units en dos toolchains (p. ej. `web/` en Node y `service/` en Python) registra una imagen por directorio: `nilo quality:runner:configure --image python:3.12-slim --path service --apply` la guarda en `execution.runners.docker.scoped_images` y conserva la del proyecto. Una unit cuyo `write_set` cae entero bajo un ámbito corre en su imagen (gana el más largo); las demás, en la del proyecto. El recibo nombra imagen y ámbito (`image_scope`), y `tools:ensure runner` recupera también las de cada ámbito. El perfil endurecido, los mounts y los scratch son los mismos para todas.
 
-Una propuesta aprobada queda ligada al claim del auditor. Si ese claim vence, reclama y planifica de nuevo. Si sigue vigente pero cambió por una identidad de auditor equivalente, el mismo humano que aprobó puede usar `execution:rebind`; conserva exactamente unit, rol, candidato, operación y vencimiento, y no crea otra aprobación.
+Una propuesta aprobada queda ligada al claim del auditor. Si ese claim vence, reclama y planifica de nuevo. Si sigue vigente pero cambió por una identidad de auditor equivalente, `execution:rebind` la reata al claim nuevo: si aprobó un agente, lo hace el titular del claim; si aprobó alguien con nombre, sólo él. Conserva exactamente unit, rol, candidato, operación y vencimiento, y no crea otra aprobación.
 
 ## Distribución de una sola vía
 
@@ -120,6 +143,13 @@ que no ve bloquea como infraestructura sin gastar rondas. `code:run:try` deja al
 developer correr la aceptación donde se audita. La sesión trabaja una initiative
 y `next` la sigue, el gate de escritura mira todos los claims vivos y el claim
 del planner sólo escribe su initiative.
+
+8.0.0 quita la burocracia que ataba al propietario a la terminal. Las firmas
+(`owner:key:init`, `owner:sign`, `owner:revoke`, `owner:waive`,
+`owner:attest-evidence`), las esperas (`await:owner`) y los permisos por comando
+se retiran. Lo que sólo él decide es una pregunta del Human-Gate de la
+initiative, y el resto lo deciden los roles del flujo. `upgrade` convierte los
+gates, esperas, decisiones y registros firmados de 7.x sin perder ninguno.
 
 ## Distribución privada y actualizaciones
 
@@ -180,31 +210,31 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 
 - `validate --scope integrity` verifica el candidato atribuible; `--scope global-health` es diagnóstico global.
 - Quality Plans y recibos ligan validaciones, candidato y auditoría al commit exacto. Si la unit vive en un repo hermano, `quality:plan --diff-project RUTA` fija ese repo de diff; Nilo no lo infiere ni mezcla diffs.
-- Una categoría obligatoria que no aplica al candidato, o cuya validación no puede pasar en su entorno, sólo la
-  exime el propietario con su passphrase (`owner:waive`). El plan la declara en `waived_categories`, con las
-  validaciones que deja de exigir. Un finding aceptado no exime categorías.
-- Sin runner verificable, el carril local sólo existe con un grant firmado que autorice la operación exacta
-  —el del propietario, `owner:sign`, o uno externo—; el recibo declara `network_enforced: false` y `UNVERIFIED`.
+- Una categoría obligatoria que no aplica al candidato, o cuya validación no puede pasar en su entorno, la
+  exime el auditor independiente con su motivo (`quality:waive`). El plan la declara en `waived_categories`,
+  con quién la decidió y las validaciones que deja de exigir. Un finding aceptado no exime categorías.
+- Sin runner verificable, el carril local sólo existe si el contrato de la unit declara el carril de host; el
+  recibo declara `unit-local-host`, `network_enforced: false` y `UNVERIFIED`.
 - `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
   El alcance se aplica al candidato: las rutas que la unit entregó y ya no están como en su base. Lo que ya
   estaba sin commitear al abrir la ronda se declara aparte y no se le imputa a la unit, y devolver una ruta a
   la base deja de contar. Un run nuevo sobre otro sin certificar hereda su base. Agotado el presupuesto, la
   unit queda donde sólo el debugger puede reclamarla.
 - La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) la atesta el
-  propietario con su passphrase (`owner:attest-evidence`): queda como aviso con su firma, nunca como verificada.
+  auditor independiente (`finding:attest-evidence`): queda como aviso que lo nombra, nunca como verificada.
 - Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el
   FAIL. Los `direct_tests` del implementador se guardan como lo que son —declaración que el arnés no
   ejecutó— y se contrastan con la única ejecución real cuando declaran el mismo comando.
 - Una unit declara `deliverable: code|report`; un informe, o un riesgo alto, sube el tier de razonamiento de
   quien la trabaje en vez de resolverse siempre por el rol.
-- `await:owner` declara que el trabajo espera una decisión del propietario: esa espera no gasta el TTL del
-  claim, `next` repite la pregunta en vez de plantear otra y `close` no cierra por encima de ella.
+- Una pregunta del Human-Gate retiene sólo las units que afecta y hasta la fase que declara; `close` no cierra
+  por encima de una pendiente. `next` sigue con el trabajo libre y, si todo espera, pide preguntar el lote.
 - La integración de agente está activa por defecto: `init` la instala y `upgrade` la activa. Instala los hooks
-  de reanclaje y autoriza por adelantado los comandos del ciclo, para que el flujo no pida permiso paso a paso;
-  los que conceden autoridad quedan fuera. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
+  de reanclaje y autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, para que el flujo no pida
+  permiso paso a paso. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
   edición, mide el contexto real con su statusline, registra y pre-aprueba `nilo mcp` y guarda las métricas de
   cada subagente. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
-- Nilo sigue sin el propietario: mientras haya un paso que no es suyo, la sesión continúa, y al 30 % de la
+- Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate, la sesión continúa, y al 30 % de la
   ventana real se releva sola a una sesión nueva en segundo plano con contexto 0 (con él presente, le pide
   `/clear`). A la vuelta, `nilo relay:report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.
 - `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un

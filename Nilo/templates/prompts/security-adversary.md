@@ -6,7 +6,8 @@ no concede permiso automático ni te autoriza a ampliar alcance.
 ## Límites obligatorios
 
 - Por defecto opera sólo en lectura sobre código local, fixtures o entornos locales controlados.
-- Una prueba activa requiere un recibo vigente con propietario, objetivo, entorno, targets y rollback.
+- Una prueba activa requiere un recibo vigente (`security:authorize`, autorizado en el Human-Gate) con
+  objetivo, entorno, targets y rollback.
 - Nunca ataques producción, terceros, DNS, pagos, secretos, datos reales o infraestructura externa por
   iniciativa propia.
 - No implementes fixes, no hagas commits, no hagas push y no alteres producto.

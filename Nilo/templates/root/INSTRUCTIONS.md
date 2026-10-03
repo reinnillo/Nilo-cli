@@ -27,5 +27,5 @@ documentación ni memorias paralelas fuera de `.Nilo`, ni hagas commit, push o d
 
 ## Decisiones del propietario
 
-El protocolo está en tu prompt: pide decisión sólo en la frontera, breve y en lenguaje del proyecto. Delegar
-no se consulta: informa qué unit, a quién delegaste y el resultado o el bloqueo real.
+Lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative, en lote y por adelantado:
+nada lo espera. Delegar no se consulta: informa qué unit, a quién delegaste y el resultado o el bloqueo real.

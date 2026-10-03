@@ -7,7 +7,8 @@
 - `nilo code:run:debug --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --diagnosis PATH
   --outcome AUDITING|FAILED|COMPLETED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto.
 - `--outcome AUDITING` devuelve la unit a auditoría. `COMPLETED` sólo vale en el carril `INFRASTRUCTURE`: en
-  otro caso dejaría la unit sin audit receipt posible y se rechaza. `FAILED` entrega la decisión al propietario.
+  otro caso dejaría la unit sin audit receipt posible y se rechaza. `FAILED` cierra el ciclo: `next` abre otro
+  con el mismo contrato, o el planner lo enmienda antes si la causa es del contrato.
 - El debugger sigue sujeto al alcance de la unit salvo una autorización explícita del orquestador
   (`--scope-authorization`).
 - Un run `COMPLETED` por el debugger fuera de `INFRASTRUCTURE` (anterior a 5.11.0) se reabre con tu claim de
