@@ -3,7 +3,7 @@ import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/certification";
 import { candidateBase } from "#work/candidate-base";
 import { passReceiptFor } from "#work/history";
-import { contentDigest, foreignDeliveries, workingBytes } from "#work/foreign-work";
+import { contentDigest, foreignOwner, foreignWork, ownChangedPaths, workingBytes } from "#work/foreign-work";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { buildQualityPlan } from "#quality/quality";
 
@@ -24,11 +24,13 @@ import { buildQualityPlan } from "#quality/quality";
 
 export { candidateBase } from "#work/candidate-base";
 
-/** Todo lo que entregó el candidato: lo heredado, las rondas del developer y las vueltas del debugger. */
+/**
+ * Todo lo que entregó el candidato: lo heredado, las rondas del developer y las
+ * vueltas del debugger, sin lo que cada entrega atribuyó a otro al registrarse (#84).
+ */
 export function deliveredPaths(run) {
   return [...new Set([...(run?.inherited?.delivered_paths ?? []),
-    ...[...(run?.rounds ?? []).map((round) => round.developer?.diff), ...(run?.debug_rounds ?? []).map((round) => round.diff)]
-      .flatMap((diff) => diff?.changed_paths ?? [])])].sort();
+    ...[...(run?.rounds ?? []).map((round) => round.developer), ...(run?.debug_rounds ?? [])].flatMap(ownChangedPaths)])].sort();
 }
 
 /**
@@ -71,10 +73,17 @@ export function uncommittedCandidatePaths(root, run) {
  * Tampoco lo que otra unit entregó (#71). En una rama compartida, el rango de
  * una ronda arrastra lo que otras units commitearon mientras estaba abierta, y
  * el run siguiente lo hereda. Una ruta cuyo contenido en la entrega es el que
- * otra unit registró (`foreign`, de `foreignDeliveries`) no la cambió esta
- * unit. Si la cambió después, el contenido difiere y cuenta.
+ * otra unit registró no la cambió esta unit. Si la cambió después, el contenido
+ * difiere y cuenta.
+ *
+ * Ni lo que otro escribe en curso (#84): con units en paralelo en el mismo
+ * árbol, lo que la hermana aún no entregó también está en el diff de la ronda.
+ * `foreign` (de `foreignWork`) y la regla de `foreignOwner` deciden de quién es;
+ * `writePaths` es el write-set propio, que en el debugger incluye la
+ * autorización de alcance. Lo descontado se devuelve en `foreign`, con su dueño:
+ * el auditor tiene que poder ver qué se apartó y por qué.
  */
-export function candidateScopePaths(root, run, diff, foreign = new Map()) {
+export function candidateScopePaths(root, run, diff, foreign = null, { writePaths = run?.unit?.scope?.write_paths ?? [] } = {}) {
   const opened = (run?.rounds ?? []).some((round) => round.developer);
   const base = candidateBase(opened ? run : { ...run, rounds: [{ developer: { diff } }] });
   const excluded = new Set(diff?.excluded_cli_input_paths ?? []);
@@ -82,10 +91,15 @@ export function candidateScopePaths(root, run, diff, foreign = new Map()) {
   const committed = diff?.mode === "commit-range";
   const delivered = (path) => (committed ? object(diff.head, path) : hashWorkingFile(root, path) || null);
   const deliveredDigest = (path) => contentDigest(committed ? blobAt(root, diff.head, path) : workingBytes(root, path));
+  const owners = [];
   const paths = [...new Set([...deliveredPaths(run), ...(diff?.changed_paths ?? [])])]
     .filter((path) => !excluded.has(path) && (base ? object(base, path) : null) !== delivered(path))
-    .filter((path) => !foreign.get(path)?.has(deliveredDigest(path)));
-  return { base, paths: paths.sort() };
+    .filter((path) => {
+      const owner = foreignOwner(foreign, path, { writePaths, digest: () => deliveredDigest(path) });
+      if (owner) owners.push(owner);
+      return !owner;
+    });
+  return { base, paths: paths.sort(), foreign: owners.sort((a, b) => a.path.localeCompare(b.path)) };
 }
 
 /** El plan del candidato que juzgó el PASS, para certificarlo en el mismo comando. */
@@ -105,7 +119,7 @@ export async function candidateChanges(root, id) {
   const writeSet = item.write_set ?? [];
   const inScope = (path) => writeSet.some((pattern) => pathMatchesPattern(path, pattern));
   const run = await readUnitCodeRun(root, id);
-  const { base, paths } = run ? candidateScopePaths(root, run, null, await foreignDeliveries(root, id)) : { base: null, paths: [] };
+  const { base, paths } = run ? candidateScopePaths(root, run, null, await foreignWork(root, id)) : { base: null, paths: [] };
   const candidate = new Set(paths);
   return { unit: id, status: item.status, run_state: run?.state ?? null, base, write_set: writeSet,
     candidate: paths.map((path) => ({ path, in_scope: inScope(path) })),

@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
-import { claimWorkItem } from "#work/claims";
+import { claimWorkItem, releaseClaim } from "#work/claims";
 import { harnessPaths } from "#core/paths";
+import { briefFlash, startFlash } from "#work/flash";
 
 /**
  * Matriz del alcance del candidato (5.21.0, #65).
@@ -273,6 +274,15 @@ function commitearSrc(root, message) {
   gitIn(root, ["add", "-A", "--", "src"]); gitIn(root, ["commit", "-m", message]);
 }
 
+/** Deja el run de la unit como lo escribía una versión anterior a 8.0.1, sin `scope_foreign` en sus entregas. */
+async function sinAtribucionRegistrada(root) {
+  const path = join(harnessPaths(root).codeRuns, `${UNIT}.json`);
+  const run = JSON.parse(await readFile(path, "utf8"));
+  for (const round of run.rounds) delete round.developer?.scope_foreign;
+  for (const round of run.debug_rounds) delete round.scope_foreign;
+  await writeFile(path, JSON.stringify(run), "utf8");
+}
+
 const web = (count) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`web/pantalla${index}.jsx`, `export const p = ${index};\n`]));
 
 test("#71: lo que otra unit entregó en la ventana de la ronda no es del candidato", async (t) => {
@@ -298,6 +308,8 @@ test("#71: un run nuevo que hereda de un archivado lo que otra unit entregó no 
   await entregar(root, []);
   assert.equal((await auditar(root, "FAIL")).state, "ESCALATED");
   await fallarRun(root);
+  // El run del issue se archivó con 5.21.1, antes de que cada entrega registrara lo que atribuye a otro (8.0.1).
+  await sinAtribucionRegistrada(root);
 
   const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
   assert.ok(nuevo.inherited.delivered_paths.includes("web/pantalla0.jsx"), "el run archivado arrastró la entrega de la hermana");
@@ -336,6 +348,133 @@ test("#71: un commit ajeno que ninguna unit registró sigue contando", async (t)
   gitIn(root, ["add", "-A", "--", "src"]); gitIn(root, ["commit", "-m", "ronda 1 de la unit"]);
   const ronda = await entregar(root, ["src/vista.mjs"]);
   assert.deepEqual(fuera(ronda), ["web/manual.jsx"], "sin una entrega registrada no hay evidencia de que sea ajeno");
+});
+
+// #84 — units en paralelo en el mismo árbol: lo que otra escribe en curso no es del candidato.
+
+/** La hermana abre su run y su developer la reclama, como la deja `next` al repartir un bloque en paralelo. */
+async function hermanaEnCurso(root) {
+  await startCodeRun({ project: root, workItemId: HERMANA });
+  return claimWorkItem({ project: root, id: HERMANA, owner: "dev-hermana", role: "developer", ttlSeconds: 900 });
+}
+
+const ajenas = (round) => (round.developer.scope_foreign ?? []).map((entry) => `${entry.path}@${entry.owner}`);
+
+test("#84: lo que una unit hermana escribe en curso, sin entregar ni commitear, no es del candidato", async (t) => {
+  const root = await conHermana(t, "paralelo-sucio");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(6), "src/vista.mjs": "export const vista = 1;\n" });
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.ok(ronda.developer.diff.changed_paths.includes("web/pantalla0.jsx"), "el árbol sigue registrando lo que contiene");
+  assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true, "ni outside-write-paths ni max-files-changed por la web en curso de la hermana");
+  assert.deepEqual(ajenas(ronda), Object.keys(web(6)).map((path) => `${path}@${HERMANA}`), "lo descontado queda declarado con su dueño");
+});
+
+test("#84: lo que la hermana commitea en la misma rama antes de entregarlo no es del candidato", async (t) => {
+  const root = await conHermana(t, "paralelo-commit");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, web(6));
+  gitIn(root, ["add", "-A", "--", "web"]); gitIn(root, ["commit", "-m", "la hermana commitea su parte antes de entregarla"]);
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
+  commitearSrc(root, "ronda 1 de la unit");
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+});
+
+test("#84: el run abierto de la hermana es dueño de su write-set aunque su claim ya no esté vivo", async (t) => {
+  const root = await conHermana(t, "paralelo-sin-claim");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const claim = await hermanaEnCurso(root);
+  await escribirRutas(root, web(2));
+  await releaseClaim({ project: root, id: HERMANA, claimId: claim.claim_id, owner: claim.owner });
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+  assert.deepEqual(ajenas(ronda), Object.keys(web(2)).map((path) => `${path}@${HERMANA}`));
+});
+
+test("#84: un run nuevo no hereda lo que su run anterior registró como de otro", async (t) => {
+  const root = await conHermana(t, "paralelo-herencia");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(2), "src/vista.mjs": "export const vista = 1;\n" });
+  const primera = await entregar(root, ["src/vista.mjs"]);
+  assert.deepEqual(ajenas(primera), Object.keys(web(2)).map((path) => `${path}@${HERMANA}`));
+  await auditar(root, "FAIL");
+  await entregar(root, []);
+  assert.equal((await auditar(root, "FAIL")).state, "ESCALATED");
+  await fallarRun(root);
+  const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
+  assert.deepEqual(nuevo.inherited.delivered_paths, ["src/vista.mjs"], "lo de la hermana quedó atribuido a ella al registrarse");
+});
+
+test("#84: una unit general con el claim vivo es dueña de su write-set", async (t) => {
+  const root = await conHermana(t, "paralelo-general");
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-DOCS", goal: "Unit general que redacta la guía", readSet: ["docs/**"],
+    writeSet: ["docs/**"], acceptance: ["La guía existe"], tests: ["node --version"], assignedRole: "developer" });
+  gitIn(root, ["add", "-A"]); if (gitIn(root, ["status", "--porcelain"])) gitIn(root, ["commit", "-m", "unit general planificada"]);
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await claimWorkItem({ project: root, id: "UNIT-DOCS", owner: "dev-docs", role: "developer", ttlSeconds: 900 });
+  await escribirRutas(root, { "docs/guia.md": "# Guía\n", "src/vista.mjs": "export const vista = 1;\n" });
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+  assert.deepEqual(ajenas(ronda), ["docs/guia.md@UNIT-DOCS"]);
+});
+
+test("#84: un flash abierto es dueño de las rutas de su brief", async (t) => {
+  const root = await conHermana(t, "paralelo-flash");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const flash = await startFlash({ project: root, request: "El banner de la portada muestra un precio viejo" });
+  await briefFlash({ project: root, id: flash.id, agentId: "orq-flash", instruction: "Corrige el precio del banner de la portada",
+    paths: ["web/banner.jsx"], test: "node --version", deploy: "node --version" });
+  await escribirRutas(root, { "web/banner.jsx": "export const precio = 10;\n", "src/vista.mjs": "export const vista = 1;\n" });
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.equal(ronda.developer.scope_verification.ok, true);
+  assert.deepEqual(ajenas(ronda), [`web/banner.jsx@${flash.id}`]);
+});
+
+test("#84: lo que está en el write-set propio es siempre del candidato, aunque otro run abierto lo declare", async (t) => {
+  const root = await conHermana(t, "paralelo-solapado");
+  const COMPARTIDA = "UNIT-COMPARTIDA";
+  await addAuthorizedWorkItem({ project: root, id: COMPARTIDA, goal: "Unit que también escribe en src/comun", kind: "code",
+    readSet: ["src/comun/**"], writeSet: ["src/comun/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"], assignedRole: "developer",
+    codeUnit: { ...CODE_UNIT, id: COMPARTIDA, scope: { ...CODE_UNIT.scope, read_paths: ["src/comun/**"], write_paths: ["src/comun/**"] } } });
+  gitIn(root, ["add", "-A"]); if (gitIn(root, ["status", "--porcelain"])) gitIn(root, ["commit", "-m", "unit solapada planificada"]);
+  await startCodeRun({ project: root, workItemId: COMPARTIDA });
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await escribirRutas(root, Object.fromEntries([0, 1, 2, 3, 4, 5].map((index) => [`src/comun/f${index}.mjs`, `export const f = ${index};\n`])));
+  const ronda = await entregar(root, ["src/comun/f0.mjs"]);
+  assert.deepEqual(fuera(ronda), ["max-files-changed"], "seis ficheros del write-set propio cuentan aunque otro run los declare");
+  assert.deepEqual(ajenas(ronda), []);
+});
+
+test("#84: con la hermana en curso, lo que no es de nadie sigue fuera de alcance", async (t) => {
+  const root = await conHermana(t, "paralelo-huerfano");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "lib/huerfano.mjs": "export const h = 1;\n", "src/vista.mjs": "export const vista = 1;\n" });
+  const ronda = await entregar(root, ["src/vista.mjs"]);
+  assert.deepEqual(fuera(ronda), ["lib/huerfano.mjs"]);
+  assert.deepEqual(ajenas(ronda), [`web/pantalla0.jsx@${HERMANA}`]);
+});
+
+test("#84: la certificación del PASS no espera a que la hermana commitee lo suyo", async (t) => {
+  const root = await conHermana(t, "paralelo-certifica");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(2), "src/vista.mjs": "export const vista = 1;\n" });
+  commitearSrc(root, "ronda 1 de la unit");
+  await entregar(root, ["src/vista.mjs"]);
+  await reclamar(root, "auditor");
+  const claim = await claimVivo(root);
+  const pasado = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
+  const certification = pasado.rounds.at(-1).audit.certification;
+  assert.equal(certification.status, "CERTIFIED", `certificación: ${certification.code}: ${certification.detail}`);
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {

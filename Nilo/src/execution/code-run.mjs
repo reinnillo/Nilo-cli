@@ -7,7 +7,7 @@ import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
 import { candidateScopePaths, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
-import { foreignDeliveries } from "#work/foreign-work";
+import { foreignWork } from "#work/foreign-work";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
@@ -941,7 +941,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     const { prompt } = await buildBrief(root, document);
     const diff = collectDiff(root, base, head, inputPaths, document.baseline, roundOpeningHead(document));
     const deliveryCandidate = await developerCandidate(root, diff);
-    const changes = candidateScopePaths(root, document, diff, await foreignDeliveries(root, document.unit_id));
+    const changes = candidateScopePaths(root, document, diff, await foreignWork(root, document.unit_id));
     const verification = verifyDiffScope(changes.paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
     const round = {
@@ -959,6 +959,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         // El alcance se aplica al candidato, no a la ronda (#65): lo que se midió y desde dónde.
         scope_base: changes.base,
         scope_paths: changes.paths,
+        // Lo que el diff traía y es de otro, con su dueño (#71, #84): no es de esta entrega.
+        scope_foreign: changes.foreign,
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
         ...runtimeTiming(response.started_at ?? openedAt, response.finished_at ?? new Date().toISOString()),
@@ -1735,7 +1737,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       const scope = authorization
         ? { ...document.unit.scope, write_paths: [...document.unit.scope.write_paths, ...authorization.paths] }
         : document.unit.scope;
-      const changes = candidateScopePaths(root, document, diff, await foreignDeliveries(root, document.unit_id));
+      const changes = candidateScopePaths(root, document, diff, await foreignWork(root, document.unit_id), { writePaths: scope.write_paths });
       const verification = verifyDiffScope(changes.paths, scope);
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];
@@ -1744,6 +1746,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       entry.diff = diff;
       entry.scope_base = changes.base;
       entry.scope_paths = changes.paths;
+      entry.scope_foreign = changes.foreign;
       entry.scope_verification = verification;
       entry.scope_used = scope;
     }
