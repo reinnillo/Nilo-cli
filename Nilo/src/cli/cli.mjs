@@ -497,6 +497,11 @@ Uso:
     Reabre hacia DEBUGGING un run COMPLETED por debug-complete fuera del carril INFRASTRUCTURE,
     sin audit receipt posible (#41). Exige el claim vivo del orchestrator; cualquier otro run
     se rechaza con CODE-RUN-REOPEN-NOT-APPLICABLE sin escribir nada.
+  nilo code:run:reopen --id ID --agent-id ID --round N --reason HARNESS-SCOPE-FALSE-POSITIVE [--evidence PATH] [--project PATH]
+    Devuelve la ronda N si la gastó un FAIL sólo de alcance que la regla de atribución no sostiene (una ronda
+    de 8.0.0 que cargó lo que otra unit escribía en curso): Nilo la vuelve a medir, la anula, sube el
+    presupuesto y, si el run escaló por ella, abre otra ronda del developer. Sin superseded ni run nuevo;
+    --evidence adjunta la del auditor. Si la regla sostiene el FAIL, CODE-RUN-REOPEN-NOT-APPLICABLE.
   nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
     Con un runner que aisla red, credenciales y workspace, la aceptacion va por el carril unit-policy:
     sin proposal ni aprobacion. --proposal/--execution-approval sigue siendo la via con aprobacion humana.
@@ -652,6 +657,7 @@ function parseArgs(args) {
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
     else if (arg === "--max-file-bytes") options.maxFileBytes = Number(args[++index]);
     else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
+    else if (arg === "--round") options.round = Number(args[++index]);
     else if (arg === "--response") options.response = args[++index];
     else if (arg === "--check-results") options.checkResults = args[++index];
     else if (arg === "--diagnosis") options.diagnosis = args[++index];
@@ -1797,7 +1803,7 @@ export async function runCli(args) {
 
   if (command === "code:run:reopen") {
     printJson(await reopenCodeRun({ project: options.project, id: options.id, agentId: options.agentId,
-      claimId: options.claimId, reason: options.reason }));
+      claimId: options.claimId, reason: options.reason, round: options.round, evidence: options.evidence.at(-1) }));
     return;
   }
 

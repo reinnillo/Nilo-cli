@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, reopenCodeRun, startCodeRun } from "#execution/code-run";
+import { getWorkItem } from "#work/work-items";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { claimWorkItem, releaseClaim } from "#work/claims";
@@ -637,6 +638,113 @@ test("#84: en una ronda de 8.0.0, lo que no escribía nadie al registrarla sigue
   const ronda = auditado.rounds.at(-1);
   assert.deepEqual(ronda.audit.scope_verification.violations.map((violation) => violation.path ?? violation.kind), ["lib/huerfano.mjs"]);
   assert.deepEqual(ajenas(ronda), [`web/pantalla0.jsx@${HERMANA}`]);
+});
+
+// #84 (8.1.0) — la ronda que gastó un FAIL de alcance de 8.0.0 por lo de la hermana se devuelve.
+
+/** La última ronda, registrada y auditada como lo hacía 8.0.0: FAIL por el alcance que medía el árbol entero. */
+async function falloDeAlcanceDe800(root) {
+  const round = await comoLaRegistraba800(root);
+  assert.ok(round.pending_scope_failure, "8.0.0 armaba el fallo de alcance");
+  const path = join(harnessPaths(root).codeRuns, `${UNIT}.json`);
+  const run = JSON.parse(await readFile(path, "utf8"));
+  const target = run.rounds.at(-1);
+  const at = new Date().toISOString();
+  const budget = run.round < run.max_rounds;
+  target.audit = { agent_id: "aud-800", result: "FAIL", checks: [], failures: target.pending_scope_failure.failures, commands: [],
+    scope_verification: target.developer.scope_verification,
+    classification: { class: "LOCAL_IMPLEMENTATION", origin: "derived", basis: "el diff incumple el write-set", evidence_refs: ["audit.scope_verification"] },
+    recovery: budget ? { class: "LOCAL_IMPLEMENTATION", action: "retry", route: "developer", actor: "developer", consumes_round: true }
+      : { class: "LOCAL_IMPLEMENTATION", action: "escalate", route: "debugger", actor: "debugger", consumes_round: false },
+    recorded_at: at };
+  run.transitions.push({ from: "AUDITING", to: budget ? "DEVELOPING" : "ESCALATED", event: "audit-fail", actor: "aud-800", reason: "fallo de alcance", at });
+  run.state = budget ? "DEVELOPING" : "ESCALATED";
+  if (budget) run.round += 1;
+  else run.escalation = { created_at: at, recovery: target.audit.recovery };
+  await writeFile(path, JSON.stringify(run), "utf8");
+  await soltarClaim(root);
+  return run;
+}
+
+async function soltarClaim(root) {
+  const claim = await claimVivo(root);
+  if (claim) await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner: claim.owner });
+}
+
+const devolver = (root, round, extra = {}) => reopenCodeRun({ project: root, id: UNIT, agentId: "orq-a", round,
+  reason: "HARNESS-SCOPE-FALSE-POSITIVE", ...extra });
+
+test("#84: la ronda que un FAIL de alcance de 8.0.0 gastó por lo de la hermana en curso se devuelve", async (t) => {
+  const root = await conHermana(t, "devolver-ronda");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(6), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  const fallido = await falloDeAlcanceDe800(root);
+  assert.equal(fallido.state, "DEVELOPING");
+  assert.equal(fallido.round, 2, "la unit está en su última ronda sin defecto propio");
+
+  const devuelto = await devolver(root, 1);
+  assert.equal(devuelto.state, "DEVELOPING");
+  assert.equal(devuelto.round, 2);
+  assert.equal(devuelto.max_rounds, 3, "la ronda gastada por el arnés no cuenta para el presupuesto");
+  assert.equal(devuelto.rounds[0].voided.reason, "HARNESS-SCOPE-FALSE-POSITIVE");
+  const registro = devuelto.round_returns.at(-1);
+  assert.equal(registro.round, 1);
+  assert.equal(registro.agent_id, "orq-a");
+  assert.equal(registro.audit.agent_id, "aud-800", "cita la auditoría que gastó la ronda");
+  assert.equal(registro.remeasured.verification.ok, true);
+  assert.deepEqual(registro.remeasured.foreign.map((entry) => entry.owner), Array(6).fill(HERMANA));
+  assert.equal((await readCodeRun(root, UNIT)).max_rounds, 3, "persistido");
+});
+
+test("#84: devolver la ronda que agotó el presupuesto reabre el desarrollo de una unit escalada", async (t) => {
+  const root = await conHermana(t, "devolver-escalada");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(6), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  await falloDeAlcanceDe800(root);
+  await entregar(root, ["src/vista.mjs"]);
+  const escalado = await falloDeAlcanceDe800(root);
+  assert.equal(escalado.state, "ESCALATED");
+
+  const devuelto = await devolver(root, 2);
+  assert.equal(devuelto.state, "DEVELOPING", "con presupuesto, el fallo de alcance era un reintento del developer");
+  assert.equal(devuelto.round, 3);
+  assert.equal(devuelto.max_rounds, 3);
+  assert.equal(devuelto.escalation, null);
+  assert.equal(devuelto.round_returns.at(-1).escalation.recovery.route, "debugger", "la escalación anulada queda en el registro");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "READY", "la unit vuelve a manos del developer");
+  const segunda = await devolver(root, 1);
+  assert.equal(segunda.max_rounds, 4, "cada ronda gastada por el arnés se devuelve una vez");
+  await assert.rejects(devolver(root, 1), /CODE-RUN-REOPEN-NOT-APPLICABLE: .*ya se devolvió/);
+});
+
+test("#84: no se devuelve una ronda cuyo FAIL de alcance sostiene la regla de atribución", async (t) => {
+  const root = await conHermana(t, "devolver-huerfano");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "lib/huerfano.mjs": "export const h = 1;\n", "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  await falloDeAlcanceDe800(root);
+  const antes = await readFile(join(harnessPaths(root).codeRuns, `${UNIT}.json`), "utf8");
+  await assert.rejects(devolver(root, 1), /CODE-RUN-REOPEN-NOT-APPLICABLE: .*lib\/huerfano\.mjs/);
+  assert.equal(await readFile(join(harnessPaths(root).codeRuns, `${UNIT}.json`), "utf8"), antes, "no se escribió nada");
+});
+
+test("#84: no se devuelve una ronda con atribución registrada ni una que falló por la aceptación", async (t) => {
+  const root = await conHermana(t, "devolver-no-aplica");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "lib/huerfano.mjs": "export const h = 1;\n", "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  assert.equal((await auditar(root, "PASS")).state, "DEVELOPING", "8.1.0 registró la atribución y el huérfano reprueba");
+  await assert.rejects(devolver(root, 1), /CODE-RUN-REOPEN-NOT-APPLICABLE/);
+  await rm(join(root, "lib"), { recursive: true, force: true });
+  await entregar(root, ["src/vista.mjs"]);
+  assert.equal((await auditar(root, "FAIL")).state, "ESCALATED");
+  await assert.rejects(devolver(root, 2), /CODE-RUN-REOPEN-NOT-APPLICABLE: .*aceptación/);
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {

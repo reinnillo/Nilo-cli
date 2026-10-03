@@ -1711,7 +1711,11 @@ export async function uncertifiableCompletion(root, run, item) {
  * La autoridad es el claim del orchestrator: es el rol que tiene la unit en
  * AWAITING_ORCHESTRATOR, y no se delega.
  */
-export async function reopenCodeRun({ project = ".", id, agentId, claimId, reason } = {}) {
+export async function reopenCodeRun({ project = ".", id, agentId, claimId, reason, round, evidence } = {}) {
+  // Una causa del arnés, o una ronda nombrada, es la devolución de esa ronda (#84), no la reapertura de #41.
+  if (HARNESS_FAULTS.includes(reason) || (round !== undefined && round !== null)) {
+    return returnRound({ project, id, agentId, reason, round, evidence });
+  }
   if (!usefulText(agentId, 1) || !usefulText(claimId, 1)) {
     throw new Error("CODE-RUN-REOPEN-CLAIM-INVALID: faltan --agent-id o --claim-id del orchestrator");
   }
@@ -1738,6 +1742,147 @@ export async function reopenCodeRun({ project = ".", id, agentId, claimId, reaso
     return document;
   });
   await synchronizeUnitToRun(await resolveProject(project), document);
+  return document;
+}
+
+/**
+ * Causas de un FAIL atribuible al arnés que `code:run:reopen --round` sabe
+ * comprobar. Sólo entra una causa que el arnés puede volver a medir: devolver
+ * una ronda por la palabra de alguien debilitaría el presupuesto que acota los
+ * intentos del developer.
+ *
+ *   - `HARNESS-SCOPE-FALSE-POSITIVE`: la ronda reprobó sólo por alcance, y la
+ *     regla de atribución (`deliveryScope`) la deja dentro. Es la ronda que 8.0.0
+ *     gastó cargándole a una unit lo que su hermana escribía en curso (#84).
+ */
+export const HARNESS_FAULTS = Object.freeze(["HARNESS-SCOPE-FALSE-POSITIVE"]);
+
+/** Evento de la devolución de una ronda: fuera de LEGAL_TRANSITIONS, como `reopen-uncertifiable`. */
+const RETURN_ROUND_EVENT = "return-round";
+
+/** Estados en que el developer todavía tiene el ciclo y una ronda devuelta le sirve. */
+const RETURNABLE_STATES = new Set(["DEVELOPING", "AUDITING", "ESCALATED"]);
+
+/** Las auditorías anteriores a `entry` que cuentan: una ronda devuelta no juzgó el candidato. */
+function priorAudits(document, entry) {
+  return [
+    ...document.rounds.map((round) => ({ label: `round-${round.round}`, audit: round.audit, entry: round, voided: round.voided })),
+    ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
+  ].filter((previous) => previous.audit && previous.entry !== entry && !previous.voided);
+}
+
+/**
+ * ¿Gastó la ronda un falso positivo de alcance? Lo es si su FAIL fue sólo de
+ * alcance —ningún check reprobado ni la aceptación en rojo— y la medida de la
+ * regla la deja dentro: la registrada si la entrega la guarda, o la que se decide
+ * con quien escribía al registrarla si es anterior a 8.0.1.
+ */
+async function scopeFalsePositive(root, document, entry) {
+  const audit = entry.audit;
+  if (audit?.result !== "FAIL") return { ok: false, detail: `la ronda ${entry.round} no terminó en FAIL (${audit?.result ?? "sin auditar"})` };
+  const reproved = [...(audit.checks ?? []).filter((check) => check.status !== "PASS").map((check) => check.check),
+    ...(audit.commands ?? []).filter((command) => command.exit_code !== 0).map((command) => `${command.command}: exit ${command.exit_code}`)];
+  if (audit.scope_verification?.ok !== false || reproved.length) {
+    return { ok: false, detail: `la ronda ${entry.round} no la gastó sólo el alcance: `
+      + (reproved.length ? `reprobó la aceptación (${reproved.join("; ")})` : "su FAIL no es de alcance") };
+  }
+  const scope = entry.scope_used ?? document.unit.scope;
+  const measured = await deliveryScope(root, document, entry.developer, { writePaths: scope.write_paths });
+  const verification = verifyDiffScope(measured.paths, scope);
+  if (!verification.ok) {
+    return { ok: false, detail: `la regla de atribución sostiene el FAIL de alcance de la ronda ${entry.round}: `
+      + verification.violations.map((violation) => violation.path ?? `${violation.kind} (${violation.observed})`).join(", ") };
+  }
+  return { ok: true, remeasured: { paths: measured.paths, foreign: measured.foreign, verification,
+    attribution: measured.decided ? { decided_at: new Date().toISOString(), writers_at: measured.at } : "registrada" } };
+}
+
+/**
+ * ¿Vuelve el ciclo al developer al devolver la ronda? Si la escalación la causó
+ * la ronda devuelta, sí: sin ella el developer conserva presupuesto. Si la causó
+ * otra, se vuelve a decidir su recuperación con el presupuesto devuelto y sin la
+ * ronda devuelta en la historia: reintenta sólo si esa auditoría habría
+ * reintentado. Con vueltas del debugger, el ciclo ya no es del developer.
+ */
+function returnReopensDevelopment(document, returned) {
+  if (document.debug_rounds.length) return { reopen: false };
+  const escalating = [...document.rounds].reverse().find((round) => round.audit);
+  if (!escalating || escalating === returned) return { reopen: true };
+  const audit = escalating.audit;
+  const classification = classifyAudit({ result: audit.result, blocked: audit.result === "BLOCKED", failures: audit.failures ?? [],
+    commands: audit.commands ?? [], verification: audit.scope_verification, pendingScopeFailure: audit.scope_verification?.ok === false,
+    previousAudits: priorAudits(document, escalating).filter((previous) => previous.entry.round < escalating.round),
+    declared: audit.classification?.declared ?? null, mountDeficits: audit.mount_scope_deficits ?? [], runnerDeficits: audit.runner_diagnostics ?? [] });
+  const recovery = recoveryFor(classification, { round: document.round, maxRounds: document.max_rounds,
+    scopeOk: audit.scope_verification?.ok !== false });
+  return { reopen: recovery?.action === "retry", reclassified: { round: escalating.round, class: classification?.class ?? null,
+    recovery: recovery?.route ?? null } };
+}
+
+/**
+ * Devuelve una ronda que gastó un FAIL atribuible al arnés (#84): la ronda queda
+ * anulada (`voided`) con su número, el presupuesto (`max_rounds`) la recupera y,
+ * si el run escaló por ella, el developer recibe una ronda nueva. No marca la
+ * unit superseded ni abre otro run.
+ *
+ * La autoridad es la comprobación del arnés, no un claim: en DEVELOPING la unit
+ * es del developer y nadie más puede reclamarla. Queda registrado quién la pidió,
+ * la auditoría que gastó la ronda, la medida que lo prueba y la evidencia del
+ * auditor si se adjunta.
+ */
+async function returnRound({ project, id, agentId, reason, round, evidence }) {
+  if (!usefulText(agentId, 1)) throw new Error("CODE-RUN-REOPEN-AGENT-REQUIRED: --agent-id de quien pide devolver la ronda");
+  if (!HARNESS_FAULTS.includes(reason)) {
+    throw new Error(`CODE-RUN-REOPEN-CAUSE-UNKNOWN: ${reason ?? "(sin causa)"} no es una causa del arnés que Nilo sepa comprobar; causas: ${HARNESS_FAULTS.join(", ")}`);
+  }
+  if (!Number.isInteger(round) || round < 1) {
+    throw new Error(`CODE-RUN-REOPEN-ROUND-REQUIRED: --round N con la ronda del developer que gastó ${reason}`);
+  }
+  const root = await resolveProject(project);
+  const attached = evidence ? safeRelativePath(evidence, "evidence") : null;
+  const evidenceEntry = attached ? { path: attached, sha256: sha256(await readFile(underRoot(root, attached))) } : null;
+  const document = await mutateRun(project, id, async ({ root: current, document: run, log }) => {
+    const notApplicable = (detail) => new Error(`CODE-RUN-REOPEN-NOT-APPLICABLE: ${detail}; no se escribió nada`);
+    if (!RETURNABLE_STATES.has(run.state)) {
+      throw notApplicable(`el run de ${run.unit_id} está en ${run.state}: una ronda se devuelve mientras el ciclo es del developer `
+        + `(${[...RETURNABLE_STATES].join(", ")})`);
+    }
+    const entry = run.rounds.find((candidateRound) => candidateRound.round === round);
+    if (!entry) throw notApplicable(`${run.unit_id} no tiene ronda ${round} del developer`);
+    if (entry.voided) throw notApplicable(`la ronda ${round} ya se devolvió (${entry.voided.at})`);
+    const verdict = await scopeFalsePositive(current, run, entry);
+    if (!verdict.ok) throw notApplicable(verdict.detail);
+    const at = new Date().toISOString();
+    const from = run.state;
+    entry.voided = { reason, at, agent_id: agentId };
+    const budget = { from: run.max_rounds, to: run.max_rounds + 1 };
+    run.max_rounds = budget.to;
+    const record = { round, reason, agent_id: agentId, at, nilo_version: VERSION,
+      audit: { agent_id: entry.audit.agent_id, recorded_at: entry.audit.recorded_at, failures: (entry.audit.failures ?? []).map((failure) => failure.check) },
+      remeasured: verdict.remeasured, evidence: evidenceEntry, budget };
+    let to = from;
+    if (from === "ESCALATED") {
+      const decision = returnReopensDevelopment(run, entry);
+      if (decision.reclassified) record.reclassified = decision.reclassified;
+      if (decision.reopen) {
+        to = "DEVELOPING";
+        record.escalation = run.escalation;
+        run.escalation = null;
+        run.round += 1;
+        // Ronda nueva, foto nueva, como al reintentar tras un FAIL.
+        run.baseline = dirtyBaseline(current);
+        await freezeReadPriority(current, run, run.unit);
+      }
+    }
+    record.state = { from, to };
+    run.round_returns = [...(run.round_returns ?? []), record];
+    run.transitions.push({ from, to, event: RETURN_ROUND_EVENT, actor: agentId, reason: `${reason}: ronda ${round} devuelta`, nilo_version: VERSION, at });
+    run.state = to;
+    run.updated_at = at;
+    log({ event: RETURN_ROUND_EVENT, agent: "harness", agentId, result: to });
+    return run;
+  });
+  await synchronizeUnitToRun(root, document);
   return document;
 }
 
