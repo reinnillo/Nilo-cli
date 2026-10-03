@@ -240,3 +240,33 @@ test("tools:ensure sin --apply sólo dice el estado, y una herramienta desconoci
   assert.ok(!fake.state.calls.some((call) => /winget|start/.test(call)));
   await assert.rejects(ensureTools({ project: root, tools: ["kubectl"], apply: true }), /TOOLS-UNKNOWN/);
 });
+
+// T2 conectado: `tools:ensure runner` deja Docker listo y el runner del proyecto registrado.
+test("tools:ensure runner asegura Docker y construye y registra la imagen del proyecto", async (t) => {
+  await home(t);
+  const root = await proyectoNilo(t);
+  await writeFile(join(root, "package.json"), JSON.stringify({ engines: { node: "^22.0.0" } }), "utf8");
+  const fake = machine({ cli: true, daemon: true });
+  const builds = [];
+  const run = async (executable, args = [], options) => {
+    if (executable === "docker" && args[0] === "build") { builds.push(args[2]); return { exit_code: 0, stdout: "", stderr: "" }; }
+    if (executable === "docker" && args[0] === "image") return { exit_code: 1, stdout: "", stderr: "No such image" };
+    return fake.run(executable, args, options);
+  };
+  let config = { execution: { runners: {} } };
+  const deps = { ...options("linux", { run }), configure: async ({ image }) => {
+    config = { execution: { runners: { docker: { enabled: true, image: `${image.split(":")[0]}@sha256:${"b".repeat(64)}` } } } };
+    return { runner: { image: config.execution.runners.docker.image } };
+  }, readConfig: async () => structuredClone(config), writeConfig: async (_root, value) => { config = value; } };
+  const result = await ensureTools({ project: root, tools: ["runner"], apply: true, deps });
+  assert.equal(result.status, "ready");
+  assert.equal(result.tools.docker.status, "READY", "el runner necesita Docker primero");
+  assert.deepEqual([result.tools.runner.status, result.tools.runner.rebuilt], ["READY", true]);
+  assert.equal(builds.length, 1);
+  assert.equal(config.execution.runners.docker.provisioned.toolchain.node.major, 22);
+
+  // Sin Docker listo, el runner espera y lo dice.
+  const sinDocker = await ensureTools({ project: root, tools: ["runner"], apply: true, deps: { ...deps, ...options("win32", machine({ elevated: false })) } });
+  assert.deepEqual([sinDocker.status, sinDocker.tools.runner.status], ["pending", "PENDING"]);
+  assert.match(sinDocker.tools.runner.reason, /Docker/);
+});

@@ -488,10 +488,13 @@ Uso:
   nilo flash:list [--open] [--project PATH]
   nilo tools:status
     Que herramientas del arnes hay en esta maquina (Docker: cliente y daemon) y que registro la ultima provision.
-  nilo tools:ensure docker [--apply] [--project PATH]
+  nilo tools:ensure docker|runner [--apply] [--project PATH]
     Deja Docker instalado y en marcha sin interaccion (winget, colima o el script oficial). Lo que el sistema
     reserva al propietario (elevacion, reinicio) queda PENDING y entra como pregunta en el Human-Gate de las
     initiatives que certifican, reteniendo solo su auditoria; con "Instalar ahora", el siguiente intento lo hace.
+    runner asegura Docker y construye la imagen del runner desde la toolchain del proyecto (Node de engines,
+    .nvmrc o el host; gestor por packageManager; Python), la registra con referencia inmutable y la rehace si
+    cambia la toolchain o desaparece la imagen.
   nilo guide [TEMA] [--project PATH]
     Imprime el procedimiento de un momento del ciclo (.Nilo/guides/TEMA.md, o la del paquete si falta).
     next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.

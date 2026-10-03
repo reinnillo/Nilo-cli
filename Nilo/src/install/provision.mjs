@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
+import { configureDockerQualityRunner } from "#execution/execution";
+import { readHarnessConfig } from "#install/install";
 import { ownerHome } from "#governance/owner-profile";
 import { requiresCertification } from "#work/certification-scope";
 import { unitLocations } from "#work/unit-storage";
@@ -248,13 +250,23 @@ async function askOwner(root, record) {
  */
 export async function ensureTools({ project = ".", tools = ["docker"], apply = false, deps = {} } = {}) {
   const root = await resolveProject(project);
+  const unknown = tools.filter((tool) => !["docker", "runner"].includes(tool));
+  if (unknown.length) throw new Error(`TOOLS-UNKNOWN: Nilo no sabe aprovisionar ${unknown.join(", ")}; conoce docker y runner`);
   const result = {};
-  for (const tool of tools) {
-    if (tool !== "docker") throw new Error(`TOOLS-UNKNOWN: Nilo no sabe aprovisionar ${tool}; conoce docker`);
-    if (!apply) { result.docker = { status: "preview", state: await dockerState({ run: deps.run }), provisioning: await readProvisioning("docker") }; continue; }
-    const previous = await readProvisioning("docker");
-    const record = await ensureDocker({ ...deps, allowElevation: deps.allowElevation ?? await ownerAuthorizedInstall(root, previous) });
-    result.docker = record.status === "PENDING" ? { ...record, human_gate: await askOwner(root, record) } : record;
+  if (!apply) {
+    result.docker = { status: "preview", state: await dockerState({ run: deps.run }), provisioning: await readProvisioning("docker") };
+    if (tools.includes("runner")) result.runner = { status: "preview", toolchain: await projectToolchain(root) };
+    return { status: "preview", tools: result };
+  }
+  // El runner necesita Docker: se asegura primero, siempre.
+  const previous = await readProvisioning("docker");
+  const record = await ensureDocker({ ...deps, allowElevation: deps.allowElevation ?? await ownerAuthorizedInstall(root, previous) });
+  result.docker = record.status === "PENDING" ? { ...record, human_gate: await askOwner(root, record) } : record;
+  if (tools.includes("runner")) {
+    result.runner = record.status !== "READY"
+      ? { status: "PENDING", reason: `el runner necesita Docker, que está ${record.status}: ${record.reason ?? "sin daemon"}` }
+      : await ensureRunner(root, { run: deps.run ?? runCommand, configure: deps.configure ?? configureDockerQualityRunner,
+        readConfig: deps.readConfig ?? readHarnessConfig, writeConfig: deps.writeConfig ?? ((target, value) => writeManagedJson(harnessPaths(target).config, value)) });
   }
   return { status: Object.values(result).every((entry) => ["READY", "preview"].includes(entry.status)) ? (apply ? "ready" : "preview") : "pending", tools: result };
 }
