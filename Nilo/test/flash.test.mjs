@@ -219,3 +219,8 @@ test("next conduce el flash abierto paso a paso antes que el resto, y el relevo 
     if (avanzar) await avanzar();
   }
 });
+
+test("un id de flash mal formado dice qué formato espera", async () => {
+  const { showFlash } = await import("#work/flash");
+  await assert.rejects(showFlash({ project: ".", id: "FLASH-1" }), /formato inválido: FLASH-1 \(esperado: FLASH- seguido de al menos 3 dígitos \(FLASH-001\)\)/);
+});

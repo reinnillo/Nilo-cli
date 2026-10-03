@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { assertString, describedPattern, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { git, hashWorkingFile, workingTreePaths } from "#core/git";
@@ -33,7 +33,7 @@ import { pathMatchesPattern } from "#execution/code-unit";
 
 export const FLASH_SCHEMA_VERSION = "1.0.0";
 export const FLASH_STATES = Object.freeze(["INVESTIGATING", "CODING", "READY_TO_DEPLOY", "DEPLOYED", "IN_REVIEW", "APPROVED", "DONE"]);
-const FLASH_ID = /^FLASH-\d{3,}$/;
+const FLASH_ID = describedPattern(/^FLASH-\d{3,}$/, "FLASH- seguido de al menos 3 dígitos (FLASH-001)");
 
 export function flashDirectory(root) {
   return join(harnessPaths(root).work, "flash");
