@@ -1300,10 +1300,10 @@ test("next avisa cuando el claim del auditor vence antes que la aprobación que 
     command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
 
   // Sin runner, una proposal sin aprobar no es una vía: next no pide aprobarla (C1, 5.12.0);
-  // la decisión es del propietario: aislar con Docker o firmar el carril local (O4).
+  // desde 8.0.0 Nilo aprovisiona el runner él mismo (T3).
   const esperando = await nextAction({ project: data.root });
-  assert.equal(esperando.next.command, "nilo owner:key:init --apply");
-  assert.deepEqual(esperando.next.alternatives, ["nilo quality:runner:configure --image REFERENCIA --apply"]);
+  assert.equal(esperando.next.command, "nilo tools:ensure runner --apply");
+  assert.ok(!esperando.next.owner_decision);
 
   await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
   const aprobada = (await nextAction({ project: data.root })).next;
@@ -1831,7 +1831,7 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   // Sin runner no se pide una aprobación que tampoco concedería la ejecución (C1, 5.12.0).
   const sinVentana = await nextAction({ project: data.root });
   assert.equal(sinVentana.active.execution_window.ready, false);
-  assert.match(sinVentana.next.do, /Habilitar el aislamiento/);
+  assert.match(sinVentana.next.do, /Aprovisionar el runner aislado/);
   assert.doesNotMatch(sinVentana.next.command, /execution:plan/);
 
   const claim = JSON.parse(await readFile(join(harnessPaths(data.root).claims, `${documento.unit_id}.json`), "utf8"));
@@ -2164,7 +2164,8 @@ test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; el 
   await soltarAuditor(data, inicial.unit_id);
   // La configuracion se anuncia, no se impone: el debugger puede re-auditar despues.
   const paso = (await nextAction({ project: data.root })).next;
-  assert.equal(paso.command, "nilo execution:doctor");
+  assert.equal(paso.command, "nilo tools:ensure runner --apply");
+  assert.ok(!paso.owner_decision, "la configuración la aprovisiona Nilo");
   assert.match(paso.why, /INFRASTRUCTURE \(configuration\)/);
   assert.match(paso.why, /--role debugger/);
   assert.equal((await openDebuggingTask({ project: data.root, id: inicial.unit_id })).state, "DEBUGGING");
@@ -2848,15 +2849,15 @@ test("sin runner, code:run:audit falla sin haber pedido antes ninguna aprobació
 
   const paso = (await nextAction({ project: data.root })).next;
   assert.doesNotMatch(paso.command, /execution:(plan|approve)/, "sin runner, una aprobación tampoco concedería la ejecución");
-  assert.equal(paso.command, "nilo owner:key:init --apply");
-  assert.equal(paso.terminal, "! nilo owner:key:init --apply");
-  assert.equal(paso.owner_decision, true);
+  assert.equal(paso.command, "nilo tools:ensure runner --apply", "Nilo aprovisiona el runner; no se pregunta a nadie");
+  assert.ok(!paso.owner_decision);
+  assert.match(paso.why, /segundo plano/);
 
   await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
     checkResults: [aprobado()], runner: null }), (error) => {
-    assert.match(error.message, /^CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: la aceptación de CODE-UNIT-DEMO no tiene carril automático/);
+    assert.match(error.message, /^RUNNER-PROVISION-REQUIRED: la aceptación de CODE-UNIT-DEMO necesita el runner aislado/);
     assert.match(error.message, /no hay runner de aislamiento configurado/);
-    assert.match(error.message, /quality:runner:configure/);
+    assert.match(error.message, /`nilo tools:ensure runner --apply`/);
     return true;
   });
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING", "un rechazo no escribe veredicto");

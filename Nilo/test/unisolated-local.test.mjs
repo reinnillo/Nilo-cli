@@ -48,7 +48,7 @@ test("un carril local no aislado exige un grant externo firmado", async (t) => {
   const data = await fixture("cerrado"); t.after(data.cleanup);
   const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
     operation: localOperation(), runner: null, envelope: undefined, authority: undefined, candidate: {} };
-  await assert.rejects(() => authorizeOperation(args), /EXTERNAL-AUTHORITY-REQUIRED/);
+  await assert.rejects(() => authorizeOperation(args), /RUNNER-PROVISION-REQUIRED/);
 });
 
 // `execution:doctor` prometía un carril local degradado que este gate nunca
@@ -59,10 +59,8 @@ test("el rechazo por falta de autoridad explica la causa y las vías soportadas"
   const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
     operation: localOperation(), runner: null, envelope: undefined, authority: undefined, candidate: {} };
   await assert.rejects(() => authorizeOperation(args), (error) => {
-    assert.match(error.message, /EXTERNAL-AUTHORITY-REQUIRED/);
-    assert.match(error.message, /no hay runner de aislamiento configurado/);
-    assert.match(error.message, /quality:runner:configure/);
-    assert.match(error.message, /no expone ninguna flag/);
+    assert.match(error.message, /^RUNNER-PROVISION-REQUIRED: no hay runner de aislamiento configurado/);
+    assert.match(error.message, /`nilo tools:ensure runner --apply`/);
     return true;
   });
 });
@@ -109,7 +107,8 @@ test("execution:doctor declara que sin runner verificable no hay carril degradad
   assert.equal(report.isolation_verified, false);
   assert.equal(report.runner, null);
   const warnings = report.warnings.join("\n");
-  assert.match(warnings, /EXTERNAL-AUTHORITY-REQUIRED/);
+  assert.match(warnings, /RUNNER-PROVISION-REQUIRED/);
+  assert.match(warnings, /nilo tools:ensure runner --apply/);
   assert.match(warnings, /no existe carril degradado/);
   assert.doesNotMatch(warnings, /se ejecuta localmente/);
 });
@@ -211,7 +210,7 @@ test("un runner explícito manda sobre el que el proyecto declara", async (t) =>
     command: "node --version", claimId: data.claim.claim_id, owner: "dev" });
   await assert.rejects(
     () => runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: null }),
-    /EXTERNAL-AUTHORITY-REQUIRED/,
+    /RUNNER-PROVISION-REQUIRED/,
   );
 });
 

@@ -129,13 +129,9 @@ test("la passphrase no existe como opción: ni argumento ni stdin redirigido", a
 
 test("sin Docker y con la firma del propietario, la unit llega a DONE con el recibo local-explicit-unisolated y UNVERIFIED", async (t) => {
   const data = await fixture("firma-hasta-done"); t.after(data.cleanup);
-  // Sin clave ni firma, la decisión del propietario va antes que cualquier aprobación.
-  assert.equal((await nextAction({ project: data.root })).next.command, "nilo owner:key:init --apply");
+  // Desde 8.0.0 next no pide firmar: aprovisiona el runner (T3).
+  assert.equal((await nextAction({ project: data.root })).next.command, "nilo tools:ensure runner --apply");
   await initOwnerKey({ project: data.root, apply: true, askPassphrase: conPassphrase() });
-  const pedir = (await nextAction({ project: data.root })).next;
-  assert.equal(pedir.command, `nilo owner:sign --id ${ID}`);
-  assert.equal(pedir.terminal, `! nilo owner:sign --id ${ID}`);
-  assert.equal(pedir.owner_decision, true);
 
   const firmado = await ownerSign({ project: data.root, id: ID, askPassphrase: conPassphrase() });
   assert.equal(firmado.validations_covered, true, "con el candidato commiteado la firma cubre también sus validaciones");
@@ -267,9 +263,8 @@ test("una firma sobre otro candidato no autoriza, y next pide volver a firmar", 
   await writeFile(join(data.root, "src", "feature.mjs"), "export const normalizar = () => 'otro candidato';\n", "utf8");
   await assert.rejects(autorizar(envelope), /GRANT-CANDIDATE-MISMATCH: .*src\/feature\.mjs/);
   const paso = (await nextAction({ project: data.root })).next;
-  assert.equal(paso.command, `nilo owner:sign --id ${ID}`);
-  assert.match(paso.why, /GRANT-CANDIDATE-MISMATCH/);
-  await assert.rejects(auditar(data), /CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: .*owner:sign/);
+  assert.equal(paso.command, "nilo tools:ensure runner --apply");
+  await assert.rejects(auditar(data), /RUNNER-PROVISION-REQUIRED: .*nilo tools:ensure runner --apply/);
 });
 
 test("sin aislamiento, una unit high sólo cierra con la limitación aceptada antes de auditar", async (t) => {

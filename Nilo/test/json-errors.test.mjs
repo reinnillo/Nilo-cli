@@ -75,16 +75,17 @@ test("un conflicto de claim sale con código 4, en JSON y en texto", async (t) =
   assert.equal(JSON.parse(porEntorno.stderr).error.code, "CLAIM-CONFLICT");
 });
 
-test("EXTERNAL-AUTHORITY-REQUIRED sale como gate, con el comando que lo arregla", async (t) => {
+// T3 (8.0.0): sin runner no hay a quién pedir permiso: es infraestructura que Nilo aprovisiona.
+test("RUNNER-PROVISION-REQUIRED sale como infraestructura, con el comando que lo arregla", async (t) => {
   const data = await fixture("autoridad"); t.after(data.cleanup);
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-ERR", owner: "dev", role: "developer", ttlSeconds: 300 });
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-ERR", command: "node --version",
     claimId: claim.claim_id, owner: "dev" });
   const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño", apply: true });
   const { status, error } = data.json(["execution:run", "--proposal", proposal.path, "--approval", approval.path, "--apply"]);
-  assert.equal(status, EXIT_CODES.gate);
-  assert.equal(error.code, "EXTERNAL-AUTHORITY-REQUIRED");
-  assert.equal(error.fix, "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply");
+  assert.equal(status, EXIT_CODES.infrastructure);
+  assert.equal(error.code, "RUNNER-PROVISION-REQUIRED");
+  assert.equal(error.fix, "nilo tools:ensure runner --apply");
 });
 
 test("DELEGATION-BLOCKED trae el session:start que reabre la sesión cuando el proveedor tiene lanzador", async (t) => {

@@ -333,13 +333,13 @@ test("la imagen pineada ausente nombra la imagen y la salida de recuperación (#
   assert.ok(error.message.includes(image));
   const described = describeCliError(error, ["code:run:audit"]);
   assert.equal(described.code, "DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE");
-  assert.equal(described.fix, "nilo quality:runner:repair --apply");
+  assert.equal(described.fix, "nilo tools:ensure runner --apply");
 
   const local = structuredClone(config);
   local.execution.runners.docker.image = `sha256:${digest}`;
   const built = await createDockerQualityRunner(local, { invoke: missing }).run(operation, "C:/workspace/project").catch((caught) => caught);
   assert.match(built.message, /^DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: /);
-  assert.match(built.message, /quality:runner:configure/);
+  assert.match(built.message, /nilo tools:ensure runner --apply/, "Nilo rehace la imagen del proyecto desde su toolchain");
   assert.doesNotMatch(built.message, /quality:runner:repair/);
 });
 
@@ -975,7 +975,7 @@ test("la imagen ausente de un ámbito nombra su salida y repair --path la recupe
   const error = await createDockerQualityRunner(runnerConfigForUnit(scoped, ["rrhh-service/app/router.py"]), { invoke: missing })
     .run(operation, "C:/workspace/project").catch((caught) => caught);
   assert.match(error.message, /^DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: la imagen python@sha256:b+ del runner para rrhh-service /);
-  assert.equal(describeCliError(error, ["code:run:audit"]).fix, "nilo quality:runner:repair --path rrhh-service --apply");
+  assert.equal(describeCliError(error, ["code:run:audit"]).fix, "nilo tools:ensure runner --apply");
 
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-repair-"));
   t.after(() => rm(root, { recursive: true, force: true }));

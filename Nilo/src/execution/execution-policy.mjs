@@ -81,11 +81,9 @@ function grantOrExplainedRefusal(envelope, authority, kind, runner) {
     const cause = runner
       ? `el runner ${runner.name ?? "configurado"} no acredita: ${missing.join(", ")}`
       : "no hay runner de aislamiento configurado en este proyecto";
-    throw new Error(`EXTERNAL-AUTHORITY-REQUIRED: ${cause}. Una ejecución local sólo se certifica por dos vías: `
-      + "configurar un runner verificable con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply` "
-      + "(exige Docker y una imagen fijada por digest), o un broker externo que provea la clave pública de autoridad. "
-      + "La CLI no expone ninguna flag para suministrar esa clave; la única autoridad local es la firma del propietario "
-      + "con su passphrase (`nilo owner:sign --id UNIT`), que autoriza sin aislar y deja la ejecución UNVERIFIED.");
+    // Desde 8.0.0 la salida no es de nadie más: Nilo aprovisiona el runner (T3).
+    throw new Error(`RUNNER-PROVISION-REQUIRED: ${cause}. Una ejecución local se certifica en el runner aislado: `
+      + "`nilo tools:ensure runner --apply` instala Docker si falta y construye y registra la imagen desde la toolchain del proyecto.");
   }
 }
 

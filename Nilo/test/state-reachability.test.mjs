@@ -153,6 +153,8 @@ async function seguirNext(root, label, maxSteps = 40) {
     const payload = await nextAction({ project: root });
     if (payload.blockers.some((entry) => entry.code === "NO-PATH-TO-DONE")) return concluir("NO-PATH-TO-DONE", { next: payload.next });
     if (payload.next.owner_decision) return concluir("OWNER-DECISION", { next: payload.next });
+    // Aprovisionar el runner instala Docker de verdad: aquí es un desenlace, no un paso que se simule (T3).
+    if (/^nilo tools:ensure /.test(payload.next.command)) return concluir("PROVISION", { next: payload.next });
     const current = await firma(root, item, payload);
     if (DEMOSTRADO.has(current)) return concluir(DEMOSTRADO.get(current), { via: current });
     firmas.push(current);
@@ -197,7 +199,8 @@ const COMBINACIONES = [
   ["code COMPLETED/debug-complete REPEATED_FAILURE con claim de orchestrator vencido (#41)", "DONE", async (root) => {
     await completadoPorDebugger(root); await reclamar(root, "orchestrator"); await vencer(root); }],
   ["code COMPLETED/debug-complete INFRASTRUCTURE sin claim y sin recibo", "DONE", completadoPorInfraestructura],
-  ["code ESCALATED/INFRASTRUCTURE sin claim", "OWNER-DECISION", async (root) => {
+  // T3 (8.0.0): la configuración que falta la aprovisiona Nilo, no la decide el propietario.
+  ["code ESCALATED/INFRASTRUCTURE sin claim", "PROVISION", async (root) => {
     await entregar(root); await auditar(root, { result: "PASS", stderr: "ECONNREFUSED: runner no disponible" }); await soltar(root); }],
   // F1 (8.0.0): repetir el ciclo o enmendar lo deciden orchestrator y planner; el flujo sigue solo.
   ["code FAILED por el debugger", "DONE", async (root) => {

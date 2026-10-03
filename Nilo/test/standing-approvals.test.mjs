@@ -95,7 +95,7 @@ test("una operación que no encaja pide aprobación como hoy", async (t) => {
   // Sin aprobación, el lease no concede la red: ni el carril efímero entra.
   const sinAprobar = await data.proposal("node --help");
   await assert.rejects(runExecutionProposal({ project: data.root, proposal: sinAprobar.path, apply: true, runnerOptions: data.runnerOptions }),
-    /EXTERNAL-AUTHORITY-REQUIRED/);
+    /RUNNER-PROVISION-REQUIRED/);
 
   // Una unit de riesgo mayor que el de la regla tampoco encaja.
   const alto = await fixture("riesgo-alto", { risk: "high" }); t.after(alto.cleanup);

@@ -80,9 +80,11 @@ test("next anuncia el bloqueo de aislamiento de una unit de riesgo alto", async 
   const data = await fixture("aislamiento", { risk: "high" }); t.after(data.cleanup);
   const report = await nextAction({ project: data.root });
   assert.equal(report.isolation_verified, false);
-  const blocker = report.blockers.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
-  assert.match(blocker.detail, /EXTERNAL-AUTHORITY-REQUIRED/);
-  assert.match(blocker.command, /quality:runner:configure/);
+  // T3 (8.0.0): la falta de runner la resuelve Nilo aprovisionándolo, no el propietario.
+  const blocker = report.blockers.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
+  assert.match(blocker.detail, /Nilo lo instala y lo construye/);
+  assert.equal(blocker.command, "nilo tools:ensure runner --apply");
+  assert.equal(blocker.owner_decision, undefined);
 });
 
 // `code:run:audit` exige el runner aislado a toda unit de código, sea cual sea su
@@ -91,25 +93,25 @@ test("next anuncia el bloqueo de aislamiento de una unit de código de riesgo me
   const data = await fixture("aislamiento-codigo", { risk: "medium", code: true }); t.after(data.cleanup);
   const report = await nextAction({ project: data.root });
   assert.equal(report.isolation_verified, false);
-  const blocker = report.blockers.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
-  assert.ok(blocker, "una unit kind=code medium sin runner debe bloquear");
-  assert.equal(blocker.owner_decision, true);
-  assert.match(blocker.command, /quality:runner:configure/);
+  const blocker = report.blockers.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
+  assert.ok(blocker, "una unit kind=code medium sin runner lo anuncia");
+  assert.equal(blocker.owner_decision, undefined);
+  assert.equal(blocker.command, "nilo tools:ensure runner --apply");
 });
 
 test("quality:doctor lista la decisión de aislamiento de una unit de código de riesgo medio", async (t) => {
   const data = await fixture("doctor-codigo", { risk: "medium", code: true }); t.after(data.cleanup);
   const report = await qualityDoctor(data.root);
   assert.equal(report.isolation_verified, false);
-  assert.match(report.warnings.join(" | "), /EXECUTION-ISOLATION-REQUIRED/);
-  const decision = report.decisions.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
+  assert.match(report.warnings.join(" | "), /RUNNER-PROVISION-REQUIRED/);
+  const decision = report.decisions.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
   assert.deepEqual(decision.unit_ids, ["UNIT-NEXT"]);
 });
 
 test("next no bloquea por aislamiento una unit general de riesgo medio", async (t) => {
   const data = await fixture("sin-aislamiento", { risk: "medium" }); t.after(data.cleanup);
   const report = await nextAction({ project: data.root });
-  assert.equal(report.blockers.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED"), undefined);
+  assert.equal(report.blockers.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED"), undefined);
 });
 
 // Un claim vencido deja de existir para el harness: no se renueva, se vuelve a

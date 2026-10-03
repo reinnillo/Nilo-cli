@@ -1187,14 +1187,10 @@ function isInfrastructureOrBindingFailure(failures, commands) {
  * que nadie haya pedido una aprobación que tampoco iba a servir.
  */
 function unitPolicyRefusal(error, workItemId) {
-  const cause = String(error.message).replace(/^EXTERNAL-AUTHORITY-REQUIRED: /, "").split(". Una ejecución local")[0];
-  return new Error(`CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: la aceptación de ${workItemId} no tiene carril automático (${cause}). `
-    + "Con un runner que aísle red, credenciales y workspace, code:run:audit la ejecuta sin proposal ni aprobación: "
-    + "habilítalo con `nilo quality:runner:configure --image REFERENCIA --apply` (comprueba antes `nilo execution:doctor`). "
-    + `Sin Docker, el propietario puede firmar el carril local sin aislamiento de este candidato con \`! nilo owner:sign --id ${workItemId}\` `
-    + "(passphrase por terminal; lo que corra queda UNVERIFIED). "
-    + "La vía con `nilo execution:plan` + `nilo execution:approve` y --proposal/--execution-approval sigue existiendo, "
-    + "pero sin runner verificable tampoco concede la ejecución.");
+  const cause = String(error.message).replace(/^RUNNER-PROVISION-REQUIRED: /, "").split(". Una ejecución local")[0];
+  return new Error(`RUNNER-PROVISION-REQUIRED: la aceptación de ${workItemId} necesita el runner aislado (${cause}). `
+    + "Nilo lo aprovisiona sin preguntar a nadie: `nilo tools:ensure runner --apply` instala Docker si falta y construye la imagen "
+    + "desde la toolchain del proyecto; después repite la auditoría. Una proposal y una aprobación tampoco concederían la ejecución.");
 }
 
 async function runAcceptanceCommand({ root, workItemId, unit, runCommand, proposal, approval, claimId, owner, runner, runnerOptions }) {
@@ -1211,7 +1207,7 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
       run = await runUnitLocalOperation({ project: root, workItemId, command: unit.acceptance.test_command,
         claimId, owner, runner, runnerOptions });
     } catch (error) {
-      if (/^EXTERNAL-AUTHORITY-REQUIRED/.test(error.message)) throw unitPolicyRefusal(error, workItemId);
+      if (/^RUNNER-PROVISION-REQUIRED/.test(error.message)) throw unitPolicyRefusal(error, workItemId);
       throw error;
     }
     result = run.result;

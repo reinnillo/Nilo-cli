@@ -656,12 +656,10 @@ async function prepareEphemeral(workspaceRoot, runner, remove = rm) {
  */
 function pinnedImageUnavailable(image, scope) {
   // La imagen de un ámbito (#54) se recupera nombrando ese ámbito.
-  const path = scope ? ` --path ${scope}` : "";
-  const recovery = image.includes("@")
-    ? "El propietario la vuelve a descargar, la misma referencia y sin tocar la configuración, con "
-      + `\`nilo quality:runner:repair${path} --apply\`; después repite este comando.`
-    : "Es el image id de un build local: el propietario la reconstruye y la registra con "
-      + `\`nilo quality:runner:configure --image NOMBRE:TAG${path} --apply\`; después repite este comando.`;
+  // Desde 8.0.0 Nilo la recupera solo (T3): rehace la del proyecto desde su
+  // toolchain y vuelve a descargar la referencia pineada de un ámbito.
+  const recovery = `Nilo la recupera sin tocar lo registrado con \`nilo tools:ensure runner --apply\`${scope ? ` (también la de ${scope})` : ""}; `
+    + "después repite este comando.";
   return new Error(`DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE: la imagen ${image} del runner${scope ? ` para ${scope}` : ""} no está en este host `
     + `(p. ej. tras un \`docker image prune\`). No es un fallo del candidato. ${recovery}`);
 }
@@ -1506,10 +1504,9 @@ export async function executionDoctor(project = ".") {
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (isolated) warnings.push(`runner ${runner.name} acredita aislamiento; las ejecuciones locales deny/loopback se certifican sin autoridad externa`);
   else {
-    warnings.push("sin runner verificable, execution:run de clase local termina en EXTERNAL-AUTHORITY-REQUIRED: "
+    warnings.push("sin runner verificable, execution:run de clase local termina en RUNNER-PROVISION-REQUIRED: "
       + "no existe carril degradado que ejecute igual y declare network_enforced=false. "
-      + "Configura el aislamiento con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply` "
-      + "o provee un broker externo de autoridad.");
+      + "Nilo lo aprovisiona con `nilo tools:ensure runner --apply`.");
   }
   for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}${deficit.detail ? ` (${deficit.detail})` : ""}`);
   return { ok: errors.length === 0, mode: "approval-required", isolation_verified: isolated,

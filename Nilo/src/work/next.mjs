@@ -255,9 +255,8 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
   if (recovery.gate === "configuration" && !(live && claim.role === "debugger")) {
     return { do: "Resolver la configuración o la autoridad de ejecución antes de volver a auditar",
       // El diagnóstico del runner ya sabe qué configurar (#44, #45).
-      command: recovery.commands?.[0] ?? "nilo execution:doctor",
-      why: `${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger`,
-      owner_decision: true };
+      command: recovery.commands?.[0] ?? RUNNER_PROVISION,
+      why: `${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger` };
   }
   return null;
 }
@@ -299,6 +298,9 @@ async function qualityGapFor(root, item) {
     detail: `El Quality Plan no es ejecutable: falta ${missing.join(", ")}; el comando lo propone el architect y lo registra el orchestrator.`,
     command: step.command } };
 }
+
+/** Lo que aprovisiona el runner (T3, 8.0.0): Docker y la imagen, sin preguntar a nadie. */
+const RUNNER_PROVISION = "nilo tools:ensure runner --apply";
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
 function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null,
@@ -347,24 +349,13 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
           why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el grant ${signature.grant_id} del propietario cubre este candidato; `
             + "lo que corra queda network_enforced: false y UNVERIFIED en el recibo" };
       }
-      // Sin runner verificable ni firma, planificar y aprobar tampoco concede la
-      // ejecución: se pedía la aprobación y después se chocaba. La decisión es
-      // del propietario y va antes que cualquier otra aprobación.
-      const configure = "nilo quality:runner:configure --image REFERENCIA --apply";
-      if (!signature?.key) {
-        return { do: "Habilitar el aislamiento o que el propietario cree su clave de firma: sin runner verificable la aceptación no se puede ejecutar",
-          command: "nilo owner:key:init --apply", terminal: "! nilo owner:key:init --apply", alternatives: [configure],
-          why: "este proyecto no tiene runner que aísle red, credenciales y workspace. El propietario elige: habilitar Docker "
-            + `(${configure}) o crear una vez su clave (passphrase por terminal) y firmar este candidato con nilo owner:sign --id ${unitId}, `
-            + "que autoriza sin aislar y deja la ejecución UNVERIFIED. No se pide ninguna aprobación antes porque no concedería la ejecución",
-          owner_decision: true };
-      }
-      return { do: "Habilitar el aislamiento o que el propietario firme el carril local de este candidato",
-        command: `nilo owner:sign --id ${unitId}`, terminal: `! nilo owner:sign --id ${unitId}`, alternatives: [configure],
-        why: `sin runner que aísle red, credenciales y workspace, la aceptación sólo corre bajo la firma del propietario (passphrase por terminal)`
-          + (signature.reason && signature.reason !== "sin grants para esta unit" ? `; la firma que había no sirve: ${signature.reason}` : "")
-          + "; lo que corra queda network_enforced: false y UNVERIFIED. No se pide ninguna aprobación antes porque no concedería la ejecución",
-        owner_decision: true };
+      // Sin runner, planificar y aprobar tampoco concede la ejecución. Desde
+      // 8.0.0 no se pregunta a nadie: Nilo instala Docker y construye la imagen
+      // del runner desde la toolchain del proyecto (T3).
+      return { do: "Aprovisionar el runner aislado antes de auditar", command: RUNNER_PROVISION,
+        why: "este proyecto no tiene runner que aísle red, credenciales y workspace: Nilo lo instala y lo construye (puede tardar "
+          + "minutos: lánzalo en segundo plano). Lo que el sistema reserve al propietario entra en el Human-Gate y sólo retiene "
+          + "la auditoría. No se pide ninguna aprobación antes porque no concedería la ejecución" };
     }
     if (execution.binding?.claim_id !== claim.claim_id || execution.binding?.owner !== claim.owner || execution.binding?.role !== claim.role) {
       return { do: "Pedir al mismo humano que aprobó reatar la aprobación al claim vigente equivalente",
@@ -879,9 +870,9 @@ async function blockersFor(root, audited) {
   const runner = await configuredQualityRunner(root).catch(() => null);
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (!isolated && audited.length) {
-    blockers.push({ code: "EXECUTION-ISOLATION-REQUIRED",
-      detail: `${audited.length} unit(s) que exigen certificación no podrán certificarse aisladas: sin runner de aislamiento, code:run:audit termina en EXTERNAL-AUTHORITY-REQUIRED salvo bajo la firma del propietario (nilo owner:sign), que deja la ejecución UNVERIFIED`,
-      command: "nilo quality:runner:configure --image REFERENCIA --apply", owner_decision: true });
+    blockers.push({ code: "RUNNER-PROVISION-REQUIRED",
+      detail: `${audited.length} unit(s) que exigen certificación necesitan el runner aislado y este proyecto no lo tiene: Nilo lo instala y lo construye desde la toolchain del proyecto`,
+      command: RUNNER_PROVISION });
   }
   if (!(await exists(harnessPaths(root).config))) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
@@ -1035,11 +1026,11 @@ async function humanGateHolds(root, items, initiativeOf) {
  * pide un hueco de calidad.
  */
 const BLOCKER_GUIDES = Object.freeze({ "QUALITY-VALIDATION-REQUIRED": "quality-gap",
-  "EXECUTION-ISOLATION-REQUIRED": "no-isolation", "NO-PATH-TO-DONE": "harness-feedback" });
+  "RUNNER-PROVISION-REQUIRED": "provisioning", "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
   [/^nilo (?:code:run:audit|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
-  [/^nilo (?:owner:sign|quality:runner:(?:configure|repair))\b/, "no-isolation"],
+  [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
   [/^nilo delegation:add\b/, "delegation-launch"],

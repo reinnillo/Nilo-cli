@@ -52,7 +52,7 @@ import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKno
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
-import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, rebindExecutionApproval, repairDockerQualityRunner, runExecutionProposal } from "#execution/execution";
+import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, rebindExecutionApproval, runExecutionProposal } from "#execution/execution";
 import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "#agents/connectors";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
@@ -321,12 +321,6 @@ Uso:
      directorio y conserva la del proyecto: una unit cuyo write_set cae entero
      bajo RUTA corre en ella (gana el ámbito más largo); las demás, en la del
      proyecto. Sirve a un monorepo con dos toolchains, p. ej. Node y Python)
-  nilo quality:runner:repair [--path RUTA] [--project PATH] [--apply]
-    (la imagen pineada desapareció del host, p. ej. tras un docker image prune:
-     descarga la MISMA referencia REPO@sha256:DIGEST ya registrada, sin tocar la
-     configuración; sin --apply muestra el docker pull. Con --path, la imagen de
-     ese ámbito. Un image id de build local no se descarga: se reconstruye y se
-     registra con configure)
   nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
     --apply
   nilo quality:validation:list [--project PATH]
@@ -573,6 +567,7 @@ const RETIRED = Object.freeze({
   "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
   "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
+  "quality:runner:repair": "Nilo recupera solo la imagen del runner (la del proyecto y las de cada ámbito): nilo tools:ensure runner --apply",
 });
 
 function retired(name) {
@@ -1466,7 +1461,6 @@ export async function runCli(args) {
   }
 
   if (command === "quality:runner:configure") { printJson(await configureDockerQualityRunner(options)); return; }
-  if (command === "quality:runner:repair") { printJson(await repairDockerQualityRunner(options)); return; }
 
   if (command === "quality:approve") { printJson(await approveQualityExecution(options)); return; }
 

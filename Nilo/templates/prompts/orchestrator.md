@@ -28,6 +28,6 @@
   múltiple; registra lo que devuelva con `nilo human-gate:answer` y sigue solo. Una pregunta sin responder
   sólo retiene lo que afecta: trabaja el resto, sin repetirla.
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`).
-- Una validación que falta no la escribes tú (guía `quality-gap`); sin aislamiento demostrable, la decisión
-  va al principio (guía `no-isolation`); dónde guardar lo aprendido, guía `knowledge-placement`; un fallo del
+- Una validación que falta no la escribes tú (guía `quality-gap`); sin runner aislado, Nilo lo aprovisiona
+  (guía `provisioning`); dónde guardar lo aprendido, guía `knowledge-placement`; un fallo del
   propio arnés se reporta con `harness:feedback`, que abre el issue en el tracker de Nilo (guía `harness-feedback`).

@@ -108,11 +108,12 @@ test("quality:doctor anuncia el bloqueo de aislamiento que aparecerá al certifi
   const report = await qualityDoctor(data.root);
   assert.equal(report.isolation_verified, false);
   assert.equal(report.runner, null);
-  assert.match(report.warnings.join("\n"), /EXECUTION-ISOLATION-REQUIRED/);
-  const decision = report.decisions.find((entry) => entry.code === "EXECUTION-ISOLATION-REQUIRED");
+  assert.match(report.warnings.join("\n"), /RUNNER-PROVISION-REQUIRED/);
+  const decision = report.decisions.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
   assert.deepEqual(decision.unit_ids, ["WORK-001"]);
-  assert.match(decision.impact, /EXTERNAL-AUTHORITY-REQUIRED/);
-  assert.match(decision.recommendation, /quality:runner:configure/);
+  assert.equal(decision.actor, "orchestrator");
+  assert.match(decision.impact, /RUNNER-PROVISION-REQUIRED/);
+  assert.match(decision.recommendation, /nilo tools:ensure runner --apply/);
 });
 
 async function freePort() {

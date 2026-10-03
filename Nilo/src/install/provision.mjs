@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
-import { configureDockerQualityRunner } from "#execution/execution";
+import { configureDockerQualityRunner, repairDockerQualityRunner } from "#execution/execution";
 import { readHarnessConfig } from "#install/install";
 import { ownerHome } from "#governance/owner-profile";
 import { requiresCertification } from "#work/certification-scope";
@@ -330,7 +330,23 @@ const projectSlug = (root) => basename(root).toLowerCase().replace(/[^a-z0-9]+/g
  * misma huella no se rehace; una huella distinta (otra versión de Node, otro
  * gestor) o una imagen borrada, sí. Sustituye a `quality:runner:repair`.
  */
-export async function ensureRunner(root, { run = runCommand, invoke = run, configure, readConfig, writeConfig } = {}) {
+/**
+ * Las imágenes por ámbito (#54) las registra el architect, no Nilo: si una
+ * pineada desapareció del host se vuelve a descargar la misma referencia
+ * (lo que hacía `quality:runner:repair`); una que no se puede descargar se dice.
+ */
+async function restoreScoped(root, docker, { invoke, repair }) {
+  const scoped = docker?.scoped_images ?? [];
+  if (!scoped.length) return {};
+  const results = [];
+  for (const entry of scoped) {
+    try { results.push({ path: entry.path, ...(await repair({ project: root, paths: [entry.path], apply: true, invoke })) }); }
+    catch (error) { results.push({ path: entry.path, status: "FAILED", reason: error.message }); }
+  }
+  return { scoped: results };
+}
+
+export async function ensureRunner(root, { run = runCommand, invoke = run, configure, readConfig, writeConfig, repair = repairDockerQualityRunner } = {}) {
   const toolchain = await projectToolchain(root);
   const dockerfile = runnerDockerfile(toolchain);
   const fingerprint = sha256(dockerfile).slice(0, 12);
@@ -339,7 +355,7 @@ export async function ensureRunner(root, { run = runCommand, invoke = run, confi
   const current = config?.execution?.runners?.docker;
   const imagePresent = current?.image ? (await run("docker", ["image", "inspect", "--format", "{{.Id}}", current.image], { timeoutMs: 30_000 })).exit_code === 0 : false;
   if (current?.enabled && current.provisioned?.fingerprint === fingerprint && imagePresent) {
-    return { status: "READY", image: current.image, fingerprint, rebuilt: false, toolchain };
+    return { status: "READY", image: current.image, fingerprint, rebuilt: false, toolchain, ...await restoreScoped(root, current, { invoke, repair }) };
   }
   const directory = join(root, ".Nilo", "runtime", "runner");
   await mkdir(directory, { recursive: true });
@@ -353,5 +369,5 @@ export async function ensureRunner(root, { run = runCommand, invoke = run, confi
   next.execution.runners.docker.provisioned = { fingerprint, tag, dockerfile: ".Nilo/runtime/runner/Dockerfile", toolchain, built_at: new Date().toISOString() };
   await writeConfig(root, next);
   return { status: "READY", image: configured.runner.image, fingerprint, rebuilt: true, toolchain,
-    ...(configured.warnings ? { warnings: configured.warnings } : {}) };
+    ...(configured.warnings ? { warnings: configured.warnings } : {}), ...await restoreScoped(root, next.execution.runners.docker, { invoke, repair }) };
 }

@@ -12,24 +12,23 @@ import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
  *
  * Antes sólo miraba las validaciones V2, así que una unit con validaciones
  * configuradas salía `ok` y moría después en `code:run:audit` con
- * `EXTERNAL-AUTHORITY-REQUIRED`: dos gates distintos, un solo diagnóstico.
+ * un gate distinto del que anunciaba: dos gates, un solo diagnóstico.
  */
 function runnerDecision(units) {
   return {
-    code: "EXECUTION-ISOLATION-REQUIRED",
+    code: "RUNNER-PROVISION-REQUIRED",
     actor: "orchestrator",
     // El bloqueo es del proyecto, no de una unit: alcanza a todas las auditadas.
     unit_id: null,
     unit_ids: units.map((item) => item.id),
-    decision: "Habilitar un runner de aislamiento verificable, o bajar el riesgo de estas unidades.",
-    impact: "Sin él, `nilo code:run:audit` no podrá ejecutar el comando de aceptación y devolverá EXTERNAL-AUTHORITY-REQUIRED al certificar.",
-    recommendation: "Registrar una imagen fijada por digest con `nilo quality:runner:configure --image REPO@sha256:DIGEST --apply`; exige Docker instalado y la imagen ya construida localmente.",
+    decision: "Aprovisionar el runner aislado antes de que estas unidades lleguen a la auditoría.",
+    impact: "Sin él, `nilo code:run:audit` no puede ejecutar la aceptación y devuelve RUNNER-PROVISION-REQUIRED al certificar.",
+    recommendation: "Ejecutar `nilo tools:ensure runner --apply` (en segundo plano): instala Docker si falta y construye y registra la imagen desde la toolchain del proyecto.",
     options: [
-      "Configurar el runner Docker: habilita el veredicto PASS/FAIL real.",
-      "Conectar un broker externo de autoridad: única alternativa soportada; la CLI no acepta la clave por flag.",
+      "Aprovisionar el runner ahora: la auditoría ya lo encuentra listo.",
       "Corregir el riesgo si fue clasificado por encima de su impacto real: cambia los gates aplicables.",
     ],
-    if_undecided: "Las unidades avanzan hasta la auditoría y se bloquean ahí, después del trabajo, no antes.",
+    if_undecided: "Las unidades avanzan hasta la auditoría y se aprovisiona ahí, después del trabajo.",
   };
 }
 
@@ -90,7 +89,7 @@ export async function qualityDoctor(project = ".") {
   const isolationVerified = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (!isolationVerified && audited.length) {
     decisions.push(runnerDecision(audited));
-    warnings.push(`EXECUTION-ISOLATION-REQUIRED: ${audited.length} unit(s) que exigen certificación no podrán certificarse; `
+    warnings.push(`RUNNER-PROVISION-REQUIRED: ${audited.length} unit(s) que exigen certificación necesitan el runner aislado; `
       + (runner ? `el runner ${runner.name} no acredita aislamiento completo` : "no hay runner de aislamiento configurado"));
   }
   return { schema_version: "1.6.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
