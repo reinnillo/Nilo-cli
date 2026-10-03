@@ -6,7 +6,8 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { candidateScopePaths, foreignDeliveries, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { candidateScopePaths, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { foreignDeliveries } from "#work/foreign-work";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
