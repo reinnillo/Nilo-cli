@@ -35,7 +35,7 @@ import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
 import { ensureTools, toolsStatus } from "#install/provision";
-import { briefFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash } from "#work/flash";
+import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -475,6 +475,15 @@ Uso:
   nilo flash:deploy --id FLASH-NNN --agent-id ID --apply [--project PATH]
     El orchestrator ejecuta el comando de despliegue del brief, sin commit ni push. Si el arbol cambio tras la
     prueba (FLASH-TREE-CHANGED) no despliega y vuelve a codearse.
+  nilo flash:verify --id FLASH-NNN --agent-id ID --verdict OK|ISSUES --notes TEXT [--project PATH]
+    El architect verifica lo desplegado. Con OK crea la unit de revision (initiative revisiones-flash, asignada
+    al auditor) y el flash pasa a IN_REVIEW; con ISSUES abre otra ronda de codigo.
+  nilo flash:audit --id FLASH-NNN --agent-id ID --verdict PASS|FAIL --notes TEXT [--project PATH]
+    El auditor, que no codeo ninguna ronda, juzga el cambio. Con FAIL vuelve al developer y, tras redesplegar,
+    directamente al auditor.
+  nilo flash:commit --id FLASH-NNN --agent-id ID --apply [--project PATH]
+    Con el PASS, commitea solo lo que se probo y desplego, lo pushea y cierra la unit de revision. Sin push
+    sigue APPROVED y repetirlo solo reintenta el push.
   nilo flash:show --id FLASH-NNN [--project PATH]
   nilo flash:list [--open] [--project PATH]
   nilo tools:status
@@ -637,6 +646,7 @@ function parseArgs(args) {
     else if (arg === "--requested-by") options.requestedBy = args[++index];
     else if (arg === "--instruction") options.instruction = args[++index];
     else if (arg === "--deploy") options.deploy = args[++index];
+    else if (arg === "--notes") options.notes = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
@@ -1735,6 +1745,15 @@ export async function runCli(args) {
   }
   if (command === "flash:deploy") {
     printJson(await deployFlash({ project: options.project, id: options.id, agentId: options.agentId, apply: Boolean(options.apply) }));
+    return;
+  }
+  if (command === "flash:verify" || command === "flash:audit") {
+    const review = command === "flash:verify" ? verifyFlash : auditFlash;
+    printJson(await review({ project: options.project, id: options.id, agentId: options.agentId, verdict: options.verdict, notes: options.notes }));
+    return;
+  }
+  if (command === "flash:commit") {
+    printJson(await commitFlash({ project: options.project, id: options.id, agentId: options.agentId, apply: Boolean(options.apply) }));
     return;
   }
   if (command === "flash:show") { printJson(await showFlash({ project: options.project, id: options.id })); return; }

@@ -4,7 +4,10 @@ import { join, relative } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
-import { hashWorkingFile, workingTreePaths } from "#core/git";
+import { git, hashWorkingFile, workingTreePaths } from "#core/git";
+import { createWorkItem, updateWorkItem } from "#work/work-items";
+import { readInitiativeTree } from "#work/unit-placement";
+import { TREE_LIMITS } from "#work/phase-kinds";
 import { pathMatchesPattern } from "#execution/code-unit";
 
 /**
@@ -63,6 +66,12 @@ export function renderFlashDocument(flash) {
   if (flash.brief) {
     lines.push("## Investigación e indicación al developer", "", `Por ${flash.brief.agent_id}, ${flash.brief.at}.`, "", flash.brief.instruction, "",
       "Rutas:", bullets(flash.brief.paths), "", `Prueba específica: \`${flash.brief.test}\``, "", `Despliegue: \`${flash.brief.deploy}\``, "");
+    // Se despliega desde el árbol de trabajo: lo que ya estaba sin commitear viaja con el flash, y se dice.
+    const foreign = Object.keys(flash.baseline ?? {});
+    if (foreign.length) {
+      lines.push("Cambios ajenos que ya estaban sin commitear al empezar y viajan en el despliegue (no entran en su commit):",
+        bullets(foreign), "");
+    }
   }
   for (const round of flash.rounds ?? []) {
     lines.push(`## Ronda ${round.n}`, "", `Abierta ${round.opened_at}: ${round.reason}`, "");
@@ -272,4 +281,134 @@ export async function deployFlash({ project = ".", id, agentId, apply = false } 
 /** Las rutas que un flash abre al write-gate: las de su brief, mientras se codea. */
 export function flashWritable(flash, path) {
   return flash?.status === "CODING" && Boolean(flash.brief) && covered(path, flash.brief.paths);
+}
+
+export const REVIEW_INITIATIVE = "revisiones-flash";
+
+/**
+ * Dónde va la unit de revisión: un bloque por flash en la initiative de
+ * revisiones, en una fase de verificación, abriendo sesión o fase cuando la
+ * actual llega a su tope (`TREE_LIMITS`).
+ */
+async function reviewPlacement(root, flash) {
+  const newPhase = { phaseTitle: "Revisiones flash", phaseKind: "verificacion",
+    phaseDeliverable: "Cada cambio flash revisado, auditado y commiteado", phaseExitCriteria: "Ninguna unit de revisión flash abierta" };
+  const newSession = { sessionTitle: "Cambios desplegados en flash", sessionGoal: "Auditar y commitear lo que se desplegó con urgencia" };
+  const newBlock = { blockTitle: `Revisión de ${flash.id}`, blockScope: flash.brief.paths };
+  const tree = (await readInitiativeTree(root, REVIEW_INITIATIVE))?.tree;
+  const phase = [...(tree?.phases ?? [])].reverse().find((entry) => entry.kind === "verificacion");
+  if (!phase) return { ...newPhase, ...newSession, ...newBlock };
+  const session = [...(phase.sessions ?? [])].reverse().find((entry) => (entry.blocks ?? []).length < TREE_LIMITS.blocks_per_session);
+  if (session) return { phase: phase.id, session: session.id, ...newBlock };
+  if ((phase.sessions ?? []).length < TREE_LIMITS.sessions_per_phase) return { phase: phase.id, ...newSession, ...newBlock };
+  return { ...newPhase, ...newSession, ...newBlock };
+}
+
+/** La unit de revisión: la traza del flash en el plan, asignada directamente al auditor. */
+async function createReviewUnit(root, flash) {
+  const placement = await reviewPlacement(root, flash);
+  const unit = await createWorkItem(root, { initiativeId: REVIEW_INITIATIVE, kind: "general", assignedRole: "auditor", deliverable: "report",
+    risk: "medium", goal: `Revisar el cambio flash ${flash.id} ya desplegado: ${flash.requested.text}`.slice(0, 240),
+    readSet: flash.brief.paths, writeSet: [], tests: [flash.brief.test],
+    acceptance: [`La prueba específica del flash pasa: ${flash.brief.test}`, "El cambio desplegado hace lo que pidió la urgencia y nada más",
+      `Documento: .Nilo/work/flash/${flash.id}.md`], ...placement });
+  return unit.id;
+}
+
+const newRound = (flash, reason, returnTo) => ({ n: flash.rounds.length + 1, opened_at: now(), reason, return_to: returnTo, deliveries: [] });
+
+/**
+ * `nilo flash:verify`: el architect comprueba lo desplegado. Con OK abre la
+ * unit de revisión, que va directa al auditor; con problemas, otra ronda de
+ * código que vuelve a él tras redesplegar.
+ */
+export async function verifyFlash({ project = ".", id, agentId, verdict, notes } = {}) {
+  assertString(agentId, "agent-id");
+  assertString(notes, "notes", { min: 8 });
+  if (!["OK", "ISSUES"].includes(verdict)) throw new Error("FLASH-VERDICT-INVALID: el architect verifica con OK o ISSUES");
+  const root = await resolveProject(project);
+  const flash = await readFlash(root, id);
+  if (flash.status !== "DEPLOYED") throw new Error(`FLASH-STATE: ${id} está en ${flash.status}; el architect verifica lo desplegado`);
+  const verification = { agent_id: agentId, verdict, notes: notes.trim(), at: now() };
+  if (verdict === "ISSUES") {
+    return withLock(harnessPaths(root).locks, "control", async () => {
+      const fresh = await readFlash(root, id);
+      return save(root, { ...fresh, status: "CODING", verifications: [...fresh.verifications, verification],
+        rounds: [...fresh.rounds, newRound(fresh, `el architect encontró: ${notes.trim()}`, "deploy")] });
+    });
+  }
+  const reviewUnit = flash.review_unit ?? await createReviewUnit(root, flash);
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const fresh = await readFlash(root, id);
+    return save(root, { ...fresh, status: "IN_REVIEW", review_unit: reviewUnit, verifications: [...fresh.verifications, verification] });
+  });
+}
+
+/**
+ * `nilo flash:audit`: el auditor de la unit de revisión juzga el cambio. No
+ * puede haber codeado ninguna ronda del flash. Con FAIL vuelve al developer y,
+ * tras redesplegar, directamente al auditor.
+ */
+export async function auditFlash({ project = ".", id, agentId, verdict, notes } = {}) {
+  assertString(agentId, "agent-id");
+  assertString(notes, "notes", { min: 4 });
+  if (!["PASS", "FAIL"].includes(verdict)) throw new Error("FLASH-VERDICT-INVALID: el auditor dictamina PASS o FAIL");
+  const root = await resolveProject(project);
+  const flash = await readFlash(root, id);
+  if (flash.status !== "IN_REVIEW") throw new Error(`FLASH-STATE: ${id} está en ${flash.status}; se audita en revisión`);
+  const developers = new Set(flash.rounds.flatMap((round) => round.deliveries.map((delivery) => delivery.agent_id)));
+  if (developers.has(agentId)) {
+    throw new Error(`FLASH-AUDITOR-NOT-INDEPENDENT: ${agentId} codeó ${id}; lo audita otro agente (developers: ${[...developers].join(", ")})`);
+  }
+  const audit = { agent_id: agentId, verdict, notes: notes.trim(), at: now(), unit: flash.review_unit };
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const fresh = await readFlash(root, id);
+    if (verdict === "PASS") {
+      if (fresh.review_unit) await updateWorkItem(root, fresh.review_unit, { status: "AWAITING_ORCHESTRATOR" });
+      return save(root, { ...fresh, status: "APPROVED", audits: [...fresh.audits, audit] });
+    }
+    return save(root, { ...fresh, status: "CODING", audits: [...fresh.audits, audit],
+      rounds: [...fresh.rounds, newRound(fresh, `el auditor encontró: ${notes.trim()}`, "auditor")] });
+  });
+}
+
+/**
+ * `nilo flash:commit --apply`: con el PASS del auditor, commitea sólo lo del
+ * flash (sus cambios y su documento), lo pushea y cierra la unit de revisión.
+ * Lo ajeno que haya en el árbol no entra.
+ */
+export async function commitFlash({ project = ".", id, agentId, apply = false } = {}) {
+  assertString(agentId, "agent-id");
+  if (!apply) throw new Error("flash:commit requiere --apply: commitea y pushea el cambio flash");
+  const root = await resolveProject(project);
+  const flash = await readFlash(root, id);
+  if (flash.status !== "APPROVED") throw new Error(`FLASH-STATE: ${id} está en ${flash.status}; sólo el PASS del auditor se commitea`);
+  if (flash.commit?.sha && !flash.commit.pushed) return pushFlash(root, flash, agentId);
+  // Se commitea lo que se probó y se desplegó, no lo que haya ahora en el
+  // árbol: lo ajeno que apareció después no es del flash. El documento vive en
+  // `.Nilo`, que el proyecto no versiona: el commit lo cita.
+  const paths = flash.rounds.at(-1).deliveries.at(-1).changed;
+  git(root, ["add", "--", ...paths]);
+  const request = flash.requested.text.replace(/\s+/g, " ").trim();
+  const short = request.length <= 60 ? request : `${request.slice(0, 60).replace(/\s+\S*$/, "")}…`;
+  const subject = `fix(flash): ${short} (${id})`;
+  git(root, ["commit", "-m", subject, "-m", `Cambio flash desplegado, verificado por el architect y auditado.\nDocumento: .Nilo/work/flash/${id}.md`, "--", ...paths]);
+  const committed = { ...flash, commit: { agent_id: agentId, sha: git(root, ["rev-parse", "HEAD"]), branch: git(root, ["rev-parse", "--abbrev-ref", "HEAD"]), pushed: false } };
+  return pushFlash(root, committed, agentId);
+}
+
+/** Pushea el commit del flash; sin push sigue APPROVED y `flash:commit` lo reintenta sin volver a commitear. */
+async function pushFlash(root, flash, agentId) {
+  const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { optional: true });
+  const remote = upstream ? null : (git(root, ["remote"], { optional: true }) ?? "").split(/\r?\n/).filter(Boolean)[0];
+  let pushed = false; let pushError = null;
+  if (upstream || remote) {
+    try { git(root, upstream ? ["push"] : ["push", "-u", remote, flash.commit.branch]); pushed = true; } catch (error) { pushError = error.message; }
+  } else pushError = "el repositorio no tiene remoto";
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const fresh = await readFlash(root, flash.id);
+    if (pushed && fresh.review_unit) await updateWorkItem(root, fresh.review_unit, { status: "DONE" });
+    return save(root, { ...fresh, status: pushed ? "DONE" : "APPROVED",
+      commit: { ...flash.commit, agent_id: agentId, pushed, ...(pushError ? { push_error: pushError } : {}), at: now() } });
+  });
 }

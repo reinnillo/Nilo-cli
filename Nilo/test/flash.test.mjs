@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { briefFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash } from "#work/flash";
+import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
+import { getWorkItem } from "#work/work-items";
 import { writeVerdict } from "#work/next";
 
 async function fixture(t, name) {
@@ -122,4 +123,70 @@ test("mientras se codea, el write-gate abre las rutas del flash aunque haya otro
   assert.equal(writeVerdict(null, "src/otro.mjs", root, { claims, flashes }).decision, "deny");
   assert.equal(writeVerdict(null, "src/precio.mjs", root, { claims, flashes: [{ ...flashes[0], status: "DEPLOYED" }] }).decision, "deny",
     "desplegado, el flash ya no abre sus rutas");
+});
+
+// X4: tras el despliegue, el architect verifica, la unit de revisión va directa
+// al auditor y sólo su PASS se commitea y pushea.
+async function desplegado(t, name) {
+  const data = await enCodigo(t, name);
+  const remote = join(data.root, "..", `${name}-remoto.git`);
+  execFileSync("git", ["init", "--bare", remote], { stdio: "ignore" });
+  data.git(["remote", "add", "origin", remote]);
+  data.git(["push", "-u", "origin", "HEAD"]);
+  await codear(data.root);
+  await deliverFlash({ project: data.root, id: data.id, agentId: "dev-1", summary: "Aplica 1.07 en Canarias" });
+  await deployFlash({ project: data.root, id: data.id, agentId: "orq-1", apply: true });
+  return { ...data, remote };
+}
+
+test("el architect verifica: con problemas vuelve al developer y, con OK, crea la unit de revisión del auditor", async (t) => {
+  const { root, id } = await desplegado(t, "verifica");
+  const problemas = await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "ISSUES", notes: "Falta Ceuta y Melilla, que tampoco llevan IVA peninsular" });
+  assert.equal(problemas.status, "CODING");
+  assert.deepEqual(problemas.rounds.at(-1), { ...problemas.rounds.at(-1), n: 2, return_to: "deploy" });
+  await codear(root, "export const precio = (n, region) => n * ([\"CN\", \"CE\", \"ML\"].includes(region) ? 1.07 : 1.21);\n");
+  await deliverFlash({ project: root, id, agentId: "dev-1", summary: "Añade Ceuta y Melilla" });
+  assert.equal((await deployFlash({ project: root, id, agentId: "orq-1", apply: true })).status, "DEPLOYED", "tras el architect, vuelve al architect");
+
+  const ok = await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien en las tres regiones" });
+  assert.equal(ok.status, "IN_REVIEW");
+  const { item, initiative_id: initiative } = await getWorkItem(root, ok.review_unit);
+  assert.equal(initiative, "revisiones-flash");
+  assert.deepEqual([item.kind, item.assigned_role, item.write_set, item.read_set], ["general", "auditor", [], ["src/precio.mjs"]]);
+  assert.match(item.goal, /FLASH-001/);
+});
+
+test("el auditor debe ser independiente; su FAIL vuelve al developer y el redespliegue vuelve directo a él", async (t) => {
+  const { root, id } = await desplegado(t, "audita");
+  await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien en Canarias" });
+  await assert.rejects(auditFlash({ project: root, id, agentId: "dev-1", verdict: "PASS", notes: "Lo revisé yo mismo" }), /FLASH-AUDITOR-NOT-INDEPENDENT/);
+  const fallo = await auditFlash({ project: root, id, agentId: "aud-1", verdict: "FAIL", notes: "El redondeo deja céntimos sueltos" });
+  assert.equal(fallo.status, "CODING");
+  assert.equal(fallo.rounds.at(-1).return_to, "auditor");
+  await codear(root, "export const precio = (n, region) => Math.round(n * (region === \"CN\" ? 1.07 : 1.21) * 100) / 100;\n");
+  await deliverFlash({ project: root, id, agentId: "dev-2", summary: "Redondea a céntimos" });
+  assert.equal((await deployFlash({ project: root, id, agentId: "orq-1", apply: true })).status, "IN_REVIEW");
+  await assert.rejects(auditFlash({ project: root, id, agentId: "dev-2", verdict: "PASS", notes: "Lo revisé yo mismo" }), /FLASH-AUDITOR-NOT-INDEPENDENT/,
+    "nadie que codeó alguna ronda audita");
+  assert.equal((await auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto en las regiones y redondeo" })).status, "APPROVED");
+});
+
+test("sólo tras el PASS se commitea y pushea lo del flash, y la unit de revisión se cierra", async (t) => {
+  const { root, id, git, remote } = await desplegado(t, "commit");
+  await writeFile(join(root, "notas-ajenas.md"), "trabajo de otra unit sin commitear\n", "utf8");
+  await assert.rejects(commitFlash({ project: root, id, agentId: "orq-1", apply: true }), /FLASH-STATE/, "sin PASS no hay commit");
+  await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien en Canarias" });
+  await auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto" });
+  await assert.rejects(commitFlash({ project: root, id, agentId: "orq-1" }), /--apply/);
+  const hecho = await commitFlash({ project: root, id, agentId: "orq-1", apply: true });
+  assert.equal(hecho.status, "DONE");
+  assert.equal(hecho.commit.pushed, true);
+  const files = git(["show", "--name-only", "--format=", hecho.commit.sha]).trim().split("\n").sort();
+  assert.deepEqual(files, ["src/precio.mjs"], "sólo lo que se probó y se desplegó");
+  assert.match(git(["log", "-1", "--format=%b", hecho.commit.sha]), /Documento: \.Nilo\/work\/flash\/FLASH-001\.md/);
+  assert.equal(git(["log", "-1", "--format=%s", hecho.commit.sha]).trim(), "fix(flash): El checkout cobra IVA peninsular en Canarias: urge… (FLASH-001)");
+  assert.equal(execFileSync("git", ["--git-dir", remote, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), hecho.commit.sha);
+  assert.match(git(["status", "--porcelain"]), /notas-ajenas\.md/, "lo ajeno sigue sin commitear");
+  assert.equal((await getWorkItem(root, hecho.review_unit)).item.status, "DONE");
+  assert.deepEqual((await listFlashes({ project: root, open: true })).flashes, []);
 });
