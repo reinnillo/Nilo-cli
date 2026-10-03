@@ -7,6 +7,7 @@ import { unitFile } from "#work/unit-ref";
 import { AFTER_AUDITOR_PASS, contentFingerprint, passReceiptFor, readHistory } from "#work/history";
 import { CANDIDATE_ROLES } from "#work/certification-scope";
 import { candidateBase } from "#work/candidate-base";
+import { contentDigest, foreignOwner, foreignWork, workingBytes } from "#work/foreign-work";
 
 /**
  * Estado de certificación de una unit: si hay candidato y quién lo entregó, qué
@@ -145,15 +146,22 @@ export async function infrastructureDebugCompleted(root, id) {
  * ¿Cambió el candidato desde el PASS? Se mide contra la huella que el PASS
  * dejó (desde 5.11.1) y, en runs anteriores, contra la que dejó el developer.
  * Si no hay con qué medir, no se presume que siga igual.
+ *
+ * Lo que hoy es de otro, con la regla de `foreignOwner`, no es un cambio del
+ * candidato (#84): una huella anterior a 8.0.1 tomaba el diff entero de la
+ * ronda, con lo que la unit hermana escribía en curso.
  */
 async function candidateDrift(root, run) {
   const entry = passedEntry(run);
+  const foreign = await foreignWork(root, run.unit_id);
+  const writePaths = run.unit?.scope?.write_paths ?? [];
+  const own = (path) => !foreignOwner(foreign, path, { writePaths, digest: () => contentDigest(workingBytes(root, path)) });
   const recorded = entry?.audit?.candidate?.files
     ?? (entry?.developer?.candidate?.mode === "working-tree" ? entry.developer.candidate.files : null);
   if (recorded) {
     const current = await contentFingerprint(root, recorded.map((file) => file.path));
     const changed = recorded.filter((file, index) => current[index]?.content_sha256 !== file.content_sha256).map((file) => file.path);
-    return { measurable: true, changed };
+    return { measurable: true, changed: changed.filter(own) };
   }
   const delivered = entry?.developer?.candidate;
   if (delivered?.mode === "git" && delivered.commit_sha) {
@@ -162,7 +170,7 @@ async function candidateDrift(root, run) {
     const changed = (entry.developer.diff?.changed_paths ?? []).filter((path) =>
       (git(root, ["rev-parse", "--verify", "--quiet", `${delivered.commit_sha}:${path}`], { optional: true }) ?? null)
         !== (hashWorkingFile(root, path) ?? null));
-    return { measurable: true, changed };
+    return { measurable: true, changed: changed.filter(own) };
   }
   return { measurable: false, changed: [] };
 }

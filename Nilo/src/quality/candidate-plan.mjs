@@ -54,10 +54,17 @@ export async function uncertifiedCandidate(root, runs) {
     delivered_paths: [...new Set(chain.flatMap(({ run }) => deliveredPaths(run)))].sort() };
 }
 
-/** Rutas del candidato que siguen sin commitear: el plan mide `base..HEAD` y no las vería. */
-export function uncommittedCandidatePaths(root, run) {
+/**
+ * Rutas del candidato que siguen sin commitear: el plan mide `base..HEAD` y no
+ * las vería. Lo que es de otro (`foreign`, de `foreignWork`) no lo tiene que
+ * commitear esta unit (#84): una entrega registrada antes de 8.0.1 guarda en su
+ * diff lo que la hermana escribía en curso, sin atribuirlo.
+ */
+export function uncommittedCandidatePaths(root, run, foreign = null) {
   const delivered = new Set(deliveredPaths(run));
-  return workingTreePaths(root).filter((path) => delivered.has(path));
+  const writePaths = run?.unit?.scope?.write_paths ?? [];
+  return workingTreePaths(root).filter((path) => delivered.has(path)
+    && !foreignOwner(foreign, path, { writePaths, digest: () => contentDigest(workingBytes(root, path)) }));
 }
 
 /**

@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { harnessPaths } from "#core/paths";
 import { briefFlash, startFlash } from "#work/flash";
+import { pendingCertification } from "#work/certification";
 
 /**
  * Matriz del alcance del candidato (5.21.0, #65).
@@ -475,6 +477,57 @@ test("#84: la certificación del PASS no espera a que la hermana commitee lo suy
     delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
   const certification = pasado.rounds.at(-1).audit.certification;
   assert.equal(certification.status, "CERTIFIED", `certificación: ${certification.code}: ${certification.detail}`);
+});
+
+test("#84: una entrega registrada antes de 8.0.1, que arrastró lo de la hermana, certifica sin esperar a que ella commitee", async (t) => {
+  const root = await conHermana(t, "paralelo-certifica-legado");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(2), "src/vista.mjs": "export const vista = 1;\n" });
+  commitearSrc(root, "ronda 1 de la unit");
+  await entregar(root, ["src/vista.mjs"]);
+  await sinAtribucionRegistrada(root);
+  await reclamar(root, "auditor");
+  const claim = await claimVivo(root);
+  const pasado = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
+  const certification = pasado.rounds.at(-1).audit.certification;
+  assert.equal(certification.status, "CERTIFIED", `certificación: ${certification.code}: ${certification.detail}`);
+});
+
+test("#84: que la hermana siga escribiendo lo suyo no invalida el PASS pendiente de certificar", async (t) => {
+  const root = await conHermana(t, "paralelo-huella");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  const pasado = await auditar(root, "PASS");
+  assert.equal(pasado.state, "COMPLETED");
+  assert.deepEqual(pasado.rounds.at(-1).audit.candidate.files.map((file) => file.path), ["src/vista.mjs"], "la huella es la del candidato");
+  await escribirRutas(root, { "web/pantalla0.jsx": "export const p = 'la hermana sigue';\n" });
+  const pendiente = await pendingCertification(root, UNIT);
+  assert.equal(pendiente.ok, true, `${pendiente.code}: ${pendiente.detail}`);
+});
+
+test("#84: un PASS de 8.0.0 cuya huella incluye lo de la hermana no se invalida porque ella siga escribiendo", async (t) => {
+  const root = await conHermana(t, "paralelo-huella-legado");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  await auditar(root, "PASS");
+  // Como la dejaba 8.0.0: la huella del PASS tomaba el diff entero de la ronda.
+  const path = join(harnessPaths(root).codeRuns, `${UNIT}.json`);
+  const run = JSON.parse(await readFile(path, "utf8"));
+  const audit = run.rounds.at(-1).audit;
+  audit.candidate.files = [...audit.candidate.files.filter((file) => file.path !== "web/pantalla0.jsx"), { path: "web/pantalla0.jsx",
+    content_sha256: createHash("sha256").update(await readFile(join(root, "web/pantalla0.jsx"))).digest("hex") }];
+  await writeFile(path, JSON.stringify(run), "utf8");
+  await escribirRutas(root, { "web/pantalla0.jsx": "export const p = 'la hermana sigue';\n" });
+  const pendiente = await pendingCertification(root, UNIT);
+  assert.equal(pendiente.ok, true, `${pendiente.code}: ${pendiente.detail}`);
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 2;\n" });
+  assert.equal((await pendingCertification(root, UNIT)).code, "CERTIFICATION-CANDIDATE-CHANGED", "lo propio sí invalida el PASS");
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {

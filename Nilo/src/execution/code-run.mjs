@@ -7,7 +7,7 @@ import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
 import { candidateScopePaths, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
-import { foreignWork } from "#work/foreign-work";
+import { foreignWork, ownChangedPaths } from "#work/foreign-work";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
@@ -1312,7 +1312,7 @@ const relativeTo = (root, path) => path.slice(root.length + 1).replaceAll("\\", 
  */
 async function certifyPass({ root, id, agentId, claimId, document, executionRunId, runner, runnerOptions }) {
   const pending = (code, detail) => ({ status: "PENDING", code, detail, attempted_at: new Date().toISOString() });
-  const uncommitted = uncommittedCandidatePaths(root, document);
+  const uncommitted = uncommittedCandidatePaths(root, document, await foreignWork(root, id));
   if (uncommitted.length) {
     return pending("CERTIFICATION-CANDIDATE-UNCOMMITTED", `el candidato tiene cambios sin commitear (${uncommitted.slice(0, 5).join(", ")}): `
       + "el plan de calidad mide base..HEAD. Commitea el candidato dentro del write_set y certifica con quality:plan, quality:run y audit:create");
@@ -1483,8 +1483,9 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       ...(runnerDeficits.length ? { runner_diagnostics: runnerDeficits } : {}),
       // Lo que este PASS juzgó: sin esta huella, una firma posterior no puede
       // saber si el candidato sigue siendo el aprobado (`pendingCertification`).
+      // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,
-        (now.kind === "debug" ? entry.diff : entry.developer.diff)?.changed_paths ?? []) } } : {}),
+        ownChangedPaths(now.kind === "debug" ? entry : entry.developer)) } } : {}),
       recorded_at: new Date().toISOString(),
     };
     if (result === "PASS") {
