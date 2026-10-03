@@ -35,6 +35,7 @@ import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
 import { ensureTools, toolsStatus } from "#install/provision";
+import { briefFlash, listFlashes, showFlash, startFlash } from "#work/flash";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -461,6 +462,15 @@ Uso:
   nilo external:contract:show --id ID [--project PATH]
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
   nilo code:run:show --id ID [--project PATH]
+  nilo flash:start --request TEXT [--requested-by NAME] [--project PATH]
+    Modo flash: una urgencia del propietario que no puede esperar al flujo normal. Abre FLASH-NNN; la peticion
+    autoriza desplegar sin commit ni push, y la revision posterior (architect, auditor, commit) es obligatoria.
+    Todo queda en .Nilo/work/flash/FLASH-NNN.md para retomarlo con el flujo normal.
+  nilo flash:brief --id FLASH-NNN --agent-id ID --instruction TEXT --path PATH --test COMMAND --deploy COMMAND [--project PATH]
+    La investigacion hecha indicacion para el developer: que codear, en que rutas (--path, repetible), la
+    prueba especifica y el comando de despliegue del proyecto. Abre la primera ronda de codigo.
+  nilo flash:show --id FLASH-NNN [--project PATH]
+  nilo flash:list [--open] [--project PATH]
   nilo tools:status
     Que herramientas del arnes hay en esta maquina (Docker: cliente y daemon) y que registro la ultima provision.
   nilo tools:ensure docker [--apply] [--project PATH]
@@ -525,7 +535,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
-  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove",
+  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
 });
 
 /**
@@ -617,6 +627,10 @@ function parseArgs(args) {
     else if (arg === "--choice") options.choice = args[++index];
     else if (arg === "--other") options.other = args[++index];
     else if (arg === "--note") options.note = args[++index];
+    else if (arg === "--request") options.request = args[++index];
+    else if (arg === "--requested-by") options.requestedBy = args[++index];
+    else if (arg === "--instruction") options.instruction = args[++index];
+    else if (arg === "--deploy") options.deploy = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);
@@ -1700,6 +1714,18 @@ export async function runCli(args) {
   }
 
   // La guía es texto para leer, no un documento: se imprime tal cual.
+  if (command === "flash:start") {
+    printJson(await startFlash({ project: options.project, request: options.request, requestedBy: options.requestedBy }));
+    return;
+  }
+  if (command === "flash:brief") {
+    printJson(await briefFlash({ project: options.project, id: options.id, agentId: options.agentId, instruction: options.instruction,
+      paths: options.paths, test: options.tests.at(-1), deploy: options.deploy }));
+    return;
+  }
+  if (command === "flash:show") { printJson(await showFlash({ project: options.project, id: options.id })); return; }
+  if (command === "flash:list") { printJson(await listFlashes({ project: options.project, open: Boolean(options.open) })); return; }
+
   if (command === "tools:status") { printJson(await toolsStatus()); return; }
   if (command === "tools:ensure") {
     printJson(await ensureTools({ project: options.project, tools: [options.positional ?? "docker"], apply: Boolean(options.apply) }));
