@@ -1235,7 +1235,8 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
 }
 
 function hypothesesFrom(document) {
-  const rounds = document.rounds.filter((round) => round.audit);
+  // Una ronda devuelta la gastó el arnés: lo que mostró no dice nada del candidato (#84).
+  const rounds = document.rounds.filter((round) => round.audit && !round.voided);
   if (rounds.length < 2) return [];
   const derivedFrom = rounds.map((round) => `round-${round.round}`);
   const hypotheses = [];
@@ -1285,7 +1286,7 @@ function buildEscalation(document) {
   return {
     created_at: new Date().toISOString(),
     unit,
-    audit_reports: document.rounds.map(auditReportOf).filter(Boolean),
+    audit_reports: document.rounds.filter((round) => !round.voided).map(auditReportOf).filter(Boolean),
     diffs: document.rounds.map((round) => ({ round: round.round, ...round.developer.diff })),
     hypotheses: hypothesesFrom(document),
     constraints: [
@@ -1479,11 +1480,9 @@ async function judgeDelivery({ root, id, item, document, agentId, claimId, check
   const blocked = !passed && (mountDeficits.length > 0 || runnerDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
   // Las auditorías anteriores de esta misma unit, rondas del implementador y
-  // vueltas del debugger: la repetición se mide contra ellas.
-  const previousAudits = [
-    ...document.rounds.map((round) => ({ label: `round-${round.round}`, audit: round.audit, entry: round })),
-    ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
-  ].filter((previous) => previous.audit && previous.entry !== target.entry);
+  // vueltas del debugger: la repetición se mide contra ellas. Una ronda devuelta
+  // no juzgó el candidato y no cuenta (#84).
+  const previousAudits = priorAudits(document, target.entry);
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
     pendingScopeFailure: !verification.ok, previousAudits, declared: declaredClass, mountDeficits, runnerDeficits });
   // Tras una vuelta del debugger no se reabren rondas del developer: el
@@ -1516,13 +1515,13 @@ async function judgeDelivery({ root, id, item, document, agentId, claimId, check
  * certificación, la huella del PASS, el brief y la herencia leen lo propio de
  * `scope_foreign`, y la ronda no vuelve a cargar con lo de la hermana.
  */
-function recordAttribution(entry, delivery, { attribution, verification, failures }) {
+function recordAttribution(entry, delivery, { attribution, verification, failures }, by = "code:run:audit") {
   delivery.scope_legacy = { scope_paths: delivery.scope_paths ?? null, scope_verification: delivery.scope_verification ?? null,
     pending_scope_failure: entry.pending_scope_failure ?? null };
   delivery.scope_paths = attribution.paths;
   delivery.scope_foreign = attribution.foreign;
   delivery.scope_verification = verification;
-  delivery.scope_attribution = { decided_at: new Date().toISOString(), writers_at: attribution.at, by: "code:run:audit", nilo_version: VERSION };
+  delivery.scope_attribution = { decided_at: new Date().toISOString(), writers_at: attribution.at, by, nilo_version: VERSION };
   if (verification.ok) delete entry.pending_scope_failure;
   else if (entry.pending_scope_failure) entry.pending_scope_failure = { reason: "scope", failures };
 }
@@ -1793,8 +1792,23 @@ async function scopeFalsePositive(root, document, entry) {
     return { ok: false, detail: `la regla de atribución sostiene el FAIL de alcance de la ronda ${entry.round}: `
       + verification.violations.map((violation) => violation.path ?? `${violation.kind} (${violation.observed})`).join(", ") };
   }
-  return { ok: true, remeasured: { paths: measured.paths, foreign: measured.foreign, verification,
+  return { ok: true, measured, remeasured: { paths: measured.paths, foreign: measured.foreign, verification,
     attribution: measured.decided ? { decided_at: new Date().toISOString(), writers_at: measured.at } : "registrada" } };
+}
+
+/**
+ * Las rondas que `code:run:reopen --round` devolvería ahora, con lo que la regla
+ * atribuye a otro: `next` las propone antes del siguiente paso del ciclo.
+ */
+export async function harnessFaultRounds(root, run) {
+  if (!RETURNABLE_STATES.has(run?.state)) return [];
+  const returnable = [];
+  for (const entry of run.rounds ?? []) {
+    if (entry.audit?.result !== "FAIL" || entry.voided) continue;
+    const verdict = await scopeFalsePositive(root, run, entry);
+    if (verdict.ok) returnable.push({ round: entry.round, reason: "HARNESS-SCOPE-FALSE-POSITIVE", foreign: verdict.remeasured.foreign });
+  }
+  return returnable;
 }
 
 /**
@@ -1854,6 +1868,11 @@ async function returnRound({ project, id, agentId, reason, round, evidence }) {
     if (!verdict.ok) throw notApplicable(verdict.detail);
     const at = new Date().toISOString();
     const from = run.state;
+    // La atribución decidida queda en la entrega, como al auditarla: lo de la hermana no vuelve a heredarse.
+    if (verdict.measured.decided) {
+      recordAttribution(entry, entry.developer, { attribution: verdict.measured, verification: verdict.remeasured.verification, failures: [] },
+        "code:run:reopen");
+    }
     entry.voided = { reason, at, agent_id: agentId };
     const budget = { from: run.max_rounds, to: run.max_rounds + 1 };
     run.max_rounds = budget.to;

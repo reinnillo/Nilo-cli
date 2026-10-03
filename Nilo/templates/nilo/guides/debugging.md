@@ -13,3 +13,9 @@
   (`--scope-authorization`).
 - Un run `COMPLETED` por el debugger fuera de `INFRASTRUCTURE` (anterior a 5.11.0) se reabre con tu claim de
   orquestador: `nilo code:run:reopen --id UNIT --agent-id AGENT_ID --claim-id UUID --reason TEXT`.
+- Una ronda que gastó un fallo del arnés se devuelve, sin superseded ni run nuevo:
+  `nilo code:run:reopen --id UNIT --agent-id AGENT_ID --round N --reason HARNESS-SCOPE-FALSE-POSITIVE`
+  (`--evidence PATH` adjunta la del auditor). Vale para una ronda que reprobó sólo por alcance y que la regla de
+  atribución deja dentro: típicamente una de 8.0.0 a la que se cargó lo que otra unit escribía en curso. Nilo la
+  vuelve a medir y, si la regla sostiene el FAIL, la rechaza. La ronda queda anulada y el presupuesto sube en una.
+  Si el run escaló por ella, el developer recibe otra ronda. `next` la propone cuando la hay.

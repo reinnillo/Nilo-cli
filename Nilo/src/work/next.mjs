@@ -9,7 +9,7 @@ import { listClaims } from "#work/claims";
 import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
-import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, harnessFaultRounds, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
 import { declaredHostLane, pathMatchesPattern } from "#execution/code-unit";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
@@ -551,7 +551,22 @@ function noPathToDone(item, run, claim) {
   };
 }
 
+/**
+ * Una ronda que gastó un falso positivo del arnés se devuelve antes de seguir
+ * (#84): el developer recupera el presupuesto que no gastó en su candidato, y si
+ * el run escaló por ella, vuelve a tener el ciclo.
+ */
+function returnRoundStep(unitId, returnable) {
+  const [first] = returnable;
+  const owners = [...new Set(first.foreign.map((entry) => entry.owner))].join(", ");
+  return { do: `Devolver la ronda ${first.round}: la gastó un falso positivo de alcance del arnés`,
+    command: `nilo code:run:reopen --id ${unitId} --agent-id ID --round ${first.round} --reason ${first.reason}`,
+    why: `la ronda ${first.round} reprobó sólo por alcance, y con la regla de atribución lo que la reprobó es de ${owners || "otro dueño"}, `
+      + "que lo escribía en curso: Nilo la vuelve a medir, la anula y sube el presupuesto, sin superseded ni run nuevo" };
+}
+
 function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null, certification = null, expired = null, context = {}) {
+  if (run && context.returnable?.length) return returnRoundStep(item.id, context.returnable);
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits, expired, context);
   if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
@@ -1171,7 +1186,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
-            amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations });
+            amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
+            returnable: run ? await harnessFaultRounds(root, run) : [] });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);

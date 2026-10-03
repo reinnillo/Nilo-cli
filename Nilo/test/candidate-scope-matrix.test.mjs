@@ -15,6 +15,8 @@ import { pendingCertification } from "#work/certification";
 import { candidateChanges } from "#quality/candidate-plan";
 import { projectForAgent } from "#cli/agent-output";
 import { verifyDiffScope } from "#execution/code-unit";
+import { nextAction } from "#work/next";
+import { checkCliCommand } from "#cli/cli";
 
 /**
  * Matriz del alcance del candidato (5.21.0, #65).
@@ -745,6 +747,48 @@ test("#84: no se devuelve una ronda con atribución registrada ni una que falló
   await entregar(root, ["src/vista.mjs"]);
   assert.equal((await auditar(root, "FAIL")).state, "ESCALATED");
   await assert.rejects(devolver(root, 2), /CODE-RUN-REOPEN-NOT-APPLICABLE: .*aceptación/);
+});
+
+test("#84: next propone devolver la ronda que gastó el arnés, con un comando que la CLI acepta", async (t) => {
+  const root = await conHermana(t, "devolver-next");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const claim = await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(6), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  await falloDeAlcanceDe800(root);
+  // La hermana sigue en DEVELOPING sin claim; la unit es la que tiene developer.
+  await releaseClaim({ project: root, id: HERMANA, claimId: claim.claim_id, owner: claim.owner });
+  await reclamar(root, "developer");
+  const { next } = await nextAction({ project: root });
+  assert.equal(next.command, `nilo code:run:reopen --id ${UNIT} --agent-id ID --round 1 --reason HARNESS-SCOPE-FALSE-POSITIVE`);
+  assert.match(next.why, new RegExp(HERMANA));
+  assert.equal(next.guide, "debugging");
+  assert.equal(checkCliCommand(next.command.replace("--agent-id ID", "--agent-id orq-a")).ok, true);
+  await devolver(root, 1);
+  assert.doesNotMatch((await nextAction({ project: root })).next.command, /code:run:reopen/, "devuelta, next sigue con el ciclo");
+});
+
+test("#84: una ronda devuelta no cuenta como repetición ni en el dossier de escalación", async (t) => {
+  const root = await conHermana(t, "devolver-repeticion");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const claim = await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(6), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  const fallida = (await falloDeAlcanceDe800(root)).rounds[0].audit.failures;
+  await devolver(root, 1);
+  // La hermana deja de escribir y su web sigue en el árbol: ahora sí reprueba, con el mismo check y observado.
+  await hermanaAbandona(root, claim);
+  await entregar(root, ["src/vista.mjs"]);
+  const segunda = await auditar(root, "PASS");
+  const auditoria = segunda.rounds.at(-1).audit;
+  assert.ok(auditoria.failures.some((failure) => fallida.some((previa) => previa.check === failure.check && previa.observed === failure.observed)),
+    "el fallo repite el de la ronda devuelta");
+  assert.equal(auditoria.classification.class, "LOCAL_IMPLEMENTATION", "la ronda devuelta no hace de éste un REPEATED_FAILURE");
+  assert.equal(segunda.state, "DEVELOPING", "con el presupuesto devuelto, la unit reintenta");
+  await entregar(root, ["src/vista.mjs"]);
+  const escalado = await auditar(root, "PASS");
+  assert.equal(escalado.state, "ESCALATED");
+  assert.deepEqual(escalado.escalation.audit_reports.map((report) => report.round), [2, 3], "el dossier no lista la ronda devuelta");
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {

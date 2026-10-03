@@ -88,11 +88,13 @@ export function buildRunTrace(document, { item = null, delegations = [] } = {}) 
       scope_ok: round.developer?.scope_verification?.ok ?? null,
     },
     audit: auditSummary(round.audit),
+    // Devuelta por un fallo del arnés (#84): se ve, pero no cuenta como auditoría ni como reintento.
+    ...(round.voided ? { voided: round.voided.reason } : {}),
   }));
   const debugRounds = (document.debug_rounds ?? []).map((round) => ({
     index: round.index, outcome: round.outcome ?? null, audit: auditSummary(round.audit),
   }));
-  const audits = [...rounds.map((round) => round.audit), ...debugRounds.map((round) => round.audit)].filter(Boolean);
+  const audits = [...rounds.filter((round) => !round.voided).map((round) => round.audit), ...debugRounds.map((round) => round.audit)].filter(Boolean);
   const retries = audits.filter((audit) => audit.recovery?.action === "retry").length;
   return {
     schema_version: ROUTING_TRACE_SCHEMA_VERSION,
