@@ -5,7 +5,7 @@ import { blobAt } from "#core/git";
 import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { openFlashes } from "#work/flash";
+import { openFlashes, readFlashes } from "#work/flash";
 
 /**
  * Lo que en el árbol de trabajo es de otro y no del candidato de una unit.
@@ -35,6 +35,15 @@ function deliveryContents(root, diff, fingerprint) {
   return (diff.changed_paths ?? []).map((path) => [path, contentDigest(blobAt(root, head, path))]);
 }
 
+/**
+ * Lo que una entrega dejó en una ruta, como función `ruta → digest` (o `null`
+ * si la entrega no lo registra): del blob en su commit o de su huella.
+ */
+export function deliveredDigest(root, delivery) {
+  const contents = new Map(deliveryContents(root, delivery?.diff, delivery?.candidate ?? null));
+  return (path) => contents.get(path) ?? null;
+}
+
 /** Estados de un run en los que su unit escribe, o va a escribir, en el árbol. */
 const WRITING_RUN_STATES = new Set(["PENDING", "DEVELOPING", "DEBUGGING"]);
 
@@ -44,6 +53,39 @@ async function jsonFiles(folder) {
   if (!(await exists(folder))) return [];
   const names = (await readdir(folder)).filter((entry) => entry.endsWith(".json"));
   return (await Promise.all(names.map((name) => readJson(join(folder, name))))).filter(Boolean);
+}
+
+/** El estado de un run en el instante `moment`, de sus transiciones; `null` si aún no existía. */
+function runStateAt(run, moment) {
+  let state = null;
+  for (const transition of run.transitions ?? []) if (Date.parse(transition.at) <= moment) state = transition.to;
+  return state;
+}
+
+/**
+ * Los claims vivos en `moment`. Uno que sigue en `claims/` vive desde que se
+ * tomó: un heartbeat sólo renueva un claim vigente, así que no tuvo huecos. Uno
+ * de `recovery/` vivió hasta que se soltó o venció; el número con que empieza
+ * su fichero es el instante en que se movió, la cota que vale si no guarda
+ * `released_at`.
+ */
+async function claimsAt(paths, moment) {
+  const live = (await jsonFiles(paths.claims)).filter((claim) => Date.parse(claim.acquired_at) <= moment && Date.parse(claim.expires_at) > moment);
+  if (!(await exists(paths.recovery))) return live;
+  const past = [];
+  for (const name of (await readdir(paths.recovery)).filter((entry) => /^\d+-.*\.json$/.test(entry))) {
+    const claim = await readJson(join(paths.recovery, name)).catch(() => null);
+    if (!claim?.acquired_at) continue;
+    const end = Math.min(Number(name.split("-")[0]), Date.parse(claim.released_at ?? "") || Infinity, Date.parse(claim.expires_at) || Infinity);
+    if (Date.parse(claim.acquired_at) <= moment && moment < end) past.push(claim);
+  }
+  return [...live, ...past];
+}
+
+/** ¿Estaba abierto el flash en `moment`? Escribe desde su brief hasta que se commitea (`DONE`). */
+function flashOpenAt(flash, moment) {
+  if (!flash.brief?.at || Date.parse(flash.brief.at) > moment) return false;
+  return flash.status !== "DONE" || Date.parse(flash.commit?.at ?? flash.updated_at) > moment;
 }
 
 /**
@@ -59,16 +101,24 @@ async function jsonFiles(folder) {
  *   están escribiendo, los claims vivos de otras units con write-set (los claims
  *   vivos son disjuntos y el write-gate autoriza escribir con cualquiera) y los
  *   flashes abiertos, que no reclaman.
+ *
+ * `at` pregunta por los escritores de otro instante: el de una entrega que se
+ * registró sin decidir su atribución (antes de 8.0.1), que se decide con lo que
+ * se sabía al registrarla, no con quién escribe ahora. Los runs, también los
+ * archivados, cuentan por su estado en ese instante; los claims y los flashes,
+ * por su vida.
  */
-export async function foreignWork(root, unitId) {
+export async function foreignWork(root, unitId, { at = null } = {}) {
   const paths = harnessPaths(root);
+  const moment = at === null ? null : Date.parse(at);
   const deliveries = new Map();
   const writers = [];
   for (const folder of [paths.codeRuns, join(paths.codeRuns, "archive")]) {
     for (const run of await jsonFiles(folder)) {
       if (!run.unit_id || run.unit_id === unitId) continue;
       const writePaths = run.unit?.scope?.write_paths ?? [];
-      if (folder === paths.codeRuns && WRITING_RUN_STATES.has(run.state) && writePaths.length) {
+      const state = moment === null ? (folder === paths.codeRuns ? run.state : null) : runStateAt(run, moment);
+      if (WRITING_RUN_STATES.has(state) && writePaths.length) {
         writers.push({ id: run.unit_id, source: "code-run", patterns: writePaths });
       }
       const delivered = [...(run.rounds ?? []).map((round) => [round.developer?.diff, round.developer?.candidate]),
@@ -83,13 +133,14 @@ export async function foreignWork(root, unitId) {
     }
   }
   const now = Date.now();
-  for (const claim of await jsonFiles(paths.claims)) {
+  const claims = moment === null ? (await jsonFiles(paths.claims)).filter((claim) => Date.parse(claim.expires_at) > now) : await claimsAt(paths, moment);
+  for (const claim of claims) {
     if (!claim.work_item_id || claim.work_item_id === unitId || !claim.write_set?.length) continue;
-    if (!(Date.parse(claim.expires_at) > now)) continue;
     writers.push({ id: claim.work_item_id, source: "claim", patterns: claim.write_set });
   }
   // Un flash abierto no reclama: escribe las rutas de su brief y las deja sin commitear hasta `DONE`.
-  for (const flash of await openFlashes(root)) {
+  const flashes = moment === null ? await openFlashes(root) : (await readFlashes(root)).filter((flash) => flashOpenAt(flash, moment));
+  for (const flash of flashes) {
     if (flash.brief?.paths?.length) writers.push({ id: flash.id, source: "flash", patterns: flash.brief.paths });
   }
   return { deliveries, writers };

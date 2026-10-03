@@ -13,6 +13,7 @@ import { briefFlash, startFlash } from "#work/flash";
 import { pendingCertification } from "#work/certification";
 import { candidateChanges } from "#quality/candidate-plan";
 import { projectForAgent } from "#cli/agent-output";
+import { verifyDiffScope } from "#execution/code-unit";
 
 /**
  * Matriz del alcance del candidato (5.21.0, #65).
@@ -557,6 +558,85 @@ test("#84: changes dice de quién es lo que el árbol tiene sin entregar", async
   assert.deepEqual(changes.undelivered.find((entry) => entry.path === "web/pantalla0.jsx"),
     { path: "web/pantalla0.jsx", in_scope: false, owner: HERMANA });
   assert.equal(changes.undelivered.find((entry) => entry.path === "src/vista.mjs").owner, undefined);
+});
+
+// #84 (8.1.0) — una entrega registrada con 8.0.0 no guarda a quién atribuyó lo ajeno: midió el árbol entero.
+
+/** La última ronda del developer como la registraba 8.0.0: lo de la hermana en el alcance, sin atribuir, y el fallo armado. */
+async function comoLaRegistraba800(root) {
+  const path = join(harnessPaths(root).codeRuns, `${UNIT}.json`);
+  const run = JSON.parse(await readFile(path, "utf8"));
+  const round = run.rounds.at(-1);
+  const delivery = round.developer;
+  delivery.scope_paths = [...new Set([...delivery.scope_paths, ...(delivery.scope_foreign ?? []).map((entry) => entry.path)])].sort();
+  delete delivery.scope_foreign;
+  delivery.scope_verification = verifyDiffScope(delivery.scope_paths, run.unit.scope);
+  if (delivery.scope_verification.ok) delete round.pending_scope_failure;
+  else {
+    round.pending_scope_failure = { reason: "scope", failures: delivery.scope_verification.violations.map((violation) => ({
+      check: `alcance declarado de la unit (${violation.kind})`, expected: violation.expected, observed: violation.observed,
+      evidence: `candidato con ${delivery.scope_verification.changed_count} ruta(s): ${delivery.scope_paths.join(", ")}`,
+      constraint: `write_paths: ${run.unit.scope.write_paths.join(", ")}`, recommendation: `revierte ${violation.path ?? "el exceso"}`,
+      detail: violation.detail })) };
+  }
+  await writeFile(path, JSON.stringify(run), "utf8");
+  return round;
+}
+
+/** El run de la hermana termina sin entregar: ya no escribe, y lo suyo sigue sin commitear en el árbol. */
+async function hermanaAbandona(root, claim) {
+  await releaseClaim({ project: root, id: HERMANA, claimId: claim.claim_id, owner: claim.owner });
+  const path = join(harnessPaths(root).codeRuns, `${HERMANA}.json`);
+  const run = JSON.parse(await readFile(path, "utf8"));
+  const at = new Date(Date.now() + 1000).toISOString();
+  run.transitions.push({ from: run.state, to: "FAILED", event: "contract-amend", actor: "plan-a", reason: "la hermana se replanifica", at });
+  run.state = "FAILED"; run.updated_at = at;
+  await writeFile(path, JSON.stringify(run), "utf8");
+}
+
+test("#84: una ronda registrada con 8.0.0 que arrastró lo de la hermana en curso se audita sólo con lo suyo", async (t) => {
+  const root = await conHermana(t, "legado-auditoria");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(6), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  const legado = await comoLaRegistraba800(root);
+  assert.deepEqual(legado.developer.scope_verification.violations.map((violation) => violation.kind).sort(),
+    ["max-files-changed", ...Array(6).fill("outside-write-paths")].sort(), "8.0.0 cargaba a la unit la web de la hermana");
+  const auditado = await auditar(root, "PASS");
+  assert.equal(auditado.state, "COMPLETED", "ni outside-write-paths ni max-files-changed por lo que la hermana escribía");
+  const ronda = auditado.rounds.at(-1);
+  assert.equal(ronda.audit.scope_verification.ok, true);
+  assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"], "la entrega queda medida con lo suyo");
+  assert.deepEqual(ajenas(ronda), Object.keys(web(6)).map((path) => `${path}@${HERMANA}`), "y con lo ajeno atribuido a su dueño");
+  assert.equal(ronda.pending_scope_failure, undefined);
+});
+
+test("#84: la atribución de una ronda de 8.0.0 se decide con quien escribía al registrarla, aunque ya no escriba", async (t) => {
+  const root = await conHermana(t, "legado-momento");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const claim = await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(2), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  await comoLaRegistraba800(root);
+  await hermanaAbandona(root, claim);
+  const auditado = await auditar(root, "PASS");
+  assert.equal(auditado.state, "COMPLETED", "al registrarse, la web era de la hermana en curso");
+  assert.deepEqual(ajenas(auditado.rounds.at(-1)), Object.keys(web(2)).map((path) => `${path}@${HERMANA}`));
+});
+
+test("#84: en una ronda de 8.0.0, lo que no escribía nadie al registrarla sigue fuera de alcance", async (t) => {
+  const root = await conHermana(t, "legado-huerfano");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "lib/huerfano.mjs": "export const h = 1;\n", "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  await comoLaRegistraba800(root);
+  const auditado = await auditar(root, "PASS");
+  assert.equal(auditado.state, "DEVELOPING", "el huérfano reprueba el alcance");
+  const ronda = auditado.rounds.at(-1);
+  assert.deepEqual(ronda.audit.scope_verification.violations.map((violation) => violation.path ?? violation.kind), ["lib/huerfano.mjs"]);
+  assert.deepEqual(ajenas(ronda), [`web/pantalla0.jsx@${HERMANA}`]);
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {

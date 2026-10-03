@@ -3,7 +3,7 @@ import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/certification";
 import { candidateBase } from "#work/candidate-base";
 import { passReceiptFor } from "#work/history";
-import { contentDigest, foreignOwner, foreignWork, ownChangedPaths, workingBytes } from "#work/foreign-work";
+import { contentDigest, deliveredDigest, foreignOwner, foreignWork, ownChangedPaths, workingBytes } from "#work/foreign-work";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { buildQualityPlan } from "#quality/quality";
 
@@ -107,6 +107,36 @@ export function candidateScopePaths(root, run, diff, foreign = null, { writePath
       return !owner;
     });
   return { base, paths: paths.sort(), foreign: owners.sort((a, b) => a.path.localeCompare(b.path)) };
+}
+
+/**
+ * Lo que una entrega (ronda del developer o vuelta del debugger) cambió del
+ * candidato y lo que atribuyó a otro (#84). Es lo que audita la auditoría y lo
+ * que mide la devolución de una ronda.
+ *
+ * Una entrega registrada desde 8.0.1 guarda su atribución (`scope_foreign`), y
+ * eso es la respuesta. Una anterior no la guarda: su `scope_paths` traía lo que
+ * la hermana escribía en curso. Se decide ahora con la misma regla
+ * (`foreignOwner`), con los escritores del instante en que se registró y el
+ * contenido que entregó: quien escribe hoy no es quien escribía entonces.
+ * `writePaths` es el write-set propio, que en el debugger incluye la
+ * autorización de alcance.
+ */
+export async function deliveryScope(root, run, delivery, { writePaths = run?.unit?.scope?.write_paths ?? [] } = {}) {
+  const base = delivery?.scope_base ?? null;
+  // Una ronda anterior a 5.21.0 no guarda `scope_paths` y se mide con su diff.
+  const paths = delivery?.scope_paths ?? delivery?.diff?.changed_paths ?? [];
+  if (Array.isArray(delivery?.scope_foreign)) return { base, paths, foreign: delivery.scope_foreign, decided: false };
+  const at = delivery?.recorded_at ?? null;
+  const foreign = await foreignWork(root, run.unit_id, { at });
+  const digest = deliveredDigest(root, delivery);
+  const owners = [];
+  const own = paths.filter((path) => {
+    const owner = foreignOwner(foreign, path, { writePaths, digest: () => digest(path) });
+    if (owner) owners.push(owner);
+    return !owner;
+  });
+  return { base, paths: own, foreign: owners.sort((a, b) => a.path.localeCompare(b.path)), decided: true, at };
 }
 
 /** El plan del candidato que juzgó el PASS, para certificarlo en el mismo comando. */

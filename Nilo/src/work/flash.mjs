@@ -177,14 +177,19 @@ export async function listFlashes({ project = ".", open = false } = {}) {
   return { flashes };
 }
 
-/** Los flashes abiertos, en orden: lo primero que `next` conduce. */
-export async function openFlashes(root) {
-  const open = [];
+/** Todos los flashes, abiertos y cerrados, en orden. */
+export async function readFlashes(root) {
+  const flashes = [];
   for (const id of await flashIds(root)) {
     const flash = await readJson(recordPath(root, id)).catch(() => null);
-    if (flash && flash.status !== "DONE") open.push(flash);
+    if (flash) flashes.push(flash);
   }
-  return open;
+  return flashes;
+}
+
+/** Los flashes abiertos, en orden: lo primero que `next` conduce. */
+export async function openFlashes(root) {
+  return (await readFlashes(root)).filter((flash) => flash.status !== "DONE");
 }
 
 /** Ejecuta un comando del proyecto como lo escribiría el developer, con límite de tiempo. Nunca lanza. */

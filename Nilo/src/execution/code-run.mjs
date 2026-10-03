@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { candidateScopePaths, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { candidateScopePaths, deliveryScope, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { foreignWork, ownChangedPaths } from "#work/foreign-work";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
@@ -1431,16 +1431,21 @@ async function judgeDelivery({ root, id, item, document, agentId, claimId, check
   const { unit } = document;
   const scope = target.entry.scope_used ?? unit.scope;
   const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
-  // Lo que midió la entrega al registrarse. Una ronda anterior a 5.21.0 no guarda `scope_paths` y se mide con su diff.
-  const changes = { base: delivery.scope_base ?? null, paths: delivery.scope_paths ?? delivery.diff?.changed_paths ?? [] };
+  // Lo que es de la entrega: lo registrado o, si se registró antes de 8.0.1 sin
+  // atribuir lo ajeno, lo que decide ahora la regla con quien escribía entonces (#84).
+  const measured = await deliveryScope(root, document, delivery, { writePaths: scope.write_paths });
+  const changes = { base: measured.base, paths: measured.paths };
+  // Defensa en profundidad: el alcance se vuelve a medir contra esa entrega, no
+  // contra lo que declare el auditor.
+  const verification = verifyDiffScope(changes.paths, scope);
 
   let checks = [];
   let failures = [];
   let commands = [];
   let declaredClass = null;
-  if (target.entry.pending_scope_failure) {
+  if (!verification.ok) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
-    failures = target.entry.pending_scope_failure.failures;
+    failures = scopeFailures(verification, changes, scope);
   } else {
     assertCheckCoverage(unit.acceptance.checks, checkResults);
     checks = normalizeCheckResults(checkResults);
@@ -1452,13 +1457,9 @@ async function judgeDelivery({ root, id, item, document, agentId, claimId, check
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
   }
-  // Defensa en profundidad: el alcance se vuelve a medir contra el diff
-  // registrado, no contra lo que declare el auditor.
-  const verification = verifyDiffScope(changes.paths, scope);
-  if (!verification.ok && !failures.length) failures = scopeFailures(verification, changes, scope);
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const followUps = await registeredFollowUps(root, id);
-  const passed = verification.ok && !failures.length && (target.entry.pending_scope_failure ? false : commands[0]?.exit_code === 0);
+  const passed = verification.ok && !failures.length && commands[0]?.exit_code === 0;
   // Un ENOENT de un fichero del repo hermano no se distingue por su texto de un
   // fallo del candidato, pero el arnés sí sabe si la superficie declarada de la
   // unit está montada en el runner. Sin ese mount la evidencia no juzga el
@@ -1484,7 +1485,7 @@ async function judgeDelivery({ root, id, item, document, agentId, claimId, check
     ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
   ].filter((previous) => previous.audit && previous.entry !== target.entry);
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
-    pendingScopeFailure: Boolean(target.entry.pending_scope_failure), previousAudits, declared: declaredClass, mountDeficits, runnerDeficits });
+    pendingScopeFailure: !verification.ok, previousAudits, declared: declaredClass, mountDeficits, runnerDeficits });
   // Tras una vuelta del debugger no se reabren rondas del developer: el
   // presupuesto que importa ya se gastó o se saltó al escalar.
   const baseRecovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
@@ -1506,7 +1507,24 @@ async function judgeDelivery({ root, id, item, document, agentId, claimId, check
       + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
   }
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, runnerDeficits };
+    mountDeficits, runnerDeficits, attribution: measured.decided ? measured : null };
+}
+
+/**
+ * Una entrega registrada antes de 8.0.1 guarda la atribución que la auditoría
+ * acaba de decidir, y lo que había medido entonces en `scope_legacy`: la
+ * certificación, la huella del PASS, el brief y la herencia leen lo propio de
+ * `scope_foreign`, y la ronda no vuelve a cargar con lo de la hermana.
+ */
+function recordAttribution(entry, delivery, { attribution, verification, failures }) {
+  delivery.scope_legacy = { scope_paths: delivery.scope_paths ?? null, scope_verification: delivery.scope_verification ?? null,
+    pending_scope_failure: entry.pending_scope_failure ?? null };
+  delivery.scope_paths = attribution.paths;
+  delivery.scope_foreign = attribution.foreign;
+  delivery.scope_verification = verification;
+  delivery.scope_attribution = { decided_at: new Date().toISOString(), writers_at: attribution.at, by: "code:run:audit", nilo_version: VERSION };
+  if (verification.ok) delete entry.pending_scope_failure;
+  else if (entry.pending_scope_failure) entry.pending_scope_failure = { reason: "scope", failures };
 }
 
 /**
@@ -1532,6 +1550,7 @@ async function recordJudgement({ project, id, agentId, claimId, delegationId, mo
     const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
       assignedRole: item.assigned_role, claimRole: "auditor" });
     const entry = now.entry;
+    if (judgement.attribution) recordAttribution(entry, now.kind === "debug" ? entry : entry.developer, judgement);
     entry.audit = {
       agent_id: agentId,
       claim_id: actor.claim_id,
