@@ -253,12 +253,25 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext }) {
   const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  if (!(await exists(paths.config))) throw new Error("Nilo no esta instalado");
+  if (!(await exists(harnessPaths(root).config))) throw new Error("Nilo no esta instalado");
   // La autoridad va primero, siempre. Quien no puede planificar no tiene por
   // que enterarse de si su ubicacion era valida: el rechazo por autoridad es
   // cerrado y no se puede sondear con peticiones bien formadas.
   await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiativeId] });
+  return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, securityMode, securityPhase,
+    securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, phase, phaseTitle,
+    phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun });
+}
+
+/**
+ * Crea la unit: valida, ubica, numera y escribe. No comprueba autoridad: la
+ * comprueba quien la pide —`work:add` con la del planner, el flujo flash con la
+ * verificación del architect (X1, 8.0.0)—, y la creación es una sola.
+ */
+export async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
+  securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
+  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false }) {
+  const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
   // elegido por el planner repetiría números y no diría el nivel.
   if (id !== undefined && id !== null) throw new Error(`WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit (${initiativeId ?? "INITIATIVE"}/U-000); quita --id`);
