@@ -23,5 +23,8 @@
   Si escribe sin reclamar, el gate le rechaza la edición con el `nilo claim` exacto.
 - La sesión delega cualquier unit de su initiative; para otra initiative, abre su sesión
   (`DELEGATION-OUTSIDE-SESSION` trae el comando).
+- Un bloque que se audita entero se delega a un solo auditor: `nilo delegation:add --session-id ID --block
+  INITIATIVE/B-000 --role auditor ...`. La delegación cubre sus units, su `launch_prompt` reclama el bloque
+  (`claim --block`) y trae el brief de cada unit, y se completa al cerrar la última.
 - Las delegaciones del planner cuelgan de un `planning-context`: complétalas tú con `nilo delegation:complete`
   cuando entregue su plan; `close --apply` sólo cierra las de la unit.

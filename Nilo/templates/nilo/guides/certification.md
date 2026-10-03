@@ -36,6 +36,25 @@ vuelve a reclamar con el mismo `agent_id`: la firma pendiente es tuya.
   otra entrega ni otra ronda. Repite la auditoría sólo si el contenido del candidato cambió desde el PASS.
 - Sólo con el recibo, `nilo release --id UNIT --claim-id UUID --owner AGENT_ID`.
 
+## Un bloque que se audita entero
+
+Si la unit es de un bloque `audit: "block"`, no se audita sola (`code:run:audit` responde `CODE-RUN-BLOCK-AUDIT`):
+
+1. `nilo claim --block INITIATIVE/B-000 --owner AGENT_ID --role auditor` toma todas sus units sin cerrar con un
+   mismo `claim_id`, o ninguna. `BLOCK-CLAIM-REFUSED` nombra la unit y el motivo; quien entregó parte del bloque
+   no lo audita.
+2. `nilo code:block:show --block INITIATIVE/B-000` dice qué espera auditoría (`awaiting`).
+3. `nilo code:block:audit --block INITIATIVE/B-000 --agent-id AGENT_ID --claim-id UUID --delegation-id UUID
+   --check-results PATH`. PATH es una lista con los checks de todas las units, cada uno con la unit que juzga:
+   `[{"unit": "INITIATIVE/U-000", "check": "...", "status": "PASS", "observed": "...", "evidence": "..."}]`. Se
+   validan todos antes de ejecutar ninguna aceptación.
+   - Si una unit reprueba, vuelve sólo ella a su developer con sus hallazgos. Las demás esperan, y la siguiente
+     auditoría del bloque las vuelve a juzgar.
+   - Con todas en PASS, el comando commitea lo del bloque y lo certifica entero: un recibo por unit, sobre el
+     mismo commit.
+   - Si la certificación queda `PENDING`, repite el mismo comando sin `--check-results`: reintenta sin volver a
+     juzgar.
+
 ## El veredicto
 
 - Un FAIL identifica check, esperado, observado, evidencia (salida y archivo:línea), restricción y una

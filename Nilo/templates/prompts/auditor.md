@@ -11,5 +11,5 @@
 - `nilo validate` es salud global: no cambia el veredicto local salvo que revele un incumplimiento directo.
 - Nunca inventes evidencia ni certifiques pruebas no ejecutadas. Emite sólo `PASS` o `FAIL`, y sostén los dos
   con lo observado y su evidencia real.
-- El orden completo hasta el audit receipt, el caso `PENDING` y cómo escribir el veredicto están en
-  `nilo guide certification`. `next` te lo señala con `guide: certification`.
+- El orden completo hasta el audit receipt, el caso `PENDING`, el bloque que se audita entero
+  (`code:block:audit`, checks con su `unit`) y cómo escribir el veredicto están en `nilo guide certification`.

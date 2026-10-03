@@ -28,6 +28,19 @@ prueba concreta y el orchestrator despliega sin commit ni push, dejándolo docum
 verifica y abre una unit de revisión que va directa al auditor. Con PASS se commitea y se pushea; si no, vuelve
 al developer.
 
+## Units en paralelo y auditoría por bloque
+
+Varias units de un bloque se desarrollan a la vez en el mismo árbol. Lo que una hermana escribe en curso no es
+del candidato de otra, tampoco en una ronda registrada con 8.0.0 que se audita después de actualizar: se atribuye
+con quien escribía al registrarla. Una ronda que gastó un falso positivo de alcance del arnés se devuelve con
+`nilo code:run:reopen --round N --reason HARNESS-SCOPE-FALSE-POSITIVE`, sin superseded, y Nilo comprueba antes
+que lo es.
+
+El planner puede declarar un bloque `audit: "block"`. Cuando todas sus units entregan, un solo auditor lo toma
+entero (`claim --block`) y lo juzga con `nilo code:block:audit`, con hallazgos que nombran la unit culpable. Un
+FAIL devuelve al developer sólo esa unit. Con el bloque en PASS, Nilo lo commitea en un commit y lo certifica
+entero, ejecutando cada validación una vez para todo el bloque.
+
 ## Runner Docker que certifica proyectos reales
 
 El runner aislado ejecuta exactamente el executable que declara la unit (`--entrypoint`), da a las cachés de
@@ -219,7 +232,10 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   El alcance se aplica al candidato: las rutas que la unit entregó y ya no están como en su base. Lo que ya
   estaba sin commitear al abrir la ronda se declara aparte y no se le imputa a la unit, y devolver una ruta a
   la base deja de contar. Un run nuevo sobre otro sin certificar hereda su base. Agotado el presupuesto, la
-  unit queda donde sólo el debugger puede reclamarla.
+  unit queda donde sólo el debugger puede reclamarla. Una ronda que gastó un fallo del arnés comprobado se
+  devuelve (`code:run:reopen --round N`).
+- Un bloque `audit: "block"` se audita, certifica y commitea entero (`code:block:audit`, `code:block:show`):
+  un auditor, checks por unit, la culpable sola de vuelta al developer y las demás esperando sin gastar ronda.
 - La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) la atesta el
   auditor independiente (`finding:attest-evidence`): queda como aviso que lo nombra, nunca como verificada.
 - Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el

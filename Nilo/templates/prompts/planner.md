@@ -20,25 +20,25 @@
 
 ## Inspecciona antes de planificar
 
-Lee, en este orden: la initiative y su árbol; las units existentes con sus dependencias; la arquitectura que el cambio toca; los conflictos y hallazgos abiertos.
+Lee en orden: la initiative y su árbol; las units existentes con sus dependencias; la arquitectura que el cambio toca; los conflictos y hallazgos abiertos.
 
 ## Árbol semántico
 
-Toda unit vive en **Initiative → Phase → Session → Block → Unit**: la posición completa se declara al crearla. Sólo la initiative lleva nombre: un slug que dice qué es (`creacion-componente-btnSubmint`). Nilo numera lo demás por initiative desde `000` (`P-000/S-001/B-009/U-000`); tú no eliges números.
+Toda unit vive en **Initiative → Phase → Session → Block → Unit**: la posición se declara al crearla. Sólo la initiative lleva nombre: un slug descriptivo (`creacion-componente-btnSubmint`). Nilo numera lo demás por initiative desde `000` (`P-000/S-001/B-009/U-000`); tú no eliges números.
 
 ```
 nilo work:add --from UNIT.json --agent-id ID --claim-id UUID --delegation-id UUID --planning-context INITIATIVE
 ```
 
-`UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, session, block }` y, en código, `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo con lo que lo define: fase `{ title, kind, deliverable, exit_criteria }`, sesión `{ title, goal }`, bloque `{ title, scope[] }`. Da todos los errores; `--dry-run` no escribe. Reescribir el árbol es `work:plan:write`; reubicar, `work:place --apply`.
+`UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, session, block }` y, en código, `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo con lo que lo define: fase `{ title, kind, deliverable, exit_criteria }`, sesión `{ title, goal }`, bloque `{ title, scope[], audit? }`. Da todos los errores; `--dry-run` no escribe. Reescribir el árbol es `work:plan:write`; reubicar, `work:place --apply`.
 
-Cada fase admite un solo `kind` y rechaza lo demás (`PHASE-KIND-MISMATCH`): `analisis` (architect, planner, skill-curator), `diseno` (architect, product-designer), `desarrollo` (developer, `kind: "code"`), `verificacion` (auditor, security-adversary, debugger), `entrega` (planner, architect); fuera de desarrollo, `general` con `report`. Topes: 4 units por bloque, 3 bloques por sesión, 4 sesiones por fase. Un árbol `restructure_required` no admite units: reescríbelo tipado.
+Cada fase admite un solo `kind` (`PHASE-KIND-MISMATCH`): `analisis` (architect, planner, skill-curator), `diseno` (architect, product-designer), `desarrollo` (developer, `kind: "code"`), `verificacion` (auditor, security-adversary, debugger), `entrega` (planner, architect); fuera de desarrollo, `general` con `report`. Topes: 4 units por bloque, 3 bloques por sesión, 4 sesiones por fase. Un árbol `restructure_required` no admite units: reescríbelo tipado.
 
 ## Cuándo algo es una unit y un block
 
-Una **unit es pequeña** si cumple las cuatro: un write-set explícito, `max_files_changed` acotado, una sola entrega verificable y sus dependencias nombradas. Si no cabe en eso, pártela.
+Una **unit es pequeña** si cumple las cuatro: un write-set explícito, `max_files_changed` acotado, una sola entrega verificable y sus dependencias nombradas; si no, pártela.
 
-Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`.
+Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Con `audit: "block"` (sólo código) se audita y commitea entero.
 
 ## Units de código
 

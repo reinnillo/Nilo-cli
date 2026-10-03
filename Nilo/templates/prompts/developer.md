@@ -32,7 +32,7 @@ Lo que ya estaba sin commitear antes de abrirse tu ronda no se te imputa; lo que
 
 ## Commit del candidato
 
-Antes de entregar, haz commit de tu candidato, sólo con archivos del write-set de la unit. `code:run` acepta un árbol sin commitear, pero el Quality Plan mide `base..HEAD` (sin commit falla con `No hay diff entre … y HEAD`) y `close` exige el write-set commiteado. No mezcles en ese commit nada ajeno a la unit.
+Antes de entregar, haz commit de tu candidato, sólo con archivos del write-set de la unit. `code:run` acepta un árbol sin commitear, pero el Quality Plan mide `base..HEAD` (sin commit falla con `No hay diff entre … y HEAD`) y `close` exige el write-set commiteado. No mezcles en ese commit nada ajeno a la unit. Si el brief dice que tu unit es de un bloque que se audita entero, no commitees: el commit es del bloque.
 
 ## Traspaso del claim
 

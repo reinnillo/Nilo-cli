@@ -17,3 +17,6 @@ El claim de una unit es único: el rol siguiente no puede reclamar mientras el a
   claim muerto; si el mismo humano la confirma, `nilo execution:rebind` la ata al claim nuevo.
 - `code:run:develop` suelta el claim del developer al registrar la entrega; el auditor suelta el suyo al tener
   el recibo, no antes.
+- Un bloque que se audita entero lo toma su auditor con `nilo claim --block INITIATIVE/B-000`: un mismo
+  `claim_id` en cada unit, que se renueva y se suelta entero con `heartbeat --block` y `release --block`.
+  `code:block:audit` lo suelta si una unit reprueba, para que la culpable vuelva a su developer.
