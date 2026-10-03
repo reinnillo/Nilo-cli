@@ -35,7 +35,7 @@ import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
 import { ensureTools, toolsStatus } from "#install/provision";
-import { briefFlash, listFlashes, showFlash, startFlash } from "#work/flash";
+import { briefFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash } from "#work/flash";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
@@ -469,6 +469,12 @@ Uso:
   nilo flash:brief --id FLASH-NNN --agent-id ID --instruction TEXT --path PATH --test COMMAND --deploy COMMAND [--project PATH]
     La investigacion hecha indicacion para el developer: que codear, en que rutas (--path, repetible), la
     prueba especifica y el comando de despliegue del proyecto. Abre la primera ronda de codigo.
+  nilo flash:deliver --id FLASH-NNN --agent-id ID --summary TEXT [--project PATH]
+    El developer entrega: solo cuenta lo que cambio dentro de las rutas del brief (fuera, FLASH-OUT-OF-SCOPE).
+    La prueba especifica corre en el host; en verde queda READY_TO_DEPLOY con la huella de lo probado.
+  nilo flash:deploy --id FLASH-NNN --agent-id ID --apply [--project PATH]
+    El orchestrator ejecuta el comando de despliegue del brief, sin commit ni push. Si el arbol cambio tras la
+    prueba (FLASH-TREE-CHANGED) no despliega y vuelve a codearse.
   nilo flash:show --id FLASH-NNN [--project PATH]
   nilo flash:list [--open] [--project PATH]
   nilo tools:status
@@ -1721,6 +1727,14 @@ export async function runCli(args) {
   if (command === "flash:brief") {
     printJson(await briefFlash({ project: options.project, id: options.id, agentId: options.agentId, instruction: options.instruction,
       paths: options.paths, test: options.tests.at(-1), deploy: options.deploy }));
+    return;
+  }
+  if (command === "flash:deliver") {
+    printJson(await deliverFlash({ project: options.project, id: options.id, agentId: options.agentId, summary: options.summary }));
+    return;
+  }
+  if (command === "flash:deploy") {
+    printJson(await deployFlash({ project: options.project, id: options.id, agentId: options.agentId, apply: Boolean(options.apply) }));
     return;
   }
   if (command === "flash:show") { printJson(await showFlash({ project: options.project, id: options.id })); return; }

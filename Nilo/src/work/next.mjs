@@ -4,6 +4,7 @@ import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
+import { flashWritable, openFlashes } from "#work/flash";
 import { listClaims } from "#work/claims";
 import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
@@ -943,7 +944,7 @@ export function contextVerdict({ contextTokens, contextLimit, source = "explicit
  * de ninguna unit abierta, sin nadie trabajando en el flujo, queda fuera de él y
  * se permite.
  */
-export function writeVerdict(active, relativePath, root = null, { claims = [], delegations = [], items = [] } = {}) {
+export function writeVerdict(active, relativePath, root = null, { claims = [], delegations = [], items = [], flashes = [] } = {}) {
   if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
   const path = String(relativePath).replaceAll("\\", "/");
   // El perfil del propietario es su identidad: un archivo que el agente puede
@@ -960,6 +961,9 @@ export function writeVerdict(active, relativePath, root = null, { claims = [], d
       reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:place o nilo work:plan:write.` };
   }
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
+  // Un flash que se está codeando abre sus rutas: la urgencia no espera a un claim (X3, 8.0.0).
+  const flash = flashes.find((entry) => flashWritable(entry, path));
+  if (flash) return { decision: "allow", reason: `dentro de las rutas del flash ${flash.id}, que se está codeando` };
   const writeSetOf = (id) => items.find((item) => item.id === id)?.write_set ?? [];
   const covers = (writeSet) => (writeSet ?? []).some((pattern) => pathMatchesPattern(path, pattern));
   const claimed = claims.filter((claim) => claim.work_item_id && !claim.expired);
@@ -1215,5 +1219,5 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
     session: contextVerdict(context),
-    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root, { claims, delegations: agents.delegations, items }) } }) };
+    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root, { claims, delegations: agents.delegations, items, flashes: await openFlashes(root) }) } }) };
 }
