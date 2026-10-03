@@ -58,6 +58,7 @@ import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
+import { auditBlock, blockAuditState } from "#execution/block-audit";
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, reopenCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { provisionPostgres, releasePostgres } from "#execution/postgres-service";
 import { reviewCodeUnit } from "#execution/code-unit";
@@ -515,6 +516,15 @@ Uso:
   nilo code:run:debug:open --id ID [--project PATH]
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
   nilo code:run:log --id ID [--project PATH]
+  nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
+    Un bloque que se audita entero: en qué está cada unit sin cerrar (awaiting, passed, certified, working) y si
+    toca auditarlo (ready: audit) o certificarlo (ready: certify).
+  nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH]
+    El auditor del bloque (claim --block y delegation:add --block) lo juzga entero cuando todas sus units han
+    entregado: --check-results es una lista de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}).
+    Cada unit se juzga como en code:run:audit: alcance con su write-set, sus checks y su aceptación. Un FAIL
+    devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
+    siguiente auditoría del bloque las vuelve a juzgar. Un code:run:audit sobre una unit del bloque se rechaza.
   nilo uninstall --project PATH [--apply]
 
 Salida para agentes:
@@ -1837,6 +1847,18 @@ export async function runCli(args) {
         ? await readProjectJson(options.project, options.scopeAuthorization, "scope-authorization")
         : null,
       outcome: options.outcome, base: options.base, head: options.head }));
+    return;
+  }
+
+  if (command === "code:block:show") {
+    printJson(await blockAuditState(await resolveProject(options.project), options.block));
+    return;
+  }
+
+  if (command === "code:block:audit") {
+    printJson(await auditBlock({ project: options.project, block: options.block, agentId: options.agentId, claimId: options.claimId,
+      delegationId: options.delegationId, model: options.model,
+      checkResults: options.checkResults ? await readProjectJson(options.project, options.checkResults, "check-results") : undefined }));
     return;
   }
 

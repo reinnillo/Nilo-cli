@@ -24,6 +24,7 @@ import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { requiresCertification } from "#agents/role-requirements";
 import { delegationCovers } from "#agents/delegation-scope";
+import { blockOf } from "#work/blocks";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
 import { relatedReadPaths } from "#knowledge/project-index";
 
@@ -266,7 +267,7 @@ async function loadRun(root, id) {
  * que registra (#61): el subagente reclama con su identidad, y un claim que
  * tomó otro agente no ata la ronda a quien la entrega.
  */
-async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole }) {
+export async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole }) {
   if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
     throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id");
   }
@@ -1000,7 +1001,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
 }
 
 /** Dónde se anota la auditoría: la ronda del implementador o la del debugger. */
-function auditTarget(document) {
+export function auditTarget(document) {
   const last = [...document.transitions].reverse().find((entry) => entry.to === "AUDITING");
   if (last?.event === "debug-retry") return { kind: "debug", entry: document.debug_rounds.at(-1) };
   return { kind: "round", entry: document.rounds.at(-1) };
@@ -1040,7 +1041,7 @@ function describeIdentity(identity) {
   return `run ${identity.run_id}, ${what} (registrada ${identity.recorded_at})`;
 }
 
-function assertCheckCoverage(checks, checkResults) {
+export function assertCheckCoverage(checks, checkResults) {
   if (!Array.isArray(checkResults)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta la lista de resultados");
   const problems = [];
   const seen = checkResults.map((entry) => (typeof entry?.check === "string" ? entry.check.trim() : ""));
@@ -1055,7 +1056,7 @@ function assertCheckCoverage(checks, checkResults) {
 
 const CHECK_DETAIL_FIELDS = Object.freeze(["expected", "observed", "evidence", "constraint", "recommendation"]);
 
-function normalizeCheckResults(checkResults) {
+export function normalizeCheckResults(checkResults) {
   return checkResults.map((entry) => {
     const check = entry.check.trim();
     const status = entry.status === "PASS" ? "PASS" : "FAIL";
@@ -1390,10 +1391,22 @@ async function certificationReceipt(root, id, { planPath, report, reused, runId,
     reused_from_acceptance: reused, certified_at: new Date().toISOString() };
 }
 
+/**
+ * Una unit de un bloque que se audita entero (8.1.0, #84) no se audita sola:
+ * su veredicto, su certificación y su commit son los del bloque.
+ */
+async function assertAuditedByUnit(root, id) {
+  const block = await blockOf(root, id);
+  if (block?.audit !== "block") return;
+  throw new Error(`CODE-RUN-BLOCK-AUDIT: ${id} es del bloque ${block.ref}, que se audita entero: un auditor juzga todas sus units con `
+    + `nilo code:block:audit --block ${block.ref} --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH`);
+}
+
 export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand, proposal, approval,
   runner, runnerOptions } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
+  await assertAuditedByUnit(root, id);
   // Se comprueba antes de ejecutar la aceptación: un actor ajeno no puede
   // gastar comandos ni producir evidencia para una ronda que no le pertenece.
   const { item } = await getWorkItem(root, id);
@@ -1424,7 +1437,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
  * escribe si sigue siendo la activa.
  */
-async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, proposal, approval, runner, runnerOptions }) {
+export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, proposal, approval, runner, runnerOptions }) {
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
   if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
@@ -1532,9 +1545,12 @@ function recordAttribution(entry, delivery, { attribution, verification, failure
  * Escribe el veredicto de `judgeDelivery` sobre la entrega que juzgó, con la
  * transición que decide su clase, y lo lleva al historial y a la unit.
  */
-async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement }) {
+export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
     mountDeficits, runnerDeficits } = judgement;
+  // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
+  // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
+  const held = Boolean(block?.hold) && result === "PASS";
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
     const now = auditTarget(current);
@@ -1552,6 +1568,8 @@ async function recordJudgement({ project, id, agentId, claimId, delegationId, mo
       assignedRole: item.assigned_role, claimRole: "auditor" });
     const entry = now.entry;
     if (judgement.attribution) recordAttribution(entry, now.kind === "debug" ? entry : entry.developer, judgement);
+    // Un PASS retenido que se vuelve a juzgar no se pierde: queda junto a la entrega.
+    if (entry.audit?.block?.held) entry.held_audits = [...(entry.held_audits ?? []), entry.audit];
     entry.audit = {
       agent_id: agentId,
       claim_id: actor.claim_id,
@@ -1573,8 +1591,15 @@ async function recordJudgement({ project, id, agentId, claimId, delegationId, mo
       // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,
         ownChangedPaths(now.kind === "debug" ? entry : entry.developer)) } } : {}),
+      // La auditoría del bloque que la juzgó, su veredicto y sus culpables.
+      ...(block ? { block: { ref: block.ref, verdict: block.verdict, culprits: block.culprits, ...(held ? { held: true } : {}) } } : {}),
       recorded_at: new Date().toISOString(),
     };
+    if (held) {
+      current.updated_at = entry.audit.recorded_at;
+      log({ event: "block-hold", agent: "auditor", agentId, model, result });
+      return current;
+    }
     if (result === "PASS") {
       applyTransition(current, "audit-pass", { actor: agentId, reason: "aceptación verificada" });
     } else {
@@ -1601,6 +1626,7 @@ async function recordJudgement({ project, id, agentId, claimId, delegationId, mo
     log({ event: "audit-round", agent: "auditor", agentId, model, result });
     return current;
   });
+  if (held) return documentAfterAudit;
   const rootAfterAudit = await resolveProject(project);
   await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, "auditor", result, agentId,
     [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`]);
@@ -1951,6 +1977,12 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     // de ese carril el run quedaría cerrado sin forma de certificarse: se rechaza
     // antes de escribir la vuelta y se señala la salida que sí la tiene.
     const recoveryClass = document.escalation?.recovery?.class ?? null;
+    // En un bloque que se audita entero, la vuelta del debugger vuelve a la auditoría del bloque (#84).
+    const block = outcome === "COMPLETED" ? await blockOf(root, document.unit_id) : null;
+    if (block?.audit === "block") {
+      throw new Error(`CODE-DEBUG-BLOCK-AUDIT: ${document.unit_id} es del bloque ${block.ref}, que se audita, certifica y commitea entero: `
+        + "cerrar con COMPLETED la sacaría del bloque. Usa --outcome AUDITING para que la juzgue la auditoría del bloque, o FAILED si no hay corrección");
+    }
     if (outcome === "COMPLETED" && completionLeavesNoCertification(item, recoveryClass)) {
       throw new Error(`CODE-DEBUG-COMPLETED-UNCERTIFIABLE: ${document.unit_id} escaló por ${recoveryClass ?? "una clase sin registrar"}; `
         + "cerrar con COMPLETED la dejaría sin ruta al audit receipt que close exige. Usa --outcome AUDITING para reabrir la "

@@ -6,11 +6,13 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
-import { claimBlock, claimWorkItem, heartbeatBlockClaim, listClaims, releaseBlockClaim } from "#work/claims";
+import { claimBlock, claimWorkItem, heartbeatBlockClaim, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { completeUnitDelegations, createDelegation, startAgentSession } from "#agents/agents";
-import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { CODE_UNIT, delegar, gitIn } from "./support/code-cycle.mjs";
+import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { auditBlock, blockAuditState } from "#execution/block-audit";
+import { pendingCertification } from "#work/certification";
+import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
@@ -149,5 +151,102 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
   }
   assert.equal((await completeUnitDelegations({ project: root, id: units[0] })).length, 1, "la última unit del bloque la cierra");
   assert.equal(await estado(), "COMPLETED");
+});
+
+
+// B3 — un auditor juzga el bloque entero; un FAIL devuelve sólo la culpable.
+
+/** La delegación del bloque y su claim, como los tomaría el subagente auditor. */
+async function auditorDelBloque(root, units, auditor = AUDITOR) {
+  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
+  const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: auditor,
+    objective: "Auditar el bloque entero contra la unión de write-sets", skillDecision: { mode: "none", reason: "Sin skills para auditar" } });
+  const claim = await claimBlock({ project: root, block: BLOCK, owner: auditor, role: "auditor" });
+  return { delegationId: delegacion.delegation_id, claimId: claim.claim_id };
+}
+
+/** Los checks de cada unit que espera auditoría, en PASS salvo las que se nombran. */
+async function checksDelBloque(root, fallan = []) {
+  return (await blockAuditState(root, BLOCK)).awaiting.map((unit) => ({ unit, ...(fallan.includes(unit) ? FAIL_CHECK : PASS_CHECK) }));
+}
+
+async function auditarBloque(root, units, { fallan = [], auditor = AUDITOR, runCommand = ejecuta() } = {}) {
+  const actor = await auditorDelBloque(root, units, auditor);
+  return auditBlock({ project: root, block: BLOCK, agentId: auditor, ...actor, checkResults: await checksDelBloque(root, fallan), runCommand });
+}
+
+test("code:block:audit no audita un bloque con units sin entregar, y valida los checks de todas antes de ejecutar nada", async (t) => {
+  const { root, units } = await bloque(t, "auditoria-incompleta");
+  await entregar(root, units[0], units);
+  await entregar(root, units[1], units);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, claimId: "x", delegationId: "y", checkResults: [] }),
+    new RegExp(`BLOCK-NOT-READY: ${BLOCK} se audita cuando todas sus units han entregado; falta: ${units[2]} \\(sin run\\)`));
+  await entregar(root, units[2], units);
+  const actor = await auditorDelBloque(root, units);
+  let ejecutadas = 0;
+  const cuenta = async () => { ejecutadas += 1; return ejecuta()(); };
+  const completos = await checksDelBloque(root);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runCommand: cuenta,
+    checkResults: [...completos, { unit: "otra/U-009", ...PASS_CHECK }] }), /CODE-AUDIT-CHECKS-UNKNOWN-UNIT: "otra\/U-009"/);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runCommand: cuenta, checkResults: completos.slice(1) }),
+    new RegExp(`CODE-AUDIT-CHECKS-INCOMPLETE: los checks del bloque ${BLOCK} no se sostienen; no se ejecutó nada:\n  - ${units[0]}: CODE-AUDIT-CHECKS-INCOMPLETE: falta`));
+  assert.equal(ejecutadas, 0, "ninguna aceptación se gastó con checks inválidos");
+  for (const unit of units) assert.equal((await readCodeRun(root, unit)).rounds[0].audit, null, "no se escribió nada");
+});
+
+test("un FAIL del bloque devuelve sólo la unit culpable, nombrada en sus hallazgos, y las demás esperan en auditoría", async (t) => {
+  const { root, units } = await bloque(t, "auditoria-culpable");
+  for (const unit of units) await entregar(root, unit, units);
+  const [a, b, c] = units;
+  const primera = await auditarBloque(root, units, { fallan: [b] });
+  assert.equal(primera.verdict, "FAIL");
+  assert.deepEqual(primera.culprits, [b]);
+  assert.ok(primera.findings.length > 0 && primera.findings.every((finding) => finding.unit === b), JSON.stringify(primera.findings));
+  const culpable = await readCodeRun(root, b);
+  assert.equal(culpable.state, "DEVELOPING", "la culpable vuelve a su developer");
+  assert.equal(culpable.round, 2);
+  assert.equal(culpable.rounds[0].audit.block.verdict, "FAIL");
+  for (const unit of [a, c]) {
+    const run = await readCodeRun(root, unit);
+    assert.equal(run.state, "AUDITING", `${unit} espera en auditoría`);
+    assert.equal(run.round, 1, `${unit} no gasta ronda`);
+    assert.equal(run.rounds[0].audit.result, "PASS");
+    assert.equal(run.rounds[0].audit.block.held, true);
+    assert.equal((await getWorkItem(root, unit)).item.status, "AWAITING_AUDIT");
+    assert.equal((await pendingCertification(root, unit)).ok, false, "un PASS retenido no abre la certificación");
+  }
+  assert.deepEqual(await listClaims(root), [], "el auditor suelta el bloque: la culpable es del developer");
+  const registro = JSON.parse(await readFile(join(root, primera.record), "utf8"));
+  assert.deepEqual(registro.audits.map((audit) => [audit.verdict, audit.culprits]), [["FAIL", [b]]]);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, claimId: "x", delegationId: "y", checkResults: [] }),
+    new RegExp(`BLOCK-NOT-READY: .*falta: ${b} \\(DEVELOPING\\)`));
+
+  await entregar(root, b, units, { contenido: 2 });
+  const segunda = await auditarBloque(root, units);
+  assert.equal(segunda.verdict, "PASS");
+  for (const unit of units) assert.equal((await readCodeRun(root, unit)).state, "COMPLETED", `${unit} pasa con el bloque`);
+  const retenida = (await readCodeRun(root, a)).rounds[0];
+  assert.equal(retenida.held_audits.length, 1, "el PASS retenido queda junto a la entrega que se volvió a juzgar");
+  assert.equal(retenida.audit.block.verdict, "PASS");
+});
+
+test("una unit de un bloque que se audita entero no se audita sola ni la cierra el debugger con COMPLETED", async (t) => {
+  const { root, units } = await bloque(t, "auditoria-sola");
+  for (const unit of units) await entregar(root, unit, units);
+  const [a, b] = units;
+  const claim = await claimWorkItem({ project: root, id: a, owner: "aud-suelto", role: "auditor", ttlSeconds: 900 });
+  await assert.rejects(auditRound({ project: root, id: a, agentId: "aud-suelto", claimId: claim.claim_id,
+    delegationId: await delegar(root, "aud-suelto", "auditor", a), checkResults: [PASS_CHECK], runCommand: ejecuta() }),
+  new RegExp(`CODE-RUN-BLOCK-AUDIT: ${a.replace("/", "\/")} es del bloque ${BLOCK.replace("/", "\/")}, que se audita entero`));
+  await releaseClaim({ project: root, id: a, claimId: claim.claim_id, owner: claim.owner });
+  // La culpable agota su presupuesto y escala: el debugger vuelve a la auditoría del bloque.
+  await auditarBloque(root, units, { fallan: [b] });
+  await entregar(root, b, units, { contenido: 2 });
+  await auditarBloque(root, units, { fallan: [b] });
+  assert.equal((await readCodeRun(root, b)).state, "ESCALATED");
+  const debugger_ = await claimWorkItem({ project: root, id: b, owner: "dbg-b", role: "debugger", ttlSeconds: 900 });
+  await openDebuggingTask({ project: root, id: b });
+  await assert.rejects(recordDebuggerRound({ project: root, id: b, agentId: "dbg-b", claimId: debugger_.claim_id,
+    delegationId: await delegar(root, "dbg-b", "debugger", b), diagnosis: DIAGNOSIS, outcome: "COMPLETED" }), /CODE-DEBUG-BLOCK-AUDIT/);
 });
 
