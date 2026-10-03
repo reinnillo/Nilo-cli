@@ -630,6 +630,10 @@ function renderPrompt(document, context) {
     `- Comando de aceptación: ${unit.acceptance.test_command}`,
     // #78: el host no es el runner (otra versión de Node, otra imagen): verde en local no dice verde en la auditoría.
     `- Antes de entregar, córrelo donde se audita: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
+    // Un bloque que se audita entero se commitea junto cuando pasa (8.1.0, #84).
+    ...(context.block ? ["", "## Bloque",
+      `- Esta unit es del bloque ${context.block.ref}, que se audita, se certifica y se commitea entero.`,
+      "- No commitees tu entrega: deja tus cambios en el árbol, dentro de write_paths. Nilo hace el commit del bloque cuando todas sus units pasan."] : []),
     "",
     "## Salida requerida",
     "Devuelve un JSON con estos campos, que `code:run:develop` valida uno por uno:",
@@ -693,6 +697,7 @@ async function buildBrief(root, document) {
     ? { round: last.round, diff: { changed_paths: ownChangedPaths(last.developer), foreign: last.developer.scope_foreign ?? [],
       stat: last.developer.diff.stat }, audit_report: auditReportOf(last) }
     : null;
+  const block = await blockOf(root, document.unit_id);
   const context = {
     unit: document.unit,
     allowed_read_files: read.files,
@@ -700,6 +705,7 @@ async function buildBrief(root, document) {
     allowed_read_files_omitted: read.omitted,
     allowed_read_files_truncated: scanned.truncated,
     previous,
+    ...(block?.audit === "block" ? { block: { ref: block.ref } } : {}),
   };
   return { prompt: renderPrompt(document, context), context };
 }

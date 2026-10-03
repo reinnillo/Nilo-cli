@@ -22,6 +22,9 @@ import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
 import { listAgentSessions, listDelegations, sessionInitiative } from "#agents/agents";
+import { delegationCovers } from "#agents/delegation-scope";
+import { blockContaining } from "#work/blocks";
+import { blockAuditState } from "#execution/block-audit";
 import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { isValidationProposal } from "#quality/quality";
@@ -56,7 +59,7 @@ function claimFor(claims, unitId) {
   const claim = claims.find((entry) => entry.work_item_id === unitId);
   if (!claim) return null;
   const remaining = Math.floor((Date.parse(claim.expires_at) - Date.now()) / 1000);
-  return { claim_id: claim.claim_id, owner: claim.owner, role: claim.role, expires_in_seconds: remaining,
+  return { claim_id: claim.claim_id, owner: claim.owner, role: claim.role, ...(claim.block ? { block: claim.block } : {}), expires_in_seconds: remaining,
     expired: !Number.isFinite(remaining) || remaining <= 0 };
 }
 
@@ -565,8 +568,83 @@ function returnRoundStep(unitId, returnable) {
       + "que lo escribía en curso: Nilo la vuelve a medir, la anula y sube el presupuesto, sin superseded ni run nuevo" };
 }
 
+/**
+ * Units de un bloque que se audita entero (8.1.0, #84) que no tienen nada que
+ * hacer hasta que el bloque esté completo: entregadas mientras otra sigue
+ * trabajando, o aprobadas con el bloque mientras otra (una añadida después)
+ * espera. Como las del Human-Gate, no se eligen: `next` sigue con la hermana
+ * que falta. Devuelve también el estado de cada bloque, que es su paso.
+ */
+async function blockAuditHolds(root, items, initiativeOf) {
+  const states = new Map();
+  const blockOfUnit = new Map();
+  const holds = new Map();
+  for (const item of items.filter((entry) => entry.kind === "code")) {
+    const block = await blockContaining(root, initiativeOf.get(item.id), item.id);
+    if (block?.audit !== "block") continue;
+    if (!states.has(block.ref)) states.set(block.ref, await blockAuditState(root, block.ref));
+    const state = states.get(block.ref);
+    blockOfUnit.set(item.id, state);
+    const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
+    if ((phase === "awaiting" && state.ready !== "audit") || (phase === "passed" && state.ready !== "certify")) holds.set(item.id, state);
+  }
+  return { holds, blockOfUnit };
+}
+
+/**
+ * El paso de una unit de un bloque que se audita entero, o `null` si es el de
+ * siempre (la unit está trabajando, o certificada y sólo queda cerrarla). El
+ * bloque se audita y se certifica con un solo auditor: se le delega el bloque,
+ * lo reclama entero y ejecuta `code:block:audit`.
+ */
+function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null, passAuditor = null } = {}) {
+  const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
+  const auditing = phase === "awaiting" && state.ready === "audit";
+  const certifying = phase === "passed" && state.ready === "certify";
+  if (!auditing && !certifying) {
+    if (phase !== "awaiting" && phase !== "passed") return null;
+    return { do: `Esperar al bloque ${state.block}: se audita entero cuando entreguen las units que faltan`,
+      command: `nilo code:block:show --block ${state.block}`,
+      why: `${item.id} ya entregó y el bloque ${state.block} se audita, certifica y commitea entero; faltan ${state.working.join(", ") || "units por entregar"}` };
+  }
+  const live = claim && !claim.expired;
+  const what = certifying ? "reintentar la certificación del bloque, que ya aprobó" : "auditar el bloque entero";
+  if (live && (claim.role !== "auditor" || claim.block !== state.block)) {
+    return releaseFor(item.id, claim, `el auditor del bloque ${state.block}`, `toca ${what} y el claim vivo de ${claim.role} lo bloquea`);
+  }
+  const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.block === state.block && entry.to_role === "auditor"
+    && (!passAuditor || entry.agent_id === passAuditor))
+    .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
+  const units = (certifying ? state.passed : state.awaiting).join(", ");
+  if (live) {
+    return { do: certifying ? `Reintentar la certificación del bloque ${state.block}` : `Auditar el bloque ${state.block} entero`,
+      command: `nilo code:block:audit --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
+        + `--delegation-id ${delegation?.delegation_id ?? "UUID"}${certifying ? "" : " --check-results PATH"}`,
+      why: certifying
+        ? `el bloque pasó entero y su certificación quedó pendiente (${units}); repetirlo commitea lo que falte y certifica sin volver a juzgar`
+        : `todas las units del bloque entregaron (${units}): un auditor las juzga juntas, con los checks de cada una etiquetados con su unit; `
+          + "un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo commitea el bloque y lo certifica" };
+  }
+  if (delegation) {
+    return { do: `Reclamar el bloque ${state.block} como su auditor`, command: `nilo claim --block ${state.block} --owner ${delegation.agent_id} --role auditor`,
+      actor: { role: "auditor", agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
+      why: `para ${what}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
+  }
+  const session = orchestratorSession(sessions, item.id, initiative);
+  return { do: `Delegar a un auditor el bloque ${state.block} entero`,
+    command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ${passAuditor ?? "ID"} `
+      + "--objective TEXT --skill-decision none --skill-reason TEXT",
+    why: `para ${what} (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt`
+      + (passAuditor ? `; la certificación es del auditor que lo aprobó, ${passAuditor}` : "") };
+}
+
 function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null, certification = null, expired = null, context = {}) {
   if (run && context.returnable?.length) return returnRoundStep(item.id, context.returnable);
+  if (context.block) {
+    const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative,
+      passAuditor: certification?.pending?.ok ? certification.pending.agent_id : null });
+    if (step) return step;
+  }
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits, expired, context);
   if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
@@ -790,7 +868,7 @@ const DELEGATED_ROLE = { "code:run:develop": "developer", "code:run:audit": "aud
 
 /** La delegación DISPATCHED más reciente del rol en la unit, de ese agente si se nombra. */
 function openDelegation(delegations, unitId, role, agentId = null) {
-  return delegations.filter((entry) => entry.work_item_id === unitId && entry.to_role === role && entry.status === "DISPATCHED"
+  return delegations.filter((entry) => delegationCovers(entry, unitId) && entry.to_role === role && entry.status === "DISPATCHED"
     && (agentId === null || entry.agent_id === agentId))
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
 }
@@ -801,7 +879,7 @@ function openDelegation(delegations, unitId, role, agentId = null) {
  * orchestrator, que es quien tiene la sesión.
  */
 function actorRole(delegations, unitId, claim) {
-  const open = delegations.filter((entry) => entry.work_item_id === unitId && entry.status === "DISPATCHED")
+  const open = delegations.filter((entry) => delegationCovers(entry, unitId) && entry.status === "DISPATCHED")
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1);
   return open?.to_role ?? (claim && !claim.expired ? claim.role : null) ?? "orchestrator";
 }
@@ -825,6 +903,14 @@ async function knownAgents(root) {
  * delegación abierta, el paso nombra al subagente y el claim de su
  * launch_prompt; sin ella, lo que toca es delegar.
  */
+/** La sesión del orchestrator que puede delegar la unit: una de su initiative la puede delegar (#79). */
+function orchestratorSession(sessions, unitId, initiative = null) {
+  const orchestrators = sessions.filter((session) => session.default_role === "orchestrator");
+  return orchestrators.find((entry) => entry.work_item_id === unitId)
+    ?? orchestrators.find((entry) => initiative && entry.initiative_id === initiative)
+    ?? orchestrators.find((entry) => !entry.work_item_id && entry.planning_context === undefined) ?? null;
+}
+
 function delegatedClaim(step, { delegations, sessions, initiative = null }, unitId) {
   const [, owner, role] = step.command.match(/^nilo claim --id \S+ --owner (\S+) --role (\S+)/) ?? [];
   if (!DELEGATE_ROLE_IDS.includes(role)) return step;
@@ -835,11 +921,7 @@ function delegatedClaim(step, { delegations, sessions, initiative = null }, unit
       actor: { role, agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
       why: `${step.why}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
-  const orchestrators = sessions.filter((session) => session.default_role === "orchestrator");
-  // Una sesión de la initiative de la unit la puede delegar (#79).
-  const session = orchestrators.find((entry) => entry.work_item_id === unitId)
-    ?? orchestrators.find((entry) => initiative && entry.initiative_id === initiative)
-    ?? orchestrators.find((entry) => !entry.work_item_id && entry.planning_context === undefined);
+  const session = orchestratorSession(sessions, unitId, initiative);
   return { do: `Delegar la unit al ${role}, que la reclama con su agent_id`,
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --id ${unitId} --role ${role} --agent-id ${named ?? "ID"} `
       + "--objective TEXT --skill-decision none --skill-reason TEXT",
@@ -1037,7 +1119,7 @@ const BLOCKER_GUIDES = Object.freeze({ "QUALITY-VALIDATION-REQUIRED": "quality-g
   "RUNNER-PROVISION-REQUIRED": "provisioning", "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
-  [/^nilo (?:code:run:audit|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
+  [/^nilo (?:code:run:audit|code:block:audit|code:block:show|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
   [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
@@ -1136,7 +1218,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // esperando al propietario se elegía primero y su paso era esperar: el relevo
   // paraba la sesión entera aunque hubiera otro trabajo.
   const holds = await humanGateHolds(root, eligible, initiativeOf);
-  const workable = eligible.filter((item) => !holds.has(item.id));
+  // Una unit de un bloque que se audita entero, entregada mientras una hermana trabaja, la espera (8.1.0).
+  const blocks = await blockAuditHolds(root, eligible, initiativeOf);
+  const workable = eligible.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id));
   const choose = (pool) => pool.find((item) => claims.some((claim) => claim.work_item_id === item.id)) ?? pool.find((item) => item.status !== "BLOCKED") ?? null;
   const target = choose(workable.filter(inFocus)) ?? choose(workable) ?? workable[0]
     ?? eligible.find(inFocus) ?? eligible[0] ?? null;
@@ -1167,6 +1251,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       placement: position.placement, initiative_size: position.initiative_size, actor_role: actorRole(agents.delegations, target.id, claim),
       ...(focus ? { focus: { ...focus, outside: !inFocus(target) } } : {}),
       ...(holds.has(target.id) ? { human_gate_holds: holds.get(target.id) } : {}),
+      ...(blocks.blockOfUnit.has(target.id) ? { block_audit: { block: blocks.blockOfUnit.get(target.id).block,
+        ready: blocks.blockOfUnit.get(target.id).ready, working: blocks.blockOfUnit.get(target.id).working } } : {}),
       execution_window: execution,
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds, ...routingBrief(run, target) } : null };
@@ -1182,12 +1268,14 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
       : claim && !claim.expired && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS
         ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
-          command: `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
+          command: claim.block ? `nilo heartbeat --block ${claim.block} --claim-id ${claim.claim_id} --owner ${claim.owner}`
+            : `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
           why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
             amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
-            returnable: run ? await harnessFaultRounds(root, run) : [] });
+            returnable: run ? await harnessFaultRounds(root, run) : [],
+            block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);
