@@ -94,8 +94,9 @@ test("una operación que no encaja pide aprobación como hoy", async (t) => {
   assert.equal((await data.proposal("node --help")).standing_approval, undefined);
   // Sin aprobación, el lease no concede la red: ni el carril efímero entra.
   const sinAprobar = await data.proposal("node --help");
+  // El runner aísla: lo que falta es la aprobación de la red del servicio de prueba, y el rechazo lo dice.
   await assert.rejects(runExecutionProposal({ project: data.root, proposal: sinAprobar.path, apply: true, runnerOptions: data.runnerOptions }),
-    /RUNNER-PROVISION-REQUIRED/);
+    /LOCAL-OPERATION-NOT-CONTAINED: la operación pide red allowlist.*se concede al aprobar la operación/);
 
   // Una unit de riesgo mayor que el de la regla tampoco encaja.
   const alto = await fixture("riesgo-alto", { risk: "high" }); t.after(alto.cleanup);

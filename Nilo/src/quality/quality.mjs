@@ -364,8 +364,8 @@ async function validationBudget(root, risk) {
 
 /**
  * Por qué no se pudo construir el plan de un candidato: sin base, un repo de
- * diff inválido, sin diff o un plan fijado por un recibo. Los llamadores que
- * explican el hueco en vez de fallar (`owner:sign`) atrapan sólo este tipo;
+ * diff inválido, sin diff o un plan fijado por un recibo, con un código estable.
+ * Un llamador que explique el hueco en vez de fallar atrapa sólo este tipo;
  * cualquier otro error es un defecto y se propaga.
  */
 export class QualityPlanError extends Error {

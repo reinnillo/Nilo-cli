@@ -12,7 +12,8 @@ import { approveExecutionProposal, createExecutionProposal, executionDoctor, reb
 import { authorizeOperation, operationScope } from "#execution/execution-policy";
 import { canonicalJson, sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { approveConnector, registerConnector } from "#agents/connectors";
+import { addAuthorizedWorkItem, addHostLaneUnit } from "./support/planning.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-unisolated-"));
@@ -35,20 +36,31 @@ const localOperation = (overrides = {}) => ({
   execution_class: "local", ...overrides,
 });
 
-function signedGrant({ root, claim, operation, candidate = {} }) {
+/** Un grant firmado por una clave del host: la forma de la autoridad externa (broker). */
+function signedGrant({ root, claim, operation, candidate = {}, executionClass = "local", extra = {} }) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const grant = { id: "local-grant", project: root, work_item_id: "UNIT-LOCAL", owner: claim.owner,
-    execution_class: "local", operation_hashes: [sha256(operationScope(operation))], candidate_sha256: sha256(candidate),
-    allow_unisolated_local: true,
-    not_before: new Date(Date.now() - 1_000).toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
+  const grant = { id: `${executionClass}-grant`, project: root, work_item_id: "UNIT-LOCAL", owner: claim.owner,
+    execution_class: executionClass, operation_hashes: [sha256(operationScope(operation))], candidate_sha256: sha256(candidate),
+    not_before: new Date(Date.now() - 1_000).toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString(), ...extra };
   return { authority: { publicKey }, grant: { grant, signature: sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString("base64") } };
 }
 
-test("un carril local no aislado exige un grant externo firmado", async (t) => {
+/** Runner que acredita las tres capacidades: el carril aislado, sin autoridad externa. */
+function isolatedRunner() {
+  return { name: "fixture", enforces_network: true, isolates_credentials: true, confines_workspace: true,
+    async run() { const now = new Date().toISOString(); return { exit_code: 0, stdout: "v", stderr: "", started_at: now, finished_at: now, enforcement: { network_enforced: true } }; } };
+}
+
+// Desde 8.0.0 el carril local no se firma (S1): ni la firma del propietario ni
+// un grant del host lo abren. Sólo el runner aislado o el carril de host que
+// declara el contrato de la unit.
+test("sin runner ni carril de host, el carril local no se concede, ni con un grant firmado", async (t) => {
   const data = await fixture("cerrado"); t.after(data.cleanup);
   const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
     operation: localOperation(), runner: null, envelope: undefined, authority: undefined, candidate: {} };
   await assert.rejects(() => authorizeOperation(args), /RUNNER-PROVISION-REQUIRED/);
+  const signed = signedGrant({ root: data.root, claim: data.claim, operation: args.operation, extra: { allow_unisolated_local: true } });
+  await assert.rejects(() => authorizeOperation({ ...args, envelope: signed.grant, authority: signed.authority }), /RUNNER-PROVISION-REQUIRED/);
 });
 
 // `execution:doctor` prometía un carril local degradado que este gate nunca
@@ -61,13 +73,14 @@ test("el rechazo por falta de autoridad explica la causa y las vías soportadas"
   await assert.rejects(() => authorizeOperation(args), (error) => {
     assert.match(error.message, /^RUNNER-PROVISION-REQUIRED: no hay runner de aislamiento configurado/);
     assert.match(error.message, /`nilo tools:ensure runner --apply`/);
+    assert.match(error.message, /contrato de UNIT-LOCAL: code_unit\.acceptance\.runner: host con host_reason/);
     return true;
   });
 });
 
 // #50: se pidió `sensitive` para un comando local que necesitaba Docker real y
 // el rechazo no decía que esa clase es para conectores ni cuál era la vía local.
-test("sensitive sin conector explica que es para conectores y nombra la firma sin runner", async (t) => {
+test("sensitive sin conector explica que es para conectores y nombra el carril de host", async (t) => {
   const data = await fixture("sensible"); t.after(data.cleanup);
   const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
     operation: localOperation({ execution_class: "sensitive", network_policy: "unrestricted" }), runner: null,
@@ -75,7 +88,8 @@ test("sensitive sin conector explica que es para conectores y nombra la firma si
   await assert.rejects(() => authorizeOperation(args), (error) => {
     assert.match(error.message, /^EXECUTION-CONNECTOR-TARGET-REQUIRED/);
     assert.match(error.message, /conector/);
-    assert.match(error.message, /owner:sign --id UNIT-LOCAL --without-runner/);
+    assert.match(error.message, /code_unit\.acceptance\.runner: host/);
+    assert.doesNotMatch(error.message, /owner:sign/);
     return true;
   });
 });
@@ -88,14 +102,18 @@ test("el rechazo nombra la capacidad exacta que al runner le falta", async (t) =
   await assert.rejects(() => authorizeOperation(args), /docker no acredita: isolates_credentials/);
 });
 
-test("el grant firmado liga el carril local a la operación exacta y registra integridad no verificada", async (t) => {
-  const data = await fixture("firmado"); t.after(data.cleanup);
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",
-    command: "node --version", claimId: data.claim.claim_id, owner: "dev" });
-  const signed = signedGrant({ root: data.root, claim: data.claim, operation: proposal.operation, candidate: proposal.candidate });
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, ...signed });
-  assert.equal(run.authorization.mode, "local-explicit-unisolated");
-  assert.equal(run.authorization.grant_id, "local-grant");
+test("con el carril de host declarado, la proposal corre en el host sin grant y registra integridad no verificada", async (t) => {
+  const data = await fixture("host"); t.after(data.cleanup);
+  // Las dos units comparten write_set: la del fixture suelta su claim.
+  await releaseClaim({ project: data.root, id: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: data.claim.owner });
+  await addHostLaneUnit({ project: data.root, id: "UNIT-HOST", command: "node --version" });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-HOST", owner: "dev-host", role: "developer", ttlSeconds: 300 });
+  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-HOST",
+    command: "node --version", claimId: claim.claim_id, owner: claim.owner });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true });
+  assert.equal(run.authorization.mode, "unit-local-host");
+  assert.match(run.authorization.host_reason, /binario real del host/);
+  assert.equal(run.authorization.human_authenticated, false);
   assert.equal(run.result.exit_code, 0);
   assert.equal(run.result.enforcement.status, "UNVERIFIED");
 });
@@ -153,8 +171,7 @@ test("reatar conserva la aprobación humana y sólo acepta un claim equivalente 
   assert.equal(rebound.transition.previous_proposal_sha256, proposal.proposal_sha256);
   assert.deepEqual(rebound.transition.previous_binding, { claim_id: data.claim.claim_id, owner: "dev", role: "developer" });
   assert.deepEqual(rebound.transition.next_binding, { claim_id: replacement.claim_id, owner: "dev-2", role: "developer" });
-  const signed = signedGrant({ root: data.root, claim: replacement, operation: rebound.proposal.operation, candidate: rebound.proposal.candidate });
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true, ...signed });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true, runner: isolatedRunner() });
   assert.equal(run.result.exit_code, 0);
 });
 
@@ -214,14 +231,23 @@ test("un runner explícito manda sobre el que el proyecto declara", async (t) =>
   );
 });
 
-test("cualquier deriva del binario, argumentos o scope invalida el grant local", async (t) => {
+// El grant que queda es el del broker externo de las clases con conector: se
+// liga a la operación exacta, y cualquier deriva lo invalida.
+test("cualquier deriva del binario, argumentos o scope invalida el grant del broker", async (t) => {
   const data = await fixture("drift"); t.after(data.cleanup);
   await mkdir(join(data.root, "src"));
-  const operation = localOperation();
-  const signed = signedGrant({ root: data.root, claim: data.claim, operation });
+  const descriptor = join(data.root, "connector.json");
+  await writeFile(descriptor, JSON.stringify({ id: "fixture.connector", version: "1.0.0", operations: [{ id: "read-events", type: "read", requires_human_approval: false }],
+    endpoints: ["https://example.invalid"], permissions: ["events:read"], secret_names: [] }));
+  await registerConnector({ project: data.root, source: descriptor });
+  await approveConnector({ project: data.root, id: "fixture.connector", approvedBy: "owner", expiresInSeconds: 3600, apply: true });
+  const operational = (overrides = {}) => localOperation({ execution_class: "operational", connector_id: "fixture.connector",
+    operation_id: "read-events", target: "https://example.invalid", ...overrides });
+  const signed = signedGrant({ root: data.root, claim: data.claim, operation: operational(), executionClass: "operational" });
   const base = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
-    runner: null, envelope: signed.grant, authority: signed.authority, candidate: {} };
-  for (const operationDrift of [localOperation({ args: ["--help"] }), localOperation({ cwd: "src" }), localOperation({ requested_executable: "other" })]) {
+    runner: isolatedRunner(), envelope: signed.grant, authority: signed.authority, candidate: {} };
+  assert.equal((await authorizeOperation({ ...base, operation: operational() })).mode, "operational");
+  for (const operationDrift of [operational({ args: ["--help"] }), operational({ cwd: "src" }), operational({ requested_executable: "other" })]) {
     await assert.rejects(() => authorizeOperation({ ...base, operation: operationDrift }), /GRANT-OPERATION-MISMATCH/);
   }
 });
@@ -235,10 +261,8 @@ test("un fichero ajeno a la unit no invalida la aprobación; uno de la unit sí"
   const correr = async (proposal) => {
     const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
       approvedBy: "owner", apply: true });
-    const signed = signedGrant({ root: data.root, claim: data.claim, operation: proposal.operation,
-      candidate: proposal.candidate });
     return runExecutionProposal({ project: data.root, proposal: proposal.path,
-      approval: approval.path ?? approval.approval?.path, apply: true, ...signed });
+      approval: approval.path ?? approval.approval?.path, apply: true, runner: isolatedRunner() });
   };
 
   const primera = await createExecutionProposal({ project: data.root, workItemId: "UNIT-LOCAL",

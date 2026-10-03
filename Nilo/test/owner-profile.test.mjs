@@ -75,7 +75,7 @@ test("owner:set rechaza secretos, correos en el proyecto, campos desconocidos y 
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "email", value: "x", apply: true }),
     /OWNER-PROFILE-FIELD-UNKNOWN/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "signing_public_key", value: "x", apply: true }),
-    /OWNER-SET-FIELD-RESERVED.*owner:key:init/);
+    /OWNER-SET-FIELD-RESERVED: signing_public_key .*Nilo ya no usa clave del propietario/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "global", field: "id", value: "x", apply: true }),
     /OWNER-SET-SCOPE-REQUIRED/);
   // Un rechazo no deja nada escrito.

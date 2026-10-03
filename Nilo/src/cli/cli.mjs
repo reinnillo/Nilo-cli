@@ -16,8 +16,6 @@ import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
-import { initOwnerKey, revokeOwnerGrant } from "#governance/owner-signature";
-import { ownerSign } from "#execution/owner-grant";
 import { auditorWaive } from "#governance/quality-waiver";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, unitRoleStatus } from "#agents/role-requirements";
@@ -127,15 +125,6 @@ Uso:
     "execution_class":"local","network":"allowlist","network_allowlist":["postgres:5432"],
     "max_risk":"medium","commands":"acceptance"}]'. execution:plan crea la aprobacion de lo que encaja,
     firmada por policy:<regla>@<sha>; nunca cubren sensitive, release, unrestricted ni critical/l5.
-  nilo owner:key:init --apply [--project PATH]
-    Crea una vez el par ed25519 del propietario: la privada cifrada con una passphrase que se pide por
-    terminal (nunca por argumento, entorno ni stdin) en ~/.nilo/keys/, y la publica en el perfil de usuario.
-  nilo owner:sign --id ID [--expires-in SECONDS] [--without-runner] [--project PATH]
-    Firma, con la passphrase por terminal, el carril local sin aislamiento de UN candidato: la aceptacion
-    y, si el candidato esta commiteado, las validaciones de su Quality Plan, ligadas al claim vivo. Lo que
-    corra con esa firma queda network_enforced: false y UNVERIFIED. En Claude Code: ! nilo owner:sign --id ID
-    Con un runner Docker habilitado, el runner aislado sigue mandando; --without-runner firma además que
-    este candidato corra fuera de él (p. ej. si el runner falla por una causa ajena a la seguridad).
   nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR [--expires-in SECONDS] [--project PATH]
     El auditor con el claim vivo de la unit, que no entrego el candidato, exime una categoria que exige el
     Quality Plan persistido: le falte validacion o la suya no pueda pasar en su entorno. quality:plan la
@@ -145,8 +134,6 @@ Uso:
     El auditor independiente de la unit registra que la evidencia que fijo un finding ya no se puede recuperar
     (fijada antes de 5.20.1, sin copia, y reescrita despues). Nilo calcula que refs se perdieron; finding:verify
     las da como aviso que nombra al auditor, sin verificar el contenido original. Una copia alterada no se atesta.
-  nilo owner:revoke --grant-id ID --apply
-    Revoca un grant, una excepcion o una atestacion firmados por el propietario.
   nilo git:identity:show [--project PATH]
     Que cuenta de GitHub es duena de este repo y por que (git_account del proyecto, o la primera regla del
     perfil de usuario por remoto, ruta o defecto), la configuracion efectiva con su ambito y si gh tiene
@@ -546,7 +533,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
   "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
-  "--without-runner": "withoutRunner", "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
+  "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
 });
 
 /**
@@ -567,6 +554,10 @@ const RETIRED = Object.freeze({
   "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
   "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "quality:runner:repair": "Nilo recupera solo la imagen del runner (la del proyecto y las de cada ámbito): nilo tools:ensure runner --apply",
+  "owner:key:init": "Nilo ya no usa clave del propietario: ninguna decisión del flujo se firma",
+  "owner:sign": "la aceptación corre en el runner aislado (nilo tools:ensure runner --apply lo aprovisiona) o, si la prueba necesita el host, en el carril que el planner declara en el contrato de la unit: code_unit.acceptance.runner host con host_reason",
+  "owner:revoke": "no hay grants del propietario que revocar: las excepciones y atestaciones son registros del auditor",
+  "--without-runner": "la aceptación corre en el runner aislado (nilo tools:ensure runner --apply lo aprovisiona) o, si la prueba necesita el host, en el carril que el planner declara en el contrato de la unit: code_unit.acceptance.runner host con host_reason",
   "owner:waive": "la excepción la decide el auditor independiente con su motivo: nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR",
   "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
 });
@@ -691,6 +682,7 @@ function parseArgs(args) {
     else if (arg === "--accept") options.acceptance.push(args[++index]);
     else if (arg === "--test") options.tests.push(args[++index]);
     else if (arg === "--human-gate") throw retired("--human-gate");
+    else if (arg === "--without-runner") throw retired("--without-runner");
     else if (arg === "--owner") options.owner = args[++index];
     else if (arg === "--claim-id") options.claimId = args[++index];
     else if (arg === "--ttl") options.ttlSeconds = Number(args[++index]);
@@ -1185,10 +1177,6 @@ export async function runCli(args) {
   // Protocolo de helper de Git: la salida son pares clave=valor, no JSON.
   if (command === "git:credential") { await gitCredential({ login: options.login, action: options.action }); return; }
   if (command === "owner:set") { printJson(await setOwnerProfile(options)); return; }
-  // La passphrase no tiene flag: initOwnerKey y ownerSign la piden por terminal.
-  if (command === "owner:key:init") { printJson(await initOwnerKey({ project: options.project, apply: options.apply })); return; }
-  if (command === "owner:sign") { printJson(await ownerSign({ project: options.project, id: options.id, expiresInSeconds: options.expiresInSeconds, withoutRunner: options.withoutRunner === true })); return; }
-  if (command === "owner:revoke") { printJson(await revokeOwnerGrant({ grantId: options.grantId, reason: options.reason, apply: options.apply })); return; }
 
   if (command === "index") {
     // --path: sólo esas rutas, sin recorrer el proyecto. Lo usa el hook de edición.

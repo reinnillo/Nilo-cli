@@ -36,7 +36,8 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 /**
  * Campos que cada nivel admite. Lo que no está aquí se rechaza: un campo
  * desconocido es un error de tipeo o un intento de colar algo que nadie lee.
- * `signing_public_key` no se escribe con `owner:set`, sólo con `owner:key:init`.
+ * `signing_public_key` lo escribía `owner:key:init` hasta 7.1.2: se sigue admitiendo
+ * en un perfil existente para no rechazarlo, pero nadie lo lee ni se escribe (S1, 8.0.0).
  */
 const FIELDS = Object.freeze({
   user: new Set(["schema_version", "id", "name", "email", "aliases", "accounts", "rules", "signing_public_key", "defaults"]),
@@ -288,7 +289,6 @@ export async function loadOwnerProfile(project = ".") {
       git_account: projectData.git_account ?? null,
       accounts: userData.accounts ?? {},
       rules: userData.rules ?? [],
-      signing_public_key: userData.signing_public_key ?? null,
       defaults: userData.defaults ?? {},
       standing_approvals: standingActive ? (projectData.standing_approvals ?? []) : [],
     },
@@ -404,7 +404,7 @@ export async function setOwnerProfile({ project = ".", scope, field, value, appl
   if (field !== undefined) {
     const topLevel = String(field).split(".")[0];
     if (RESERVED_FIELDS.has(topLevel) && !internal) {
-      throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${topLevel === "signing_public_key" ? "; usa owner:key:init" : ""}`);
+      throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${topLevel === "signing_public_key" ? ": Nilo ya no usa clave del propietario" : ""}`);
     }
     setPath(frontmatter, String(field), parseValue(value));
   }

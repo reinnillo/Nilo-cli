@@ -822,11 +822,11 @@ test("un subproceso que el runner aislado no trae es infraestructura; Docker rea
   const docker = run("node:events:497\n      throw er; // Unhandled 'error' event\nError: spawn docker ENOENT\n    at ChildProcess._handle.onexit");
   assert.equal(docker.length, 1);
   assert.deepEqual([docker[0].code, docker[0].executable, docker[0].remedy, docker[0].command],
-    ["RUNNER-SUBPROCESS-MISSING", "docker", "owner-signature", null]);
+    ["RUNNER-SUBPROCESS-MISSING", "docker", "host-lane", null]);
   assert.match(docker[0].detail, /socket/);
   // También por ruta absoluta del sistema, con spawnSync y desde stdout; la misma no se repite.
   const podman = run("", 1, "Error: spawnSync /usr/bin/podman ENOENT\nError: spawnSync /usr/bin/podman ENOENT");
-  assert.deepEqual(podman.map((entry) => [entry.executable, entry.remedy]), [["podman", "owner-signature"]]);
+  assert.deepEqual(podman.map((entry) => [entry.executable, entry.remedy]), [["podman", "host-lane"]]);
   // Cualquier otro executable del sistema se arregla con una imagen que lo traiga.
   const git = run("Error: spawn git ENOENT");
   assert.deepEqual([git[0].code, git[0].remedy], ["RUNNER-SUBPROCESS-MISSING", "image"]);

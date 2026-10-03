@@ -132,9 +132,10 @@ export function runnerDiagnostics(command, { writeSet } = {}) {
   for (const missing of missingSubprocesses(command)) {
     if (diagnostics.some((entry) => entry.executable === missing)) continue;
     diagnostics.push(CONTAINER_RUNTIMES.has(missing)
-      ? { code: "RUNNER-SUBPROCESS-MISSING", executable: missing, image, remedy: "owner-signature", command: null,
+      ? { code: "RUNNER-SUBPROCESS-MISSING", executable: missing, image, remedy: "host-lane", command: null,
         detail: `la aceptación lanza ${missing} y el runner aislado no da acceso a ningún daemon de contenedores: montar su socket `
-          + "daría control del host a todas las auditorías del proyecto; esta unit tiene que certificarse fuera del runner" }
+          + "daría control del host a todas las auditorías del proyecto; esta unit se certifica en el host: el planner lo declara en su "
+          + "contrato (code_unit.acceptance.runner: host con host_reason)" }
       : { code: "RUNNER-SUBPROCESS-MISSING", executable: missing, image, remedy: "image", command: imageCommand(missing, command.enforcement),
         detail: `la aceptación lanza ${missing} y la imagen ${image} no lo trae: registra una imagen que lo incluya; ningún cambio del código lo arregla`
           + scopedAlternative(missing, command.enforcement, writeSet) });

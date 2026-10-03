@@ -17,7 +17,6 @@ import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
 import { requiresCertification, verifyRequiredRoles } from "#agents/role-requirements";
 import { completeUnitDelegations } from "#agents/agents";
-import { ISOLATION_LIMITATION_FINDING } from "#governance/owner-signature";
 
 async function latestReceiptHash(paths) {
   if (!(await exists(paths.sessions))) return null;
@@ -100,17 +99,12 @@ export async function prepareClose({ project = ".", id, claimId, owner, auditRec
     if (!result.ok) throw new Error(`Audit receipt invalido: ${result.errors.join("; ")}. ${describeStep(await closingRoute({ project: root, id }))}`);
     if (result.receipt.body.verdict !== "PASS") throw new Error(`Audit verdict no es PASS: ${result.receipt.body.verdict}`);
     audit = { path: safeRelativePath(auditReceipt), body_sha256: result.receipt.body_sha256 };
+    // El cierre refleja el aislamiento del recibo. Una certificación fuera del
+    // runner sólo existe si el planner declaró el carril de host en el contrato
+    // de la unit, con su motivo: hasta 7.1.2 el propietario aceptaba además esa
+    // limitación por escrito (`CLOSE-ISOLATION-LIMITATION-REQUIRED`); desde
+    // 8.0.0 la decisión ya está en la unit y el recibo la nombra (S1).
     isolation = result.receipt.body.execution_isolation ?? null;
-    // Sin aislamiento verificado, una unit de riesgo alto sólo cierra si el
-    // propietario aceptó esa limitación por escrito. Por defecto, sí se exige.
-    if (isolation?.isolation_verified === false && ["high", "critical", "l5"].includes(item.risk)
-      && !findingReport.findings.some((entry) => entry.finding.body.finding_id === ISOLATION_LIMITATION_FINDING
-        && entry.finding.lifecycle?.status === "ACCEPTED_LIMITATION")) {
-      throw new Error(`CLOSE-ISOLATION-LIMITATION-REQUIRED: ${id} es ${item.risk} y su certificación corrió sin aislamiento `
-        + `(${isolation.authorization_modes.join(", ") || "sin modo registrado"}). Para cerrarla, el propietario acepta esa limitación con un `
-        + `finding ${ISOLATION_LIMITATION_FINDING} (nilo finding:add ... --classification DIRECT-CANDIDATE y nilo finding:accept-limitation) `
-        + "antes de la auditoría, o se certifica de nuevo con un runner aislado.");
-    }
   }
   const body = {
     schema_version: "1.1.0",

@@ -2855,9 +2855,9 @@ test("sin runner, code:run:audit falla sin haber pedido antes ninguna aprobació
 
   await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
     checkResults: [aprobado()], runner: null }), (error) => {
-    assert.match(error.message, /^RUNNER-PROVISION-REQUIRED: la aceptación de CODE-UNIT-DEMO necesita el runner aislado/);
-    assert.match(error.message, /no hay runner de aislamiento configurado/);
+    assert.match(error.message, /^RUNNER-PROVISION-REQUIRED: no hay runner de aislamiento configurado/);
     assert.match(error.message, /`nilo tools:ensure runner --apply`/);
+    assert.match(error.message, /contrato de CODE-UNIT-DEMO: code_unit\.acceptance\.runner: host con host_reason/);
     return true;
   });
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING", "un rechazo no escribe veredicto");

@@ -16,11 +16,11 @@ export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntrie
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { getWorkItem, listWorkItems } from "#work/work-items";
+import { declaredHostLane } from "#execution/code-unit";
 import { requireAuthorization } from "#work/human-gate";
 import { readHarnessConfig } from "#install/install";
 import { loadPostgresLease } from "#execution/postgres-service";
 import { loadOwnerProfile, matchStandingApproval, requireApprover, standingApprover } from "#governance/owner-profile";
-import { currentOwnerGrant } from "#governance/owner-signature";
 import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
 import { parseCommand } from "#execution/command-line";
 
@@ -772,19 +772,17 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
 /**
  * Qué runner ejecuta las operaciones de una unit.
  *
- * Un runner explícito (incluido `null`) manda. Si no, el runner Docker
- * habilitado, salvo que el propietario haya firmado para este candidato que
- * corra fuera de él (`owner:sign --without-runner`). Antes, con Docker
- * habilitado, una firma válida era inalcanzable: el carril aislado se concedía
- * antes de mirarla aunque el runner fallara por una causa ajena a la
- * seguridad (#42). Un nombre de runner pedido explícitamente también manda.
+ * Un runner explícito (incluido `null`) manda, y también un nombre de runner
+ * pedido explícitamente. Si no, el runner Docker habilitado, salvo que el
+ * contrato de la unit declare el carril de host (`code_unit.acceptance.runner:
+ * host`): una prueba que necesita el host (p. ej. Docker real) no puede pasar
+ * dentro del runner aunque este funcione (#42). Hasta 7.1.2 esa salida era una
+ * firma del propietario (`owner:sign --without-runner`); desde 8.0.0 la decide
+ * el planner y queda en la unit (S1).
  */
-export async function selectExecutionRunner(project, { workItemId, owner, runner, runnerName, runnerOptions } = {}) {
+export async function selectExecutionRunner(project, { workItemId, runner, runnerName, runnerOptions } = {}) {
   if (runner !== undefined) return runner;
-  if (!runnerName && workItemId) {
-    const signed = await currentOwnerGrant(project, workItemId, owner).catch(() => null);
-    if (signed?.envelope?.grant?.runner === "local") return null;
-  }
+  if (!runnerName && workItemId && declaredHostLane((await getWorkItem(project, workItemId).catch(() => ({ item: null }))).item)) return null;
   return configuredQualityRunner(project, runnerName ?? undefined, { ...runnerOptions, workItemId });
 }
 
@@ -1338,7 +1336,7 @@ function spawnCaptured(operation, root, { networkOverride, runner, governanceRoo
   const enforcement = operation.network_policy === "unrestricted" || networkOverride === "unrestricted"
     ? { network_enforced: false, network_policy: "unrestricted", status: "NOT-REQUESTED" }
     : { network_enforced: false, network_policy: operation.network_policy, status: "UNVERIFIED",
-      warning: "network enforcement was not verified; local process was allowed by explicit owner policy" };
+      warning: "network enforcement was not verified; the unit contract declares the host lane" };
   return new Promise((resolvePromise) => {
     const startedAt = new Date().toISOString();
     const invocation = localInvocation(operation);
@@ -1450,14 +1448,12 @@ export async function runExecutionProposal({ project = ".", proposal, approval, 
  */
 export async function runUnitLocalOperation({ project = ".", workItemId, command, claimId, owner, runner, runnerOptions, grant, authority } = {}) {
   const root = await resolveProject(project);
-  const selected = await selectExecutionRunner(root, { workItemId, owner, runner, runnerOptions });
+  const selected = await selectExecutionRunner(root, { workItemId, runner, runnerOptions });
   const operation = await operationFromCommand(root, "acceptance", command, { cwd: ".", network_policy: "deny" });
   const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
-  // Sin runner aislado, la única autoridad para el carril local es la firma
-  // del propietario sobre este candidato (O4). Un grant explícito sigue mandando.
-  const signed = grant === undefined && authority === undefined ? await currentOwnerGrant(root, workItemId, owner) : null;
+  // Sin runner aislado, sólo el carril de host que declara la unit (S1).
   const authorization = await authorizeOperation({ root, workItemId, claimId, owner, operation, runner: selected,
-    envelope: grant ?? signed?.envelope, authority: authority ?? signed?.authority, candidate: candidateBinding });
+    envelope: grant, authority, candidate: candidateBinding });
   await verifyExecutable(operation, root);
   const result = await spawnCaptured(operation, root, { runner: selected });
   // La operación y el candidato se conservan enteros: son lo que permite a la
@@ -1506,7 +1502,8 @@ export async function executionDoctor(project = ".") {
   else {
     warnings.push("sin runner verificable, execution:run de clase local termina en RUNNER-PROVISION-REQUIRED: "
       + "no existe carril degradado que ejecute igual y declare network_enforced=false. "
-      + "Nilo lo aprovisiona con `nilo tools:ensure runner --apply`.");
+      + "Nilo lo aprovisiona con `nilo tools:ensure runner --apply`; sólo una unit cuyo contrato declara el carril de host "
+      + "(code_unit.acceptance.runner: host) corre fuera de él, y su recibo lo dice.");
   }
   for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}${deficit.detail ? ` (${deficit.detail})` : ""}`);
   return { ok: errors.length === 0, mode: "approval-required", isolation_verified: isolated,
@@ -1577,15 +1574,12 @@ async function ephemeralQualityContext({ root, qualityPlan, runner, grant, autho
   const { approval } = await approveQualityExecution({ project: root, qualityPlan, claimId, owner,
     approver: { id: "unit-policy", source: "unit-policy", profile_sha256: null } });
   const diffRoot = approval.diff_project?.root ?? root;
-  // Sin aprobacion persistida no hay concesion del propietario que leer, asi
-  // que este carril sólo obtiene la ejecucion sin aislamiento con la firma del
-  // propietario sobre este candidato y estas operaciones (O4).
-  const signed = grant === undefined && authority === undefined ? await currentOwnerGrant(root, approval.work_item_id, owner) : null;
+  // Sin aprobación persistida, este carril sólo ejecuta en el runner aislado o
+  // en el carril de host que declara la unit (S1).
   const modes = [];
   for (const operation of approval.operations) {
     modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: diffRoot, workItemId: approval.work_item_id,
-      claimId, owner, operation, runner, envelope: grant ?? signed?.envelope, authority: authority ?? signed?.authority,
-      candidate: approval.candidate })).mode);
+      claimId, owner, operation, runner, envelope: grant, authority, candidate: approval.candidate })).mode);
   }
   return { root: diffRoot, governanceRoot: root, approval, ephemeral: true, authorization_modes: [...new Set(modes)].sort(),
     operations: new Map(approval.operations.map((entry) => [entry.id, entry])) };

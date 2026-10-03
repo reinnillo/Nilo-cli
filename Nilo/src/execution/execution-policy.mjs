@@ -3,8 +3,8 @@ import { requireExecutionClaim } from "#work/claims";
 import { requireActiveConnector } from "#agents/connectors";
 import { confinedPath } from "#core/paths";
 import { verifyAuthorityGrant } from "#governance/approval-authority";
-import { GRANT_ISSUER } from "#governance/owner-signature";
-import { bindingDrift, bindingMatches } from "#execution/candidate-binding";
+import { declaredHostLane } from "#execution/code-unit";
+import { getWorkItem } from "#work/work-items";
 import { basename } from "node:path";
 import { git } from "#core/git";
 
@@ -63,28 +63,31 @@ export function validateReleaseOperation(root, operation, candidate) {
   return { tag: binding.tag, commit_sha: binding.commit_sha, kind: binding.kind, remote: binding.remote ?? null };
 }
 
+const CONTAINED_NETWORK = new Set(["deny", "loopback"]);
+
 /**
- * Un rechazo por falta de autoridad tiene que decir por qué y qué falta.
+ * Por qué una operación local no tiene carril y cuál es su salida (S1, 8.0.0).
  *
- * `verifyAuthorityGrant` sólo conoce la clave: su `EXTERNAL-AUTHORITY-REQUIRED`
- * a secas dejaba al propietario frente a un código sin salida visible, y el
- * warning de `execution:doctor` prometía un carril local degradado que este
- * gate nunca concede sin grant firmado. Aquí se nombran las dos únicas vías
- * soportadas y, cuando hay runner, la capacidad exacta que le falta.
+ * El carril local sólo lo dan el runner aislado o el carril de host que el
+ * planner declaró en el contrato de la unit. Hasta 7.1.2 había una tercera vía,
+ * la firma del propietario (`owner:sign`), que obligaba a alguien a estar
+ * delante de la terminal. El rechazo nombra la capacidad exacta que le falta al
+ * runner y las dos salidas, ninguna de las cuales depende del propietario.
  */
-function grantOrExplainedRefusal(envelope, authority, kind, runner) {
-  try {
-    return verifyAuthorityGrant(envelope, authority);
-  } catch (error) {
-    if (error.message !== "EXTERNAL-AUTHORITY-REQUIRED" || kind !== "local") throw error;
-    const missing = ["enforces_network", "isolates_credentials", "confines_workspace"].filter((name) => runner?.[name] !== true);
-    const cause = runner
-      ? `el runner ${runner.name ?? "configurado"} no acredita: ${missing.join(", ")}`
-      : "no hay runner de aislamiento configurado en este proyecto";
-    // Desde 8.0.0 la salida no es de nadie más: Nilo aprovisiona el runner (T3).
-    throw new Error(`RUNNER-PROVISION-REQUIRED: ${cause}. Una ejecución local se certifica en el runner aislado: `
-      + "`nilo tools:ensure runner --apply` instala Docker si falta y construye y registra la imagen desde la toolchain del proyecto.");
+function localRefusal(runner, operation, workItemId) {
+  const missing = ["enforces_network", "isolates_credentials", "confines_workspace"].filter((name) => runner?.[name] !== true);
+  if (runner && !missing.length) {
+    // El runner aísla; lo que no encaja es la operación. La red de un servicio
+    // de prueba existe, pero sólo con la aprobación de esa operación.
+    return new Error(`LOCAL-OPERATION-NOT-CONTAINED: la operación pide red ${operation.network_policy}`
+      + `${operation.environment_allowlist?.length ? " y entorno heredado" : ""}; el carril local sólo admite red deny o loopback sin entorno heredado`
+      + (operation.test_service ? ". La red del servicio de prueba se concede al aprobar la operación (nilo execution:approve o una aprobación permanente que encaje)" : ""));
   }
+  const cause = runner ? `el runner ${runner.name ?? "configurado"} no acredita: ${missing.join(", ")}` : "no hay runner de aislamiento configurado en este proyecto";
+  return new Error(`RUNNER-PROVISION-REQUIRED: ${cause}. Una ejecución local se certifica en el runner aislado: `
+    + "`nilo tools:ensure runner --apply` instala Docker si falta y construye y registra la imagen desde la toolchain del proyecto. "
+    + `Si la prueba necesita el host (p. ej. Docker real), el planner lo declara en el contrato de ${workItemId}: `
+    + "code_unit.acceptance.runner: host con host_reason, y su recibo queda no aislado.");
 }
 
 /**
@@ -117,8 +120,8 @@ export async function authorizeOperation({ root, governanceRoot = root, executio
     if (!operation.connector_id || !operation.operation_id || !operation.target) {
       throw new Error(`EXECUTION-CONNECTOR-TARGET-REQUIRED: la clase ${kind} autoriza una operación sobre un conector declarado `
         + "(connector_id, operation_id y target). Un comando local que necesita salir del runner aislado (p. ej. un e2e con "
-        + `Docker real) no es un conector: el propietario firma que ese candidato corra fuera de él con ! nilo owner:sign --id ${workItemId} `
-        + "--without-runner (queda UNVERIFIED), sin tocar la configuración del runner del proyecto.");
+        + "Docker real) no es un conector: el planner declara en el contrato de la unit el carril de host "
+        + `(code_unit.acceptance.runner: host con host_reason) y ${workItemId} se certifica en el host, no aislado.`);
     }
     connector = await requireActiveConnector(governanceRoot, operation.connector_id, operation.operation_id);
     if (!connector.entry.descriptor.endpoints.includes(operation.target)) throw new Error("CONNECTOR-TARGET-MISMATCH");
@@ -135,25 +138,23 @@ export async function authorizeOperation({ root, governanceRoot = root, executio
     return { mode: "unit-local-isolated", claim_id: claim.claim_id, human_authenticated: false,
       network_enforced: true, enforcement_verified: true, network: "test-service" };
   }
-  const grant = grantOrExplainedRefusal(envelope, authority, kind, runner);
-  if (grant.project !== governanceRoot || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");
-  // La firma del propietario cubre un candidato concreto: si se movió, firmó otra cosa.
-  const ownerSigned = grant.issuer === GRANT_ISSUER;
-  if (ownerSigned && (!grant.candidate_binding || !bindingMatches(executionRoot, grant.candidate_binding))) {
-    throw new Error(`GRANT-CANDIDATE-MISMATCH: la firma del propietario cubre otro candidato (${grant.candidate_binding ? bindingDrift(executionRoot, grant.candidate_binding) : "sin vinculación"}); `
-      + `vuelve a firmar con nilo owner:sign --id ${workItemId}`);
+  if (kind === "local") {
+    // Fuera del runner, sólo el carril de host que el planner declaró: corre
+    // contenido en red y entorno, pero nada lo verifica, y el recibo lo dice.
+    const lane = declaredHostLane((await getWorkItem(governanceRoot, workItemId)).item);
+    if (lane && CONTAINED_NETWORK.has(operation.network_policy) && !operation.environment_allowlist?.length) {
+      return { mode: "unit-local-host", claim_id: claim.claim_id, human_authenticated: false,
+        network_enforced: false, enforcement_verified: false, host_reason: lane.reason };
+    }
+    throw localRefusal(runner, operation, workItemId);
   }
+  // Las clases con conector sólo las autoriza el broker externo del host: su
+  // clave y su revocación las da el host, nunca el proyecto.
+  const grant = verifyAuthorityGrant(envelope, authority);
+  if (grant.project !== governanceRoot || grant.work_item_id !== workItemId || grant.owner !== owner || grant.execution_class !== kind) throw new Error("GRANT-SCOPE-MISMATCH");
   if (!Array.isArray(grant.operation_hashes) || !grant.operation_hashes.includes(sha256(operationScope(operation)))) throw new Error("GRANT-OPERATION-MISMATCH");
   if (kind === "sensitive" && (grant.single_use !== true || grant.candidate_sha256 !== sha256(candidate) || runner?.external_authority !== true || typeof authority?.consumeGrant !== "function")) throw new Error("SENSITIVE-EXTERNAL-BROKER-REQUIRED");
-  // El carril no aislado sólo existe bajo un grant firmado cuyo hash cubre esta
-  // operación exacta. Una approval almacenada en el proyecto no es una autoridad.
-  if (!runner?.enforces_network && !(kind === "local" && grant.allow_unisolated_local === true
-    && ["deny", "loopback"].includes(operation.network_policy) && !operation.environment_allowlist?.length)) {
-    throw new Error("NETWORK-ISOLATION-REQUIRED");
-  }
-  // Sólo la firma del propietario con passphrase cuenta como autenticación
-  // humana; una clave del mismo usuario sin ella no, y el recibo lo dice.
-  return { mode: kind === "local" ? "local-explicit-unisolated" : kind, grant_id: grant.id, connector: connector?.receipt ?? null,
-    human_authenticated: ownerSigned && grant.authentication === "passphrase",
-    authority: ownerSigned ? "owner-passphrase-signature" : "host-supplied-key; same-user-key-is-not-human-authentication" };
+  if (!runner?.enforces_network) throw new Error("NETWORK-ISOLATION-REQUIRED");
+  return { mode: kind, grant_id: grant.id, connector: connector?.receipt ?? null, human_authenticated: false,
+    authority: "host-supplied-key; same-user-key-is-not-human-authentication" };
 }

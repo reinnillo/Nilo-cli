@@ -11,7 +11,7 @@ import { automaticCertification, infrastructureDebugCompleted, pendingCertificat
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
 import { configuredQualityRunner, executionPaths } from "#execution/execution";
-import { pathMatchesPattern } from "#execution/code-unit";
+import { declaredHostLane, pathMatchesPattern } from "#execution/code-unit";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -27,7 +27,6 @@ import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { isValidationProposal } from "#quality/quality";
 import { planMatchesHead, readUnitPlan } from "#quality/plan-identity";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
-import { currentOwnerGrant, ownerAuthority } from "#governance/owner-signature";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
@@ -304,7 +303,7 @@ const RUNNER_PROVISION = "nilo tools:ensure runner --apply";
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
 function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null,
-  { isolated = false, signature = null, amendment = null, delegations = [] } = {}) {
+  { isolated = false, amendment = null, delegations = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -341,13 +340,14 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
           why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el runner verificado aísla red, credenciales `
             + "y workspace, así que la aceptación va por el carril unit-policy sin proposal ni aprobación" };
       }
-      // Sin runner, la firma del propietario sobre este candidato (O4) es la
-      // única autoridad del carril local: autoriza sin aislar, y lo dice.
-      if (signature?.valid) {
-        return { do: "Delegar la auditoría y registrar su veredicto: la firma del propietario autoriza el carril local sin aislamiento",
+      // El carril de host que el planner declaró en el contrato de la unit (S1):
+      // corre en el host sin pedir nada a nadie, y el recibo lo dice.
+      const host = declaredHostLane(item);
+      if (host) {
+        return { do: "Delegar la auditoría y registrar su veredicto: la unit declara el carril de host",
           command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
-          why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el grant ${signature.grant_id} del propietario cubre este candidato; `
-            + "lo que corra queda network_enforced: false y UNVERIFIED en el recibo" };
+          why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el planner declaró que la aceptación corre en el host `
+            + `(${host.reason}); lo que corra queda network_enforced: false y no verificado en el recibo` };
       }
       // Sin runner, planificar y aprobar tampoco concede la ejecución. Desde
       // 8.0.0 no se pregunta a nadie: Nilo instala Docker y construye la imagen
@@ -758,14 +758,6 @@ async function restructureStep(root, claims, pending) {
       + "o abre el trabajo nuevo en otra initiative" };
 }
 
-/** Sin aislamiento, ¿tiene el propietario clave y hay una firma vigente para este candidato y este auditor? */
-async function signatureFor(root, item, run, claim, isolated) {
-  if (isolated || run?.state !== "AUDITING" || !claim || claim.expired) return null;
-  const key = Boolean(await ownerAuthority(root).catch(() => null));
-  const current = key ? await currentOwnerGrant(root, item.id, claim.owner).catch(() => null) : null;
-  return { key, valid: Boolean(current?.envelope), grant_id: current?.grant_id ?? null, reason: current?.reason ?? null };
-}
-
 /** El último claim de la unit, si lo último que le pasó fue vencer (y no soltarse). */
 async function lastExpiredClaim(root, unitId) {
   const recovery = harnessPaths(root).recovery;
@@ -868,9 +860,11 @@ async function blockersFor(root, audited) {
   const blockers = [];
   const runner = await configuredQualityRunner(root).catch(() => null);
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
-  if (!isolated && audited.length) {
+  // Una unit que declara el carril de host no necesita el runner (S1).
+  const needRunner = audited.filter((item) => !declaredHostLane(item));
+  if (!isolated && needRunner.length) {
     blockers.push({ code: "RUNNER-PROVISION-REQUIRED",
-      detail: `${audited.length} unit(s) que exigen certificación necesitan el runner aislado y este proyecto no lo tiene: Nilo lo instala y lo construye desde la toolchain del proyecto`,
+      detail: `${needRunner.length} unit(s) que exigen certificación necesitan el runner aislado y este proyecto no lo tiene: Nilo lo instala y lo construye desde la toolchain del proyecto`,
       command: RUNNER_PROVISION });
   }
   if (!(await exists(harnessPaths(root).config))) {
@@ -1177,7 +1171,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
         : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
-            signature: await signatureFor(root, target, run, claim, isolation_verified),
             amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);

@@ -1180,19 +1180,6 @@ function isInfrastructureOrBindingFailure(failures, commands) {
   return /\b(infraestructura|infrastructure|binding|ECONN(?:REFUSED|RESET|ABORTED)|E(?:ADDRINUSE|AI_AGAIN|HOSTUNREACH|NETUNREACH|NCONNRESET|NOTFOUND|PIPE|TIMEDOUT|NOSPC)|spawn\s+(?:ENOENT|EACCES|EPERM))\b/i.test(evidence);
 }
 
-/**
- * Sin proposal ni approval, la aceptación va por el carril `unit-policy`: la
- * operación se construye desde la unit persistida, así que ningún otro comando
- * puede entrar por aquí. Si el carril no se concede, el error lo dice antes de
- * que nadie haya pedido una aprobación que tampoco iba a servir.
- */
-function unitPolicyRefusal(error, workItemId) {
-  const cause = String(error.message).replace(/^RUNNER-PROVISION-REQUIRED: /, "").split(". Una ejecución local")[0];
-  return new Error(`RUNNER-PROVISION-REQUIRED: la aceptación de ${workItemId} necesita el runner aislado (${cause}). `
-    + "Nilo lo aprovisiona sin preguntar a nadie: `nilo tools:ensure runner --apply` instala Docker si falta y construye la imagen "
-    + "desde la toolchain del proyecto; después repite la auditoría. Una proposal y una aprobación tampoco concederían la ejecución.");
-}
-
 async function runAcceptanceCommand({ root, workItemId, unit, runCommand, proposal, approval, claimId, owner, runner, runnerOptions }) {
   const parsed = parseCommand(unit.acceptance.test_command);
   const argv = [parsed.executable, ...parsed.args];
@@ -1202,14 +1189,10 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
   if (typeof runCommand === "function") {
     result = await runCommand({ root, command: unit.acceptance.test_command, argv });
   } else if (!proposal && !approval) {
-    let run;
-    try {
-      run = await runUnitLocalOperation({ project: root, workItemId, command: unit.acceptance.test_command,
-        claimId, owner, runner, runnerOptions });
-    } catch (error) {
-      if (/^RUNNER-PROVISION-REQUIRED/.test(error.message)) throw unitPolicyRefusal(error, workItemId);
-      throw error;
-    }
+    // Sin carril, el rechazo de la política ya nombra la unit y sus dos salidas
+    // (aprovisionar el runner o el carril de host del contrato): se propaga tal cual.
+    const run = await runUnitLocalOperation({ project: root, workItemId, command: unit.acceptance.test_command,
+      claimId, owner, runner, runnerOptions });
     result = run.result;
     authorizationMode = run.authorization.mode;
     executionRunId = run.run_id;
@@ -1343,7 +1326,7 @@ async function certifyPass({ root, id, agentId, claimId, document, executionRunI
   const runId = `certificacion-${document.run_id}-${document.round}`.replace(/[^A-Za-z0-9._-]/g, "-");
   let report;
   try {
-    const executionRunner = await selectExecutionRunner(root, { workItemId: id, owner: agentId, runner, runnerOptions });
+    const executionRunner = await selectExecutionRunner(root, { workItemId: id, runner, runnerOptions });
     report = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
       executionRunner: executionRunner ?? undefined, claimId, owner: agentId, acceptanceRunId: executionRunId });
   } catch (error) {
@@ -1428,8 +1411,9 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   if (runnerDeficits.length) {
     const remedy = runnerDeficits.map((entry) => entry.command ? `${entry.detail}: ${entry.command}` : entry.detail).join("; ");
     failures = failures.map((failure) => failure.check === `comando de aceptación ${unit.acceptance.test_command}`
-      ? { ...failure, recommendation: `no es un defecto del candidato: ${remedy}. Si el runner no se puede arreglar ahora, `
-        + `el propietario puede firmar que este candidato corra fuera de él: ! nilo owner:sign --id ${id} --without-runner (queda UNVERIFIED)` } : failure);
+      ? { ...failure, recommendation: `no es un defecto del candidato: ${remedy}. Si la prueba necesita el host y no puede pasar en el runner, `
+        + "el planner declara en el contrato de la unit code_unit.acceptance.runner: host con host_reason "
+        + "(su recibo queda no aislado)" } : failure);
   }
   const blocked = !passed && (mountDeficits.length > 0 || runnerDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");

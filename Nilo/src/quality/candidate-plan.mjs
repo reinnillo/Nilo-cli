@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { blobAt, changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
+import { blobAt, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
@@ -9,8 +9,7 @@ import { readUnitCodeRun } from "#work/certification";
 import { candidateBase } from "#work/candidate-base";
 import { passReceiptFor } from "#work/history";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { QualityPlanError, buildQualityPlan } from "#quality/quality";
-import { planDiffRoot, planMatchesHead, readUnitPlan } from "#quality/plan-identity";
+import { buildQualityPlan } from "#quality/quality";
 
 /**
  * El Quality Plan del candidato de una unit (5.18.0, Q1).
@@ -18,7 +17,7 @@ import { planDiffRoot, planMatchesHead, readUnitPlan } from "#quality/plan-ident
  * Qué plan corresponde al candidato —desde qué base, hasta qué head, en qué
  * repo de diff, si vale el persistido o hay que construirlo— se respondía en
  * `quality:plan`, en la certificación automática de `code:run:audit`, en
- * `owner:sign` y, para la identidad frente al árbol, por duplicado en
+ * `owner:sign` (retirado en 8.0.0) y, para la identidad frente al árbol, por duplicado en
  * `quality:approve` y `quality:run`. Cada issue del área (#30, #32, #33, #39,
  * #55, #56, #57) corrigió cómo uno de ellos calculaba una parte. Este módulo es
  * el único que lo decide; `buildQualityPlan` sólo construye el plan que se le
@@ -140,70 +139,6 @@ export function candidateScopePaths(root, run, diff, foreign = new Map()) {
     .filter((path) => !excluded.has(path) && (base ? object(base, path) : null) !== delivered(path))
     .filter((path) => !foreign.get(path)?.has(deliveredDigest(path)));
   return { base, paths: paths.sort() };
-}
-
-/**
- * De qué commit parte el candidato que va a firmar el propietario, y si está
- * commiteado: sin commit no hay diff que el plan pueda medir.
- */
-async function signingBase(root, id) {
-  const run = await readUnitCodeRun(root, id);
-  if (uncommittedCandidatePaths(root, run).length) return { base: null, committed: false, reason: "CANDIDATE-UNCOMMITTED" };
-  const base = candidateBase(run);
-  return { base, committed: Boolean(base), reason: base ? null : "BASE-UNKNOWN" };
-}
-
-/** Si todo lo commiteado desde `commit` cae fuera del write_set: commits de otras units, no del candidato. */
-async function onlyForeignCommitsSince(root, id, commit) {
-  const { item } = await getWorkItem(root, id);
-  const writeSet = item.write_set ?? [];
-  if (!writeSet.length || !isAncestor(root, commit, "HEAD")) return false;
-  return changedPaths(root, commit, "HEAD").every(({ path }) => !writeSet.some((pattern) => pathMatchesPattern(path, pattern)));
-}
-
-/**
- * El Quality Plan persistido, si es READY y mide el candidato actual: es el que
- * ejecutará `quality:run`, así que la firma cubre los mismos hashes, aunque se
- * construyera con otra base (a mano o fijado por un recibo, #55, #56).
- *
- * Si otra unit mergeó encima sin tocar la unit, el candidato sigue siendo el
- * `head` del plan (`displaced`): reconstruirlo sobre HEAD mediría esos commits.
- */
-async function currentPlan(root, id) {
-  const persisted = await readUnitPlan(root, id);
-  if (!persisted?.plan.head) return null;
-  const { plan } = persisted;
-  let matches;
-  try { matches = planMatchesHead(plan, root); } catch { return null; }
-  if (matches) return plan.status === "READY" ? persisted : null;
-  return planDiffRoot(plan, root) === root && await onlyForeignCommitsSince(root, id, plan.head.commit_sha)
-    ? { ...persisted, displaced: true } : null;
-}
-
-/**
- * El plan que corresponde al candidato que se va a firmar.
- *
- * @returns {Promise<{status: string, base: string | null, plan?: {path: string, plan: object}, candidate_head?: string, error?: string}>}
- *   `status` es el del plan, o por qué no lo hay: `CANDIDATE-UNCOMMITTED`,
- *   `BASE-UNKNOWN`, `CANDIDATE-NOT-HEAD` o `PLAN-FAILED` con su `error`.
- */
-export async function planForSigning(root, id) {
-  const { base, committed, reason } = await signingBase(root, id);
-  if (!committed) return { status: reason, base };
-  const persisted = await currentPlan(root, id);
-  if (persisted?.displaced) {
-    return { status: "CANDIDATE-NOT-HEAD", base: persisted.plan.base_sha, candidate_head: persisted.plan.head.commit_sha };
-  }
-  if (persisted) return { status: persisted.plan.status, base, plan: persisted };
-  try {
-    const built = await buildQualityPlan({ project: root, id, base });
-    return { status: built.plan.status, base, plan: built };
-  } catch (error) {
-    // El motivo de un plan que no se pudo construir va a la salida: tragarlo
-    // dejaba la firma acotada a la aceptación sin decir por qué (#56).
-    if (error instanceof QualityPlanError) return { status: "PLAN-FAILED", base, error: error.message };
-    throw error;
-  }
 }
 
 /** El plan del candidato que juzgó el PASS, para certificarlo en el mismo comando. */

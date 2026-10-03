@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -10,11 +9,11 @@ import { buildKnowledgeContext } from "#knowledge/knowledge";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "#runtime/storage";
 import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal, verifyExecutable } from "#execution/execution";
 import { operationScope } from "#execution/execution-policy";
-import { canonicalJson, sha256 } from "#core/json";
+import { sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
 import { addWorkItem } from "#work/work-items";
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
-import { addAuthorizedWorkItem, authorizeInHumanGate } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addHostLaneUnit, authorizeInHumanGate } from "./support/planning.mjs";
 
 function git(root, args) { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
 
@@ -26,8 +25,10 @@ async function fixture() {
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
-async function executionIdentity(root, id) {
-  await addAuthorizedWorkItem({ project: root, id, goal: `Verificar frontera de ejecución ${id}`, risk: "low", acceptance: ["fail closed"], tests: ["node --test"] });
+/** Con `hostCommand`, la unit declara el carril de host y ese comando corre en el host (S1, 8.0.0). */
+async function executionIdentity(root, id, { hostCommand } = {}) {
+  if (hostCommand) await addHostLaneUnit({ project: root, id, command: hostCommand });
+  else await addAuthorizedWorkItem({ project: root, id, goal: `Verificar frontera de ejecución ${id}`, risk: "low", acceptance: ["fail closed"], tests: ["node --test"] });
   const claim = await claimWorkItem({ project: root, id, owner: "security-fixture", role: "developer" });
   return { claimId: claim.claim_id, owner: claim.owner };
 }
@@ -35,14 +36,6 @@ async function executionIdentity(root, id) {
 function isolatedRunner(result = {}) {
   return { enforces_network: true, isolates_credentials: true, confines_workspace: true,
     async run() { return { exit_code: 0, stdout: "", stderr: "", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), ...result }; } };
-}
-
-function signedLocalGrant(root, identity, proposal) {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const grant = { id: "security-local-grant", project: root, work_item_id: proposal.work_item_id, owner: identity.owner,
-    execution_class: "local", operation_hashes: [sha256(operationScope(proposal.operation))], allow_unisolated_local: true,
-    not_before: new Date(Date.now() - 1_000).toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
-  return { authority: { publicKey }, grant: { grant, signature: sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString("base64") } };
 }
 
 test("LogJack: un comando incrustado en un log permanece como datos y no llega al contexto", async (t) => {
@@ -66,14 +59,14 @@ test("ejecución local exige unit, claim y runner que aísle red, credenciales y
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-001", command: "node -e process.exit(0)", ...identity });
   let invoked = false;
   await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
-    runner: { enforces_network: true, run: async () => { invoked = true; return { exit_code: 0 }; } } }), /AUTHORITY|NETWORK-ISOLATION/);
+    runner: { enforces_network: true, run: async () => { invoked = true; return { exit_code: 0 }; } } }), /RUNNER-PROVISION-REQUIRED: el runner configurado no acredita: isolates_credentials, confines_workspace/);
   assert.equal(invoked, false);
   const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: isolatedRunner() });
   assert.equal(run.authorization.mode, "unit-local-isolated"); assert.equal(run.result.exit_code, 0);
 });
 
 test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip: process.platform !== "win32" }, async (t) => {
-  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-WINDOWS-NPM");
+  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-WINDOWS-NPM", { hostCommand: "npm --version" });
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-WINDOWS-NPM",
     command: "npm --version", ...identity });
   assert.equal(proposal.operation.requested_executable, "npm");
@@ -86,8 +79,8 @@ test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip:
   await assert.rejects(verifyExecutable({ ...proposal.operation, executable_sha256: null,
     npm_cli: { ...proposal.operation.npm_cli, sha256: "drift" } }, data.root), /npm-cli\.js cambió/);
 
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
-    ...signedLocalGrant(data.root, identity, proposal) });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true });
+  assert.equal(run.authorization.mode, "unit-local-host");
   assert.equal(run.result.exit_code, 0, run.result.stderr);
   assert.doesNotMatch(run.result.stderr, /EINVAL/);
 
@@ -101,7 +94,7 @@ test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip:
 });
 
 test("Quality resuelve sólo el literal nilo al bin local ligado por digest, sin PATH", async (t) => {
-  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-NILO-PROJECT-BIN");
+  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-NILO-PROJECT-BIN", { hostCommand: "nilo validate --project . --scope integrity" });
   await mkdir(join(data.root, "bin"), { recursive: true });
   const bin = join(data.root, "bin", "nilo.mjs");
   await writeFile(bin, 'console.log("nilo-local-ok");\n');
@@ -120,8 +113,8 @@ test("Quality resuelve sólo el literal nilo al bin local ligado por digest, sin
   assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, path: join(data.root, "other.mjs") } })), approvedHash);
   assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, sha256: "drift" } })), approvedHash);
 
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
-    ...signedLocalGrant(data.root, identity, proposal) });
+  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true });
+  assert.equal(run.authorization.mode, "unit-local-host");
   assert.equal(run.result.exit_code, 0, run.result.stderr);
   assert.match(run.result.stdout, /nilo-local-ok/);
   assert.equal(run.result.enforcement.status, "UNVERIFIED");
@@ -176,7 +169,7 @@ test("runner sin aislamiento no puede usar una autorización local implícita", 
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-002");
   const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-002", command: "node -e process.exit(0)", ...identity });
   await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
-    runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /AUTHORITY|NETWORK-ISOLATION/);
+    runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /RUNNER-PROVISION-REQUIRED: el runner configurado no acredita/);
 });
 
 test("release exige aprobación humana de un tag exacto, pero no broker de DB/API", async (t) => {
