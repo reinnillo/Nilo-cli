@@ -1,5 +1,92 @@
 # Notas de release
 
+## 8.0.0
+
+Nilo trabaja solo. Firmas, permisos y esperas del propietario lo ataban a la
+terminal sin decir nada sobre si el código estaba bien. Desaparecen: la calidad
+la sostienen los agentes, las pruebas, el runner aislado y la auditoría
+independiente.
+
+**Human-Gate.** Lo único que Nilo pregunta al propietario son las decisiones que
+sólo él puede tomar. Cada initiative las guarda en su `human-gate.json`: el
+planner las declara al planificar (`human-gate:add`), un rol con claim añade las
+que surgen a mitad del trabajo, y Nilo añade las suyas, como instalar Docker con
+privilegios. El orchestrator las pregunta en lote y por adelantado con la
+herramienta de opción múltiple (`human-gate:list`) y registra lo que devuelve
+(`human-gate:answer`). Una pregunta sin responder sólo retiene las units que
+afecta y desde la fase que declara: `next` y el relevo siguen con el resto, y
+`close` no cierra por encima de ella. Una release, una operación sensible y una
+prueba de seguridad activa se autorizan con una pregunta del gate, no con una
+aprobación en el momento.
+
+**Sin permisos.** La integración autoriza los comandos de Nilo con una sola regla,
+`Bash(nilo:*)`, y quita las reglas por comando de versiones anteriores. El gate
+de escritura no pregunta nunca: deja escribir dentro del write-set de un claim
+vivo y fuera deniega con el comando que lo resuelve. Una aprobación queda a
+nombre del agente que actúa o de quien nombre `--approved-by`, nunca del perfil
+del propietario.
+
+**Decisiones del flujo.** Una escalación de requisito o de alcance la decide el
+planner, y una de arquitectura el architect, con `decision:record`. El architect
+propone la validación que falta y el orchestrator la registra. Un run `FAILED`
+abre otro ciclo, o el planner enmienda antes el contrato. Los bloqueos de
+instalación que tienen comando los resuelve el agente.
+
+**Provisión autónoma.** `nilo tools:ensure docker|runner --apply` instala y arranca
+Docker si falta, construye la imagen del runner desde la toolchain del proyecto y
+la registra; `tools:status` dice qué hay. La provisión llega con el uso: `next` y
+la certificación la piden cuando hace falta (`RUNNER-PROVISION-REQUIRED`). Lo que
+el sistema reserva a una persona entra en el Human-Gate y sólo retiene la
+certificación.
+
+**Sin firmas.** La certificación corre en el runner aislado o, si la prueba
+necesita el host (p. ej. Docker real), en el carril que el planner declara en el
+contrato de la unit (`code_unit.acceptance.runner: host` con `host_reason`). Su
+recibo queda `unit-local-host` y no aislado, y el cierre lo refleja sin pedir
+una limitación aceptada. El auditor independiente, con el claim vivo y sin haber
+entregado el candidato, exime una categoría que no aplica (`quality:waive`) o
+atesta una evidencia perdida (`finding:attest-evidence`).
+
+**Modo flash.** Una urgencia de última hora abre un flash (`flash:start`). Nilo
+investiga y deja la indicación (`flash:brief`). El developer codea con una prueba
+concreta (`flash:deliver`) y el orchestrator despliega sin commit ni push
+(`flash:deploy`). Todo queda en `.Nilo/work/flash/FLASH-NNN.md`. Después el
+architect verifica (`flash:verify`) y abre una unit de revisión que va directa
+al auditor (`flash:audit`). Con PASS, `flash:commit` commitea lo probado y lo
+pushea; si no, vuelve al developer. `next` conduce un flash abierto antes que el
+resto.
+
+### Cambios incompatibles
+
+- Se retiran `owner:key:init`, `owner:sign`, `owner:revoke`, `owner:waive`,
+  `owner:attest-evidence`, `await:owner`, `await:owner:resolve`,
+  `quality:runner:repair` y las flags `--without-runner` y `--human-gate`. Cada
+  uno falla diciendo cuál es su vía nueva.
+- `CLOSE-ISOLATION-LIMITATION-REQUIRED` desaparece, y un grant firmado ya no
+  abre el carril local: el broker externo sólo autoriza las clases con conector.
+- `work:add --from` rechaza la clave `human_gate`, y las escalaciones usan el
+  gate `role-decision` en lugar de `owner-decision`.
+- `execution:doctor` publica sus déficits como `decisions`, no como
+  `owner_decisions`.
+
+### Migración
+
+`nilo upgrade --apply` convierte lo que un proyecto 7.x guarda del modelo
+anterior, sin perder decisiones, y es idempotente:
+
+- El `human_gate` de cada unit abierta pasa a una pregunta de autorización del
+  Human-Gate de su initiative, necesaria antes del cierre. Si ya se decidió con
+  `await:owner:resolve`, llega respondida con esa decisión.
+- Un `awaiting_owner` abierto pasa a una pregunta Sí/No que retiene la unit.
+- Las demás `owner_decisions` pasan a `decisions[]` de la unit.
+- Las exenciones y atestaciones firmadas cuya firma verifica pasan a registros
+  con `migrated_from: owner-signature`. Las que no verifican, y todos los grants,
+  se archivan tal cual en `.Nilo/archive/owner-signature/`.
+- La integración de agente se resincroniza: una sola regla y sin preguntas.
+
+`~/.nilo/keys` no se toca, y las units ya cerradas conservan sus campos de 7.x
+como historia.
+
 ## 7.1.2
 
 Una unit `general` asignada a `auditor` ya puede registrar `COMPLETED` desde
