@@ -1,5 +1,6 @@
 import { compactNext } from "#work/next";
 import { unitKey } from "#work/unit-ref";
+import { ownChangedPaths } from "#work/foreign-work";
 
 /**
  * Salida de la CLI para agentes (X3, 5.13.0).
@@ -83,7 +84,9 @@ function roundSummary(round) {
   const audit = round.audit;
   return {
     round: round.round,
-    ...(developer ? { developer: { changed_paths: developer.diff?.changed_paths, scope_ok: developer.scope_verification?.ok,
+    // Lo propio como cambiado; lo que la entrega atribuyó a otro, aparte y con su dueño (#84).
+    ...(developer ? { developer: { changed_paths: ownChangedPaths(developer), scope_ok: developer.scope_verification?.ok,
+      ...(developer.scope_foreign?.length ? { foreign: developer.scope_foreign.map(({ path, owner }) => ({ path, owner })) } : {}),
       prompt_sha256: developer.prompt_sha256 } } : {}),
     ...(audit ? { audit: { result: audit.result, agent_id: audit.agent_id,
       ...(audit.classification ? { class: audit.classification.class } : {}),

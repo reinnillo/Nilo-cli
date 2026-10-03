@@ -640,6 +640,10 @@ function renderPrompt(document, context) {
       "",
       `## Ronda anterior (${context.previous.round})`,
       `- Rutas modificadas: ${context.previous.diff.changed_paths.join(", ") || "(ninguna)"}`,
+      ...(context.previous.diff.foreign?.length
+        ? [`- En el árbol, de otros (no son de esta unit: no las toques ni las reviertas): ${context.previous.diff.foreign
+          .map((entry) => `${entry.path} (${entry.owner})`).join(", ")}`]
+        : []),
       `- Resumen del diff: ${context.previous.diff.stat || "(sin stat)"}`,
       ...(context.previous.audit_report?.classification
         ? [`- Clase del fallo: ${context.previous.audit_report.classification.class} (${context.previous.audit_report.classification.origin})`]
@@ -680,9 +684,11 @@ async function buildBrief(root, document) {
   const last = document.rounds.at(-1);
   // Requisito de aislamiento de contexto: sólo diff y reporte, nunca la
   // transcripción ni el prompt de la ronda anterior.
+  // Lo que la ronda atribuyó a otro no se le presenta como suyo: el fallo le
+  // pediría revertirlo, y eso borra el trabajo en curso de la hermana (#84).
   const previous = document.round > 1 && last
-    ? { round: last.round, diff: { changed_paths: last.developer.diff.changed_paths, stat: last.developer.diff.stat },
-      audit_report: auditReportOf(last) }
+    ? { round: last.round, diff: { changed_paths: ownChangedPaths(last.developer), foreign: last.developer.scope_foreign ?? [],
+      stat: last.developer.diff.stat }, audit_report: auditReportOf(last) }
     : null;
   const context = {
     unit: document.unit,

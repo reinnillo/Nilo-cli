@@ -4,13 +4,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { harnessPaths } from "#core/paths";
 import { briefFlash, startFlash } from "#work/flash";
 import { pendingCertification } from "#work/certification";
+import { candidateChanges } from "#quality/candidate-plan";
+import { projectForAgent } from "#cli/agent-output";
 
 /**
  * Matriz del alcance del candidato (5.21.0, #65).
@@ -528,6 +530,33 @@ test("#84: un PASS de 8.0.0 cuya huella incluye lo de la hermana no se invalida 
   assert.equal(pendiente.ok, true, `${pendiente.code}: ${pendiente.detail}`);
   await escribirRutas(root, { "src/vista.mjs": "export const vista = 2;\n" });
   assert.equal((await pendingCertification(root, UNIT)).code, "CERTIFICATION-CANDIDATE-CHANGED", "lo propio sí invalida el PASS");
+});
+
+test("#84: la ronda siguiente no le presenta al developer lo de la hermana como suyo", async (t) => {
+  const root = await conHermana(t, "paralelo-brief");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, ["src/vista.mjs"]);
+  const salida = projectForAgent("code:run:develop", await readCodeRun(root, UNIT)).last_round.developer;
+  assert.deepEqual(salida.changed_paths, ["src/vista.mjs"], "la salida de code:run sólo da lo propio como cambiado");
+  assert.deepEqual(salida.foreign, [{ path: "web/pantalla0.jsx", owner: HERMANA }]);
+  assert.equal((await auditar(root, "FAIL")).state, "DEVELOPING");
+  const { prompt } = await developerBrief({ project: root, id: UNIT });
+  const modificadas = prompt.split("\n").find((line) => line.startsWith("- Rutas modificadas:"));
+  assert.equal(modificadas, "- Rutas modificadas: src/vista.mjs");
+  assert.match(prompt, new RegExp(`web/pantalla0\\.jsx \\(${HERMANA}\\)`), "lo ajeno se nombra con su dueño para que no lo revierta");
+});
+
+test("#84: changes dice de quién es lo que el árbol tiene sin entregar", async (t) => {
+  const root = await conHermana(t, "paralelo-changes");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  await hermanaEnCurso(root);
+  await escribirRutas(root, { ...web(1), "src/vista.mjs": "export const vista = 1;\n" });
+  const changes = await candidateChanges(root, UNIT);
+  assert.deepEqual(changes.undelivered.find((entry) => entry.path === "web/pantalla0.jsx"),
+    { path: "web/pantalla0.jsx", in_scope: false, owner: HERMANA });
+  assert.equal(changes.undelivered.find((entry) => entry.path === "src/vista.mjs").owner, undefined);
 });
 
 test("el debugger que devuelve a la base la ruta fuera de alcance no necesita autorización", async (t) => {

@@ -100,7 +100,7 @@ function numbered(code, first) {
   return code.split("\n").map((line, offset) => `${first + offset}\t${line}`).join("\n");
 }
 
-const scopeLine = (entry) => `  ${entry.path}${entry.in_scope ? "" : "  FUERA del write_set"}`;
+const scopeLine = (entry) => `  ${entry.path}${entry.in_scope ? "" : "  FUERA del write_set"}${entry.owner ? `  de ${entry.owner}: no la toques` : ""}`;
 
 /** Esquemas de salida: lo que `structuredContent` garantiza, sin cerrar campos opcionales. */
 const indexedOutput = (properties, required) => ({ type: "object", required: ["index", ...required],
