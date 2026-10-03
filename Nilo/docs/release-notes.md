@@ -1,5 +1,51 @@
 # Notas de release
 
+## 8.1.0
+
+Segunda parte de las units en paralelo (#84): la ronda registrada con 8.0.0 se
+audita sólo con lo suyo, la ronda que gastó el arnés se devuelve y un bloque
+puede auditarse, certificarse y commitearse entero.
+
+- **Una ronda de 8.0.0 se audita con lo suyo.** La auditoría tomaba como
+  definitiva la medida que la entrega había registrado, y una ronda de 8.0.0
+  seguía reprobando por los ficheros de la hermana después de actualizar. Ahora
+  una entrega sin atribución registrada se atribuye al auditarla, con quien
+  escribía cuando se registró (los runs por sus transiciones, los claims y los
+  flashes por su vida), no con quien escribe ahora. `scope_ok` y
+  `max_files_changed` cuentan sólo lo de la unit. La atribución queda en la
+  entrega, y lo que se midió entonces en `scope_legacy`. Lo que no escribía
+  nadie sigue reprobando.
+- **La ronda que gastó el arnés se devuelve.** `nilo code:run:reopen --id UNIT
+  --agent-id ID --round N --reason HARNESS-SCOPE-FALSE-POSITIVE [--evidence
+  PATH]` devuelve una ronda que reprobó sólo por alcance cuando la regla de
+  atribución la deja dentro. Nilo lo comprueba antes: si la regla sostiene el
+  FAIL, o el FAIL incluye un check o la aceptación, lo rechaza sin escribir
+  nada. La ronda queda anulada y el presupuesto sube en una. Si el run escaló
+  por ella, el developer recibe una ronda nueva. Sin superseded ni run nuevo.
+  `next` la propone, y una ronda anulada no cuenta como repetición ni en el
+  dossier de escalación.
+- **Auditoría por bloque.** El planner puede declarar un bloque
+  `audit: "block"` (`--block-audit block`, `placement.block.audit` o el árbol de
+  `work:plan:write`). Sólo admite units de código.
+  - Sus developers trabajan en paralelo y no commitean. `next` retiene lo
+    entregado mientras una hermana trabaja.
+  - Cuando todas entregan, un solo auditor recibe el bloque
+    (`delegation:add --block`) y lo reclama entero con un `claim_id` para todas
+    sus units (`claim --block`, todo o nada). Quien entregó parte no lo audita.
+  - `nilo code:block:audit` juzga cada unit con sus checks, etiquetados con la
+    unit. Un FAIL devuelve al developer sólo la culpable, con hallazgos que la
+    nombran. Las demás esperan en auditoría sin gastar ronda y se vuelven a
+    juzgar en la siguiente auditoría del bloque.
+  - Con todas en PASS, Nilo hace un commit con lo de sus units y certifica cada
+    una desde la base del bloque. Cada validación corre una vez para todo el
+    bloque, y los recibos se emiten sólo si todas pasan. Repetir el comando
+    reintenta una certificación pendiente.
+  - `code:block:show` dice en qué está cada unit. `code:run:audit` rechaza una
+    unit de un bloque así.
+- **Cómo siguen las units de #84.** Actualiza. Una ronda de 8.0.0 pendiente de
+  auditar ya no carga lo de sus hermanas, y la que un FAIL de alcance ya gastó se
+  devuelve con el comando que propone `next`.
+
 ## 8.0.1
 
 Las units de un bloque que se desarrollan en paralelo en el mismo árbol ya no
