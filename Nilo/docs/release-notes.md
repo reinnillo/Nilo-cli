@@ -1,5 +1,34 @@
 # Notas de release
 
+## 8.0.1
+
+Las units de un bloque que se desarrollan en paralelo en el mismo árbol ya no
+cargan con lo que escriben sus hermanas (#84).
+
+- **Lo ajeno en curso no es del candidato.** Los claims y el write-gate admiten
+  varios escritores a la vez, cada uno dueño de su write-set, pero la medida del
+  candidato tomaba por entrega de la ronda todo lo que había cambiado en el árbol.
+  La primera unit en registrar se llevaba los ficheros de las demás y fallaba por
+  `forbidden-path`, `outside-write-paths` y `max-files-changed` sin defecto
+  propio, gastando una ronda. Ahora, fuera del write-set propio, una ruta que
+  cubre un run de otra unit que está escribiendo, un claim vivo de otra unit o
+  un flash abierto es de ese dueño. Lo del write-set propio es siempre del
+  candidato, y lo que nadie escribe en curso sigue fuera de alcance.
+- **Cada entrega dice qué descontó.** La ronda guarda lo que atribuyó a otro,
+  con su dueño (`scope_foreign`), y el run siguiente no lo hereda. Un run
+  registrado antes se limpia al volver a medirse, sin migración.
+- **La certificación mide sólo el candidato.** Un PASS ya no queda en
+  `CERTIFICATION-CANDIDATE-UNCOMMITTED` hasta que la hermana commitee lo suyo, y
+  que ella siga escribiendo no invalida el PASS pendiente de certificar. La
+  huella de un PASS anterior, que incluía lo ajeno, se cura con la misma regla.
+  Un cambio en lo propio sigue invalidándolo.
+- **Los agentes ven de quién es cada cosa.** El brief de la ronda siguiente sólo
+  lista como modificado lo propio y nombra lo ajeno con su dueño para que nadie
+  lo revierta. La salida de `code:run` y `changes` hacen lo mismo.
+- **Cómo siguen las units afectadas.** Actualiza y entrega la ronda que les
+  queda: la medida ya no les carga lo de sus hermanas. Una unit con el PASS
+  pendiente certifica en cuanto su candidato propio esté commiteado.
+
 ## 8.0.0
 
 Nilo trabaja solo. Firmas, permisos y esperas del propietario lo ataban a la
