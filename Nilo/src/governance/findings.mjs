@@ -461,7 +461,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
     const attestedLoss = (label, ref) => {
       const attested = attestations.attested(ref);
       if (attested) {
-        warnings.push(`${body.finding_id}: ${label} ${ref.path} se perdió; el auditor ${attested.decided_by?.agent_id ?? "independiente"} atestó la pérdida `
+        warnings.push(`${body.finding_id}: ${label} ${ref.path} se perdió; el ${attested.decided_by?.role ?? "auditor"} ${attested.decided_by?.agent_id ?? "independiente"} atestó la pérdida `
           + `el ${attested.at} (${attested.id}): ${attested.reason}; su contenido original no se verificó`);
       }
       return Boolean(attested);

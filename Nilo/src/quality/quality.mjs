@@ -551,7 +551,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     if (validation.selection_bucket !== "required" || !waived.includes(validation.category)) continue;
     const waiver = waivers.waived.get(validation.category);
     Object.assign(validation, { selection_bucket: "recommended", trigger: "waiver",
-      reason: `categoría ${validation.category} eximida por el auditor ${waiver.decided_by?.agent_id ?? ""} (excepción ${waiver.waiver_id}): ${waiver.reason}` });
+      reason: `categoría ${validation.category} eximida por el ${waiver.decided_by?.role ?? "auditor"} ${waiver.decided_by?.agent_id ?? ""} (excepción ${waiver.waiver_id}): ${waiver.reason}` });
   }
   const buckets = { required: [], recommended: [], prohibited_unless_justified: [] };
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);

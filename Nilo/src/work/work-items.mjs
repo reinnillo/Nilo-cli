@@ -208,18 +208,8 @@ export function validateWorkItem(value) {
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
 
-  // Estado de ahora mismo, no definición: por eso no es campo de planificación.
-  // Lo declara quien tiene el claim y está bloqueado esperando al propietario.
-  if (item.awaiting_owner !== undefined && item.awaiting_owner !== null) {
-    const value = item.awaiting_owner;
-    const valido = typeof value === "object" && !Array.isArray(value)
-      && typeof value.question === "string" && value.question.trim().length >= 12
-      && typeof value.asked_by === "string" && Number.isFinite(Date.parse(value.asked_at));
-    if (!valido) throw new Error("work-item.awaiting_owner debe declarar question, asked_by y asked_at");
-  }
-  if (item.owner_decisions !== undefined && !Array.isArray(item.owner_decisions)) {
-    throw new Error("work-item.owner_decisions debe ser una lista");
-  }
+  // `human_gate`, `awaiting_owner` y `owner_decisions` son de 7.x: upgrade los
+  // convierte en las units abiertas (M1) y nadie los lee, así que no se validan.
   // Decisiones de rol (F1, 8.0.0): las registra el planner o el architect delegado.
   if (item.decisions !== undefined && !(Array.isArray(item.decisions) && item.decisions.every((entry) => entry && typeof entry === "object"
     && typeof entry.role === "string" && typeof entry.agent_id === "string" && typeof entry.decision === "string"

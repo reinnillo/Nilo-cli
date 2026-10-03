@@ -15,6 +15,8 @@ import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
+import { loadOwnerProfile } from "#governance/owner-profile";
+import { convertUnit, gateTargets, signedRecordTargets } from "#install/owner-model-migration";
 
 const TARGET_VERSION = "2.1.0";
 const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"]);
@@ -247,37 +249,66 @@ function repointQueuePaths(item) {
 }
 
 /**
- * Migra las units abiertas al schema_version vigente (1.3.0).
- * Normaliza campos ausentes (arrays vacíos que el esquema actual espera).
- * Units en DONE no se tocan. Idempotente.
+ * M1 (8.0.0): convierte cada unit abierta del modelo de 7.x y acumula sus
+ * preguntas por initiative. Lo usan los dos caminos que escriben units, el
+ * movimiento desde el queue legacy y la migración de las abiertas, para que un
+ * proyecto converja en una sola pasada venga de donde venga.
+ */
+async function ownerModelCollector(root) {
+  const ownerId = (await loadOwnerProfile(root).catch(() => null))?.effective.id ?? null;
+  const pending = new Map();
+  const units = new Map();
+  return {
+    convert(item, initiativeId) {
+      if (!units.has(initiativeId)) units.set(initiativeId, new Set());
+      units.get(initiativeId).add(item.id);
+      if (item.status === "DONE") return item;
+      const converted = convertUnit(item, { ownerId });
+      if (converted.questions.length) {
+        if (!pending.has(initiativeId)) pending.set(initiativeId, []);
+        pending.get(initiativeId).push(...converted.questions);
+      }
+      return converted.item;
+    },
+    async gates() {
+      return (await gateTargets(root, pending, units)).map((gate) => target(root, gate.relative_path, gate.content, "runtime-state"));
+    },
+  };
+}
+
+/**
+ * Migra las units abiertas: al schema_version vigente (1.3.0), con los campos
+ * ausentes que el esquema espera, y sin el modelo de firmas y esperas del
+ * propietario de 7.x (M1, 8.0.0), cuyas preguntas pasan al Human-Gate de su
+ * initiative. Es el único paso que reescribe una unit abierta: dos que
+ * reescribieran el mismo fichero se pisarían. Units en DONE no se tocan.
+ * Idempotente.
  */
 async function migrateOpenUnits(root) {
   const locations = await unitLocations(root);
   const targets = [];
   const changes = [];
+  const owner = await ownerModelCollector(root);
 
   for (const location of locations.values()) {
     const item = location.item;
-    // No migrar units en DONE
-    if (item.status === "DONE") continue;
-    // Solo migrar si el schema es anterior a 1.3.0
-    if (item.schema_version === "1.3.0") continue;
-
-    // Normalizar campos ausentes
-    const normalized = {
+    if (item.status === "DONE") { owner.convert(item, location.initiative_id); continue; }
+    const normalized = item.schema_version === "1.3.0" ? item : {
       ...item,
       schema_version: "1.3.0",
       relations: item.relations ?? [],
       depends_on: item.depends_on ?? [],
       security: item.security ?? null,
-      human_gate: item.human_gate ?? null,
       risk_corrections: item.risk_corrections ?? [],
     };
+    const converted = owner.convert(normalized, location.initiative_id);
+    if (converted === item) continue;
 
-    const content = Buffer.from(`${JSON.stringify(normalized, null, 2)}\n`);
+    const content = Buffer.from(`${JSON.stringify(converted, null, 2)}\n`);
     targets.push(target(root, `.Nilo/work/${location.relative_path}`, content, "runtime-state"));
-    changes.push({ id: location.item.id, sha256: sha256(content) });
+    changes.push({ id: location.item.id, sha256: sha256(content), item: converted });
   }
+  targets.push(...await owner.gates());
 
   return { targets, changes };
 }
@@ -297,13 +328,14 @@ async function unitStorageMigration(root) {
   const taken = new Set();
   const entries = [];
   const targets = [];
+  const owner = await ownerModelCollector(root);
   for (const name of names) {
     const raw = JSON.parse(await readFile(join(legacy, name), "utf8"));
     // Un proyecto puede saltar de 2.1.8 a 2.2.0: el rol retirado se reasigna en
     // el mismo paso, o la unit no validaria en su ubicacion nueva.
     const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
-    const item = repointQueuePaths(replacement ? { ...raw, assigned_role: replacement } : raw);
-    const initiative_id = previous[item.id]?.initiative_id ?? "UNASSIGNED";
+    const initiative_id = previous[raw.id]?.initiative_id ?? "UNASSIGNED";
+    const item = owner.convert(repointQueuePaths(replacement ? { ...raw, assigned_role: replacement } : raw), initiative_id);
     const file = unitFileName(item.id, taken);
     taken.add(file.replace(/\.json$/, ""));
     const relative_path = `queue/${initiative_id}/units/${file}`;
@@ -318,6 +350,7 @@ async function unitStorageMigration(root) {
   // disco: durante el preview el arbol nuevo todavia no existe.
   const workspace = await buildInitiativesWorkspace(root, { schema_version: "2.0.0", source: ".Nilo/work/queue", entries });
   for (const file of workspace.files) targets.push(target(root, `.Nilo/work/${file.path}`, file.content, "runtime-state"));
+  targets.push(...await owner.gates());
 
   const retirements = [
     ...names.map((name) => ({ label: "project", root, relative_path: `.Nilo/queue/${name}`, path: join(legacy, name) })),
@@ -562,6 +595,7 @@ export async function planUpgrade({ project = "." } = {}) {
       }
       if (schemaChange) {
         changes.sha256 = schemaChange.sha256;
+        changes.item = reassignChange ? { ...schemaChange.item, assigned_role: reassignChange.replacement } : schemaChange.item;
       }
       return changes;
     }) };
@@ -575,7 +609,11 @@ export async function planUpgrade({ project = "." } = {}) {
   }
   const workspaceRegenerated = true;
   const feedback = await legacyFeedbackDrafts(discovery.project);
-  const retirements = [...await retiredRoleFiles(discovery.project), ...storage.retirements, ...feedback.retirements];
+  // 8.0.0 (M1): las exenciones y atestaciones firmadas pasan a registros; los grants se archivan.
+  const signed = await signedRecordTargets(discovery.project);
+  for (const entry of signed.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
+  const retirements = [...await retiredRoleFiles(discovery.project), ...storage.retirements, ...feedback.retirements,
+    ...signed.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
   const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".Nilo/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo", "manifest.json"))) {
@@ -596,6 +634,7 @@ export async function planUpgrade({ project = "." } = {}) {
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody, ...(feedback.drafts.length ? { discarded_feedback_drafts: feedback.drafts } : {}),
+    ...(signed.report.converted.length || signed.report.archived.length ? { owner_signature_records: signed.report } : {}),
     ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}), workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
 }
 
@@ -744,7 +783,7 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     for (const item of plan._retirements ?? []) await rm(item.path, { force: true });
     // Borrar los ficheros deja el directorio vacío en pie, y "eliminar el queue"
     // significa que deje de existir. Sólo se retira si ya no queda nada dentro.
-    for (const legacy of [".Nilo/queue", ".Nilo/work/initiatives", ".Nilo/runtime/feedback"]) {
+    for (const legacy of [".Nilo/queue", ".Nilo/work/initiatives", ".Nilo/runtime/feedback", ".Nilo/runtime/grants"]) {
       const directory = join(plan.project, legacy);
       if (!(await exists(directory))) continue;
       if ((await filesUnder(plan.project, legacy)).length) continue;

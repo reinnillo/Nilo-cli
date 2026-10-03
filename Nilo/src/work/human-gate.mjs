@@ -123,26 +123,31 @@ async function writeGate(root, gate) {
 }
 
 /**
- * Añade preguntas al gate de la initiative, todas o ninguna. Nilo las numera
- * (`Q-001`…) siguiendo las que ya tiene, respondidas o no.
+ * El gate con las preguntas añadidas, todas o ninguna, sin escribirlo. Nilo las
+ * numera (`Q-001`…) siguiendo las que ya tiene, respondidas o no. Es la regla
+ * de `human-gate:add` y de la migración de 8.0.0 (M1), que la aplica sin disco.
  */
+export function appendQuestions(gate, inputs, { units, source, openedBy = null, now = new Date().toISOString() }) {
+  const added = [];
+  for (const input of inputs) {
+    const question = normalizeQuestion(input, { units, id: nextId([...gate.questions, ...added]), source, openedBy, now });
+    // La herramienta devuelve las respuestas por el texto de la pregunta: dos
+    // pendientes con el mismo texto no se podrían distinguir.
+    if ([...pendingQuestions(gate), ...added].some((entry) => entry.question === question.question)) {
+      throw invalid(`${question.id}: la initiative ya tiene pendiente la misma pregunta ("${question.question}")`);
+    }
+    added.push(question);
+  }
+  return { gate: { ...gate, questions: [...gate.questions, ...added] }, added };
+}
+
+/** Añade preguntas al gate de la initiative y lo escribe. */
 export async function addQuestions(root, initiativeId, questions, { source, openedBy = null } = {}) {
   if (!Array.isArray(questions) || !questions.length) throw invalid("no hay preguntas que añadir");
   return withLock(harnessPaths(root).locks, "control", async () => {
-    const gate = await readHumanGate(root, initiativeId);
-    const units = await initiativeUnits(root, initiativeId);
-    const now = new Date().toISOString();
-    const added = [];
-    for (const input of questions) {
-      const question = normalizeQuestion(input, { units, id: nextId([...gate.questions, ...added]), source, openedBy, now });
-      // La herramienta devuelve las respuestas por el texto de la pregunta: dos
-      // pendientes con el mismo texto no se podrían distinguir.
-      if ([...pendingQuestions(gate), ...added].some((entry) => entry.question === question.question)) {
-        throw invalid(`${question.id}: la initiative ya tiene pendiente la misma pregunta ("${question.question}")`);
-      }
-      added.push(question);
-    }
-    return writeGate(root, { ...gate, questions: [...gate.questions, ...added] });
+    const { gate } = appendQuestions(await readHumanGate(root, initiativeId), questions,
+      { units: await initiativeUnits(root, initiativeId), source, openedBy });
+    return writeGate(root, gate);
   });
 }
 
