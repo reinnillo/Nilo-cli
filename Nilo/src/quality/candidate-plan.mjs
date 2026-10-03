@@ -139,10 +139,26 @@ export async function deliveryScope(root, run, delivery, { writePaths = run?.uni
   return { base, paths: own, foreign: owners.sort((a, b) => a.path.localeCompare(b.path)), decided: true, at };
 }
 
-/** El plan del candidato que juzgó el PASS, para certificarlo en el mismo comando. */
-export async function planForCertification(root, id, run) {
-  const base = candidateBase(run);
-  return base ? { base, ...(await buildQualityPlan({ project: root, id, base })) } : { base: null };
+/**
+ * El plan del candidato que juzgó el PASS, para certificarlo en el mismo
+ * comando. Una unit que se certifica con su bloque (8.1.0) mide desde la base
+ * del bloque y lo declara en `certificationScope`: el candidato es el bloque.
+ */
+export async function planForCertification(root, id, run, { base: blockBase = null, certificationScope = null } = {}) {
+  const base = blockBase ?? candidateBase(run);
+  return base ? { base, ...(await buildQualityPlan({ project: root, id, base, certificationScope })) } : { base: null };
+}
+
+/**
+ * Desde dónde se mide un bloque que se certifica entero: el ancestro común de
+ * las bases de sus units, que en una rama lineal es la más antigua. Cada unit
+ * mide su candidato desde donde lo abrió; el bloque, desde donde lo abrió la
+ * primera.
+ */
+export function blockBase(root, runs) {
+  const bases = [...new Set(runs.map((run) => candidateBase(run)).filter(Boolean))];
+  if (bases.length < 2) return bases[0] ?? null;
+  return git(root, ["merge-base", "--octopus", ...bases], { optional: true }) || null;
 }
 
 /**

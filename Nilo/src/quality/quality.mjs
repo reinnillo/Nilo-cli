@@ -308,7 +308,9 @@ function dependenciesFor(validation, selected) {
 export function validationEvidenceIdentity(context, validation) {
   const evidenceContext = context.evidence_context ?? context;
   const body = {
-    logical_candidate: context.work_item_id,
+    // Las units que se certifican con su bloque (8.1.0) son un solo candidato: la
+    // misma validación sobre el mismo commit es la misma evidencia para todas.
+    logical_candidate: context.certification_scope?.block ?? context.work_item_id,
     candidate_head: context.head ?? evidenceContext.head ?? null,
     execution_binding: evidenceContext.execution_binding ?? null,
     runner_fingerprint: evidenceContext.runner_fingerprint ?? null,
@@ -412,7 +414,8 @@ async function blockRegression(root, initiativeId, item) {
   return { initiative_id: initiativeId, block: block.path, units, developing, closes_block: developing.length === 0 };
 }
 
-export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
+export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default",
+  certificationScope = null }) {
   const root = await resolveProject(project);
   // El repositorio de gobierno conserva estado y autoridad; el de diff es una
   // entrada explícita y no se deduce del write_set.
@@ -514,7 +517,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
         stop: validation.service.stop_command ? await resolveCwd(validation.service.stop_command) : null };
     }
   }
-  const identityContext = { work_item_id: id, environment, fixture, environment_fingerprint: environmentFingerprint,
+  const identityContext = { work_item_id: id, ...(certificationScope ? { certification_scope: certificationScope } : {}), environment, fixture, environment_fingerprint: environmentFingerprint,
     head: candidateHead, platform: `${process.platform}-${process.arch}`, node: process.version };
   for (const validation of selected) {
     const identity = validationEvidenceIdentity(identityContext, validation);
@@ -577,6 +580,8 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     // Sólo en un bloque de varias units: el plan de una unit sola no cambia.
     ...(regression ? { block_regression: { block: regression.block, units: regression.units, closes_block: regression.closes_block } } : {}),
     ...(deferredCategories.length ? { deferred_categories: deferredCategories } : {}),
+    // Sólo al certificar un bloque entero: el plan de una unit por su cuenta conserva sus bytes.
+    ...(certificationScope ? { certification_scope: certificationScope } : {}),
     remediation: ready ? null : remediationFor({
       workItemId: id, missingCategories, reasons: categoryReasons, classified, effectiveRisk,
       declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),

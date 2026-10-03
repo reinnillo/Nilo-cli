@@ -1340,13 +1340,13 @@ async function certifyPass({ root, id, agentId, claimId, document, executionRunI
  * siguiente necesita o `{ pending }` con el motivo, y no fuerza nada de lo que
  * exige otro paso.
  */
-function certificationPending(code, detail, extra = {}) {
+export function certificationPending(code, detail, extra = {}) {
   return { status: "PENDING", code, detail, ...extra, attempted_at: new Date().toISOString() };
 }
 
-async function certificationPlan(root, id, document) {
+export async function certificationPlan(root, id, document, options = {}) {
   let plan;
-  try { plan = await planForCertification(root, id, document); }
+  try { plan = await planForCertification(root, id, document, options); }
   catch (error) { return { pending: certificationPending("CERTIFICATION-PLAN-FAILED", error.message) }; }
   if (!plan.base) {
     return { pending: certificationPending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA") };
@@ -1359,7 +1359,7 @@ async function certificationPlan(root, id, document) {
   return { plan: plan.plan, planPath };
 }
 
-async function certificationRun(root, id, { plan, planPath, runId, agentId, claimId, executionRunId, runner, runnerOptions }) {
+export async function certificationRun(root, id, { plan, planPath, runId, agentId, claimId, executionRunId, runner, runnerOptions }) {
   let report;
   try {
     const executionRunner = await selectExecutionRunner(root, { workItemId: id, runner, runnerOptions });
@@ -1380,7 +1380,7 @@ async function certificationRun(root, id, { plan, planPath, runId, agentId, clai
   return { report, reused: report.results.filter((result) => result.reused_from === "acceptance").map((result) => result.id) };
 }
 
-async function certificationReceipt(root, id, { planPath, report, reused, runId, agentId, claimId }) {
+export async function certificationReceipt(root, id, { planPath, report, reused, runId, agentId, claimId }) {
   let receipt;
   try { receipt = await createAuditReceipt({ project: root, id, auditorAgent: agentId, verdict: "PASS", runId, qualityPlan: planPath }); }
   catch (error) { return certificationPending("CERTIFICATION-RECEIPT-FAILED", error.message, { quality_plan: planPath, quality_run: report.path }); }
@@ -1420,11 +1420,18 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const judged = auditTarget(documentAfterAudit).entry;
   const certification = await certifyPass({ root: rootAfterAudit, id, agentId, claimId, document: documentAfterAudit,
     executionRunId: judgement.commands[0]?.execution_run_id ?? null, runner, runnerOptions });
-  // Se anota sobre la entrega que juzgó el PASS: es la evidencia de por qué la
-  // unit quedó certificada o de qué le falta.
+  return annotatePass({ project, id, recordedAt: judged?.audit?.recorded_at, annotation: { certification } });
+}
+
+/**
+ * Anota sobre la entrega que juzgó el PASS lo que pasó después: la
+ * certificación (es la evidencia de por qué la unit quedó certificada o de qué
+ * le falta) y, en un bloque, su commit. Sólo si el PASS sigue siendo ése.
+ */
+export async function annotatePass({ project, id, recordedAt, annotation }) {
   return mutateRun(project, id, async ({ document: current }) => {
     const target = auditTarget(current).entry;
-    if (target?.audit?.recorded_at === judged?.audit?.recorded_at) target.audit.certification = certification;
+    if (target?.audit && target.audit.recorded_at === recordedAt) Object.assign(target.audit, annotation);
     return current;
   });
 }

@@ -12,6 +12,7 @@ import { completeUnitDelegations, createDelegation, startAgentSession } from "#a
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { auditBlock, blockAuditState } from "#execution/block-audit";
 import { pendingCertification } from "#work/certification";
+import { closeProject, prepareClose } from "#governance/close";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -170,9 +171,10 @@ async function checksDelBloque(root, fallan = []) {
   return (await blockAuditState(root, BLOCK)).awaiting.map((unit) => ({ unit, ...(fallan.includes(unit) ? FAIL_CHECK : PASS_CHECK) }));
 }
 
-async function auditarBloque(root, units, { fallan = [], auditor = AUDITOR, runCommand = ejecuta() } = {}) {
+async function auditarBloque(root, units, { fallan = [], auditor = AUDITOR, runCommand = ejecuta(), runner: executionRunner } = {}) {
   const actor = await auditorDelBloque(root, units, auditor);
-  return auditBlock({ project: root, block: BLOCK, agentId: auditor, ...actor, checkResults: await checksDelBloque(root, fallan), runCommand });
+  return auditBlock({ project: root, block: BLOCK, agentId: auditor, ...actor, checkResults: await checksDelBloque(root, fallan), runCommand,
+    runner: executionRunner });
 }
 
 test("code:block:audit no audita un bloque con units sin entregar, y valida los checks de todas antes de ejecutar nada", async (t) => {
@@ -248,5 +250,80 @@ test("una unit de un bloque que se audita entero no se audita sola ni la cierra 
   await openDebuggingTask({ project: root, id: b });
   await assert.rejects(recordDebuggerRound({ project: root, id: b, agentId: "dbg-b", claimId: debugger_.claim_id,
     delegationId: await delegar(root, "dbg-b", "debugger", b), diagnosis: DIAGNOSIS, outcome: "COMPLETED" }), /CODE-DEBUG-BLOCK-AUDIT/);
+});
+
+// B4 — con el bloque en PASS, un commit con lo del bloque y la certificación de todas sus units.
+
+/** Runner aislado de prueba: cada validación sale con `exitCode`, y cuenta cuántas ejecuta de verdad. */
+function runner({ exitCode = 0 } = {}) {
+  const value = { executed: 0, enforces_network: true, isolates_credentials: true, confines_workspace: true,
+    run: async () => {
+      value.executed += 1;
+      const now = new Date().toISOString();
+      return { exit_code: exitCode, stdout: exitCode ? "" : "ok", stderr: exitCode ? "la suite falla" : "", started_at: now, finished_at: now,
+        enforcement: { network_enforced: true } };
+    } };
+  return value;
+}
+
+/** Cierra la unit como el orchestrator, con el recibo que emitió la certificación del bloque. */
+async function cerrar(root, unit, receipt) {
+  const claim = await claimWorkItem({ project: root, id: unit, owner: "orq-bloque", role: "orchestrator", ttlSeconds: 900 });
+  const prepared = await prepareClose({ project: root, id: unit, claimId: claim.claim_id, owner: claim.owner, auditReceipt: receipt });
+  const closed = await closeProject({ project: root, proposal: prepared.path.slice(root.length + 1).replaceAll("\\", "/"), apply: true });
+  assert.equal(closed.applied, true, closed.errors?.join("; "));
+}
+
+test("con el bloque en PASS, Nilo lo commitea en un commit con lo de sus units y lo certifica entero con una ejecución por validación", async (t) => {
+  const { root, units } = await bloque(t, "certificacion-bloque");
+  const base = gitIn(root, ["rev-parse", "HEAD"]);
+  for (const unit of units) await entregar(root, unit, units);
+  // Lo de otro dueño en el árbol no entra en el commit del bloque.
+  await writeFile(join(root, "NOTAS.md"), "apuntes del propietario\n", "utf8");
+  const ejecutor = runner();
+  const auditado = await auditarBloque(root, units, { runCommand: ejecuta(), runner: ejecutor });
+  assert.equal(auditado.verdict, "PASS");
+  assert.equal(auditado.certification.status, "CERTIFIED", JSON.stringify(auditado.certification.units));
+  const { commit } = auditado.certification;
+  assert.equal(gitIn(root, ["rev-parse", "HEAD"]), commit.sha);
+  assert.equal(gitIn(root, ["rev-parse", `${commit.sha}~1`]), base, "un solo commit sobre la base del bloque");
+  assert.deepEqual(gitIn(root, ["show", "--name-only", "--format=", commit.sha]).split("\n").sort(), ["src/a/helper.mjs", "src/b/helper.mjs", "src/c/helper.mjs"]);
+  assert.match(gitIn(root, ["status", "--porcelain"]), /\?\? NOTAS\.md/, "lo ajeno sigue sin commitear");
+  assert.equal(auditado.certification.base, base);
+  // Cada validación del plan corre una vez para el bloque: las demás units la reutilizan.
+  const runs = [];
+  for (const entry of auditado.certification.units) runs.push(JSON.parse(await readFile(join(root, entry.quality_run), "utf8")));
+  assert.ok(runs[0].results.some((result) => result.result_status === "PASS"), "la primera unit ejecuta");
+  for (const run of runs.slice(1)) assert.ok(run.results.every((result) => result.result_status === "CACHED"), JSON.stringify(run.results));
+  assert.equal(ejecutor.executed, 1, "las validaciones del bloque comparten el mismo comando: una ejecución");
+  for (const entry of auditado.certification.units) {
+    const plan = JSON.parse(await readFile(join(root, entry.quality_plan), "utf8"));
+    assert.deepEqual(plan.certification_scope, { kind: "block", block: BLOCK, units });
+    assert.equal(plan.base_sha, base);
+  }
+  assert.deepEqual(await claimsDelBloque(root), [], "con los recibos emitidos el auditor suelta el bloque");
+  for (const entry of auditado.certification.units) await cerrar(root, entry.unit, entry.receipt);
+  for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE");
+});
+
+test("si la certificación del bloque falla no se emite ningún recibo, y repetir code:block:audit la reintenta sin juzgar otra vez", async (t) => {
+  const { root, units } = await bloque(t, "certificacion-reintento");
+  for (const unit of units) await entregar(root, unit, units);
+  const actor = await auditorDelBloque(root, units);
+  const fallido = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, checkResults: await checksDelBloque(root),
+    runCommand: ejecuta(), runner: runner({ exitCode: 1 }) });
+  assert.equal(fallido.verdict, "PASS");
+  assert.equal(fallido.certification.status, "PENDING");
+  for (const entry of fallido.certification.units) {
+    assert.equal(entry.code, "CERTIFICATION-QUALITY-RUN-FAILED");
+    assert.equal(entry.receipt, undefined, "ningún recibo hasta que pase el bloque entero");
+  }
+  const commit = fallido.certification.commit.sha;
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "certify");
+  const reintento = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runner: runner() });
+  assert.equal(reintento.certification.status, "CERTIFIED", JSON.stringify(reintento.certification.units));
+  assert.equal(gitIn(root, ["rev-parse", "HEAD"]), commit, "el reintento no commitea otra vez");
+  for (const unit of units) assert.equal((await readCodeRun(root, unit)).rounds[0].audit.block_commit.sha, commit);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor }), /BLOCK-NOT-READY/);
 });
 
