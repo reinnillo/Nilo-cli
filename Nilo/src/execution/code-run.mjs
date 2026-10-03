@@ -1317,43 +1317,69 @@ const relativeTo = (root, path) => path.slice(root.length + 1).replaceAll("\\", 
  * con los comandos separados sigue siendo la salida.
  */
 async function certifyPass({ root, id, agentId, claimId, document, executionRunId, runner, runnerOptions }) {
-  const pending = (code, detail) => ({ status: "PENDING", code, detail, attempted_at: new Date().toISOString() });
   const uncommitted = uncommittedCandidatePaths(root, document, await foreignWork(root, id));
   if (uncommitted.length) {
-    return pending("CERTIFICATION-CANDIDATE-UNCOMMITTED", `el candidato tiene cambios sin commitear (${uncommitted.slice(0, 5).join(", ")}): `
+    return certificationPending("CERTIFICATION-CANDIDATE-UNCOMMITTED", `el candidato tiene cambios sin commitear (${uncommitted.slice(0, 5).join(", ")}): `
       + "el plan de calidad mide base..HEAD. Commitea el candidato dentro del write_set y certifica con quality:plan, quality:run y audit:create");
   }
+  const planned = await certificationPlan(root, id, document);
+  if (planned.pending) return planned.pending;
+  const runId = `certificacion-${document.run_id}-${document.round}`.replace(/[^A-Za-z0-9._-]/g, "-");
+  const executed = await certificationRun(root, id, { ...planned, runId, agentId, claimId, executionRunId, runner, runnerOptions });
+  if (executed.pending) return executed.pending;
+  return certificationReceipt(root, id, { ...planned, ...executed, runId, agentId, claimId });
+}
+
+/**
+ * Las tres fases de la certificación de un PASS: el plan del candidato, su
+ * ejecución por el carril automático y el recibo. Cada una devuelve lo que la
+ * siguiente necesita o `{ pending }` con el motivo, y no fuerza nada de lo que
+ * exige otro paso.
+ */
+function certificationPending(code, detail, extra = {}) {
+  return { status: "PENDING", code, detail, ...extra, attempted_at: new Date().toISOString() };
+}
+
+async function certificationPlan(root, id, document) {
   let plan;
   try { plan = await planForCertification(root, id, document); }
-  catch (error) { return pending("CERTIFICATION-PLAN-FAILED", error.message); }
-  if (!plan.base) return pending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA");
+  catch (error) { return { pending: certificationPending("CERTIFICATION-PLAN-FAILED", error.message) }; }
+  if (!plan.base) {
+    return { pending: certificationPending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA") };
+  }
   const planPath = relativeTo(root, plan.path);
   if (plan.plan.status !== "READY") {
-    return { ...pending("QUALITY-CONFIGURATION-REQUIRED", `el Quality Plan de ${id} no es ejecutable (${plan.plan.status}): `
-      + `falta ${(plan.plan.missing_required_categories ?? []).join(", ") || "una validación requerida"}`), quality_plan: planPath };
+    return { pending: certificationPending("QUALITY-CONFIGURATION-REQUIRED", `el Quality Plan de ${id} no es ejecutable (${plan.plan.status}): `
+      + `falta ${(plan.plan.missing_required_categories ?? []).join(", ") || "una validación requerida"}`, { quality_plan: planPath }) };
   }
-  const runId = `certificacion-${document.run_id}-${document.round}`.replace(/[^A-Za-z0-9._-]/g, "-");
+  return { plan: plan.plan, planPath };
+}
+
+async function certificationRun(root, id, { plan, planPath, runId, agentId, claimId, executionRunId, runner, runnerOptions }) {
   let report;
   try {
     const executionRunner = await selectExecutionRunner(root, { workItemId: id, runner, runnerOptions });
     report = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
       executionRunner: executionRunner ?? undefined, claimId, owner: agentId, acceptanceRunId: executionRunId });
   } catch (error) {
-    return { ...pending("CERTIFICATION-APPROVAL-REQUIRED", `las validaciones requeridas no caben en el carril automático: ${error.message}`),
-      quality_plan: planPath };
+    return { pending: certificationPending("CERTIFICATION-APPROVAL-REQUIRED", `las validaciones requeridas no caben en el carril automático: ${error.message}`,
+      { quality_plan: planPath }) };
   }
-  const reused = report.results.filter((result) => result.reused_from === "acceptance").map((result) => result.id);
   if (!report.ok) {
     // La suite del bloque corre con su última unit: un rojo puede venir de cualquiera de ellas.
-    const regression = plan.plan.block_regression?.closes_block
-      ? `; incluye la regresión del bloque ${plan.plan.block_regression.block}, que cubre también ${plan.plan.block_regression.units.filter((unit) => unit !== id).join(", ")}` : "";
-    return { ...pending("CERTIFICATION-QUALITY-RUN-FAILED", `la Quality Run ${runId} no terminó en verde: `
-      + report.results.filter((result) => !["PASS", "CACHED"].includes(result.result_status)).map((result) => `${result.id}=${result.result_status}`).join(", ") + regression),
-      quality_plan: planPath, quality_run: report.path };
+    const regression = plan.block_regression?.closes_block
+      ? `; incluye la regresión del bloque ${plan.block_regression.block}, que cubre también ${plan.block_regression.units.filter((unit) => unit !== id).join(", ")}` : "";
+    return { pending: certificationPending("CERTIFICATION-QUALITY-RUN-FAILED", `la Quality Run ${runId} no terminó en verde: `
+      + report.results.filter((result) => !["PASS", "CACHED"].includes(result.result_status)).map((result) => `${result.id}=${result.result_status}`).join(", ") + regression,
+      { quality_plan: planPath, quality_run: report.path }) };
   }
+  return { report, reused: report.results.filter((result) => result.reused_from === "acceptance").map((result) => result.id) };
+}
+
+async function certificationReceipt(root, id, { planPath, report, reused, runId, agentId, claimId }) {
   let receipt;
   try { receipt = await createAuditReceipt({ project: root, id, auditorAgent: agentId, verdict: "PASS", runId, qualityPlan: planPath }); }
-  catch (error) { return { ...pending("CERTIFICATION-RECEIPT-FAILED", error.message), quality_plan: planPath, quality_run: report.path }; }
+  catch (error) { return certificationPending("CERTIFICATION-RECEIPT-FAILED", error.message, { quality_plan: planPath, quality_run: report.path }); }
   // Con el recibo emitido el trabajo del auditor terminó: el claim pasa al
   // orquestador, igual que code:run:develop suelta el del developer.
   await releaseClaim({ project: root, id, claimId, owner: agentId }).catch(() => null);
@@ -1370,7 +1396,32 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const { item } = await getWorkItem(root, id);
   await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId,
     assignedRole: item.assigned_role, claimRole: "auditor" });
-  const document = await loadRun(root, id);
+  const judgement = await judgeDelivery({ root, id, item, document: await loadRun(root, id), agentId, claimId, checkResults, runCommand,
+    proposal, approval, runner, runnerOptions });
+  const documentAfterAudit = await recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement });
+  if (judgement.result !== "PASS") return documentAfterAudit;
+  const rootAfterAudit = await resolveProject(project);
+  const judged = auditTarget(documentAfterAudit).entry;
+  const certification = await certifyPass({ root: rootAfterAudit, id, agentId, claimId, document: documentAfterAudit,
+    executionRunId: judgement.commands[0]?.execution_run_id ?? null, runner, runnerOptions });
+  // Se anota sobre la entrega que juzgó el PASS: es la evidencia de por qué la
+  // unit quedó certificada o de qué le falta.
+  return mutateRun(project, id, async ({ document: current }) => {
+    const target = auditTarget(current).entry;
+    if (target?.audit?.recorded_at === judged?.audit?.recorded_at) target.audit.certification = certification;
+    return current;
+  });
+}
+
+/**
+ * El veredicto sobre la entrega que el run espera auditar, sin escribir nada:
+ * alcance, checks del auditor, aceptación ejecutada, clase y recuperación.
+ *
+ * Se calcula fuera del lock porque la aceptación puede tardar minutos, y por
+ * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
+ * escribe si sigue siendo la activa.
+ */
+async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, proposal, approval, runner, runnerOptions }) {
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
   if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
@@ -1454,7 +1505,17 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
       + "del candidato, regístralo con nilo finding:add --classification DIRECT-CANDIDATE y repite la "
       + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
   }
+  return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
+    mountDeficits, runnerDeficits };
+}
 
+/**
+ * Escribe el veredicto de `judgeDelivery` sobre la entrega que juzgó, con la
+ * transición que decide su clase, y lo lleva al historial y a la unit.
+ */
+async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement }) {
+  const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
+    mountDeficits, runnerDeficits } = judgement;
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
     const now = auditTarget(current);
@@ -1526,17 +1587,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;
   // en una unit con run abierto manda el run, que es quien conoce el presupuesto.
   await synchronizeUnitToRun(rootAfterAudit, documentAfterAudit);
-  if (result !== "PASS") return documentAfterAudit;
-  const judged = auditTarget(documentAfterAudit).entry;
-  const certification = await certifyPass({ root: rootAfterAudit, id, agentId, claimId, document: documentAfterAudit,
-    executionRunId: commands[0]?.execution_run_id ?? null, runner, runnerOptions });
-  // Se anota sobre la entrega que juzgó el PASS: es la evidencia de por qué la
-  // unit quedó certificada o de qué le falta.
-  return mutateRun(project, id, async ({ document: current }) => {
-    const target = auditTarget(current).entry;
-    if (target?.audit?.recorded_at === judged?.audit?.recorded_at) target.audit.certification = certification;
-    return current;
-  });
+  return documentAfterAudit;
 }
 
 export async function openDebuggingTask({ project = ".", id } = {}) {
