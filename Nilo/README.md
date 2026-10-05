@@ -94,27 +94,17 @@ publicación falla, no queda nada a medias y se repite el comando. El issue se c
 aun si el label opcional `nilo-feedback` no existe; el etiquetado se intenta
 después y no invalida una publicación ya confirmada.
 
-## PostgreSQL efímero para integración
+## Servicios de prueba
 
-Nilo no entrega el socket Docker al runner. El host crea un lease temporal y una red Docker interna; el contenedor de calidad sólo entra a esa red y sólo resuelve `postgres:5432`.
+La aceptación y las validaciones corren sin propuesta ni aprobación. Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta y lo para en su propio comando (p. ej. con `docker compose`). Si un claim de developer se liberó antes de registrar una ronda, use `nilo code:run:recover --id UNIT --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`.
 
-```sh
-nilo test:postgres:provision --id UNIT --claim-id UUID --owner OWNER --ttl 900 --apply
-nilo execution:plan --work-item-id UNIT --command "npm test" --claim-id UUID --owner OWNER --test-service-lease LEASE_UUID --network allowlist --network-allowlist postgres:5432
-```
-
-El lease vence y se elimina con `nilo test:postgres:release --lease-id LEASE_UUID --apply`. Si un claim de developer se liberó antes de registrar una ronda, use `nilo code:run:recover --id UNIT --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`.
-
-## Auditoría con repositorios hermanos y rotación de claim
+## Auditoría con repositorios hermanos
 
 El runner Docker sólo monta la raíz del proyecto y los repositorios hermanos declarados en `execution.runners.docker.extra_mounts`. `nilo quality:runner:configure` valida esa declaración; no descubre ni monta repositorios automáticamente. Cada mount es relativo, canónico y con el mínimo modo necesario: una ruta externa ausente o un `write_set` bajo un mount de sólo lectura se detiene en `quality:doctor`/`execution:doctor` con el comando que monta lo que falta.
 
 Si la imagen pineada desaparece del host (p. ej. tras un `docker image prune`), la auditoría falla con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y nombra la imagen. Nilo la recupera solo con `nilo tools:ensure runner --apply`: descarga la referencia `REPO@sha256:DIGEST` ya registrada, o reconstruye desde la toolchain la que se construyó en local.
 
 Un proyecto con units en dos toolchains (p. ej. `web/` en Node y `service/` en Python) registra una imagen por directorio: `nilo quality:runner:configure --image python:3.12-slim --path service --apply` la guarda en `execution.runners.docker.scoped_images` y conserva la del proyecto. Una unit cuyo `write_set` cae entero bajo un ámbito corre en su imagen (gana el más largo); las demás, en la del proyecto. El recibo nombra imagen y ámbito (`image_scope`), y `tools:ensure runner` recupera también las de cada ámbito. El perfil endurecido, los mounts y los scratch son los mismos para todas.
-
-Una propuesta aprobada queda ligada al claim del auditor. Si ese claim vence, reclama y planifica de nuevo. Si sigue vigente pero cambió por una identidad de auditor equivalente, `execution:rebind` la reata al claim nuevo: si aprobó un agente, lo hace el titular del claim; si aprobó alguien con nombre, sólo él. Conserva exactamente unit, rol, candidato, operación y vencimiento, y no crea otra aprobación.
-
 ## Distribución de una sola vía
 
 El producto fluye del productor al consumidor mediante un artefacto publicado y

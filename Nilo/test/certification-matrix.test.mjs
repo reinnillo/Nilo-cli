@@ -10,7 +10,7 @@ import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, record
 import { createAuditReceipt } from "#governance/audit";
 import { createFinding, resolveFinding } from "#governance/findings";
 import { buildQualityPlan } from "#quality/quality";
-import { approveQualityExecution } from "#execution/execution";
+import { qualityExecutionContext } from "#execution/execution";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { prepareClose } from "#governance/close";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
@@ -269,10 +269,8 @@ test("un PASS de code-run sin entrega certifica un candidato vacío acreditado (
   assert.deepEqual(plan.changed_files, []);
   assert.ok(plan.required.some((validation) => validation.category === "integration"), "el riesgo high conserva integration");
   const planPath = built.path.slice(root.length + 1).replaceAll("\\", "/");
-  const approval = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
-    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: auditor.owner });
   const qualityRun = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId: "empty-candidate-run",
-    executionApproval: approval.path, executionRunner: runnerDePrueba(), claimId: auditor.claim_id, owner: auditor.owner });
+    executionRunner: runnerDePrueba(), claimId: auditor.claim_id, owner: auditor.owner });
   assert.equal(qualityRun.ok, true);
   const receipt = await createAuditReceipt({ project: root, id: UNIT, auditorAgent: auditor.owner, verdict: "PASS",
     runId: "empty-candidate-run", qualityPlan: planPath });
@@ -335,10 +333,8 @@ test("un PASS pendiente permite al auditor resolver el finding sin otra entrega"
   const plan = await buildQualityPlan({ project: root, id: UNIT, base: BASES.get(root) });
   const planPath = plan.path.slice(root.length + 1).replaceAll("\\", "/");
   assert.match((await nextAction({ project: root })).next.command, /^nilo quality:run /);
-  const approval = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
-    allowUnrestrictedNetwork: true, apply: true, claimId: claim.claim_id, owner: claim.owner });
   const retest = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId: "finding-retest",
-    executionApproval: approval.path, executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
+    executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
   assert.match((await nextAction({ project: root })).next.command, /^nilo finding:resolve /);
   await writeFile(join(evidenceDir, "resolution.txt"), "resultado del retest\n");
   await assert.rejects(resolveFinding({ project: root, id: UNIT, findingId: "DIRECT-001", claimId: claim.claim_id,

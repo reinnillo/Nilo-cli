@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { claimWorkItem } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { contextVerdict, writeVerdict } from "#work/next";
@@ -208,23 +207,6 @@ test("el veredicto de contexto releva al 30 % de la ventana real y dice de dónd
 });
 
 
-// Con la ventana viva, el paso lleva las rutas exactas que code:run:audit exige,
-// y dice cuánto le queda antes de que haya que volver a pedirla.
-test("con la ventana viva, next entrega las rutas de proposal y approval", async (t) => {
-  const data = await fixture("ventana-viva"); t.after(data.cleanup);
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 300 });
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-NEXT",
-    command: "node --version", claimId: claim.claim_id, owner: "dev", expiresInSeconds: 3600 });
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
-    approvedBy: "owner", apply: true });
-
-  const report = await nextAction({ project: data.root });
-  assert.equal(report.active.execution_window.ready, true);
-  assert.equal(report.active.execution_window.proposal.path, proposal.path);
-  assert.equal(report.active.execution_window.approval.path, approval.path);
-  assert.ok(report.active.execution_window.approval.expires_in_seconds > 3000);
-});
-
 /** Valores de contenido que pone quien planifica; nada que el estado ya sepa. */
 const CONTENIDO = {
   SESSION: "SESION-N1", INITIATIVE: "iniciativa-n1", PLANNER: "planner-n1", "claude|codex|generic": "codex",
@@ -391,7 +373,7 @@ test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar n
   assert.match(checkCliCommand("nilo release --id UNIT --claim-id --owner dev").errors.join(), /--claim-id sin valor/);
   assert.match(checkCliCommand("nilo delegation:add --session-id S --role planner --agent-id P --objective TEXT --skill-decision none --skill-reason TEXT").errors.join(),
     /falta una de --id \| --planning-context/);
-  assert.equal(checkCliCommand('nilo execution:plan --work-item-id U --command "node --test --watch" --claim-id UUID --owner OWNER').ok, true,
+  assert.deepEqual(checkCliCommand('nilo quality:validation:add --id V --category unit --scope project --command "node --test --watch" --apply').errors, [],
     "un valor entre comillas no se confunde con flags");
 });
 

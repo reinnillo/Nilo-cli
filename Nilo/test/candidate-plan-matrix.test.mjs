@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { harnessPaths } from "#core/paths";
-import { approveQualityExecution } from "#execution/execution";
+import { qualityExecutionContext } from "#execution/execution";
 import { buildQualityPlan } from "#quality/quality";
 import { candidateBase } from "#quality/candidate-plan";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
@@ -169,7 +169,7 @@ test("quality:plan con la base del run y la certificación de code:run:audit mid
   }
 });
 
-test("con un plan persistido y commits de otras units encima, la aprobación rechaza medirlos (#56)", async (t) => {
+test("con un plan persistido y commits de otras units encima, la ejecución rechaza medirlos (#56)", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-plan-desplazado-"));
   process.env.NILO_HOME = join(parent, "home");
   t.after(() => rm(parent, { recursive: true, force: true }));
@@ -181,7 +181,7 @@ test("con un plan persistido y commits de otras units encima, la aprobación rec
 
   if ((await claimVivo(root))?.role !== "auditor") await reclamar(root, "auditor");
   const claim = await claimVivo(root);
-  await assert.rejects(approveQualityExecution({ project: root, qualityPlan: relativo(root, path), approvedBy: "propietario",
+  await assert.rejects(qualityExecutionContext({ project: root, qualityPlan: relativo(root, path), runner: runnerDePrueba(),
     claimId: claim.claim_id, owner: claim.owner }), new RegExp(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha}`));
   assert.equal(sha256(await readFile(path)), sha256(bytes), "rechazar no reescribe el plan");
 });
@@ -204,9 +204,9 @@ test("candidate:isolate: quality:plan mide en el árbol aislado el candidato que
   assert.deepEqual(identidad(manual.plan), esperado);
   assert.deepEqual(identidad(await planPersistido(aislado.path)), esperado);
   const claim = await claimVivo(root);
-  const aprobado = await approveQualityExecution({ project: aislado.path, qualityPlan: relativo(aislado.path, manual.path),
-    approvedBy: "propietario", claimId: claim.claim_id, owner: claim.owner });
-  assert.equal(aprobado.approval.quality_plan_sha256, sha256(await readFile(manual.path)));
+  const contexto = await qualityExecutionContext({ project: aislado.path, qualityPlan: relativo(aislado.path, manual.path),
+    runner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
+  assert.equal(contexto.execution.work_item_id, UNIT);
   await releaseCandidateIsolation({ project: root, head: candidato, apply: true, force: true });
 });
 
@@ -225,10 +225,8 @@ test("un recibo de una versión anterior, con el plan de la última ronda, sigue
   const claim = await claimVivo(root);
   const antiguo = await buildQualityPlan({ project: root, id: UNIT, base: baseDeLaRonda });
   const planPath = relativo(root, antiguo.path);
-  const aprobacion = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
-    allowUnrestrictedNetwork: true, apply: true, claimId: claim.claim_id, owner: claim.owner });
   await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId: "certificado-anterior",
-    executionApproval: aprobacion.path, executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
+    executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
   const recibo = await createAuditReceipt({ project: root, id: UNIT, auditorAgent: claim.owner, verdict: "PASS",
     runId: "certificado-anterior", qualityPlan: planPath });
   const receiptPath = relativo(root, recibo.path);
@@ -256,7 +254,7 @@ async function sinIntegration(parent, name) {
   return root;
 }
 
-test("sin la categoría obligatoria, quality:plan, la aprobación y la certificación rechazan el mismo plan, y next da el paso (#39)", async (t) => {
+test("sin la categoría obligatoria, quality:plan, la ejecución y la certificación rechazan el mismo plan, y next da el paso (#39)", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-plan-falta-"));
   process.env.NILO_HOME = join(parent, "home");
   t.after(() => rm(parent, { recursive: true, force: true }));
@@ -265,8 +263,8 @@ test("sin la categoría obligatoria, quality:plan, la aprobación y la certifica
   const plan = await planPersistido(root);
   assert.deepEqual(plan.missing_required_categories, ["integration"]);
   const claim = await claimVivo(root);
-  await assert.rejects(approveQualityExecution({ project: root, qualityPlan: `.Nilo/runtime/quality/plans/${UNIT}.json`,
-    approvedBy: "propietario", claimId: claim.claim_id, owner: claim.owner }), /QUALITY-CONFIGURATION-REQUIRED/);
+  await assert.rejects(qualityExecutionContext({ project: root, qualityPlan: `.Nilo/runtime/quality/plans/${UNIT}.json`,
+    runner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner }), /QUALITY-CONFIGURATION-REQUIRED/);
   const certificacion = await planDeLaCertificacion(root);
   assert.equal(certificacion.status, "QUALITY-CONFIGURATION-REQUIRED");
   assert.deepEqual(identidad(await planPersistido(root)), identidad(plan), "la certificación rechazó otro plan que quality:plan");
@@ -294,7 +292,7 @@ test("con la categoría eximida por el auditor, quality:plan y la certificación
   assert.equal((await verifyAuditReceipt(root, certificacion.receipt, { id: UNIT })).ok, true);
 });
 
-test("con el diff en un repo hermano, quality:plan, la aprobación y la ejecución usan el mismo plan (#30, #32, #33)", async (t) => {
+test("con el diff en un repo hermano, quality:plan y la ejecución usan el mismo plan (#30, #32, #33)", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-plan-hermano-"));
   process.env.NILO_HOME = join(parent, "home");
   t.after(() => rm(parent, { recursive: true, force: true }));
@@ -320,12 +318,9 @@ test("con el diff en un repo hermano, quality:plan, la aprobación y la ejecuci�
   const { plan, path } = await buildQualityPlan({ project: root, diffProject: service, id: "UNIT-HERMANO", base: serviceBase });
   assert.deepEqual(plan.changed_files.map((entry) => entry.path), ["service.mjs"]);
   const planPath = relativo(root, path);
-  const aprobacion = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
-    allowUnrestrictedNetwork: true, apply: true, claimId: claim.claim_id, owner: claim.owner });
   const ejecucion = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "developer", runId: "hermano",
-    executionApproval: aprobacion.path, executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
+    executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
   const huella = sha256(await readFile(path));
-  assert.equal(aprobacion.quality_plan_sha256, huella);
   assert.equal(ejecucion.quality_plan_sha256, huella);
   assert.equal(ejecucion.ok, true, JSON.stringify(ejecucion.results));
   assert.deepEqual(ejecucion.candidate, plan.head, "la ejecución midió el candidato del repo hermano (#33)");

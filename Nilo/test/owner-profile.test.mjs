@@ -59,11 +59,10 @@ test("owner:show fusiona usuario y proyecto, y nunca imprime secretos", async (t
   assert.ok(shown.profile_sha256);
   assert.deepEqual(shown.warnings, []);
 
-  // Un alias que el usuario no declara se avisa, y desactiva las aprobaciones permanentes.
+  // Un alias que el usuario no declara se avisa.
   await setOwnerProfile({ project: data.root, scope: "project", field: "owner", value: "otra-persona", apply: true });
   const mismatch = await loadOwnerProfile(data.root);
   assert.match(mismatch.warnings[0], /OWNER-PROFILE-ALIAS-UNKNOWN/);
-  assert.equal(mismatch.standing_approvals_active, false);
 });
 
 test("owner:set rechaza secretos, correos en el proyecto, campos desconocidos y la clave pública", async (t) => {
@@ -76,6 +75,8 @@ test("owner:set rechaza secretos, correos en el proyecto, campos desconocidos y 
     /OWNER-PROFILE-FIELD-UNKNOWN/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "user", field: "signing_public_key", value: "x", apply: true }),
     /OWNER-SET-FIELD-RESERVED: signing_public_key .*Nilo ya no usa clave del propietario/);
+  await assert.rejects(setOwnerProfile({ project: data.root, scope: "project", field: "standing_approvals", value: [], apply: true }),
+    /OWNER-SET-FIELD-RESERVED: standing_approvals .*9.0.0 retiró las aprobaciones/);
   await assert.rejects(setOwnerProfile({ project: data.root, scope: "global", field: "id", value: "x", apply: true }),
     /OWNER-SET-SCOPE-REQUIRED/);
   // Un rechazo no deja nada escrito.
@@ -115,7 +116,6 @@ test("editar el frontmatter a mano deja OWNER-PROFILE-DRIFT y lo apaga hasta rec
 
   const profile = await loadOwnerProfile(data.root);
   assert.equal(profile.project.state, "drift");
-  assert.equal(profile.standing_approvals_active, false);
   assert.equal(profile.effective.git_account, null, "un nivel en deriva no aporta nada");
   const payload = await nextAction({ project: data.root });
   const blocker = payload.blockers.find((entry) => entry.code === "OWNER-PROFILE-DRIFT");

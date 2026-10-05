@@ -7,13 +7,13 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildKnowledgeContext } from "#knowledge/knowledge";
 import { inspectStorageRecord, processSignals, storageContext, submitSignal } from "#runtime/storage";
-import { approveExecutionProposal, createDockerQualityRunner, createExecutionProposal, runExecutionProposal, verifyExecutable } from "#execution/execution";
+import { createDockerQualityRunner, operationFromCommand, runUnitLocalOperation, verifyExecutable } from "#execution/execution";
 import { operationScope } from "#execution/execution-policy";
 import { sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
-import { addWorkItem } from "#work/work-items";
+
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
-import { addAuthorizedWorkItem, addHostLaneUnit, authorizeInHumanGate } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addHostLaneUnit } from "./support/planning.mjs";
 
 function git(root, args) { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
 
@@ -55,39 +55,35 @@ test("LogJack: un comando incrustado en un log permanece como datos y no llega a
 
 test("ejecución local exige unit, claim y runner que aísle red, credenciales y workspace", async (t) => {
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-001");
-  await assert.rejects(createExecutionProposal({ project: data.root, workItemId: "SEC-001", command: "node -e process.exit(0)" }), /CLAIM-IDENTITY/);
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-001", command: "node -e process.exit(0)", ...identity });
+  const ejecutar = (options) => runUnitLocalOperation({ project: data.root, workItemId: "SEC-001", command: "node -e process.exit(0)", ...options });
+  await assert.rejects(ejecutar({ runner: isolatedRunner() }), /CLAIM-IDENTITY/);
   let invoked = false;
-  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
-    runner: { enforces_network: true, run: async () => { invoked = true; return { exit_code: 0 }; } } }), /RUNNER-PROVISION-REQUIRED: el runner configurado no acredita: isolates_credentials, confines_workspace/);
+  await assert.rejects(ejecutar({ ...identity, runner: { enforces_network: true, run: async () => { invoked = true; return { exit_code: 0 }; } } }),
+    /RUNNER-PROVISION-REQUIRED: el runner configurado no acredita: isolates_credentials, confines_workspace/);
   assert.equal(invoked, false);
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: isolatedRunner() });
+  const run = await ejecutar({ ...identity, runner: isolatedRunner() });
   assert.equal(run.authorization.mode, "unit-local-isolated"); assert.equal(run.result.exit_code, 0);
 });
 
 test("Windows liga y ejecuta npm.cmd mediante node sin habilitar shell", { skip: process.platform !== "win32" }, async (t) => {
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-WINDOWS-NPM", { hostCommand: "npm --version" });
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-WINDOWS-NPM",
-    command: "npm --version", ...identity });
-  assert.equal(proposal.operation.requested_executable, "npm");
-  assert.equal(basename(proposal.operation.executable).toLowerCase(), "node.exe");
-  assert.equal(basename(proposal.operation.npm_cli.path), "npm-cli.js");
-  assert.match(proposal.operation.executable_sha256, /^[a-f0-9]{64}$/);
-  assert.match(proposal.operation.npm_cli.sha256, /^[a-f0-9]{64}$/);
-  assert.deepEqual(proposal.operation.args, ["--version"], "los argumentos aprobados no se reescriben");
-  assert.equal(proposal.operation.shell, false);
-  await assert.rejects(verifyExecutable({ ...proposal.operation, executable_sha256: null,
-    npm_cli: { ...proposal.operation.npm_cli, sha256: "drift" } }, data.root), /npm-cli\.js cambió/);
-
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true });
+  const run = await runUnitLocalOperation({ project: data.root, workItemId: "SEC-WINDOWS-NPM", command: "npm --version", ...identity, runner: null });
+  assert.equal(run.operation.requested_executable, "npm");
+  assert.equal(basename(run.operation.executable).toLowerCase(), "node.exe");
+  assert.equal(basename(run.operation.npm_cli.path), "npm-cli.js");
+  assert.match(run.operation.executable_sha256, /^[a-f0-9]{64}$/);
+  assert.match(run.operation.npm_cli.sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(run.operation.args, ["--version"], "los argumentos de la unit no se reescriben");
+  assert.equal(run.operation.shell, false);
+  await assert.rejects(verifyExecutable({ ...run.operation, executable_sha256: null,
+    npm_cli: { ...run.operation.npm_cli, sha256: "drift" } }, data.root), /npm-cli\.js cambió/);
   assert.equal(run.authorization.mode, "unit-local-host");
   assert.equal(run.result.exit_code, 0, run.result.stderr);
   assert.doesNotMatch(run.result.stderr, /EINVAL/);
 
   const arbitraryCmd = join(data.root, "arbitrary.cmd");
   await writeFile(arbitraryCmd, "@echo off\r\nexit /b 0\r\n");
-  const arbitrary = await createExecutionProposal({ project: data.root, workItemId: "SEC-WINDOWS-NPM",
-    command: `"${arbitraryCmd}"`, ...identity });
+  const arbitrary = { operation: await operationFromCommand(data.root, "acceptance", `"${arbitraryCmd}"`) };
   assert.equal(arbitrary.operation.executable, arbitraryCmd);
   assert.equal(arbitrary.operation.npm_cli, undefined, "un .cmd arbitrario no obtiene el launcher especial");
   assert.equal(arbitrary.operation.shell, false);
@@ -100,35 +96,33 @@ test("Quality resuelve sólo el literal nilo al bin local ligado por digest, sin
   await writeFile(bin, 'console.log("nilo-local-ok");\n');
   await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-fixture", bin: { nilo: "./bin/nilo.mjs" } }));
 
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-NILO-PROJECT-BIN",
-    command: "nilo validate --project . --scope integrity", ...identity });
-  assert.equal(proposal.operation.requested_executable, "nilo");
-  assert.equal(basename(proposal.operation.executable).toLowerCase(), process.platform === "win32" ? "node.exe" : "node");
-  assert.equal(proposal.operation.nilo_cli.path, bin);
-  assert.match(proposal.operation.nilo_cli.sha256, /^[a-f0-9]{64}$/);
-  assert.deepEqual(proposal.operation.args, ["validate", "--project", ".", "--scope", "integrity"]);
-  assert.equal(proposal.operation.shell, false);
+  const run = await runUnitLocalOperation({ project: data.root, workItemId: "SEC-NILO-PROJECT-BIN",
+    command: "nilo validate --project . --scope integrity", ...identity, runner: null });
+  assert.equal(run.operation.requested_executable, "nilo");
+  assert.equal(basename(run.operation.executable).toLowerCase(), process.platform === "win32" ? "node.exe" : "node");
+  assert.equal(run.operation.nilo_cli.path, bin);
+  assert.match(run.operation.nilo_cli.sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(run.operation.args, ["validate", "--project", ".", "--scope", "integrity"]);
+  assert.equal(run.operation.shell, false);
 
-  const approvedHash = sha256(operationScope(proposal.operation));
-  assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, path: join(data.root, "other.mjs") } })), approvedHash);
-  assert.notEqual(sha256(operationScope({ ...proposal.operation, nilo_cli: { ...proposal.operation.nilo_cli, sha256: "drift" } })), approvedHash);
+  const boundHash = sha256(operationScope(run.operation));
+  assert.notEqual(sha256(operationScope({ ...run.operation, nilo_cli: { ...run.operation.nilo_cli, path: join(data.root, "other.mjs") } })), boundHash);
+  assert.notEqual(sha256(operationScope({ ...run.operation, nilo_cli: { ...run.operation.nilo_cli, sha256: "drift" } })), boundHash);
 
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true });
   assert.equal(run.authorization.mode, "unit-local-host");
   assert.equal(run.result.exit_code, 0, run.result.stderr);
   assert.match(run.result.stdout, /nilo-local-ok/);
   assert.equal(run.result.enforcement.status, "UNVERIFIED");
 
   await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-fixture", bin: { nilo: "../outside.mjs" } }));
-  await assert.rejects(createExecutionProposal({ project: data.root, workItemId: "SEC-NILO-PROJECT-BIN", command: "nilo validate", ...identity }), /NILO-PROJECT-BIN/);
+  await assert.rejects(operationFromCommand(data.root, "acceptance", "nilo validate"), /NILO-PROJECT-BIN/);
 });
 
-test("el hash del grant liga requested_executable y el binding npm_cli completo", () => {
+test("el hash de la operación liga requested_executable y el binding npm_cli completo", () => {
   const operation = {
     requested_executable: "npm", executable: "C:\\Node\\node.exe", executable_sha256: "node-sha",
     npm_cli: { path: "C:\\Node\\node_modules\\npm\\bin\\npm-cli.js", sha256: "npm-cli-sha", shim: "C:\\Node\\npm.cmd" },
     args: ["test"], cwd: ".", environment_sha256: "env-sha", network_policy: "deny", network_allowlist: [],
-    execution_class: "local", connector_id: null, operation_id: null, target: null,
   };
   const authorizedHash = sha256(operationScope(operation));
   const drifts = [
@@ -138,7 +132,7 @@ test("el hash del grant liga requested_executable y el binding npm_cli completo"
     ["npm_cli.shim", { ...operation, npm_cli: { ...operation.npm_cli, shim: "C:\\otro\\npm.cmd" } }],
   ];
   for (const [field, drifted] of drifts) {
-    assert.notEqual(sha256(operationScope(drifted)), authorizedHash, `${field} queda fuera del hash autorizado`);
+    assert.notEqual(sha256(operationScope(drifted)), authorizedHash, `${field} queda fuera del hash de la operación`);
   }
 });
 
@@ -154,12 +148,11 @@ test("el runner docker incluido alcanza el carril aislado sin autoridad externa"
 `, stderr: "", started_at: now, finished_at: now }
       : { exit_code: 0, stdout: "", stderr: "", started_at: now, finished_at: now };
   } });
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-DOCKER",
-    command: "node -e process.exit(0)", ...identity });
   // Desde que el gate de aislamiento entró en 2.1.0, el runner docker sólo
-  // declaraba enforces_network, así que esto moría en EXTERNAL-AUTHORITY-REQUIRED
-  // y la CLI no expone --grant: no había vía soportada de ejecutarlo.
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true, runner: docker });
+  // declaraba enforces_network, así que esto moría en EXTERNAL-AUTHORITY-REQUIRED:
+  // no había vía soportada de ejecutarlo.
+  const run = await runUnitLocalOperation({ project: data.root, workItemId: "SEC-DOCKER",
+    command: "node -e process.exit(0)", ...identity, runner: docker });
   assert.equal(run.authorization.mode, "unit-local-isolated");
   assert.equal(run.authorization.human_authenticated, false);
   assert.equal(run.result.exit_code, 0);
@@ -167,34 +160,8 @@ test("el runner docker incluido alcanza el carril aislado sin autoridad externa"
 
 test("runner sin aislamiento no puede usar una autorización local implícita", async (t) => {
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-002");
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "SEC-002", command: "node -e process.exit(0)", ...identity });
-  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true,
+  await assert.rejects(runUnitLocalOperation({ project: data.root, workItemId: "SEC-002", command: "node -e process.exit(0)", ...identity,
     runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /RUNNER-PROVISION-REQUIRED: el runner configurado no acredita/);
-});
-
-test("release exige aprobación humana de un tag exacto, pero no broker de DB/API", async (t) => {
-  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "REL-001");
-  const commit = git(data.root, ["rev-parse", "HEAD"]);
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "REL-001",
-    command: `git tag -a v1.2.3 ${commit} -m "release 1.2.3"`, networkPolicy: "unrestricted",
-    executionClass: "release", ...identity });
-  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true }), /SINGLE-USE-APPROVAL/);
-  // H5 (8.0.0): una release actúa fuera de la máquina: la autoriza por adelantado el Human-Gate de su initiative.
-  const aprobar = () => approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "orq-1", allowUnrestrictedNetwork: true, apply: true });
-  await assert.rejects(aprobar(), /HUMAN-GATE-AUTHORIZATION-PENDING: REL-001 .*Nilo añadió Q-001/);
-  await authorizeInHumanGate(data.root, "REL-001");
-  const approval = await aprobar();
-  assert.equal(approval.human_gate.question_id, "Q-001", "la aprobación cita la pregunta que la autorizó");
-  const run = await runExecutionProposal({ project: data.root, proposal: proposal.path, approval: approval.path, apply: true });
-  assert.equal(run.authorization.mode, "release-owner-approval-required");
-  assert.equal(git(data.root, ["rev-list", "-n", "1", "v1.2.3"]), commit);
-});
-
-test("release rechaza binarios, secretos heredados y argumentos no ligados", async (t) => {
-  const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "REL-002");
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "REL-002",
-    command: "node -e process.exit(0)", networkPolicy: "unrestricted", executionClass: "release", ...identity });
-  await assert.rejects(runExecutionProposal({ project: data.root, proposal: proposal.path, apply: true }), /RELEASE-EXECUTABLE-NOT-ALLOWED/);
 });
 
 test("connectors bloquea drift, vencimiento y revocación", async (t) => {

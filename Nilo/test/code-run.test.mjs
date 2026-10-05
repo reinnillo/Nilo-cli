@@ -18,7 +18,6 @@ import {
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun, tryAcceptance,
   completionLeavesNoCertification, reopenCodeRun, uncertifiableCompletion,
 } from "#execution/code-run";
-import { approveExecutionProposal, approveQualityExecution, createExecutionProposal } from "#execution/execution";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { closeProject, prepareClose } from "#governance/close";
@@ -1109,7 +1108,7 @@ test("auditoría y debugger usan claims independientes de sus roles", async (t) 
 });
 
 // El proyecto declara un runner Docker y lo habilita; `code:run:audit` lo
-// ignoraba y llamaba a `runExecutionProposal` sin runner, asi que la operacion
+// ignoraba y ejecutaba la aceptación sin runner, asi que la operacion
 // caia al carril de autoridad externa y moria con EXTERNAL-AUTHORITY-REQUIRED
 // aunque el aislamiento estuviera configurado y verificado. Todas las demas
 // pruebas de auditoria inyectan `runCommand`, que se salta este camino entero:
@@ -1126,19 +1125,13 @@ test("code:run:audit usa el runner que el proyecto declara, no el carril de auto
   await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
 
-  // El claim del auditor tiene que existir antes de planificar: la proposal se
-  // liga a el, y el candidato se captura con el arbol ya entregado.
-  const actor = await actorBinding(data.root, documento.unit_id, "aud-1", "auditor");
+  // El claim del auditor tiene que existir antes de auditar.
+  await actorBinding(data.root, documento.unit_id, "aud-1", "auditor");
   // `requireExecutionClaim` compara el write_set del claim contra el de la unit;
   // el claim sintetizado de estas pruebas no lo lleva.
   const claimPath = join(harnessPaths(data.root).claims, `${documento.unit_id}.json`);
   const claim = JSON.parse(await readFile(claimPath, "utf8"));
   await writeFile(claimPath, JSON.stringify({ ...claim, write_set: unidad().scope.write_paths }), "utf8");
-
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
-    command: unidad().acceptance.test_command, claimId: actor.claimId, owner: "aud-1" });
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
-    approvedBy: "dueño", apply: true });
 
   // La imagen fijada no existe en esta maquina, asi que el runner falla cerrado
   // al verificarla. Ese es justamente el punto: el fallo demuestra que ahora se
@@ -1146,7 +1139,7 @@ test("code:run:audit usa el runner que el proyecto declara, no el carril de auto
   // sabe suministrar.
   await assert.rejects(
     () => auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1",
-      checkResults: [aprobado()], proposal: proposal.path, approval: approval.path }),
+      checkResults: [aprobado()] }),
     (error) => {
       assert.doesNotMatch(error.message, /EXTERNAL-AUTHORITY-REQUIRED/);
       assert.match(error.message, /DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE/);
@@ -1285,43 +1278,6 @@ test("un debugger sólo reabre la certificación tras recuperación INFRASTRUCTU
   await assert.rejects(createAuditReceipt({ project: data.root, id: unitId, auditorAgent: "aud-2", verdict: "PASS", runId: "infra-v2-other", qualityPlan: planPath }), /no espera auditoria/);
 });
 
-// La aprobación de ejecución va atada al claim_id del auditor, que caduca (900 s)
-// antes que la ventana (`--expires-in`, hasta 24 h). Reproducido: con el claim
-// vencido la aprobación deja de servir aunque siga vigente; un heartbeat, en
-// cambio, conserva el claim_id y la aprobación sigue valiendo.
-test("next avisa cuando el claim del auditor vence antes que la aprobación que lo lleva", async (t) => {
-  const data = await fixture("claim-vs-ventana"); t.after(data.cleanup);
-  const documento = await startPersistedCodeRun({ project: data.root });
-  const unitId = documento.unit_id;
-  await entregar(data.root, unitId, ["src/feature.mjs"]);
-  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-developer", owner: "dev-1" });
-  const claim = await claimWorkItem({ project: data.root, id: unitId, owner: "aud-1", role: "auditor", ttlSeconds: 600 });
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: unitId,
-    command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
-
-  // Sin runner, una proposal sin aprobar no es una vía: next no pide aprobarla (C1, 5.12.0);
-  // desde 8.0.0 Nilo aprovisiona el runner él mismo (T3).
-  const esperando = await nextAction({ project: data.root });
-  assert.equal(esperando.next.command, "nilo tools:ensure runner --apply");
-  assert.ok(!esperando.next.owner_decision);
-
-  await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "owner", apply: true });
-  const aprobada = (await nextAction({ project: data.root })).next;
-  assert.match(aprobada.why, /al claim le quedan [0-9]+s y a la aprobación 3[0-9]{3}s/);
-  assert.match(aprobada.why, /nilo heartbeat/);
-
-  // Reproducción: renovar conserva el claim_id, y con él la aprobación sigue sirviendo.
-  const renovado = await heartbeatClaim({ project: data.root, id: unitId, claimId: claim.claim_id, owner: "aud-1", ttlSeconds: 7200 });
-  assert.equal(renovado.claim_id, claim.claim_id);
-  await requireExecutionClaim(data.root, unitId, { claimId: claim.claim_id, owner: "aud-1", role: "auditor" });
-  assert.doesNotMatch((await nextAction({ project: data.root })).next.why, /al claim le quedan/);
-
-  // Reproducción: con el claim vencido la aprobación, aún vigente, ya no sirve.
-  const claimPath = join(harnessPaths(data.root).claims, `${unitId}.json`);
-  await writeFile(claimPath, JSON.stringify({ ...renovado, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
-  await assert.rejects(requireExecutionClaim(data.root, unitId, { claimId: claim.claim_id, owner: "aud-1", role: "auditor" }), /EXECUTION-CLAIM-REQUIRED/);
-});
-
 // El certificado necesita un plan de calidad aprobado y ejecutado: `next` no
 // puede mandar a `audit:create --quality-plan PATH` sin decir de dónde sale PATH.
 test("next explica los prerrequisitos del certificado tras el PASS del run", async (t) => {
@@ -1335,8 +1291,8 @@ test("next explica los prerrequisitos del certificado tras el PASS del run", asy
   await heartbeatClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1", ttlSeconds: 900 });
   const { next } = await nextAction({ project: data.root });
   assert.match(next.command, /^nilo audit:create /);
-  for (const paso of ["quality:plan", "quality:approve", "quality:run"]) assert.ok(next.why.includes(paso), `${paso} en: ${next.why}`);
-  assert.ok(next.why.indexOf("quality:plan") < next.why.indexOf("quality:approve") && next.why.indexOf("quality:approve") < next.why.indexOf("quality:run"));
+  for (const paso of ["quality:plan", "quality:run"]) assert.ok(next.why.includes(paso), `${paso} en: ${next.why}`);
+  assert.ok(next.why.indexOf("quality:plan") < next.why.indexOf("quality:run"));
 });
 
 /** Runner con las garantías de aislamiento que exige quality:run; en el host es Docker. */
@@ -1387,10 +1343,8 @@ async function passSinEventoDeDeveloper(data, id, runId) {
 
   const plan = await buildQualityPlan({ project: data.root, id, base });
   const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
-  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
   await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId,
-    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+    executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
   return { auditor, planPath };
 }
 
@@ -1466,10 +1420,8 @@ test("tras un PASS sin recibo, el mismo auditor vuelve a reclamar y la unit lleg
   const plan = await buildQualityPlan({ project: data.root, id, base });
   assert.equal(plan.plan.status, "READY");
   const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
-  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
   await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-40",
-    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+    executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
   const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-40", qualityPlan: planPath });
   assert.equal(receipt.receipt.body.certification_source, "code-run-audit-pass");
   const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");
@@ -1512,10 +1464,8 @@ test("close:prepare sin recibo nombra por qué falta y el paso que lo consigue (
   const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
   const plan = await buildQualityPlan({ project: data.root, id, base });
   const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
-  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
   await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-52",
-    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+    executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
   const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "cert-52", qualityPlan: planPath });
   const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");
   await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-1" });
@@ -1804,11 +1754,9 @@ test("sin deuda encauzada un FAIL de ronda no exige finding", async (t) => {
 });
 
 
-// La auditoría ejecuta la aceptación por el gate: sin aprobación viva no hay
-// veredicto posible. Eso se descubría al chocar, y el claim y la proposal
-// caducaban mientras el propietario decidía, así que el primer aviso llegaba
-// tarde y costaba una ronda de ida y vuelta.
-test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego la entrega", async (t) => {
+// La auditoría ejecuta la aceptación por el carril de la unit: sin runner ni carril
+// de host, next aprovisiona el runner antes de mandar a auditar.
+test("next lleva al auditor y, sin carril para la aceptación, aprovisiona el runner", async (t) => {
   const data = await fixture("ventana-antes-de-auditar"); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
@@ -1828,24 +1776,10 @@ test("next avisa de la ventana de ejecución antes de mandar a auditar, y luego 
   await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
   await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
 
-  // Sin runner no se pide una aprobación que tampoco concedería la ejecución (C1, 5.12.0).
-  const sinVentana = await nextAction({ project: data.root });
-  assert.equal(sinVentana.active.execution_window.ready, false);
-  assert.match(sinVentana.next.do, /Aprovisionar el runner aislado/);
-  assert.doesNotMatch(sinVentana.next.command, /execution:plan/);
-
-  const claim = JSON.parse(await readFile(join(harnessPaths(data.root).claims, `${documento.unit_id}.json`), "utf8"));
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
-    command: "node --version", claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path,
-    approvedBy: "owner", apply: true });
-
-  const conVentana = await nextAction({ project: data.root });
-  assert.equal(conVentana.active.execution_window.ready, true);
-  assert.match(conVentana.next.command, /code:run:audit --id CODE-UNIT-DEMO/);
-  assert.ok(conVentana.next.command.includes(`--proposal ${proposal.path}`), conVentana.next.command);
-  assert.ok(conVentana.next.command.includes(`--execution-approval ${approval.path}`), conVentana.next.command);
-  assert.match(conVentana.next.why, /la aprobación vence en [0-9]+s/);
+  // Sin runner ni carril de host la aceptación no tiene dónde correr: Nilo aprovisiona el runner (T3).
+  const sinCarril = await nextAction({ project: data.root });
+  assert.match(sinCarril.next.do, /Aprovisionar el runner aislado/);
+  assert.equal(sinCarril.next.command, "nilo tools:ensure runner --apply");
 });
 
 // R0 — el brief es el único contexto del developer: orden fijo, sólo lo necesario
@@ -2692,10 +2626,8 @@ test("un COMPLETED sin ruta a la certificación se reabre hacia depuración y ll
 
   const plan = await buildQualityPlan({ project: data.root, id, base });
   const planPath = plan.path.slice(data.root.length + 1).replaceAll("\\", "/");
-  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-2" });
   await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "cert-41",
-    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-2" });
+    executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-2" });
   const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-2", verdict: "PASS", runId: "cert-41", qualityPlan: planPath });
   await releaseClaim({ project: data.root, id, claimId: auditor.claim_id, owner: "aud-2" });
   const cierre = await claimWorkItem({ project: data.root, id, owner: "orq-1", role: "orchestrator", ttlSeconds: 900 });
@@ -2836,11 +2768,9 @@ test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni 
   assert.equal(ejecucion[ejecucion.indexOf("--entrypoint") + 1], "node");
   assert.deepEqual(ejecucion.slice(-1), ["--version"]);
   assert.equal(ejecucion[ejecucion.indexOf("--network") + 1], "none");
-  const aprobaciones = join(harnessPaths(data.root).runtime, "execution", "approvals");
-  await assert.rejects(readFile(join(aprobaciones, "x.json")), /ENOENT/, "el carril no escribe aprobaciones");
 });
 
-test("sin runner, code:run:audit falla sin haber pedido antes ninguna aprobación", async (t) => {
+test("sin runner, code:run:audit falla y next aprovisiona el runner", async (t) => {
   const data = await fixture("audit-sin-runner"); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
@@ -2848,7 +2778,7 @@ test("sin runner, code:run:audit falla sin haber pedido antes ninguna aprobació
   await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: actor.claimId, owner: "aud-1", ttlSeconds: 900 });
 
   const paso = (await nextAction({ project: data.root })).next;
-  assert.doesNotMatch(paso.command, /execution:(plan|approve)/, "sin runner, una aprobación tampoco concedería la ejecución");
+
   assert.equal(paso.command, "nilo tools:ensure runner --apply", "Nilo aprovisiona el runner; no se pregunta a nadie");
   assert.ok(!paso.owner_decision);
   assert.match(paso.why, /segundo plano/);
@@ -2861,26 +2791,6 @@ test("sin runner, code:run:audit falla sin haber pedido antes ninguna aprobació
     return true;
   });
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING", "un rechazo no escribe veredicto");
-});
-
-test("la vía con --proposal/--execution-approval sigue funcionando y registra su modo", async (t) => {
-  const data = await fixture("audit-proposal"); t.after(data.cleanup);
-  const { runnerOptions } = await habilitarRunnerFalso(data.root);
-  const documento = await startPersistedCodeRun({ project: data.root });
-  await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
-  const actor = await auditorConWriteSet(data.root, documento.unit_id);
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: documento.unit_id,
-    command: unidad().acceptance.test_command, claimId: actor.claimId, owner: "aud-1" });
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño", apply: true });
-
-  // Una sola de las dos rutas no es ninguna vía.
-  await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
-    checkResults: [aprobado()], proposal: proposal.path, runnerOptions }), /van juntas/);
-
-  const auditado = await rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
-    checkResults: [aprobado()], proposal: proposal.path, approval: approval.path, runnerOptions });
-  assert.equal(auditado.rounds.at(-1).audit.commands[0].authorization_mode, "unit-local-isolated");
-  assert.equal(auditado.state, "COMPLETED");
 });
 
 // C2 (5.12.0): un PASS certifica en el mismo comando.
@@ -3118,10 +3028,8 @@ test("un recibo cuyo plan se reescribió deja que el auditor del PASS vuelva a c
   const nuevo = await buildQualityPlan({ project: data.root, id, base: plan.base_sha });
   assert.equal(nuevo.pinned_by, undefined, "un plan que ya no coincide con el recibo no está fijado");
   const planPath = certificacion.quality_plan;
-  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true, claimId: auditor.claim_id, owner: "aud-1" });
   await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "auditor", runId: "recert-55",
-    executionApproval: approval.path, executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
+    executionRunner: runnerConfiable(), claimId: auditor.claim_id, owner: "aud-1" });
   const receipt = await createAuditReceipt({ project: data.root, id, auditorAgent: "aud-1", verdict: "PASS", runId: "recert-55", qualityPlan: planPath });
   assert.equal(receipt.receipt.body.certification_source, "code-run-audit-pass");
   const receiptPath = receipt.path.slice(data.root.length + 1).replaceAll("\\", "/");

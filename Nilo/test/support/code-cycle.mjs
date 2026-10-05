@@ -7,7 +7,6 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
 import { updateWorkItem } from "#work/work-items";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, reopenCodeRun, startCodeRun } from "#execution/code-run";
-import { approveExecutionProposal, approveQualityExecution, createExecutionProposal } from "#execution/execution";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
@@ -158,11 +157,6 @@ export async function ejecutar(root, command) {
       response: { summary: `Implementado el helper en ${path}`, files_changed: [path], assumptions: [],
         direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
   }
-  if (name === "execution:plan") {
-    const proposal = await createExecutionProposal({ project: root, workItemId: flags["work-item-id"], command: flags.command,
-      claimId: claim.claim_id, owner: claim.owner, expiresInSeconds: 3600 });
-    return approveExecutionProposal({ project: root, proposal: proposal.path, approvedBy: "propietario", apply: true });
-  }
   if (name === "code:run:audit") {
     // Sin Docker en la prueba: el runner aislado lo pone el conductor, como en el resto de la suite.
     return auditRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
@@ -188,10 +182,8 @@ export async function ejecutar(root, command) {
     commitearSiHaceFalta(root);
     const plan = await buildQualityPlan({ project: root, id: flags.id, base: BASES.get(root) });
     const planPath = relativo(root, plan.path);
-    const approval = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
-      allowUnrestrictedNetwork: true, apply: true, claimId: claim.claim_id, owner: claim.owner });
     const runId = `certificado-${Date.now()}`;
-    await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId, executionApproval: approval.path,
+    await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
       executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
     return createAuditReceipt({ project: root, id: flags.id, auditorAgent: flags["auditor-agent"], verdict: "PASS", runId, qualityPlan: planPath });
   }

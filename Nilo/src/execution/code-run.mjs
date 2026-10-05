@@ -5,7 +5,7 @@ import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#cor
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
-import { parseCommand, runExecutionProposal, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
+import { parseCommand, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
 import { candidateScopePaths, deliveryScope, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { foreignWork, ownChangedPaths } from "#work/foreign-work";
 import { executeQualityPlan } from "#quality/quality-executor";
@@ -1198,7 +1198,7 @@ function isInfrastructureOrBindingFailure(failures, commands) {
   return /\b(infraestructura|infrastructure|binding|ECONN(?:REFUSED|RESET|ABORTED)|E(?:ADDRINUSE|AI_AGAIN|HOSTUNREACH|NETUNREACH|NCONNRESET|NOTFOUND|PIPE|TIMEDOUT|NOSPC)|spawn\s+(?:ENOENT|EACCES|EPERM))\b/i.test(evidence);
 }
 
-async function runAcceptanceCommand({ root, workItemId, unit, runCommand, proposal, approval, claimId, owner, runner, runnerOptions }) {
+async function runAcceptanceCommand({ root, workItemId, unit, runCommand, claimId, owner, runner, runnerOptions }) {
   const parsed = parseCommand(unit.acceptance.test_command);
   const argv = [parsed.executable, ...parsed.args];
   let result;
@@ -1206,7 +1206,7 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
   let executionRunId = null;
   if (typeof runCommand === "function") {
     result = await runCommand({ root, command: unit.acceptance.test_command, argv });
-  } else if (!proposal && !approval) {
+  } else {
     // Sin carril, el rechazo de la política ya nombra la unit y sus dos salidas
     // (aprovisionar el runner o el carril de host del contrato): se propaga tal cual.
     const run = await runUnitLocalOperation({ project: root, workItemId, command: unit.acceptance.test_command,
@@ -1214,20 +1214,6 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, propos
     result = run.result;
     authorizationMode = run.authorization.mode;
     executionRunId = run.run_id;
-  } else {
-    if (!proposal || !approval) {
-      throw new Error("CODE-AUDIT-EXECUTION-APPROVAL-REQUIRED: --proposal y --execution-approval van juntas; "
-        + "sin ninguna de las dos, code:run:audit usa el carril unit-policy del runner aislado.");
-    }
-    const proposalValue = await readJson(underRoot(root, safeRelativePath(proposal, "proposal")));
-    const operation = proposalValue?.operation ?? {};
-    if (operation.requested_executable !== parsed.executable || canonicalJson(operation.args ?? []) !== canonicalJson(parsed.args)) {
-      throw new Error(`CODE-AUDIT-COMMAND-MISMATCH: la proposal ejecuta ${[operation.requested_executable, ...(operation.args ?? [])].join(" ")} `
-        + `y la unit declara ${unit.acceptance.test_command}`);
-    }
-    const run = await runExecutionProposal({ project: root, proposal, approval, apply: true, runner, runnerOptions });
-    result = run.result;
-    authorizationMode = run.authorization?.mode ?? null;
   }
   const startedAt = result?.started_at ?? new Date().toISOString();
   return {
@@ -1315,7 +1301,7 @@ const relativeTo = (root, path) => path.slice(root.length + 1).replaceAll("\\", 
  * El PASS certifica en el mismo comando (C2, 5.12.0).
  *
  * Tras el PASS quedaban cuatro comandos más bajo el TTL del claim del auditor
- * —quality:plan, quality:approve, quality:run y audit:create—, y si el claim
+ * —quality:plan, quality:run y audit:create—, y si el claim
  * vencía entre medias la firma quedaba pendiente (#40). Aquí se recorren con el
  * mismo claim y sin pedir nada: el plan del candidato, su ejecución por el
  * carril automático del runner aislado y el recibo, reutilizando la aceptación
@@ -1408,7 +1394,7 @@ async function assertAuditedByUnit(root, id) {
     + `nilo code:block:audit --block ${block.ref} --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH`);
 }
 
-export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand, proposal, approval,
+export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand,
   runner, runnerOptions } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
@@ -1419,7 +1405,7 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId,
     assignedRole: item.assigned_role, claimRole: "auditor" });
   const judgement = await judgeDelivery({ root, id, item, document: await loadRun(root, id), agentId, claimId, checkResults, runCommand,
-    proposal, approval, runner, runnerOptions });
+    runner, runnerOptions });
   const documentAfterAudit = await recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement });
   if (judgement.result !== "PASS") return documentAfterAudit;
   const rootAfterAudit = await resolveProject(project);
@@ -1450,7 +1436,7 @@ export async function annotatePass({ project, id, recordedAt, annotation }) {
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
  * escribe si sigue siendo la activa.
  */
-export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, proposal, approval, runner, runnerOptions }) {
+export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, runner, runnerOptions }) {
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
   if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
@@ -1481,7 +1467,7 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
     // Antes de gastar la suite: una clasificación que no se sostiene no debe
     // costar una ejecución.
     declaredClass = declaredFailureClass(checkResults);
-    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand, proposal, approval,
+    commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand,
       claimId, owner: agentId, runner, runnerOptions })];
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));

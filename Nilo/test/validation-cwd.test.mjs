@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
-import { approveQualityExecution } from "#execution/execution";
+import { qualityExecutionContext } from "#execution/execution";
 import { operationScope } from "#execution/execution-policy";
 import { buildQualityPlan } from "#quality/quality";
 import { claimWorkItem } from "#work/claims";
@@ -44,7 +44,7 @@ const FORMAS = [
 ];
 const DECLARADO = ["cwd-declarado", "npm test", "apps/web"];
 
-/** Ejecutables de mentira para las toolchains que la máquina no tenga: la aprobación los resuelve en el PATH. */
+/** Ejecutables de mentira para las toolchains que la máquina no tenga: la ejecución los resuelve en el PATH. */
 async function toolchains(parent) {
   const bin = join(parent, "bin");
   await mkdir(bin, { recursive: true });
@@ -87,10 +87,12 @@ async function proyectoConPaquetes(parent) {
 
 const validaciones = (plan) => [...plan.required, ...plan.recommended, ...plan.prohibited_unless_justified];
 
+const AISLADO = { enforces_network: true, isolates_credentials: true, confines_workspace: true };
+
 async function operaciones(root, planPath, claim) {
-  const { approval } = await approveQualityExecution({ project: root, qualityPlan: planPath, approvedBy: "propietario",
+  const { execution } = await qualityExecutionContext({ project: root, qualityPlan: planPath, runner: AISLADO,
     claimId: claim.claim_id, owner: claim.owner });
-  return Object.fromEntries(approval.operations.map((operation) => [operation.id.replace(/^validation:/, ""),
+  return Object.fromEntries(execution.operations.map((operation) => [operation.id.replace(/^validation:/, ""),
     { cwd: operation.cwd, hash: sha256(operationScope(operation)) }]));
 }
 
@@ -105,15 +107,15 @@ test("el plan dice dónde corre cada validación, y es donde corre", async (t) =
   const enPlan = Object.fromEntries(validaciones(plan).map((validation) => [validation.id, validation.resolved_cwd]));
   const esperado = Object.fromEntries([...FORMAS, DECLARADO].map(([id, , cwd]) => [id, cwd]));
   assert.deepEqual(enPlan, esperado, "el plan no declara el cwd de cada validación o lo resuelve distinto");
-  const aprobadas = await operaciones(root, planPath, claim);
-  assert.deepEqual(Object.fromEntries(Object.entries(aprobadas).map(([id, entry]) => [id, entry.cwd])), esperado,
-    "la aprobación no ejecuta donde dice el plan");
+  const ejecutadas = await operaciones(root, planPath, claim);
+  assert.deepEqual(Object.fromEntries(Object.entries(ejecutadas).map(([id, entry]) => [id, entry.cwd])), esperado,
+    "la ejecución no corre donde dice el plan");
 
-  // Un plan persistido antes de 5.18.0 no trae el cwd: se aprueba con la regla, que da lo mismo y el mismo hash.
+  // Un plan persistido antes de 5.18.0 no trae el cwd: se ejecuta con la regla, que da lo mismo y el mismo hash.
   const antiguo = JSON.parse(await readFile(path, "utf8"));
   for (const validation of validaciones(antiguo)) delete validation.resolved_cwd;
   await writeFile(path, JSON.stringify(antiguo), "utf8");
-  assert.deepEqual(await operaciones(root, planPath, claim), aprobadas);
+  assert.deepEqual(await operaciones(root, planPath, claim), ejecutadas);
 });
 
 test("un cwd resuelto que sale del proyecto no se ejecuta", async (t) => {
@@ -125,6 +127,6 @@ test("un cwd resuelto que sale del proyecto no se ejecuta", async (t) => {
   const plan = JSON.parse(await readFile(path, "utf8"));
   plan.required[0].resolved_cwd = "../fuera";
   await writeFile(path, JSON.stringify(plan), "utf8");
-  await assert.rejects(approveQualityExecution({ project: root, qualityPlan: relative(root, path).replaceAll("\\", "/"),
-    approvedBy: "propietario", claimId: claim.claim_id, owner: claim.owner }), /cwd/);
+  await assert.rejects(qualityExecutionContext({ project: root, qualityPlan: relative(root, path).replaceAll("\\", "/"), runner: AISLADO,
+    claimId: claim.claim_id, owner: claim.owner }), /cwd/);
 });

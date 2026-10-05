@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
@@ -11,7 +11,7 @@ import { CERTIFYING_STATUSES } from "#work/unit-states";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, harnessFaultRounds, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
-import { configuredQualityRunner, executionPaths } from "#execution/execution";
+import { configuredQualityRunner } from "#execution/execution";
 import { declaredHostLane, pathMatchesPattern } from "#execution/code-unit";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
@@ -62,74 +62,6 @@ function claimFor(claims, unitId) {
   const remaining = Math.floor((Date.parse(claim.expires_at) - Date.now()) / 1000);
   return { claim_id: claim.claim_id, owner: claim.owner, role: claim.role, ...(claim.block ? { block: claim.block } : {}), expires_in_seconds: remaining,
     expired: !Number.isFinite(remaining) || remaining <= 0 };
-}
-
-/**
- * Ventana de ejecución vigente de la unit: proposal y approval.
- *
- * `code:run:audit` ejecuta la aceptación por el gate, así que sin una
- * aprobación viva no hay auditoría posible. Eso se descubría al chocar: el
- * claim y la proposal caducaban mientras el propietario decidía, y el primer
- * aviso era el error al auditar. Una aprobación no puede renovarse sola -una
- * aprobación que se extiende deja de serlo- pero sí puede verse venir.
- *
- * Nada con más de un día no puede estar vivo: el TTL máximo de una proposal
- * es 86400s. Filtrar por fecha de fichero evita releer el histórico entero en
- * cada turno, porque esto se recalcula en cada turno.
- */
-const EXECUTION_WINDOW_MS = 86_400_000;
-
-async function recentDocuments(directory) {
-  if (!(await exists(directory))) return [];
-  const documents = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json"))) {
-    const path = join(directory, name);
-    const info = await stat(path).catch(() => null);
-    if (!info || Date.now() - info.mtimeMs > EXECUTION_WINDOW_MS) continue;
-    const document = await readJson(path).catch(() => null);
-    if (document) documents.push({ path, document });
-  }
-  return documents;
-}
-
-function windowOf(document, path, root) {
-  const remaining = Math.floor((Date.parse(document.expires_at) - Date.now()) / 1000);
-  return { path: relative(root, path).replaceAll("\\", "/"), expires_in_seconds: remaining,
-    expired: !Number.isFinite(remaining) || remaining <= 0 };
-}
-
-async function executionWindow(root, unitId) {
-  const paths = executionPaths(root);
-  const proposals = (await recentDocuments(paths.proposals))
-    .filter((entry) => entry.document.work_item_id === unitId)
-    .sort((left, right) => Date.parse(right.document.created_at) - Date.parse(left.document.created_at));
-  const ids = new Set(proposals.map((entry) => entry.document.proposal_id));
-  const approvals = (await recentDocuments(paths.approvals))
-    .filter((entry) => entry.document.status === "APPROVED" && !entry.document.used_at)
-    .filter((entry) => entry.document.work_item_id === unitId || ids.has(entry.document.proposal_id))
-    .sort((left, right) => Date.parse(right.document.approved_at) - Date.parse(left.document.approved_at));
-  const proposal = proposals[0] ? windowOf(proposals[0].document, proposals[0].path, root) : null;
-  const approval = approvals[0] ? windowOf(approvals[0].document, approvals[0].path, root) : null;
-  return { proposal, approval, binding: proposals[0]?.document
-    ? { claim_id: proposals[0].document.claim_id, owner: proposals[0].document.owner, role: proposals[0].document.claim_role ?? null }
-    : null, ready: Boolean(proposal && !proposal.expired && approval && !approval.expired) };
-}
-/**
- * La propuesta y la aprobación de ejecución quedan atadas al `claim_id` del
- * auditor, y el claim (900 s por defecto) caduca antes que la ventana
- * (`--expires-in`, hasta 24 h). Si el claim vence esperando la aprobación, hay
- * que replanificar y reaprobar con otro claim. Un heartbeat conserva el
- * claim_id, así que basta con renovarlo mientras se espera: se avisa antes de
- * que ocurra, no después.
- */
-function claimOutlivedByWindow(claim, execution) {
-  if (!claim || claim.expired) return null;
-  const window = execution?.approval && !execution.approval.expired ? execution.approval
-    : execution?.proposal && !execution.proposal.expired ? execution.proposal : null;
-  if (!window || claim.expires_in_seconds >= window.expires_in_seconds) return null;
-  return `al claim le quedan ${claim.expires_in_seconds}s y a la ${execution.approval && window === execution.approval ? "aprobación" : "propuesta"} `
-    + `${window.expires_in_seconds}s: si el claim vence antes, la aprobación queda atada a un claim muerto y hay que replanificar y reaprobar. `
-    + "Renuévalo mientras esperas (nilo heartbeat)";
 }
 
 /**
@@ -306,7 +238,7 @@ async function qualityGapFor(root, item) {
 const RUNNER_PROVISION = "nilo tools:ensure runner --apply";
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits = [], expired = null,
+function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], expired = null,
   { isolated = false, amendment = null, delegations = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
@@ -325,54 +257,35 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
   if (run.state === "AUDITING") {
     if (!live) {
       // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen
-      // lo mismo: sólo el vencido invalida una aprobación que ya se había atado a él.
+      // lo mismo: el vencido nombra a quien lo tenía.
       const vencido = expired?.role === "auditor";
       return { do: "Reclamar la unit como auditor",
         command: `nilo claim --id ${unitId} --owner ${vencido ? expired.owner : "OWNER"} --role auditor`,
         why: vencido
-          ? `el claim del auditor ${expired.owner} venció; una aprobación no se transfiere desde un claim muerto: reclama de nuevo`
+          ? `el claim del auditor ${expired.owner} venció: reclama de nuevo`
           : "code:run está en AUDITING y no hay claim de auditor; el auditor tiene que ser otro agente que el developer" };
     }
-    const outlived = claimOutlivedByWindow(claim, execution);
-    if (!execution?.ready) {
-      // El carril unit-policy (C1): con el runner aislado la aceptación se
-      // ejecuta sin proposal ni aprobación. Pedirlas antes era gastar la
-      // atención del propietario en una firma que no hacía falta.
-      if (isolated) {
-        return { do: "Delegar la auditoría y registrar su veredicto: el runner aislado ejecuta la aceptación",
-          command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
-          why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el runner verificado aísla red, credenciales `
-            + "y workspace, así que la aceptación va por el carril unit-policy sin proposal ni aprobación" };
-      }
-      // El carril de host que el planner declaró en el contrato de la unit (S1):
-      // corre en el host sin pedir nada a nadie, y el recibo lo dice.
-      const host = declaredHostLane(item);
-      if (host) {
-        return { do: "Delegar la auditoría y registrar su veredicto: la unit declara el carril de host",
-          command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
-          why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el planner declaró que la aceptación corre en el host `
-            + `(${host.reason}); lo que corra queda network_enforced: false y no verificado en el recibo` };
-      }
-      // Sin runner, planificar y aprobar tampoco concede la ejecución. Desde
-      // 8.0.0 no se pregunta a nadie: Nilo instala Docker y construye la imagen
-      // del runner desde la toolchain del proyecto (T3).
-      return { do: "Aprovisionar el runner aislado antes de auditar", command: RUNNER_PROVISION,
-        why: "este proyecto no tiene runner que aísle red, credenciales y workspace: Nilo lo instala y lo construye (puede tardar "
-          + "minutos: lánzalo en segundo plano). Lo que el sistema reserve al propietario entra en el Human-Gate y sólo retiene "
-          + "la auditoría. No se pide ninguna aprobación antes porque no concedería la ejecución" };
+    // La aceptación corre por el carril de la unit, sin propuesta ni aprobación
+    // (9.0.0): el runner aislado o el carril de host que declara su contrato.
+    if (isolated) {
+      return { do: "Delegar la auditoría y registrar su veredicto: el runner aislado ejecuta la aceptación",
+        command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
+        why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el runner verificado aísla red, credenciales `
+          + "y workspace" };
     }
-    if (execution.binding?.claim_id !== claim.claim_id || execution.binding?.owner !== claim.owner || execution.binding?.role !== claim.role) {
-      // Una aprobación de agente la reata el titular del claim equivalente (P2); una con nombre exige a quien la dio.
-      return { do: "Reatar la aprobación al claim vigente equivalente",
-        command: `nilo execution:rebind --proposal ${execution.proposal.path} --approval ${execution.approval.path} `
-          + "--claim-id UUID --owner OWNER --reason TEXT --apply",
-        why: "el claim auditor vigente tiene otra identidad; rebind conserva candidato, operación y vencimiento, y no sirve para cambiar ninguno" };
+    const host = declaredHostLane(item);
+    if (host) {
+      return { do: "Delegar la auditoría y registrar su veredicto: la unit declara el carril de host",
+        command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
+        why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el planner declaró que la aceptación corre en el host `
+          + `(${host.reason}); lo que corra queda network_enforced: false y no verificado en el recibo` };
     }
-    return { do: "Delegar la auditoría y registrar su veredicto",
-      command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH `
-        + `--proposal ${execution.proposal.path} --execution-approval ${execution.approval.path}`,
-      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; la aprobación vence en `
-        + `${execution.approval.expires_in_seconds}s${outlived ? `; ${outlived}` : ""}` };
+    // Sin runner no hay carril. No se pregunta a nadie: Nilo instala Docker y
+    // construye la imagen del runner desde la toolchain del proyecto (T3).
+    return { do: "Aprovisionar el runner aislado antes de auditar", command: RUNNER_PROVISION,
+      why: "este proyecto no tiene runner que aísle red, credenciales y workspace: Nilo lo instala y lo construye (puede tardar "
+        + "minutos: lánzalo en segundo plano). Lo que el sistema reserve al propietario entra en el Human-Gate y sólo retiene "
+        + "la auditoría" };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
     const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, delegations) : null;
@@ -420,7 +333,7 @@ function codeRunStep(run, unitId, claim, execution, item = null, mountDeficits =
   return null;
 }
 
-const CERTIFY_WITH_CLAIM = "con ese claim: nilo quality:plan, nilo quality:approve (sobra si el runner aislado cubre las validaciones) "
+const CERTIFY_WITH_CLAIM = "con ese claim: nilo quality:plan "
   + "y nilo quality:run, cuyo plan es el --quality-plan";
 
 function releaseFor(unitId, claim, next, why) {
@@ -476,7 +389,7 @@ function pendingCertificationStep(unitId, run, claim, pending, openDirect = [], 
     command: `nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor`,
     why: `la certificación quedó pendiente: ${pending.agent_id} dio PASS en code:run:audit y close exige el audit receipt, `
       + "que sólo firma ese mismo auditor; su claim ya no está vivo, así que vuelve a reclamar con el mismo agent_id y, "
-      + `con ese claim: nilo quality:plan, nilo quality:approve, nilo quality:run y nilo audit:create${stalled}` };
+      + `con ese claim: nilo quality:plan, nilo quality:run y nilo audit:create${stalled}` };
 }
 
 function closingStep(item, run, claim, certification) {
@@ -639,14 +552,14 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       + (passAuditor ? `; la certificación es del auditor que lo aprobó, ${passAuditor}` : "") };
 }
 
-function unitStep(item, roles, run, claim, execution, mountDeficits = [], qualityGap = null, certification = null, expired = null, context = {}) {
+function unitStep(item, roles, run, claim, mountDeficits = [], qualityGap = null, certification = null, expired = null, context = {}) {
   if (run && context.returnable?.length) return returnRoundStep(item.id, context.returnable);
   if (context.block) {
     const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative,
       passAuditor: certification?.pending?.ok ? certification.pending.agent_id : null });
     if (step) return step;
   }
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, execution, item, mountDeficits, expired, context);
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, expired, context);
   if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
   if (item.status === "AWAITING_ORCHESTRATOR") return closingStep(item, run, claim, certification);
@@ -1120,7 +1033,7 @@ const BLOCKER_GUIDES = Object.freeze({ "QUALITY-VALIDATION-REQUIRED": "quality-g
   "RUNNER-PROVISION-REQUIRED": "provisioning", "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
-  [/^nilo (?:code:run:audit|code:block:audit|code:block:show|audit:create|execution:rebind|quality:plan|quality:run)\b/, "certification"],
+  [/^nilo (?:code:run:audit|code:block:audit|code:block:show|audit:create|quality:plan|quality:run)\b/, "certification"],
   [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
@@ -1239,7 +1152,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     const history = await readHistory(root, target.id);
     const roles = requiredRoleStatus(target, history, run);
     const claim = claimFor(claims, target.id);
-    const execution = await executionWindow(root, target.id);
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
     if (qualityGap) blockers.push(qualityGap.blocker);
     const certification = CERTIFYING_STATUSES.includes(target.status) ? await certificationFor(root, target, run, history) : null;
@@ -1254,7 +1166,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       ...(holds.has(target.id) ? { human_gate_holds: holds.get(target.id) } : {}),
       ...(blocks.blockOfUnit.has(target.id) ? { block_audit: { block: blocks.blockOfUnit.get(target.id).block,
         ready: blocks.blockOfUnit.get(target.id).ready, working: blocks.blockOfUnit.get(target.id).working } } : {}),
-      execution_window: execution,
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds, ...routingBrief(run, target) } : null };
     // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
@@ -1272,7 +1183,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           command: claim.block ? `nilo heartbeat --block ${claim.block} --claim-id ${claim.claim_id} --owner ${claim.owner}`
             : `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
           why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
-        : unitStep(target, roles, run, claim, execution, mountDeficits, qualityGap, certification,
+        : unitStep(target, roles, run, claim, mountDeficits, qualityGap, certification,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
             amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
             returnable: run ? await harnessFaultRounds(root, run) : [],

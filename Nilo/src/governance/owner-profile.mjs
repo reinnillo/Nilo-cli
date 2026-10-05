@@ -18,8 +18,8 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
  * Dos niveles:
  *   - usuario (`~/.nilo/OWNER.md`, o `NILO_HOME`): identidad, cuentas Git,
  *     clave pública de firma y valores por defecto;
- *   - proyecto (`.Nilo/OWNER.md`): alias del propietario, cuenta del repo y
- *     aprobaciones permanentes, sin correos ni claves (el archivo se commitea).
+ *   - proyecto (`.Nilo/OWNER.md`): alias del propietario y cuenta del repo,
+ *     sin correos ni claves (el archivo se commitea).
  *
  * El frontmatter es JSON entre `---`: JSON es YAML válido, se lee sin parser
  * propio y no admite ambigüedad. La prosa de debajo es del propietario y Nilo
@@ -37,63 +37,14 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
  * Campos que cada nivel admite. Lo que no está aquí se rechaza: un campo
  * desconocido es un error de tipeo o un intento de colar algo que nadie lee.
  * `signing_public_key` lo escribía `owner:key:init` hasta 7.1.2: se sigue admitiendo
- * en un perfil existente para no rechazarlo, pero nadie lo lee ni se escribe (S1, 8.0.0).
+ * en un perfil existente para no rechazarlo, pero nadie lo lee ni se escribe (S1, 8.0.0). Lo mismo
+ * `standing_approvals`, las aprobaciones permanentes de ejecución que 9.0.0 retira con las aprobaciones.
  */
 const FIELDS = Object.freeze({
   user: new Set(["schema_version", "id", "name", "email", "aliases", "accounts", "rules", "signing_public_key", "defaults"]),
   project: new Set(["schema_version", "owner", "git_account", "standing_approvals"]),
 });
-const RESERVED_FIELDS = new Set(["schema_version", "signing_public_key"]);
-
-/**
- * Aprobaciones permanentes del proyecto: reglas cerradas que Nilo evalúa por
- * código, nunca por interpretación. Una regla sólo puede cubrir ejecución
- * local, con red cerrada o con destinos concretos, y hasta un riesgo acotado.
- * Lo que la regla no puede declarar se rechaza al escribirla, no al usarla.
- */
-const RISK_ORDER = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"]);
-const STANDING_MAX_RISKS = new Set(["docs", "low", "medium", "high"]);
-const STANDING_NETWORKS = new Set(["deny", "loopback", "allowlist"]);
-const STANDING_COMMANDS = new Set(["acceptance", "required-validations"]);
-const STANDING_FIELDS = new Set(["id", "execution_class", "network", "network_allowlist", "environment_allowlist", "max_risk", "commands", "reason"]);
-const HOST_PORT = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}:[0-9]{1,5}$/;
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-
-export function validateStandingApprovals(value) {
-  if (!Array.isArray(value)) throw new Error("OWNER-STANDING-APPROVAL-INVALID: standing_approvals debe ser una lista de reglas");
-  const ids = new Set();
-  value.forEach((rule, index) => {
-    const at = `standing_approvals[${index}]`;
-    if (!rule || typeof rule !== "object" || Array.isArray(rule)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at} debe ser un objeto`);
-    for (const key of Object.keys(rule)) if (!STANDING_FIELDS.has(key)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.${key} no existe`);
-    if (typeof rule.id !== "string" || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(rule.id)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.id debe ser 2-64 caracteres en minúsculas`);
-    if (ids.has(rule.id)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.id repetido: ${rule.id}`);
-    ids.add(rule.id);
-    // Por código, nunca: una regla no sustituye la aprobación de lo sensible,
-    // de un release ni de la red abierta. Se rechaza con su nombre.
-    if (rule.execution_class !== "local") {
-      throw new Error(`OWNER-STANDING-APPROVAL-FORBIDDEN: ${at}.execution_class ${JSON.stringify(rule.execution_class)}: sólo local; sensitive, operational y release siguen pidiendo aprobación humana`);
-    }
-    if (!STANDING_NETWORKS.has(rule.network)) {
-      throw new Error(`OWNER-STANDING-APPROVAL-FORBIDDEN: ${at}.network ${JSON.stringify(rule.network)}: sólo deny, loopback o allowlist; unrestricted sigue pidiendo aprobación humana`);
-    }
-    const hosts = rule.network_allowlist ?? [];
-    if (!Array.isArray(hosts) || hosts.some((host) => typeof host !== "string" || !HOST_PORT.test(host))) {
-      throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.network_allowlist admite sólo destinos concretos HOST:PUERTO, sin comodines`);
-    }
-    if (rule.network === "allowlist" && !hosts.length) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.network allowlist exige network_allowlist`);
-    if (rule.network !== "allowlist" && hosts.length) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.network_allowlist sólo va con network allowlist`);
-    const names = rule.environment_allowlist ?? [];
-    if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || !ENV_NAME.test(name))) {
-      throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.environment_allowlist admite sólo nombres concretos de variables`);
-    }
-    if (!STANDING_MAX_RISKS.has(rule.max_risk)) {
-      throw new Error(`OWNER-STANDING-APPROVAL-FORBIDDEN: ${at}.max_risk ${JSON.stringify(rule.max_risk)}: una regla cubre hasta high; critical y l5 piden aprobación humana`);
-    }
-    if (!STANDING_COMMANDS.has(rule.commands)) throw new Error(`OWNER-STANDING-APPROVAL-INVALID: ${at}.commands debe ser acceptance o required-validations`);
-  });
-  return value;
-}
+const RESERVED_FIELDS = new Set(["schema_version", "signing_public_key", "standing_approvals"]);
 
 /**
  * Cuentas Git del propietario (G1): alias → cuenta, y reglas ordenadas que
@@ -143,7 +94,6 @@ export function validateGitRules(value, frontmatter = {}) {
 
 /** Validadores de campo con reglas propias, además de los campos admitidos y la ausencia de secretos. */
 const FIELD_VALIDATORS = new Map([
-  ["project:standing_approvals", validateStandingApprovals],
   ["user:accounts", validateGitAccounts],
   ["user:rules", validateGitRules],
 ]);
@@ -262,7 +212,7 @@ function driftDetail(level) {
  *
  * La identidad sale del usuario (`id`), y el proyecto sólo la referencia por
  * alias (`owner`). Si sólo hay perfil de proyecto, su alias es la identidad.
- * Un nivel en deriva no aporta nada: ni identidad ni aprobaciones permanentes.
+ * Un nivel en deriva no aporta identidad.
  */
 export async function loadOwnerProfile(project = ".") {
   const root = await resolveProject(project);
@@ -279,9 +229,6 @@ export async function loadOwnerProfile(project = ".") {
     warnings.push(`OWNER-PROFILE-ALIAS-UNKNOWN: el proyecto referencia a ${projectData.owner}, que no es el id ni un alias del perfil de usuario`);
   }
   const id = userData.id ?? projectData.owner ?? null;
-  // Las aprobaciones permanentes son del proyecto, pero la identidad que las
-  // respalda es del usuario: si cualquiera de los dos está en deriva, no aplican.
-  const standingActive = usable(projectLevel) && user.state !== "drift" && !warnings.length;
   return {
     root, user, project: projectLevel, drift, warnings,
     effective: {
@@ -290,9 +237,7 @@ export async function loadOwnerProfile(project = ".") {
       accounts: userData.accounts ?? {},
       rules: userData.rules ?? [],
       defaults: userData.defaults ?? {},
-      standing_approvals: standingActive ? (projectData.standing_approvals ?? []) : [],
     },
-    standing_approvals_active: standingActive,
     // Huella de lo que respalda una decisión tomada con este perfil.
     profile_sha256: id ? sha256({ user: usable(user) ? user.sha256 : null, project: usable(projectLevel) ? projectLevel.sha256 : null }) : null,
   };
@@ -303,7 +248,7 @@ export async function showOwnerProfile({ project = "." } = {}) {
   const level = (entry) => ({ path: entry.path, exists: entry.exists, state: entry.state,
     frontmatter: withoutSecrets(entry.frontmatter), ...(entry.error ? { error: entry.error } : {}) });
   return { schema_version: OWNER_PROFILE_SCHEMA_VERSION, user: level(profile.user), project: level(profile.project),
-    effective: withoutSecrets(profile.effective), standing_approvals_active: profile.standing_approvals_active,
+    effective: withoutSecrets(profile.effective),
     drift: profile.drift, warnings: profile.warnings, profile_sha256: profile.profile_sha256 };
 }
 
@@ -404,7 +349,8 @@ export async function setOwnerProfile({ project = ".", scope, field, value, appl
   if (field !== undefined) {
     const topLevel = String(field).split(".")[0];
     if (RESERVED_FIELDS.has(topLevel) && !internal) {
-      throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${topLevel === "signing_public_key" ? ": Nilo ya no usa clave del propietario" : ""}`);
+      const why = { signing_public_key: ": Nilo ya no usa clave del propietario", standing_approvals: ": 9.0.0 retiró las aprobaciones de ejecución; los comandos de la unit corren por su carril sin aprobación" }[topLevel] ?? "";
+      throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${why}`);
     }
     setPath(frontmatter, String(field), parseValue(value));
   }
@@ -434,11 +380,10 @@ export function defaultProse(scope) {
       "# Perfil del propietario (proyecto)",
       "",
       "Este archivo se commitea: no lleva correos, claves ni tokens. Referencia al propietario por su alias",
-      "(`owner`, el `id` del perfil de usuario), fija la cuenta Git del repo (`git_account`) y declara las",
-      "aprobaciones permanentes del proyecto (`standing_approvals`).",
+      "(`owner`, el `id` del perfil de usuario) y fija la cuenta Git del repo (`git_account`).",
       "",
       "Sólo `nilo owner:set --scope project --field CLAVE --value VALOR --apply` lo modifica. Una edición a",
-      "mano desactiva las aprobaciones permanentes hasta que `nilo owner:set --scope project --apply` la",
+      "mano desactiva la identidad del perfil hasta que `nilo owner:set --scope project --apply` la",
       "reconfirme. Sin datos en el frontmatter, Nilo se comporta como si no hubiera perfil.",
       "",
     ].join("\n");
@@ -446,7 +391,7 @@ export function defaultProse(scope) {
 
 /** Plantilla que `init` crea en `.Nilo/OWNER.md`: sin datos personales. */
 export function projectProfileTemplate() {
-  return renderOwnerProfile({ schema_version: OWNER_PROFILE_SCHEMA_VERSION, owner: null, git_account: null, standing_approvals: [] },
+  return renderOwnerProfile({ schema_version: OWNER_PROFILE_SCHEMA_VERSION, owner: null, git_account: null },
     defaultProse("project"));
 }
 
@@ -485,39 +430,10 @@ export async function ownerProfileBlockers(project = ".") {
   const profile = await loadOwnerProfile(project).catch(() => null);
   if (!profile) return [];
   const blockers = profile.drift.map((entry) => ({ code: "OWNER-PROFILE-DRIFT", scope: entry.scope,
-    detail: `${entry.detail}: las aprobaciones permanentes y la identidad del perfil quedan inactivas hasta reconfirmarlo`,
+    detail: `${entry.detail}: la identidad del perfil queda inactiva hasta reconfirmarlo`,
     command: `nilo owner:set --scope ${entry.scope} --apply`, owner_decision: true }));
   for (const warning of profile.warnings) {
     blockers.push({ code: warning.split(":")[0], detail: warning, command: "nilo owner:show", owner_decision: true });
   }
   return blockers;
-}
-
-/**
- * La regla permanente que cubre esta operación, o null.
- *
- * Se evalúa por código contra el perfil confirmado: con el perfil en deriva o
- * un alias desconocido no hay reglas. Nunca cubre otra clase que `local`, ni
- * red `unrestricted`, ni una unit de riesgo mayor que el de la regla; y los
- * destinos de red y las variables de entorno de la operación tienen que estar
- * todos en la regla. `commandKind` dice qué operación es: la aceptación de la
- * unit o una validación requerida de su Quality Plan.
- */
-export function matchStandingApproval(profile, { operation, item, commandKind }) {
-  if (!profile?.standing_approvals_active || !operation) return null;
-  if (operation.execution_class !== "local" || operation.network_policy === "unrestricted") return null;
-  const risk = RISK_ORDER.indexOf(item?.risk);
-  if (risk === -1) return null;
-  return profile.effective.standing_approvals.find((rule) => rule.commands === commandKind
-    && rule.execution_class === "local"
-    && RISK_ORDER.indexOf(rule.max_risk) >= risk
-    && rule.network === operation.network_policy
-    && (operation.network_allowlist ?? []).every((host) => (rule.network_allowlist ?? []).includes(host))
-    && (operation.environment_allowlist ?? []).every((name) => (rule.environment_allowlist ?? []).includes(name))) ?? null;
-}
-
-/** Aprobador de una regla permanente: `policy:<regla>@<sha del perfil del proyecto>`. */
-export function standingApprover(profile, rule) {
-  const hash = profile.project.sha256;
-  return { id: `policy:${rule.id}@${hash.slice(0, 12)}`, source: "standing-approval", rule_id: rule.id, profile_sha256: hash };
 }

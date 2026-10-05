@@ -11,10 +11,8 @@ El claim de una unit es único: el rol siguiente no puede reclamar mientras el a
   `launch_prompt`. El orchestrator reclama sólo como orchestrator.
 - `Conflicto con claim activo` significa que otro rol lo tiene: que lo suelte quien lo tiene. No lo fuerces
   ni edites `.Nilo/runtime/claims`.
-- Si al claim le quedan pocos segundos, renuévalo con `nilo heartbeat`: conserva el `claim_id`, y las
-  propuestas y aprobaciones de ejecución quedan atadas a él.
-- Un claim vencido ya no existe: se vuelve a reclamar, no se renueva. Una aprobación no se transfiere desde un
-  claim muerto; si el mismo humano la confirma, `nilo execution:rebind` la ata al claim nuevo.
+- Si al claim le quedan pocos segundos, renuévalo con `nilo heartbeat`: conserva el `claim_id`.
+- Un claim vencido ya no existe: se vuelve a reclamar, no se renueva.
 - `code:run:develop` suelta el claim del developer al registrar la entrega; el auditor suelta el suyo al tener
   el recibo, no antes.
 - Un bloque que se audita entero lo toma su auditor con `nilo claim --block INITIATIVE/B-000`: un mismo

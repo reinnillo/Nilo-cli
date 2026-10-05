@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
-import { approveQualityExecution } from "#execution/execution";
+import { qualityExecutionContext } from "#execution/execution";
 import { createAuditReceipt } from "#governance/audit";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
@@ -220,10 +220,8 @@ const RUNNER_DEL_HOST = {
 };
 
 async function corridaDelAuditor(root, qualityPlan, claim, runId) {
-  const approval = await approveQualityExecution({ project: root, qualityPlan, approvedBy: "orchestrator-test", allowUnrestrictedNetwork: true,
-    apply: true, claimId: claim.claim_id, owner: claim.owner });
   return executeQualityPlan({ project: root, qualityPlan, role: "auditor", runId, executionRunner: RUNNER_DEL_HOST,
-    executionApproval: approval.path, claimId: claim.claim_id, owner: claim.owner });
+    claimId: claim.claim_id, owner: claim.owner });
 }
 
 test("audit:create PASS sobre una Quality Run fallida nombra lo que falló y la salida del auditor; tras quality:waive certifica (#59)", async (t) => {

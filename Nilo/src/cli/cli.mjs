@@ -50,7 +50,7 @@ import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKno
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
-import { approveExecutionProposal, approveQualityExecution, configureDockerQualityRunner, createExecutionProposal, executionDoctor, rebindExecutionApproval, runExecutionProposal } from "#execution/execution";
+import { configureDockerQualityRunner, executionDoctor } from "#execution/execution";
 import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "#agents/connectors";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
@@ -60,7 +60,6 @@ import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditBlock, blockAuditState } from "#execution/block-audit";
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, reopenCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
-import { provisionPostgres, releasePostgres } from "#execution/postgres-service";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
@@ -123,10 +122,6 @@ Uso:
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
     El perfil no aporta identidad a quien aprueba: sin --approved-by o --corrected-by, la decision
     queda a nombre del agente del claim o de --agent-id (approver.source: flag|agent).
-    Aprobaciones permanentes: --scope project --field standing_approvals --value '[{"id":"pg",
-    "execution_class":"local","network":"allowlist","network_allowlist":["postgres:5432"],
-    "max_risk":"medium","commands":"acceptance"}]'. execution:plan crea la aprobacion de lo que encaja,
-    firmada por policy:<regla>@<sha>; nunca cubren sensitive, release, unrestricted ni critical/l5.
   nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR [--expires-in SECONDS] [--project PATH]
     El auditor con el claim vivo de la unit, que no entrego el candidato, exime una categoria que exige el
     Quality Plan persistido: le falte validacion o la suya no pueda pasar en su entorno. quality:plan la
@@ -296,10 +291,10 @@ Uso:
     con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:run:audit o code:run:debug.
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--diff-project PATH] [--behavior ID] [--environment ID] [--fixture ID]
-  nilo quality:run --quality-plan PATH [--execution-approval PATH] --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
+  nilo quality:run --quality-plan PATH --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
     Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
-    Sin --execution-approval, las validaciones van por el carril unit-policy: sólo con un runner que aísle
-    red, credenciales y workspace, y con --claim-id/--owner del claim vivo.
+    Las validaciones corren sin aprobación, por el carril de la unit (runner aislado o carril de host
+    del contrato), con --claim-id/--owner del claim vivo.
   nilo quality:runner:configure --image REFERENCIA [--path RUTA] [--extra-mount RUTA:read-only|read-write|ephemeral] [--scratch RUTA] [--project PATH] --apply
     (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
@@ -316,8 +311,6 @@ Uso:
      directorio y conserva la del proyecto: una unit cuyo write_set cae entero
      bajo RUTA corre en ella (gana el ámbito más largo); las demás, en la del
      proyecto. Sirve a un monorepo con dos toolchains, p. ej. Node y Python)
-  nilo quality:approve --quality-plan PATH [--approved-by OWNER] [--allow-unrestricted-network]
-    --apply
   nilo quality:validation:list [--project PATH]
   nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
     [--cost-class low|medium|high] [--depends-on ID]
@@ -391,21 +384,7 @@ Uso:
     El informe y sus comentarios (incluidas las respuestas del mantenedor), marcados como contenido no confiable.
   nilo harness:feedback:comment --issue N --body TEXT [--output-file PATH] [--project PATH]
     Comenta en un informe propio: otra solución, un workaround, evidencia nueva o una respuesta al mantenedor.
-  nilo execution:plan --work-item-id ID --command COMMAND --claim-id UUID --owner OWNER [--cwd PATH]
-    [--network deny|loopback|allowlist|unrestricted] [--execution-class local|operational|sensitive|release]
-    [--expires-in SECONDS] [--test-service-lease UUID --network allowlist --network-allowlist postgres:5432] [--env-allow NAME]
-    (--expires-in vale 900 por defecto y acota tambien la approval: si la aprueba
-     una persona, planifica con margen suficiente para su respuesta)
-  nilo execution:approve --proposal PATH [--approved-by OWNER] [--allow-unrestricted-network]
-    --apply
-    (la approval nunca sobrevive a su proposal: hereda su expires_at). Una operacion release o sensitive
-    exige ademas la autorizacion del propietario en el Human-Gate de la initiative (HUMAN-GATE-AUTHORIZATION-*).
-  nilo execution:rebind --proposal PATH --approval PATH --claim-id UUID --owner OWNER
-    [--approved-by OWNER] --reason TEXT --apply
-  nilo execution:run --proposal PATH --approval PATH --apply
   nilo execution:doctor [--project PATH]
-  nilo test:postgres:provision --id ID --claim-id UUID --owner OWNER [--image IMAGE] [--ttl SECONDS] --apply
-  nilo test:postgres:release --lease-id UUID --apply
   nilo filesystem:doctor [--project PATH]
   nilo connectors:register --source ABSOLUTE [--scope PROJECT|ECOSYSTEM]
   nilo connectors:approve --id ID [--approved-by OWNER] [--expires-in SECONDS] --apply
@@ -510,9 +489,9 @@ Uso:
     de 8.0.0 que cargó lo que otra unit escribía en curso): Nilo la vuelve a medir, la anula, sube el
     presupuesto y, si el run escaló por ella, abre otra ronda del developer. Sin superseded ni run nuevo;
     --evidence adjunta la del auditor. Si la regla sostiene el FAIL, CODE-RUN-REOPEN-NOT-APPLICABLE.
-  nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH [--proposal PATH --execution-approval PATH]
-    Con un runner que aisla red, credenciales y workspace, la aceptacion va por el carril unit-policy:
-    sin proposal ni aprobacion. --proposal/--execution-approval sigue siendo la via con aprobacion humana.
+  nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH
+    La aceptacion corre sin aprobacion, por el carril de la unit: el runner aislado o el carril de host
+    que declara su contrato.
   nilo code:run:debug:open --id ID [--project PATH]
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
   nilo code:run:log --id ID [--project PATH]
@@ -529,7 +508,7 @@ Uso:
 
 Salida para agentes:
   Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
-  delegation:add, claim, heartbeat, session:start, code:run:*, quality:plan|run|approve y execution:plan|approve|run
+  delegation:add, claim, heartbeat, session:start, code:run:* y quality:plan|run
   devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.
   launch_contract lleva un codigo estable (LAUNCH-*) en vez del texto de instruccion. --full devuelve la salida de siempre.
 
@@ -554,7 +533,7 @@ const BOOLEAN_FLAGS = Object.freeze({
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
   // reanclar justo entonces.
   "--supports-subagents": "supportsSubagents", "--renew-claim": "renewClaim", "--activate": "activate", "--dynamic": "dynamic",
-  "--record": "record", "--global": "global", "--allow-unrestricted-network": "allowUnrestrictedNetwork", "--help": "help", "-h": "help",
+  "--record": "record", "--global": "global", "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--rebuild": "rebuild",
   "--without-subagents": "withoutSubagents", "--on": "on", "--off": "off", "--remove": "remove", "--open": "open",
 });
@@ -572,7 +551,9 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
  * Lo que 8.0.0 retiró y su sustituto. Un script o un prompt viejo recibe la vía
  * nueva en el error, no un "desconocido" que obligue a adivinar.
  */
-const RETIRED = Object.freeze({
+const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit (el runner aislado o el carril de host de su contrato)";
+
+const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
   "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
@@ -583,16 +564,28 @@ const RETIRED = Object.freeze({
   "--without-runner": "la aceptación corre en el runner aislado (nilo tools:ensure runner --apply lo aprovisiona) o, si la prueba necesita el host, en el carril que el planner declara en el contrato de la unit: code_unit.acceptance.runner host con host_reason",
   "owner:waive": "la excepción la decide el auditor independiente con su motivo: nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR",
   "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
-});
+}, "9.0.0": {
+  "execution:plan": `la aceptación (code:run:develop, code:run:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
+  "execution:approve": `no hay aprobaciones de ejecución: la aceptación y las validaciones ${UNIT_LANE}`,
+  "execution:rebind": `no hay aprobaciones de ejecución que reatar: la aceptación y las validaciones ${UNIT_LANE}`,
+  "execution:run": `la aceptación (code:run:develop, code:run:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
+  "quality:approve": `las validaciones del Quality Plan ${UNIT_LANE}: nilo quality:run --quality-plan PATH`,
+  "test:postgres:provision": "el servicio de prueba lo levanta la prueba o el proyecto en su propio comando (p. ej. docker compose); con el runner Docker, una validación con service en harness.json lo arranca quality:run",
+  "test:postgres:release": "el servicio de prueba lo levanta y lo para la prueba o el proyecto en su propio comando",
+} });
+
+const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
+  .flatMap(([version, entries]) => Object.entries(entries).map(([name, use]) => [name, { version, use }])));
 
 function retired(name) {
-  return new Error(`${name} se retiró en 8.0.0: ${RETIRED[name]}`);
+  const { version, use } = RETIRED.get(name);
+  return new Error(`${name} se retiró en ${version}: ${use}`);
 }
 
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
-  if (Object.hasOwn(RETIRED, command)) throw retired(command);
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], networkAllowlist: [], environmentAllowlist: [], extraMounts: [], scratchPaths: [] };
+  if (RETIRED.has(command)) throw retired(command);
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], extraMounts: [], scratchPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -751,23 +744,13 @@ function parseArgs(args) {
     else if (arg === "--expires-at") options.expiresAt = args[++index];
     else if (arg === "--audit-receipt") options.auditReceipt = args[++index];
     else if (arg === "--proposal") options.proposal = args[++index];
-    else if (arg === "--approval") options.approval = args[++index];
-    else if (arg === "--execution-approval") options.executionApproval = args[++index];
     else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
     else if (arg === "--image") options.image = args[++index];
-    else if (arg === "--lease-id") options.leaseId = args[++index];
-    else if (arg === "--test-service-lease") options.testServiceLeaseId = args[++index];
-    else if (arg === "--execution-class") options.executionClass = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
     else if (arg === "--output-file") options.outputFile = args[++index];
     else if (arg === "--unit") options.unit = args[++index];
     else if (arg === "--repo") options.repo = args[++index];
-    else if (arg === "--cwd") options.cwd = args[++index];
-    else if (arg === "--network") options.networkPolicy = args[++index];
-    // --network-allowlist es el que documentan la ayuda y el README; --network-allow, el nombre anterior.
-    else if (arg === "--network-allowlist" || arg === "--network-allow") options.networkAllowlist.push(args[++index]);
-    else if (arg === "--env-allow") options.environmentAllowlist.push(args[++index]);
     else if (arg === "--extra-mount") {
       const value = args[++index] ?? "";
       const separator = value.lastIndexOf(":");
@@ -804,9 +787,8 @@ function usageContinuation(line) {
 /**
  * Cada línea de uso de la ayuda con su continuación: la sintaxis de un comando
  * sigue en las líneas indentadas que sólo traen flags. Antes se leía sólo la
- * primera línea, y un flag documentado en la segunda (`--apply` de
- * `execution:approve`, `--network-allowlist` de `execution:plan`) no contaba ni
- * como obligatorio ni como conocido (5.18.0, L1).
+ * primera línea, y un flag documentado en la segunda no contaba ni como
+ * obligatorio ni como conocido (5.18.0, L1).
  */
 export function usageEntries() {
   const entries = [];
@@ -1480,7 +1462,6 @@ export async function runCli(args) {
 
   if (command === "quality:runner:configure") { printJson(await configureDockerQualityRunner(options)); return; }
 
-  if (command === "quality:approve") { printJson(await approveQualityExecution(options)); return; }
 
   if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
 
@@ -1601,13 +1582,7 @@ export async function runCli(args) {
   if (command === "harness:feedback:comment") { printJson(await commentFeedback({ project: options.project, issue: options.issue,
     body: options.body, outputFile: options.outputFile })); return; }
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
-  if (command === "execution:plan") { printJson(await createExecutionProposal(options)); return; }
-  if (command === "execution:approve") { printJson(await approveExecutionProposal(options)); return; }
-  if (command === "execution:rebind") { printJson(await rebindExecutionApproval(options)); return; }
-  if (command === "execution:run") { printJson(await runExecutionProposal(options)); return; }
   if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
-  if (command === "test:postgres:provision") { printJson(await provisionPostgres({ project: options.project, id: options.id, claimId: options.claimId, owner: options.owner, image: options.image, ttlSeconds: options.ttlSeconds, apply: options.apply })); return; }
-  if (command === "test:postgres:release") { printJson(await releasePostgres({ project: options.project, leaseId: options.leaseId, apply: options.apply })); return; }
   if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "connectors:register") { printJson(await registerConnector({ ...options, source: options.sourcePaths[0] })); return; }
   if (command === "connectors:approve") { printJson(await approveConnector(options)); return; }
@@ -1828,8 +1803,7 @@ export async function runCli(args) {
   if (command === "code:run:audit") {
     printJson(await auditRound({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId,
-      model: options.model, checkResults: await readProjectJson(options.project, options.checkResults, "check-results"),
-      proposal: options.proposal, approval: options.executionApproval }));
+      model: options.model, checkResults: await readProjectJson(options.project, options.checkResults, "check-results") }));
     return;
   }
 

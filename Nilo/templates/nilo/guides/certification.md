@@ -16,16 +16,9 @@ vuelve a reclamar con el mismo `agent_id`: la firma pendiente es tuya.
 - Sin runner aislado, la aceptación no corre: `nilo tools:ensure runner --apply` instala Docker si falta y
   construye la imagen (guía `provisioning`). Sólo una unit cuyo contrato declara el carril de host
   (`code_unit.acceptance.runner: host`, decisión del planner) corre fuera de él, y su recibo queda no aislado.
-- Una aceptación que necesita la red de un servicio de prueba (lease de PostgreSQL) va con proposal y
-  aprobación: `nilo execution:plan --work-item-id UNIT --command "<acceptance.test_command>" --claim-id UUID
-  --owner AGENT_ID --test-service-lease LEASE --network allowlist --network-allowlist postgres:5432`, después
-  `nilo execution:approve --proposal PATH`, y pasa ambas rutas a `code:run:audit` con `--proposal` y
-  `--execution-approval`.
-- Con una aprobación viva de otro claim, `nilo execution:rebind --proposal PATH --approval PATH --claim-id UUID
-  --owner AGENT_ID --reason TEXT --apply` la reata al tuyo. Rebind no extiende vencimientos ni cambia operación,
-  candidato, rol, unit o aprobador.
+- La aceptación y las validaciones corren sin propuesta ni aprobación: una prueba que necesita un servicio
+  (p. ej. PostgreSQL) lo levanta en su propio comando.
 - Certificación separada: `nilo quality:plan --id UNIT --base SHA` (el candidato commiteado),
-  `nilo quality:approve --quality-plan PATH` sólo si las validaciones no caben en el carril automático,
   `nilo quality:run --quality-plan PATH --role auditor --run-id ID --claim-id UUID --owner AGENT_ID` y
   `nilo audit:create --id UNIT --auditor-agent AGENT_ID --verdict PASS --run-id ID --quality-plan PATH`.
 - Si el PASS deja findings `DIRECT-CANDIDATE` abiertos, el mismo auditor del PASS conserva o recupera su claim,

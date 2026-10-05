@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { checkCliCommand, usageEntries } from "#cli/cli";
 
 /**
@@ -21,7 +23,6 @@ const NOT_IN_USAGE = Object.freeze({
   "--renew-claim": "retirado en 8.0.0 sin efecto: el hook de contexto de 7.x lo pasa en cada turno hasta que upgrade lo resincroniza",
   "--human-gate": "retirado en 8.0.0: el parser lo rechaza y nombra human-gate:add",
   "--without-runner": "retirado en 8.0.0: el parser lo rechaza y nombra el carril de host del contrato de la unit",
-  "--network-allow": "nombre anterior de --network-allowlist, que es el documentado",
   "--repo": "no lo usa ningún comando; quitarlo cambia la CLI publicada y lo decide el propietario",
 });
 
@@ -59,10 +60,28 @@ test("cada flag que acepta el parser está en algún uso de la ayuda o en la lis
 
 test("la sintaxis de un comando sigue en sus líneas de continuación, y la prosa no cuenta", () => {
   const syntax = (name) => usageEntries().filter((entry) => entry.name === name).map((entry) => entry.syntax).join(" | ");
-  assert.match(syntax("execution:approve"), /--apply/, "--apply está en la segunda línea de execution:approve");
-  assert.match(syntax("execution:plan"), /--network-allowlist postgres:5432/);
+  assert.match(syntax("quality:validation:add"), /--apply/, "--apply está en la última línea de quality:validation:add");
+  assert.match(syntax("quality:validation:add"), /--coverage-requires CONTADOR=N/);
   assert.match(syntax("delegation:add"), /--skill-decision none\|use\|request --skill-reason TEXT/);
   assert.doesNotMatch(syntax("delegation:add"), /debe coincidir/, "la frase que empieza por --model es prosa");
-  assert.equal(checkCliCommand("nilo execution:approve --proposal PATH").ok, false, "sin --apply falta un obligatorio");
-  assert.equal(checkCliCommand("nilo execution:plan --work-item-id U --command X --claim-id C --owner O --network-allowlist postgres:5432").ok, true);
+  assert.equal(checkCliCommand("nilo quality:validation:add --id V --category unit --scope . --command X").ok, false, "sin --apply falta un obligatorio");
+  assert.equal(checkCliCommand("nilo quality:validation:add --id V --category unit --scope . --command X --coverage-requires a=1 --apply").ok, true);
+});
+
+// E1 (9.0.0): los comandos de la unit corren por su carril sin propuesta ni
+// aprobación. Lo retirado no aparece en la ayuda y, si se invoca, dice qué lo
+// reemplaza en vez de "Comando desconocido".
+test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su reemplazo", () => {
+  const cli = new URL("../bin/nilo.mjs", import.meta.url);
+  const help = spawnSync(process.execPath, [fileURLToPath(cli), "--help"], { encoding: "utf8" }).stdout;
+  const replacement = { "execution:plan": /code:run:audit.*quality:run/, "execution:approve": /no hay aprobaciones/,
+    "execution:rebind": /no hay aprobaciones/, "execution:run": /code:run:audit.*quality:run/, "quality:approve": /quality:run --quality-plan/,
+    "test:postgres:provision": /en su propio comando/, "test:postgres:release": /en su propio comando/ };
+  for (const [command, use] of Object.entries(replacement)) {
+    assert.doesNotMatch(help, new RegExp(`nilo ${command}\b`), `${command} sigue en la ayuda`);
+    const result = spawnSync(process.execPath, [fileURLToPath(cli), command], { encoding: "utf8" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, new RegExp(`${command} se retiró en 9\.0\.0: .*`), command);
+    assert.match(result.stderr, use, command);
+  }
 });

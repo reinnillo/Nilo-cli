@@ -11,7 +11,6 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { auditRound, developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { approveQualityExecution } from "#execution/execution";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
 import { createAuditReceipt } from "#governance/audit";
@@ -188,11 +187,9 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
       if (git(root, ["status", "--porcelain", "--", "src"])) { git(root, ["add", "src"]); git(root, ["commit", "-m", "candidato"]); }
       const plan = compact("quality:plan", await buildQualityPlan({ project: root, id: flags.id, base: data.base }));
       const planPath = plan.path.slice(root.length + 1).replaceAll("\\", "/");
-      const approval = compact("quality:approve", await approveQualityExecution({ project: root, qualityPlan: planPath,
-        approvedBy: "propietario", allowUnrestrictedNetwork: true, apply: true, claimId: seen.claim.claim_id, owner: seen.claim.owner }));
       const runId = `certificado-${Date.now()}`;
       const report = compact("quality:run", await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
-        executionApproval: approval.path, executionRunner: runner(), claimId: seen.claim.claim_id, owner: seen.claim.owner }));
+        executionRunner: runner(), claimId: seen.claim.claim_id, owner: seen.claim.owner }));
       assert.ok(report.path);
       await createAuditReceipt({ project: root, id: flags.id, auditorAgent: flags["auditor-agent"], verdict: "PASS", runId, qualityPlan: planPath });
     } else if (name === "close:prepare") {
@@ -210,20 +207,4 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   for (const paso of ["code:run:develop", "code:run:audit", "audit:create", "close:prepare"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }
-});
-
-// El carril con aprobación humana no aparece en el recorrido con runner
-// aislado: su proyección se comprueba sobre la forma que devuelve execution.
-test("execution:plan conserva la ruta de la propuesta y la aprobación permanente que la cubre", () => {
-  const proposal = projectForAgent("execution:plan", { schema_version: "1.0.0", proposal_id: "p-1", path: ".Nilo/runtime/execution/proposals/p-1.json",
-    work_item_id: UNIT, claim_id: "c-1", command: "node --version", network: "deny", expires_at: "2026-09-23T00:00:00.000Z",
-    environment: { PATH: "x" }, argv: ["node", "--version"], standing_approval: { rule_id: "pg", approved_by: "policy:pg@abc", approval: ".Nilo/runtime/execution/approvals/a-1.json" } });
-  assert.equal(proposal.path, ".Nilo/runtime/execution/proposals/p-1.json");
-  assert.equal(proposal.standing_approval.approval, ".Nilo/runtime/execution/approvals/a-1.json");
-  assert.equal(proposal.environment, undefined);
-  const approval = projectForAgent("execution:approve", { applied: true, approval_id: "a-2", status: "APPROVED", path: "a-2.json", approved_by: "x", policy: { long: "texto" } });
-  assert.deepEqual(approval, { applied: true, approval_id: "a-2", status: "APPROVED", path: "a-2.json" });
-  const run = projectForAgent("execution:run", { exit_code: 0, stdout: "v22", stderr: "", stdout_trust: "UNTRUSTED", proposal: { enorme: true } });
-  assert.equal(run.stdout, "v22");
-  assert.equal(run.proposal, undefined);
 });

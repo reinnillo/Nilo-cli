@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { claimWorkItem, releaseClaim } from "#work/claims";
-import { approveExecutionProposal, createExecutionProposal, rebindExecutionApproval } from "#execution/execution";
+import { claimWorkItem } from "#work/claims";
 import { requireApprover, resolveApprover, setOwnerProfile } from "#governance/owner-profile";
 import { addAuthorizedWorkItem, correctAuthorizedWorkItemRisk } from "./support/planning.mjs";
 
@@ -25,8 +24,6 @@ async function fixture(name) {
     risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   const data = { root, parent, cleanup: () => rm(parent, { recursive: true, force: true }) };
   data.claim = await claimWorkItem({ project: root, id: "UNIT-APPROVER", owner: "dev", role: "developer", ttlSeconds: 300 });
-  data.proposal = () => createExecutionProposal({ project: root, workItemId: "UNIT-APPROVER",
-    command: "node --version", claimId: data.claim.claim_id, owner: "dev" });
   return data;
 }
 
@@ -44,39 +41,12 @@ test("sin flag ni actor no hay aprobador, y el error nombra la flag", async (t) 
     /^Error: finding:accept-limitation requiere --approved-by: pasa el id del agente que decide$/);
 });
 
-test("sin flag, la aprobación queda atribuida al agente del claim, nunca al propietario del perfil", async (t) => {
+test("sin flag, la decisión queda atribuida al agente que actúa, nunca al propietario del perfil", async (t) => {
   const data = await fixture("con-perfil"); t.after(data.cleanup);
   await declararPropietario(data.root);
-  const approval = await approveExecutionProposal({ project: data.root, proposal: (await data.proposal()).path, apply: true });
-  assert.equal(approval.approved_by, "dev");
-  assert.deepEqual(approval.approver, { id: "dev", source: "agent" });
-  const stored = JSON.parse(await readFile(join(data.root, approval.path), "utf8"));
-  assert.deepEqual(stored.approver, approval.approver, "el origen forma parte de lo que guarda el hash");
-
-  const flagged = await approveExecutionProposal({ project: data.root, proposal: (await data.proposal()).path, approvedBy: "otra-persona", apply: true });
-  assert.deepEqual(flagged.approver, { id: "otra-persona", source: "flag" });
-});
-
-test("rebind de una aprobación de agente la ata al claim equivalente; una aprobación con nombre sigue exigiendo a quien la dio", async (t) => {
-  const data = await fixture("rebind"); t.after(data.cleanup);
-  await declararPropietario(data.root);
-  const reatar = async (approvedBy) => {
-    const proposal = await data.proposal();
-    const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy, apply: true });
-    await releaseClaim({ project: data.root, id: "UNIT-APPROVER", claimId: data.claim.claim_id, owner: "dev" });
-    const replacement = await claimWorkItem({ project: data.root, id: "UNIT-APPROVER", owner: "dev-2", role: "developer", ttlSeconds: 300 });
-    try {
-      return await rebindExecutionApproval({ project: data.root, proposal: proposal.path, approval: approval.path,
-        claimId: replacement.claim_id, owner: "dev-2", reason: "rotación legítima del claim", apply: true });
-    } finally {
-      await releaseClaim({ project: data.root, id: "UNIT-APPROVER", claimId: replacement.claim_id, owner: "dev-2" });
-      data.claim = await claimWorkItem({ project: data.root, id: "UNIT-APPROVER", owner: "dev", role: "developer", ttlSeconds: 300 });
-    }
-  };
-  const rebound = await reatar(undefined);
-  assert.equal(rebound.transition.authorized_by, "dev-2");
-  assert.equal(rebound.transition.approver.source, "agent");
-  await assert.rejects(reatar("dueño"), /EXECUTION-REBIND-APPROVER-MISMATCH/);
+  assert.deepEqual(await requireApprover(data.root, undefined, "requiere --approved-by", { actor: "dev" }), { id: "dev", source: "agent" });
+  assert.deepEqual(await requireApprover(data.root, "otra-persona", "requiere --approved-by", { actor: "dev" }),
+    { id: "otra-persona", source: "flag" });
 });
 
 test("work:risk sin --corrected-by registra al planner que corrige, no al propietario del perfil", async (t) => {

@@ -5,28 +5,15 @@ import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalJson } from "#core/json";
-import { verifyAuthorityGrant, verifySignedEnvelope } from "#governance/approval-authority";
+import { verifySignedEnvelope } from "#governance/approval-authority";
 import { confinedPath } from "#core/paths";
 import { requiredQualityCategories, validationEvidenceIdentity } from "#quality/quality";
-
-test("grant authenticity, expiration and revocation fail closed", () => {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const grant = { id: "grant-1", not_before: "2026-01-01T00:00:00Z", expires_at: "2026-02-01T00:00:00Z", target: "staging" };
-  const envelope = { grant, signature: sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString("base64") };
-  const authority = { publicKey, now: Date.parse("2026-01-15T00:00:00Z") };
-  assert.equal(verifyAuthorityGrant(envelope, authority).target, "staging");
-  assert.throws(() => verifyAuthorityGrant({ ...envelope, grant: { ...grant, target: "production" } }, authority), /SIGNATURE/);
-  assert.throws(() => verifyAuthorityGrant(envelope, { ...authority, revokedIds: [grant.id] }), /REVOKED/);
-  assert.throws(() => verifyAuthorityGrant(envelope, { ...authority, now: Date.parse(grant.expires_at) }), /EXPIRED/);
-  assert.throws(() => verifyAuthorityGrant(envelope), /AUTHORITY/);
-});
 
 test("a signed envelope outlives its window but not a revocation or a forged body", () => {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const grant = { id: "record-1", not_before: "2026-01-01T00:00:00Z", expires_at: "2026-02-01T00:00:00Z", finding_id: "F-1" };
   const envelope = { grant, signature: sign(null, Buffer.from(canonicalJson(grant)), privateKey).toString("base64") };
   const later = { publicKey, now: Date.parse("2027-01-01T00:00:00Z") };
-  assert.throws(() => verifyAuthorityGrant(envelope, later), /EXPIRED/);
   assert.equal(verifySignedEnvelope(envelope, later).finding_id, "F-1");
   assert.throws(() => verifySignedEnvelope({ ...envelope, grant: { ...grant, finding_id: "F-2" } }, later), /SIGNATURE/);
   assert.throws(() => verifySignedEnvelope(envelope, { ...later, revokedIds: [grant.id] }), /REVOKED/);

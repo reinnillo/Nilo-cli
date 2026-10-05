@@ -11,7 +11,7 @@ import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
 import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
 import { readHarnessConfig } from "#install/install";
 import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "#quality/quality-coverage";
-import { gitBinding, bindingMatches, unitScopePaths, selectExecutionRunner, consumeQualityExecutionApproval, loadQualityExecutionApproval, runQualityOperation, spawnQualityService } from "#execution/execution";
+import { gitBinding, bindingMatches, unitScopePaths, selectExecutionRunner, qualityExecutionContext, runQualityOperation, spawnQualityService } from "#execution/execution";
 
 const EXTRA_REASONS = new Set(["affected-dependency", "affected-contract", "observed-failure", "shared-behavior", "plausible-regression-risk", "acceptance-criterion", "critical-unrelated-risk"]);
 
@@ -116,7 +116,7 @@ async function startSharedService(service, executionContext, runner) {
     try {
       const ready = new URL(service.ready_url);
       const loopback = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]).has(ready.hostname);
-      if (executionContext.approval.network_override !== "unrestricted" && !loopback) throw new Error("ready_url requiere loopback o aprobación unrestricted");
+      if (!loopback) throw new Error("ready_url requiere loopback");
       const response = await fetch(ready);
       if (response.ok) return child;
       lastError = `HTTP ${response.status}`;
@@ -185,7 +185,7 @@ function isAcceptanceExecution(acceptance, operation, validation, plan, diffRoot
 }
 
 export async function executeQualityPlan({ project = ".", qualityPlan, role = "developer", runId, additionalJustifications = [], budgetJustification = null,
-  executionApproval, executionRunner, executionRunnerName = null, claimId, owner, grant, authority, acceptanceRunId = null }) {
+  executionRunner, executionRunnerName = null, claimId, owner, acceptanceRunId = null }) {
   if (!new Set(["developer", "auditor"]).has(role)) throw new Error("quality:run role debe ser developer o auditor");
   const root = await resolveProject(project);
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
@@ -210,13 +210,13 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const config = await readHarnessConfig(root);
   const effectiveRunner = executionRunner ?? await selectExecutionRunner(root, { workItemId: plan.work_item_id, owner,
     runnerName: executionRunnerName });
-  const executionContext = await loadQualityExecutionApproval({ project: root, qualityPlan: planPath, executionApproval, runId,
-    runner: effectiveRunner, claimId, owner, grant, authority });
+  const executionContext = await qualityExecutionContext({ project: root, qualityPlan: planPath,
+    runner: effectiveRunner, claimId, owner });
   // Sólo el auditor reutiliza su propia aceptación: un developer no hereda evidencia de auditoría ni al revés.
   const acceptance = role === "auditor" ? await acceptanceExecution(root, acceptanceRunId, plan.work_item_id) : null;
   const expectedRole = role === "auditor" ? "auditor" : null;
   const { requireExecutionClaim } = await import("#work/claims");
-  await requireExecutionClaim(root, plan.work_item_id, { claimId: executionContext.approval.claim_id, owner: executionContext.approval.owner, role: expectedRole });
+  await requireExecutionClaim(root, plan.work_item_id, { claimId, owner, role: expectedRole });
   const runPlan = { ...plan, evidence_context: { ...plan.evidence_context, execution_binding: observedBinding,
     runner_fingerprint: sha256({ name: effectiveRunner?.name ?? "unisolated", config: config.execution ?? {},
       operations: [...executionContext.operations.values()] }) } };
@@ -231,7 +231,6 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   // Una entrada sobrevive entre capas del DAG: dos validaciones idénticas no
   // pueden volver a lanzar la misma operación sólo porque una depende de otra.
   const executionsByKey = new Map();
-  let uncertain = true;
   try {
   for (const layer of dag.layers) {
     for (const id of layer) {
@@ -346,18 +345,16 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     results.push(...layerResults);
     for (const result of layerResults) resultById.set(result.id, result);
   }
-    uncertain = false;
   } finally {
     let stopError = null;
     try {
       for (const { definition, child } of [...services.values()].reverse()) await stopSharedService(definition, child, executionContext, effectiveRunner);
     } catch (error) { stopError = error; }
-    await consumeQualityExecutionApproval(executionContext, runId, { uncertain: uncertain || Boolean(stopError) });
     if (stopError) throw stopError;
   }
   const bindingUnchanged = bindingMatches(diffRoot, observedBinding);
   const report = { schema_version: "1.4.0", candidate: plan.head, diff_project: plan.diff_project ?? null, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
-    agent_id: executionContext.approval.owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
+    agent_id: owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
     // El auditor tiene que poder distinguir un PASS aislado de uno que no lo
     // estuvo. Sin esto habria que deducirlo recibo a recibo.

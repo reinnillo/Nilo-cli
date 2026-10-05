@@ -130,15 +130,6 @@ function qualityRun(value) {
     ...(Array.isArray(results) ? { results: results.map((entry) => pick(entry, ["id", "validation_id", "result_status", "exit_code"])) } : {}) };
 }
 
-function executionProposal(value) {
-  return { ...essentials(value, ["command", "network", "execution_class", "work_item_id", "claim_id"]),
-    ...(value.standing_approval ? { standing_approval: value.standing_approval } : {}) };
-}
-
-function executionRun(value) {
-  return essentials(value, ["stdout", "stderr", "stdout_trust", "stderr_trust", "started_at", "finished_at"]);
-}
-
 const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
@@ -147,8 +138,7 @@ const PROJECTIONS = Object.freeze({
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun, "code:run:audit": codeRun,
   "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun, "code:run:reopen": codeRun,
   "code:run:brief": brief, brief,
-  "quality:plan": qualityPlan, "quality:run": qualityRun, "quality:approve": (value) => essentials(value),
-  "execution:plan": executionProposal, "execution:approve": (value) => essentials(value), "execution:run": executionRun,
+  "quality:plan": qualityPlan, "quality:run": qualityRun,
   next: compactNext,
 });
 

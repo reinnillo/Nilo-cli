@@ -191,7 +191,7 @@ function result(root, target, worktreePath, harness, { created }) {
     head_moved: false,
     next_steps: [
       `nilo quality:plan --project ${worktreePath} --id ID --base SHA`,
-      `nilo quality:run --project ${worktreePath} --quality-plan PATH --execution-approval PATH --role auditor --run-id ID`,
+      `nilo quality:run --project ${worktreePath} --quality-plan PATH --role auditor --run-id ID`,
       `nilo audit:create --project ${worktreePath} --id ID --auditor-agent ID --verdict PASS --run-id ID --quality-plan PATH`,
       `nilo close --project ${worktreePath} --proposal PATH --apply`,
       `nilo candidate:release --head ${target.commit_sha} --apply`,

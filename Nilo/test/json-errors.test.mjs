@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
-import { approveExecutionProposal, createExecutionProposal } from "#execution/execution";
+import { authorizeOperation } from "#execution/execution-policy";
 import { syncAgentIntegration } from "#agents/hooks";
 import { describeCliError, EXIT_CODES } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -52,9 +52,9 @@ test("un argumento que falta sale como JSON con lo que falta y código 2", async
 
 test("un gate sale con su código estable y código 3", async (t) => {
   const data = await fixture("gate"); t.after(data.cleanup);
-  const { status, error } = data.json(["execution:plan", "--work-item-id", "UNIT-ERR", "--command", "node --version", "--claim-id", "x", "--owner", "dev"]);
+  const { status, error } = data.json(["owner:set", "--scope", "project", "--field", "standing_approvals", "--value", "[]", "--apply"]);
   assert.equal(status, EXIT_CODES.gate);
-  assert.equal(error.code, "EXECUTION-CLAIM-REQUIRED");
+  assert.equal(error.code, "OWNER-SET-FIELD-RESERVED");
   assert.deepEqual(error.missing, []);
 });
 
@@ -79,13 +79,12 @@ test("un conflicto de claim sale con código 4, en JSON y en texto", async (t) =
 test("RUNNER-PROVISION-REQUIRED sale como infraestructura, con el comando que lo arregla", async (t) => {
   const data = await fixture("autoridad"); t.after(data.cleanup);
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-ERR", owner: "dev", role: "developer", ttlSeconds: 300 });
-  const proposal = await createExecutionProposal({ project: data.root, workItemId: "UNIT-ERR", command: "node --version",
-    claimId: claim.claim_id, owner: "dev" });
-  const approval = await approveExecutionProposal({ project: data.root, proposal: proposal.path, approvedBy: "dueño", apply: true });
-  const { status, error } = data.json(["execution:run", "--proposal", proposal.path, "--approval", approval.path, "--apply"]);
-  assert.equal(status, EXIT_CODES.infrastructure);
-  assert.equal(error.code, "RUNNER-PROVISION-REQUIRED");
-  assert.equal(error.fix, "nilo tools:ensure runner --apply");
+  const error = await authorizeOperation({ root: data.root, workItemId: "UNIT-ERR", claimId: claim.claim_id, owner: "dev",
+    operation: { cwd: ".", network_policy: "deny", environment_allowlist: [] }, runner: null }).catch((caught) => caught);
+  const described = describeCliError(error);
+  assert.equal(described.exit_code, EXIT_CODES.infrastructure);
+  assert.equal(described.code, "RUNNER-PROVISION-REQUIRED");
+  assert.equal(described.fix, "nilo tools:ensure runner --apply");
 });
 
 test("DELEGATION-BLOCKED trae el session:start que reabre la sesión cuando el proveedor tiene lanzador", async (t) => {

@@ -11,7 +11,7 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { buildQualityPlan } from "#quality/quality";
 import { buildValidationDag, executeQualityPlan } from "#quality/quality-executor";
-import { approveQualityExecution, loadQualityExecutionApproval } from "#execution/execution";
+import { qualityExecutionContext } from "#execution/execution";
 import { validateProject } from "#validation/validate";
 import { collectMetrics } from "#runtime/metrics";
 import { qualityDoctor } from "#quality/quality-doctor";
@@ -44,16 +44,7 @@ function trustedFixtureRunner() {
 async function governedQualityRun(options) {
   const claim = options.claim ?? JSON.parse(await readFile(join(options.project, ".Nilo", "runtime", "claims", "WORK-001.json"), "utf8"));
   const isolatedRunner = options.executionRunner ?? trustedFixtureRunner();
-  const approval = await approveQualityExecution({
-    project: options.project,
-    qualityPlan: options.qualityPlan,
-    approvedBy: "human-test-owner",
-    allowUnrestrictedNetwork: true,
-    apply: true,
-    claimId: claim.claim_id,
-    owner: claim.owner,
-  });
-  return executeQualityPlan({ ...options, executionApproval: approval.path, executionRunner: isolatedRunner, claimId: claim.claim_id, owner: claim.owner });
+  return executeQualityPlan({ ...options, executionRunner: isolatedRunner, claimId: claim.claim_id, owner: claim.owner });
 }
 
 async function fixture(name, validations = []) {
@@ -177,41 +168,30 @@ test("quality:run autoriza en gobierno y ejecuta el diff de un repositorio herma
     return baseRunner.run(operation, executionRoot, governanceRoot);
   } };
 
-  const ephemeral = await loadQualityExecutionApproval({ project: data.root, qualityPlan: planPath, runId: "sibling-ephemeral",
-    runner, claimId: claim.claim_id, owner: claim.owner });
-  assert.equal(ephemeral.ephemeral, true);
-  assert.equal(ephemeral.root, service);
-  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    apply: true, claimId: claim.claim_id, owner: claim.owner });
-  const run = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "sibling-persisted",
-    executionApproval: approval.path, executionRunner: runner, claimId: claim.claim_id, owner: claim.owner });
+  const context = await qualityExecutionContext({ project: data.root, qualityPlan: planPath, runner,
+    claimId: claim.claim_id, owner: claim.owner });
+  assert.equal(context.root, service);
+  const run = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "sibling-run",
+    executionRunner: runner, claimId: claim.claim_id, owner: claim.owner });
   assert.equal(plan.diff_project.governance_root, data.root);
   assert.equal(run.ok, true);
   assert.deepEqual(runnerRoots, [service]);
   assert.deepEqual(runnerGovernanceRoots, [data.root]);
 });
 
-test("Quality reserva antes del runner, registra fallo cerrado y no permite repetición", async (t) => {
+test("Quality registra fallo cerrado cuando el runner se cae", async (t) => {
   const data = await candidateFixture("quality-no-replay", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] });
   t.after(data.cleanup);
   const plan = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
   const planPath = relative(data.root, plan.path).replaceAll("\\", "/");
-  const approval = await approveQualityExecution({ project: data.root, qualityPlan: planPath, approvedBy: "owner",
-    allowUnrestrictedNetwork: true, apply: true, claimId: data.claim.claim_id, owner: data.claim.owner });
   let attempts = 0;
   const runner = { enforces_network: true, isolates_credentials: true, confines_workspace: true,
     run: async () => { attempts += 1; throw new Error("quality runner disconnected"); } };
   const failed = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-1",
-    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner });
+    executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner });
   assert.equal(failed.ok, false);
   assert.equal(failed.results[0].result_status, "INFRA-FAIL");
   assert.equal(failed.results[0].enforcement.status, "FAILED-CLOSED");
-  const durable = JSON.parse(await readFile(join(data.root, approval.path), "utf8"));
-  assert.equal(durable.status, "CONSUMED");
-  assert.ok(durable.reserved_at);
-  assert.ok(durable.execution_started_at);
-  await assert.rejects(executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "uncertain-2",
-    executionApproval: approval.path, executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner }), /reservada|consumida/);
   assert.equal(attempts, 1);
 });
 
@@ -446,14 +426,14 @@ test("retry explícito clasifica una recuperación como FLAKY-SUSPECTED", async 
   assert.equal(run.ok, false);
 });
 
-async function approvalCwds(root) {
+async function operationCwds(root) {
   const claim = JSON.parse(await readFile(join(root, ".Nilo", "runtime", "claims", "WORK-001.json"), "utf8"));
-  const { approval } = await approveQualityExecution({ project: root,
-    qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json", approvedBy: "human-test-owner", claimId: claim.claim_id, owner: claim.owner });
-  return Object.fromEntries(approval.operations.map((entry) => [entry.id, entry.cwd]));
+  const { execution } = await qualityExecutionContext({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
+    runner: trustedFixtureRunner(), claimId: claim.claim_id, owner: claim.owner });
+  return Object.fromEntries(execution.operations.map((entry) => [entry.id, entry.cwd]));
 }
 
-test("cwd de la aprobación nunca usa un scope que no es un directorio real", async (t) => {
+test("cwd de la operación nunca usa un scope que no es un directorio real", async (t) => {
   const data = await candidateFixture("scope-cwd-inexistente", { validations: [
     { id: "backend-unit", category: "unit", scope: "backend", command: "npm test" },
     { id: "backend-lint", category: "lint", scope: "backend", command: PASS },
@@ -461,7 +441,7 @@ test("cwd de la aprobación nunca usa un scope que no es un directorio real", as
   ] }); t.after(data.cleanup);
   await writeFile(join(data.root, "package.json"), `${JSON.stringify({ name: "servicio-raiz", scripts: { test: "node -e 0" } }, null, 2)}\n`);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const cwd = await approvalCwds(data.root);
+  const cwd = await operationCwds(data.root);
   assert.equal(cwd["validation:backend-unit"], ".");
   assert.equal(cwd["validation:backend-lint"], ".");
   assert.equal(cwd["validation:multi-unit"], ".");
@@ -478,7 +458,7 @@ test("cwd respeta el paquete del workspace cuando el comando corre ahí", async 
   await writeFile(join(data.root, "apps", "api", "package.json"),
     `${JSON.stringify({ name: "@servicio/api", scripts: { test: "node -e 0", lint: "node -e 0" } }, null, 2)}\n`);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const cwd = await approvalCwds(data.root);
+  const cwd = await operationCwds(data.root);
   assert.equal(cwd["validation:api-por-path"], "apps/api");
   assert.equal(cwd["validation:api-por-nombre"], "apps/api");
   assert.equal(cwd["validation:api-generico"], "apps/api");
@@ -496,7 +476,7 @@ test("cwd cae a la raíz cuando el script sólo existe en el paquete raíz", asy
   await writeFile(join(data.root, "frontend", "package.json"),
     `${JSON.stringify({ name: "inventario_frontend", scripts: { lint: "node -e 0" } }, null, 2)}\n`);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const cwd = await approvalCwds(data.root);
+  const cwd = await operationCwds(data.root);
   assert.equal(cwd["validation:frontend-build"], ".");
   assert.equal(cwd["validation:frontend-workspace"], ".");
   assert.equal(cwd["validation:frontend-propio"], "frontend");
@@ -513,7 +493,7 @@ test("cwd es la raíz cuando el comando ya nombra su scope desde ella (#58)", as
   await mkdir(join(data.root, "apps", "api", "e2e"), { recursive: true });
   await writeFile(join(data.root, "apps", "api", "package.json"), `${JSON.stringify({ name: "api", scripts: { test: "node -e 0" } }, null, 2)}\n`);
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
-  const cwd = await approvalCwds(data.root);
+  const cwd = await operationCwds(data.root);
   assert.equal(cwd["validation:npm-prefix"], ".", "npm resolvería --prefix bajo el scope: apps/api/apps/api");
   assert.equal(cwd["validation:npm-c"], ".");
   assert.equal(cwd["validation:npm-prefix-igual"], ".");
@@ -529,10 +509,10 @@ test("cwd declarado manda y se verifica contra el filesystem", async (t) => {
   await writeFile(join(data.root, "frontend", "package.json"), `${JSON.stringify({ name: "web" }, null, 2)}\n`);
   const { plan } = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
   assert.equal(plan.required.find((entry) => entry.id === "declarado-ok").cwd, "frontend");
-  const cwd = await approvalCwds(data.root);
+  const cwd = await operationCwds(data.root);
   assert.equal(cwd["validation:declarado-ok"], "frontend");
   await rm(join(data.root, "frontend"), { recursive: true, force: true });
-  await assert.rejects(approvalCwds(data.root), /cwd declarado no existe/);
+  await assert.rejects(operationCwds(data.root), /cwd declarado no existe/);
 });
 
 async function monorepoFixture(name, validations) {

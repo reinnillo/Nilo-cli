@@ -12,7 +12,6 @@ import { validateProject } from "#validation/validate";
 import { execFileSync, spawn } from "node:child_process";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
-import { approveQualityExecution } from "#execution/execution";
 import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
 import { closeProject, prepareClose } from "#governance/close";
 import { createDelegation, listDelegations, startAgentSession } from "#agents/agents";
@@ -43,9 +42,7 @@ function trustedFixtureRunner() {
 }
 
 async function governedQualityRun({ claimId, owner, ...options }) {
-  const approval = await approveQualityExecution({ project: options.project, qualityPlan: options.qualityPlan,
-    approvedBy: "human-test-owner", allowUnrestrictedNetwork: true, apply: true, claimId, owner });
-  return executeQualityPlan({ executionRunner: trustedFixtureRunner(), ...options, executionApproval: approval.path });
+  return executeQualityPlan({ executionRunner: trustedFixtureRunner(), ...options, claimId, owner });
 }
 
 const FAILED_RUNNER = { enforces_network: true, isolates_credentials: true, confines_workspace: true,
