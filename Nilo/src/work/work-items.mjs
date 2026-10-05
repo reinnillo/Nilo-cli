@@ -10,6 +10,7 @@ import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, pre
 import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { NODE_DECLARATIONS, NODE_OPTIONS, declarationErrors, isPhaseKind, optionErrors, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
+import { UNIT_STATUSES } from "#work/unit-states";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
@@ -72,7 +73,7 @@ function addOversizeSignals(baseReview, item) {
 
 const ID = UPPER_ID;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
-const STATUSES = new Set(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
+const STATUSES = new Set(UNIT_STATUSES);
 /**
  * Qué entrega la unit: código ejecutable o juicio escrito.
  *

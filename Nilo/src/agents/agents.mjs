@@ -9,6 +9,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
 import { readBlock } from "#work/blocks";
+import { isOpenStatus } from "#work/unit-states";
 import { delegationCovers } from "#agents/delegation-scope";
 import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
@@ -62,7 +63,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   const root = await resolveProject(project);
   const discovery = await discoverKnowledge(root);
   const items = await listWorkItems(root);
-  const candidates = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "READY", "BLOCKED"].includes(item.status));
+  const candidates = items.filter((item) => isOpenStatus(item.status));
   if (planningContext !== undefined) assertString(planningContext, "planning-context");
   if (workItemId !== undefined && planningContext !== undefined) throw new Error("session no puede mezclar work-item-id y planning-context");
   const active = workItemId ? (await getWorkItem(root, workItemId)).item : planningContext !== undefined ? null : candidates.length === 1 ? candidates[0] : null;

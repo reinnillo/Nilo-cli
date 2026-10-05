@@ -5,7 +5,8 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { emptyCandidateCertification } from "#work/certification";
-import { AFTER_AUDITOR_PASS, pinningReceipt } from "#work/history";
+import { pinningReceipt } from "#work/history";
+import { CERTIFYING_STATUSES } from "#work/unit-states";
 import { blockContaining } from "#work/blocks";
 import { unitLocations } from "#work/unit-storage";
 import { readHarnessConfig } from "#install/install";
@@ -382,7 +383,7 @@ export class QualityPlanError extends Error {
  * Estados de una unit que ya entregó su trabajo a auditoría o la pasó: lo que
  * cambió está en el candidato con que se certifica el resto de su bloque.
  */
-const DELIVERED = new Set(["AWAITING_AUDIT", ...AFTER_AUDITOR_PASS, "DONE"]);
+const DELIVERED = new Set([...CERTIFYING_STATUSES, "DONE"]);
 
 /**
  * La regresión del bloque (7.1.0).

@@ -10,20 +10,10 @@ import { requiresCertification } from "#work/certification-scope";
 import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
 import { unitDirectory, unitFile } from "#work/unit-ref";
+import { AFTER_AUDITOR_PASS, isAssignedGeneralAuditor, recordRule } from "#work/unit-states";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
-
-function isAssignedGeneralAuditor(item) {
-  return item.kind === "general" && item.assigned_role === "auditor";
-}
-
-/**
- * Estados a los que lleva un PASS del auditor: el retest de seguridad de una
- * unit L5 mitigation-retest, y después o en su lugar el cierre. La firma de ese
- * PASS (`pendingCertification`) sigue pendiente en todos ellos.
- */
-export const AFTER_AUDITOR_PASS = Object.freeze(["AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"]);
 
 function destination(item, role, outcome, counters) {
   if (role === "developer" || role === "product-designer") {
@@ -78,15 +68,6 @@ function destination(item, role, outcome, counters) {
     throw new Error("orchestrator cierra con PASS o BLOCKED");
   }
   return outcome === "BLOCKED" ? "BLOCKED" : "AWAITING_AUDIT";
-}
-
-function legalRole(item, role) {
-  if (item.status === "IN_PROGRESS") return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator" || role === "debugger" || role === "security-adversary" || (role === "auditor" && isAssignedGeneralAuditor(item));
-  if (item.status === "AWAITING_AUDIT") return role === "auditor";
-  if (item.status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
-  if (item.status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
-  if (item.status === "BLOCKED") return role === "debugger" || role === "orchestrator";
-  return false;
 }
 
 /** Comando del run que registra el resultado de cada rol que el run gobierna. */
@@ -184,7 +165,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     };
     const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
     if (duplicate) return { duplicate: true, event: duplicate, history };
-    if (!legalRole(item, role)) throw new Error(`${role} no puede reportar desde ${item.status}`);
+    if (!recordRule(item, role)) throw new Error(`${role} no puede reportar desde ${item.status}`);
     const claimPath = unitFile(paths.claims, id);
     if (!(await exists(claimPath))) throw new Error(`${id} no tiene claim activo`);
     const claim = await readJson(claimPath);

@@ -8,9 +8,9 @@ import { requirePlanningAuthority } from "#work/planning-authority";
 import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
+import { TREE_STATUSES, treeStatus } from "#work/unit-states";
 
-const STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
-const unitStatus = (value) => value === "IN_PROGRESS" || value.startsWith("AWAITING_") ? "ACTIVE" : value;
+const STATUSES = new Set(TREE_STATUSES);
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
 /**
@@ -24,7 +24,7 @@ function validateInitiative(value, items) {
     const children = node[plural].map(child);
     return { ...node, status: derive(children), [plural]: children };
   };
-  const unit = (node) => ({ ...node, status: unitStatus(items.get(node.work_item_id).status) });
+  const unit = (node) => ({ ...node, status: treeStatus(items.get(node.work_item_id).status) });
   return level(tree, "phases", (phase) => level(phase, "sessions", (session) => level(session, "blocks", (block) => level(block, "units", unit))));
 }
 
@@ -232,7 +232,7 @@ function treeReferences(tree) {
 
 function normalizeTreeStatus(tree, items) {
   for (const phase of tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
-    for (const unit of block.units ?? []) unit.status = unitStatus(items.get(unit.work_item_id)?.status ?? unit.status ?? "READY");
+    for (const unit of block.units ?? []) unit.status = treeStatus(items.get(unit.work_item_id)?.status ?? unit.status ?? "READY");
     block.status = derive(block.units ?? []);
     session.status = derive(session.blocks ?? []);
     phase.status = derive(phase.sessions ?? []);

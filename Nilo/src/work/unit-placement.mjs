@@ -5,6 +5,7 @@ import { exists, harnessPaths } from "#core/paths";
 import { NODE_DECLARATIONS, NODE_OPTIONS, TREE_LIMITS, assertTreeWritable, blockAuditMode, declarationErrors, declarationFlag, declarationFlagName,
   isMarkedForRestructure, isPhaseKind, normalizeScope, optionErrors, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
+import { TREE_STATUSES } from "#work/unit-states";
 
 /**
  * Ubicación semántica de una unit dentro de su iniciativa.
@@ -227,7 +228,7 @@ export function placeUnitInTree(initiative, item, placement, { archived = null }
 const LEVEL_NAMES = Object.freeze({ phase: "la fase", session: "la sesión", block: "el bloque" });
 const nodeLabel = (level, node) => `${LEVEL_NAMES[level]} ${node.id ?? "nueva"} «${node.title}»`;
 
-const TREE_STATUSES = new Set(["READY", "ACTIVE", "BLOCKED", "DONE"]);
+const TREE_STATUS_SET = new Set(TREE_STATUSES);
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
 
@@ -259,7 +260,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
         + "un árbol anterior a 7.0.0 se renumera con nilo upgrade --apply");
     } else if (level !== "initiative") count(numbers, node.id);
     if (typeof node.title !== "string" || node.title.trim().length < 3) errors.push(`WORK-TREE-SHAPE: ${label} no tiene título (al menos 3 caracteres)`);
-    if (!TREE_STATUSES.has(node.status)) errors.push(`WORK-TREE-SHAPE: ${label} tiene un status desconocido: ${JSON.stringify(node.status ?? null)}`);
+    if (!TREE_STATUS_SET.has(node.status)) errors.push(`WORK-TREE-SHAPE: ${label} tiene un status desconocido: ${JSON.stringify(node.status ?? null)}`);
     if (plural && !listOf(node[plural]).length) errors.push(`WORK-TREE-SHAPE: ${label} no tiene ${plural}`);
     if (plural && Array.isArray(node[plural]) && listOf(node[plural]).length !== node[plural].length) errors.push(`WORK-TREE-SHAPE: ${label} tiene ${plural} que no son objetos`);
   };

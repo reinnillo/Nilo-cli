@@ -5,19 +5,10 @@ import { writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listWorkItems } from "#work/work-items";
 import { heldBy } from "#work/human-gate";
+import { selectCurrent } from "#work/unit-states";
 
 function bullets(values, empty = "- Ninguno") {
   return values.length ? values.map((value) => `- \`${value}\``).join("\n") : empty;
-}
-
-export function selectCurrent(items) {
-  return items.find((item) => item.status === "IN_PROGRESS")
-    ?? items.find((item) => item.status === "AWAITING_AUDIT")
-    ?? items.find((item) => item.status === "AWAITING_SECURITY_RETEST")
-    ?? items.find((item) => item.status === "AWAITING_ORCHESTRATOR")
-    ?? items.find((item) => item.status === "READY")
-    ?? items.find((item) => item.status === "BLOCKED")
-    ?? null;
 }
 
 /** Lo que el Human-Gate retiene de la unit actual, en una línea, o null. */

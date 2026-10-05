@@ -7,7 +7,8 @@ import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
 import { unregisteredInitiatives } from "#work/unit-storage";
-import { currentHumanGate, renderHandoff, selectCurrent } from "#work/handoff";
+import { currentHumanGate, renderHandoff } from "#work/handoff";
+import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
 import { verifySessionReceipts } from "#governance/receipts";
 import { agentRuntimeDoctor } from "#agents/agents";
@@ -128,7 +129,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
       warnings.push(...findings.warnings.map((warning) => `${item.id}: finding warning: ${warning}`));
     } catch (error) { errors.push(`${item.id}: findings: ${error.message}`); }
   }
-  const active = items.filter((item) => ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"].includes(item.status));
+  const active = items.filter((item) => isActiveStatus(item.status));
   if (!integrity) check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, errors);
   else check(active.length <= 1, "current-cardinality", `hay ${active.length} work-items activos`, warnings);
   const selected = selectCurrent(items);

@@ -6,11 +6,9 @@ import { join } from "node:path";
 import { readWorkPlan } from "#work/work-plan";
 import { listWorkItems } from "#work/work-items";
 import { archivedUnitLocations } from "#work/unit-storage";
+import { CURRENT_PRIORITY, TREE_STATUSES, UNIT_STATUSES } from "#work/unit-states";
 
 const CONSUMER_STATUS_SCHEMA_VERSION = "1.0.0";
-const UNIT_STATUSES = ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"];
-const PHASE_STATUSES = ["READY", "ACTIVE", "BLOCKED", "DONE"];
-const CURRENT_PRIORITY = ["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "READY", "BLOCKED"];
 
 class ConsumerStatusError extends Error {
   constructor(code) { super(`${code}: ${CONSUMER_STATUS_MESSAGES[code]}`); this.name = "ConsumerStatusError"; this.code = code; }
@@ -45,7 +43,7 @@ function deriveInitiatives(plan, unitById) {
     id: initiative.id,
     status: initiative.status,
     phases: ordered(initiative.phases, (left, right) => left.id.localeCompare(right.id)).map((phase) => {
-      if (!PHASE_STATUSES.includes(phase.status)) invalid();
+      if (!TREE_STATUSES.includes(phase.status)) invalid();
       const units = [];
       for (const session of phase.sessions) for (const block of session.blocks) for (const node of block.units) {
         if (!unitById.has(node.work_item_id)) inconsistent();
@@ -98,8 +96,8 @@ function validateConsumerStatus(value) {
   const phaseId = (entry) => typeof entry === "string" && NODE_SEQ_ID.test(entry) && entry.startsWith("P-");
   const initiativeId = (entry) => typeof entry === "string" && INITIATIVE_ID.test(entry);
   const unit = (entry) => { object(entry, ["id", "status", "depends_on"]); if (!id(entry.id) || !UNIT_STATUSES.includes(entry.status) || !Array.isArray(entry.depends_on) || !entry.depends_on.every(id) || !sortedIds(entry.depends_on.map((value) => ({ id: value })))) bad(); };
-  const phase = (entry) => { object(entry, ["id", "status", "units"]); if (!phaseId(entry.id) || !PHASE_STATUSES.includes(entry.status) || !Array.isArray(entry.units) || !sortedIds(entry.units)) bad(); entry.units.forEach(unit); };
-  const initiative = (entry) => { object(entry, ["id", "status", "phases"]); if (!initiativeId(entry.id) || !PHASE_STATUSES.includes(entry.status) || !Array.isArray(entry.phases) || !sortedIds(entry.phases)) bad(); entry.phases.forEach(phase); };
+  const phase = (entry) => { object(entry, ["id", "status", "units"]); if (!phaseId(entry.id) || !TREE_STATUSES.includes(entry.status) || !Array.isArray(entry.units) || !sortedIds(entry.units)) bad(); entry.units.forEach(unit); };
+  const initiative = (entry) => { object(entry, ["id", "status", "phases"]); if (!initiativeId(entry.id) || !TREE_STATUSES.includes(entry.status) || !Array.isArray(entry.phases) || !sortedIds(entry.phases)) bad(); entry.phases.forEach(phase); };
   object(value, ["$schema", "schema_version", "generated_at", "project", "current", "summary", "initiatives", "dependencies"]);
   if (value.$schema !== "./schema/consumer-status.schema.json" || value.schema_version !== CONSUMER_STATUS_SCHEMA_VERSION || typeof value.generated_at !== "string" || Number.isNaN(Date.parse(value.generated_at))) bad();
   object(value.project, ["name", "adoption_mode"]); if (typeof value.project.name !== "string" || typeof value.project.adoption_mode !== "string") bad();

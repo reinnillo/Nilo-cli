@@ -5,7 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { AFTER_AUDITOR_PASS } from "#work/history";
+import { CERTIFYING_STATUSES, CLAIM_STARTS, claimRule } from "#work/unit-states";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit, unitHasCandidate } from "#work/certification";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
@@ -85,20 +85,8 @@ async function reconcileAuditWithoutCandidate(root, item) {
 }
 
 async function allowedRole(root, item, role, owner) {
-  const status = item.status;
-  if (status === "READY" || status === "IN_PROGRESS") {
-    if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
-    if (item.assigned_role) return role === item.assigned_role;
-    return role === "developer" || role === "product-designer" || role === "architect" || role === "planner" || role === "skill-curator";
-  }
-  if (status === "AWAITING_AUDIT") return role === "auditor" && (await certifyingAuditor(root, item, owner)).ok;
-  if (status === "AWAITING_SECURITY_RETEST" && role === "security-adversary") return true;
-  if (status === "AWAITING_ORCHESTRATOR" && role === "orchestrator") return true;
-  // El auditor que dio el PASS vuelve a por su firma si su claim venció (#40),
-  // antes o después del retest de seguridad (#60).
-  if (AFTER_AUDITOR_PASS.includes(status)) return role === "auditor" && (await certifyingAuditor(root, item, owner)).ok;
-  if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
-  return false;
+  const rule = claimRule(item, role);
+  return rule === "certifying-auditor" ? (await certifyingAuditor(root, item, owner)).ok : rule;
 }
 
 function assertClaimRequest({ owner, role, ttlSeconds }) {
@@ -134,7 +122,7 @@ async function writeClaim(root, paths, claim, item) {
   // El retest de seguridad sigue en su estado con el claim vivo, como la
   // auditoría y el cierre: en IN_PROGRESS y con el run COMPLETED, la
   // reconciliación y `next` lo leían como un ciclo de código sin retest.
-  if (new Set(["READY", "BLOCKED"]).has(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" });
+  if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" });
 }
 
 export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900, securityAuthorization = null }) {
@@ -209,7 +197,7 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
   }
   if (!(await allowedRole(root, item, role, owner))) {
     // Por qué un auditor no puede certificar: el código dice qué condición falló.
-    const refusal = role === "auditor" && ["AWAITING_AUDIT", ...AFTER_AUDITOR_PASS].includes(item.status)
+    const refusal = role === "auditor" && CERTIFYING_STATUSES.includes(item.status)
       ? await certifyingAuditor(root, item, owner) : null;
     throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}`);
   }

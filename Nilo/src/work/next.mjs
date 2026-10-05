@@ -6,7 +6,8 @@ import { getWorkItem, listWorkItems } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { flashStep, flashWritable, openFlashes } from "#work/flash";
 import { listClaims } from "#work/claims";
-import { AFTER_AUDITOR_PASS, passReceiptFor, readHistory } from "#work/history";
+import { passReceiptFor, readHistory } from "#work/history";
+import { CERTIFYING_STATUSES } from "#work/unit-states";
 import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
 import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, harnessFaultRounds, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
@@ -1241,7 +1242,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     const execution = await executionWindow(root, target.id);
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
     if (qualityGap) blockers.push(qualityGap.blocker);
-    const certification = [...AFTER_AUDITOR_PASS, "AWAITING_AUDIT"].includes(target.status) ? await certificationFor(root, target, run, history) : null;
+    const certification = CERTIFYING_STATUSES.includes(target.status) ? await certificationFor(root, target, run, history) : null;
     const targetInitiative = (await getWorkItem(root, target.id)).initiative_id;
     const position = await unitPosition(root, targetInitiative, target.id);
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
