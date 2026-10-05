@@ -8,7 +8,7 @@ import { listWorkItems } from "#work/work-items";
 import { archivedUnitLocations } from "#work/unit-storage";
 import { CURRENT_PRIORITY, TREE_STATUSES, UNIT_STATUSES } from "#work/unit-states";
 
-const CONSUMER_STATUS_SCHEMA_VERSION = "1.0.0";
+const CONSUMER_STATUS_SCHEMA_VERSION = "2.0.0";
 
 class ConsumerStatusError extends Error {
   constructor(code) { super(`${code}: ${CONSUMER_STATUS_MESSAGES[code]}`); this.name = "ConsumerStatusError"; this.code = code; }

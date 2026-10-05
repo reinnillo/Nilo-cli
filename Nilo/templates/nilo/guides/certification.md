@@ -1,33 +1,24 @@
-# Guía: auditar y certificar
+# Guía: auditar
 
-`close` exige un audit receipt PASS, y desde 5.12.0 lo genera el mismo comando que da el veredicto.
+El PASS del auditor lleva la unit a `DONE` en el mismo comando que da el veredicto: no hay recibo ni cierre aparte.
 
 1. `nilo claim --id UNIT --owner AGENT_ID --role auditor`. El `--owner` es tu `agent_id`. Si responde
-   `Conflicto con claim activo`, el claim es de otro rol: pide que lo suelten; no lo fuerces.
+   `Conflicto con claim activo`, el claim es de otro rol: pide que lo suelten; no lo fuerces. Quien entregó parte
+   del candidato no lo audita (`AUDITOR-NOT-INDEPENDENT`).
 2. `nilo code:run:audit --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --check-results PATH`.
-   Con un runner aislado, la aceptación corre por el carril `unit-policy`. Con PASS, el mismo comando arma el
-   Quality Plan, lo ejecuta, firma el audit receipt y suelta tu claim. Un FAIL no certifica: suelta el claim.
-
-## Si `audit.certification` es `PENDING`
-
-Tu PASS se conserva y `nilo next` conduce lo que falta: **no sueltes el claim** hasta tener el recibo. Si vence,
-vuelve a reclamar con el mismo `agent_id`: la firma pendiente es tuya.
+   La aceptación corre por el carril de la unit, sin propuesta ni aprobación. Con PASS la unit queda en `DONE` y
+   tu claim se suelta solo. Un FAIL devuelve la unit al developer: suelta el claim con
+   `nilo release --id UNIT --claim-id UUID --owner AGENT_ID`.
 
 - Sin runner aislado, la aceptación no corre: `nilo tools:ensure runner --apply` instala Docker si falta y
   construye la imagen (guía `provisioning`). Sólo una unit cuyo contrato declara el carril de host
-  (`code_unit.acceptance.runner: host`, decisión del planner) corre fuera de él, y su recibo queda no aislado.
-- La aceptación y las validaciones corren sin propuesta ni aprobación: una prueba que necesita un servicio
-  (p. ej. PostgreSQL) lo levanta en su propio comando.
-- Certificación separada: `nilo quality:plan --id UNIT --base SHA` (el candidato commiteado),
-  `nilo quality:run --quality-plan PATH --role auditor --run-id ID --claim-id UUID --owner AGENT_ID` y
-  `nilo audit:create --id UNIT --auditor-agent AGENT_ID --verdict PASS --run-id ID --quality-plan PATH`.
-- Si el PASS deja findings `DIRECT-CANDIDATE` abiertos, el mismo auditor del PASS conserva o recupera su claim,
-  commitea el contenido ya auditado sin cambiarlo, y usa un Quality Plan READY y una Quality Run auditor PASS
-  del candidato corregido. Por cada finding: `nilo finding:resolve --id UNIT --finding-id ID --claim-id UUID
-  --owner AGENT_ID --quality-plan PATH --quality-run PATH --evidence PATH`, con evidencia nueva. Después emite
-  el recibo con `audit:create`. Un PASS no resuelve findings por sí solo; el mismo contenido commiteado no exige
-  otra entrega ni otra ronda. Repite la auditoría sólo si el contenido del candidato cambió desde el PASS.
-- Sólo con el recibo, `nilo release --id UNIT --claim-id UUID --owner AGENT_ID`.
+  (`code_unit.acceptance.runner: host`, decisión del planner) corre fuera de él.
+- Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta en su propio comando.
+- Un finding `DIRECT-CANDIDATE` abierto reprueba la entrega hasta resolverse. Corregido el candidato, se
+  resuelve con evidencia nueva y un retest auditor PASS del candidato commiteado:
+  `nilo quality:plan --id UNIT --base SHA`, `nilo quality:run --quality-plan PATH --role auditor --run-id ID
+  --claim-id UUID --owner AGENT_ID` y `nilo finding:resolve --id UNIT --finding-id ID --claim-id UUID
+  --owner AGENT_ID --quality-plan PATH --quality-run PATH --evidence PATH`. Después repite la auditoría.
 
 ## Un bloque que se audita entero
 
@@ -43,10 +34,8 @@ Si la unit es de un bloque `audit: "block"`, no se audita sola (`code:run:audit`
    validan todos antes de ejecutar ninguna aceptación.
    - Si una unit reprueba, vuelve sólo ella a su developer con sus hallazgos. Las demás esperan, y la siguiente
      auditoría del bloque las vuelve a juzgar.
-   - Con todas en PASS, el comando commitea lo del bloque y lo certifica entero: un recibo por unit, sobre el
-     mismo commit.
-   - Si la certificación queda `PENDING`, repite el mismo comando sin `--check-results`: reintenta sin volver a
-     juzgar.
+   - Con todas en PASS, Nilo commitea lo del bloque y sus units quedan en `DONE`. Si el commit falla
+     (`BLOCK-COMMIT-FAILED`), no se registra nada: arregla la causa y repite el comando.
 
 ## El veredicto
 
@@ -58,6 +47,4 @@ Si la unit es de un bloque `audit: "block"`, no se audita sola (`code:run:audit`
   real los contradice, queda en `contradicted_declarations` y va en el FAIL.
 - Una deuda que ya tiene unit responsable no reprueba este candidato: el criterio va en PASS y la deuda en el
   hallazgo (`registered_follow_ups`).
-- Ejecuta siempre las validaciones `required`; una prueba fuera de ese conjunto exige justificación con causa,
-  evidencia, riesgo de omitirla y relación con el diff. Superar el presupuesto es señal de escalación, nunca
-  un motivo para aprobar. El presupuesto de rondas lo declara el run (`max_rounds`), no tú.
+- El presupuesto de rondas lo declara el run (`max_rounds`), no tú.

@@ -1,12 +1,10 @@
 import { mkdir } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { changedPaths, candidate, git, workingTreePaths } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
-import { emptyCandidateCertification } from "#work/certification";
-import { pinningReceipt } from "#work/history";
-import { CERTIFYING_STATUSES } from "#work/unit-states";
+import { DELIVERED_STATUSES } from "#work/unit-states";
 import { blockContaining } from "#work/blocks";
 import { unitLocations } from "#work/unit-storage";
 import { readHarnessConfig } from "#install/install";
@@ -311,7 +309,7 @@ export function validationEvidenceIdentity(context, validation) {
   const body = {
     // Las units que se certifican con su bloque (8.1.0) son un solo candidato: la
     // misma validación sobre el mismo commit es la misma evidencia para todas.
-    logical_candidate: context.certification_scope?.block ?? context.work_item_id,
+    logical_candidate: context.work_item_id,
     candidate_head: context.head ?? evidenceContext.head ?? null,
     execution_binding: evidenceContext.execution_binding ?? null,
     runner_fingerprint: evidenceContext.runner_fingerprint ?? null,
@@ -383,7 +381,7 @@ export class QualityPlanError extends Error {
  * Estados de una unit que ya entregó su trabajo a auditoría o la pasó: lo que
  * cambió está en el candidato con que se certifica el resto de su bloque.
  */
-const DELIVERED = new Set([...CERTIFYING_STATUSES, "DONE"]);
+const DELIVERED = new Set(DELIVERED_STATUSES);
 
 /**
  * La regresión del bloque (7.1.0).
@@ -415,8 +413,7 @@ async function blockRegression(root, initiativeId, item) {
   return { initiative_id: initiativeId, block: block.path, units, developing, closes_block: developing.length === 0 };
 }
 
-export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default",
-  certificationScope = null }) {
+export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
   const root = await resolveProject(project);
   // El repositorio de gobierno conserva estado y autoridad; el de diff es una
   // entrada explícita y no se deduce del write_set.
@@ -426,7 +423,6 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   let changes;
   try { changes = changedPaths(diffRoot, base, head); }
   catch (error) { throw new QualityPlanError("QUALITY-DIFF-PROJECT-INVALID", `QUALITY-DIFF-PROJECT-INVALID: ${diffRoot}: ${error.message}`); }
-  let emptyCandidate = null;
   if (!changes.length) {
     // El developer puede entregar con el árbol sin commitear (`code:run` lo
     // acepta), pero el plan mide `base..head`: sin commit no hay diff que medir.
@@ -436,11 +432,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
       throw new QualityPlanError("QUALITY-CANDIDATE-UNCOMMITTED", `No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
         + "Haz commit del candidato dentro del write-set de la unit y repite quality:plan.");
     }
-    // Una entrega vacía sólo se certifica si el PASS cerrado del code-run la
-    // identifica como tal. No se generaliza a cualquier base==head: sin esa
-    // evidencia seguiría siendo indistinguible de una base equivocada.
-    emptyCandidate = diffRoot === root ? await emptyCandidateCertification(root, id, { base, head }) : null;
-    if (!emptyCandidate?.ok) throw new QualityPlanError("QUALITY-NO-DIFF", `No hay diff entre ${base} y ${head}`);
+    throw new QualityPlanError("QUALITY-NO-DIFF", `No hay diff entre ${base} y ${head}`);
   }
   const workspaceGraph = await buildWorkspaceGraph(diffRoot);
   const classified = changes.map((change) => {
@@ -518,7 +510,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
         stop: validation.service.stop_command ? await resolveCwd(validation.service.stop_command) : null };
     }
   }
-  const identityContext = { work_item_id: id, ...(certificationScope ? { certification_scope: certificationScope } : {}), environment, fixture, environment_fingerprint: environmentFingerprint,
+  const identityContext = { work_item_id: id, environment, fixture, environment_fingerprint: environmentFingerprint,
     head: candidateHead, platform: `${process.platform}-${process.arch}`, node: process.version };
   for (const validation of selected) {
     const identity = validationEvidenceIdentity(identityContext, validation);
@@ -569,7 +561,6 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     base_sha: candidate(diffRoot, base).commit_sha, head: candidateHead,
     diff_project: { root: diffRoot, governance_root: root, base_sha: candidate(diffRoot, base).commit_sha, head: candidateHead }, risk: effectiveRisk,
     declared_risk: item.risk, derived_risk: derivedRisk, effective_risk: effectiveRisk,
-    ...(emptyCandidate ? { candidate_mode: "verified-empty-code-run", empty_candidate: { run_id: emptyCandidate.run_id, auditor_agent: emptyCandidate.agent_id } } : {}),
     changed_files: classified.map(({ status, path }) => ({ status, path })),
     affected_packages: affectedPackages, affected_workspaces: affectedWorkspaces, workspace_graph: workspaceGraph,
     validation_surface: validationSurface, impact_map: classified,
@@ -582,7 +573,6 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     ...(regression ? { block_regression: { block: regression.block, units: regression.units, closes_block: regression.closes_block } } : {}),
     ...(deferredCategories.length ? { deferred_categories: deferredCategories } : {}),
     // Sólo al certificar un bloque entero: el plan de una unit por su cuenta conserva sus bytes.
-    ...(certificationScope ? { certification_scope: certificationScope } : {}),
     remediation: ready ? null : remediationFor({
       workItemId: id, missingCategories, reasons: categoryReasons, classified, effectiveRisk,
       declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),
@@ -600,17 +590,6 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   };
   const plan = { ...body, plan_sha256: sha256(body) };
   const path = qualityPlanPath(root, id);
-  // Un recibo PASS fija los bytes de este fichero (#55). Para el mismo
-  // candidato y la misma base, el plan fijado es la respuesta; otra base
-  // sería otro plan y dejaría el recibo sin valor. Otro candidato ya lo invalidó.
-  const pinnedBy = await pinningReceipt(root, id, relative(root, path).replaceAll("\\", "/"));
-  const pinned = pinnedBy ? await readJson(path) : null;
-  if (pinned && sha256(pinned.head) === sha256(candidateHead)) {
-    if (pinned.base_sha === body.base_sha) return { path, plan: pinned, pinned_by: pinnedBy };
-    throw new QualityPlanError("QUALITY-PLAN-PINNED", `QUALITY-PLAN-PINNED: el Quality Plan de ${id} (base ${pinned.base_sha}) ya lo fija el audit receipt PASS ${pinnedBy} `
-      + `para este candidato; reescribirlo con la base ${body.base_sha} invalidaría la certificación. No se escribió nada. `
-      + `Si la unit está lista para cerrar: nilo close:prepare --id ${id} --claim-id UUID --owner OWNER --audit-receipt ${pinnedBy}`);
-  }
   await mkdir(dirname(path), { recursive: true });
   await writeJsonAtomic(path, plan);
   return { path, plan };

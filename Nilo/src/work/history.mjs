@@ -6,11 +6,15 @@ import { withLock } from "#core/lock";
 import { getWorkItem, newRunId, updateWorkItem } from "#work/work-items";
 import { runtimeTiming } from "#runtime/telemetry";
 import { ROLE_IDS } from "#agents/roles";
-import { requiresCertification } from "#work/certification-scope";
 import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
 import { unitDirectory, unitFile } from "#work/unit-ref";
-import { AFTER_AUDITOR_PASS, isAssignedGeneralAuditor, recordRule } from "#work/unit-states";
+import { isAssignedGeneralAuditor, recordRule, requiresAudit } from "#work/unit-states";
+import { handOffDoneClaim } from "#work/claims";
+import { completeUnitDelegations } from "#agents/agents";
+import { generateCurrent } from "#work/handoff";
+import { openDirectFindings } from "#governance/findings";
+import { requiredRoleStatus } from "#agents/role-requirements";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -20,32 +24,22 @@ function destination(item, role, outcome, counters) {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
     // Una code unit produce un candidato auditable aunque llegue por la ruta
-    // genérica `history:record` y no por `code:run`. Sin esta condición, una
-    // code unit low/medium saltaba al orquestador, mientras close exigía el
-    // recibo de auditoría que ya no tenía ventana legal para crear.
-    return requiresCertification(item) ? "AWAITING_AUDIT" : "AWAITING_ORCHESTRATOR";
+    // genérica `history:record` y no por `code:run`: pasa por el auditor.
+    return requiresAudit(item) ? "AWAITING_AUDIT" : "DONE";
   }
-  // architect entrega una propuesta, no un candidato: vuelve al orchestrator
-  // para que el propietario decida, nunca a auditoría.
-  if (role === "planner" || role === "architect") {
+  // Una propuesta, un plan o una skill no son un candidato: no hay nada que auditar.
+  if (role === "planner" || role === "architect" || role === "skill-curator") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
-    return "AWAITING_ORCHESTRATOR";
-  }
-  if (role === "skill-curator") {
-    if (outcome === "BLOCKED") return "BLOCKED";
-    if (outcome !== "COMPLETED") throw new Error("skill-curator solo puede devolver COMPLETED o BLOCKED");
-    return "AWAITING_ORCHESTRATOR";
+    return "DONE";
   }
   if (role === "auditor") {
-    // En una unit general el auditor puede ser el ejecutor asignado, no el
-    // certificador de un candidato. `next` le prescribe COMPLETED como a los
-    // demás roles asignados; exigir PASS aquí no dejaba salida desde IN_PROGRESS.
-    if (outcome === "COMPLETED" && isAssignedGeneralAuditor(item)) return "AWAITING_ORCHESTRATOR";
-    if (outcome === "PASS") {
-      const [retest, closing] = AFTER_AUDITOR_PASS;
-      return item.risk === "l5" && item.security?.phase === "mitigation-retest" ? retest : closing;
-    }
+    // En una unit general el auditor puede ser el ejecutor asignado, no el juez
+    // de un candidato. `next` le prescribe COMPLETED como a los demás roles
+    // asignados; exigir PASS aquí no dejaba salida desde IN_PROGRESS.
+    if (outcome === "COMPLETED" && isAssignedGeneralAuditor(item)) return "DONE";
+    // El PASS cierra la unit, salvo la L5 mitigation-retest, que antes espera su retest.
+    if (outcome === "PASS") return item.risk === "l5" && item.security?.phase === "mitigation-retest" ? "AWAITING_SECURITY_RETEST" : "DONE";
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome === "FAIL") return counters.cycles >= 2 ? "BLOCKED" : "READY";
     throw new Error("auditor solo puede devolver PASS, FAIL o BLOCKED");
@@ -60,12 +54,12 @@ function destination(item, role, outcome, counters) {
   if (role === "security-adversary") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error("security-adversary sólo puede devolver COMPLETED o BLOCKED");
-    return "AWAITING_ORCHESTRATOR";
+    return "DONE";
   }
   if (role === "orchestrator") {
     if (outcome === "PASS") return "DONE";
     if (outcome === "BLOCKED") return "BLOCKED";
-    throw new Error("orchestrator cierra con PASS o BLOCKED");
+    throw new Error("orchestrator sólo registra PASS o BLOCKED");
   }
   return outcome === "BLOCKED" ? "BLOCKED" : "AWAITING_AUDIT";
 }
@@ -92,21 +86,33 @@ function runOwnedTransition(run, item, role, outcome, to) {
   const dictated = run ? runContradiction(run.state, item.status, to) : null;
   if (!dictated) return null;
   const command = RUN_COMMAND[role];
-  const certification = role === "auditor" ? " La certificación separada (quality:plan, quality:run y audit:create) es para "
-    + "después del PASS de code:run:audit, cuando su certificación queda PENDING." : "";
   return new Error(`RUN-OWNS-UNIT-TRANSITION: ${item.id} tiene abierto el run ${run.run_id} en ${run.state}, y mientras siga `
     + `abierto la fase de la unit la decide él. ${role} ${outcome} la llevaría de ${item.status} a ${to} y el run la devolvería `
-    + `a ${dictated}. No se escribió nada. ${command ? `Registra el resultado con nilo ${command} --id ${item.id}.` : "Consulta nilo next."}`
-    + certification);
+    + `a ${dictated}. No se escribió nada. ${command ? `Registra el resultado con nilo ${command} --id ${item.id}.` : "Consulta nilo next."}`);
 }
 
-/** Lo que `recordHistory` rechazaría por el run, antes de escribir otra cosa (el recibo de `audit:create`). */
-export async function assertRunAllowsOutcome(root, item, role, outcome) {
-  const run = await unitCodeRun(root, item.id);
-  if (!run) return;
-  const counters = (await readHistory(root, item.id))?.counters ?? { cycles: 0, escalations: 0 };
-  const error = runOwnedTransition(run, item, role, outcome, destination(item, role, outcome, counterAfter(counters, role, outcome)));
-  if (error) throw error;
+/**
+ * Lo que impide que una unit llegue a DONE, como mensajes con su código. Hasta
+ * 8.1.0 lo comprobaba `close`, sólo en su vía; ahora vale para toda vía a DONE
+ * porque la comprueba quien escribe la transición:
+ *
+ *   - un hallazgo DIRECT-CANDIDATE abierto: el defecto sigue en la entrega;
+ *   - un rol obligatorio que no participó (el security-adversary de una l5),
+ *     contando el evento que se va a registrar (`role`).
+ */
+export async function finishBlockers(root, item, history, role) {
+  const blockers = [];
+  const open = await openDirectFindings(root, item.id);
+  if (open.length) {
+    blockers.push(`DONE-OPEN-FINDING: ${item.id} tiene abierto ${open.join(", ")} (DIRECT-CANDIDATE): resuélvelo antes de cerrar `
+      + `la unit (nilo finding:resolve --id ${item.id} --finding-id ID).`);
+  }
+  const roles = requiredRoleStatus(item, { ...history, events: [...(history?.events ?? []), { role }] }, await unitCodeRun(root, item.id));
+  const missing = roles.filter((entry) => entry.status === "REQUIRED");
+  if (missing.length) {
+    blockers.push(`DONE-REQUIRED-ROLE-MISSING: ${item.id} no llega a DONE sin ${missing.map((entry) => `${entry.role} (${entry.reason})`).join(", ")}.`);
+  }
+  return blockers;
 }
 
 function ownClaim(agentId, role) {
@@ -115,7 +121,7 @@ function ownClaim(agentId, role) {
   };
 }
 
-/** El escritor genérico (`history:record`, `audit:create`, `close`): no mueve una unit que su run abierto gobierna. */
+/** El escritor genérico (`history:record`): no mueve una unit que su run abierto gobierna. */
 export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, reason = "", evidence = [], tokens = null, cost = null }) {
   return appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason, evidence, tokens, cost,
     authorize: ownClaim(agentId, role), outsideRun: true });
@@ -156,7 +162,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
   if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw new Error("evidence debe ser una lista de textos");
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  const recorded = await withLock(paths.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
     const historyPath = unitFile(paths.workHistoryEvents, id);
     const legacyHistoryPath = unitFile(paths.history, id);
@@ -179,6 +185,10 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     const to = destination(item, role, outcome, counters);
     const owned = outsideRun ? runOwnedTransition(await unitCodeRun(root, id), item, role, outcome, to) : null;
     if (owned) throw owned;
+    if (to === "DONE") {
+      const blockers = await finishBlockers(root, item, history, role);
+      if (blockers.length) throw new Error(`${blockers.join(" ")} No se escribió nada.`);
+    }
     await mkdir(paths.workHistoryEvents, { recursive: true });
     const timing = runtimeTiming(claim.acquired_at);
     const operationType = role === "auditor" ? "auditor_analysis"
@@ -206,9 +216,17 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     const next = { ...history, counters, events: [...history.events, event] };
     await writeJsonAtomic(historyPath, next);
     await updateWorkItem(root, id, { status: to });
+    // Llegar a DONE termina el trabajo de la unit por cualquier vía: el claim de
+    // quien la cerró deja de tener objeto. Antes lo hacía `close`, aparte.
+    if (to === "DONE") await handOffDoneClaim(paths, id);
     const archive = to === "DONE" ? await archiveDoneWork({ project: root }) : null;
     return { duplicate: false, event, history: next, archive };
   });
+  if (recorded.event?.to === "DONE" && !recorded.duplicate) {
+    await completeUnitDelegations({ project: root, id, evidence: [`history ${recorded.event.event_id}`] });
+    await generateCurrent(root);
+  }
+  return recorded;
 }
 
 /**

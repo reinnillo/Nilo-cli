@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { planMatchesHead, qualityPlanPath, replanCommand } from "#quality/plan-identity";
-import { independentAuditor } from "#work/certification";
+import { independentAuditor } from "#work/candidate";
 
 /**
  * `quality:waive` (#57, S2 de 8.0.0): la única vía para que una categoría

@@ -354,15 +354,12 @@ test("el claim de un rol delegado lo toma el subagente: next delega primero y de
   assert.match((await nextAction({ project: data.root })).next.command, /^nilo code:run:develop --id UNIT-NEXT --agent-id dev-61 /);
 });
 
-test("el claim del orchestrator y un rol sin asignar no pasan por delegation:add (#61)", async (t) => {
+test("un rol sin asignar no pasa por delegation:add y uno asignado sí (#61)", async (t) => {
   const data = await fixture("claim-propio"); t.after(data.cleanup);
   const general = (await nextAction({ project: data.root })).next;
   assert.equal(general.command, "nilo claim --id UNIT-NEXT --owner OWNER --role ROLE");
   const architect = await fixture("claim-architect", { assignedRole: "architect" }); t.after(architect.cleanup);
   assert.match((await nextAction({ project: architect.root })).next.command, /^nilo delegation:add .*--role architect /);
-  await updateWorkItem(data.root, "UNIT-NEXT", { status: "AWAITING_ORCHESTRATOR" });
-  const cierre = (await nextAction({ project: data.root })).next;
-  assert.match(cierre.command, /^nilo claim --id UNIT-NEXT --owner OWNER --role orchestrator/);
 });
 
 test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar nada", () => {

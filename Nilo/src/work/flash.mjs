@@ -405,7 +405,6 @@ export async function auditFlash({ project = ".", id, agentId, verdict, notes } 
   return withLock(harnessPaths(root).locks, "control", async () => {
     const fresh = await readFlash(root, id);
     if (verdict === "PASS") {
-      if (fresh.review_unit) await updateWorkItem(root, fresh.review_unit, { status: "AWAITING_ORCHESTRATOR" });
       return save(root, { ...fresh, status: "APPROVED", audits: [...fresh.audits, audit] });
     }
     return save(root, { ...fresh, status: "CODING", audits: [...fresh.audits, audit],

@@ -1,8 +1,8 @@
 import { readHistory, recordHistory } from "#work/history";
 import { getWorkItem } from "#work/work-items";
 import { resolveProject } from "#core/paths";
-import { producedCandidate, readUnitCodeRun } from "#work/certification";
-import { AUDITED_RISKS, requiresCertification } from "#work/certification-scope";
+import { producedCandidate, readUnitCodeRun } from "#work/candidate";
+import { AUDITED_RISKS } from "#work/unit-states";
 
 /**
  * Roles que una unit obliga a hacer participar, derivados de lo que la unit ya
@@ -22,27 +22,22 @@ import { AUDITED_RISKS, requiresCertification } from "#work/certification-scope"
  * El orquestador puede anadir roles; no puede quitar los derivados.
  */
 
-export { requiresCertification };
-
 /**
- * `history:record` con la regla de certificación delante (C3, 5.12.0).
+ * `history:record` con la regla del ciclo de código delante (C3, 5.12.0).
  *
- * Un PASS del auditor registrado a mano sobre una unit que exige recibo la
- * llevaba a AWAITING_ORCHESTRATOR sin audit receipt: `close:prepare` lo exige y
- * nadie podía firmarlo, porque ese PASS no deja huella del candidato para la
- * ventana de certificación. Se rechaza antes de escribir y se remite a
- * `audit:create`, que registra el mismo PASS junto con su recibo. `audit:create`
- * y `code:run:audit` siguen escribiendo su evento por su propia vía.
+ * Un PASS del auditor registrado a mano sobre una unit de código la cerraría sin
+ * que nadie ejecutara su aceptación. Se rechaza antes de escribir y se remite a
+ * `code:run:audit`, que la ejecuta y registra el mismo PASS. En una unit general
+ * de riesgo alto, el PASS del auditor se registra aquí y la cierra.
  */
 export async function recordRoleOutcome(options) {
   if (options.role === "auditor" && options.outcome === "PASS") {
     const root = await resolveProject(options.project ?? ".");
     const { item } = await getWorkItem(root, options.id);
-    if (requiresCertification(item)) {
-      throw new Error(`HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: ${options.id} exige audit receipt para cerrar (${item.kind === "code" ? "kind=code" : `riesgo ${item.risk}`}), `
-        + "y un PASS registrado con history:record no deja firmarlo. No se escribió nada: registra el PASS con su recibo mediante "
-        + `nilo audit:create --id ${options.id} --auditor-agent ${options.agentId ?? "AGENT_ID"} --verdict PASS --run-id ID --quality-plan PATH`
-        + (item.kind === "code" ? ", o con nilo code:run:audit si la unit tiene ciclo de código" : ""));
+    if (item.kind === "code") {
+      throw new Error(`HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: ${options.id} es kind=code y su PASS lo da la auditoría que ejecuta `
+        + `su aceptación. No se escribió nada: nilo code:run:audit --id ${options.id} --agent-id ${options.agentId ?? "AGENT_ID"} `
+        + "--claim-id UUID --delegation-id UUID --check-results PATH");
     }
   }
   return recordHistory(options);
@@ -66,10 +61,10 @@ export function requiredRolesFor(item) {
   const required = new Map();
   const add = (role, reason) => { if (!required.has(role)) required.set(role, reason); };
 
-  if (AUDITED_RISKS.has(item?.risk)) add("auditor", `riesgo ${item.risk} exige certificacion independiente`);
-  // `close` exige el audit receipt a todo kind=code sea cual sea su riesgo: sin
+  if (AUDITED_RISKS.has(item?.risk)) add("auditor", `riesgo ${item.risk} exige auditoria independiente`);
+  // Todo kind=code pasa por el auditor sea cual sea su riesgo: sin
   // derivarlo aqui, `next` mostraba `required_roles: []` durante todo el ciclo.
-  else if (item?.kind === "code") add("auditor", "kind=code exige certificacion independiente (audit receipt) para cerrar");
+  else if (item?.kind === "code") add("auditor", "kind=code exige auditoria independiente de su aceptacion");
   // security-adversary queda fuera del desarrollo diario por decision explicita:
   // se usa en pruebas aisladas. L5 es precisamente ese caso deliberado, y ahi la
   // superficie de seguridad del write-set lo confirma en vez de inventarlo.
@@ -92,7 +87,7 @@ const TERMINAL = new Set(["DONE", "BLOCKED"]);
  * Un rol derivado se satisface cuando participo de verdad: dejo un evento en el
  * historial de la unit. Declararlo en la delegacion no basta, igual que salir con
  * `exit_code: 0` no demuestra cobertura. Si hay candidato lo decide
- * `producedCandidate` (`#work/certification`).
+ * `producedCandidate` (`#work/candidate`).
  *
  * Estado de cada rol obligatorio, que es lo unico que responde la pregunta que
  * de verdad se hace quien planifica: "¿tengo que llevar esto a AWAITING_AUDIT?".
@@ -141,10 +136,8 @@ export async function verifyRequiredRoles(root, id, item) {
   const history = await readHistory(root, id);
   const run = await readUnitCodeRun(root, id);
   const required = requiredRoleStatus(item, history, run);
-  // Solo `REQUIRED` bloquea. `CONDITIONAL` es la salida del punto muerto que
-  // dejaba sin ruta hacia DONE a las units de `planner` y `architect`: entregan a
-  // AWAITING_ORCHESTRATOR, el auditor solo reclama desde AWAITING_AUDIT, y
-  // `createAuditReceipt` exige ademas un evento de developer que no existe.
+  // Solo `REQUIRED` bloquea. `CONDITIONAL` es la salida de las units de `planner`
+  // y `architect`: entregan una propuesta, no un candidato, y no hay nada que auditar.
   const missing = required.filter((entry) => entry.status === "REQUIRED");
   return { ok: !missing.length, required, missing, produced_candidate: producedCandidate(history, run) };
 }

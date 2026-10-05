@@ -8,7 +8,7 @@ import { unitDirectory, unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { requireApprover } from "#governance/owner-profile";
 import { evidenceAttestations, recordEvidenceAttestation } from "#governance/evidence-attestation";
-import { certifyingAuditor, independentAuditor } from "#work/certification";
+import { auditorIndependence, independentAuditor } from "#work/candidate";
 
 const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
@@ -303,7 +303,7 @@ export async function resolveFinding({
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
-    const admission = await certifyingAuditor(root, item, owner);
+    const admission = await auditorIndependence(root, item, owner);
     if (!admission.ok) throw new Error(`${admission.code}: ${admission.detail}`);
     const claimPath = unitFile(harness.claims, id);
     if (!(await exists(claimPath))) throw new Error("finding:resolve requiere claim activo del auditor");
@@ -432,6 +432,13 @@ export async function listFindings(project = ".", id) {
     findings.push({ path: safeRelativePath(path.slice(root.length + 1)), finding: await readJson(path) });
   }
   return findings;
+}
+
+/** Los hallazgos DIRECT-CANDIDATE de la unit que siguen abiertos, por id. */
+export async function openDirectFindings(project, id) {
+  return (await listFindings(project, id).catch(() => []))
+    .filter(({ finding }) => finding?.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "OPEN")
+    .map(({ finding }) => finding.body.finding_id);
 }
 
 export async function verifyFindings(project = ".", id, { allowOpenDirect = false, head = "HEAD" } = {}) {

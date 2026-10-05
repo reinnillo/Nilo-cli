@@ -10,7 +10,6 @@ import { unregisteredInitiatives } from "#work/unit-storage";
 import { currentHumanGate, renderHandoff } from "#work/handoff";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
 import { verifyFindings } from "#governance/findings";
-import { verifySessionReceipts } from "#governance/receipts";
 import { agentRuntimeDoctor } from "#agents/agents";
 import { storageDoctor } from "#runtime/storage";
 import { skillDoctor } from "#agents/capabilities";
@@ -150,11 +149,6 @@ export async function validateProject(project = ".", { scope = "global-health" }
       check(Date.parse(claim.expires_at) > Date.now(), "claim-expiry", planning ? `planning:${claim.planning_context}` : claim.work_item_id, errors);
     }
   } catch (error) { errors.push(`claims: ${error.message}`); }
-
-  try {
-    const receipts = await verifySessionReceipts(root);
-    errors.push(...receipts.errors.map((error) => `receipt-schema: ${error}`));
-  } catch (error) { errors.push(`receipt-schema: ${error.message}`); }
 
   try {
     const agents = await agentRuntimeDoctor(root);

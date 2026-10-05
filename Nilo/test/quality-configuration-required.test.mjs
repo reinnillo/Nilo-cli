@@ -291,8 +291,8 @@ test("next conduce el hueco de calidad: architect, registro y vuelta a READY, si
   await proponer(root, { status: "DISPATCHED" });
   assert.match((await paso()).next.command, /^nilo delegation:complete --delegation-id arch-DISPATCHED/);
 
-  // Como en #39: la entrega volvió al orchestrator y el plan no es ejecutable.
-  await updateWorkItem(root, "WORK-AUTH", { status: "AWAITING_ORCHESTRATOR" });
+  // Como en #39: la entrega espera auditoría y el plan no es ejecutable; el hueco va antes que la auditoría.
+  await updateWorkItem(root, "WORK-AUTH", { status: "AWAITING_AUDIT" });
   await proponer(root);
   actual = await paso();
   assert.match(actual.next.command, /^nilo quality:validation:add --id e2e-1 --category e2e .*--apply$/);
@@ -308,7 +308,8 @@ test("next conduce el hueco de calidad: architect, registro y vuelta a READY, si
   assert.equal(plan.status, "READY");
   actual = await paso();
   assert.equal(actual.blockers.some((entry) => entry.code === "QUALITY-VALIDATION-REQUIRED"), false);
-  assert.doesNotMatch(actual.next.command, /quality:validation:add|delegation:add|await:owner/);
+  assert.doesNotMatch(actual.next.command, /quality:validation:add|--role architect|await:owner/);
+  assert.match(actual.next.command, /^nilo delegation:add .*--id WORK-AUTH --role auditor /, "sin hueco, sigue la auditoría que esperaba");
 });
 
 test("next ignora un plan CONFIGURATION_REQUIRED de otro head o de otra unit", async (t) => {

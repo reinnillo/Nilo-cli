@@ -22,8 +22,8 @@ import { endRunForAmendment, readCodeRun } from "#execution/code-run";
  * constancia y la auditoría independiente del ciclo nuevo.
  */
 
-/** Tras el PASS del run el contrato vigente ya está certificado: cambiarlo no lo descertifica. */
-const CERTIFIED = new Set(["AWAITING_ORCHESTRATOR", "AWAITING_SECURITY_RETEST", "DONE"]);
+/** Tras el PASS del run el contrato vigente ya está aprobado: cambiarlo no lo desaprueba. */
+const APPROVED = new Set(["AWAITING_SECURITY_RETEST", "DONE"]);
 const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
 /** Quienes pueden tener la unit mientras se enmienda: ninguna ronda suya se audita contra el contrato. */
 const MAY_HOLD_CLAIM = new Set(["orchestrator", "planner"]);
@@ -49,9 +49,9 @@ export async function amendWorkContract({ project = ".", id, contract, reason, a
   assertString(reason, "reason", { min: 12 });
   const { item } = await getWorkItem(root, id);
   const run = item.kind === "code" ? await runOf(root, id) : null;
-  if (CERTIFIED.has(item.status) || run?.state === "COMPLETED") {
+  if (APPROVED.has(item.status) || run?.state === "COMPLETED") {
     throw new Error(`CONTRACT-AMEND-CERTIFIED: ${id} está en ${item.status}${run ? ` con el run en ${run.state}` : ""}; `
-      + "el contrato vigente ya pasó su auditoría y enmendarlo no cambia lo que se certificó. Lo que falte va en otra unit");
+      + "el contrato vigente ya pasó su auditoría y enmendarlo no cambia lo que se aprobó. Lo que falte va en otra unit");
   }
   const claim = await liveClaimOf(root, id);
   if (claim && !MAY_HOLD_CLAIM.has(claim.role)) {

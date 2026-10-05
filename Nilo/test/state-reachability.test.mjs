@@ -14,8 +14,8 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { sendFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
-import { ACTORS, DIAGNOSIS, DISCOVERY_L5, RETEST_L5, UNIT, auditar, certificar, claimHeredado, claimVivo, completadoPorDebugger,
-  completadoPorInfraestructura, delegar, ejecutar, entregar, escalarRepetido, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
+import { ACTORS, DIAGNOSIS, DISCOVERY_L5, RETEST_L5, UNIT, auditar, claimHeredado, claimVivo, delegar, ejecutar, entregar,
+  escalarRepetido, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
 
 /**
  * Alcanzabilidad: ningún estado puede quedarse sin quién lo continúe.
@@ -35,11 +35,12 @@ async function fixture(name) {
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Reachability" }));
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: "UNIT-ALCANCE", goal: "Unit de prueba de alcanzabilidad",
-    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+    risk: "high", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   // Una unit no aparece en AWAITING_AUDIT por generación espontánea: llega ahí
   // porque alguien entregó algo que auditar, y el auditor se admite contra ese
   // evento, no contra el estado. Reproducir esa entrega es parte de la premisa;
   // forzar el estado sin ella probaría una situación que el flujo no produce.
+  // El riesgo high exige auditoría: con uno que no la exige la entrega cerraría la unit.
   const entrega = await claimWorkItem({ project: root, id: "UNIT-ALCANCE", owner: "dev-inicial", role: "developer", ttlSeconds: 60 });
   await recordHistory({ project: root, id: "UNIT-ALCANCE", role: "developer", outcome: "COMPLETED",
     runId: "entrega-inicial", agentId: "dev-inicial", evidence: ["entrega que da algo que auditar"] });
@@ -118,8 +119,7 @@ test("el estado en que escala el ciclo lo continúa el debugger, no quien acaba 
  * Alcanzabilidad hasta DONE: que alguien pueda reclamar no basta.
  *
  * #35, #36, #38, #40 y #41 dejaron units que algún rol podía reclamar y que, sin
- * embargo, no tenían ningún camino a DONE: el callejón aparecía al fallar
- * `close:prepare`. Aquí cada combinación se recorre ejecutando sólo lo que dice
+ * embargo, no tenían ningún camino a DONE. Aquí cada combinación se recorre ejecutando sólo lo que dice
  * `next`, como haría un agente sin memoria. El conductor pone lo que un agente
  * aporta —contenido, delegaciones, un runner aislado de prueba— y nada más: si
  * `next` manda un comando que falla, o no sabe qué hacer, la combinación falla
@@ -136,7 +136,7 @@ async function firma(root, item, payload) {
     payload.next.command.replace(/\.Nilo\/\S+/g, "PATH")]);
 }
 
-/** Destino ya demostrado desde cada estado: ahorra repetir la certificación en cada combinación. */
+/** Destino ya demostrado desde cada estado: ahorra repetir el ciclo en cada combinación. */
 const DEMOSTRADO = new Map();
 
 /** Sigue `next` hasta DONE, una decisión del propietario o un callejón declarado. */
@@ -170,7 +170,7 @@ async function seguirNext(root, label, maxSteps = 40) {
 
 /**
  * Estado del run y evento terminal × clase de recuperación × claim (vivo,
- * vencido, ausente, de otro rol) × recibo × riesgo que exige recibo o no.
+ * vencido, ausente, de otro rol) × riesgo que exige auditoría o no.
  * Cada combinación declara a dónde tiene que llegar siguiendo sólo a `next`.
  */
 const COMBINACIONES = [
@@ -180,25 +180,16 @@ const COMBINACIONES = [
   ["code AUDITING sin claim", "DONE", async (root) => { await entregar(root); await soltar(root); }],
   ["code AUDITING con claim de auditor vencido", "DONE", async (root) => { await entregar(root); await reclamar(root, "auditor"); await vencer(root); }],
   ["code DEVELOPING tras un FAIL con claim de auditor vivo", "DONE", async (root) => { await entregar(root); await auditar(root, { result: "FAIL" }); }],
-  ["code COMPLETED/audit-pass con claim de auditor vivo y sin recibo", "DONE", async (root) => { await entregar(root); await auditar(root); }],
-  ["code COMPLETED/audit-pass con claim de auditor vencido y sin recibo (#40)", "DONE", async (root) => { await entregar(root); await auditar(root); await vencer(root); }],
-  ["code COMPLETED/audit-pass sin claim y sin recibo (#40)", "DONE", async (root) => { await entregar(root); await auditar(root); await soltar(root); }],
-  ["code COMPLETED/audit-pass con claim de orchestrator y sin recibo (#40)", "DONE", async (root) => { await entregar(root); await auditar(root); await reclamar(root, "orchestrator"); }],
-  ["code COMPLETED/audit-pass con recibo y claim de auditor vivo", "DONE", async (root) => { await entregar(root); await auditar(root); await certificar(root); }],
-  ["code COMPLETED/audit-pass con recibo y sin claim", "DONE", async (root) => { await entregar(root); await auditar(root); await certificar(root); await soltar(root); }],
-  ["code COMPLETED/audit-pass con el candidato cambiado después del PASS", "DONE", async (root) => {
-    await entregar(root); await auditar(root); await soltar(root);
-    const delivered = (await readCodeRun(root, UNIT)).rounds.at(-1).developer.diff.changed_paths[0];
-    await writeFile(join(root, delivered), "export const valor = 'otro candidato';\n", "utf8");
+  // El PASS del auditor cierra la unit en el acto: no queda estado intermedio que alguien tenga que continuar.
+  ["code COMPLETED/audit-pass: el PASS del auditor deja la unit en DONE", "DONE", async (root) => {
+    await entregar(root); await auditar(root);
+    assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", "el PASS del auditor no llevó la unit a DONE");
+    assert.equal(await claimVivo(root), null, "llegar a DONE no soltó el claim del auditor");
   }],
   ["code ESCALATED/REPEATED_FAILURE con claim de auditor vivo", "DONE", escalarRepetido],
   ["code ESCALATED/REPEATED_FAILURE sin claim", "DONE", async (root) => { await escalarRepetido(root); await soltar(root); }],
   ["code DEBUGGING/REPEATED_FAILURE con claim de debugger vivo", "DONE", async (root) => {
     await escalarRepetido(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT }); }],
-  ["code COMPLETED/debug-complete REPEATED_FAILURE sin claim y sin recibo (#41)", "DONE", completadoPorDebugger],
-  ["code COMPLETED/debug-complete REPEATED_FAILURE con claim de orchestrator vencido (#41)", "DONE", async (root) => {
-    await completadoPorDebugger(root); await reclamar(root, "orchestrator"); await vencer(root); }],
-  ["code COMPLETED/debug-complete INFRASTRUCTURE sin claim y sin recibo", "DONE", completadoPorInfraestructura],
   // T3 (8.0.0): la configuración que falta la aprovisiona Nilo, no la decide el propietario.
   ["code ESCALATED/INFRASTRUCTURE sin claim", "PROVISION", async (root) => {
     await entregar(root); await auditar(root, { result: "PASS", stderr: "ECONNREFUSED: runner no disponible" }); await soltar(root); }],
@@ -209,52 +200,38 @@ const COMBINACIONES = [
     await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
       delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "FAILED" });
   }],
-  ["general medium sin claim: no exige recibo", "DONE", async () => {}, { kind: "general", risk: "medium" }],
-  ["general high sin claim: exige recibo", "DONE", async () => {}, { kind: "general", risk: "high" }],
+  ["general medium sin claim: no exige auditoría", "DONE", async () => {}, { kind: "general", risk: "medium" }],
+  ["general high sin claim: exige auditoría", "DONE", async () => {}, { kind: "general", risk: "high" }],
   ["general high en AWAITING_AUDIT con claim de developer vivo", "DONE", async (root) => {
     await reclamar(root, "developer");
     await ejecutar(root, `nilo history:record --id ${UNIT} --role developer --outcome COMPLETED --agent-id ${ACTORS.developer}`);
   }, { kind: "general", risk: "high" }],
-  // C3: el PASS del auditor por history:record dejaba la unit sin recibo posible
-  // (NO-PATH-TO-DONE). Ahora se rechaza sin escribir y el ciclo sigue por audit:create.
-  ["general high en AWAITING_AUDIT tras rechazar el PASS del auditor por history:record", "DONE", async (root) => {
+  // C3: en una unit general el PASS del auditor se registra por history:record y la
+  // cierra; next lo pide así cuando el auditor tiene el claim vivo.
+  ["general high en AWAITING_AUDIT con claim de auditor vivo", "DONE", async (root) => {
     await reclamar(root, "developer");
     await ejecutar(root, `nilo history:record --id ${UNIT} --role developer --outcome COMPLETED --agent-id ${ACTORS.developer}`);
     await reclamar(root, "auditor");
-    await assert.rejects(ejecutar(root, `nilo history:record --id ${UNIT} --role auditor --outcome PASS --agent-id ${ACTORS.auditor}`),
-      /^Error: HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: .*nilo audit:create/);
-    assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT", "el rechazo no escribe nada");
   }, { kind: "general", risk: "high" }],
-  ["code AWAITING_AUDIT: el PASS del auditor por history:record también se rechaza", "DONE", async (root) => {
+  ["code AWAITING_AUDIT: el PASS del auditor por history:record se rechaza", "DONE", async (root) => {
     await entregar(root); await reclamar(root, "auditor");
     await assert.rejects(ejecutar(root, `nilo history:record --id ${UNIT} --role auditor --outcome PASS --agent-id ${ACTORS.auditor}`),
-      /HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: .*code:run:audit/);
+      /^Error: HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: .*nilo code:run:audit/);
+    assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT", "el rechazo no escribe nada");
   }],
   // #60: en una unit L5 mitigation-retest el PASS lleva a AWAITING_SECURITY_RETEST,
-  // no al orquestador, y el retest se registra después del PASS. La firma
-  // pendiente del PASS tiene que sobrevivir a los dos.
-  ["l5 mitigation-retest AWAITING_SECURITY_RETEST con claim de auditor vivo y sin recibo (#60)", "DONE",
+  // no a DONE, y el retest registrado después del PASS es el que la cierra.
+  ["l5 mitigation-retest AWAITING_SECURITY_RETEST con claim de auditor vivo (#60)", "DONE",
     async (root) => { await entregar(root); await auditar(root); }, RETEST_L5],
-  ["l5 mitigation-retest AWAITING_SECURITY_RETEST sin claim y sin recibo (#60)", "DONE",
+  ["l5 mitigation-retest AWAITING_SECURITY_RETEST sin claim (#60)", "DONE",
     async (root) => { await entregar(root); await auditar(root); await soltar(root); }, RETEST_L5],
-  ["l5 mitigation-retest con el retest en curso y sin recibo", "DONE",
+  ["l5 mitigation-retest con el retest en curso", "DONE",
     async (root) => { await entregar(root); await auditar(root); await reclamar(root, "security-adversary"); }, RETEST_L5],
-  ["l5 mitigation-retest AWAITING_ORCHESTRATOR con el retest registrado y sin recibo (#60)", "DONE", async (root) => {
-    await entregar(root); await auditar(root); await reclamar(root, "security-adversary");
-    await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
-    await soltar(root);
-  }, RETEST_L5],
-  ["l5 mitigation-retest AWAITING_SECURITY_RETEST con recibo y sin claim", "DONE",
-    async (root) => { await entregar(root); await auditar(root); await certificar(root); await soltar(root); }, RETEST_L5],
   // #62: el descubrimiento no entrega candidato, así que no hay auditoría que esperar.
-  ["l5 discovery general sólo con security-adversary: se cierra sin recibo (#62)", "DONE", async () => {}, DISCOVERY_L5],
-  // El estado del issue, escrito por la regla anterior: AWAITING_AUDIT sin candidato.
-  ["l5 discovery general atascada en AWAITING_AUDIT sin candidato (#62)", "DONE", async (root) => {
-    await reclamar(root, "security-adversary");
-    await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
-    await soltar(root);
-    await updateWorkItem(root, UNIT, { status: "AWAITING_AUDIT" });
-  }, DISCOVERY_L5],
+  // El estado que escribía la regla anterior a 5.20.1 (AWAITING_AUDIT sin
+  // candidato) es un dato heredado: lo lleva a DONE la migración de 9.0.0 (G1),
+  // no una reconciliación en tiempo de ejecución.
+  ["l5 discovery general sólo con security-adversary: se cierra sin auditoría (#62)", "DONE", async () => {}, DISCOVERY_L5],
 ];
 
 // En orden: la primera combinación recorre el ciclo entero y deja demostrados
@@ -281,13 +258,14 @@ test("mientras el security-adversary hace el retest, ningún otro claim salta la
   const root = await proyecto(parent, "retest", RETEST_L5);
   await entregar(root); await auditar(root); await reclamar(root, "security-adversary");
   // El run ya está COMPLETED: si el claim del retest borra la fase, reconciliar
-  // la unit con el run la manda a AWAITING_ORCHESTRATOR sin retest.
+  // la unit con el run la manda a DONE sin retest.
   for (const role of ["orchestrator", "auditor", "developer"]) {
     await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: `otro-${role}`, role, ttlSeconds: 60 }));
     assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_SECURITY_RETEST", `un claim de ${role} rechazado movió la unit`);
   }
   await ejecutar(root, `nilo history:record --id ${UNIT} --role security-adversary --outcome COMPLETED --agent-id ${ACTORS["security-adversary"]}`);
-  assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_ORCHESTRATOR");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE");
+  assert.equal(await claimVivo(root), null, "llegar a DONE no soltó el claim del retest");
 });
 
 test("un estado que ninguna regla reconoce publica NO-PATH-TO-DONE con el feedback listo, nunca un comando que falla", async (t) => {

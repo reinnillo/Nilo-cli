@@ -37,15 +37,12 @@ import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFla
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
-import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
-import { closeProject, prepareClose } from "#governance/close";
 import { acceptFindingLimitation, attestLostEvidence, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { isolateCandidate, listCandidateIsolations, releaseCandidateIsolation } from "#quality/candidate-isolation";
 import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, completeDelegation, createDelegation, listAgentSessions, listDelegations, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
@@ -199,7 +196,7 @@ Uso:
     que cubre, y toda unit suya escribe dentro (WORK-TREE-SCOPE). Topes: ${TREE_LIMITS.units_per_block} units por bloque, ${TREE_LIMITS.blocks_per_session} bloques por sesion,
     ${TREE_LIMITS.sessions_per_phase} sesiones por fase (WORK-TREE-LIMIT). Una unit general declara --assigned-role con un rol que su fase admita.
     Un bloque nuevo con --block-audit block se audita entero: un auditor juzga todas sus units, devuelve al developer
-    sólo la culpable y lo certifica y commitea junto (code:block:audit). Sólo agrupa units de código (WORK-TREE-BLOCK-AUDIT).
+    sólo la culpable y lo commitea junto (code:block:audit). Sólo agrupa units de código (WORK-TREE-BLOCK-AUDIT).
     Nilo numera los nodos nuevos y asigna la referencia de la
     unit (<initiative>/U-000); no hay --id. Omitir la ubicacion se rechaza con UNIT-PLACEMENT-REQUIRED. Una
     initiative nueva se nombra con un slug que dice que es (creacion-componente-btnSubmint).
@@ -285,8 +282,9 @@ Uso:
     con work:amend. No se le pregunta al propietario.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
     [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
-    Un PASS del auditor sobre una unit que exige audit receipt (kind=code o riesgo high/critical/l5) se
-    rechaza sin escribir con HISTORY-AUDITOR-PASS-REQUIRES-RECEIPT: va por audit:create o code:run:audit.
+    Un PASS del auditor sobre una unit kind=code se rechaza sin escribir con
+    HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: lo da code:run:audit, que ejecuta su aceptacion. Una entrega que
+    no exige auditoria, o el PASS del auditor, lleva la unit a DONE.
     Con el run de código de la unit abierto, un resultado que el run contradice se rechaza sin escribir
     con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:run:audit o code:run:debug.
   nilo history --id ID [--project PATH]
@@ -317,11 +315,6 @@ Uso:
     [--coverage-receipt PATH --coverage-requires CONTADOR=N] --apply
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
-  nilo candidate:isolate --head SHA [--project PATH] --apply
-    Crea un arbol de trabajo aislado sobre el commit candidato sin mover HEAD ni la rama.
-    Corre el resto del carril con --project sobre la ruta devuelta.
-  nilo candidate:list [--project PATH]
-  nilo candidate:release --head SHA [--project PATH] [--force] --apply
   nilo knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
   nilo knowledge:import --project PATH --source ABSOLUTE --label ID --scope ECOSYSTEM|PROJECT
   nilo knowledge:share --file PATH --title TEXT [--global] [--kind KIND] [--project PATH]
@@ -412,19 +405,13 @@ Uso:
   nilo finding:list --id ID [--project PATH]
   nilo finding:verify --id ID [--project PATH]
   nilo finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
-    Tras un PASS con certificación pendiente, lo usa el auditor de ese PASS con su claim vigente, retest auditor
-    PASS del candidato corregido y evidencia nueva. No requiere otra ronda si el contenido auditado sigue igual.
+    Lo usa un auditor independiente con su claim vivo de la unit: retest auditor PASS del candidato corregido
+    y evidencia nueva. Mientras un DIRECT-CANDIDATE siga abierto, la auditoría no da PASS y la unit no llega a DONE.
   nilo finding:accept-limitation --id ID --finding-id ID [--approved-by OWNER] --reason TEXT --evidence PATH --apply
   nilo security:authorize --id ID --authorized-by AGENT --objective TEXT --environment ID --target TARGET --rollback TEXT --expires-at ISO
     Una prueba activa actua sobre un entorno: exige que el propietario la haya autorizado en el Human-Gate
     de la initiative (pregunta authorization respondida Autorizar). Sin ella, Nilo la anade y espera; el resto sigue.
   nilo security:verify --security-authorization PATH [--id ID]
-  nilo audit:create --id ID --auditor-agent ID --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH [--evidence PATH]
-    Con el run de código abierto, el veredicto lo registra code:run:audit (RUN-OWNS-UNIT-TRANSITION);
-    tras su PASS, audit:create firma el recibo que quedó PENDING.
-  nilo audit:verify --audit-receipt PATH [--id ID] [--head SHA]
-  nilo close:prepare --id ID --claim-id UUID --owner OWNER [--audit-receipt PATH]
-  nilo close --proposal PATH [--apply]
   nilo code:unit:validate --unit PATH [--project PATH]
   nilo external:contract:record --contract PATH [--project PATH]
   nilo external:contract:show --id ID [--project PATH]
@@ -459,7 +446,7 @@ Uso:
   nilo tools:ensure docker|runner [--apply] [--project PATH]
     Deja Docker instalado y en marcha sin interaccion (winget, colima o el script oficial). Lo que el sistema
     reserva al propietario (elevacion, reinicio) queda PENDING y entra como pregunta en el Human-Gate de las
-    initiatives que certifican, reteniendo solo su auditoria; con "Instalar ahora", el siguiente intento lo hace.
+    initiatives que se auditan, reteniendo solo su auditoria; con "Instalar ahora", el siguiente intento lo hace.
     runner asegura Docker y construye la imagen del runner desde la toolchain del proyecto (Node de engines,
     .nvmrc o el host; gestor por packageManager; Python), la registra con referencia inmutable y la rehace si
     cambia la toolchain o desaparece la imagen.
@@ -480,10 +467,6 @@ Uso:
     abierta: exit code, cola de la salida y diagnosticos del runner. No registra la ronda ni certifica.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
-  nilo code:run:reopen --id ID --agent-id ID --claim-id ID --reason TEXT
-    Reabre hacia DEBUGGING un run COMPLETED por debug-complete fuera del carril INFRASTRUCTURE,
-    sin audit receipt posible (#41). Exige el claim vivo del orchestrator; cualquier otro run
-    se rechaza con CODE-RUN-REOPEN-NOT-APPLICABLE sin escribir nada.
   nilo code:run:reopen --id ID --agent-id ID --round N --reason HARNESS-SCOPE-FALSE-POSITIVE [--evidence PATH] [--project PATH]
     Devuelve la ronda N si la gastó un FAIL sólo de alcance que la regla de atribución no sostiene (una ronda
     de 8.0.0 que cargó lo que otra unit escribía en curso): Nilo la vuelve a medir, la anula, sube el
@@ -493,17 +476,20 @@ Uso:
     La aceptacion corre sin aprobacion, por el carril de la unit: el runner aislado o el carril de host
     que declara su contrato.
   nilo code:run:debug:open --id ID [--project PATH]
-  nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED|COMPLETED [--scope-authorization PATH]
+  nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED [--scope-authorization PATH]
+    El debugger no cierra el run: lo que corrige vuelve al auditor (AUDITING); lo que no tiene arreglo, FAILED.
   nilo code:run:log --id ID [--project PATH]
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
-    Un bloque que se audita entero: en qué está cada unit sin cerrar (awaiting, passed, certified, working) y si
-    toca auditarlo (ready: audit) o certificarlo (ready: certify).
+    Un bloque que se audita entero: en qué está cada unit sin cerrar (awaiting, working) y si toca
+    auditarlo (ready: audit).
   nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH]
     El auditor del bloque (claim --block y delegation:add --block) lo juzga entero cuando todas sus units han
     entregado: --check-results es una lista de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}).
     Cada unit se juzga como en code:run:audit: alcance con su write-set, sus checks y su aceptación. Un FAIL
     devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
-    siguiente auditoría del bloque las vuelve a juzgar. Un code:run:audit sobre una unit del bloque se rechaza.
+    siguiente auditoría del bloque las vuelve a juzgar. Con todas en PASS, Nilo commitea el bloque y sus units
+    quedan en DONE; si el commit falla, no se registra nada y se repite. Un code:run:audit sobre una unit del
+    bloque se rechaza.
   nilo uninstall --project PATH [--apply]
 
 Salida para agentes:
@@ -527,7 +513,7 @@ Reglas de instalacion:
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
-  "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply", "--force": "force",
+  "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply",
   // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
@@ -572,6 +558,13 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "quality:approve": `las validaciones del Quality Plan ${UNIT_LANE}: nilo quality:run --quality-plan PATH`,
   "test:postgres:provision": "el servicio de prueba lo levanta la prueba o el proyecto en su propio comando (p. ej. docker compose); con el runner Docker, una validación con service en harness.json lo arranca quality:run",
   "test:postgres:release": "el servicio de prueba lo levanta y lo para la prueba o el proyecto en su propio comando",
+  "audit:create": "no hay recibos: el PASS de code:run:audit (o de code:block:audit) lleva la unit a DONE; en una unit general, nilo history:record --role auditor --outcome PASS",
+  "audit:verify": "no hay recibos que verificar: la trazabilidad es el commit de la unit y el registro de su auditoría (nilo code:run:show --id ID)",
+  "close:prepare": "no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría",
+  "close": "no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría",
+  "candidate:isolate": "sin certificación no hay candidato que aislar para firmarlo: el auditor juzga la entrega en el árbol del proyecto",
+  "candidate:list": "sin certificación no hay árboles aislados de candidatos",
+  "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -724,7 +717,6 @@ function parseArgs(args) {
     else if (arg === "--tokens") options.tokens = Number(args[++index]);
     else if (arg === "--cost") options.cost = Number(args[++index]);
     else if (arg === "--verdict") options.verdict = args[++index];
-    else if (arg === "--auditor-agent") options.auditorAgent = args[++index];
     else if (arg === "--quality-plan") options.qualityPlan = args[++index];
     else if (arg === "--quality-run") options.qualityRun = args[++index];
     else if (arg === "--finding-id") options.findingId = args[++index];
@@ -742,7 +734,6 @@ function parseArgs(args) {
     else if (arg === "--authorized-by") options.authorizedBy = args[++index];
     else if (arg === "--objective") options.objective = args[++index];
     else if (arg === "--expires-at") options.expiresAt = args[++index];
-    else if (arg === "--audit-receipt") options.auditReceipt = args[++index];
     else if (arg === "--proposal") options.proposal = args[++index];
     else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
     else if (arg === "--image") options.image = args[++index];
@@ -877,7 +868,7 @@ export const EXIT_CODES = Object.freeze({ usage: 2, gate: 3, claim: 4, infrastru
 const USAGE_ERROR = /Argumento desconocido|Comando desconocido|sin valor|requiere --|debe ser texto|debe ser relativa|debe ser una ruta|debe ser una lista|debe ser un objeto|formato inválido|necesita al menos|WORK-ITEM-KIND-REQUIRED|--extra-mount requiere/;
 const CLAIM_ERROR = /Conflicto con claim activo|CLAIM-CONFLICT|ACTOR-CLAIM-(?:MISMATCH|INACTIVE)|EXECUTION-CLAIM-IDENTITY-MISMATCH|no tiene claim activo|no pertenece al claim activo/;
 const INFRASTRUCTURE_ERROR = /^(?:DOCKER-|TEST-SERVICE-|RUNNER-)|git .* fallo|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
-const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|ISOLATION|AUTHORIZ|FORBIDDEN|OWNER-|CERTIFICATION-|EXECUTION-CLAIM-|CLOSE-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT|no espera auditoria|Human gate|requiere --apply/;
+const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|ISOLATION|AUTHORIZ|FORBIDDEN|OWNER-|AUDITOR-|AUDIT-NO-CANDIDATE|EXECUTION-CLAIM-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT|no espera auditoria|Human gate|requiere --apply/;
 
 function missingFlags(args) {
   const [name, ...rest] = args.filter((arg) => arg !== "--json-errors");
@@ -1469,12 +1460,6 @@ export async function runCli(args) {
 
   if (command === "quality:validation:remove") { printJson(await removeQualityValidation(options)); return; }
 
-  if (command === "candidate:isolate") { printJson(await isolateCandidate(options)); return; }
-
-  if (command === "candidate:list") { printJson(await listCandidateIsolations(options)); return; }
-
-  if (command === "candidate:release") { printJson(await releaseCandidateIsolation(options)); return; }
-
   if (command === "quality:doctor") {
     const report = await qualityDoctor(options.project);
     printJson(report);
@@ -1659,28 +1644,6 @@ export async function runCli(args) {
     const report = await verifySecurityAuthorization(options.project, options.securityAuthorization, options);
     printJson(report);
     if (!report.ok) process.exitCode = 1;
-    return;
-  }
-
-  if (command === "audit:create") {
-    printJson(await createAuditReceipt(options));
-    return;
-  }
-
-  if (command === "audit:verify") {
-    printJson(await verifyAuditReceipt(options.project, options.auditReceipt, options));
-    return;
-  }
-
-  if (command === "close:prepare") {
-    printJson(await prepareClose(options));
-    return;
-  }
-
-  if (command === "close") {
-    const result = await closeProject(options);
-    printJson(result);
-    if (!result.valid) process.exitCode = 1;
     return;
   }
 

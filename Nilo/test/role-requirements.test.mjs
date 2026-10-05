@@ -1,14 +1,12 @@
 import test from "node:test";
-import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { addWorkItem, getWorkItem } from "#work/work-items";
+import { getWorkItem } from "#work/work-items";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
-import { prepareClose } from "#governance/close";
 import { requiredRoleStatus, requiredRolesFor, surfacesForPaths, verifyRequiredRoles } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -30,8 +28,8 @@ test("el riesgo bajo no deriva ningun rol y el alto exige auditor", () => {
   assert.deepEqual(names({ risk: "critical", write_set: ["src/**"] }), ["auditor"]);
 });
 
-// `close` exige el audit receipt a todo kind=code: `next` mostraba
-// `required_roles: []` durante todo el ciclo aunque el cierre lo iba a pedir.
+// Todo kind=code pasa por el auditor: `next` mostraba `required_roles: []`
+// durante todo el ciclo aunque la auditoría lo iba a pedir.
 test("kind=code deriva auditor con cualquier riesgo, y sólo bloquea cuando hay candidato", () => {
   for (const risk of ["docs", "low", "medium"]) assert.deepEqual(names({ kind: "code", risk, write_set: ["src/**"] }), ["auditor"], risk);
   assert.deepEqual(names({ kind: "general", risk: "medium", write_set: ["docs/**"] }), []);
@@ -44,7 +42,7 @@ test("kind=code deriva auditor con cualquier riesgo, y sólo bloquea cuando hay 
   assert.equal(requiredRoleStatus(unit, { events: [] }, run)[0].status, "REQUIRED");
   assert.equal(requiredRoleStatus(unit, { events: [] }, { run_id: "r1", rounds: [{ round: 1 }], debug_rounds: [] })[0].status, "CONDITIONAL");
   assert.equal(requiredRoleStatus(unit, { events: [{ role: "developer" }, { role: "auditor", outcome: "PASS" }] })[0].status, "SATISFIED");
-  assert.equal(requiredRoleStatus({ ...unit, risk: "high" }, { events: [] })[0].reason, "riesgo high exige certificacion independiente");
+  assert.equal(requiredRoleStatus({ ...unit, risk: "high" }, { events: [] })[0].reason, "riesgo high exige auditoria independiente");
 });
 
 test("l5 deriva security-adversary y la superficie del write-set lo justifica", () => {
@@ -95,11 +93,12 @@ test("un rol derivado se satisface participando, no declarandose", async (t) => 
   assert.equal(afterAuditor.ok, true);
 });
 
-test("el cierre rechaza una unit l5 que nunca paso por security-adversary", async (t) => {
+test("una unit l5 que nunca paso por security-adversary no llega a DONE", async (t) => {
   const data = await fixture("cierre-l5"); t.after(data.cleanup);
   // Nada obliga hoy a que security-adversary mire una unit l5: `allowedRole` le
   // permite reclamarla, pero no impide que developer haga el trabajo y el
-  // auditor certifique. Asi, un l5 podia cerrarse sin adversario.
+  // auditor la apruebe. Asi, un l5 podia cerrarse sin adversario. Sin `close`
+  // (9.0.0), el PASS del auditor es el paso que la llevaria a DONE.
   await addAuthorizedWorkItem({ placed: true, project: data.root, id: "UNIT-L5", goal: "Cambio sensible sobre autenticacion",
     risk: "l5", readSet: ["src/auth/**"], writeSet: ["src/auth/**"],
     acceptance: ["La sesion sigue siendo valida"], tests: ["npm test", "npm run test:authz"],
@@ -111,54 +110,32 @@ test("el cierre rechaza una unit l5 que nunca paso por security-adversary", asyn
     runId: "dev-1", agentId: "dev", evidence: [] });
   await releaseClaim({ project: data.root, id: "UNIT-L5", claimId: dev.claim_id, owner: "dev" });
 
-  const auditor = await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "aud", role: "auditor", ttlSeconds: 60 });
-  await recordHistory({ project: data.root, id: "UNIT-L5", role: "auditor", outcome: "PASS",
-    runId: "aud-1", agentId: "aud", evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-L5", claimId: auditor.claim_id, owner: "aud" });
-  assert.equal((await getWorkItem(data.root, "UNIT-L5")).item.status, "AWAITING_ORCHESTRATOR");
-
-  const orchestrator = await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "own", role: "orchestrator", ttlSeconds: 60 });
-  await assert.rejects(() => prepareClose({ project: data.root, id: "UNIT-L5",
-    claimId: orchestrator.claim_id, owner: "own" }), /roles obligatorios sin participacion: security-adversary/);
+  await claimWorkItem({ project: data.root, id: "UNIT-L5", owner: "aud", role: "auditor", ttlSeconds: 60 });
+  await assert.rejects(() => recordHistory({ project: data.root, id: "UNIT-L5", role: "auditor", outcome: "PASS",
+    runId: "aud-1", agentId: "aud", evidence: [] }), /^Error: DONE-REQUIRED-ROLE-MISSING: UNIT-L5 no llega a DONE sin security-adversary/);
+  assert.notEqual((await getWorkItem(data.root, "UNIT-L5")).item.status, "DONE");
 });
 
 test("una unit de planner en riesgo alto puede llegar a DONE", async (t) => {
-  const data = await fixture("planner-alto");
-  const git = (args) => execFileSync("git", args, { cwd: data.root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
-  git(["add", "."]); git(["commit", "-m", "baseline"]); t.after(data.cleanup);
+  const data = await fixture("planner-alto"); t.after(data.cleanup);
   // Hallazgo real: una unit `planner` de riesgo high no tenia ninguna ruta hacia
-  // DONE. Tres cerrojos que se cierran entre si: planner entrega a
-  // AWAITING_ORCHESTRATOR, el auditor solo reclama desde AWAITING_AUDIT, y
-  // createAuditReceipt exige ademas un evento de developer que no existe.
+  // DONE: el auditor solo reclama desde AWAITING_AUDIT y un plan no es candidato.
+  // Desde 9.0.0 la entrega del planner la cierra.
   await addAuthorizedWorkItem({ placed: true, project: data.root, id: "UNIT-PLAN", goal: "Planificar el corte de la fase siguiente",
     risk: "high", readSet: [".Nilo/**"], writeSet: [".Nilo/work/queue"],
     acceptance: ["El plan queda aprobado"], tests: ["npm test"], assignedRole: "planner" });
 
-  const planner = await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "plan", role: "planner", ttlSeconds: 60 });
+  await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "plan", role: "planner", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "UNIT-PLAN", role: "planner", outcome: "COMPLETED",
     runId: "plan-1", agentId: "plan", evidence: [] });
-  await releaseClaim({ project: data.root, id: "UNIT-PLAN", claimId: planner.claim_id, owner: "plan" });
-  assert.equal((await getWorkItem(data.root, "UNIT-PLAN")).item.status, "AWAITING_ORCHESTRATOR");
+  const { item } = await getWorkItem(data.root, "UNIT-PLAN");
+  assert.equal(item.status, "DONE");
 
   // Sin candidato no hay nada que auditar, asi que el auditor no es obligatorio.
-  const check = await verifyRequiredRoles(data.root, "UNIT-PLAN", (await getWorkItem(data.root, "UNIT-PLAN")).item);
+  const check = await verifyRequiredRoles(data.root, "UNIT-PLAN", item);
   assert.equal(check.produced_candidate, false);
   assert.deepEqual(check.missing, []);
-
-  const orchestrator = await claimWorkItem({ project: data.root, id: "UNIT-PLAN", owner: "own", role: "orchestrator", ttlSeconds: 60 });
-  // Un recibo pasado explicitamente se verifica aunque la unit este exenta: no se ignora (#46).
-  const forged = ".Nilo/runtime/audits/UNIT-PLAN/forjado.json";
-  await mkdir(join(data.root, ".Nilo", "runtime", "audits", "UNIT-PLAN"), { recursive: true });
-  await writeFile(join(data.root, forged), JSON.stringify({ body: { work_item_id: "UNIT-PLAN", verdict: "PASS",
-    candidate: { commit_sha: "0", tree_sha: "0" }, quality_plan: { path: ".Nilo/no-existe.json", sha256: "0" }, evidence: [], findings: [] },
-  body_sha256: "0".repeat(64) }), "utf8");
-  await assert.rejects(() => prepareClose({ project: data.root, id: "UNIT-PLAN", claimId: orchestrator.claim_id, owner: "own",
-    auditReceipt: forged }), /Audit receipt invalido: body_sha256 no coincide/);
-  const prepared = await prepareClose({ project: data.root, id: "UNIT-PLAN", claimId: orchestrator.claim_id, owner: "own" });
-  // Y el cierre dice por que no hubo auditoria, en vez de omitirlo en silencio.
-  assert.equal(prepared.proposal.body.audit, null);
-  assert.equal(prepared.proposal.body.audit_exemption, "unit-sin-candidato-auditable");
+  assert.deepEqual(requiredRoleStatus(item, { events: [{ role: "planner" }] }).map((entry) => [entry.role, entry.status]), [["auditor", "EXEMPT"]]);
 });
 
 test("declarar el rol no exime de auditoria si un developer hizo el trabajo", async (t) => {

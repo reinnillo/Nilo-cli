@@ -5,24 +5,21 @@ import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#cor
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
 import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
-import { parseCommand, runUnitLocalOperation, selectExecutionRunner } from "#execution/execution";
-import { candidateScopePaths, deliveryScope, planForCertification, uncertifiedCandidate, uncommittedCandidatePaths } from "#quality/candidate-plan";
+import { parseCommand, runUnitLocalOperation } from "#execution/execution";
+import { candidateScopePaths, deliveryScope, inheritedCandidate } from "#quality/candidate-plan";
 import { foreignWork, ownChangedPaths } from "#work/foreign-work";
-import { executeQualityPlan } from "#quality/quality-executor";
-import { createAuditReceipt } from "#governance/audit";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseClaim } from "#work/claims";
-import { contentFingerprint, passReceiptFor, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
+import { contentFingerprint, finishBlockers, readHistory, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { unitFile, unitKey } from "#work/unit-ref";
-import { listFindings } from "#governance/findings";
+import { listFindings, openDirectFindings } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
-import { requiresCertification } from "#agents/role-requirements";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockOf } from "#work/blocks";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
@@ -76,16 +73,7 @@ const EVENT_TARGET = Object.freeze({
   "open-debug": () => "DEBUGGING",
   "debug-retry": () => "AUDITING",
   "debug-fail": () => "FAILED",
-  "debug-complete": () => "COMPLETED",
 });
-
-/**
- * Única salida de un estado terminal, fuera de LEGAL_TRANSITIONS a propósito:
- * `nextState` sigue sin conocer ninguna transición desde COMPLETED, y este
- * evento sólo lo emite `reopenCodeRun` cuando `uncertifiableCompletion` lo
- * demuestra (#41).
- */
-const REOPEN_EVENT = "reopen-uncertifiable";
 
 /**
  * Otra salida fuera de LEGAL_TRANSITIONS, por la misma razón: el run congela el
@@ -331,7 +319,7 @@ async function recordCodeRunHistory(root, document, role, outcome, agentId, evid
  * El evento `developer` de una ronda, escrito dentro de la transacción del run
  * y antes de persistirlo (#43): si falla, el run no avanza. Antes se escribía
  * después, fuera del lock y con otra regla de claim, y un run en AUDITING sin
- * este evento dejaba `audit:create` sin ejecución candidata que certificar.
+ * este evento dejaba la auditoría sin saber quién entregó el candidato.
  */
 async function recordDeveloperHistory(root, document, actor, claimRole, evidence) {
   const { item } = await getWorkItem(root, document.unit_id);
@@ -389,8 +377,8 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
       if (!TERMINAL_STATES.includes(previous.state)) {
         throw new Error(`CODE-RUN-ALREADY-ACTIVE: ${validated.id} sigue en ${previous.state}`);
       }
-      // Lo que los runs anteriores entregaron sin certificarse sigue en HEAD: es parte del candidato de este (#65).
-      inherited = await uncertifiedCandidate(root, [previous, ...await archivedRuns(paths, validated.id)]);
+      // Lo que los runs anteriores entregaron sin aprobarse sigue en HEAD: es parte del candidato de este (#65).
+      inherited = await inheritedCandidate(root, [previous, ...await archivedRuns(paths, validated.id)]);
       // Terminal no es desechable: rondas, reportes y dossier son la evidencia
       // acumulada del intento anterior y sobrescribirlos la borra sin dejar
       // forma de reconstruirla.
@@ -414,7 +402,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
       debug_rounds: [],
       transitions: [{ from: null, to: "PENDING", event: "create", actor: "harness",
         reason: "unit de código validada"
-          + (inherited ? `; hereda la base ${inherited.base_commit.slice(0, 12)} del run anterior, que no quedó certificado` : "")
+          + (inherited ? `; hereda la base ${inherited.base_commit.slice(0, 12)} del run anterior, que no quedó aprobado` : "")
           + (archived ? `; run anterior archivado en archive/${basename(archived)}` : ""),
         at }],
       ...(inherited ? { inherited } : {}),
@@ -632,7 +620,7 @@ function renderPrompt(document, context) {
     `- Antes de entregar, córrelo donde se audita: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
     // Un bloque que se audita entero se commitea junto cuando pasa (8.1.0, #84).
     ...(context.block ? ["", "## Bloque",
-      `- Esta unit es del bloque ${context.block.ref}, que se audita, se certifica y se commitea entero.`,
+      `- Esta unit es del bloque ${context.block.ref}, que se audita y se commitea entero.`,
       "- No commitees tu entrega: deja tus cambios en el árbol, dentro de write_paths. Nilo hace el commit del bloque cuando todas sus units pasan."] : []),
     "",
     "## Salida requerida",
@@ -1173,11 +1161,9 @@ async function registeredFollowUps(root, unitId) {
 /**
  * Defecto declarado de ESTE candidato, abierto y sobre este commit.
  *
- * `audit:create` ya exige esto para firmar un veredicto FAIL: un fallo que
- * nadie ha declarado como defecto del candidato no es un defecto del
- * candidato. La regla vivía sólo en el carril de gobierno, así que en el
- * ciclo -que es donde se gastan las rondas- un FAIL se sostenía con cinco
- * campos de texto y nada más.
+ * Un fallo que nadie ha declarado como defecto del candidato no es un defecto
+ * del candidato: sin esta regla, en el ciclo -que es donde se gastan las
+ * rondas- un FAIL se sostenía con cinco campos de texto y nada más.
  */
 async function openDirectCandidate(root, unitId) {
   const findings = await listFindings(root, unitId).catch(() => []);
@@ -1295,97 +1281,9 @@ function buildEscalation(document) {
   };
 }
 
-const relativeTo = (root, path) => path.slice(root.length + 1).replaceAll("\\", "/");
-
-/**
- * El PASS certifica en el mismo comando (C2, 5.12.0).
- *
- * Tras el PASS quedaban cuatro comandos más bajo el TTL del claim del auditor
- * —quality:plan, quality:run y audit:create—, y si el claim
- * vencía entre medias la firma quedaba pendiente (#40). Aquí se recorren con el
- * mismo claim y sin pedir nada: el plan del candidato, su ejecución por el
- * carril automático del runner aislado y el recibo, reutilizando la aceptación
- * como evidencia cuando una validación requerida es exactamente esa ejecución.
- *
- * Lo que exige al propietario —un plan CONFIGURATION_REQUIRED, una operación
- * fuera del carril, un candidato sin commitear— no se fuerza: el PASS se
- * conserva, la certificación queda PENDING con su motivo, y la ventana de 5.11.1
- * con los comandos separados sigue siendo la salida.
- */
-async function certifyPass({ root, id, agentId, claimId, document, executionRunId, runner, runnerOptions }) {
-  const uncommitted = uncommittedCandidatePaths(root, document, await foreignWork(root, id));
-  if (uncommitted.length) {
-    return certificationPending("CERTIFICATION-CANDIDATE-UNCOMMITTED", `el candidato tiene cambios sin commitear (${uncommitted.slice(0, 5).join(", ")}): `
-      + "el plan de calidad mide base..HEAD. Commitea el candidato dentro del write_set y certifica con quality:plan, quality:run y audit:create");
-  }
-  const planned = await certificationPlan(root, id, document);
-  if (planned.pending) return planned.pending;
-  const runId = `certificacion-${document.run_id}-${document.round}`.replace(/[^A-Za-z0-9._-]/g, "-");
-  const executed = await certificationRun(root, id, { ...planned, runId, agentId, claimId, executionRunId, runner, runnerOptions });
-  if (executed.pending) return executed.pending;
-  return certificationReceipt(root, id, { ...planned, ...executed, runId, agentId, claimId });
-}
-
-/**
- * Las tres fases de la certificación de un PASS: el plan del candidato, su
- * ejecución por el carril automático y el recibo. Cada una devuelve lo que la
- * siguiente necesita o `{ pending }` con el motivo, y no fuerza nada de lo que
- * exige otro paso.
- */
-export function certificationPending(code, detail, extra = {}) {
-  return { status: "PENDING", code, detail, ...extra, attempted_at: new Date().toISOString() };
-}
-
-export async function certificationPlan(root, id, document, options = {}) {
-  let plan;
-  try { plan = await planForCertification(root, id, document, options); }
-  catch (error) { return { pending: certificationPending("CERTIFICATION-PLAN-FAILED", error.message) }; }
-  if (!plan.base) {
-    return { pending: certificationPending("CERTIFICATION-BASE-UNKNOWN", "el run no registra de qué commit parte el candidato; certifica con quality:plan --base SHA") };
-  }
-  const planPath = relativeTo(root, plan.path);
-  if (plan.plan.status !== "READY") {
-    return { pending: certificationPending("QUALITY-CONFIGURATION-REQUIRED", `el Quality Plan de ${id} no es ejecutable (${plan.plan.status}): `
-      + `falta ${(plan.plan.missing_required_categories ?? []).join(", ") || "una validación requerida"}`, { quality_plan: planPath }) };
-  }
-  return { plan: plan.plan, planPath };
-}
-
-export async function certificationRun(root, id, { plan, planPath, runId, agentId, claimId, executionRunId, runner, runnerOptions }) {
-  let report;
-  try {
-    const executionRunner = await selectExecutionRunner(root, { workItemId: id, runner, runnerOptions });
-    report = await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
-      executionRunner: executionRunner ?? undefined, claimId, owner: agentId, acceptanceRunId: executionRunId });
-  } catch (error) {
-    return { pending: certificationPending("CERTIFICATION-APPROVAL-REQUIRED", `las validaciones requeridas no caben en el carril automático: ${error.message}`,
-      { quality_plan: planPath }) };
-  }
-  if (!report.ok) {
-    // La suite del bloque corre con su última unit: un rojo puede venir de cualquiera de ellas.
-    const regression = plan.block_regression?.closes_block
-      ? `; incluye la regresión del bloque ${plan.block_regression.block}, que cubre también ${plan.block_regression.units.filter((unit) => unit !== id).join(", ")}` : "";
-    return { pending: certificationPending("CERTIFICATION-QUALITY-RUN-FAILED", `la Quality Run ${runId} no terminó en verde: `
-      + report.results.filter((result) => !["PASS", "CACHED"].includes(result.result_status)).map((result) => `${result.id}=${result.result_status}`).join(", ") + regression,
-      { quality_plan: planPath, quality_run: report.path }) };
-  }
-  return { report, reused: report.results.filter((result) => result.reused_from === "acceptance").map((result) => result.id) };
-}
-
-export async function certificationReceipt(root, id, { planPath, report, reused, runId, agentId, claimId }) {
-  let receipt;
-  try { receipt = await createAuditReceipt({ project: root, id, auditorAgent: agentId, verdict: "PASS", runId, qualityPlan: planPath }); }
-  catch (error) { return certificationPending("CERTIFICATION-RECEIPT-FAILED", error.message, { quality_plan: planPath, quality_run: report.path }); }
-  // Con el recibo emitido el trabajo del auditor terminó: el claim pasa al
-  // orquestador, igual que code:run:develop suelta el del developer.
-  await releaseClaim({ project: root, id, claimId, owner: agentId }).catch(() => null);
-  return { status: "CERTIFIED", receipt: relativeTo(root, receipt.path), quality_plan: planPath, quality_run: report.path,
-    reused_from_acceptance: reused, certified_at: new Date().toISOString() };
-}
-
 /**
  * Una unit de un bloque que se audita entero (8.1.0, #84) no se audita sola:
- * su veredicto, su certificación y su commit son los del bloque.
+ * su veredicto y su commit son los del bloque.
  */
 async function assertAuditedByUnit(root, id) {
   const block = await blockOf(root, id);
@@ -1406,19 +1304,13 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
     assignedRole: item.assigned_role, claimRole: "auditor" });
   const judgement = await judgeDelivery({ root, id, item, document: await loadRun(root, id), agentId, claimId, checkResults, runCommand,
     runner, runnerOptions });
-  const documentAfterAudit = await recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement });
-  if (judgement.result !== "PASS") return documentAfterAudit;
-  const rootAfterAudit = await resolveProject(project);
-  const judged = auditTarget(documentAfterAudit).entry;
-  const certification = await certifyPass({ root: rootAfterAudit, id, agentId, claimId, document: documentAfterAudit,
-    executionRunId: judgement.commands[0]?.execution_run_id ?? null, runner, runnerOptions });
-  return annotatePass({ project, id, recordedAt: judged?.audit?.recorded_at, annotation: { certification } });
+  // El PASS lleva la unit a DONE en el mismo registro (`history`, 9.0.0): no hay certificación aparte.
+  return recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement });
 }
 
 /**
- * Anota sobre la entrega que juzgó el PASS lo que pasó después: la
- * certificación (es la evidencia de por qué la unit quedó certificada o de qué
- * le falta) y, en un bloque, su commit. Sólo si el PASS sigue siendo ése.
+ * Anota sobre la entrega que juzgó el PASS lo que pasó después: en un bloque,
+ * su commit. Sólo si el PASS sigue siendo ése.
  */
 export async function annotatePass({ project, id, recordedAt, annotation }) {
   return mutateRun(project, id, async ({ document: current }) => {
@@ -1472,6 +1364,12 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
   }
+  // Un hallazgo directo abierto reprueba la entrega hasta resolverse: el PASS
+  // lleva la unit a DONE (9.0.0), y antes era `close` quien lo impedía.
+  for (const findingId of await openDirectFindings(root, id)) {
+    failures.push({ check: `hallazgo ${findingId}`, expected: "DIRECT-CANDIDATE resuelto", observed: "OPEN",
+      recommendation: `corrige lo que señala ${findingId} y resuélvelo con nilo finding:resolve --id ${id} --finding-id ${findingId}` });
+  }
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const followUps = await registeredFollowUps(root, id);
   const passed = verification.ok && !failures.length && commands[0]?.exit_code === 0;
@@ -1510,8 +1408,7 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
   // embargo reprobar por ella consume una ronda y acerca la escalación sin que
   // nadie pueda arreglarlo desde aquí: el trabajo es de otra unit. Cuando el
   // auditor ya encauzó deuda y además reprueba, tiene que decir qué defecto de
-  // ESTE candidato sostiene el FAIL, con la misma regla que audit:create aplica
-  // al certificar. No se escribe nada: se registra el finding y se repite.
+  // ESTE candidato sostiene el FAIL. No se escribe nada: se registra el finding y se repite.
   if (result === "FAIL" && followUps.length && !(await openDirectCandidate(root, id))) {
     const encauzada = followUps.map((entry) => entry.finding_id + " -> " + entry.target_work_item_id).join(", ");
     throw new Error("CODE-AUDIT-FAIL-REQUIRES-DIRECT-CANDIDATE: esta unit ya tiene deuda encauzada en "
@@ -1550,6 +1447,15 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && result === "PASS";
+  // Lo que `history` exigirá para cerrar la unit se comprueba antes de mover el
+  // run: un PASS que no puede llevarla a DONE no se escribe a medias.
+  if (result === "PASS" && !held) {
+    const root = await resolveProject(project);
+    const { item } = await getWorkItem(root, id);
+    const retest = item.risk === "l5" && item.security?.phase === "mitigation-retest";
+    const blockers = retest ? [] : await finishBlockers(root, item, await readHistory(root, id), "auditor");
+    if (blockers.length) throw new Error(`${blockers.join(" ")} No se escribió nada.`);
+  }
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditRound");
     const now = auditTarget(current);
@@ -1585,8 +1491,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       recovery,
       ...(mountDeficits.length ? { mount_scope_deficits: mountDeficits } : {}),
       ...(runnerDeficits.length ? { runner_diagnostics: runnerDeficits } : {}),
-      // Lo que este PASS juzgó: sin esta huella, una firma posterior no puede
-      // saber si el candidato sigue siendo el aprobado (`pendingCertification`).
+      // Lo que este PASS juzgó: la huella de lo que la unit entregó y el auditor aprobó.
       // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,
         ownChangedPaths(now.kind === "debug" ? entry : entry.developer)) } } : {}),
@@ -1693,82 +1598,13 @@ function assertScopeAuthorization(authorization) {
 }
 
 /**
- * ¿Cerrar la depuración con COMPLETED deja la unit sin audit receipt posible?
- *
- * `close` exige el recibo a toda unit que `requiresCertification`, y fuera del
- * carril INFRASTRUCTURE nadie puede firmarlo después de un `debug-complete`.
- * Es el predicado con el que `recordDebuggerRound` rechaza ese cierre desde
- * 5.11.0 y con el que `reopenCodeRun` reabre los que ya estaban persistidos.
+ * `code:run:reopen` devuelve al developer una ronda que gastó un falso positivo
+ * del arnés (#84). Hasta 8.1.0 también reabría hacia DEBUGGING un run cerrado
+ * sin ruta a la certificación (#41); 9.0.0 retira la certificación y el cierre
+ * del debugger, así que ese caso ya no existe.
  */
-export function completionLeavesNoCertification(item, recoveryClass) {
-  return requiresCertification(item) && recoveryClass !== "INFRASTRUCTURE";
-}
-
-/**
- * Run ya cerrado sin ruta a la certificación: el estado que 5.11.0 impide
- * crear, pero que los runs persistidos antes conservan (#41). Sólo lo es un
- * COMPLETED por `debug-complete` que cumple el predicado, con la unit en manos
- * del orquestador y sin recibo PASS posterior a la apertura del run.
- *
- * @returns {Promise<{ok: true} | {ok: false, detail: string}>}
- */
-export async function uncertifiableCompletion(root, run, item) {
-  const terminal = run?.transitions?.at(-1);
-  const recoveryClass = run?.escalation?.recovery?.class ?? null;
-  if (run?.state !== "COMPLETED") return { ok: false, detail: `el run de ${item.id} está en ${run?.state ?? "ningún estado"}, no en COMPLETED` };
-  if (terminal?.event !== "debug-complete") {
-    return { ok: false, detail: `el run de ${item.id} terminó por ${terminal?.event ?? "un evento sin registrar"}, no por debug-complete` };
-  }
-  if (!completionLeavesNoCertification(item, recoveryClass)) {
-    return { ok: false, detail: recoveryClass === "INFRASTRUCTURE"
-      ? `${item.id} cerró por el carril INFRASTRUCTURE, que sí admite certificación`
-      : `${item.id} no exige audit receipt para cerrar` };
-  }
-  if (item.status !== "AWAITING_ORCHESTRATOR") return { ok: false, detail: `${item.id} está en ${item.status}, no en AWAITING_ORCHESTRATOR` };
-  const receipt = await passReceiptFor(root, item.id, { run_id: null, recorded_at: run.created_at });
-  if (receipt) return { ok: false, detail: `${item.id} ya tiene un audit receipt PASS (${receipt})` };
-  return { ok: true };
-}
-
-/**
- * Reabre hacia DEBUGGING un run que `uncertifiableCompletion` demuestra sin
- * ruta a DONE. No toca rondas ni diagnóstico: añade la transición con su
- * motivo, actor, versión e issue, y deja la unit donde el debugger la reclama.
- * La autoridad es el claim del orchestrator: es el rol que tiene la unit en
- * AWAITING_ORCHESTRATOR, y no se delega.
- */
-export async function reopenCodeRun({ project = ".", id, agentId, claimId, reason, round, evidence } = {}) {
-  // Una causa del arnés, o una ronda nombrada, es la devolución de esa ronda (#84), no la reapertura de #41.
-  if (HARNESS_FAULTS.includes(reason) || (round !== undefined && round !== null)) {
-    return returnRound({ project, id, agentId, reason, round, evidence });
-  }
-  if (!usefulText(agentId, 1) || !usefulText(claimId, 1)) {
-    throw new Error("CODE-RUN-REOPEN-CLAIM-INVALID: faltan --agent-id o --claim-id del orchestrator");
-  }
-  if (!usefulText(reason, 12)) {
-    throw new Error("CODE-RUN-REOPEN-REASON-REQUIRED: --reason necesita al menos 12 caracteres que expliquen por qué se reabre");
-  }
-  const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
-    const claim = await readJson(unitFile(paths.claims, document.unit_id)).catch(() => null);
-    if (!claim || !(Date.parse(claim.expires_at) > Date.now()) || claim.work_item_id !== document.unit_id
-      || claim.claim_id !== claimId || claim.owner !== agentId || claim.role !== "orchestrator") {
-      throw new Error(`CODE-RUN-REOPEN-CLAIM-INVALID: code:run:reopen exige el claim vivo de orchestrator de ${agentId} sobre ${document.unit_id}`);
-    }
-    const { item } = await getWorkItem(root, document.unit_id);
-    const verdict = await uncertifiableCompletion(root, document, item);
-    if (!verdict.ok) throw new Error(`CODE-RUN-REOPEN-NOT-APPLICABLE: ${verdict.detail}; no se escribió nada`);
-    const at = new Date().toISOString();
-    document.transitions.push({ from: "COMPLETED", to: "DEBUGGING", event: REOPEN_EVENT, actor: agentId,
-      reason: reason.trim(), nilo_version: VERSION, issue: "#41", at });
-    document.state = "DEBUGGING";
-    document.updated_at = at;
-    // Foto nueva, como al abrir la depuración: el diff que se reaudite es el de esta vuelta.
-    document.baseline = dirtyBaseline(root);
-    log({ event: REOPEN_EVENT, agent: "orchestrator", agentId, result: "DEBUGGING" });
-    return document;
-  });
-  await synchronizeUnitToRun(await resolveProject(project), document);
-  return document;
+export async function reopenCodeRun({ project = ".", id, agentId, reason, round, evidence } = {}) {
+  return returnRound({ project, id, agentId, reason, round, evidence });
 }
 
 /**
@@ -1783,7 +1619,7 @@ export async function reopenCodeRun({ project = ".", id, agentId, claimId, reaso
  */
 export const HARNESS_FAULTS = Object.freeze(["HARNESS-SCOPE-FALSE-POSITIVE"]);
 
-/** Evento de la devolución de una ronda: fuera de LEGAL_TRANSITIONS, como `reopen-uncertifiable`. */
+/** Evento de la devolución de una ronda: fuera de LEGAL_TRANSITIONS a propósito. */
 const RETURN_ROUND_EVENT = "return-round";
 
 /** Estados en que el developer todavía tiene el ciclo y una ronda devuelta le sirve. */
@@ -1961,8 +1797,10 @@ export async function endRunForAmendment({ project = ".", id, runId, actor, reas
 export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
   scopeAuthorization, base, head, cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
-  if (!["AUDITING", "FAILED", "COMPLETED"].includes(outcome)) {
-    throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en AUDITING|FAILED|COMPLETED`);
+  // El debugger no cierra el run (9.0.0): lo que corrige vuelve al auditor
+  // independiente (AUDITING), y lo que no tiene corrección termina en FAILED.
+  if (!["AUDITING", "FAILED"].includes(outcome)) {
+    throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en AUDITING|FAILED; una corrección vuelve al auditor con --outcome AUDITING`);
   }
   const value = assertDiagnosis(diagnosis);
   const authorization = assertScopeAuthorization(scopeAuthorization);
@@ -1971,24 +1809,6 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId,
       assignedRole: item.assigned_role, claimRole: "debugger" });
-    // `COMPLETED` deja la unit en AWAITING_ORCHESTRATOR, y `close` le exige un
-    // recibo que sólo se firma tras un PASS o tras el carril INFRASTRUCTURE. Fuera
-    // de ese carril el run quedaría cerrado sin forma de certificarse: se rechaza
-    // antes de escribir la vuelta y se señala la salida que sí la tiene.
-    const recoveryClass = document.escalation?.recovery?.class ?? null;
-    // En un bloque que se audita entero, la vuelta del debugger vuelve a la auditoría del bloque (#84).
-    const block = outcome === "COMPLETED" ? await blockOf(root, document.unit_id) : null;
-    if (block?.audit === "block") {
-      throw new Error(`CODE-DEBUG-BLOCK-AUDIT: ${document.unit_id} es del bloque ${block.ref}, que se audita, certifica y commitea entero: `
-        + "cerrar con COMPLETED la sacaría del bloque. Usa --outcome AUDITING para que la juzgue la auditoría del bloque, o FAILED si no hay corrección");
-    }
-    if (outcome === "COMPLETED" && completionLeavesNoCertification(item, recoveryClass)) {
-      throw new Error(`CODE-DEBUG-COMPLETED-UNCERTIFIABLE: ${document.unit_id} escaló por ${recoveryClass ?? "una clase sin registrar"}; `
-        + "cerrar con COMPLETED la dejaría sin ruta al audit receipt que close exige. Usa --outcome AUDITING para reabrir la "
-        + "auditoría sobre el diff corregido, o FAILED si no hay corrección. Si la causa es del entorno (un mount externo que "
-        + "falta), configúralo antes con nilo quality:runner:configure --image REFERENCIA --extra-mount RUTA:read-write --apply "
-        + "y reaudita con AUDITING");
-    }
     const entry = {
       index: document.debug_rounds.length + 1,
       agent_id: agentId,
@@ -2026,7 +1846,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     }
     document.debug_rounds.push(entry);
     if (authorization && document.escalation) document.escalation.scope_authorization = authorization;
-    const event = outcome === "AUDITING" ? "debug-retry" : outcome === "FAILED" ? "debug-fail" : "debug-complete";
+    const event = outcome === "AUDITING" ? "debug-retry" : "debug-fail";
     // Una vuelta del debugger no consume presupuesto: `round` no se toca. El
     // presupuesto acota los intentos ciegos de developer/auditor, y el debugger
     // entra precisamente porque ese presupuesto ya se agotó.

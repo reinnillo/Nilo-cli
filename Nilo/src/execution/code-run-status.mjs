@@ -19,7 +19,7 @@ const UNIT_STATUS_FOR_RUN_STATE = Object.freeze({
   AUDITING: "AWAITING_AUDIT",
   ESCALATED: "BLOCKED",
   DEBUGGING: "BLOCKED",
-  COMPLETED: "AWAITING_ORCHESTRATOR",
+  COMPLETED: "DONE",
   FAILED: "BLOCKED",
 });
 
@@ -52,7 +52,7 @@ const OPEN_RUN_STATES = new Set(["PENDING", "DEVELOPING", "AUDITING", "ESCALATED
  * `null` si el run no la contradice.
  *
  * `claim` reconcilia la unit con el run porque el run manda mientras está
- * abierto, pero nada impedía que `audit:create` o `history:record` la movieran
+ * abierto, pero nada impedía que `history:record` la moviera
  * sin él: el resultado se registraba y el claim siguiente lo deshacía. Con el
  * ciclo terminado, o con la unit ya fuera de él, el run no dicta nada. Sacarla
  * del ciclo con el run abierto sí lo contradice: un PASS l5 a

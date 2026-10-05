@@ -116,7 +116,7 @@ export const NODE_DECLARATIONS = Object.freeze({
  * Lo que un nivel puede declarar al nacer, con su flag y sus valores; sin
  * declararlo vale el primero. El bloque decide cómo se audita (8.1.0, #84):
  * `unit`, cada unit con su auditor, o `block`, el bloque entero con un solo
- * auditor, que lo certifica y lo commitea junto cuando todas sus units pasan.
+ * auditor, que lo commitea junto cuando todas sus units pasan.
  */
 export const NODE_OPTIONS = Object.freeze({
   block: Object.freeze({ audit: Object.freeze({ flag: "--block-audit", values: Object.freeze(["unit", "block"]) }) }),

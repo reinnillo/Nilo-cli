@@ -77,7 +77,7 @@ function session(value) {
     "planning_context", "knowledge_mode"]), ref: `${RUNTIME}/agents/sessions/${value.session_id}.json` };
 }
 
-/** Lo que el paso siguiente usa de una ronda: qué cambió, qué dijo la auditoría y si certificó. */
+/** Lo que el paso siguiente usa de una ronda: qué cambió y qué dijo la auditoría. */
 function roundSummary(round) {
   if (!round) return undefined;
   const developer = round.developer;
@@ -90,8 +90,7 @@ function roundSummary(round) {
       prompt_sha256: developer.prompt_sha256 } } : {}),
     ...(audit ? { audit: { result: audit.result, agent_id: audit.agent_id,
       ...(audit.classification ? { class: audit.classification.class } : {}),
-      ...(audit.failures?.length ? { failures: audit.failures.map((failure) => ({ check: failure.check, observed: failure.observed })) } : {}),
-      ...(audit.certification ? { certification: audit.certification } : {}) } } : {}),
+      ...(audit.failures?.length ? { failures: audit.failures.map((failure) => ({ check: failure.check, observed: failure.observed })) } : {}) } } : {}),
   };
 }
 

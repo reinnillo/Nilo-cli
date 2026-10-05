@@ -319,7 +319,7 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
   assert.ok(claim.claim_id);
 });
 
-test("architect entrega una propuesta al orchestrator, nunca a auditoría", async (t) => {
+test("architect entrega una propuesta que cierra la unit, nunca a auditoría", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-ARCH", goal: "Proponer stack para el modulo nuevo",
     risk: "high", readSet: [".Nilo/docs/**"], writeSet: [".Nilo/docs/**"], acceptance: ["Propuesta con alternativas"], tests: ["npm test"] });
@@ -328,11 +328,10 @@ test("architect entrega una propuesta al orchestrator, nunca a auditoría", asyn
     runId: "arch-1", agentId: "arch", reason: "propuesta entregada", evidence: [] });
   const { item } = await getWorkItem(data.root, "UNIT-ARCH");
   // Riesgo high mandaría un candidato a AWAITING_AUDIT; una propuesta no es un
-  // candidato, así que vuelve al propietario.
-  assert.equal(item.status, "AWAITING_ORCHESTRATOR");
+  // candidato, así que la entrega cierra la unit.
+  assert.equal(item.status, "DONE");
   assert.ok(claim.claim_id);
 });
-
 
 // El tier se declaraba sólo por rol, así que developer resolvía siempre en el
 // tier de ejecución. Para código mecánico es lo correcto; para una unit cuya

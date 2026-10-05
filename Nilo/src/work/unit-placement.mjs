@@ -306,7 +306,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
             errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
               + `va en un bloque cuyo ámbito lo cubra o abre uno con ${newNodeFlags("block")}`);
           }
-          // Un bloque que se audita entero se certifica y se commitea junto: sólo agrupa código (#84).
+          // Un bloque que se audita entero se commitea junto: sólo agrupa código (#84).
           if (blockAuditMode(block) === "block" && item.kind !== "code") {
             errors.push(`WORK-TREE-BLOCK-AUDIT: ${unit.work_item_id} es kind=${item.kind ?? "sin kind"} y el bloque ${block.id} «${block.title}» `
               + "se audita entero (audit: block), que sólo agrupa units de código; va en otro bloque o el bloque se audita por unit");

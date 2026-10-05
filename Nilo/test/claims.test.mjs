@@ -70,8 +70,10 @@ test("un auditor asignado completa una unit general desde IN_PROGRESS (#82)", as
   await assert.rejects(claimWorkItem({ project: data.root, id: "CLAIM-005", owner: "developer-1", role: "developer", ttlSeconds: 60 }), /requiere rol auditor/);
   const auditor = await claimWorkItem({ project: data.root, id: "CLAIM-005", owner: "auditor-1", role: "auditor", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "CLAIM-005", role: "auditor", outcome: "COMPLETED", runId: "audit-complete", agentId: "auditor-1" });
-  assert.equal((await getWorkItem(data.root, "CLAIM-005")).item.status, "AWAITING_ORCHESTRATOR");
-  await releaseClaim({ project: data.root, id: "CLAIM-005", claimId: auditor.claim_id, owner: "auditor-1" });
+  assert.equal((await getWorkItem(data.root, "CLAIM-005")).item.status, "DONE");
+  // Llegar a DONE suelta el claim: soltarlo después sólo confirma que ya estaba suelto.
+  const released = await releaseClaim({ project: data.root, id: "CLAIM-005", claimId: auditor.claim_id, owner: "auditor-1" });
+  assert.equal(released.already, true);
 });
 
 test("auditor recupera un code-run legado en AUDITING sin reabrir desarrollo", async (t) => {

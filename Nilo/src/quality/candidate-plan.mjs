@@ -1,25 +1,14 @@
 import { blobAt, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { getWorkItem } from "#work/work-items";
-import { readUnitCodeRun } from "#work/certification";
+import { readUnitCodeRun } from "#work/candidate";
 import { candidateBase } from "#work/candidate-base";
-import { passReceiptFor } from "#work/history";
 import { contentDigest, deliveredDigest, foreignOwner, foreignWork, ownChangedPaths, workingBytes } from "#work/foreign-work";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { buildQualityPlan } from "#quality/quality";
 
 /**
- * El Quality Plan del candidato de una unit (5.18.0, Q1).
- *
- * Qué plan corresponde al candidato —desde qué base, hasta qué head, en qué
- * repo de diff, si vale el persistido o hay que construirlo— se respondía en
- * `quality:plan`, en la certificación automática de `code:run:audit`, en
- * `owner:sign` (retirado en 8.0.0) y, para la identidad frente al árbol, por duplicado en
- * `quality:approve` y `quality:run`. Cada issue del área (#30, #32, #33, #39,
- * #55, #56, #57) corrigió cómo uno de ellos calculaba una parte. Este módulo es
- * el único que lo decide; `buildQualityPlan` sólo construye el plan que se le
- * pide. Lo que identifica a un plan persistido (su ruta, su repo de diff y si su
- * head es el candidato) está en `#quality/plan-identity`, que no depende de nada
- * de esto.
+ * El candidato de una unit: desde qué base se mide, qué entregó y qué sigue sin
+ * commitear. Hasta 8.1.0 decidía también qué Quality Plan certificaba cada PASS
+ * (5.18.0, Q1); 9.0.0 retira la certificación y deja sólo la medida.
  */
 
 export { candidateBase } from "#work/candidate-base";
@@ -35,16 +24,16 @@ export function deliveredPaths(run) {
 
 /**
  * Lo que los runs terminales de una unit (`runs`, del más reciente al más
- * antiguo) dejan al siguiente: la base y las rutas entregadas de los que no se
- * certificaron seguidos, hasta el primero certificado (un recibo PASS posterior
- * a su apertura, como en `uncertifiableCompletion`) o cuya base ya no está en la
- * historia de HEAD. Se recorren todos, no sólo el último: un run abierto antes
- * de 5.21.0 no guarda lo que heredó.
+ * antiguo) dejan al siguiente: la base y las rutas entregadas de los que no
+ * terminaron aprobados, hasta el primero que el auditor aprobó (su último
+ * evento es `audit-pass`) o cuya base ya no está en la historia de HEAD. Se
+ * recorren todos, no sólo el último: un run abierto antes de 5.21.0 no guarda lo
+ * que heredó.
  */
-export async function uncertifiedCandidate(root, runs) {
+export async function inheritedCandidate(root, runs) {
   const chain = [];
   for (const run of runs) {
-    if (await passReceiptFor(root, run.unit_id, { run_id: null, recorded_at: run.created_at })) break;
+    if (run.state === "COMPLETED" && run.transitions?.at(-1)?.event === "audit-pass") break;
     const base = candidateBase(run);
     if (!base || !isAncestor(root, base, "HEAD")) break;
     chain.push({ run, base });
@@ -137,28 +126,6 @@ export async function deliveryScope(root, run, delivery, { writePaths = run?.uni
     return !owner;
   });
   return { base, paths: own, foreign: owners.sort((a, b) => a.path.localeCompare(b.path)), decided: true, at };
-}
-
-/**
- * El plan del candidato que juzgó el PASS, para certificarlo en el mismo
- * comando. Una unit que se certifica con su bloque (8.1.0) mide desde la base
- * del bloque y lo declara en `certificationScope`: el candidato es el bloque.
- */
-export async function planForCertification(root, id, run, { base: blockBase = null, certificationScope = null } = {}) {
-  const base = blockBase ?? candidateBase(run);
-  return base ? { base, ...(await buildQualityPlan({ project: root, id, base, certificationScope })) } : { base: null };
-}
-
-/**
- * Desde dónde se mide un bloque que se certifica entero: el ancestro común de
- * las bases de sus units, que en una rama lineal es la más antigua. Cada unit
- * mide su candidato desde donde lo abrió; el bloque, desde donde lo abrió la
- * primera.
- */
-export function blockBase(root, runs) {
-  const bases = [...new Set(runs.map((run) => candidateBase(run)).filter(Boolean))];
-  if (bases.length < 2) return bases[0] ?? null;
-  return git(root, ["merge-base", "--octopus", ...bases], { optional: true }) || null;
 }
 
 /**

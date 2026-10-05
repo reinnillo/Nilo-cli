@@ -13,8 +13,6 @@ import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebug
 import { nextAction } from "#work/next";
 import { checkCliCommand } from "#cli/cli";
 import { auditBlock, blockAuditState } from "#execution/block-audit";
-import { pendingCertification } from "#work/certification";
-import { closeProject, prepareClose } from "#governance/close";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -24,7 +22,7 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
  * El planner marca un bloque `audit: "block"`. Sus developers trabajan en
  * paralelo; cuando todas sus units entregan, un solo auditor juzga el bloque
  * entero, un FAIL devuelve al developer sólo la unit culpable, y con todo el
- * bloque en PASS Nilo lo commitea en un commit y lo certifica junto.
+ * bloque en PASS Nilo lo commitea en un commit y sus units llegan a DONE.
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-block-audit-${process.pid}`);
@@ -115,7 +113,7 @@ test("claim --block es todo o nada: una unit sin entregar o un auditor que entre
   assert.deepEqual(await listClaims(root), []);
   await entregar(root, units[2], units, { developer: AUDITOR });
   await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" }),
-    new RegExp(`${units[2].replace("/", "\\/")}: CERTIFICATION-AUDITOR-NOT-INDEPENDENT`));
+    new RegExp(`${units[2].replace("/", "\\/")}: AUDITOR-NOT-INDEPENDENT`));
   assert.deepEqual(await listClaims(root), []);
   await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: "dev-x", role: "developer" }), /BLOCK-CLAIM-ROLE/);
 });
@@ -156,7 +154,6 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
   assert.equal(await estado(), "COMPLETED");
 });
 
-
 // B3 — un auditor juzga el bloque entero; un FAIL devuelve sólo la culpable.
 
 /** La delegación del bloque y su claim, como los tomaría el subagente auditor. */
@@ -173,10 +170,9 @@ async function checksDelBloque(root, fallan = []) {
   return (await blockAuditState(root, BLOCK)).awaiting.map((unit) => ({ unit, ...(fallan.includes(unit) ? FAIL_CHECK : PASS_CHECK) }));
 }
 
-async function auditarBloque(root, units, { fallan = [], auditor = AUDITOR, runCommand = ejecuta(), runner: executionRunner } = {}) {
+async function auditarBloque(root, units, { fallan = [], auditor = AUDITOR } = {}) {
   const actor = await auditorDelBloque(root, units, auditor);
-  return auditBlock({ project: root, block: BLOCK, agentId: auditor, ...actor, checkResults: await checksDelBloque(root, fallan), runCommand,
-    runner: executionRunner });
+  return auditBlock({ project: root, block: BLOCK, agentId: auditor, ...actor, checkResults: await checksDelBloque(root, fallan), runCommand: ejecuta() });
 }
 
 test("code:block:audit no audita un bloque con units sin entregar, y valida los checks de todas antes de ejecutar nada", async (t) => {
@@ -216,8 +212,7 @@ test("un FAIL del bloque devuelve sólo la unit culpable, nombrada en sus hallaz
     assert.equal(run.round, 1, `${unit} no gasta ronda`);
     assert.equal(run.rounds[0].audit.result, "PASS");
     assert.equal(run.rounds[0].audit.block.held, true);
-    assert.equal((await getWorkItem(root, unit)).item.status, "AWAITING_AUDIT");
-    assert.equal((await pendingCertification(root, unit)).ok, false, "un PASS retenido no abre la certificación");
+    assert.equal((await getWorkItem(root, unit)).item.status, "AWAITING_AUDIT", `${unit}: un PASS retenido no la cierra`);
   }
   assert.deepEqual(await listClaims(root), [], "el auditor suelta el bloque: la culpable es del developer");
   const registro = JSON.parse(await readFile(join(root, primera.record), "utf8"));
@@ -228,114 +223,104 @@ test("un FAIL del bloque devuelve sólo la unit culpable, nombrada en sus hallaz
   await entregar(root, b, units, { contenido: 2 });
   const segunda = await auditarBloque(root, units);
   assert.equal(segunda.verdict, "PASS");
-  for (const unit of units) assert.equal((await readCodeRun(root, unit)).state, "COMPLETED", `${unit} pasa con el bloque`);
+  for (const unit of units) {
+    assert.equal((await readCodeRun(root, unit)).state, "COMPLETED", `${unit} pasa con el bloque`);
+    assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit} se cierra con el bloque`);
+  }
   const retenida = (await readCodeRun(root, a)).rounds[0];
   assert.equal(retenida.held_audits.length, 1, "el PASS retenido queda junto a la entrega que se volvió a juzgar");
   assert.equal(retenida.audit.block.verdict, "PASS");
 });
 
-test("una unit de un bloque que se audita entero no se audita sola ni la cierra el debugger con COMPLETED", async (t) => {
+test("una unit de un bloque que se audita entero no se audita sola, ni cuando el debugger la devuelve a auditoría", async (t) => {
   const { root, units } = await bloque(t, "auditoria-sola");
   for (const unit of units) await entregar(root, unit, units);
   const [a, b] = units;
-  const claim = await claimWorkItem({ project: root, id: a, owner: "aud-suelto", role: "auditor", ttlSeconds: 900 });
-  await assert.rejects(auditRound({ project: root, id: a, agentId: "aud-suelto", claimId: claim.claim_id,
-    delegationId: await delegar(root, "aud-suelto", "auditor", a), checkResults: [PASS_CHECK], runCommand: ejecuta() }),
-  new RegExp(`CODE-RUN-BLOCK-AUDIT: ${a.replace("/", "\/")} es del bloque ${BLOCK.replace("/", "\/")}, que se audita entero`));
-  await releaseClaim({ project: root, id: a, claimId: claim.claim_id, owner: claim.owner });
-  // La culpable agota su presupuesto y escala: el debugger vuelve a la auditoría del bloque.
+  const auditarSola = async (unit) => {
+    const claim = await claimWorkItem({ project: root, id: unit, owner: "aud-suelto", role: "auditor", ttlSeconds: 900 });
+    await assert.rejects(auditRound({ project: root, id: unit, agentId: "aud-suelto", claimId: claim.claim_id,
+      delegationId: await delegar(root, "aud-suelto", "auditor", unit), checkResults: [PASS_CHECK], runCommand: ejecuta() }),
+    new RegExp(`CODE-RUN-BLOCK-AUDIT: ${unit.replace("/", "\\/")} es del bloque ${BLOCK.replace("/", "\\/")}, que se audita entero`));
+    await releaseClaim({ project: root, id: unit, claimId: claim.claim_id, owner: claim.owner });
+  };
+  await auditarSola(a);
+  // La culpable agota su presupuesto y escala: el debugger la devuelve a la auditoría del bloque.
   await auditarBloque(root, units, { fallan: [b] });
   await entregar(root, b, units, { contenido: 2 });
   await auditarBloque(root, units, { fallan: [b] });
   assert.equal((await readCodeRun(root, b)).state, "ESCALATED");
   const debugger_ = await claimWorkItem({ project: root, id: b, owner: "dbg-b", role: "debugger", ttlSeconds: 900 });
   await openDebuggingTask({ project: root, id: b });
-  await assert.rejects(recordDebuggerRound({ project: root, id: b, agentId: "dbg-b", claimId: debugger_.claim_id,
-    delegationId: await delegar(root, "dbg-b", "debugger", b), diagnosis: DIAGNOSIS, outcome: "COMPLETED" }), /CODE-DEBUG-BLOCK-AUDIT/);
+  await recordDebuggerRound({ project: root, id: b, agentId: "dbg-b", claimId: debugger_.claim_id,
+    delegationId: await delegar(root, "dbg-b", "debugger", b), diagnosis: DIAGNOSIS, outcome: "AUDITING" });
+  assert.equal((await readCodeRun(root, b)).state, "AUDITING");
+  assert.notEqual((await getWorkItem(root, b)).item.status, "DONE", "la vuelta del debugger no cierra la unit");
+  const estado = await blockAuditState(root, BLOCK);
+  assert.equal(estado.ready, "audit", "la vuelta del debugger espera la auditoría del bloque");
+  assert.deepEqual([...estado.awaiting].sort(), [...units].sort());
+  await releaseClaim({ project: root, id: b, claimId: debugger_.claim_id, owner: debugger_.owner });
+  await auditarSola(b);
 });
 
-// B4 — con el bloque en PASS, un commit con lo del bloque y la certificación de todas sus units.
+// B4 — con el bloque en PASS, un commit con lo del bloque y todas sus units en DONE.
 
-/** Runner aislado de prueba: cada validación sale con `exitCode`, y cuenta cuántas ejecuta de verdad. */
-function runner({ exitCode = 0 } = {}) {
-  const value = { executed: 0, enforces_network: true, isolates_credentials: true, confines_workspace: true,
-    run: async () => {
-      value.executed += 1;
-      const now = new Date().toISOString();
-      return { exit_code: exitCode, stdout: exitCode ? "" : "ok", stderr: exitCode ? "la suite falla" : "", started_at: now, finished_at: now,
-        enforcement: { network_enforced: true } };
-    } };
-  return value;
-}
-
-/** Cierra la unit como el orchestrator, con el recibo que emitió la certificación del bloque. */
-async function cerrar(root, unit, receipt) {
-  const claim = await claimWorkItem({ project: root, id: unit, owner: "orq-bloque", role: "orchestrator", ttlSeconds: 900 });
-  const prepared = await prepareClose({ project: root, id: unit, claimId: claim.claim_id, owner: claim.owner, auditReceipt: receipt });
-  const closed = await closeProject({ project: root, proposal: prepared.path.slice(root.length + 1).replaceAll("\\", "/"), apply: true });
-  assert.equal(closed.applied, true, closed.errors?.join("; "));
-}
-
-test("con el bloque en PASS, Nilo lo commitea en un commit con lo de sus units y lo certifica entero con una ejecución por validación", async (t) => {
-  const { root, units } = await bloque(t, "certificacion-bloque");
+test("con el bloque en PASS, Nilo lo commitea en un commit con lo de sus units y las cierra todas", async (t) => {
+  const { root, units } = await bloque(t, "commit-bloque");
   const base = gitIn(root, ["rev-parse", "HEAD"]);
   for (const unit of units) await entregar(root, unit, units);
   // Lo de otro dueño en el árbol no entra en el commit del bloque.
   await writeFile(join(root, "NOTAS.md"), "apuntes del propietario\n", "utf8");
-  const ejecutor = runner();
-  const auditado = await auditarBloque(root, units, { runCommand: ejecuta(), runner: ejecutor });
+  const auditado = await auditarBloque(root, units);
   assert.equal(auditado.verdict, "PASS");
-  assert.equal(auditado.certification.status, "CERTIFIED", JSON.stringify(auditado.certification.units));
-  const { commit } = auditado.certification;
+  const { commit } = auditado;
+  const delBloque = ["src/a/helper.mjs", "src/b/helper.mjs", "src/c/helper.mjs"];
+  assert.deepEqual(commit.paths, delBloque);
   assert.equal(gitIn(root, ["rev-parse", "HEAD"]), commit.sha);
   assert.equal(gitIn(root, ["rev-parse", `${commit.sha}~1`]), base, "un solo commit sobre la base del bloque");
-  assert.deepEqual(gitIn(root, ["show", "--name-only", "--format=", commit.sha]).split("\n").sort(), ["src/a/helper.mjs", "src/b/helper.mjs", "src/c/helper.mjs"]);
+  assert.deepEqual(gitIn(root, ["show", "--name-only", "--format=", commit.sha]).split("\n").sort(), delBloque);
+  assert.match(gitIn(root, ["log", "-1", "--format=%b", commit.sha]), new RegExp(`^Bloque auditado entero por ${AUDITOR}\\.`));
   assert.match(gitIn(root, ["status", "--porcelain"]), /\?\? NOTAS\.md/, "lo ajeno sigue sin commitear");
-  assert.equal(auditado.certification.base, base);
-  // Cada validación del plan corre una vez para el bloque: las demás units la reutilizan.
-  const runs = [];
-  for (const entry of auditado.certification.units) runs.push(JSON.parse(await readFile(join(root, entry.quality_run), "utf8")));
-  assert.ok(runs[0].results.some((result) => result.result_status === "PASS"), "la primera unit ejecuta");
-  for (const run of runs.slice(1)) assert.ok(run.results.every((result) => result.result_status === "CACHED"), JSON.stringify(run.results));
-  assert.equal(ejecutor.executed, 1, "las validaciones del bloque comparten el mismo comando: una ejecución");
-  for (const entry of auditado.certification.units) {
-    const plan = JSON.parse(await readFile(join(root, entry.quality_plan), "utf8"));
-    assert.deepEqual(plan.certification_scope, { kind: "block", block: BLOCK, units });
-    assert.equal(plan.base_sha, base);
+  const registro = JSON.parse(await readFile(join(root, auditado.record), "utf8"));
+  assert.deepEqual(registro.audits.map((audit) => [audit.verdict, audit.commit]), [["PASS", commit.sha]]);
+  for (const unit of units) {
+    const run = await readCodeRun(root, unit);
+    assert.equal(run.state, "COMPLETED");
+    assert.deepEqual(run.rounds[0].audit.block_commit, commit, `${unit}: su PASS nombra el commit del bloque`);
+    assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
   }
-  assert.deepEqual(await claimsDelBloque(root), [], "con los recibos emitidos el auditor suelta el bloque");
-  for (const entry of auditado.certification.units) await cerrar(root, entry.unit, entry.receipt);
+  assert.deepEqual(await claimsDelBloque(root), [], "con las units en DONE el auditor suelta el bloque");
+});
+
+// E2 (9.0.0): el commit va antes de registrar los PASS. Si falla, ninguna unit
+// queda en DONE sin su commit y la auditoría del bloque se repite tal cual.
+test("si el commit del bloque falla, no se registra ningún veredicto y repetir la auditoría lo cierra", async (t) => {
+  const { root, units } = await bloque(t, "commit-falla");
+  const base = gitIn(root, ["rev-parse", "HEAD"]);
+  for (const unit of units) await entregar(root, unit, units);
+  const hook = join(root, ".git", "hooks", "pre-commit");
+  await writeFile(hook, "#!/bin/sh\necho 'hook: rechazado' >&2\nexit 1\n", { encoding: "utf8", mode: 0o755 });
+  await assert.rejects(auditarBloque(root, units), /^Error: BLOCK-COMMIT-FAILED: el commit del bloque .* no se registró ningún veredicto/);
+  assert.equal(gitIn(root, ["rev-parse", "HEAD"]), base, "no hay commit");
+  for (const unit of units) {
+    assert.equal((await readCodeRun(root, unit)).state, "AUDITING", `${unit} sigue esperando la auditoría`);
+    assert.equal((await getWorkItem(root, unit)).item.status, "AWAITING_AUDIT", `${unit} no se cerró sin su commit`);
+  }
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "audit", "el bloque sigue listo para auditarse");
+  await rm(hook);
+  await releaseBlockClaim({ project: root, block: BLOCK, claimId: (await claimsDelBloque(root))[0].claim_id, owner: AUDITOR });
+  const repetido = await auditarBloque(root, units);
+  assert.equal(repetido.verdict, "PASS");
+  assert.equal(gitIn(root, ["rev-parse", `${repetido.commit.sha}~1`]), base);
   for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE");
 });
 
-test("si la certificación del bloque falla no se emite ningún recibo, y repetir code:block:audit la reintenta sin juzgar otra vez", async (t) => {
-  const { root, units } = await bloque(t, "certificacion-reintento");
-  for (const unit of units) await entregar(root, unit, units);
-  const actor = await auditorDelBloque(root, units);
-  const fallido = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, checkResults: await checksDelBloque(root),
-    runCommand: ejecuta(), runner: runner({ exitCode: 1 }) });
-  assert.equal(fallido.verdict, "PASS");
-  assert.equal(fallido.certification.status, "PENDING");
-  for (const entry of fallido.certification.units) {
-    assert.equal(entry.code, "CERTIFICATION-QUALITY-RUN-FAILED");
-    assert.equal(entry.receipt, undefined, "ningún recibo hasta que pase el bloque entero");
-  }
-  const commit = fallido.certification.commit.sha;
-  assert.equal((await blockAuditState(root, BLOCK)).ready, "certify");
-  const reintento = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runner: runner() });
-  assert.equal(reintento.certification.status, "CERTIFIED", JSON.stringify(reintento.certification.units));
-  assert.equal(gitIn(root, ["rev-parse", "HEAD"]), commit, "el reintento no commitea otra vez");
-  for (const unit of units) assert.equal((await readCodeRun(root, unit)).rounds[0].audit.block_commit.sha, commit);
-  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor }), /BLOCK-NOT-READY/);
-});
-
-// B5 — next conduce el bloque: retiene lo entregado, delega, reclama, audita, certifica y cierra.
+// B5 — next conduce el bloque: retiene lo entregado, delega, reclama, audita y cierra.
 
 test("el brief del developer de una unit de bloque le dice que no commitee: el commit es del bloque", async (t) => {
   const { root, units } = await bloque(t, "brief-bloque");
   await startCodeRun({ project: root, workItemId: units[0] });
   const { prompt } = await developerBrief({ project: root, id: units[0] });
-  assert.match(prompt, new RegExp(`## Bloque\\n- Esta unit es del bloque ${BLOCK}, que se audita, se certifica y se commitea entero\\.`));
+  assert.match(prompt, new RegExp(`## Bloque\\n- Esta unit es del bloque ${BLOCK}, que se audita y se commitea entero\\.`));
   assert.match(prompt, /- No commitees tu entrega: deja tus cambios en el árbol/);
   const porUnit = await bloque(t, "brief-por-unit", { audit: null });
   await startCodeRun({ project: porUnit.root, workItemId: porUnit.units[0] });
@@ -397,20 +382,13 @@ function conductor(root, units, session, { fallan = [] } = {}) {
       const state = await blockAuditState(root, flags.block);
       const checks = flags["check-results"] ? state.awaiting.map((unit) => ({ unit, ...(primera && fallan.includes(unit) ? FAIL_CHECK : PASS_CHECK) })) : undefined;
       return auditBlock({ project: root, block: flags.block, agentId: flags["agent-id"], claimId: flags["claim-id"], delegationId: flags["delegation-id"],
-        checkResults: checks, runCommand: ejecuta(), runner: runner() });
-    }
-    if (name === "close:prepare") {
-      const claim = await claimOf(flags.id);
-      const prepared = await prepareClose({ project: root, id: flags.id, claimId: claim.claim_id, owner: claim.owner, auditReceipt: flags["audit-receipt"] });
-      const closed = await closeProject({ project: root, proposal: prepared.path.slice(root.length + 1).replaceAll("\\", "/"), apply: true });
-      assert.equal(closed.applied, true, closed.errors?.join("; "));
-      return closed;
+        checkResults: checks, runCommand: ejecuta() });
     }
     throw new Error(`el conductor del bloque no sabe ejecutar ${command}`);
   };
 }
 
-test("next conduce un bloque de principio a fin: lo entregado espera a la culpable, un auditor audita y certifica, y las tres cierran", async (t) => {
+test("next conduce un bloque de principio a fin: lo entregado espera a la culpable, un auditor audita el bloque y las tres cierran", async (t) => {
   const { root, units } = await bloque(t, "next-bloque");
   const [, b] = units;
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
@@ -421,7 +399,7 @@ test("next conduce un bloque de principio a fin: lo entregado espera a la culpab
     if (!payload.active) break;
     const { command } = payload.next;
     pasos.push({ unit: payload.active.unit_id, status: payload.active.status, command, block: payload.active.block_audit ?? null });
-    assert.doesNotMatch(command, /code:run:audit|audit:create|harness:feedback/, `next no audita ni certifica una unit del bloque por su cuenta: ${command}`);
+    assert.doesNotMatch(command, /code:run:audit|harness:feedback/, `next no audita una unit del bloque por su cuenta: ${command}`);
     assert.equal(checkCliCommand(command.replace(/ (ID|UUID|PATH|OWNER|SESSION|TEXT)(?= |$)/g, " x")).ok, true, `la CLI acepta ${command}`);
     await ejecutar(command);
   }

@@ -15,14 +15,12 @@ import { auditRound, recordDeveloperRound, startCodeRun } from "#execution/code-
 import { authorizeOperation } from "#execution/execution-policy";
 import { operationFromCommand, selectExecutionRunner } from "#execution/execution";
 import { reviewCodeUnit } from "#execution/code-unit";
-import { verifyAuditReceipt } from "#governance/audit";
-import { closeProject, prepareClose } from "#governance/close";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
  * El carril de host (S1, 8.0.0): fuera del runner aislado, una unit sólo se
- * certifica si su contrato lo declara (`code_unit.acceptance.runner: host` con
+ * audita si su contrato lo declara (`code_unit.acceptance.runner: host` con
  * `host_reason`), decidido por el planner. Hasta 7.1.2 esa salida era la firma
  * del propietario con su passphrase (`owner:sign`), que lo ataba a la terminal.
  */
@@ -116,7 +114,7 @@ test("sin runner ni carril declarado, la auditoría no corre y la salida es apro
   });
 });
 
-test("con el carril de host declarado, la unit llega a DONE con el recibo unit-local-host no verificado, aunque sea high", async (t) => {
+test("con el carril de host declarado, la unit llega a DONE con la auditoría unit-local-host no verificada, aunque sea high", async (t) => {
   const data = await fixture("con-carril", { risk: "high", host: true }); t.after(data.cleanup);
   const payload = await nextAction({ project: data.root });
   assert.match(payload.next.command, new RegExp(`^nilo code:run:audit --id ${ID} `));
@@ -129,18 +127,9 @@ test("con el carril de host declarado, la unit llega a DONE con el recibo unit-l
   assert.equal(auditoria.commands[0].authorization_mode, "unit-local-host");
   assert.equal(auditoria.commands[0].enforcement.network_enforced, false);
   assert.equal(auditoria.commands[0].enforcement.status, "UNVERIFIED");
-  assert.equal(auditoria.certification.status, "CERTIFIED", JSON.stringify(auditoria.certification));
+  assert.equal(auditado.state, "COMPLETED");
 
-  const recibo = await verifyAuditReceipt(data.root, auditoria.certification.receipt, { id: ID });
-  assert.equal(recibo.ok, true, recibo.errors.join("; "));
-  assert.deepEqual(recibo.receipt.body.execution_isolation, { isolation_verified: false, authorization_modes: ["unit-local-host"] });
-
-  // Una unit high certificada en el host cierra sin limitación aceptada: la decisión ya está en su contrato.
-  const orquestador = await claimWorkItem({ project: data.root, id: ID, owner: "owner", role: "orchestrator", ttlSeconds: 900 });
-  const preparado = await prepareClose({ project: data.root, id: ID, claimId: orquestador.claim_id, owner: "owner", auditReceipt: auditoria.certification.receipt });
-  assert.equal(preparado.proposal.body.execution_isolation.isolation_verified, false, "el cierre refleja que no hubo aislamiento");
-  const cerrado = await closeProject({ project: data.root, proposal: preparado.path.slice(data.root.length + 1).replaceAll("\\", "/"), apply: true });
-  assert.equal(cerrado.applied, true, cerrado.errors.join("\n"));
+  // Una unit high auditada en el host cierra sin limitación aceptada: la decisión ya está en su contrato.
   assert.equal((await getWorkItem(data.root, ID)).item.status, "DONE");
 });
 

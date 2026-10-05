@@ -1,16 +1,15 @@
-import { readFile, readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
-import { readJson, sha256 } from "#core/json";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { readJson } from "#core/json";
 import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { flashStep, flashWritable, openFlashes } from "#work/flash";
 import { listClaims } from "#work/claims";
-import { passReceiptFor, readHistory } from "#work/history";
-import { CERTIFYING_STATUSES } from "#work/unit-states";
-import { automaticCertification, infrastructureDebugCompleted, pendingCertification, producedCandidate } from "#work/certification";
-import { requiredRoleStatus, requiresCertification } from "#agents/role-requirements";
-import { CONTRACT_AMEND_EVENT, completionLeavesNoCertification, harnessFaultRounds, readCodeRun, uncertifiableCompletion } from "#execution/code-run";
+import { readHistory } from "#work/history";
+import { requiresAudit } from "#work/unit-states";
+import { requiredRoleStatus } from "#agents/role-requirements";
+import { CONTRACT_AMEND_EVENT, harnessFaultRounds, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
 import { declaredHostLane, pathMatchesPattern } from "#execution/code-unit";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
@@ -198,7 +197,7 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
 
 /**
  * Un plan `CONFIGURATION_REQUIRED` persistido deja la unit sin paso siguiente:
- * `audit:create` lo rechaza y nadie tiene el comando que falta. El hueco se
+ * `quality:run` lo rechaza y nadie tiene el comando que falta. El hueco se
  * conduce desde el estado persistido —delegación al architect, decisión del
  * propietario, registro— y no desde lo que recuerde el prompt. Sólo cuenta el
  * plan de esta unit y del head vigente: uno obsoleto describe otro candidato.
@@ -324,17 +323,12 @@ function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], expire
         command: `nilo code:run:debug:open --id ${unitId}`,
         why: "el dossier de escalación ya existe y el claim de debugger está vivo" };
     }
-    const certifiable = item && !completionLeavesNoCertification(item, recovery?.class ?? null);
     return { do: "Delegar el diagnóstico y registrarlo",
-      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome ${certifiable ? "AUDITING|FAILED|COMPLETED" : "AUDITING|FAILED"}`,
-      why: `code:run está en DEBUGGING con la tarea abierta${certifiable ? ""
-        : "; COMPLETED no aplica: fuera del carril INFRASTRUCTURE dejaría la unit sin audit receipt posible, AUDITING reabre la auditoría"}` };
+      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome AUDITING|FAILED`,
+      why: "code:run está en DEBUGGING con la tarea abierta; lo que corrija vuelve al auditor (AUDITING)" };
   }
   return null;
 }
-
-const CERTIFY_WITH_CLAIM = "con ese claim: nilo quality:plan "
-  + "y nilo quality:run, cuyo plan es el --quality-plan";
 
 function releaseFor(unitId, claim, next, why) {
   return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que ${next} continúe`,
@@ -342,115 +336,9 @@ function releaseFor(unitId, claim, next, why) {
 }
 
 /**
- * Del PASS (o de la entrega) a DONE: firma pendiente, reapertura, carril
- * INFRASTRUCTURE o cierre. Devuelve null si ninguna regla reconoce el estado:
- * `next` lo publica como NO-PATH-TO-DONE en vez de inventar un paso.
- */
-/**
- * El paso de la firma pendiente del PASS (`pendingCertification`): el
- * certificado que `close` exige sólo lo firma el auditor que dio el PASS. Si su
- * claim venció, la firma sigue pendiente y es él quien vuelve (#40).
- */
-function pendingCertificationStep(unitId, run, claim, pending, openDirect = [], retest = null) {
-  const live = claim && !claim.expired;
-  const automatic = automaticCertification(run);
-  const stalled = automatic?.status === "PENDING" ? `; code:run:audit intentó certificar y quedó PENDING (${automatic.code}): ${automatic.detail}` : "";
-  if (live && claim.role === "auditor" && claim.owner === pending.agent_id) {
-    if (openDirect.length) {
-      const findingId = openDirect[0];
-      if (automatic?.code === "CERTIFICATION-CANDIDATE-UNCOMMITTED") {
-        return { do: "Commitear el contenido que aprobó el auditor antes de resolver el finding",
-          command: `git status --short`,
-          why: `${findingId} permanece OPEN y quality:plan mide el candidato commiteado; commitea sólo el contenido ya auditado, sin alterarlo${stalled}` };
-      }
-      if (!retest) {
-        return { do: "Preparar el retest auditor del candidato corregido antes de resolver el finding",
-          command: `nilo quality:plan --id ${unitId} --base SHA`,
-          why: `${findingId} permanece OPEN; ejecuta el plan como auditor con el claim vigente y conserva su Quality Run PASS${stalled}` };
-      }
-      if (!retest.run) {
-        return { do: "Ejecutar el retest auditor del candidato corregido antes de resolver el finding",
-          command: `nilo quality:run --quality-plan ${retest.plan} --role auditor --run-id ID --claim-id UUID --owner ${claim.owner}`,
-          why: `${findingId} permanece OPEN y el Quality Plan ya está READY; si el runner no ofrece el carril aislado, aprueba primero la ejecución${stalled}` };
-      }
-      return { do: `Resolver ${findingId} con evidencia nueva y el retest auditor PASS`,
-        command: `nilo finding:resolve --id ${unitId} --finding-id ${findingId} --claim-id UUID --owner ${claim.owner} --quality-plan ${retest.plan} --quality-run ${retest.run} --evidence PATH`,
-        why: `${openDirect.length} finding(s) DIRECT-CANDIDATE siguen OPEN; después de resolverlos, el mismo auditor emite el recibo sin otra ronda${stalled}` };
-    }
-    return { do: "Certificar el PASS con el audit receipt antes de soltar el claim del auditor",
-      command: `nilo audit:create --id ${unitId} --auditor-agent ${claim.owner} --verdict PASS --run-id ID --quality-plan PATH`,
-      why: `close exige un audit receipt PASS, que sólo firma el auditor que dio el PASS; antes, ${CERTIFY_WITH_CLAIM}${stalled}` };
-  }
-  if (live) {
-    return releaseFor(unitId, claim, pending.agent_id, `la certificación del PASS de ${pending.agent_id} quedó pendiente y el claim vivo `
-      + `de ${claim.role} la bloquea; después: nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor${stalled}`);
-  }
-  return { do: `Reclamar la unit como el auditor ${pending.agent_id} para certificar su PASS`,
-    command: `nilo claim --id ${unitId} --owner ${pending.agent_id} --role auditor`,
-    why: `la certificación quedó pendiente: ${pending.agent_id} dio PASS en code:run:audit y close exige el audit receipt, `
-      + "que sólo firma ese mismo auditor; su claim ya no está vivo, así que vuelve a reclamar con el mismo agent_id y, "
-      + `con ese claim: nilo quality:plan, nilo quality:run y nilo audit:create${stalled}` };
-}
-
-function closingStep(item, run, claim, certification) {
-  const unitId = item.id;
-  const live = claim && !claim.expired;
-  const { pending, receipt, infra, uncertifiable, required, openDirect, retest } = certification;
-  if (pending?.ok) return pendingCertificationStep(unitId, run, claim, pending, openDirect, retest);
-  // #41: un debug-complete fuera del carril INFRASTRUCTURE no deja firma posible.
-  if (uncertifiable?.ok) {
-    if (live && claim.role !== "orchestrator") {
-      return releaseFor(unitId, claim, "el orchestrator", "el run cerró sin ruta a la certificación y sólo el orchestrator puede reabrirlo");
-    }
-    if (!live) {
-      return { do: "Reclamar la unit como orchestrator para reabrir la depuración",
-        command: `nilo claim --id ${unitId} --owner OWNER --role orchestrator`,
-        why: "el run cerró por debug-complete sin ruta a la certificación; después: nilo code:run:reopen" };
-    }
-    return { do: "Reabrir la depuración: el run cerró sin ruta a la certificación",
-      command: `nilo code:run:reopen --id ${unitId} --agent-id ${claim.owner} --claim-id UUID --reason TEXT`,
-      why: `code:run terminó en COMPLETED por debug-complete con ${run.escalation?.recovery?.class ?? "una clase sin registrar"}: `
-        + "close exige un audit receipt PASS que nadie puede firmar tras ese cierre; code:run:reopen lo devuelve a DEBUGGING "
-        + `y el debugger reabre la auditoría con nilo code:run:debug --id ${unitId} --outcome AUDITING` };
-  }
-  if (receipt || !required) {
-    const why = receipt ? `el audit receipt ya existe (${receipt})` : "la unit no exige audit receipt para cerrar";
-    if (live && claim.role !== "orchestrator") return releaseFor(unitId, claim, "el orchestrator", `${why}; cerrar es trabajo del orchestrator`);
-    if (!live) {
-      return { do: "Reclamar la unit como orchestrator para cerrarla",
-        command: `nilo claim --id ${unitId} --owner OWNER --role orchestrator`, why: `${why} y close exige el claim del orchestrator` };
-    }
-    // Una pregunta del Human-Gate pendiente para el cierre retiene la unit antes
-    // de llegar aquí (H4): este paso no puede ser un cierre que va a fallar (#72).
-    return { do: "Preparar el cierre de la unit",
-      command: `nilo close:prepare --id ${unitId} --claim-id UUID --owner ${claim.owner}${receipt ? ` --audit-receipt ${receipt}` : ""}`,
-      why: `${why}; después, nilo close --proposal PATH --apply con la proposal que devuelve` };
-  }
-  // Carril INFRASTRUCTURE (5.9.5): cualquier auditor independiente presenta una Quality Run V2.
-  if (infra) {
-    if (live && claim.role === "auditor") {
-      return { do: "Certificar la recuperación INFRASTRUCTURE con un audit receipt",
-        command: `nilo audit:create --id ${unitId} --auditor-agent ${claim.owner} --verdict PASS --run-id ID --quality-plan PATH`,
-        why: `el debugger cerró una escalación INFRASTRUCTURE y close exige un audit receipt PASS independiente; antes, ${CERTIFY_WITH_CLAIM}` };
-    }
-    if (live) return releaseFor(unitId, claim, "un auditor", "la recuperación INFRASTRUCTURE espera la certificación de un auditor independiente");
-    return { do: "Reclamar la unit como auditor para certificar la recuperación INFRASTRUCTURE",
-      command: `nilo claim --id ${unitId} --owner OWNER --role auditor`,
-      why: "el debugger cerró una escalación INFRASTRUCTURE; close exige un audit receipt PASS de un auditor distinto del developer" };
-  }
-  // Un PASS no certifica un candidato distinto: se vuelve a abrir el ciclo.
-  if (run && item.kind === "code" && pending?.code === "CERTIFICATION-CANDIDATE-CHANGED") {
-    return { do: "Abrir un ciclo nuevo: el candidato ya no es el que aprobó el auditor",
-      command: `nilo code:run:start --id ${unitId}`,
-      why: `${pending.detail}; code:run:start archiva el run y el ciclo developer → auditor vuelve a empezar` };
-  }
-  return null;
-}
-
-/**
  * Lo que ninguna regla reconoce se publica como bloqueo, con el comando que
- * abre el issue de feedback listo. Un paso genérico escondía el callejón hasta que fallaba
- * `close:prepare`; así se ve y se reporta en el acto.
+ * abre el issue de feedback listo. Un paso genérico escondía el callejón hasta que
+ * fallaba más adelante; así se ve y se reporta en el acto.
  */
 function noPathToDone(item, run, claim) {
   const live = claim && !claim.expired;
@@ -464,7 +352,7 @@ function noPathToDone(item, run, claim) {
     blocker: { code: "NO-PATH-TO-DONE", unit_id: item.id, state, command,
       detail: `Ninguna regla de next lleva ${item.id} a DONE desde este estado.` },
     step: { do: "Reportar el callejón: ningún paso conocido lleva esta unit a DONE", command,
-      why: `next no tiene regla para ${summary}; reportarlo ahora evita descubrirlo al fallar close:prepare` },
+      why: `next no tiene regla para ${summary}; reportarlo ahora evita descubrirlo más adelante` },
   };
 }
 
@@ -500,69 +388,59 @@ async function blockAuditHolds(root, items, initiativeOf) {
     const state = states.get(block.ref);
     blockOfUnit.set(item.id, state);
     const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
-    if ((phase === "awaiting" && state.ready !== "audit") || (phase === "passed" && state.ready !== "certify")) holds.set(item.id, state);
+    if (phase === "awaiting" && state.ready !== "audit") holds.set(item.id, state);
   }
   return { holds, blockOfUnit };
 }
 
 /**
  * El paso de una unit de un bloque que se audita entero, o `null` si es el de
- * siempre (la unit está trabajando, o certificada y sólo queda cerrarla). El
- * bloque se audita y se certifica con un solo auditor: se le delega el bloque,
- * lo reclama entero y ejecuta `code:block:audit`.
+ * siempre (la unit está trabajando). El bloque se audita con un solo auditor: se
+ * le delega el bloque, lo reclama entero y ejecuta `code:block:audit`.
  */
-function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null, passAuditor = null } = {}) {
+function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null } = {}) {
   const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
-  const auditing = phase === "awaiting" && state.ready === "audit";
-  const certifying = phase === "passed" && state.ready === "certify";
-  if (!auditing && !certifying) {
-    if (phase !== "awaiting" && phase !== "passed") return null;
+  if (phase !== "awaiting") return null;
+  if (state.ready !== "audit") {
     return { do: `Esperar al bloque ${state.block}: se audita entero cuando entreguen las units que faltan`,
       command: `nilo code:block:show --block ${state.block}`,
-      why: `${item.id} ya entregó y el bloque ${state.block} se audita, certifica y commitea entero; faltan ${state.working.join(", ") || "units por entregar"}` };
+      why: `${item.id} ya entregó y el bloque ${state.block} se audita y se commitea entero; faltan ${state.working.join(", ") || "units por entregar"}` };
   }
   const live = claim && !claim.expired;
-  const what = certifying ? "reintentar la certificación del bloque, que ya aprobó" : "auditar el bloque entero";
   if (live && (claim.role !== "auditor" || claim.block !== state.block)) {
-    return releaseFor(item.id, claim, `el auditor del bloque ${state.block}`, `toca ${what} y el claim vivo de ${claim.role} lo bloquea`);
+    return releaseFor(item.id, claim, `el auditor del bloque ${state.block}`, `toca auditar el bloque entero y el claim vivo de ${claim.role} lo bloquea`);
   }
-  const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.block === state.block && entry.to_role === "auditor"
-    && (!passAuditor || entry.agent_id === passAuditor))
+  const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.block === state.block && entry.to_role === "auditor")
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
-  const units = (certifying ? state.passed : state.awaiting).join(", ");
+  const units = state.awaiting.join(", ");
   if (live) {
-    return { do: certifying ? `Reintentar la certificación del bloque ${state.block}` : `Auditar el bloque ${state.block} entero`,
+    return { do: `Auditar el bloque ${state.block} entero`,
       command: `nilo code:block:audit --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
-        + `--delegation-id ${delegation?.delegation_id ?? "UUID"}${certifying ? "" : " --check-results PATH"}`,
-      why: certifying
-        ? `el bloque pasó entero y su certificación quedó pendiente (${units}); repetirlo commitea lo que falte y certifica sin volver a juzgar`
-        : `todas las units del bloque entregaron (${units}): un auditor las juzga juntas, con los checks de cada una etiquetados con su unit; `
-          + "un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo commitea el bloque y lo certifica" };
+        + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --check-results PATH`,
+      why: `todas las units del bloque entregaron (${units}): un auditor las juzga juntas, con los checks de cada una etiquetados con su unit; `
+        + "un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo commitea el bloque y sus units quedan en DONE" };
   }
   if (delegation) {
     return { do: `Reclamar el bloque ${state.block} como su auditor`, command: `nilo claim --block ${state.block} --owner ${delegation.agent_id} --role auditor`,
       actor: { role: "auditor", agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
-      why: `para ${what}; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
+      why: `para auditar el bloque entero; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const session = orchestratorSession(sessions, item.id, initiative);
   return { do: `Delegar a un auditor el bloque ${state.block} entero`,
-    command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ${passAuditor ?? "ID"} `
+    command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ID `
       + "--objective TEXT --skill-decision none --skill-reason TEXT",
-    why: `para ${what} (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt`
-      + (passAuditor ? `; la certificación es del auditor que lo aprobó, ${passAuditor}` : "") };
+    why: `para auditar el bloque entero (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt` };
 }
 
-function unitStep(item, roles, run, claim, mountDeficits = [], qualityGap = null, certification = null, expired = null, context = {}) {
+function unitStep(item, roles, run, claim, mountDeficits = [], qualityGap = null, expired = null, context = {}) {
   if (run && context.returnable?.length) return returnRoundStep(item.id, context.returnable);
   if (context.block) {
-    const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative,
-      passAuditor: certification?.pending?.ok ? certification.pending.agent_id : null });
+    const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative });
     if (step) return step;
   }
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, expired, context);
   if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
-  if (item.status === "AWAITING_ORCHESTRATOR") return closingStep(item, run, claim, certification);
   if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo: leer su historial y delegar al rol que lo resuelve o replanificar con el planner",
@@ -571,35 +449,22 @@ function unitStep(item, roles, run, claim, mountDeficits = [], qualityGap = null
   if (item.status === "AWAITING_AUDIT") {
     const pending = roles.find((entry) => entry.status === "REQUIRED");
     if (item.kind === "code") {
-      return { do: `Delegar ${pending?.role ?? "auditor"} para certificar el candidato`,
+      return { do: `Delegar ${pending?.role ?? "auditor"} para auditar el candidato`,
         command: `nilo code:run:start --id ${item.id}`,
-        why: pending?.reason ?? "la unit espera certificación independiente" };
+        why: pending?.reason ?? "la unit espera auditoría independiente" };
     }
-    // Estado escrito por la regla anterior a 5.20.1 (#62): sin candidato no hay
-    // auditor posible, y el claim la reconcilia a AWAITING_ORCHESTRATOR.
-    if (certification && !certification.candidate) {
-      const why = "la unit está en AWAITING_AUDIT sin candidato auditable: no hay nada que certificar y el claim la pasa a AWAITING_ORCHESTRATOR";
-      if (live) return releaseFor(item.id, claim, "el orchestrator", why);
-      return { do: "Reclamar la unit como orchestrator para cerrarla sin recibo",
-        command: `nilo claim --id ${item.id} --owner OWNER --role orchestrator`, why };
-    }
+    // Una unit general de riesgo alto: el auditor juzga la entrega y su PASS la cierra.
     if (live && claim.role === "auditor") {
-      return { do: "Certificar el candidato con el audit receipt",
-        command: `nilo audit:create --id ${item.id} --auditor-agent ${claim.owner} --verdict PASS|FAIL|BLOCKED --run-id ID --quality-plan PATH`,
-        why: `la unit espera certificación independiente; antes, ${CERTIFY_WITH_CLAIM}` };
+      return { do: "Registrar el veredicto del auditor sobre la entrega",
+        command: `nilo history:record --id ${item.id} --role auditor --outcome PASS|FAIL|BLOCKED --agent-id ${claim.owner}`,
+        why: "la unit espera auditoría independiente; el PASS la lleva a DONE" };
     }
-    if (live) return releaseFor(item.id, claim, "el auditor", "la unit espera certificación independiente y el claim vivo la bloquea");
+    if (live) return releaseFor(item.id, claim, "el auditor", "la unit espera auditoría independiente y el claim vivo la bloquea");
     return { do: "Reclamar la unit como auditor",
       command: `nilo claim --id ${item.id} --owner OWNER --role auditor`,
-      why: pending?.reason ?? "la unit espera certificación independiente de un agente distinto del que entregó" };
+      why: pending?.reason ?? "la unit espera auditoría independiente de un agente distinto del que entregó" };
   }
   if (item.status === "AWAITING_SECURITY_RETEST") {
-    // La firma del PASS no espera al retest (#60): el auditor que la debe y
-    // sigue con su claim firma ahora; si no, se firma después del retest.
-    const pending = certification?.pending;
-    if (live && claim.role === "auditor" && pending?.ok && claim.owner === pending.agent_id) {
-      return pendingCertificationStep(item.id, run, claim, pending, certification.openDirect, certification.retest);
-    }
     if (live && claim.role === "security-adversary") {
       return { do: "Registrar el retest de seguridad",
         command: `nilo history:record --id ${item.id} --role security-adversary --outcome COMPLETED|BLOCKED --agent-id ${claim.owner}`,
@@ -623,69 +488,6 @@ function unitStep(item, roles, run, claim, mountDeficits = [], qualityGap = null
       command: `nilo claim --id ${item.id} --owner OWNER --role ${item.assigned_role ?? "ROLE"}`, why: `unit en ${item.status} sin claim activo` };
   }
   return null;
-}
-
-/**
- * Lo que decide cómo sale una unit de AWAITING_ORCHESTRATOR: firma pendiente
- * (#40), cierre sin ruta (#41), recibo emitido o carril INFRASTRUCTURE.
- */
-async function pendingFindingRetest(root, id, auditor) {
-  if (!auditor) return null;
-  const current = await readUnitPlan(root, id);
-  if (!current || current.plan.status !== "READY" || !planMatchesHead(current.plan, root)) return null;
-  const planPath = relative(root, current.path).replaceAll("\\", "/");
-  const planHash = sha256(await readFile(current.path));
-  const directory = join(harnessPaths(root).runtime, "quality", "runs", unitKey(id));
-  if (!(await exists(directory))) return { plan: planPath, run: null };
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort().reverse()) {
-    const path = join(directory, name);
-    const report = await readJson(path).catch(() => null);
-    if (report?.work_item_id !== id || report.role !== "auditor" || report.agent_id !== auditor
-      || report.quality_plan !== planPath || report.quality_plan_sha256 !== planHash || !report.ok
-      || report.binding_unchanged !== true || sha256(report.candidate) !== sha256(current.plan.head)
-      || !(report.results ?? []).every((entry) => entry.exit_code === 0 && ["PASS", "CACHED"].includes(entry.result_status))) continue;
-    return { plan: planPath, run: relative(root, path).replaceAll("\\", "/") };
-  }
-  return { plan: planPath, run: null };
-}
-
-async function certificationFor(root, item, run, history) {
-  const pending = await pendingCertification(root, item.id);
-  const terminal = run?.transitions?.at(-1);
-  const receipt = pending.receipt ?? (terminal
-    ? await passReceiptFor(root, item.id, { run_id: null, recorded_at: terminal.at }) : null);
-  const candidate = producedCandidate(history, run);
-  const openDirect = (await listFindings(root, item.id))
-    .filter(({ finding }) => finding.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "OPEN")
-    .map(({ finding }) => finding.body.finding_id);
-  return { pending, receipt, candidate, openDirect,
-    retest: pending.ok && openDirect.length ? await pendingFindingRetest(root, item.id, pending.agent_id) : null,
-    infra: run?.state === "COMPLETED" && await infrastructureDebugCompleted(root, item.id),
-    uncertifiable: run ? await uncertifiableCompletion(root, run, item) : { ok: false },
-    required: requiresCertification(item) && candidate };
-}
-
-/**
- * El paso que saca una unit de AWAITING_ORCHESTRATOR, con la regla de `next`.
- *
- * `close:prepare` y `audit:create` lo citan cuando rechazan (#52): antes sólo
- * decían que faltaba el recibo o que la unit no esperaba auditoría, y quien
- * tenía el claim del orchestrator no veía que la firma era del auditor del PASS.
- */
-export async function closingRoute({ project = ".", id } = {}) {
-  const root = await resolveProject(project);
-  const item = (await listWorkItems(root)).find((entry) => entry.id === id);
-  if (item?.status !== "AWAITING_ORCHESTRATOR") return null;
-  const run = await readCodeRun(root, id).catch(() => null);
-  const claim = claimFor(await listClaims(root), id);
-  const step = closingStep(item, run, claim, await certificationFor(root, item, run, await readHistory(root, id)))
-    ?? noPathToDone(item, run, claim).step;
-  return withKnownValues(step, claim, await knownAgents(root), id);
-}
-
-/** El paso de `closingRoute` como cola de un mensaje de error. */
-export function describeStep(step) {
-  return step ? `Siguiente paso: ${step.do}: \`${step.command}\` — ${step.why}` : "Consulta `nilo next`";
 }
 
 /**
@@ -875,7 +677,7 @@ async function blockersFor(root, audited) {
   const needRunner = audited.filter((item) => !declaredHostLane(item));
   if (!isolated && needRunner.length) {
     blockers.push({ code: "RUNNER-PROVISION-REQUIRED",
-      detail: `${needRunner.length} unit(s) que exigen certificación necesitan el runner aislado y este proyecto no lo tiene: Nilo lo instala y lo construye desde la toolchain del proyecto`,
+      detail: `${needRunner.length} unit(s) que exigen auditoría necesitan el runner aislado y este proyecto no lo tiene: Nilo lo instala y lo construye desde la toolchain del proyecto`,
       command: RUNNER_PROVISION });
   }
   if (!(await exists(harnessPaths(root).config))) {
@@ -1033,13 +835,13 @@ const BLOCKER_GUIDES = Object.freeze({ "QUALITY-VALIDATION-REQUIRED": "quality-g
   "RUNNER-PROVISION-REQUIRED": "provisioning", "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
-  [/^nilo (?:code:run:audit|code:block:audit|code:block:show|audit:create|quality:plan|quality:run)\b/, "certification"],
+  [/^nilo (?:code:run:audit|code:block:audit|code:block:show|quality:plan|quality:run)\b/, "certification"],
   [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release|heartbeat) /, "claim-handoff"],
-  [/^nilo close:prepare\b/, "closing"],
+  [/^nilo history:record\b/, "closing"],
   [/^nilo harness:feedback\b/, "harness-feedback"],
 ]);
 
@@ -1110,7 +912,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const rank = (item) => order.get(item.id) ?? Infinity;
   const open = items.filter((item) => item.status !== "DONE").sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
-  const audited = open.filter(requiresCertification);
+  const audited = open.filter(requiresAudit);
   const byId = new Map(items.map((item) => [item.id, item]));
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
   // rechazar igual, pero `next` debe ahorrar esa ronda y ofrecer trabajo viable.
@@ -1154,7 +956,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     const claim = claimFor(claims, target.id);
     const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
     if (qualityGap) blockers.push(qualityGap.blocker);
-    const certification = CERTIFYING_STATUSES.includes(target.status) ? await certificationFor(root, target, run, history) : null;
     const targetInitiative = (await getWorkItem(root, target.id)).initiative_id;
     const position = await unitPosition(root, targetInitiative, target.id);
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
@@ -1183,7 +984,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           command: claim.block ? `nilo heartbeat --block ${claim.block} --claim-id ${claim.claim_id} --owner ${claim.owner}`
             : `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
           why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
-        : unitStep(target, roles, run, claim, mountDeficits, qualityGap, certification,
+        : unitStep(target, roles, run, claim, mountDeficits, qualityGap,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
             amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
             returnable: run ? await harnessFaultRounds(root, run) : [],

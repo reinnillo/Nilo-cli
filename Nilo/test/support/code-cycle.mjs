@@ -5,20 +5,15 @@ import { join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
-import { updateWorkItem } from "#work/work-items";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, reopenCodeRun, startCodeRun } from "#execution/code-run";
-import { buildQualityPlan } from "#quality/quality";
-import { executeQualityPlan } from "#quality/quality-executor";
-import { createAuditReceipt } from "#governance/audit";
-import { closeProject, prepareClose } from "#governance/close";
 import { recordRoleOutcome } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./planning.mjs";
 
 /**
  * Ciclo de código de una unit construido por la API pública, con los actores y
  * el runner de prueba que aportaría un agente. Lo comparten las pruebas que
- * recorren estados persistidos: la alcanzabilidad hasta DONE y la matriz de
- * certificación.
+ * recorren estados persistidos: la alcanzabilidad hasta DONE y las transiciones
+ * que gobierna el run.
  */
 export const UNIT = "UNIT-DONE";
 export const ACTORS = { developer: "dev-a", auditor: "aud-a", debugger: "dbg-a", orchestrator: "orq-a", "security-adversary": "sec-a" };
@@ -58,7 +53,7 @@ export const RETEST_L5 = Object.freeze({ risk: "l5", security: { securityMode: "
 
 /**
  * Unit general L5 de descubrimiento (#62): sólo el security-adversary trabaja, sin
- * write_set, así que nunca hay candidato que certificar.
+ * write_set, así que nunca hay candidato que auditar.
  */
 export const DISCOVERY_L5 = Object.freeze({ kind: "general", risk: "l5", writeSet: [], assignedRole: "security-adversary",
   security: { securityMode: "passive", securityPhase: "discovery", securitySurfaces: ["auth"],
@@ -174,25 +169,9 @@ export async function ejecutar(root, command) {
   if (name === "history:record") {
     // El auditor juzga y el security-adversary prueba sin write_set: ninguno entrega contenido.
     if (!["auditor", "security-adversary"].includes(flags.role)) { await escribir(root, "entrega"); commitearSiHaceFalta(root); }
-    // Lo mismo que hace la CLI: la regla de certificación va antes del registro (C3).
+    // Lo mismo que hace la CLI: la regla del ciclo de código va antes del registro (C3).
     return recordRoleOutcome({ project: root, id: flags.id, role: flags.role, outcome: flags.outcome.split("|")[0],
       agentId: flags["agent-id"], runId: `entrega-${Date.now()}`, evidence: ["entrega registrada por el conductor"] });
-  }
-  if (name === "audit:create") {
-    commitearSiHaceFalta(root);
-    const plan = await buildQualityPlan({ project: root, id: flags.id, base: BASES.get(root) });
-    const planPath = relativo(root, plan.path);
-    const runId = `certificado-${Date.now()}`;
-    await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
-      executionRunner: runnerDePrueba(), claimId: claim.claim_id, owner: claim.owner });
-    return createAuditReceipt({ project: root, id: flags.id, auditorAgent: flags["auditor-agent"], verdict: "PASS", runId, qualityPlan: planPath });
-  }
-  if (name === "close:prepare") {
-    const prepared = await prepareClose({ project: root, id: flags.id, claimId: claim.claim_id, owner: flags.owner,
-      auditReceipt: typeof flags["audit-receipt"] === "string" ? flags["audit-receipt"] : null });
-    const closed = await closeProject({ project: root, proposal: relativo(root, prepared.path), apply: true });
-    assert.equal(closed.applied, true, closed.errors.join("; "));
-    return closed;
   }
   throw new Error(`el conductor no sabe ejecutar ${name}`);
 }
@@ -239,35 +218,3 @@ export async function escalarRepetido(root) {
   await entregar(root); await auditar(root, { result: "FAIL" });
   await entregar(root); return auditar(root, { result: "FAIL" });
 }
-
-export async function certificar(root) {
-  await ejecutar(root, `nilo audit:create --id ${UNIT} --auditor-agent ${(await claimVivo(root)).owner}`);
-}
-
-/** Como lo dejaba code:run:debug --outcome COMPLETED antes de 5.11.0 (#41). */
-export async function completadoPorDebugger(root) {
-  await escalarRepetido(root);
-  await reclamar(root, "debugger");
-  await openDebuggingTask({ project: root, id: UNIT });
-  const path = join(harnessPaths(root).codeRuns, `${UNIT}.json`);
-  const run = JSON.parse(await readFile(path, "utf8"));
-  const at = new Date().toISOString();
-  run.debug_rounds.push({ index: 1, agent_id: ACTORS.debugger, outcome: "COMPLETED", diagnosis: DIAGNOSIS, diff: null, audit: null, recorded_at: at });
-  run.transitions.push({ from: "DEBUGGING", to: "COMPLETED", event: "debug-complete", actor: ACTORS.debugger, reason: DIAGNOSIS.cause, at });
-  run.state = "COMPLETED"; run.updated_at = at;
-  await writeFile(path, JSON.stringify(run), "utf8");
-  await soltar(root);
-  await updateWorkItem(root, UNIT, { status: "AWAITING_ORCHESTRATOR" });
-}
-
-export async function completadoPorInfraestructura(root) {
-  await entregar(root);
-  await auditar(root, { result: "PASS", stderr: "ECONNREFUSED: runner no disponible" });
-  await reclamar(root, "debugger");
-  await openDebuggingTask({ project: root, id: UNIT });
-  const claim = await claimVivo(root);
-  await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
-    delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "COMPLETED" });
-  await soltar(root);
-}
-

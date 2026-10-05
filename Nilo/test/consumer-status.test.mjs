@@ -48,10 +48,10 @@ test("estado consumidor deriva progreso, fase y dependencias sin texto ni rutas"
   const after = await treeBytes(data.root);
 
   assert.deepEqual(after, before, "consultar no debe mutar la cola ni sus vistas");
-  assert.equal(report.schema_version, "1.0.0");
+  assert.equal(report.schema_version, "2.0.0");
   assert.equal(report.project.name, "Consumer status");
   assert.equal(report.current.status, "READY");
-  assert.deepEqual(report.summary, { units_total: 2, units_done: 0, units_remaining: 2, completion: { numerator: 0, denominator: 2 }, by_status: { READY: 2, IN_PROGRESS: 0, AWAITING_AUDIT: 0, AWAITING_SECURITY_RETEST: 0, AWAITING_ORCHESTRATOR: 0, BLOCKED: 0, DONE: 0 }, blocked_units: 0 });
+  assert.deepEqual(report.summary, { units_total: 2, units_done: 0, units_remaining: 2, completion: { numerator: 0, denominator: 2 }, by_status: { READY: 2, IN_PROGRESS: 0, AWAITING_AUDIT: 0, AWAITING_SECURITY_RETEST: 0, BLOCKED: 0, DONE: 0 }, blocked_units: 0 });
   assert.deepEqual(report.initiatives[0].phases[0].units.map((unit) => unit.id), ["UNIT-ALPHA", "UNIT-BRAVO"]);
   assert.deepEqual(report.dependencies, [{ from: "UNIT-BRAVO", to: "UNIT-ALPHA", type: "DEPENDS_ON" }]);
   assert.equal(report.summary.blocked_units, 0);

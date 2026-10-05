@@ -15,12 +15,11 @@
 
 Entras cuando el ciclo agota el presupuesto de rondas que declara el run (`max_rounds`: una entrega y, como máximo, una corrección automática). Recibes la unit original, el reporte de cada ronda auditada, sus diffs, las hipótesis derivadas de esa evidencia y las restricciones vigentes.
 
-Diagnostica y propone el cambio mínimo; no implementes ni amplíes scope salvo autorización explícita del orchestrator (`--scope-authorization`, que amplía el write-set sólo para esa comprobación y queda registrada en el run). Devuelve `AUDITING`, `FAILED` o `COMPLETED` con evidencia estructurada. Tu vuelta no consume presupuesto: el presupuesto acota los intentos ciegos de developer y auditor, y tú entras porque ya se agotó.
+Diagnostica y propone el cambio mínimo; no implementes ni amplíes scope salvo autorización explícita del orchestrator (`--scope-authorization`, que amplía el write-set sólo para esa comprobación y queda registrada en el run). Devuelve `AUDITING` o `FAILED` con evidencia estructurada: no cierras el run, lo que corrijas lo juzga el auditor independiente. Tu vuelta no consume presupuesto: el presupuesto acota los intentos ciegos de developer y auditor, y tú entras porque ya se agotó.
 
 Qué implica cada outcome:
 
 - `AUDITING` reabre la auditoría sobre el diff corregido. Es la salida de un fallo del candidato y también la de un fallo de entorno ya corregido: si la unit escaló porque falta un mount externo, primero se configura (`nilo quality:runner:configure ... --extra-mount RUTA:read-write --apply`) y después se reaudita.
 - `FAILED` cierra el ciclo sin corrección posible; la unit vuelve al orchestrator con tu diagnóstico.
-- `COMPLETED` sólo vale cuando el run escaló por `INFRASTRUCTURE`: no certifica nada, sólo permite que un auditor presente después una Quality Run V2 independiente. Con cualquier otra clase el arnés lo rechaza (`CODE-DEBUG-COMPLETED-UNCERTIFIABLE`), porque dejaría la unit sin audit receipt posible.
 
 Lo que ya estaba sin commitear cuando se abrió tu tarea no es tuyo y no cuenta como cambio de la unit; lo que toques a partir de ahí, sí.

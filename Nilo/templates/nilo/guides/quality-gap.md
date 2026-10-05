@@ -12,7 +12,7 @@ Ante `QUALITY-CONFIGURATION-REQUIRED` o el bloqueo `QUALITY-VALIDATION-REQUIRED`
 Si la categoría no aplica a este candidato, la exime el auditor con el claim vivo de la unit, que no entregó el
 candidato, con su motivo: `nilo quality:waive --id ID --category CATEGORY --reason TEXT --claim-id UUID --owner AUDITOR`,
 y se vuelve a generar el plan con el comando que devuelve. Vale también cuando la categoría tiene validación pero esta
-no puede pasar en el entorno del candidato: `audit:create` nombra entonces la validación que falló y esta salida.
+no puede pasar en el entorno del candidato: `quality:run` nombra entonces la validación que falló.
 Un finding `finding:accept-limitation` no exime categorías, y quien entregó el candidato no se exime de sus pruebas.
 
 Antes de llevar a auditoría una unit high, critical o l5, ejecuta `nilo quality:doctor`: si devuelve

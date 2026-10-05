@@ -129,7 +129,7 @@ const RECHAZOS = [
   ["con un alcance por encima del riesgo declarado", async () => {}, (root) => amendAuthorizedContract({ project: root, id: UNIT,
     contract: { code_unit: { ...AMENDED, scope: { ...AMENDED.scope, read_paths: ["src/auth/**"], write_paths: ["src/auth/**"] } } }, reason: REASON }),
     /CONTRACT-AMEND-INVALID: .*por debajo/],
-  ["con el PASS del run (AWAITING_ORCHESTRATOR)", async (root) => { await entregar(root); await auditar(root); await soltar(root); },
+  ["con el PASS del run, que la cierra", async (root) => { await entregar(root); await auditar(root); },
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CERTIFIED/],
   ["con la unit DONE", (root) => updateWorkItem(root, UNIT, { status: "DONE" }),
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CERTIFIED/],

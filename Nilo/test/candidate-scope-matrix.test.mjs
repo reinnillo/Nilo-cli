@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { createHash } from "node:crypto";
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, reopenCodeRun, startCodeRun } from "#execution/code-run";
 import { getWorkItem } from "#work/work-items";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, claimVivo, delegar, ejecuta, gitIn, proyecto, reclamar, runnerDePrueba } from "./support/code-cycle.mjs";
@@ -11,7 +10,6 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { harnessPaths } from "#core/paths";
 import { briefFlash, startFlash } from "#work/flash";
-import { pendingCertification } from "#work/certification";
 import { candidateChanges } from "#quality/candidate-plan";
 import { projectForAgent } from "#cli/agent-output";
 import { verifyDiffScope } from "#execution/code-unit";
@@ -153,7 +151,7 @@ test("el límite de ficheros es del candidato, no de la ronda", async (t) => {
   assert.deepEqual(fuera(segunda), ["max-files-changed"], "seis ficheros superan los cinco de la unit");
 });
 
-/** El run termina FAILED: el propietario descarta el candidato sin certificarlo. */
+/** El run termina FAILED: el propietario descarta el candidato sin aprobarlo. */
 async function fallarRun(root) {
   await reclamar(root, "debugger");
   await openDebuggingTask({ project: root, id: UNIT });
@@ -163,7 +161,7 @@ async function fallarRun(root) {
   assert.equal((await readCodeRun(root, UNIT)).state, "FAILED");
 }
 
-test("#65: un run nuevo sobre uno sin certificar hereda su base, y devolver a ella el router pasa el alcance", async (t) => {
+test("#65: un run nuevo sobre uno sin aprobar hereda su base, y devolver a ella el router pasa el alcance", async (t) => {
   const { root, base } = await conRutaFuera(t, "run-nuevo-hereda");
   await rondaFueraDeAlcance(root, { commit: true });
   await entregar(root, [FUERA]);
@@ -208,14 +206,14 @@ test("#65: un run abierto antes de 5.21.0, sin lo heredado, no corta la cadena h
 
   const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
   assert.equal(nuevo.inherited.run_id, intermedio.run_id);
-  assert.equal(nuevo.inherited.base_commit, base, "la base es la del primer run sin certificar, no la del intermedio");
+  assert.equal(nuevo.inherited.base_commit, base, "la base es la del primer run sin aprobar, no la del intermedio");
   const ronda = await entregar(root, []);
   assert.equal(ronda.developer.scope_verification.ok, true);
   assert.deepEqual(ronda.developer.scope_paths, ["src/vista.mjs"]);
 });
 
-test("un run nuevo sobre uno certificado empieza en el HEAD", async (t) => {
-  const { root } = await conRutaFuera(t, "run-nuevo-certificado");
+test("un run nuevo sobre uno aprobado empieza en el HEAD", async (t) => {
+  const { root } = await conRutaFuera(t, "run-nuevo-aprobado");
   await startCodeRun({ project: root, workItemId: UNIT });
   await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
   commitear(root, "ronda 1");
@@ -224,7 +222,8 @@ test("un run nuevo sobre uno certificado empieza en el HEAD", async (t) => {
   const claim = await claimVivo(root);
   const pasado = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
     delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
-  assert.equal(pasado.rounds.at(-1).audit.certification.status, "CERTIFIED");
+  assert.equal(pasado.state, "COMPLETED");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", "el PASS cierra la unit");
   const nuevo = await startCodeRun({ project: root, workItemId: UNIT });
   assert.equal(nuevo.inherited, undefined);
   assert.equal(nuevo.base_commit, gitIn(root, ["rev-parse", "HEAD"]));
@@ -470,8 +469,8 @@ test("#84: con la hermana en curso, lo que no es de nadie sigue fuera de alcance
   assert.deepEqual(ajenas(ronda), [`web/pantalla0.jsx@${HERMANA}`]);
 });
 
-test("#84: la certificación del PASS no espera a que la hermana commitee lo suyo", async (t) => {
-  const root = await conHermana(t, "paralelo-certifica");
+test("#84: el PASS cierra la unit sin esperar a que la hermana commitee lo suyo, y su huella sólo lleva lo propio", async (t) => {
+  const root = await conHermana(t, "paralelo-pass");
   await startCodeRun({ project: root, workItemId: UNIT });
   await hermanaEnCurso(root);
   await escribirRutas(root, { ...web(2), "src/vista.mjs": "export const vista = 1;\n" });
@@ -481,59 +480,10 @@ test("#84: la certificación del PASS no espera a que la hermana commitee lo suy
   const claim = await claimVivo(root);
   const pasado = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
     delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
-  const certification = pasado.rounds.at(-1).audit.certification;
-  assert.equal(certification.status, "CERTIFIED", `certificación: ${certification.code}: ${certification.detail}`);
-});
-
-test("#84: una entrega registrada antes de 8.0.1, que arrastró lo de la hermana, certifica sin esperar a que ella commitee", async (t) => {
-  const root = await conHermana(t, "paralelo-certifica-legado");
-  await startCodeRun({ project: root, workItemId: UNIT });
-  await hermanaEnCurso(root);
-  await escribirRutas(root, { ...web(2), "src/vista.mjs": "export const vista = 1;\n" });
-  commitearSrc(root, "ronda 1 de la unit");
-  await entregar(root, ["src/vista.mjs"]);
-  await sinAtribucionRegistrada(root);
-  await reclamar(root, "auditor");
-  const claim = await claimVivo(root);
-  const pasado = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
-    delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [PASS_CHECK], runner: runnerDePrueba() });
-  const certification = pasado.rounds.at(-1).audit.certification;
-  assert.equal(certification.status, "CERTIFIED", `certificación: ${certification.code}: ${certification.detail}`);
-});
-
-test("#84: que la hermana siga escribiendo lo suyo no invalida el PASS pendiente de certificar", async (t) => {
-  const root = await conHermana(t, "paralelo-huella");
-  await startCodeRun({ project: root, workItemId: UNIT });
-  await hermanaEnCurso(root);
-  await escribirRutas(root, { ...web(1), "src/vista.mjs": "export const vista = 1;\n" });
-  await entregar(root, ["src/vista.mjs"]);
-  const pasado = await auditar(root, "PASS");
   assert.equal(pasado.state, "COMPLETED");
-  assert.deepEqual(pasado.rounds.at(-1).audit.candidate.files.map((file) => file.path), ["src/vista.mjs"], "la huella es la del candidato");
-  await escribirRutas(root, { "web/pantalla0.jsx": "export const p = 'la hermana sigue';\n" });
-  const pendiente = await pendingCertification(root, UNIT);
-  assert.equal(pendiente.ok, true, `${pendiente.code}: ${pendiente.detail}`);
-});
-
-test("#84: un PASS de 8.0.0 cuya huella incluye lo de la hermana no se invalida porque ella siga escribiendo", async (t) => {
-  const root = await conHermana(t, "paralelo-huella-legado");
-  await startCodeRun({ project: root, workItemId: UNIT });
-  await hermanaEnCurso(root);
-  await escribirRutas(root, { ...web(1), "src/vista.mjs": "export const vista = 1;\n" });
-  await entregar(root, ["src/vista.mjs"]);
-  await auditar(root, "PASS");
-  // Como la dejaba 8.0.0: la huella del PASS tomaba el diff entero de la ronda.
-  const path = join(harnessPaths(root).codeRuns, `${UNIT}.json`);
-  const run = JSON.parse(await readFile(path, "utf8"));
-  const audit = run.rounds.at(-1).audit;
-  audit.candidate.files = [...audit.candidate.files.filter((file) => file.path !== "web/pantalla0.jsx"), { path: "web/pantalla0.jsx",
-    content_sha256: createHash("sha256").update(await readFile(join(root, "web/pantalla0.jsx"))).digest("hex") }];
-  await writeFile(path, JSON.stringify(run), "utf8");
-  await escribirRutas(root, { "web/pantalla0.jsx": "export const p = 'la hermana sigue';\n" });
-  const pendiente = await pendingCertification(root, UNIT);
-  assert.equal(pendiente.ok, true, `${pendiente.code}: ${pendiente.detail}`);
-  await escribirRutas(root, { "src/vista.mjs": "export const vista = 2;\n" });
-  assert.equal((await pendingCertification(root, UNIT)).code, "CERTIFICATION-CANDIDATE-CHANGED", "lo propio sí invalida el PASS");
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", "la web en curso de la hermana no retiene el cierre");
+  assert.deepEqual(pasado.rounds.at(-1).audit.candidate.files.map((file) => file.path), ["src/vista.mjs"],
+    "la huella es la del candidato, sin la web de la hermana");
 });
 
 test("#84: la ronda siguiente no le presenta al developer lo de la hermana como suyo", async (t) => {

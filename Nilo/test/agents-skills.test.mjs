@@ -248,11 +248,11 @@ test("product-designer y developer son roles gobernados", async (t) => {
   const data = await fixture("design-roles"); t.after(data.cleanup);
   await work(data.root, "DESIGN-001", [".Nilo/docs/**"], "docs", "product-designer");
   await assert.rejects(claimWorkItem({ project: data.root, id: "DESIGN-001", owner: "dev-01", role: "developer", ttlSeconds: 60 }), /requiere rol product-designer/);
-  const design = await claimWorkItem({ project: data.root, id: "DESIGN-001", owner: "designer-01", role: "product-designer", ttlSeconds: 60 });
+  await claimWorkItem({ project: data.root, id: "DESIGN-001", owner: "designer-01", role: "product-designer", ttlSeconds: 60 });
   await recordHistory({ project: data.root, id: "DESIGN-001", role: "product-designer", outcome: "COMPLETED",
     runId: "design-run", agentId: "designer-01", evidence: ["Contrato UI/UX"] });
-  assert.equal((await getWorkItem(data.root, "DESIGN-001")).item.status, "AWAITING_ORCHESTRATOR");
-  await releaseClaim({ project: data.root, id: "DESIGN-001", claimId: design.claim_id, owner: "designer-01" });
+  // Riesgo `docs` no pasa por auditoría: la entrega lleva la unit a DONE.
+  assert.equal((await getWorkItem(data.root, "DESIGN-001")).item.status, "DONE");
 
   // La unit de interfaz ya no tiene rol propio: lo que cambia entre interfaz y
   // servidor es el write-set, y eso lo declara la unit, no la matriz.

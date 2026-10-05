@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { addWorktree, blobAt, changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
+import { blobAt, changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
 import { candidateScopePaths } from "#quality/candidate-plan";
 
 // Invariante de 6.0.2 (#74): un proyecto Nilo es la raiz de su repositorio.
@@ -86,7 +86,7 @@ test("un worktree vinculado es la raíz de su propio árbol y sigue operando", a
   t.after(() => rm(parent, { recursive: true, force: true }));
   const { project, base } = await layout(parent, { ownRepository: true });
   const linked = join(parent, "linked");
-  addWorktree(project, linked, base);
+  git(project, ["worktree", "add", "--detach", linked, base]);
   assert.deepEqual(workingTreePaths(await realpath(linked)), []);
   assert.equal(isAncestor(await realpath(linked), base, "HEAD"), true);
 });

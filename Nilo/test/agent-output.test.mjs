@@ -11,10 +11,6 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { auditRound, developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { buildQualityPlan } from "#quality/quality";
-import { executeQualityPlan } from "#quality/quality-executor";
-import { createAuditReceipt } from "#governance/audit";
-import { closeProject, prepareClose } from "#governance/close";
 import { projectForAgent } from "#cli/agent-output";
 import { readGuide } from "#agents/guides";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
@@ -56,15 +52,12 @@ async function proyecto(name) {
     kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" });
   git(root, ["init"]); git(root, ["config", "user.email", "h@e.invalid"]); git(root, ["config", "user.name", "H"]);
   git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
-  return { root, base: git(root, ["rev-parse", "HEAD"]), cleanup: () => rm(parent, { recursive: true, force: true }) };
+  return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
 const nilo = (root, args, env = {}) => execFileSync(process.execPath, [CLI, ...args, "--project", root],
   { encoding: "utf8", env: { ...process.env, NILO_AGENT: "", ...env } });
 
-const runner = () => ({ enforces_network: true, isolates_credentials: true, confines_workspace: true,
-  run: async () => { const now = new Date().toISOString();
-    return { exit_code: 0, stdout: "ok", stderr: "", started_at: now, finished_at: now, enforcement: { network_enforced: true } }; } });
 const ejecuta = async () => ({ exit_code: 0, stdout: "ok", stderr: "", started_at: new Date().toISOString(),
   finished_at: new Date().toISOString(), enforcement: null });
 
@@ -183,20 +176,6 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
       const run = compact(name, await auditRound({ project: root, id: flags.id, agentId: seen.claim.owner, claimId: seen.claim.claim_id,
         delegationId: seen.delegation, checkResults: [PASS], runCommand: ejecuta }));
       assert.equal(run.last_round.audit.result, "PASS");
-    } else if (name === "audit:create") {
-      if (git(root, ["status", "--porcelain", "--", "src"])) { git(root, ["add", "src"]); git(root, ["commit", "-m", "candidato"]); }
-      const plan = compact("quality:plan", await buildQualityPlan({ project: root, id: flags.id, base: data.base }));
-      const planPath = plan.path.slice(root.length + 1).replaceAll("\\", "/");
-      const runId = `certificado-${Date.now()}`;
-      const report = compact("quality:run", await executeQualityPlan({ project: root, qualityPlan: planPath, role: "auditor", runId,
-        executionRunner: runner(), claimId: seen.claim.claim_id, owner: seen.claim.owner }));
-      assert.ok(report.path);
-      await createAuditReceipt({ project: root, id: flags.id, auditorAgent: flags["auditor-agent"], verdict: "PASS", runId, qualityPlan: planPath });
-    } else if (name === "close:prepare") {
-      const prepared = compact(name, await prepareClose({ project: root, id: flags.id, claimId: seen.claim.claim_id, owner: flags.owner,
-        auditReceipt: typeof flags["audit-receipt"] === "string" ? flags["audit-receipt"] : null }));
-      const closed = compact("close", await closeProject({ project: root, proposal: prepared.path.slice(root.length + 1).replaceAll("\\", "/"), apply: true }));
-      assert.equal(closed.applied, true);
     } else {
       throw new Error(`el conductor no sabe ejecutar ${name} (${trail.join(" → ")})`);
     }
@@ -204,7 +183,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", `no llegó a DONE: ${trail.join(" → ")}`);
   assert.ok((await readCodeRun(root, UNIT)).state === "COMPLETED");
   assert.ok(guides.has("claim-handoff") && guides.has("certification") && guides.has("delegation-launch"), `guías nombradas: ${[...guides].join(", ")}`);
-  for (const paso of ["code:run:develop", "code:run:audit", "audit:create", "close:prepare"]) {
+  for (const paso of ["code:run:develop", "code:run:audit"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }
 });

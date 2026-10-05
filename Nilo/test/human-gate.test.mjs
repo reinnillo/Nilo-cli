@@ -6,12 +6,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { updateWorkItem } from "#work/work-items";
+import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
 import { AUTHORIZE, DENY, addQuestions, answerHumanGate, answerQuestions, declareQuestions, gatePhase, humanGatePath, listHumanGates, pendingQuestions, readHumanGate, requireAuthorization, unitHolds } from "#work/human-gate";
 import { nextAction } from "#work/next";
 import { executableStep } from "#agents/relay";
-import { prepareClose } from "#governance/close";
 import { claimWorkItem } from "#work/claims";
 import { fileURLToPath } from "node:url";
 import { addAuthorizedWorkItem, declareHumanGateAsPlanner } from "./support/planning.mjs";
@@ -280,18 +279,26 @@ test("una unit que depende de otra retenida también espera", async (t) => {
   assert.equal(payload.next.command, "nilo human-gate:list", "PAGOS y UI retenidas, RECIBOS depende de PAGOS");
 });
 
-test("una pregunta de cierre deja trabajar la unit y sólo retiene su cierre", async (t) => {
+// Sin cierre aparte (9.0.0), `close` retiene el paso que lleva la unit a DONE: el
+// PASS del auditor en una unit auditada; la entrega misma en una que no lo es.
+test("una pregunta de cierre deja trabajar una unit auditada y sólo retiene el paso que la lleva a DONE", async (t) => {
   const data = await fixture("cierre"); t.after(data.cleanup);
-  await addQuestions(data.root, INITIATIVE, [pagos({ affects: ["UNIT-PAGOS", "UNIT-UI"], needed_before: "close" })], PLANNER);
-  assert.match((await nextAction({ project: data.root })).active.unit_id, /^UNIT-(PAGOS|UI)$/, "se trabaja");
-  await updateWorkItem(data.root, "UNIT-PAGOS", { status: "AWAITING_ORCHESTRATOR" });
-  await updateWorkItem(data.root, "UNIT-UI", { status: "AWAITING_ORCHESTRATOR" });
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-PAGOS", owner: "orq-1", role: "orchestrator", ttlSeconds: 300 });
-  await assert.rejects(prepareClose({ project: data.root, id: "UNIT-PAGOS", claimId: claim.claim_id, owner: "orq-1" }),
-    /CLOSE-HUMAN-GATE-PENDING: .*Q-001.*nilo human-gate:list --initiative fixture/);
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-INFORME", goal: "Informe auditado de la initiative", risk: "high",
+    readSet: ["src/informe/**"], writeSet: ["src/informe/**"], acceptance: ["ok"], tests: ["node --version"] });
+  await addQuestions(data.root, INITIATIVE, [pagos({ affects: ["UNIT-PAGOS", "UNIT-INFORME"], needed_before: "close" })], PLANNER);
+  const holds = async (id) => unitHolds(await readHumanGate(data.root, INITIATIVE), id, gatePhase((await getWorkItem(data.root, id)).item))
+    .map((question) => question.id);
+  assert.deepEqual(await holds("UNIT-PAGOS"), ["Q-001"], "sin auditoría, su entrega la lleva a DONE: no se trabaja");
+  assert.deepEqual(await holds("UNIT-INFORME"), [], "auditada, se trabaja");
+  assert.deepEqual(await holds("UNIT-UI"), [], "una unit que la pregunta no afecta sigue");
+
+  await updateWorkItem(data.root, "UNIT-INFORME", { status: "AWAITING_AUDIT" });
+  await updateWorkItem(data.root, "UNIT-UI", { status: "DONE" });
+  assert.deepEqual(await holds("UNIT-INFORME"), ["Q-001"], "su auditoría la lleva a DONE: se retiene");
   assert.equal((await nextAction({ project: data.root })).next.command, "nilo human-gate:list");
   await answerQuestions(data.root, INITIATIVE, [{ question_id: "Q-001", choice: "Stripe" }], { via: "cli" });
-  assert.match((await nextAction({ project: data.root })).next.command, /^nilo close:prepare --id UNIT-PAGOS /);
+  assert.equal((await nextAction({ project: data.root })).next.command, "nilo claim --id UNIT-PAGOS --owner OWNER --role ROLE", "respondida, la unit sin auditoría se trabaja");
+  assert.deepEqual(await holds("UNIT-INFORME"), []);
 });
 
 test("los comandos retirados nombran a su sustituto", () => {
@@ -331,8 +338,8 @@ test("un No autorizar del propietario impide la operación y lo dice", async (t)
     /HUMAN-GATE-AUTHORIZATION-DENIED: .*"No autorizar".*Q-001.*todavía no, falta revisar textos/);
 });
 
-// T1: lo que falta para certificar (el runner) retiene sólo la certificación:
-// el desarrollo sigue, y una unit ya certificada cierra.
+// T1: lo que falta para auditar (el runner) retiene sólo la auditoría: el
+// desarrollo sigue, y una unit que no se audita no lo espera.
 test("una pregunta de certificación retiene sólo la fase de auditoría", async (t) => {
   const data = await fixture("certifica"); t.after(data.cleanup);
   await addQuestions(data.root, INITIATIVE, [pagos({ key: "provision:docker", affects: [], needed_before: "certify" })], { source: "nilo" });
@@ -340,9 +347,9 @@ test("una pregunta de certificación retiene sólo la fase de auditoría", async
   assert.equal(gate.questions[0].key, "provision:docker");
   assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", "work"), [], "desarrollar no necesita el runner");
   assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", "certify").map((question) => question.id), ["Q-001"]);
-  assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", "close"), [], "una unit ya certificada cierra");
-  assert.deepEqual([gatePhase({ status: "IN_PROGRESS" }), gatePhase({ status: "AWAITING_AUDIT" }), gatePhase({ status: "AWAITING_ORCHESTRATOR" })],
-    ["work", "certify", "close"]);
+  assert.deepEqual(unitHolds(gate, "UNIT-PAGOS", gatePhase({ status: "IN_PROGRESS", risk: "medium" })), [], "una unit sin auditoría no espera el runner");
+  assert.deepEqual([gatePhase({ status: "IN_PROGRESS", risk: "high" }), gatePhase({ status: "IN_PROGRESS", risk: "medium" }),
+    gatePhase({ status: "AWAITING_AUDIT", risk: "high" })], [["work"], ["work", "close"], ["certify", "close"]]);
   await assert.rejects(addQuestions(data.root, INITIATIVE, [pagos({ header: "Otra", question: "¿Una clave que no es texto?", key: 7 })], PLANNER),
     /HUMAN-GATE-QUESTION-INVALID/);
 });

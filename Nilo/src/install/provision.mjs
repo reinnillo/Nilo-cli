@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { configureDockerQualityRunner, repairDockerQualityRunner } from "#execution/execution";
 import { readHarnessConfig } from "#install/install";
 import { ownerHome } from "#governance/owner-profile";
-import { requiresCertification } from "#work/certification-scope";
+import { requiresAudit } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
 import { addQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 
@@ -18,7 +18,7 @@ import { addQuestions, pendingQuestions, readHumanGate } from "#work/human-gate"
  * candidato con su passphrase. El propietario decidió (2026-10-02) que Nilo sabe
  * qué herramientas necesita y se las instala él mismo, cuando llega su uso, como
  * hacen los arneses que instalan sus dependencias. Docker es obligatorio para
- * certificar: si falta, Nilo lo instala y arranca sin interacción.
+ * auditar: si falta, Nilo lo instala y arranca sin interacción.
  *
  * Lo único que no puede hacer solo es lo que el sistema operativo reserva a un
  * humano: aceptar la ventana de elevación (UAC), escribir la contraseña de
@@ -196,18 +196,18 @@ function ownerQuestion(record, units) {
   const reboot = record.needs === "reboot";
   return { key: DOCKER_GATE_KEY, kind: "decision", header: "Docker",
     question: reboot ? "Docker necesita reiniciar el equipo para terminar de instalarse: ¿reinicias y sigo con la instalación?"
-      : "Nilo necesita Docker para certificar y su instalación pide permisos del sistema: ¿lo instalo ahora?",
+      : "Nilo necesita Docker para auditar y su instalación pide permisos del sistema: ¿lo instalo ahora?",
     options: [{ label: INSTALL_NOW, description: reboot ? "Reinicia el equipo; al volver, Nilo termina la instalación solo"
       : `${record.reason}. Se abrirá la ventana del sistema: acéptala` },
-    { label: LATER, description: "Las units que certifican esperan a la auditoría; el resto del trabajo sigue" }],
+    { label: LATER, description: "Las units que se auditan esperan; el resto del trabajo sigue" }],
     recommended: INSTALL_NOW, affects: units, needed_before: "certify" };
 }
 
-/** Las units abiertas que se certifican, por initiative: lo que retiene la falta del runner. */
+/** Las units abiertas que se auditan, por initiative: lo que retiene la falta del runner. */
 async function certifyingUnits(root) {
   const byInitiative = new Map();
   for (const entry of (await unitLocations(root)).values()) {
-    if (entry.item.status === "DONE" || !requiresCertification(entry.item)) continue;
+    if (entry.item.status === "DONE" || !requiresAudit(entry.item)) continue;
     byInitiative.set(entry.initiative_id, [...(byInitiative.get(entry.initiative_id) ?? []), entry.item.id]);
   }
   return byInitiative;
@@ -230,7 +230,7 @@ async function ownerAuthorizedInstall(root, previous) {
     && Date.parse(question.answer.answered_at) >= since);
 }
 
-/** Añade la pregunta a cada initiative con units que certifican, si no la tiene ya pendiente. */
+/** Añade la pregunta a cada initiative con units que se auditan, si no la tiene ya pendiente. */
 async function askOwner(root, record) {
   const asked = [];
   for (const [initiative, units] of await certifyingUnits(root)) {

@@ -12,8 +12,6 @@ import { validateProject } from "#validation/validate";
 import { execFileSync, spawn } from "node:child_process";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
-import { createAuditReceipt, verifyAuditReceipt } from "#governance/audit";
-import { closeProject, prepareClose } from "#governance/close";
 import { createDelegation, listDelegations, startAgentSession } from "#agents/agents";
 import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
 import { createSecurityAuthorization, verifySecurityAuthorization } from "#governance/security";
@@ -170,7 +168,7 @@ test("recovery de claim expirado restaura el estado previo antes de un nuevo cla
   assert.equal(second.previous_status, "READY");
 });
 
-test("workflow high risk exige auditor y orquestador", async (t) => {
+test("workflow high risk exige auditor y su PASS lleva la unit a DONE", async (t) => {
   const { root, cleanup } = await fixture("workflow");
   t.after(cleanup);
   await add(root, "WORK-001", ["src/**"], "high");
@@ -180,16 +178,14 @@ test("workflow high risk exige auditor y orquestador", async (t) => {
   await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
   await recordHistory({ project: root, id: "WORK-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit", evidence: ["regression PASS"] });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: auditor.claim_id, owner: "audit" });
-  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  await recordHistory({ project: root, id: "WORK-001", role: "orchestrator", outcome: "PASS", runId: "run-close", agentId: "owner", evidence: ["audit receipt verified"] });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
-  await generateCurrent(root);
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
+  // Llegar a DONE ya soltó el claim: soltarlo después su titular no falla.
+  assert.deepEqual(await listClaims(root), []);
+  await releaseClaim({ project: root, id: "WORK-001", claimId: auditor.claim_id, owner: "audit" });
   assert.equal((await validateProject(root)).ok, true);
 });
 
-test("assigned_role restringe implementación pero no auditoría ni cierre", async (t) => {
+test("assigned_role restringe implementación pero no auditoría", async (t) => {
   const { root, cleanup } = await fixture("assigned-role-phases"); t.after(cleanup);
   await addAuthorizedWorkItem({ placed: true, project: root, id: "ROLE-001", goal: "Probar fases con rol asignado", risk: "high",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Las fases quedan accesibles"], tests: ["npm test"], assignedRole: "developer" });
@@ -197,13 +193,12 @@ test("assigned_role restringe implementación pero no auditoría ni cierre", asy
   await recordHistory({ project: root, id: "ROLE-001", role: "developer", outcome: "COMPLETED", runId: "role-dev", agentId: "dev" });
   await releaseClaim({ project: root, id: "ROLE-001", claimId: developer.claim_id, owner: "dev" });
   const auditor = await claimWorkItem({ project: root, id: "ROLE-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
+  assert.equal(auditor.role, "auditor");
   await recordHistory({ project: root, id: "ROLE-001", role: "auditor", outcome: "PASS", runId: "role-audit", agentId: "audit" });
-  await releaseClaim({ project: root, id: "ROLE-001", claimId: auditor.claim_id, owner: "audit" });
-  const orchestrator = await claimWorkItem({ project: root, id: "ROLE-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  assert.equal(orchestrator.role, "orchestrator");
+  assert.equal((await getWorkItem(root, "ROLE-001")).item.status, "DONE");
 });
 
-test("planner puede reclamar una tarea y entregarla al orquestador", async (t) => {
+test("planner puede reclamar una tarea y su entrega la cierra", async (t) => {
   const { root, cleanup } = await fixture("planner");
   t.after(cleanup);
   await add(root, "PLAN-001", ["docs/**"], "docs");
@@ -218,7 +213,7 @@ test("planner puede reclamar una tarea y entregarla al orquestador", async (t) =
     agentId: "planner-01",
     evidence: ["Plan maestro y criterios de aceptación documentados"],
   });
-  assert.equal((await getWorkItem(root, "PLAN-001")).item.status, "AWAITING_ORCHESTRATOR");
+  assert.equal((await getWorkItem(root, "PLAN-001")).item.status, "DONE");
   await releaseClaim({ project: root, id: "PLAN-001", claimId: planner.claim_id, owner: "planner-01" });
 });
 
@@ -231,7 +226,7 @@ test("validate detecta handoff manipulado", async (t) => {
   assert.match(report.errors.join("\n"), /handoff/);
 });
 
-test("quality, auditoria independiente y cierre usan candidato exacto y CAS", async (t) => {
+test("quality y auditoria independiente usan el candidato exacto y el PASS cierra la unit", async (t) => {
   const { root, cleanup } = await fixture("close");
   t.after(cleanup);
   git(root, ["init"]);
@@ -263,37 +258,11 @@ test("quality, auditoria independiente y cierre usan candidato exacto y CAS", as
   assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
   assert.equal(quality.plan.global_health.candidate_effect, "none");
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
-  const evidencePath = join(root, ".Nilo", "runtime", "evidence", "audit.txt");
-  await mkdir(join(root, ".Nilo", "runtime", "evidence"), { recursive: true });
-  await writeFile(evidencePath, "node --test: PASS\n", "utf8");
-  const audit = await createAuditReceipt({
-    project: root,
-    id: "WORK-001",
-    auditorAgent: "audit",
-    verdict: "PASS",
-    runId: "run-audit",
-    qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
-    evidence: [".Nilo/runtime/evidence/audit.txt"],
-  });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: auditor.claim_id, owner: "audit" });
-  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({
-    project: root,
-    id: "WORK-001",
-    claimId: orchestrator.claim_id,
-    owner: "owner",
-    auditReceipt: ".Nilo/runtime/audits/WORK-001/run-audit.json",
-  });
-  const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
-  const preview = await closeProject({ project: root, proposal });
-  assert.equal(preview.applied, false);
-  assert.equal(preview.valid, true, preview.errors.join("\n"));
-  const result = await closeProject({ project: root, proposal, apply: true });
-  assert.equal(result.applied, true, result.errors.join("\n"));
+  const run = await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
+  assert.equal(run.ok, true, JSON.stringify(run.results));
+  assert.deepEqual(run.candidate, quality.plan.head,"el auditor ejecuta sobre el candidato que fijó el plan");
+  await recordHistory({ project: root, id: "WORK-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit", evidence: [run.path] });
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
-  assert.match(await readFile(result.receipt, "utf8"), /"result": "DONE"/);
-  assert.ok(audit.receipt.body_sha256);
 });
 
 test("RELATED-FOLLOW-UP exige destino y crea relacion bidireccional", async (t) => {
@@ -378,76 +347,6 @@ test("drift de UNRELATED-EVIDENCE se conserva como warning sin bloquear API ni v
   assert.match(health.warnings.join("\n"), /finding warning/);
 });
 
-test("auditor no puede declarar FAIL sin finding DIRECT-CANDIDATE", async (t) => {
-  const { root, cleanup } = await fixture("audit-scope");
-  t.after(cleanup);
-  git(root, ["init"]);
-  git(root, ["config", "user.email", "harness@example.invalid"]);
-  git(root, ["config", "user.name", "Harness Test"]);
-  const configPath = join(root, ".Nilo", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.validations = [
-    { id: "unit", category: "unit", scope: "src", command: "node --test" },
-    { id: "integration", category: "integration", scope: "src", command: "node --test" },
-    { id: "build", category: "build", scope: "src", command: "node --test" },
-  ];
-  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-  git(root, ["add", "."]);
-  git(root, ["commit", "-m", "baseline"]);
-  const base = git(root, ["rev-parse", "HEAD"]);
-  await add(root, "WORK-001", ["src/**"], "high");
-  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  await mkdir(join(root, "src"));
-  await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
-  git(root, ["add", "src/feature.js"]);
-  git(root, ["commit", "-m", "candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
-  await buildQualityPlan({ project: root, id: "WORK-001", base });
-  const failingAuditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", executionRunner: FAILED_RUNNER, claimId: failingAuditor.claim_id, owner: "audit" });
-  const unrelatedEvidence = join(root, ".Nilo", "runtime", "evidence", "unrelated.txt");
-  await mkdir(join(root, ".Nilo", "runtime", "evidence"), { recursive: true });
-  await writeFile(unrelatedEvidence, "salud global inicial\n", "utf8");
-  await createFinding({ project: root, id: "WORK-001", findingId: "UNRELATED-001", classification: "UNRELATED-EVIDENCE",
-    summary: "Observación global ajena al candidato auditado", evidence: [".Nilo/runtime/evidence/unrelated.txt"] });
-  await alterarEvidenciaFijada(root, unrelatedEvidence, "salud global posterior\n");
-  await assert.rejects(createAuditReceipt({
-    project: root,
-    id: "WORK-001",
-    auditorAgent: "audit",
-    verdict: "FAIL",
-    runId: "run-audit",
-    qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
-  }), /DIRECT-CANDIDATE/);
-  const directEvidence = join(root, ".Nilo", "runtime", "evidence", "direct.txt");
-  await mkdir(join(root, ".Nilo", "runtime", "evidence"), { recursive: true });
-  await writeFile(directEvidence, "reproduccion directa\n", "utf8");
-  await createFinding({
-    project: root,
-    id: "WORK-001",
-    findingId: "FIND-001",
-    classification: "DIRECT-CANDIDATE",
-    summary: "Regresion causada directamente por el candidato",
-    causality: "El cambio candidato introduce la regresion reproducida",
-    paths: ["src/feature.js"],
-    evidence: [".Nilo/runtime/evidence/direct.txt"],
-  });
-  const audit = await createAuditReceipt({
-    project: root,
-    id: "WORK-001",
-    auditorAgent: "audit",
-    verdict: "FAIL",
-    runId: "run-audit",
-    qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
-  });
-  assert.equal(audit.receipt.body.verdict, "FAIL");
-  assert.match(audit.receipt.body.finding_warnings.join("\n"), /evidencia ausente o modificada/);
-  const verifiedAudit = await verifyAuditReceipt(root, audit.path.slice(root.length + 1).replaceAll("\\", "/"), { id: "WORK-001" });
-  assert.equal(verifiedAudit.ok, true, verifiedAudit.errors.join("\n"));
-  assert.match(verifiedAudit.warnings.join("\n"), /evidencia ausente o modificada/);
-});
-
 test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest auditor exacto", async (t) => {
   const { root, cleanup } = await fixture("finding-lifecycle"); t.after(cleanup);
   git(root, ["init"]); git(root, ["config", "user.email", "harness@example.invalid"]); git(root, ["config", "user.name", "Harness Test"]);
@@ -479,9 +378,9 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
     evidence: [".Nilo/runtime/evidence/reproduction.txt"] });
   const originalBodyHash = created.finding.body_sha256;
   assert.equal((await verifyFindings(root, "WORK-001")).ok, false);
-  const failed = await createAuditReceipt({ project: root, id: "WORK-001", auditorAgent: "audit-a", verdict: "FAIL",
-    runId: "audit-a", qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json" });
-  assert.equal(failed.receipt.body.verdict, "FAIL");
+  await recordHistory({ project: root, id: "WORK-001", role: "auditor", outcome: "FAIL", runId: "audit-a", agentId: "audit-a",
+    evidence: [".Nilo/runtime/evidence/reproduction.txt"] });
+  assert.equal((await getWorkItem(root, "WORK-001")).item.status, "READY");
   await releaseClaim({ project: root, id: "WORK-001", claimId: auditorA.claim_id, owner: "audit-a" });
 
   const developerB = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev-b", role: "developer", ttlSeconds: 60 });
@@ -516,13 +415,6 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   const verified = await verifyFindings(root, "WORK-001");
   assert.equal(verified.ok, true, verified.errors.join("\n"));
   assert.match(verified.warnings.join("\n"), /evidencia ausente o modificada/);
-  const passed = await createAuditReceipt({ project: root, id: "WORK-001", auditorAgent: "audit-b", verdict: "PASS",
-    runId: "audit-b", qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json" });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: auditorB.claim_id, owner: "audit-b" });
-  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner",
-    auditReceipt: passed.path.slice(root.length + 1).replaceAll("\\", "/") });
-  assert.equal(prepared.proposal.body.finding_warnings.length > 0, true);
   await alterarEvidenciaFijada(root, resolutionPath, "retest alterado\n");
   const drifted = await verifyFindings(root, "WORK-001");
   assert.equal(drifted.ok, false);
@@ -555,7 +447,7 @@ test("un DIRECT sólo deja de bloquear con limitación aceptada, evidenciada y a
   assert.match(drifted.errors.join("\n"), /evidencia de aceptación ausente o modificada/);
 });
 
-test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => {
+test("fallo de salud global ajeno no impide que la entrega cierre la unit", async (t) => {
   const { root, cleanup } = await fixture("global-health");
   t.after(cleanup);
   git(root, ["init"]);
@@ -569,23 +461,20 @@ test("fallo de salud global ajeno no bloquea el cierre candidato", async (t) => 
   await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
   git(root, ["add", "src/feature.js"]);
   git(root, ["commit", "-m", "candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
   await writeFile(join(root, ".Nilo", "HANDOFF.md"), "salud global rota\n", "utf8");
   const health = await validateProject(root);
   assert.equal(health.ok, false);
   assert.equal(health.scope, "GLOBAL_HEALTH");
   assert.equal(health.candidate_effect, "none");
-  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
-  const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
-  const result = await closeProject({ project: root, proposal, apply: true });
-  assert.equal(result.applied, true, result.errors.join("\n"));
+  // Riesgo medium sin auditoría: la entrega es lo que lleva la unit a DONE.
+  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
+  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
 });
 
-// Nada completaba las delegaciones: tras DONE seguían DISPATCHED. Cerrar la unit
+// Nada completaba las delegaciones: tras DONE seguían DISPATCHED. Llegar a DONE
 // es el primer momento en que ninguna ronda posterior puede necesitarlas.
-test("close --apply completa las delegaciones de la unit y deja las de otro contexto", async (t) => {
+test("llegar a DONE completa las delegaciones de la unit y deja las de otro contexto", async (t) => {
   const { root, cleanup } = await fixture("cierre-delegaciones");
   t.after(cleanup);
   git(root, ["init"]);
@@ -603,73 +492,24 @@ test("close --apply completa las delegaciones de la unit y deja las de otro cont
   const plannerDelegation = await createDelegation({ project: root, sessionId: "cierre-planning", planningContext: "INIT-OTRA", role: "planner",
     agentId: "plan", mode: "sequential", objective: "Planificar otra iniciativa", skillDecision: { mode: "none", reason: "Sin capacidad adicional." } });
 
-  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
+  await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
   await mkdir(join(root, "src"));
   await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
   git(root, ["add", "src/feature.js"]);
   git(root, ["commit", "-m", "candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
-  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
-  const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
 
   const before = new Map((await listDelegations(root)).map((entry) => [entry.delegation_id, entry.status]));
   assert.deepEqual([developerDelegation, auditorDelegation, plannerDelegation].map((entry) => before.get(entry.delegation_id)), ["DISPATCHED", "DISPATCHED", "DISPATCHED"]);
-  await closeProject({ project: root, proposal });
-  assert.ok([...(await listDelegations(root))].every((entry) => entry.status === "DISPATCHED"), "la vista previa no cierra nada");
 
-  const result = await closeProject({ project: root, proposal, apply: true });
-  assert.equal(result.applied, true, result.errors.join("\n"));
+  // Riesgo medium sin auditoría: la entrega lleva la unit a DONE.
+  const { event } = await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
+  assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
   const after = new Map((await listDelegations(root)).map((entry) => [entry.delegation_id, entry]));
   for (const delegation of [developerDelegation, auditorDelegation]) {
     assert.equal(after.get(delegation.delegation_id).status, "COMPLETED");
-    assert.deepEqual(after.get(delegation.delegation_id).evidence, [proposal]);
+    assert.deepEqual(after.get(delegation.delegation_id).evidence, [`history ${event.event_id}`]);
   }
   assert.equal(after.get(plannerDelegation.delegation_id).status, "DISPATCHED");
-});
-
-// Un fichero sin commitear que la unit nunca prometió tocar no es trabajo suyo.
-// Bloquear el cierre por él dejaba la unit sin ruta a DONE por algo que nadie de
-// la unit hizo, que es la misma clase de candado circular que ya se evitó en
-// validate --scope integrity.
-test("lo sucio fuera del write-set avisa; lo sucio dentro sigue bloqueando", async (t) => {
-  const { root, cleanup } = await fixture("cierre-arbol-sucio");
-  t.after(cleanup);
-  git(root, ["init"]);
-  git(root, ["config", "user.email", "harness@example.invalid"]);
-  git(root, ["config", "user.name", "Harness Test"]);
-  git(root, ["add", "."]);
-  git(root, ["commit", "-m", "baseline"]);
-  await add(root, "WORK-001", ["src/**"], "medium");
-  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  await mkdir(join(root, "src"));
-  await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
-  git(root, ["add", "src/feature.js"]);
-  git(root, ["commit", "-m", "candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
-
-  // Una nota del propietario y la salida de otra herramienta: fuera del write-set.
-  await writeFile(join(root, "notas-del-propietario.md"), "recordatorio\n", "utf8");
-  await mkdir(join(root, "scripts"), { recursive: true });
-  await writeFile(join(root, "scripts", "deploy.sh"), "#!/bin/sh\n", "utf8");
-
-  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "owner", role: "orchestrator", ttlSeconds: 60 });
-  const prepared = await prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "owner" });
-  const proposal = prepared.path.slice(root.length + 1).replaceAll("\\", "/");
-  const preview = await closeProject({ project: root, proposal });
-  assert.equal(preview.valid, true, preview.errors.join("\n"));
-  // No se esconde: queda dicho en el recibo.
-  assert.match(preview.warnings.join("\n"), /fuera del write-set de WORK-001/);
-  assert.match(preview.warnings.join("\n"), /notas-del-propietario\.md/);
-
-  // Lo que la unit sí prometió tocar tiene que estar commiteado: sin eso el
-  // recibo apuntaría a un candidato que no existe en ningún commit.
-  await writeFile(join(root, "src", "a-medias.js"), "export const parcial = true;\n", "utf8");
-  const bloqueado = await closeProject({ project: root, proposal });
-  assert.equal(bloqueado.valid, false);
-  assert.match(bloqueado.errors.join("\n"), /dentro del write-set: src\/a-medias\.js/);
 });
 
 test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (t) => {
@@ -705,8 +545,8 @@ test("security-adversary sólo reclama discovery L5 pasivo y read-only", async (
   assert.equal(claim.security.mode, "passive");
   assert.deepEqual(claim.write_set, []);
   await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
-  // Sin write_set no hay candidato: el descubrimiento vuelve al orchestrator, no a una auditoría imposible (#62).
-  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_ORCHESTRATOR");
+  // Sin write_set no hay candidato: el descubrimiento cierra la unit, no la manda a una auditoría imposible (#62).
+  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "DONE");
 });
 
 test("prueba activa L5 exige autorizacion explicita vigente", async (t) => {
@@ -825,11 +665,11 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await addAuthorizedWorkItem({ placed: true,
     project: root,
     id: "SEC-001",
-    goal: "Corregir y recertificar aislamiento entre tenants",
+    goal: "Corregir y reauditar aislamiento entre tenants",
     risk: "l5",
     readSet: ["src/**"],
     writeSet: ["src/auth/**"],
-    acceptance: ["El aislamiento queda certificado"],
+    acceptance: ["El aislamiento queda auditado"],
     tests: ["node --test"],
     securityMode: "active",
     securityPhase: "mitigation-retest",
@@ -847,26 +687,20 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev" });
   await buildQualityPlan({ project: root, id: "SEC-001", base });
   const auditor = await claimWorkItem({ project: root, id: "SEC-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
-  await createAuditReceipt({
-    project: root,
-    id: "SEC-001",
-    auditorAgent: "audit",
-    verdict: "PASS",
-    runId: "run-audit",
-    qualityPlan: ".Nilo/runtime/quality/plans/SEC-001.json",
-  });
+  const run = await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
+  await recordHistory({ project: root, id: "SEC-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit", evidence: [run.path] });
   await releaseClaim({ project: root, id: "SEC-001", claimId: auditor.claim_id, owner: "audit" });
+  // El PASS de una mitigación L5 no la cierra: espera el mismo retest seguro.
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_SECURITY_RETEST");
-  await createSecurityAuthorization({ project: root, id: "SEC-001", authorizedBy: "owner-01", objective: "Repetir exactamente la prueba segura certificada",
+  await assert.rejects(createSecurityAuthorization({ project: root, id: "SEC-001", authorizedBy: "owner-01", objective: "Repetir exactamente la prueba segura auditada",
     environment: "local-fixture", targets: ["tenant-fixture"], rollback: "Revertir el commit candidato y restaurar fixture local",
-    expiresAt: new Date(Date.now() + 60_000).toISOString() }).catch(() => null);
+    expiresAt: new Date(Date.now() + 60_000).toISOString() }), /HUMAN-GATE-AUTHORIZATION-PENDING: SEC-001/);
   await authorizeInHumanGate(root, "SEC-001");
   const authorization = await createSecurityAuthorization({
     project: root,
     id: "SEC-001",
     authorizedBy: "owner-01",
-    objective: "Repetir exactamente la prueba segura certificada",
+    objective: "Repetir exactamente la prueba segura auditada",
     environment: "local-fixture",
     targets: ["tenant-fixture"],
     rollback: "Revertir el commit candidato y restaurar fixture local",
@@ -882,5 +716,5 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   });
   assert.equal(red.security.safe_test, "node --test");
   await recordHistory({ project: root, id: "SEC-001", role: "security-adversary", outcome: "COMPLETED", runId: "run-red", agentId: "red-01" });
-  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_ORCHESTRATOR");
+  assert.equal((await getWorkItem(root, "SEC-001")).item.status, "DONE");
 });

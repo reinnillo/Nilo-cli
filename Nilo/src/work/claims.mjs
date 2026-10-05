@@ -1,13 +1,13 @@
-import { mkdir, readdir, rename } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { CERTIFYING_STATUSES, CLAIM_STARTS, claimRule } from "#work/unit-states";
+import { CLAIM_STARTS, claimRule } from "#work/unit-states";
 import { unitFile, unitKey } from "#work/unit-ref";
-import { auditorCertificationWindow, certifyingAuditor, runAwaitsAudit, unitHasCandidate } from "#work/certification";
+import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
@@ -73,20 +73,9 @@ async function reconcileLegacyAuditingRun(root, item, role) {
   return (await getWorkItem(root, item.id)).item;
 }
 
-/**
- * Hasta 5.20.1 el descubrimiento L5 dejaba la unit en AWAITING_AUDIT sin
- * candidato, donde ningún auditor puede reclamar (#62). Ese estado lo escribió
- * la regla anterior: se lleva a donde la actual la habría dejado.
- */
-async function reconcileAuditWithoutCandidate(root, item) {
-  if (item.status !== "AWAITING_AUDIT" || await unitHasCandidate(root, item.id)) return item;
-  await updateWorkItem(root, item.id, { status: "AWAITING_ORCHESTRATOR" });
-  return (await getWorkItem(root, item.id)).item;
-}
-
 async function allowedRole(root, item, role, owner) {
   const rule = claimRule(item, role);
-  return rule === "certifying-auditor" ? (await certifyingAuditor(root, item, owner)).ok : rule;
+  return rule === "independent-auditor" ? (await auditorIndependence(root, item, owner)).ok : rule;
 }
 
 function assertClaimRequest({ owner, role, ttlSeconds }) {
@@ -186,7 +175,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
 async function admitClaim(root, paths, active, { id, owner, role, securityAuthorization = null }) {
   const { item: current } = await getWorkItem(root, id);
   const reconciled = await reconcileCodeRunStatus(root, paths, current);
-  const item = await reconcileAuditWithoutCandidate(root, await reconcileLegacyAuditingRun(root, reconciled, role));
+  const item = await reconcileLegacyAuditingRun(root, reconciled, role);
   if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
   if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
     throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
@@ -196,9 +185,9 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
     if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
   }
   if (!(await allowedRole(root, item, role, owner))) {
-    // Por qué un auditor no puede certificar: el código dice qué condición falló.
-    const refusal = role === "auditor" && CERTIFYING_STATUSES.includes(item.status)
-      ? await certifyingAuditor(root, item, owner) : null;
+    // Por qué un auditor no puede juzgar: el código dice qué condición falló.
+    const refusal = role === "auditor" && item.status === "AWAITING_AUDIT"
+      ? await auditorIndependence(root, item, owner) : null;
     throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}`);
   }
   let security = null;
@@ -312,8 +301,24 @@ export async function heartbeatClaim({ project = ".", id, claimId, owner, ttlSec
   });
 }
 
-/** Vías que sueltan un claim por su titular al terminar su fase (H1). */
-const HANDOFF_RELEASES = new Set(["code:run:develop"]);
+/** Vías que sueltan un claim por su titular al terminar su fase (H1), o al cerrar la unit. */
+const HANDOFF_RELEASES = new Set(["code:run:develop", "done"]);
+
+/**
+ * Suelta el claim de una unit que acaba de llegar a DONE. Lo llama `history`
+ * dentro de su lock de control; el titular que después pida `release` recibe un
+ * verde (`handedOffClaim`), porque hizo lo que se le pedía.
+ */
+export async function handOffDoneClaim(paths, id) {
+  const claimPath = unitFile(paths.claims, id);
+  if (!(await exists(claimPath))) return null;
+  const claim = await readJson(claimPath);
+  await mkdir(paths.recovery, { recursive: true });
+  const releasedPath = join(paths.recovery, `${Date.now()}-${unitKey(id)}-released.json`);
+  await writeJsonAtomic(releasedPath, { ...claim, released_at: new Date().toISOString(), released_via: "done" });
+  await rm(claimPath, { force: true });
+  return releasedPath;
+}
 
 /**
  * Un claim que el arnés ya soltó al registrar la fase de su titular. Los
@@ -365,8 +370,7 @@ export async function requireExecutionClaim(project, id, { claimId, owner, role 
   const claim = await readJson(unitFile(harnessPaths(root).claims, item.id)).catch(() => null);
   if (!claim || !Number.isFinite(Date.parse(claim.expires_at)) || Date.parse(claim.expires_at) <= Date.now()) throw new Error("EXECUTION-CLAIM-REQUIRED");
   if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
-  const certifying = claim.role === "auditor" && (await auditorCertificationWindow(root, item.id, claim.owner)).ok;
-  if (claim.work_item_id !== item.id || !(certifying || await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
+  if (claim.work_item_id !== item.id || !(await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
   if (JSON.stringify(claim.write_set) !== JSON.stringify(item.write_set) && claim.write_set.length) throw new Error("EXECUTION-WRITE-SET-DRIFT");
   return { item, claim };
 }

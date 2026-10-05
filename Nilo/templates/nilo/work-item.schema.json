@@ -10,7 +10,7 @@
     "schema_version": { "const": "1.3.0" },
     "id": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" },
     "goal": { "type": "string", "minLength": 12 },
-    "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"] },
+    "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE"] },
     "risk": { "enum": ["docs", "low", "medium", "high", "critical", "l5"] },
     "kind": { "enum": ["general", "code"] },
     "code_unit": { "$ref": "./code-unit.schema.json" },

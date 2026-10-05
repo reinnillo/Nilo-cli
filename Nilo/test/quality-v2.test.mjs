@@ -12,7 +12,6 @@ import { recordHistory } from "#work/history";
 import { buildQualityPlan } from "#quality/quality";
 import { buildValidationDag, executeQualityPlan } from "#quality/quality-executor";
 import { qualityExecutionContext } from "#execution/execution";
-import { validateProject } from "#validation/validate";
 import { collectMetrics } from "#runtime/metrics";
 import { qualityDoctor } from "#quality/quality-doctor";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -87,7 +86,7 @@ test("quality:doctor explica la decisión cuando falta V2 para una unit auditada
   assert.equal(decision.unit_id, "WORK-001");
   assert.equal(decision.actor, "architect", "la propone el architect, no la decide el propietario (F1)");
   assert.match(decision.decision, /pruebas reales/i);
-  assert.match(decision.impact, /no podrá certificarse/i);
+  assert.match(decision.impact, /no podrá auditarse/i);
   assert.match(decision.recommendation, /no inventará comandos/i);
 });
 
@@ -356,16 +355,6 @@ test("nuevo diff que intersecta superficie invalida evidencia", async (t) => {
   await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
   const rerun = await governedQualityRun({ project: data.root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json", role: "developer", runId: "run-2" });
   assert.equal(rerun.results[0].reused, false);
-});
-
-test("receipt no conforme produce error de schema legible", async (t) => {
-  const data = await fixture("bad-receipt"); t.after(data.cleanup);
-  await mkdir(join(data.root, ".Nilo", "sessions"), { recursive: true });
-  await writeFile(join(data.root, ".Nilo", "sessions", "artifact.json"), JSON.stringify({ body: {} }));
-  const report = await validateProject(data.root);
-  assert.equal(report.ok, false);
-  assert.match(report.errors.join("\n"), /receipt-schema: sessions\/artifact\.json/);
-  assert.doesNotMatch(report.errors.join("\n"), /Cannot read properties/);
 });
 
 test("Debugger conserva máximo de una escalación", async (t) => {

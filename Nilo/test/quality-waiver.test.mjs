@@ -8,8 +8,6 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan } from "#quality/quality-executor";
-import { qualityExecutionContext } from "#execution/execution";
-import { createAuditReceipt } from "#governance/audit";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { configurationRequiredError } from "#core/errors";
@@ -101,11 +99,11 @@ test("quality:waive: quien entregó el candidato no se exime de sus pruebas aunq
   const claimPath = join(data.root, ".Nilo", "runtime", "claims", `${ID}.json`);
   const claim = JSON.parse(await readFile(claimPath, "utf8"));
   await releaseClaim({ project: data.root, id: ID, claimId: data.auditor.claim_id, owner: "audit" });
-  await assert.rejects(claimWorkItem({ project: data.root, id: ID, owner: "dev", role: "auditor", ttlSeconds: 600 }), /CERTIFICATION-AUDITOR-NOT-INDEPENDENT/);
+  await assert.rejects(claimWorkItem({ project: data.root, id: ID, owner: "dev", role: "auditor", ttlSeconds: 600 }), /AUDITOR-NOT-INDEPENDENT: Rol auditor no puede reclamar/);
   await assert.rejects(eximir(data, "integration"), /AUDITOR-CLAIM-REQUIRED/);
   // Aunque un claim de auditor llegue a nombrarlo, la decisión vuelve a mirar quién entregó.
   await writeFile(claimPath, JSON.stringify({ ...claim, owner: "dev" }), "utf8");
-  await assert.rejects(eximir(data, "integration", { owner: "dev" }), /CERTIFICATION-AUDITOR-NOT-INDEPENDENT: dev entregó/);
+  await assert.rejects(eximir(data, "integration", { owner: "dev" }), /AUDITOR-NOT-INDEPENDENT: dev entregó/);
 });
 
 test("quality:waive exime una categoría que sí tiene validación y el registro nombra las validaciones que deja de exigir (#59)", async (t) => {
@@ -224,33 +222,20 @@ async function corridaDelAuditor(root, qualityPlan, claim, runId) {
     claimId: claim.claim_id, owner: claim.owner });
 }
 
-test("audit:create PASS sobre una Quality Run fallida nombra lo que falló y la salida del auditor; tras quality:waive certifica (#59)", async (t) => {
+test("la Quality Run del auditor que falla en una categoría eximida pasa tras quality:waive sin ejecutarla (#59)", async (t) => {
   const data = await fixture({ extra: [INTEGRATION_ROTA] }); t.after(data.cleanup);
   const { root, base, auditor } = data;
   const { path } = await buildQualityPlan({ project: root, id: ID, base });
   const qualityPlan = relative(root, path).replaceAll("\\", "/");
   const rota = await corridaDelAuditor(root, qualityPlan, auditor, "audit-rota");
   assert.equal(rota.ok, false);
-
-  const certificar = (runId) => createAuditReceipt({ project: root, id: ID, auditorAgent: "audit", verdict: "PASS", runId, qualityPlan });
-  await assert.rejects(certificar("audit-rota"), (error) => {
-    assert.match(error.message, /PASS requiere Quality Run auditor exitoso/);
-    assert.match(error.message, /integration-1 \(integration\): FAIL, exit 1/);
-    assert.doesNotMatch(error.message, /unit-1 \(unit\)/, "sólo nombra lo que no pasó");
-    assert.match(error.message, /nilo quality:waive --id UNIT-EXCEPCION --category integration --reason TEXT --claim-id UUID --owner AUDITOR/);
-    assert.match(error.message, new RegExp(`nilo quality:plan --id UNIT-EXCEPCION --base ${base}`));
-    assert.match(error.message, /--verdict BLOCKED/);
-    assert.match(error.message, /finding:accept-limitation no exime/);
-    return true;
-  });
+  assert.equal(rota.results.find((entry) => entry.id === "integration-1").result_status, "FAIL");
 
   await eximir(data, "integration");
   await buildQualityPlan({ project: root, id: ID, base });
   const eximida = await corridaDelAuditor(root, qualityPlan, auditor, "audit-eximida");
   assert.equal(eximida.ok, true);
   assert.deepEqual(eximida.results.map((entry) => entry.id), ["unit-1"]);
-  const recibo = await certificar("audit-eximida");
-  assert.equal(recibo.receipt.body.verdict, "PASS");
 });
 
 test("una excepción de otro candidato o vencida no exime (#57)", async (t) => {

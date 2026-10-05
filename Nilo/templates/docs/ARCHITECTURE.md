@@ -19,9 +19,9 @@ TODO: fuentes de verdad, persistencia, migraciones, retención y recuperación.
 
 TODO: describir entradas, decisiones, salidas y fallos seguros.
 
-La ejecución externa sigue `proposal → aprobación humana exacta → consumo único → receipt`. El core no
-usa shell ni hereda el entorno. Los modos de red restringidos sin aislamiento demostrable se ejecutan
-sólo con aprobación exacta y el recibo declara que el enforcement no fue verificado.
+La ejecución corre por el carril de la unit (runner aislado o carril de host declarado), sin propuesta ni aprobación. El core no
+usa shell ni hereda el entorno. Fuera del runner, la red no se verifica y el registro de la ejecución lo
+declara.
 
 Documentar el impact map de validación: rutas → workspaces/packages → superficies → riesgo → pruebas.
 Declarar dependencias DAG, recursos mutables que exigen serialización y servicios/builds reutilizables sólo

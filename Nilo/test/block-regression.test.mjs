@@ -10,9 +10,9 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 
-// 7.1.0: la suite `unit` del proyecto corría en la certificación de cada unit
-// de código, cambiara lo que cambiara. Ahora la corre el bloque: la exige la
-// unit que certifica cuando ninguna otra de su bloque sigue en desarrollo.
+// 7.1.0: la suite `unit` del proyecto corría en el plan de calidad de cada unit
+// de código, cambiara lo que cambiara. Ahora la corre el bloque: la exige el plan
+// de la unit cuando ninguna otra de su bloque sigue en desarrollo.
 
 const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 // La suite registrada no es la aceptación de las units (`node --version`): si lo fuera, ya se reutilizaba.
@@ -52,13 +52,13 @@ test("la suite unit se difiere mientras otra unit del bloque sigue en desarrollo
   assert.equal(new Set(await Promise.all(["U-A", "U-B", "U-C"].map(async (id) => join(await at(id), "..")))).size, 1, "las tres viven en la misma initiative");
 
   const casos = [
-    // [estados de las otras, unit que certifica, en desarrollo que difieren la suite]
+    // [estados de las otras, unit del plan, en desarrollo que difieren la suite]
     [{ "U-B": "READY", "U-C": "READY" }, "U-A", ["U-B", "U-C"]],
-    [{ "U-B": "IN_PROGRESS", "U-C": "AWAITING_ORCHESTRATOR" }, "U-A", ["U-B"]],
+    [{ "U-B": "IN_PROGRESS", "U-C": "AWAITING_SECURITY_RETEST" }, "U-A", ["U-B"]],
     [{ "U-B": "BLOCKED", "U-C": "DONE" }, "U-A", ["U-B"]],
     // La tercera llega antes que las otras: difiere; la última en llegar la exige.
     [{ "U-A": "IN_PROGRESS", "U-B": "IN_PROGRESS" }, "U-C", ["U-A", "U-B"]],
-    [{ "U-B": "AWAITING_ORCHESTRATOR", "U-C": "AWAITING_ORCHESTRATOR" }, "U-A", []],
+    [{ "U-B": "AWAITING_SECURITY_RETEST", "U-C": "DONE" }, "U-A", []],
     // Dos entregadas a la vez se ven entregadas y la exigen las dos: se puede repetir, nunca saltar.
     [{ "U-A": "AWAITING_AUDIT", "U-B": "AWAITING_AUDIT", "U-C": "DONE" }, "U-A", []],
     [{ "U-A": "AWAITING_AUDIT", "U-B": "AWAITING_AUDIT", "U-C": "DONE" }, "U-B", []],

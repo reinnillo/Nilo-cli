@@ -4,10 +4,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
-import { addWorkItem } from "#work/work-items";
+import { getWorkItem } from "#work/work-items";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { recordHistory } from "#work/history";
-import { prepareClose } from "#governance/close";
 import { validateProject } from "#validation/validate";
 import { generateCurrent } from "#work/handoff";
 import { acceptFindingLimitation, attestLostEvidence, createFinding, verifyFindings } from "#governance/findings";
@@ -221,8 +220,10 @@ test("--scope integrity sigue bloqueando por integridad rota del propio candidat
   assert.match(drifted.errors.join("\n"), /DIRECT-001: evidencia ausente o modificada/);
 });
 
-test("un DIRECT-CANDIDATE OPEN de la propia unit sigue rechazando el cierre", async (t) => {
-  const { root, cleanup } = await fixture("close-blocks");
+// Sin `close` (9.0.0), la entrega que lleva la unit a DONE es el único gate: un
+// DIRECT-CANDIDATE abierto de la propia unit tiene que impedirla por cualquier vía.
+test("un DIRECT-CANDIDATE OPEN de la propia unit impide que su entrega la lleve a DONE", async (t) => {
+  const { root, cleanup } = await fixture("done-blocks");
   t.after(cleanup);
   await mkdir(join(root, "src"), { recursive: true });
   await writeFile(join(root, "src", "feature.js"), "export const broken = true;\n", "utf8");
@@ -233,21 +234,18 @@ test("un DIRECT-CANDIDATE OPEN de la propia unit sigue rechazando el cierre", as
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
 
-  const planner = await claimWorkItem({ project: root, id: "WORK-001", owner: "plan", role: "planner", ttlSeconds: 60 });
-  await recordHistory({ project: root, id: "WORK-001", role: "planner", outcome: "COMPLETED", runId: "plan-1", agentId: "plan", evidence: [] });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: planner.claim_id, owner: "plan" });
+  await claimWorkItem({ project: root, id: "WORK-001", owner: "plan", role: "planner", ttlSeconds: 60 });
   await openDirectFinding(root);
-
-  const orchestrator = await claimWorkItem({ project: root, id: "WORK-001", owner: "own", role: "orchestrator", ttlSeconds: 60 });
-  await assert.rejects(() => prepareClose({ project: root, id: "WORK-001", claimId: orchestrator.claim_id, owner: "own" }),
-    /Cierre rechazado por findings: .*DIRECT-CANDIDATE permanece OPEN/);
+  await assert.rejects(() => recordHistory({ project: root, id: "WORK-001", role: "planner", outcome: "COMPLETED", runId: "plan-1",
+    agentId: "plan", evidence: [] }), /^Error: DONE-OPEN-FINDING: WORK-001 tiene abierto DIRECT-001 .* No se escribió nada.$/);
+  assert.notEqual((await getWorkItem(root, "WORK-001")).item.status, "DONE");
 });
 
 test("la cardinalidad y un DIRECT-CANDIDATE ajeno dejan de bloquear al candidato", async (t) => {
   const { root, cleanup } = await fixture("circularity");
   t.after(cleanup);
-  await seed(root);
-  // WORK-001 queda AWAITING_AUDIT y WORK-002 IN_PROGRESS: dos units activas.
+  await seed(root, { risk: "high" });
+  // Riesgo high: WORK-001 queda AWAITING_AUDIT y WORK-002 IN_PROGRESS, dos units activas.
   const first = await readJson(join(root, ".Nilo", "runtime", "claims", "WORK-001.json"));
   await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-1", agentId: "dev", evidence: [] });
   await releaseClaim({ project: root, id: "WORK-001", claimId: first.claim_id, owner: "dev" });

@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { initiativeDirectory, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { unitFile } from "#work/unit-ref";
+import { requiresAudit } from "#work/unit-states";
 
 /**
  * El Human-Gate de una initiative (8.0.0): lo único que Nilo pregunta al
@@ -198,13 +199,14 @@ export async function declareQuestions({ project = ".", initiative, id, question
 export const pendingQuestions = (gate) => (gate?.questions ?? []).filter((question) => !question.answer);
 
 /**
- * Las preguntas pendientes que retienen una unit en una fase: las que la
- * afectan (o a toda la initiative) y se necesitan antes de esa fase. `work`
- * retiene todo el trabajo de la unit; `certify`, sólo su auditoría (lo que
- * falta para certificar, como el runner); `close`, sólo su cierre.
+ * Las preguntas pendientes que retienen una unit en sus fases: las que la
+ * afectan (o a toda la initiative) y se necesitan antes de alguna de ellas.
+ * `work` retiene todo el trabajo de la unit; `certify`, sólo su auditoría (lo que
+ * falta para juzgarla, como el runner); `close`, sólo el paso que la lleva a DONE.
  */
-export function unitHolds(gate, unitId, phase) {
-  return pendingQuestions(gate).filter((question) => (question.needed_before === "work" || question.needed_before === phase)
+export function unitHolds(gate, unitId, phases) {
+  const wanted = new Set(["work", ...[phases].flat()]);
+  return pendingQuestions(gate).filter((question) => wanted.has(question.needed_before)
     && (!question.affects.length || question.affects.includes(unitId)));
 }
 
@@ -326,8 +328,13 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
   return { initiative_id: initiative, answered: entries.map((entry) => entry.question_id).sort(), pending: pendingQuestions(gate).length };
 }
 
-/** La fase del Human-Gate en que está una unit: trabajar, certificar o cerrar. Única regla para `next`, `close` y el handoff. */
-export const gatePhase = (item) => (item?.status === "AWAITING_ORCHESTRATOR" ? "close" : item?.status === "AWAITING_AUDIT" ? "certify" : "work");
+/**
+ * Las fases del Human-Gate en que está una unit. Desde 9.0.0 no hay cierre
+ * aparte: lleva a DONE el PASS del auditor o, si la unit no lo exige, su
+ * entrega, así que `close` retiene ese paso. Única regla para `next` y el handoff.
+ */
+export const gatePhase = (item) => (item?.status === "AWAITING_AUDIT" ? ["certify", "close"]
+  : requiresAudit(item) ? ["work"] : ["work", "close"]);
 
 /** Las preguntas pendientes que retienen esta unit ahora mismo, en su fase. */
 export async function heldBy(root, item) {

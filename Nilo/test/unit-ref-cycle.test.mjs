@@ -81,9 +81,9 @@ test("dos initiatives con su U-000 completan su ciclo en paralelo sin compartir 
     ...(await ficheros(join(root, ".Nilo", "work", "history", "events"))).map((path) => `history/${path}`)];
   const porUnit = (key) => runtime.filter((path) => path.split("/").some((segment) => segment.startsWith(key) || segment.includes(`-${key}`)));
   const alfa = porUnit("alfa-uno--U-000"); const beta = porUnit("beta-dos--U-000");
-  // Cada unit tiene su claim soltado, su code-run, su plan y su run de calidad, su recibo de auditoría, su historial y su cierre.
+  // Cada unit tiene su claim soltado, su code-run y su historial: el PASS la cierra (9.0.0), sin recibo ni cierre aparte.
   for (const [ref, files] of [[ALFA, alfa], [BETA, beta]]) {
-    for (const area of [/^recovery\//, /^code-runs\//, /^quality\/plans\//, /^quality\/runs\//, /^audits\//, /^history\//, /^sessions\/close-/]) {
+    for (const area of [/^recovery\//, /^code-runs\//, /^history\//]) {
       assert.ok(files.some((path) => area.test(path)), `${ref} sin fichero en ${area}: ${files.join(", ")}`);
     }
   }

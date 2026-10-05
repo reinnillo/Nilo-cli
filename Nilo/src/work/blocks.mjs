@@ -7,7 +7,7 @@ import { isNodeNumber, readInitiativeTree } from "#work/unit-placement";
  * Un bloque del árbol y cómo se audita (8.1.0, #84).
  *
  * El bloque agrupa units que `next`, los claims y el write-gate reparten en
- * paralelo. Desde 8.1.0 también puede auditarse, certificarse y commitearse
+ * paralelo. Desde 8.1.0 también puede auditarse y commitearse
  * entero (`audit: "block"`). Quién está en un bloque y cómo se audita se
  * responde aquí, leyendo el árbol: la regresión del bloque, la auditoría por
  * bloque y `next` preguntan a este módulo, no recorren el árbol cada uno.

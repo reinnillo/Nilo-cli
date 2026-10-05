@@ -1,3 +1,5 @@
+import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT } from "#agents/roles";
+
 /**
  * Dueño del estado de una unit: el catálogo de estados y la tabla de quién la
  * mueve desde cada uno. Los demás módulos leen de aquí en vez de repetir listas;
@@ -5,32 +7,44 @@
  */
 
 /** Todos los estados de una unit, en el orden en que se informan. */
-export const UNIT_STATUSES = Object.freeze(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "BLOCKED", "DONE"]);
+export const UNIT_STATUSES = Object.freeze(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE"]);
 
 /** Estados con trabajo en curso: alguien reclamó la unit y aún no se cerró ni se bloqueó. */
-export const ACTIVE_STATUSES = Object.freeze(["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"]);
+export const ACTIVE_STATUSES = Object.freeze(["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST"]);
 
-/**
- * Estados a los que lleva un PASS del auditor: el retest de seguridad de una
- * unit L5 mitigation-retest, y después o en su lugar el cierre. La firma de ese
- * PASS (`pendingCertification`) sigue pendiente en todos ellos.
- */
-export const AFTER_AUDITOR_PASS = Object.freeze(["AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR"]);
-
-/** Estados en los que el auditor certifica: el candidato por auditar y los posteriores a su PASS. */
-export const CERTIFYING_STATUSES = Object.freeze(["AWAITING_AUDIT", ...AFTER_AUDITOR_PASS]);
+/** Estados de una unit que ya entregó su trabajo: a auditoría, a su retest o cerrada. */
+export const DELIVERED_STATUSES = Object.freeze(["AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "DONE"]);
 
 /** Estados desde los que reclamar pone la unit en IN_PROGRESS; en los demás el claim no cambia la fase. */
 export const CLAIM_STARTS = Object.freeze(["READY", "BLOCKED"]);
 
 /** Orden en que se elige la unit actual del proyecto: primero lo más avanzado, al final lo bloqueado. */
-export const CURRENT_PRIORITY = Object.freeze(["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "AWAITING_ORCHESTRATOR", "READY", "BLOCKED"]);
+export const CURRENT_PRIORITY = Object.freeze(["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "READY", "BLOCKED"]);
 
 /** Roles que ejecutan una unit sin `assigned_role`. */
 const UNASSIGNED_EXECUTORS = Object.freeze(["developer", "product-designer", "architect", "planner", "skill-curator"]);
 
 /** Estados de un nodo del árbol (fase, bloque, unit en el plan). */
 export const TREE_STATUSES = Object.freeze(["READY", "ACTIVE", "BLOCKED", "DONE"]);
+
+/** Riesgos que exigen auditor aunque la unit no sea de código. */
+export const AUDITED_RISKS = new Set(["high", "critical", "l5"]);
+
+/**
+ * ¿Pasa la entrega de la unit por un auditor independiente antes de `DONE`?
+ * Todo `kind=code`, y cualquier unit de riesgo alto o mayor.
+ */
+export function requiresAudit(item) {
+  return item?.kind === "code" || AUDITED_RISKS.has(item?.risk);
+}
+
+/**
+ * Roles que producen un candidato auditable: los que entregan código o diseño,
+ * y los retirados cuyo sucesor es uno de ellos. Una propuesta o un plan no lo son.
+ */
+const PRODUCERS = new Set(["developer", "product-designer"]);
+export const CANDIDATE_ROLES = new Set([...PRODUCERS,
+  ...RETIRED_ROLE_IDS.filter((role) => PRODUCERS.has(RETIRED_ROLE_REPLACEMENT[role]))]);
 
 export const isOpenStatus = (status) => status !== "DONE";
 export const isActiveStatus = (status) => ACTIVE_STATUSES.includes(status);
@@ -47,15 +61,16 @@ export function selectCurrent(items) {
   return null;
 }
 
-/** En una unit general el auditor puede ser el ejecutor asignado, no el certificador de un candidato. */
+/** En una unit general el auditor puede ser el ejecutor asignado, no el juez de un candidato. */
 export function isAssignedGeneralAuditor(item) {
   return item.kind === "general" && item.assigned_role === "auditor";
 }
 
 /**
  * Quién puede reclamar la unit desde su estado: `true`, `false` o
- * `"certifying-auditor"` cuando además hace falta que ese auditor pueda
- * certificar (lo decide `certifyingAuditor`, que lee el historial).
+ * `"independent-auditor"` cuando además hace falta que ese auditor no haya
+ * entregado parte del candidato (lo decide `auditorIndependence`, que lee el run
+ * y el historial).
  */
 export function claimRule(item, role) {
   const status = item.status;
@@ -64,12 +79,8 @@ export function claimRule(item, role) {
     if (item.assigned_role) return role === item.assigned_role;
     return UNASSIGNED_EXECUTORS.includes(role);
   }
-  if (status === "AWAITING_AUDIT") return role === "auditor" ? "certifying-auditor" : false;
-  if (status === "AWAITING_SECURITY_RETEST" && role === "security-adversary") return true;
-  if (status === "AWAITING_ORCHESTRATOR" && role === "orchestrator") return true;
-  // El auditor que dio el PASS vuelve a por su firma si su claim venció (#40),
-  // antes o después del retest de seguridad (#60).
-  if (AFTER_AUDITOR_PASS.includes(status)) return role === "auditor" ? "certifying-auditor" : false;
+  if (status === "AWAITING_AUDIT") return role === "auditor" ? "independent-auditor" : false;
+  if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
 }
@@ -81,7 +92,6 @@ export function recordRule(item, role) {
     || (role === "auditor" && isAssignedGeneralAuditor(item));
   if (status === "AWAITING_AUDIT") return role === "auditor";
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
-  if (status === "AWAITING_ORCHESTRATOR") return role === "orchestrator";
   if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
   return false;
 }
