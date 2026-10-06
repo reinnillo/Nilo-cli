@@ -7,7 +7,7 @@ import { exists, resolveProject, writeManagedFile, writeManagedJson } from "#cor
 import { ownerDecisionBlock, ROLE_IDS, subagentGuardLine } from "#agents/roles";
 // `unit-storage` solo depende de rutas y JSON. No se puede usar `work-items`
 // aqui: ese modulo importa este, y el ciclo romperia la carga.
-import { unitLocations } from "#work/unit-storage";
+import { unitLocation } from "#work/unit-storage";
 import { resolveApprover } from "#governance/owner-profile";
 
 const MODES = new Set(["standalone", "ecosystem"]);
@@ -178,7 +178,7 @@ async function currentWorkItem(project, workItemId) {
   // No se deja fallback a la ruta legacy a proposito: `listWorkItems` tampoco la
   // lee, y resolver aqui una unit que `work:list` no ve seria peor que no
   // resolverla.
-  const location = (await unitLocations(project)).get(id);
+  const location = await unitLocation(project, id);
   if (!location) throw new Error(`unit de contexto inexistente: ${id}`);
   const item = location.item;
   if (item.id !== id || item.status === "DONE") throw new Error("unit de contexto inconsistente o cerrada");

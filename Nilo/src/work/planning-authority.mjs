@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
-import { archivedUnitLocations, unitLocations } from "#work/unit-storage";
+import { unitLocation } from "#work/unit-storage";
 
 // Esta es la única puerta para escribir autoridad de planificación. No llama a
 // `listClaims`: esa lectura recupera claims vencidos y podría mutar estado antes
@@ -68,7 +68,7 @@ export async function requirePlanningAuthority(root, { agentId, claimId, delegat
 
 /** La initiative de una unit es la de su ubicación: el fichero de la unit no la guarda. */
 async function unitInitiative(root, id) {
-  const location = (await unitLocations(root)).get(id) ?? (await archivedUnitLocations(root)).get(id);
+  const location = await unitLocation(root, id, { archived: true });
   if (!location) throw new Error(`Work-item inexistente: ${id}`);
   return location.initiative_id;
 }

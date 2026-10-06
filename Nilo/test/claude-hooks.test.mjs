@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { NILO_RULE, syncAgentIntegration } from "#agents/hooks";
+import { NEXT_TIME_BUDGET_MS, NILO_RULE, syncAgentIntegration } from "#agents/hooks";
 import { claimWorkItem } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -314,6 +314,72 @@ test("si la caché no se puede leer ni escribir, el turno inyecta completo", asy
   assert.match(await hook("UserPromptSubmit"), /manda este payload/, "sin caché escrita no puede decir 'sin cambios'");
   // Sin session_id no hay caché que valga: completo.
   assert.match(await hook("UserPromptSubmit", { session_id: undefined }), /manda este payload/);
+});
+
+// S2 (9.0.0): el estado llega también cuando un subagente devuelve, a mitad del
+// turno del orchestrator. El contexto de SubagentStop va al subagente; el que
+// llega a la sesión padre es el de PostToolUse sobre la herramienta Agent.
+test("cuando un subagente devuelve, el hook reinyecta lo que cambió en la sesión del orchestrator", async (t) => {
+  const data = await fixture("subagente"); t.after(data.cleanup);
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const settings = await settingsOf(data.root);
+  const [agente] = settings.hooks.PostToolUse.filter((entry) => /claude-context-hook\.mjs/.test(entry.hooks[0].command));
+  assert.equal(agente.matcher, "Agent|Task");
+  assert.ok(agente.hooks[0].timeout * 1000 > NEXT_TIME_BUDGET_MS, "Claude Code no corta el hook antes de que venza el presupuesto de next");
+  assert.equal(settings.hooks.SubagentStop.filter((entry) => /claude-context-hook\.mjs/.test(entry.hooks[0].command)).length, 0,
+    "el contexto de SubagentStop continuaría al subagente, no llega al orchestrator");
+
+  const hook = await hookRunner(data.root);
+  await hook("SessionStart");
+  const devuelto = { tool_name: "Agent", tool_response: { status: "completed" } };
+  assert.match(await hook("PostToolUse", devuelto), /^estado Nilo sin cambios/);
+  const { addAuthorizedWorkItem } = await import("./support/planning.mjs");
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-SUB", goal: "Unit que el subagente deja cambiada",
+    risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const cambio = await hook("PostToolUse", devuelto);
+  assert.match(cambio, /cambio="si"/);
+  assert.match(cambio, /"unit_id":"UNIT-SUB"/);
+});
+
+/** El hook de contexto ejecutado como Claude Code, con su salida entera. */
+function runContextHook(root, input) {
+  return new Promise((resolve) => {
+    const child = execFile(process.execPath, [join(root, ".Nilo", "hooks", "claude-context-hook.mjs")], { cwd: root }, (error, stdout) => {
+      assert.equal(error, null, "un hook que falla bloquearía la sesión del propietario");
+      resolve(JSON.parse(stdout));
+    });
+    child.stdin.end(JSON.stringify({ cwd: root, session_id: "sesion-s2", ...input }));
+  });
+}
+
+test("si next falla, el hook lo dice con su causa en vez de callar, y el turno siguiente llega completo", async (t) => {
+  const data = await fixture("next-falla"); t.after(data.cleanup);
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const config = join(data.root, ".Nilo", "config.json");
+  const original = await readFile(config, "utf8");
+  await writeFile(config, "{ roto", "utf8");
+  for (const event of ["SessionStart", "UserPromptSubmit", "PostToolUse", "PreCompact"]) {
+    const output = await runContextHook(data.root, { hook_event_name: event });
+    assert.equal(output.hookSpecificOutput.hookEventName, event);
+    assert.match(output.hookSpecificOutput.additionalContext, /<nilo-estado-no-disponible>/, `${event} calló el fallo`);
+    assert.match(output.hookSpecificOutput.additionalContext, /nilo next terminó con código [1-9]/);
+    assert.match(output.systemMessage, /^Nilo: no se pudo recalcular el estado/);
+  }
+  await writeFile(config, original, "utf8");
+  const recuperado = await runContextHook(data.root, { hook_event_name: "UserPromptSubmit" });
+  assert.match(recuperado.hookSpecificOutput.additionalContext, /nilo-estado-autoritativo/, "tras un fallo no hay 'sin cambios' que decir");
+});
+
+test("si next pasa su presupuesto, el hook lo corta y lo dice", async (t) => {
+  const data = await fixture("next-tarda"); t.after(data.cleanup);
+  await syncAgentIntegration({ project: data.root, apply: true });
+  const handler = join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs");
+  const source = await readFile(handler, "utf8");
+  assert.ok(source.includes(`Number("${NEXT_TIME_BUDGET_MS}")`), "el sync fija el presupuesto de Nilo en el hook");
+  // Un presupuesto que ningún next cumple: es lo que ve el hook cuando next tarda.
+  await writeFile(handler, source.replace(`Number("${NEXT_TIME_BUDGET_MS}")`, 'Number("1")'), "utf8");
+  const output = await runContextHook(data.root, { hook_event_name: "UserPromptSubmit" });
+  assert.match(output.hookSpecificOutput.additionalContext, /nilo next no respondió en 0\.001 s, su presupuesto/);
 });
 
 test("el next compacto pesa bastante menos que el completo y conserva el estado", async (t) => {

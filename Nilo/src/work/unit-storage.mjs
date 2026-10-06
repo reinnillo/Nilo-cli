@@ -200,6 +200,41 @@ export async function unitLocations(root) {
   return locations;
 }
 
+/** La ubicación de un fichero de unit si declara `id`, con la forma de `unitLocations`. */
+async function locationAt(root, initiativeId, directory, file, id, { archived = false } = {}) {
+  const path = join(directory, file);
+  if (!(await exists(path))) return null;
+  let item;
+  try { item = JSON.parse(await readFile(path, "utf8")); } catch { return null; }
+  if (item?.id !== id || (archived && item.status !== "DONE")) return null;
+  return { initiative_id: initiativeId, file, path, item, relative_path: relative(harnessPaths(root).work, path).replaceAll("\\", "/"),
+    ...(archived ? { archived: true } : {}) };
+}
+
+/**
+ * La ubicación de una unit por su id (S2, 9.0.0), viva o, con `archived`,
+ * también archivada. Una referencia `<initiative>/U-000` se lee de su fichero
+ * canónico, el que escribe `work:add`; la identidad sigue siendo el `id` de
+ * dentro, así que sólo vale si lo declara. Un id legado, o una unit que ya no
+ * está en su fichero canónico (renombrada o movida), se busca entre todas.
+ *
+ * Buscar una unit leía y parseaba todas: quien resolvía varias (la auditoría de
+ * cada bloque en `next`, los claims) multiplicaba por el tamaño del proyecto, y
+ * con 200 units `next` tardaba unos 30 s.
+ */
+export async function unitLocation(root, id, { archived = false } = {}) {
+  const at = typeof id === "string" ? id.lastIndexOf("/") : -1;
+  const initiativeId = at > 0 ? id.slice(0, at) : null;
+  if (initiativeId && INITIATIVE_ID.test(initiativeId)) {
+    const file = unitFileName(id);
+    const live = await locationAt(root, initiativeId, join(initiativeDirectory(root, initiativeId), "units"), file, id);
+    if (live) return live;
+    const done = archived ? await locationAt(root, initiativeId, join(harnessPaths(root).work, "history", initiativeId, "units"), file, id, { archived }) : null;
+    if (done) return done;
+  }
+  return (await unitLocations(root)).get(id) ?? (archived ? (await archivedUnitLocations(root)).get(id) : undefined) ?? null;
+}
+
 /** Units terminales archivadas: siguen siendo identidad canónica consultable. */
 export async function archivedUnitLocations(root) {
   const history = join(harnessPaths(root).work, "history");

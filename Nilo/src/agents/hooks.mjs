@@ -49,6 +49,10 @@ const EVENTS = Object.freeze([
   { event: "PostToolUse", handler: "index", matcher: "Edit|Write|NotebookEdit" },
   // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id.
   { event: "PostToolUse", handler: "claim", matcher: "Bash" },
+  // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
+  // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
+  // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
+  { event: "PostToolUse", handler: "context", matcher: "Agent|Task" },
   // Relevo autónomo (A1): presencia del propietario, arranque de un relevo y la
   // decisión al terminar cada turno.
   { event: "UserPromptSubmit", handler: "relay" },
@@ -62,8 +66,16 @@ const EVENTS = Object.freeze([
   { event: "SessionStart", handler: "subagent" },
 ]);
 
+/**
+ * Lo que el hook de contexto espera a `next` (S2, 9.0.0). Pasado el plazo lo
+ * corta y avisa de la causa, en vez de no inyectar nada. Lo mide
+ * `next-budget.test.mjs` con 200 units en paralelo. El hook tiene unos segundos
+ * más para arrancar, leer la entrada y escribir la respuesta.
+ */
+export const NEXT_TIME_BUDGET_MS = 10_000;
+
 const HANDLERS = Object.freeze({
-  context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs" },
+  context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
   index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
@@ -248,7 +260,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(paths.hooks, definition.file),
-      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "") };
+      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "")
+        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)) };
   }
 
   const local = (await readOptional(paths.local)) ?? {};

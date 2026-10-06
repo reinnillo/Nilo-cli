@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { INITIATIVE_ID, assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
-import { initiativeDirectory, unitLocations } from "#work/unit-storage";
+import { initiativeDirectory, unitLocation, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { unitFile } from "#work/unit-ref";
 import { requiresAudit } from "#work/unit-states";
@@ -330,7 +330,7 @@ export const gatePhase = (item) => (item?.status === "AWAITING_AUDIT" ? ["certif
 /** Las preguntas pendientes que retienen esta unit ahora mismo, en su fase. */
 export async function heldBy(root, item) {
   if (!item) return [];
-  const location = (await unitLocations(root)).get(item.id);
+  const location = await unitLocation(root, item.id);
   if (!location) return [];
   return unitHolds(await readHumanGate(root, location.initiative_id), item.id, gatePhase(item));
 }
@@ -349,7 +349,7 @@ export async function heldBy(root, item) {
  * autorizó, para que la operación la cite.
  */
 export async function requireAuthorization(root, unitId, { header = "Autorizar", question } = {}) {
-  const location = (await unitLocations(root)).get(unitId);
+  const location = await unitLocation(root, unitId);
   if (!location) throw new Error(`Work-item inexistente: ${unitId}`);
   const initiative = location.initiative_id;
   const list = `nilo human-gate:list --initiative ${initiative}`;

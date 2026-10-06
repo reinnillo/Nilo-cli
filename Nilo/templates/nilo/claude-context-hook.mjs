@@ -31,15 +31,35 @@ function readStdin() {
   });
 }
 
+// Lo que se espera a `next`; la fuente es NEXT_TIME_BUDGET_MS de Nilo, fijada en el sync.
+const NEXT_TIME_BUDGET_MS = Number("{{NEXT_TIME_BUDGET_MS}}");
+
+/** La primera línea con algo de un texto, acotada. */
+const firstLine = (text) => String(text ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 300) ?? "";
+
+/**
+ * `next` con su causa si no responde (S2, 9.0.0): un fallo o un plazo vencido
+ * se dicen, porque callar dejaba al agente trabajando con el estado viejo sin
+ * saberlo.
+ */
 function runNilo(args, cwd) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd, shell: false, windowsHide: true,
       env: { ...process.env, NILO_AGENT: "1" } });
     let stdout = "";
+    let stderr = "";
     child.stdout?.on("data", (chunk) => { stdout += chunk; });
-    child.on("error", () => resolve(null));
-    child.on("close", (code) => resolve(code === 0 ? stdout : null));
-    setTimeout(() => { child.kill(); resolve(null); }, 10_000).unref();
+    child.stderr?.on("data", (chunk) => { stderr += chunk; });
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve({ cause: `nilo next no respondió en ${NEXT_TIME_BUDGET_MS / 1000} s, su presupuesto` });
+    }, NEXT_TIME_BUDGET_MS);
+    timer.unref();
+    child.on("error", (error) => { clearTimeout(timer); resolve({ cause: `nilo next no arrancó: ${error.message}` }); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? { stdout } : { cause: `nilo next terminó con código ${code}${firstLine(stderr) ? `: ${firstLine(stderr)}` : ""}` });
+    });
   });
 }
 
@@ -86,6 +106,8 @@ async function writeCache(path, entry) {
 const input = JSON.parse((await readStdin()) || "{}");
 const cwd = input.cwd || process.cwd();
 const event = input.hook_event_name || "SessionStart";
+// Eventos que sólo reciben lo que cambió: cada turno y cada subagente que devuelve (S2, 9.0.0).
+const DELTA_EVENTS = new Set(["UserPromptSubmit", "PostToolUse"]);
 
 // Ruta absoluta al CLI que generó este hook. Se fija en el sync porque `nilo`
 // en PATH es un shim .cmd en Windows y spawn sin shell no lo ejecuta. Si el CLI
@@ -97,13 +119,29 @@ const args = [String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--compact"];
 if (input.session_id) args.push("--session-id", String(input.session_id));
 if (input.transcript_path) args.push("--transcript", String(input.transcript_path));
 
-const output = await runNilo(args, cwd);
-if (!output) process.exit(0);
-let payload;
-try { payload = JSON.parse(output); } catch { process.exit(0); }
+const result = await runNilo(args, cwd);
+const path = input.session_id ? cachePath(input.session_id) : null;
+let payload = null;
+let cause = result.cause ?? null;
+if (!cause) {
+  try { payload = JSON.parse(result.stdout); } catch { cause = `nilo next no devolvió JSON: ${firstLine(result.stdout) || "salida vacía"}`; }
+}
+if (!payload) {
+  // Sin estado no hay "sin cambios" que decir: la caché se anula para que el
+  // siguiente turno que lo consiga lo entregue completo.
+  await writeCache(path, { hash: null, event, at: new Date().toISOString(), error: cause });
+  process.stdout.write(JSON.stringify({ systemMessage: `Nilo: no se pudo recalcular el estado (${cause}).`,
+    hookSpecificOutput: { hookEventName: event, additionalContext: [
+      "<nilo-estado-no-disponible>",
+      `Nilo no pudo recalcular el estado del proyecto: ${cause}.`,
+      "Lo que recuerdas del estado puede estar desfasado. No infieras el paso: ejecuta `nilo next` y, si vuelve a",
+      "fallar, repórtalo con `nilo harness:feedback --kind bug` con esta causa.",
+      "</nilo-estado-no-disponible>",
+    ].join("\n") } }));
+  process.exit(0);
+}
 const state = JSON.stringify(payload);
 const hash = fingerprint(payload);
-const path = input.session_id ? cachePath(input.session_id) : null;
 
 // La precedencia y la política de sesión son texto fijo: van completas al abrir
 // sesión (también tras /clear) y al compactar, que es cuando el agente no las
@@ -120,7 +158,7 @@ const full = [
 ].join("\n");
 
 let context = full;
-if (event === "UserPromptSubmit") {
+if (DELTA_EVENTS.has(event)) {
   const cached = await readCache(path);
   if (cached?.hash === hash) {
     const unit = payload.active?.unit_id ?? "-";
