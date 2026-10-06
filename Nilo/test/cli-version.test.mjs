@@ -31,7 +31,9 @@ test("la ayuda de work:add describe la ubicación como obligatoria y que Nilo as
 test("help expone los adaptadores 2.1 y decisión explícita de skills", () => {
   const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
-  for (const command of ["usage:import", "usage:report", "logs:discover", "logs:request", "knowledge:fact:publish", "--skill-decision", "--execution-class local|operational|sensitive|release"]) assert.match(result.stdout, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  for (const command of ["usage:import", "usage:report", "logs:discover", "logs:request", "knowledge:fact:publish", "--skill-decision"]) assert.match(result.stdout, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  // Las clases de ejecución se retiraron con las propuestas (E1, 9.0.0): los comandos de una unit corren por su carril.
+  assert.doesNotMatch(result.stdout, /--execution-class/);
 });
 
 test("help exposes verifiable reconciliation without manual maintenance", () => {
