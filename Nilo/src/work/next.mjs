@@ -126,11 +126,33 @@ function amendStep(unitId, amendment, because, otherwise) {
 }
 
 /**
- * Paso de un run FAILED (#70). Antes caía en el paso genérico de BLOCKED; la
- * salida existe y se nombra: el ciclo nuevo, y antes la enmienda si la decisión
- * que lo detuvo cambia el contrato.
+ * La decisión que toma un rol sobre la unit, no el propietario (F1, 8.0.0): se
+ * le delega y él la registra con motivo con `decision:record`; no hace falta
+ * claim de la unit para decidir. La piden una escalación con gate de decisión y
+ * un run que terminó sin arreglo (N1, 9.0.0).
  */
-function failedRunStep(item, run, amendment) {
+function roleDecisionStep(unitId, role, delegations, { subject, objective, because, openWhy, delegateWhy }) {
+  const open = delegations.find((entry) => entry.status === "DISPATCHED" && entry.work_item_id === unitId && entry.to_role === role);
+  if (open) {
+    return { do: `Que el ${role} delegado registre su decisión sobre ${subject}`,
+      command: `nilo decision:record --id ${unitId} --role ${role} --agent-id ${open.agent_id} --delegation-id ${open.delegation_id} --decision TEXT`,
+      why: `${because}; ${open.agent_id} tiene la delegación abierta. ${openWhy}` };
+  }
+  return { do: `Delegar al ${role} la decisión de ${subject}`,
+    command: `nilo delegation:add --session-id ID --id ${unitId} --role ${role} --agent-id ID `
+      + `--objective "${objective}" --skill-decision none --skill-reason TEXT`,
+    why: `${because}; ${delegateWhy}` };
+}
+
+/**
+ * Paso de un run FAILED (#70; N1, 9.0.0). El run terminó sin arreglo: el
+ * developer agotó sus FAIL y el debugger sus sesiones, o el debugger concluyó
+ * que no lo tiene. La unit va al planner con el dossier (`code:run:show`): si
+ * enmienda el contrato, el ciclo nuevo congela el enmendado; si lo mantiene,
+ * registra su decisión y el ciclo se reabre con él. Hasta 8.1.0 el orchestrator
+ * reabría el ciclo sin nadie que decidiera, y el developer repetía lo mismo.
+ */
+function failedRunStep(item, run, amendment, delegations = []) {
   const recovery = run.escalation?.recovery;
   const start = `nilo code:run:start --id ${item.id}`;
   if (amendment?.amended) {
@@ -141,11 +163,18 @@ function failedRunStep(item, run, amendment) {
   const cause = run.debug_rounds?.at(-1)?.diagnosis?.cause;
   const because = `el run ${run.run_id} terminó FAILED${recovery ? ` tras escalar por ${recovery.class} (${recovery.route})` : ""}`
     + (cause ? `; el debugger concluyó: ${cause}` : "");
-  const same = `Si el contrato se mantiene, ${start} abre otro ciclo con él`;
-  if (amendment && (decidesContract(recovery) || amendment.accepted.length)) return amendStep(item.id, amendment, because, same);
-  return { do: "Abrir un ciclo nuevo o enmendar antes el contrato", command: start,
-    why: `${because}. ${start} abre otro ciclo con el mismo contrato y hereda la base; si la causa es del contrato, el planner `
-      + `lo enmienda antes con nilo work:amend --id ${item.id} --from PATH --reason TEXT` };
+  if (decisionRecorded(item, run.transitions?.at(-1)?.at ?? run.updated_at)) {
+    return { do: "Abrir el ciclo nuevo con el contrato que el planner mantuvo", command: start,
+      why: `${because}; la decisión del planner, registrada después, mantiene el contrato: ${start} abre otro ciclo con él y hereda la base` };
+  }
+  const keep = `Si lo mantiene, registra su decisión (nilo decision:record --id ${item.id} --role planner) y ${start} abre otro ciclo`;
+  if (amendment && (decidesContract(recovery) || amendment.accepted.length)) return amendStep(item.id, amendment, because, keep);
+  return roleDecisionStep(item.id, "planner", delegations, { subject: "la unit sin arreglo",
+    objective: `Decidir ${item.id}: su run terminó sin arreglo`, because,
+    openWhy: `Lee los hallazgos y los diagnósticos en nilo code:run:show --id ${item.id}. Si cambia el contrato, lo enmienda con `
+      + `nilo work:amend --id ${item.id} --from PATH --reason TEXT; si lo mantiene, registra la decisión y ${start} abre otro ciclo`,
+    delegateWhy: "el developer agotó sus intentos y el debugger no lo resolvió: decide el planner, con los hallazgos y los diagnósticos "
+      + `del dossier (nilo code:run:show --id ${item.id}), si enmienda el contrato (work:amend) o lo mantiene (decision:record)` });
 }
 
 /**
@@ -170,18 +199,12 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
   // La decisión es del rol dueño, no del propietario (F1, 8.0.0): se le delega y
   // él la registra; no hace falta claim de la unit para decidir.
   if (policy && !decided) {
-    const open = delegations.find((entry) => entry.status === "DISPATCHED" && entry.work_item_id === unitId && entry.to_role === policy.role);
     const after = decidesContract(recovery) ? "el planner la aplica al contrato con work:amend o, si lo mantiene, " : "";
-    if (open) {
-      return { do: `Que el ${policy.role} delegado registre su decisión sobre la escalación`,
-        command: `nilo decision:record --id ${unitId} --role ${policy.role} --agent-id ${open.agent_id} --delegation-id ${open.delegation_id} --decision TEXT`,
-        why: `${because}; ${open.agent_id} tiene la delegación abierta. Con la decisión registrada, ${after}el debugger abre la depuración` };
-    }
-    return { do: `Delegar al ${policy.role} la decisión de la escalación`,
-      command: `nilo delegation:add --session-id ID --id ${unitId} --role ${policy.role} --agent-id ID `
-        + `--objective "Decidir la escalación ${recovery.class} de ${unitId}" --skill-decision none --skill-reason TEXT`,
-      why: `${because}; no es trabajo del debugger ni del propietario: lo decide el ${policy.role}, y code:run:debug:open rechaza `
-        + "la escalación (CODE-RUN-DECISION-REQUIRED) hasta que registre su decisión con nilo decision:record" };
+    return roleDecisionStep(unitId, policy.role, delegations, { subject: "la escalación",
+      objective: `Decidir la escalación ${recovery.class} de ${unitId}`, because,
+      openWhy: `Con la decisión registrada, ${after}el debugger abre la depuración`,
+      delegateWhy: `no es trabajo del debugger ni del propietario: lo decide el ${policy.role}, y code:run:debug:open rechaza `
+        + "la escalación (CODE-RUN-DECISION-REQUIRED) hasta que registre su decisión con nilo decision:record" });
   }
   // El diagnóstico del runner ya sabe qué configurar (#44, #45). Sin un comando
   // concreto no hay configuración que anunciar: sigue el debugger, que diagnostica.
@@ -407,7 +430,7 @@ function unitStep(item, roles, run, claim, mountDeficits = [], context = {}) {
   }
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, context);
   const live = claim && !claim.expired;
-  if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment);
+  if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment, context.delegations);
   if (item.status === "BLOCKED") {
     return { do: "Resolver el bloqueo: leer su historial y delegar al rol que lo resuelve o replanificar con el planner",
       command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED; lo que sólo decide el propietario va al Human-Gate de su initiative" };

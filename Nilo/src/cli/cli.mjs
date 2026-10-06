@@ -271,7 +271,8 @@ Uso:
     El rol delegado registra su decision sobre una escalacion: requisito ambiguo o alcance (planner),
     conflicto de arquitectura (architect). Su autoridad es la delegacion abierta del orchestrator sobre esa
     unit. Con ella, code:run:debug:open admite la escalacion; en las de contrato, el planner la aplica antes
-    con work:amend. No se le pregunta al propietario.
+    con work:amend. Sobre un run FAILED, la del planner que mantiene el contrato reabre el ciclo
+    (code:run:start). No se le pregunta al propietario.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
     [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
     Un PASS del auditor sobre una unit kind=code se rechaza sin escribir con
@@ -417,6 +418,8 @@ Uso:
   nilo external:contract:record --contract PATH [--project PATH]
   nilo external:contract:show --id ID [--project PATH]
   nilo code:run:start --id WORK-ITEM-ID [--max-rounds N] [--project PATH]
+    N son los FAIL de auditoria que admite el developer (1 a 3, por defecto 3). Agotados, entra el debugger;
+    si tampoco lo resuelve, el run termina FAILED y la unit va al planner con los hallazgos y el diagnostico.
   nilo code:run:show --id ID [--project PATH]
   nilo flash:start --request TEXT [--requested-by NAME] [--project PATH]
     Modo flash: una urgencia del propietario que no puede esperar al flujo normal. Abre FLASH-NNN; la peticion
@@ -472,10 +475,7 @@ Uso:
     abierta: exit code, cola de la salida y diagnosticos del runner. No registra la ronda ni certifica.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
-    Devuelve la ronda N si la gastó un FAIL sólo de alcance que la regla de atribución no sostiene (una ronda
-    de 8.0.0 que cargó lo que otra unit escribía en curso): Nilo la vuelve a medir, la anula, sube el
-    presupuesto y, si el run escaló por ella, abre otra ronda del developer. Sin superseded ni run nuevo;
-    --evidence adjunta la del auditor. Si la regla sostiene el FAIL, CODE-RUN-REOPEN-NOT-APPLICABLE.
+    Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.
   nilo code:run:debug:open --id ID [--project PATH]
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED [--scope-authorization PATH]
     El debugger no cierra el run: lo que corrige vuelve al auditor (AUDITING); lo que no tiene arreglo, FAILED.

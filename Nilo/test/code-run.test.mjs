@@ -625,18 +625,20 @@ test("el auditor rechaza un reporte vago o incompleto", async (t) => {
   assert.match(sintetico.recommendation, /node --version/);
 });
 
-test("el máximo es una entrega y un único reintento automático", async (t) => {
+test("el presupuesto son 3 FAIL de auditoría: el tercero escala, y el mismo fallo repetido no lo adelanta (N1)", async (t) => {
   const data = await fixture("presupuesto"); t.after(data.cleanup);
-  assert.equal(DEFAULT_MAX_ROUNDS, 2);
-  const { id } = await escalar(data.root, { maxRounds: 2 });
+  assert.equal(DEFAULT_MAX_ROUNDS, 3);
+  // `escalar` repite el mismo check con el mismo observado en cada ronda.
+  const { id } = await escalar(data.root);
   const escalado = await readCodeRun(data.root, id);
-  assert.equal(escalado.max_rounds, 2);
+  assert.equal(escalado.max_rounds, 3);
   assert.equal(escalado.state, "ESCALATED");
-  assert.equal(escalado.rounds.length, 2, "con dos rondas el segundo FAIL ya escala");
+  assert.equal(escalado.rounds.length, 3, "el tercer FAIL escala, ni antes ni después");
+  assert.deepEqual(escalado.rounds.map((round) => round.audit.recovery.action), ["retry", "retry", "escalate"]);
 
   const otro = await fixture("presupuesto-defecto"); t.after(otro.cleanup);
-  assert.equal((await startPersistedCodeRun({ project: otro.root })).max_rounds, 2);
-  await assert.rejects(() => startPersistedCodeRun({ project: otro.root, maxRounds: 3 }),
+  assert.equal((await startPersistedCodeRun({ project: otro.root })).max_rounds, 3);
+  await assert.rejects(() => startPersistedCodeRun({ project: otro.root, maxRounds: 4 }),
     /CODE-RUN-MAX-ROUNDS-INVALID/);
   await assert.rejects(() => startPersistedCodeRun({ project: otro.root }), /CODE-RUN-ALREADY-ACTIVE/);
 });
@@ -1176,7 +1178,7 @@ test("code:run:audit usa el runner que el proyecto declara, no el carril de auto
 // reclama desde BLOCKED, así que el ciclo se paraba sin rol que lo continuara.
 test("agotar el presupuesto deja la unit donde el debugger sí puede reclamarla", async (t) => {
   const data = await fixture("escalacion-reclamable"); t.after(data.cleanup);
-  const documento = await startPersistedCodeRun({ project: data.root });
+  const documento = await startPersistedCodeRun({ project: data.root, maxRounds: 2 });
   const unitId = documento.unit_id;
   const ejecutor = ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" });
 
@@ -1274,7 +1276,7 @@ test("code:run:develop suelta el claim del developer y un release repetido sale 
 // contradicción: reclamar es donde se nota y donde hay que repararla.
 test("una unit heredada en contradicción con su run se reconcilia al reclamarla", async (t) => {
   const data = await fixture("reconciliacion-heredada"); t.after(data.cleanup);
-  const documento = await startPersistedCodeRun({ project: data.root });
+  const documento = await startPersistedCodeRun({ project: data.root, maxRounds: 2 });
   const unitId = documento.unit_id;
   await entregar(data.root, unitId, ["src/feature1.mjs"]);
   await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
@@ -1639,9 +1641,10 @@ test("una clasificacion invalida, vaga o contradictoria falla cerrado antes de e
   const ejecutor = ejecutorFalso({ exitCode: 1 });
   const intento = (checkResults) => auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutor, checkResults });
 
-  // INFRASTRUCTURE y REPEATED_FAILURE los deriva el arnes: declararlas esconderia un FAIL del candidato.
+  // INFRASTRUCTURE la deriva el arnes: declararla esconderia un FAIL del candidato.
   await assert.rejects(() => intento([{ ...fallo(), failure_class: "INFRASTRUCTURE" }, aprobado(otroCheck)]), /CODE-AUDIT-CLASSIFICATION-INVALID.*lo deriva el arn/);
-  await assert.rejects(() => intento([{ ...fallo(), failure_class: "REPEATED_FAILURE" }, aprobado(otroCheck)]), /CODE-AUDIT-CLASSIFICATION-INVALID.*lo deriva el arn/);
+  // N1 (9.0.0): la repetición ya no es una clase.
+  await assert.rejects(() => intento([{ ...fallo(), failure_class: "REPEATED_FAILURE" }, aprobado(otroCheck)]), /CODE-AUDIT-CLASSIFICATION-INVALID: clase desconocida "REPEATED_FAILURE"/);
   await assert.rejects(() => intento([{ ...fallo(), failure_class: "OTRA_COSA" }, aprobado(otroCheck)]), /CODE-AUDIT-CLASSIFICATION-INVALID: clase desconocida/);
   // Una clase sobre un check aprobado no describe ningun fallo.
   await assert.rejects(() => intento([{ ...aprobado(), failure_class: "SPEC_MISMATCH" }, aprobado(otroCheck)]), /sólo se declara sobre un check FAIL/);
@@ -1654,37 +1657,28 @@ test("una clasificacion invalida, vaga o contradictoria falla cerrado antes de e
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING", "y el run no se mueve");
 });
 
-test("el mismo fallo en una ronda posterior es REPEATED_FAILURE; un sintoma distinto es progreso", async (t) => {
+// N1 (9.0.0): lo que acota los intentos es el presupuesto; el mismo fallo en otra
+// ronda no escala antes de agotarlo.
+test("el mismo fallo en una ronda posterior sigue siendo local y reintenta mientras quede presupuesto", async (t) => {
   const data = await fixture("taxonomia-repetido"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   await audita(data, inicial.unit_id);
   await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
   const repetido = await audita(data, inicial.unit_id);
-  const clase = repetido.rounds[1].audit.classification;
-  assert.equal(clase.class, "REPEATED_FAILURE");
-  assert.equal(clase.origin, "derived");
-  assert.deepEqual(clase.evidence_refs, ["audit.failures[0]", "round-1.audit.failures[0]"]);
-  assert.match(clase.basis, /round-1/);
-
-  const progreso = await fixture("taxonomia-progreso"); t.after(progreso.cleanup);
-  const corrida = await startPersistedCodeRun({ project: progreso.root });
-  await entregar(progreso.root, corrida.unit_id, ["src/feature.mjs"]);
-  await audita(progreso, corrida.unit_id);
-  await entregar(progreso.root, corrida.unit_id, ["src/feature2.mjs"]);
-  const distinto = await audita(progreso, corrida.unit_id, { checkResults: [{ ...fallo(), observed: "ahora el modulo exporta normalizar() pero devuelve undefined para rutas relativas" }] });
-  assert.equal(distinto.rounds[1].audit.classification.class, "LOCAL_IMPLEMENTATION", "otro observado no es repeticion");
+  const audit = repetido.rounds[1].audit;
+  assert.equal(audit.classification.class, "LOCAL_IMPLEMENTATION");
+  assert.equal(audit.recovery.action, "retry");
+  assert.deepEqual([repetido.state, repetido.round], ["DEVELOPING", 3]);
 });
 
 // #77: cuando el auditor aprueba sus checks y la aceptación sale en rojo, el
-// fallo lo escribe el arnés, y su observado era sólo el exit code. Dos causas
-// distintas del mismo comando (jsdom contra Node 20; después un import no
-// montado) contaban como el mismo fallo y el run escalaba como REPEATED_FAILURE.
-test("el fallo del comando que escribe el arnés se repite sólo si su salida se repite", async (t) => {
+// fallo lo escribe el arnés, y su observado era sólo el exit code. El developer
+// recibe ese observado en su brief: tiene que llevar el síntoma medido.
+test("el fallo del comando que escribe el arnés lleva en su observado el síntoma medido", async (t) => {
   const salidas = {
-    "misma salida": ["TypeError: webidl.util.markAsUncloneable is not a function", "TypeError: webidl.util.markAsUncloneable is not a function", "REPEATED_FAILURE"],
+    "misma salida": ["TypeError: webidl.util.markAsUncloneable is not a function", "TypeError: webidl.util.markAsUncloneable is not a function", "LOCAL_IMPLEMENTATION"],
     "otra causa": ["TypeError: webidl.util.markAsUncloneable is not a function", "Error: Failed to resolve import \"@itresolve/page-components\"", "LOCAL_IMPLEMENTATION"],
-    "mismo exit code, otro test": ["✖ calcula el total (1 fallo)", "✖ filtra por fecha (1 fallo)", "LOCAL_IMPLEMENTATION"],
   };
   for (const [caso, [primera, segunda, clase]] of Object.entries(salidas)) {
     const data = await fixture(`taxonomia-comando-${caso.replaceAll(" ", "-").replaceAll(",", "")}`); t.after(data.cleanup);
@@ -1699,7 +1693,7 @@ test("el fallo del comando que escribe el arnés se repite sólo si su salida se
   }
 });
 
-test("la repeticion pesa mas que LOCAL_IMPLEMENTATION declarado, pero no que una clase semantica declarada", async (t) => {
+test("la clase que declara el auditor en una ronda posterior se respeta: la local reintenta y la semántica escala", async (t) => {
   const data = await fixture("taxonomia-precedencia"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
@@ -1707,8 +1701,9 @@ test("la repeticion pesa mas que LOCAL_IMPLEMENTATION declarado, pero no que una
   await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
   const declaraLocal = await audita(data, inicial.unit_id, { checkResults: [{ ...fallo(), failure_class: "LOCAL_IMPLEMENTATION" }] });
   const local = declaraLocal.rounds[1].audit.classification;
-  assert.equal(local.class, "REPEATED_FAILURE", "el implementador ya lo intento localmente y el sintoma no cambio");
+  assert.deepEqual([local.class, local.origin], ["LOCAL_IMPLEMENTATION", "auditor"]);
   assert.deepEqual(local.declared, { class: "LOCAL_IMPLEMENTATION", checks: [CHECK] }, "lo que declaro el auditor no se pierde");
+  assert.equal(declaraLocal.state, "DEVELOPING");
 
   const ambiguo = await fixture("taxonomia-precedencia-2"); t.after(ambiguo.cleanup);
   const corrida = await startPersistedCodeRun({ project: ambiguo.root });
@@ -1724,8 +1719,8 @@ test("la clasificacion sobrevive a la escalacion y a un documento 1.1.0 se le le
   const { id } = await escalar(data.root, { maxRounds: 2 });
   const escalado = await readCodeRun(data.root, id);
   assert.equal(escalado.state, "ESCALATED");
-  assert.deepEqual(escalado.rounds.map((round) => round.audit.classification.class), ["LOCAL_IMPLEMENTATION", "REPEATED_FAILURE"]);
-  assert.deepEqual(escalado.escalation.audit_reports.map((report) => report.classification.class), ["LOCAL_IMPLEMENTATION", "REPEATED_FAILURE"]);
+  assert.deepEqual(escalado.rounds.map((round) => round.audit.classification.class), ["LOCAL_IMPLEMENTATION", "LOCAL_IMPLEMENTATION"]);
+  assert.deepEqual(escalado.escalation.audit_reports.map((report) => report.classification.class), ["LOCAL_IMPLEMENTATION", "LOCAL_IMPLEMENTATION"]);
   // El historial de la unit conserva la clase junto al resultado. Registra un
   // evento por (run, rol, resultado, ronda) y deduplica el segundo FAIL de la misma
   // ronda, así que la evidencia completa vive en el documento del run, arriba.
@@ -1785,7 +1780,7 @@ test("cada clase alcanza sólo su estado permitido y no consume ronda cuando no 
   }
 });
 
-test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; el fallo repetido abre debugger", async (t) => {
+test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; agotar el presupuesto abre debugger", async (t) => {
   const data = await fixture("recuperacion-infra"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
@@ -1802,10 +1797,10 @@ test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; el 
   assert.ok(!paso.owner_decision);
   assert.equal((await openDebuggingTask({ project: data.root, id: inicial.unit_id })).state, "DEBUGGING");
 
-  const repetido = await fixture("recuperacion-repetido"); t.after(repetido.cleanup);
-  const { id } = await escalar(repetido.root, { maxRounds: 2 });
+  const repetido = await fixture("recuperacion-agotado"); t.after(repetido.cleanup);
+  const { id } = await escalar(repetido.root);
   const escalado = await readCodeRun(repetido.root, id);
-  assert.equal(escalado.escalation.recovery.class, "REPEATED_FAILURE");
+  assert.equal(escalado.escalation.recovery.class, "LOCAL_IMPLEMENTATION");
   assert.deepEqual([escalado.escalation.recovery.route, escalado.escalation.recovery.gate], ["debugger", null]);
   assert.equal((await openDebuggingTask({ project: repetido.root, id })).state, "DEBUGGING");
 });
@@ -1884,19 +1879,38 @@ test("la politica cubre cada clase y nunca reintenta lo que el developer no pued
   }
 });
 
-test("tras una vuelta del debugger un fallo local no reabre rondas del developer", async (t) => {
+const diagnosticoDebug = { cause: "La ambiguedad se resolvio: se rechazan entradas vacias", minimal_reproduction: "ejecutar la prueba con ruta vacia",
+  proposed_change: "validar la entrada antes de normalizar" };
+
+// N1 (9.0.0): el presupuesto cuenta los FAIL de auditoría, haya entrado o no el
+// debugger. Hasta 8.1.0, tras su vuelta se juzgaba como si ya estuviera gastado.
+test("tras una vuelta del debugger con presupuesto, un fallo local es un FAIL más y vuelve al developer", async (t) => {
   const data = await fixture("recuperacion-debug"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   await fallaConClase(data, inicial.unit_id, "AMBIGUOUS_REQUIREMENT");
   await decideAsRole(data.root, inicial.unit_id, "planner", "La lectura estricta: se rechazan entradas vacias.");
   await openDebuggingTask({ project: data.root, id: inicial.unit_id });
-  const diagnosis = { cause: "La ambiguedad se resolvio: se rechazan entradas vacias", minimal_reproduction: "ejecutar la prueba con ruta vacia", proposed_change: "validar la entrada antes de normalizar" };
   await writeFile(join(data.root, "src", "feature-debug.mjs"), "export const debug = 1;\n", "utf8");
-  await recordDebuggerRound({ project: data.root, id: inicial.unit_id, agentId: "dbg-1", outcome: "AUDITING", diagnosis });
+  await recordDebuggerRound({ project: data.root, id: inicial.unit_id, agentId: "dbg-1", outcome: "AUDITING", diagnosis: diagnosticoDebug });
   const otra = await audita(data, inicial.unit_id);
-  assert.equal(otra.state, "ESCALATED", "el presupuesto de rondas no se reabre despues del debugger");
-  assert.equal(otra.debug_rounds.at(-1).audit.recovery.route, "debugger");
-  assert.equal(otra.round, 1);
+  assert.deepEqual([otra.state, otra.round], ["DEVELOPING", 2], "el FAIL tras el debugger gasta la ronda siguiente, no el presupuesto entero");
+  assert.equal(otra.debug_rounds.at(-1).audit.recovery.action, "retry");
+});
+
+test("sin presupuesto, un FAIL tras la sesión del debugger termina el run y deja al planner hallazgos y diagnóstico (N1)", async (t) => {
+  const data = await fixture("recuperacion-planner"); t.after(data.cleanup);
+  const { id } = await escalar(data.root);
+  await openDebuggingTask({ project: data.root, id });
+  await writeFile(join(data.root, "src", "feature-debug.mjs"), "export const debug = 1;\n", "utf8");
+  await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis: diagnosticoDebug });
+  const terminado = await audita(data, id);
+  assert.equal(terminado.state, "FAILED", "el debugger no vuelve a entrar: la unit va al planner");
+  assert.equal(terminado.transitions.at(-1).event, "audit-fail");
+  assert.equal((await getWorkItem(data.root, id)).item.status, "BLOCKED");
+  assert.equal(terminado.escalation.audit_reports.length, 4, "las tres rondas y la vuelta del debugger");
+  assert.equal(terminado.escalation.audit_reports.at(-1).debug, 1);
+  assert.deepEqual(terminado.escalation.diagnoses.map((entry) => entry.diagnosis.cause), [diagnosticoDebug.cause]);
+  assert.match((await nextAction({ project: data.root })).next.command, /^nilo delegation:add .*--role planner /);
 });
 
 // R4 — el run se reconstruye sin leer conversaciones y los agregados no filtran datos.
@@ -1943,8 +1957,7 @@ test("un run escalado o bloqueado por infraestructura conserva la ruta y la clas
   const { id } = await escalar(escalado.root, { maxRounds: 2 });
   const trace = await traza(escalado, id);
   assert.deepEqual([trace.outcome.escalated, trace.outcome.escalation_route, trace.outcome.retry_succeeded], [true, "debugger", false]);
-  assert.deepEqual(trace.outcome.failure_classes, ["LOCAL_IMPLEMENTATION", "REPEATED_FAILURE"]);
-  assert.equal(trace.rounds[1].audit.classification.evidence_refs.at(-1), "round-1.audit.failures[0]");
+  assert.deepEqual(trace.outcome.failure_classes, ["LOCAL_IMPLEMENTATION"]);
 
   const infra = await fixture("traza-infra"); t.after(infra.cleanup);
   const inicial = await startPersistedCodeRun({ project: infra.root });
@@ -2017,7 +2030,7 @@ test("code:run:show incluye la traza y no rompe el documento del run", async (t)
 test("next lleva ruta, clase del ultimo fallo y hacia donde la lleva la politica", async (t) => {
   const data = await fixture("traza-next"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
-  assert.deepEqual((await nextAction({ project: data.root })).active.code_run, { state: "DEVELOPING", round: 1, max_rounds: 2, route: "control", failure_class: null, recovery: null });
+  assert.deepEqual((await nextAction({ project: data.root })).active.code_run, { state: "DEVELOPING", round: 1, max_rounds: 3, route: "control", failure_class: null, recovery: null });
   await fallaConClase(data, inicial.unit_id, "ARCHITECTURAL_CONFLICT");
   const code = (await nextAction({ project: data.root })).active.code_run;
   assert.deepEqual([code.state, code.failure_class, code.recovery], ["ESCALATED", "ARCHITECTURAL_CONFLICT", "architect-decision"]);
@@ -2063,7 +2076,7 @@ test("los agregados por release cuentan distribucion, fallos, reintentos, escala
   const heredadas = (await collectMetrics(heredado.root)).routing;
   assert.deepEqual(Object.keys(heredadas.by_release), ["unknown"]);
   assert.deepEqual(heredadas.escalations, { total: 1, by_route: { debugger: 1 } });
-  assert.deepEqual(heredadas.failures_by_class, { LOCAL_IMPLEMENTATION: 1, REPEATED_FAILURE: 1 });
+  assert.deepEqual(heredadas.failures_by_class, { LOCAL_IMPLEMENTATION: 2 });
   assert.equal(heredadas.retries.attempted, 1);
   assert.equal(heredadas.retries.succeeded, 0);
 });
@@ -2194,7 +2207,7 @@ test("una dependencia enlazada fuera del proyecto y sin mount bloquea la auditor
   assert.equal(fallo.rounds[0].audit.mount_scope_deficits, undefined);
 });
 
-test("con el mount completo el mismo FAIL sigue local y luego repetido, y un PASS con déficit sigue PASS", async (t) => {
+test("con el mount completo el mismo FAIL sigue local en cada ronda, y un PASS con déficit sigue PASS", async (t) => {
   const data = await fixture("mount-completo"); t.after(data.cleanup);
   const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: false }] });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
@@ -2203,7 +2216,7 @@ test("con el mount completo el mismo FAIL sigue local y luego repetido, y un PAS
   assert.equal("mount_scope_deficits" in primera.rounds[0].audit, false, "sin déficit el documento no cambia");
   await entregar(data.root, inicial.unit_id, ["src/feature2.mjs"]);
   const segunda = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
-  assert.equal(segunda.rounds[1].audit.classification.class, "REPEATED_FAILURE");
+  assert.equal(segunda.rounds[1].audit.classification.class, "LOCAL_IMPLEMENTATION");
 
   const aprobada = await fixture("mount-faltante-pass"); t.after(aprobada.cleanup);
   const corrida = await unitConHermano(aprobada);
@@ -2221,7 +2234,7 @@ const diagnostico = { cause: "El helper no exporta normalizar y la suite lo impo
 // que corrige vuelve al auditor independiente, y sólo su PASS lleva a DONE.
 test("el debugger no cierra el run: COMPLETED se rechaza sin escribir y AUDITING vuelve al auditor", async (t) => {
   const escalaciones = {
-    REPEATED_FAILURE: async (data) => (await escalar(data.root, { maxRounds: 2 })).id,
+    LOCAL_IMPLEMENTATION: async (data) => (await escalar(data.root, { maxRounds: 2 })).id,
     INFRASTRUCTURE: async (data) => {
       const inicial = await startPersistedCodeRun({ project: data.root });
       await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
@@ -2256,16 +2269,16 @@ test("el debugger no cierra el run: COMPLETED se rechaza sin escribir y AUDITING
   }
 });
 
-test("un REPEATED_FAILURE con un mount externo que falta antepone la configuración en next", async (t) => {
+test("un fallo escalado con un mount externo que falta antepone la configuración en next", async (t) => {
   const data = await fixture("repetido-sin-mount"); t.after(data.cleanup);
   const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: false }] });
-  for (const ronda of [1, 2]) {
+  for (const ronda of [1, 2, 3]) {
     await entregar(data.root, inicial.unit_id, [`src/feature${ronda}.mjs`]);
     await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
   }
   const escalado = await readCodeRun(data.root, inicial.unit_id);
-  assert.equal(escalado.escalation.recovery.class, "REPEATED_FAILURE");
-  // Como el run del informe: persistido como fallo repetido, y el mount no está.
+  assert.equal(escalado.escalation.recovery.class, "LOCAL_IMPLEMENTATION");
+  // Como el run del informe: persistido como fallo del candidato, y el mount no está.
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.execution.runners.docker.extra_mounts = [];
@@ -2273,8 +2286,8 @@ test("un REPEATED_FAILURE con un mount externo que falta antepone la configuraci
   await claimWorkItem({ project: data.root, id: inicial.unit_id, owner: "dbg-1", role: "debugger", ttlSeconds: 900 });
   const paso = (await nextAction({ project: data.root })).next;
   assert.match(paso.command, /^nilo quality:runner:configure .*--extra-mount \.\.\/core-data-service\/database:read-write --apply$/);
-  assert.match(paso.why, /REPEATED_FAILURE.*EXTERNAL-MOUNT-REQUIRED \.\.\/core-data-service\/database\/\*\*.*--outcome AUDITING/);
-  assert.equal((await readCodeRun(data.root, inicial.unit_id)).escalation.recovery.class, "REPEATED_FAILURE", "no se reclasifica");
+  assert.match(paso.why, /LOCAL_IMPLEMENTATION.*EXTERNAL-MOUNT-REQUIRED \.\.\/core-data-service\/database\/\*\*.*--outcome AUDITING/);
+  assert.equal((await readCodeRun(data.root, inicial.unit_id)).escalation.recovery.class, "LOCAL_IMPLEMENTATION", "no se reclasifica");
 });
 
 // C1 (5.12.0): con el runner aislado, la auditoría no pide proposal ni aprobación.

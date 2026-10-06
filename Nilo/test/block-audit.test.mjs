@@ -296,6 +296,8 @@ test("una unit de código no se audita sola, ni cuando el debugger la devuelve a
   await auditarBloque(root, units, { fallan: [b] });
   await entregar(root, b, units, { contenido: 2 });
   await auditarBloque(root, units, { fallan: [b] });
+  await entregar(root, b, units, { contenido: 3 });
+  await auditarBloque(root, units, { fallan: [b] });
   assert.equal((await readCodeRun(root, b)).state, "ESCALATED");
   const debugger_ = await claimWorkItem({ project: root, id: b, owner: "dbg-b", role: "debugger", ttlSeconds: 900 });
   await openDebuggingTask({ project: root, id: b });

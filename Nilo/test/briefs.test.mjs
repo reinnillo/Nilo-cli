@@ -136,9 +136,11 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   await reprobar(data);
   await entregar(data, 2);
   await reprobar(data);
+  await entregar(data, 3);
+  await reprobar(data);
   assert.equal((await readCodeRun(data.root, UNIT)).state, "ESCALATED");
   const debuggerBrief = await roleBrief({ project: data.root, role: "debugger", id: UNIT });
-  assert.equal(debuggerBrief.failed_rounds.length, 2);
+  assert.equal(debuggerBrief.failed_rounds.length, 3);
   assert.equal(debuggerBrief.failed_rounds[0].failures[0].check, CHECK);
   assert.ok(debuggerBrief.classification);
   assert.deepEqual(debuggerBrief.line_ranges, ["src/base.mjs:1"]);

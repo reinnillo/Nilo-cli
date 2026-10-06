@@ -14,8 +14,10 @@
 - `nilo code:run:debug --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --diagnosis PATH
   --outcome AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto.
 - `--outcome AUDITING` devuelve la unit a auditoría: lo que corrijas lo juzga el auditor independiente. El
-  debugger no cierra el run. `FAILED` cierra el ciclo: `next` abre otro con el mismo contrato, o el planner lo
-  enmienda antes si la causa es del contrato.
+  debugger no cierra el run. `FAILED` cierra el ciclo y la unit va al planner con los hallazgos y los
+  diagnósticos del dossier (`code:run:show`): enmienda el contrato (`work:amend`) o lo mantiene
+  (`decision:record`), y `code:run:start` abre el ciclo nuevo. Un FAIL tras tu corrección también la lleva al
+  planner.
 - El debugger sigue sujeto al alcance de la unit salvo una autorización explícita del orquestador
   (`--scope-authorization`).
 - Lo que cambió la unit es lo que cubre su reserva (su write-set y sus extensiones), frente a la base de su

@@ -8,7 +8,7 @@ import { getWorkItem } from "#work/work-items";
 import { openDebuggingTask, readCodeRun, startCodeRun } from "#execution/code-run";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { recordRoleOutcome } from "#agents/role-requirements";
-import { UNIT, auditar, claimVivo, entregar, escalarRepetido, proyecto, reclamar, soltar } from "./support/code-cycle.mjs";
+import { UNIT, auditar, claimVivo, entregar, agotarRondas, proyecto, reclamar, soltar } from "./support/code-cycle.mjs";
 
 /**
  * Mientras el run de código de una unit está abierto, la fase de la unit la
@@ -56,10 +56,10 @@ const FILAS = [
     preparar: async (root) => { await entregar(root); await auditar(root, { result: "FAIL" }); await reclamar(root, "developer"); },
     escribir: async (root) => historyRecord(root, "developer", "COMPLETED") },
   { nombre: "history:record debugger COMPLETED con el run en ESCALATED", run: "ESCALATED", comando: /code:run:debug/, rechazo: RUN_OWNS,
-    preparar: async (root) => { await escalarRepetido(root); await reclamar(root, "debugger"); },
+    preparar: async (root) => { await agotarRondas(root); await reclamar(root, "debugger"); },
     escribir: async (root) => historyRecord(root, "debugger", "COMPLETED") },
   { nombre: "history:record debugger COMPLETED con el run en DEBUGGING", run: "DEBUGGING", comando: /code:run:debug/, rechazo: RUN_OWNS,
-    preparar: async (root) => { await escalarRepetido(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT }); },
+    preparar: async (root) => { await agotarRondas(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT }); },
     escribir: async (root) => historyRecord(root, "debugger", "COMPLETED") },
 ];
 

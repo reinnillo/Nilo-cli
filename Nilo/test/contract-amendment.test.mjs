@@ -11,7 +11,7 @@ import { claimBlock, claimWorkItem } from "#work/claims";
 import { blockOf } from "#work/blocks";
 import { acceptFindingLimitation, createFinding, verifyFindings } from "#governance/findings";
 import {
-  ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, auditarBloque, claimVivo, delegar, ejecuta, entregar, escalarRepetido,
+  ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, auditarBloque, claimVivo, delegar, ejecuta, entregar, agotarRondas,
   proyecto, reclamar, soltar, vencer,
 } from "./support/code-cycle.mjs";
 import { amendAuthorizedContract, decideAsRole } from "./support/planning.mjs";
@@ -39,7 +39,7 @@ async function fixture(t, name, options) {
 }
 
 async function fallarPorDebugger(root) {
-  await escalarRepetido(root);
+  await agotarRondas(root);
   await reclamar(root, "debugger");
   await openDebuggingTask({ project: root, id: UNIT });
   const claim = await claimVivo(root);
@@ -53,9 +53,9 @@ const DESDE = [
   ["sin run", async () => {}, null],
   ["DEVELOPING", (root) => startCodeRun({ project: root, workItemId: UNIT }), "DEVELOPING"],
   ["AUDITING", async (root) => { await entregar(root); await soltar(root); }, "AUDITING"],
-  ["ESCALATED", async (root) => { await escalarRepetido(root); await soltar(root); }, "ESCALATED"],
+  ["ESCALATED", async (root) => { await agotarRondas(root); await soltar(root); }, "ESCALATED"],
   ["DEBUGGING con el claim del debugger vencido", async (root) => {
-    await escalarRepetido(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT }); await vencer(root);
+    await agotarRondas(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT }); await vencer(root);
   }, "DEBUGGING"],
   ["FAILED", fallarPorDebugger, "FAILED"],
 ];
@@ -139,7 +139,7 @@ const RECHAZOS = [
   ["con el claim vivo del auditor", async (root) => { await entregar(root);
     await claimBlock({ project: root, block: (await blockOf(root, UNIT)).ref, owner: ACTORS.auditor, role: "auditor", ttlSeconds: 900 }); },
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*auditor/],
-  ["con el claim vivo del debugger", async (root) => { await escalarRepetido(root); await reclamar(root, "debugger"); },
+  ["con el claim vivo del debugger", async (root) => { await agotarRondas(root); await reclamar(root, "debugger"); },
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*debugger/],
 ];
 
@@ -226,16 +226,33 @@ test("next: tras una decisión de arquitectura sigue la vía del debugger", asyn
   assert.ok(!step.owner_decision);
 });
 
-test("next: un run FAILED por el debugger propone el ciclo nuevo con la causa, no el paso genérico", async (t) => {
+test("next: un run FAILED por el debugger va al planner con la causa, y su decisión de mantener el contrato reabre el ciclo (N1)", async (t) => {
   const root = await fixture(t, "fallido");
   await fallarPorDebugger(root);
   const payload = await nextAction({ project: root });
-  assert.equal(payload.next.command, `nilo code:run:start --id ${UNIT}`);
-  assert.match(payload.next.why, /REPEATED_FAILURE/);
+  assert.match(payload.next.command, new RegExp(`^nilo delegation:add .*--id ${UNIT} --role planner `));
+  assert.match(payload.next.why, /LOCAL_IMPLEMENTATION/);
   assert.ok(payload.next.why.includes(DIAGNOSIS.cause), payload.next.why);
   assert.match(payload.next.why, /work:amend/);
-  assert.ok(!payload.next.owner_decision, "repetir el ciclo o enmendar lo deciden el orchestrator y el planner, no el propietario");
+  assert.match(payload.next.why, new RegExp(`code:run:show --id ${UNIT}`), "el planner decide con el dossier");
+  assert.ok(!payload.next.owner_decision, "enmendar o mantener el contrato lo decide el planner, no el propietario");
+  // Una decisión anterior al fallo responde a otra pregunta; la de después mantiene el contrato y reabre el ciclo.
+  await decidir(root);
+  assert.equal((await nextAction({ project: root })).next.command, `nilo code:run:start --id ${UNIT}`);
+});
 
+test("next: un run FAILED con la delegación del planner abierta le pide registrar su decisión", async (t) => {
+  const root = await fixture(t, "fallido-delegado");
+  await fallarPorDebugger(root);
+  const delegationId = await delegar(root, ACTORS.planner, "planner");
+  const step = (await nextAction({ project: root })).next;
+  assert.equal(step.command, `nilo decision:record --id ${UNIT} --role planner --agent-id ${ACTORS.planner} --delegation-id ${delegationId} --decision TEXT`);
+  assert.match(step.why, /work:amend/);
+});
+
+test("next: la limitación aceptada de un run FAILED se nombra", async (t) => {
+  const root = await fixture(t, "fallido-aceptado");
+  await fallarPorDebugger(root);
   await aceptarLimitacion(root, "ROUTER-SCOPE-01");
   const accepted = (await nextAction({ project: root })).next;
   assert.match(accepted.why, /ROUTER-SCOPE-01/, "la limitación aceptada que el contrato todavía exige se nombra");
@@ -265,7 +282,7 @@ test("next: una unit BLOCKED sin run sigue con el paso genérico", async (t) => 
 
 test("next: con una limitación aceptada durante el run, una escalación del debugger pasa antes por enmendar el contrato", async (t) => {
   const root = await fixture(t, "escalado-aceptado");
-  await escalarRepetido(root);
+  await agotarRondas(root);
   await soltar(root);
   assert.match((await nextAction({ project: root })).next.command, /--role debugger/, "sin decisión, la vía es la del debugger");
   await aceptarLimitacion(root, "ROUTER-SCOPE-01");
@@ -282,7 +299,8 @@ async function auditarCon(root, checkResults, exitCode) {
 
 test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato y el ciclo nuevo audita el contrato enmendado", async (t) => {
   const root = await fixture(t, "issue-70");
-  await startCodeRun({ project: root, workItemId: UNIT });
+  // El caso de #70 agotó su presupuesto en la segunda ronda.
+  await startCodeRun({ project: root, workItemId: UNIT, maxRounds: 2 });
   const developer = await reclamar(root, "developer");
   // Ronda 1: el developer tocó el router, fuera del write-set.
   await writeFile(join(root, "App.jsx"), "export const router = 1;\n", "utf8");

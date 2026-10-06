@@ -15,7 +15,7 @@ import { sendFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { ACTORS, DIAGNOSIS, DISCOVERY_L5, RETEST_L5, UNIT, auditar, claimHeredado, claimVivo, delegar, ejecutar, entregar,
-  escalarRepetido, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
+  agotarRondas, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
 
 /**
  * Alcanzabilidad: ningún estado puede quedarse sin quién lo continúe.
@@ -186,19 +186,26 @@ const COMBINACIONES = [
     assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", "el PASS del auditor no llevó la unit a DONE");
     assert.equal(await claimVivo(root), null, "llegar a DONE no soltó el claim del auditor");
   }],
-  ["code ESCALATED/REPEATED_FAILURE con claim de auditor vivo", "DONE", escalarRepetido],
-  ["code ESCALATED/REPEATED_FAILURE sin claim", "DONE", async (root) => { await escalarRepetido(root); await soltar(root); }],
-  ["code DEBUGGING/REPEATED_FAILURE con claim de debugger vivo", "DONE", async (root) => {
-    await escalarRepetido(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT }); }],
+  ["code ESCALATED/LOCAL_IMPLEMENTATION con claim de auditor vivo", "DONE", agotarRondas],
+  ["code ESCALATED/LOCAL_IMPLEMENTATION sin claim", "DONE", async (root) => { await agotarRondas(root); await soltar(root); }],
+  ["code DEBUGGING/LOCAL_IMPLEMENTATION con claim de debugger vivo", "DONE", async (root) => {
+    await agotarRondas(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT }); }],
   // H1 (9.0.0): sin un comando concreto que configurar, la infraestructura la diagnostica el debugger.
   ["code ESCALATED/INFRASTRUCTURE sin claim", "DONE", async (root) => {
     await entregar(root); await auditar(root, { result: "PASS", stderr: "ECONNREFUSED: runner no disponible" }); await soltar(root); }],
-  // F1 (8.0.0): repetir el ciclo o enmendar lo deciden orchestrator y planner; el flujo sigue solo.
+  // N1 (9.0.0): un run que termina sin arreglo va al planner, que decide enmendar o mantener el contrato; el flujo sigue solo.
   ["code FAILED por el debugger", "DONE", async (root) => {
-    await escalarRepetido(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT });
+    await agotarRondas(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT });
     const claim = await claimVivo(root);
     await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
       delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "FAILED" });
+  }],
+  ["code FAILED por un FAIL tras la corrección del debugger", "DONE", async (root) => {
+    await agotarRondas(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT });
+    const claim = await claimVivo(root);
+    await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+      delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "AUDITING" });
+    assert.equal((await auditar(root, { result: "FAIL" })).state, "FAILED", "un FAIL tras la sesión del debugger no terminó el run");
   }],
   ["general medium sin claim: no exige auditoría", "DONE", async () => {}, { kind: "general", risk: "medium" }],
   ["general high sin claim: exige auditoría", "DONE", async () => {}, { kind: "general", risk: "high" }],

@@ -29,13 +29,12 @@ export const FAILURE_CLASSES = Object.freeze([
   "SPEC_MISMATCH",
   "AMBIGUOUS_REQUIREMENT",
   "ARCHITECTURAL_CONFLICT",
-  "REPEATED_FAILURE",
 ]);
 
 /**
- * Lo que un auditor puede declarar. `INFRASTRUCTURE` y `REPEATED_FAILURE` se
- * derivan: dejarlas declarables permitiría esconder un FAIL del candidato tras
- * "fue el entorno" o "ya pasó antes" sin que la evidencia lo sostenga.
+ * Lo que un auditor puede declarar. `INFRASTRUCTURE` se deriva: dejarla
+ * declarable permitiría esconder un FAIL del candidato tras "fue el entorno"
+ * sin que la evidencia lo sostenga.
  */
 export const DECLARABLE_FAILURE_CLASSES = Object.freeze([
   "LOCAL_IMPLEMENTATION",
@@ -45,7 +44,7 @@ export const DECLARABLE_FAILURE_CLASSES = Object.freeze([
   "ARCHITECTURAL_CONFLICT",
 ]);
 
-const DERIVED_ONLY = Object.freeze(["INFRASTRUCTURE", "REPEATED_FAILURE"]);
+const DERIVED_ONLY = Object.freeze(["INFRASTRUCTURE"]);
 
 /**
  * Clase que declara el auditor en los checks reprobados. Devuelve null si no
@@ -81,34 +80,16 @@ export function declaredFailureClass(checkResults) {
 }
 
 /**
- * ¿Este fallo ya se vio en una auditoría anterior de la misma unit?
- *
- * La comparación es exacta —mismo check y mismo observado— porque la misma
- * etiqueta con un síntoma distinto es progreso, no repetición.
- */
-function repeatedFrom(failures, previousAudits) {
-  for (const previous of previousAudits) {
-    if (previous.audit?.result !== "FAIL") continue;
-    for (const [index, failure] of failures.entries()) {
-      const match = (previous.audit.failures ?? []).findIndex((entry) => entry.check === failure.check && entry.observed === failure.observed);
-      if (match !== -1) return { label: previous.label, current: index, previous: match };
-    }
-  }
-  return null;
-}
-
-/**
  * Clase única de una auditoría reprobada o bloqueada, con su origen y las
  * referencias a la evidencia que la sostiene.
  *
  * Precedencia: la infraestructura medida por el arnés —un mount externo que
  * falta para la superficie de la unit, o la salida del comando— manda sobre todo; luego la
- * clase semántica que declara el auditor; luego la repetición medida en el
- * historial; y por último el fallo local, que es el reintento que el ciclo ya
- * ofrecía. Una repetición pesa más que un `LOCAL_IMPLEMENTATION` declarado
- * porque el implementador ya lo intentó localmente y el síntoma no cambió.
+ * clase semántica que declara el auditor; y por último el fallo local, que es el
+ * reintento que el ciclo ofrece. Que un fallo se repita no cambia su clase (N1,
+ * 9.0.0): lo que acota los intentos es el presupuesto de rondas.
  */
-export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null, mountDeficits = [], dependencyDrift = [], runnerDeficits = [] }) {
+export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, declared = null, mountDeficits = [], dependencyDrift = [], runnerDeficits = [] }) {
   if (result === "PASS") return null;
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
   if (blocked && mountDeficits.length) {
@@ -138,12 +119,6 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
     return { ...base, class: declared.class, origin: "auditor",
       basis: `el auditor declara ${declared.class} y lo sostiene con expected, observed, evidence, constraint y recommendation del check`,
       evidence_refs: declared.checks.map((check) => `audit.failures[check=${check}]`) };
-  }
-  const repeated = repeatedFrom(failures, previousAudits);
-  if (repeated) {
-    return { ...base, class: "REPEATED_FAILURE", origin: "derived",
-      basis: `el mismo check con el mismo observado ya falló en ${repeated.label}`,
-      evidence_refs: [`audit.failures[${repeated.current}]`, `${repeated.label}.audit.failures[${repeated.previous}]`] };
   }
   const scopeBreach = pendingScopeFailure || !verification?.ok;
   return { ...base, class: "LOCAL_IMPLEMENTATION", origin: declared ? "auditor" : "derived",
@@ -212,8 +187,6 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
     case "INFRASTRUCTURE":
       return { ...base, action: "escalate", route: "configuration", actor: "orchestrator", gate: "configuration", consumes_round: false,
         reason: "el candidato no se pudo juzgar: falta configuración o autoridad de ejecución, no una corrección de código" };
-    case "REPEATED_FAILURE":
-      return debuggerRoute("el mismo fallo se repitió: otro reintento del developer no cambia el síntoma");
     default: {
       const decision = DECISION[classification.class];
       if (!decision) throw new Error(`CODE-RUN-RECOVERY-UNKNOWN-CLASS: ${classification.class}`);

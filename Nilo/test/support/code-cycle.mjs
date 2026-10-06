@@ -8,8 +8,9 @@ import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim 
 import { auditBlock } from "#execution/block-audit";
 import { blockOf } from "#work/blocks";
 import { getWorkItem } from "#work/work-items";
-import { openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { DEFAULT_MAX_ROUNDS, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { recordRoleOutcome } from "#agents/role-requirements";
+import { recordRoleDecision } from "#work/role-decision";
 import { addAuthorizedWorkItem } from "./planning.mjs";
 
 /**
@@ -19,7 +20,7 @@ import { addAuthorizedWorkItem } from "./planning.mjs";
  * que gobierna el run.
  */
 export const UNIT = "UNIT-DONE";
-export const ACTORS = { developer: "dev-a", auditor: "aud-a", debugger: "dbg-a", orchestrator: "orq-a", "security-adversary": "sec-a" };
+export const ACTORS = { developer: "dev-a", auditor: "aud-a", debugger: "dbg-a", orchestrator: "orq-a", planner: "plan-a", "security-adversary": "sec-a" };
 export const BASES = new Map();
 
 export const CODE_UNIT = Object.freeze({
@@ -96,7 +97,7 @@ export async function delegar(root, agentId, role, unit = UNIT, { block = null, 
   const directory = join(harnessPaths(root).runtime, "agents", "delegations");
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({
-    delegation_id: delegationId, ...(block ? { block, work_item_ids: units } : { work_item_id: unit }), agent_id: agentId, to_role: role,
+    delegation_id: delegationId, ...(block ? { block, work_item_ids: units } : { work_item_id: unit }), agent_id: agentId, from_role: "orchestrator", to_role: role,
     status: "DISPATCHED", dispatched_at: new Date().toISOString() }), "utf8");
   return delegationId;
 }
@@ -186,6 +187,11 @@ export async function ejecutar(root, command) {
     return recordDebuggerRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
       delegationId: await delegar(root, claim.owner, "debugger", unit), diagnosis: DIAGNOSIS, outcome: flags.outcome.split("|")[0] });
   }
+  // El planner decide con su delegación abierta; mantener el contrato es la decisión que deja seguir el ciclo.
+  if (name === "decision:record") {
+    return recordRoleDecision({ project: root, id: flags.id, role: flags.role, agentId: flags["agent-id"], delegationId: flags["delegation-id"],
+      decision: "Se mantiene el contrato: el diagnóstico apunta a la implementación, no a la unit" });
+  }
   if (name === "history:record") {
     // El auditor juzga y el security-adversary prueba sin write_set: ninguno entrega contenido.
     if (!["auditor", "security-adversary"].includes(flags.role)) { await escribir(root, "entrega"); commitearSiHaceFalta(root); }
@@ -238,7 +244,9 @@ export async function auditar(root, { result = "PASS", stderr = "" } = {}) {
   return readCodeRun(root, UNIT);
 }
 
-export async function escalarRepetido(root) {
-  await entregar(root); await auditar(root, { result: "FAIL" });
-  await entregar(root); return auditar(root, { result: "FAIL" });
+/** Gasta el presupuesto entero con FAIL de auditoría: el run escala al debugger (N1, 9.0.0). */
+export async function agotarRondas(root) {
+  let run;
+  for (let round = 0; round < DEFAULT_MAX_ROUNDS; round += 1) { await entregar(root); run = await auditar(root, { result: "FAIL" }); }
+  return run;
 }

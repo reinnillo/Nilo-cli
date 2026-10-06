@@ -13,13 +13,13 @@
 
 ## Escalamiento de código
 
-Entras cuando el ciclo agota el presupuesto de rondas que declara el run (`max_rounds`: una entrega y, como máximo, una corrección automática). Recibes la unit original, el reporte de cada ronda auditada, sus diffs, las hipótesis derivadas de esa evidencia y las restricciones vigentes.
+Entras cuando el ciclo agota el presupuesto de rondas que declara el run (`max_rounds`: 3 FAIL de auditoría por defecto). Recibes la unit original, el reporte de cada ronda auditada, sus diffs, las hipótesis derivadas de esa evidencia y las restricciones vigentes.
 
 Diagnostica y propone el cambio mínimo; no implementes ni amplíes scope salvo autorización explícita del orchestrator (`--scope-authorization`, que amplía el write-set sólo para esa comprobación y queda registrada en el run). Devuelve `AUDITING` o `FAILED` con evidencia estructurada: no cierras el run, lo que corrijas lo juzga el auditor independiente. Tu vuelta no consume presupuesto: el presupuesto acota los intentos ciegos de developer y auditor, y tú entras porque ya se agotó.
 
 Qué implica cada outcome:
 
 - `AUDITING` reabre la auditoría sobre el diff corregido. Es la salida de un fallo del candidato y también la de un fallo de entorno ya corregido: si la unit escaló porque falta un mount externo (sólo con `isolation: docker`), primero se configura (`nilo quality:runner:configure ... --extra-mount RUTA:read-write --apply`) y después se reaudita.
-- `FAILED` cierra el ciclo sin corrección posible; la unit vuelve al orchestrator con tu diagnóstico.
+- `FAILED` cierra el ciclo sin corrección posible; la unit va al planner con los hallazgos y tu diagnóstico, que decide si enmienda el contrato o lo mantiene. Si tu corrección vuelve a fallar la auditoría, la unit también va al planner: no hay otra vuelta.
 
 Lo que cambió la unit es lo que cubre su reserva (write-set y extensiones) frente a la base de su candidato; lo que otros escriben fuera de ella no cuenta. Si escribes fuera del write-set, tu diagnóstico lleva `extensions: [{ "path", "reason" }]` con por qué.

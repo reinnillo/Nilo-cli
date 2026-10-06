@@ -44,9 +44,14 @@ import { relatedReadPaths } from "#knowledge/project-index";
 
 // 1.2.0 añade `audit.classification`; los documentos 1.1.0 se leen sin ella.
 export const CODE_RUN_SCHEMA_VERSION = "1.2.0";
-// Una entrega inicial y, como máximo, una corrección automática relacionada.
-// Más iteraciones ocultan un bloqueo operativo como si fuera progreso.
-export const DEFAULT_MAX_ROUNDS = 2;
+// Tres FAIL de auditoría por unit (N1, 9.0.0): al tercero entra el debugger. Es
+// el único límite de los intentos del developer; que un fallo se repita no lo
+// adelanta.
+export const DEFAULT_MAX_ROUNDS = 3;
+
+// Sesiones del debugger por run: un FAIL sin presupuesto tras ellas ya no escala,
+// termina el run y la unit va al planner (N1, 9.0.0).
+export const MAX_DEBUG_SESSIONS = 1;
 
 export const CODE_RUN_STATES = Object.freeze([
   "PENDING", "DEVELOPING", "AUDITING", "COMPLETED", "ESCALATED", "DEBUGGING", "FAILED",
@@ -57,21 +62,29 @@ const TERMINAL_STATES = Object.freeze(["COMPLETED", "FAILED"]);
 const LEGAL_TRANSITIONS = Object.freeze({
   PENDING: ["DEVELOPING"],
   DEVELOPING: ["AUDITING"],
-  AUDITING: ["COMPLETED", "DEVELOPING", "ESCALATED"],
+  AUDITING: ["COMPLETED", "DEVELOPING", "ESCALATED", "FAILED"],
   ESCALATED: ["DEBUGGING"],
   DEBUGGING: ["AUDITING", "FAILED", "COMPLETED"],
   COMPLETED: [],
   FAILED: [],
 });
 
+/**
+ * Sin presupuesto, el FAIL escala al debugger mientras le queden sesiones; sin
+ * ellas el run termina y la unit va al planner con el dossier (N1, 9.0.0).
+ * Hasta 8.1.0 un FAIL tras el debugger volvía a escalar al debugger sin fin.
+ */
+const escalation = ({ debugSessionsLeft }) => (debugSessionsLeft ? "ESCALATED" : "FAILED");
+
 const EVENT_TARGET = Object.freeze({
   start: () => "DEVELOPING",
   develop: () => "AUDITING",
   "audit-pass": () => "COMPLETED",
-  "audit-fail": ({ round, maxRounds }) => (round < maxRounds ? "DEVELOPING" : "ESCALATED"),
+  "audit-fail": (context) => (context.round < context.maxRounds ? "DEVELOPING" : escalation(context)),
+  // La infraestructura no es un intento del developer: escala siempre.
   "audit-block": () => "ESCALATED",
   // La clase del fallo no admite otro reintento del developer aunque quede presupuesto.
-  "audit-escalate": () => "ESCALATED",
+  "audit-escalate": escalation,
   "open-debug": () => "DEBUGGING",
   "debug-retry": () => "AUDITING",
   "debug-fail": () => "FAILED",
@@ -153,10 +166,10 @@ function usefulText(value, minimum = 12) {
   return typeof value === "string" && value.trim().length >= minimum;
 }
 
-export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROUNDS } = {}) {
+export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROUNDS, debugSessionsLeft = true } = {}) {
   const target = EVENT_TARGET[event];
   if (!target) throw new Error(`CODE-RUN-UNKNOWN-EVENT: ${event}`);
-  const to = target({ round, maxRounds });
+  const to = target({ round, maxRounds, debugSessionsLeft });
   if (!LEGAL_TRANSITIONS[state]?.includes(to)) throw new Error(`CODE-RUN-ILLEGAL-TRANSITION: ${state} -> ${to}`);
   return to;
 }
@@ -224,8 +237,14 @@ async function appendLogEvents(paths, unitId, events) {
   await appendFile(path, events.map((entry) => `${JSON.stringify(entry)}\n`).join(""), "utf8");
 }
 
+/** Las sesiones del debugger que lleva el run: cada apertura de la depuración es una. */
+export function debugSessions(document) {
+  return (document.transitions ?? []).filter((entry) => entry.event === "open-debug").length;
+}
+
 function applyTransition(document, event, { actor, reason }) {
-  const to = nextState(document.state, event, { round: document.round, maxRounds: document.max_rounds });
+  const to = nextState(document.state, event, { round: document.round, maxRounds: document.max_rounds,
+    debugSessionsLeft: debugSessions(document) < MAX_DEBUG_SESSIONS });
   const at = new Date().toISOString();
   document.transitions.push({ from: document.state, to, event, actor, reason, at });
   document.state = to;
@@ -1235,16 +1254,15 @@ export function withCommitRejection(document, judgement, result) {
  */
 function withFailedCommands(document, judgement, failed, added) {
   if (!failed.length) return judgement;
-  const target = auditTarget(document);
   const failures = [...judgement.failures, ...added];
   const commands = [...judgement.commands, ...failed];
   const drift = failedCommandDrift(commands);
   const blocked = drift.length > 0 || isInfrastructureOrBindingFailure(failures, commands);
   const result = blocked ? "BLOCKED" : "FAIL";
   const classification = classifyAudit({ result, blocked, failures, commands, verification: judgement.verification,
-    pendingScopeFailure: false, previousAudits: priorAudits(document, target.entry), declared: null,
+    pendingScopeFailure: false, declared: null,
     mountDeficits: judgement.mountDeficits, dependencyDrift: drift, runnerDeficits: judgement.runnerDeficits });
-  const recovery = withRemedies(recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
+  const recovery = withRemedies(recoveryFor(classification, { round: document.round,
     maxRounds: document.max_rounds, scopeOk: judgement.verification.ok }), [...drift, ...judgement.runnerDeficits]);
   return { ...judgement, result, blocked, failures, commands, classification, recovery, dependencyDrift: drift };
 }
@@ -1256,8 +1274,7 @@ function withRemedies(recovery, diagnostics) {
 }
 
 function hypothesesFrom(document) {
-  // Una ronda devuelta la gastó el arnés: lo que mostró no dice nada del candidato (#84).
-  const rounds = document.rounds.filter((round) => round.audit && !round.voided);
+  const rounds = document.rounds.filter((round) => round.audit);
   if (rounds.length < 2) return [];
   const derivedFrom = rounds.map((round) => `round-${round.round}`);
   const hypotheses = [];
@@ -1302,13 +1319,22 @@ function hypothesesFrom(document) {
   return hypotheses;
 }
 
+/**
+ * El dossier de la escalación: lo que necesita el debugger y, si el run termina
+ * sin arreglo, el planner (N1, 9.0.0). Lleva cada auditoría, la de las rondas y
+ * la de las vueltas del debugger, y cada diagnóstico.
+ */
 function buildEscalation(document) {
   const { unit } = document;
   return {
     created_at: new Date().toISOString(),
     unit,
-    audit_reports: document.rounds.filter((round) => !round.voided).map(auditReportOf).filter(Boolean),
+    audit_reports: [
+      ...document.rounds.map(auditReportOf),
+      ...document.debug_rounds.map((entry) => (entry.audit ? { ...auditReportOf({ ...entry, round: document.round }), debug: entry.index } : null)),
+    ].filter(Boolean),
     diffs: document.rounds.map((round) => ({ round: round.round, ...round.developer.diff })),
+    diagnoses: document.debug_rounds.map(({ index, agent_id: agentId, diagnosis, outcome }) => ({ index, agent_id: agentId, diagnosis, outcome })),
     hypotheses: hypothesesFrom(document),
     constraints: [
       `write_paths: ${unit.scope.write_paths.join(", ")}`,
@@ -1414,15 +1440,11 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
   const blocked = !passed && (mountDeficits.length > 0 || dependencyDrift.length > 0 || runnerDeficits.length > 0
     || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
-  // Las auditorías anteriores de esta misma unit, rondas del implementador y
-  // vueltas del debugger: la repetición se mide contra ellas. Una ronda devuelta
-  // no juzgó el candidato y no cuenta (#84).
-  const previousAudits = priorAudits(document, target.entry);
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
-    pendingScopeFailure: !verification.ok, previousAudits, declared: declaredClass, mountDeficits, dependencyDrift, runnerDeficits });
-  // Tras una vuelta del debugger no se reabren rondas del developer: el
-  // presupuesto que importa ya se gastó o se saltó al escalar.
-  const recovery = withRemedies(recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
+    pendingScopeFailure: !verification.ok, declared: declaredClass, mountDeficits, dependencyDrift, runnerDeficits });
+  // El presupuesto cuenta los FAIL de auditoría (N1, 9.0.0): tras una vuelta del
+  // debugger se sigue midiendo con la ronda del run.
+  const recovery = withRemedies(recoveryFor(classification, { round: document.round,
     maxRounds: document.max_rounds, scopeOk: verification.ok }), [...dependencyDrift, ...runnerDeficits]);
 
   // Una deuda con unit responsable no es un defecto de este candidato, y sin
@@ -1561,7 +1583,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
         current.round = previousRound + 1;
         await freezeBriefReads(root, current);
       }
-      if (to === "ESCALATED") current.escalation = { ...buildEscalation(current), recovery };
+      if (to === "ESCALATED" || to === "FAILED") current.escalation = { ...buildEscalation(current), recovery };
     }
     log({ event: "audit-round", agent: "auditor", agentId, model, result });
     return current;
@@ -1637,14 +1659,6 @@ function assertScopeAuthorization(authorization) {
     paths: authorization.paths.map((path) => safeRelativePath(path, "scope_authorization.paths")),
     granted_at: new Date().toISOString(),
   };
-}
-
-/** Las auditorías anteriores a `entry` que cuentan: una ronda devuelta no juzgó el candidato. */
-function priorAudits(document, entry) {
-  return [
-    ...document.rounds.map((round) => ({ label: `round-${round.round}`, audit: round.audit, entry: round, voided: round.voided })),
-    ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
-  ].filter((previous) => previous.audit && previous.entry !== entry && !previous.voided);
 }
 
 /**
@@ -1725,6 +1739,8 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     }
     document.debug_rounds.push(entry);
     if (authorization && document.escalation) document.escalation.scope_authorization = authorization;
+    // Sin arreglo, la unit va al planner con los hallazgos y los diagnósticos (N1, 9.0.0).
+    if (outcome === "FAILED") document.escalation = { ...buildEscalation(document), recovery: document.escalation?.recovery ?? null };
     const event = outcome === "AUDITING" ? "debug-retry" : "debug-fail";
     // Una vuelta del debugger no consume presupuesto: `round` no se toca. El
     // presupuesto acota los intentos ciegos de developer/auditor, y el debugger
