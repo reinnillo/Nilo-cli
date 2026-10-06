@@ -1,7 +1,7 @@
 import { readJson } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
-import { readHistory } from "#work/history";
+import { readHistory } from "#work/history-store";
 import { CANDIDATE_ROLES } from "#work/unit-states";
 
 /**

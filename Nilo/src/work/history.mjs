@@ -10,12 +10,13 @@ import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
 import { unitDirectory, unitFile } from "#work/unit-ref";
 import { isAssignedGeneralAuditor, recordRule, requiresAudit } from "#work/unit-states";
-import { handOffDoneClaim } from "#work/claims";
-import { completeUnitDelegations } from "#agents/agents";
+import { handOffDoneClaim } from "#work/claim-files";
+import { completeUnitDelegations } from "#agents/delegation-store";
 import { generateCurrent } from "#work/handoff";
 import { openDirectFindings } from "#governance/findings";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { blockOf } from "#work/blocks";
+import { historyLocations, readHistoryAt } from "#work/history-store";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -130,6 +131,28 @@ function ownClaim(agentId, role) {
   };
 }
 
+/**
+ * `history:record` con la regla del ciclo de código delante (C3, 5.12.0).
+ *
+ * Un PASS del auditor registrado a mano sobre una unit de código la cerraría sin
+ * que nadie ejecutara su aceptación. Se rechaza antes de escribir y se remite a
+ * `code:block:audit`, que la ejecuta y registra el mismo PASS. En una unit general
+ * de riesgo alto, el PASS del auditor se registra aquí y la cierra.
+ */
+export async function recordRoleOutcome(options) {
+  if (options.role === "auditor" && options.outcome === "PASS") {
+    const root = await resolveProject(options.project ?? ".");
+    const { item } = await getWorkItem(root, options.id);
+    if (item.kind === "code") {
+      const block = await blockOf(root, options.id);
+      throw new Error(`HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: ${options.id} es kind=code y su PASS lo da la auditoría de su bloque, que `
+        + `ejecuta su aceptación. No se escribió nada: nilo code:block:audit --block ${block?.ref ?? "INITIATIVE/B-000"} `
+        + `--agent-id ${options.agentId ?? "AGENT_ID"} --claim-id UUID --delegation-id UUID --check-results PATH`);
+    }
+  }
+  return recordHistory(options);
+}
+
 /** El escritor genérico (`history:record`): no mueve una unit que su run abierto gobierna. */
 export async function recordHistory({ project = ".", id, role, outcome, runId = newRunId(), agentId, reason = "", evidence = [], tokens = null, cost = null }) {
   return appendHistoryEvent({ project, id, role, outcome, runId, agentId, reason, evidence, tokens, cost,
@@ -173,9 +196,8 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
   const paths = harnessPaths(root);
   const recorded = await withLock(paths.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
-    const historyPath = unitFile(paths.workHistoryEvents, id);
-    const legacyHistoryPath = unitFile(paths.history, id);
-    const history = (await exists(historyPath)) ? await readJson(historyPath) : (await exists(legacyHistoryPath)) ? await readJson(legacyHistoryPath) : {
+    const historyPath = historyLocations(paths, id).current;
+    const history = (await readHistoryAt(paths, id)) ?? {
       schema_version: "1.0.0", work_item_id: id, events: [], counters: { cycles: 0, escalations: 0 },
     };
     const duplicate = history.events.find((event) => event.run_id === runId && event.role === role && event.outcome === outcome);
@@ -296,12 +318,6 @@ export async function passReceiptFor(root, id, pass) {
     if (await receiptPlanHolds(root, body)) return path;
   }
   return null;
-}
-
-export async function readHistory(project = ".", id) {
-  const root = await resolveProject(project);
-  const paths = harnessPaths(root); const current = unitFile(paths.workHistoryEvents, id); const legacy = unitFile(paths.history, id);
-  return (await exists(current)) ? readJson(current) : (await exists(legacy)) ? readJson(legacy) : null;
 }
 
 /** Mueve eventos antiguos sin sobrescribir una versión ya migrada. */

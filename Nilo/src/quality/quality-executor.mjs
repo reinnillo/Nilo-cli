@@ -4,7 +4,7 @@ import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { candidate } from "#core/git";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { recordTelemetry, runtimeTiming } from "#runtime/telemetry";
-import { readHistory } from "#work/history";
+import { readHistory } from "#work/history-store";
 import { unitDirectory } from "#work/unit-ref";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
 import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";

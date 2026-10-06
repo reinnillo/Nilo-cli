@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { listDelegations } from "#agents/agents";
+import { listDelegations } from "#agents/delegation-store";
 import { addTokens, emptyTokens, responseUsage, totalTokens } from "#runtime/transcript-usage";
 
 /**

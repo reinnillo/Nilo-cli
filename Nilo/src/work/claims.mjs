@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
@@ -13,7 +13,7 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
 import { blockOf, readBlock } from "#work/blocks";
-import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
+import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 
 /** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
@@ -329,22 +329,6 @@ export async function releaseBlockClaim({ project = ".", block: ref, claimId, ow
  * debugger o al registrar su sesión (N2, 9.0.0), o al cerrar la unit.
  */
 const HANDOFF_RELEASES = new Set(["code:run:develop", "code:run:debug:open", "code:run:debug", "done"]);
-
-/**
- * Suelta el claim de una unit que acaba de llegar a DONE. Lo llama `history`
- * dentro de su lock de control; el titular que después pida `release` recibe un
- * verde (`handedOffClaim`), porque hizo lo que se le pedía.
- */
-export async function handOffDoneClaim(paths, id) {
-  const claimPath = unitFile(paths.claims, id);
-  if (!(await exists(claimPath))) return null;
-  const claim = await readJson(claimPath);
-  await mkdir(paths.recovery, { recursive: true });
-  const releasedPath = join(paths.recovery, `${Date.now()}-${unitKey(id)}-released.json`);
-  await writeJsonAtomic(releasedPath, { ...claim, released_at: new Date().toISOString(), released_via: "done" });
-  await rm(claimPath, { force: true });
-  return releasedPath;
-}
 
 /**
  * Un claim que el arnés ya soltó al registrar la fase de su titular. Los

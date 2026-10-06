@@ -9,7 +9,8 @@ import { claimBlock, claimWorkItem, listClaims } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { MAX_DEBUG_SESSIONS, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun }
   from "#execution/code-run";
-import { auditBlock, blockAuditState } from "#execution/block-audit";
+import { auditBlock } from "#execution/block-audit";
+import { blockAuditState } from "#work/block-state";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, UNIT, agotarRondas, auditarBloque, claimVivo, delegar, ejecuta, ejecutar, gitIn, proyecto, reclamar } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";

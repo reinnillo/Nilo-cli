@@ -9,7 +9,7 @@ import { auditBlock } from "#execution/block-audit";
 import { blockOf } from "#work/blocks";
 import { getWorkItem } from "#work/work-items";
 import { DEFAULT_MAX_ROUNDS, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { recordRoleOutcome } from "#agents/role-requirements";
+import { recordRoleOutcome } from "#work/history";
 import { recordRoleDecision } from "#work/role-decision";
 import { addAuthorizedWorkItem } from "./planning.mjs";
 

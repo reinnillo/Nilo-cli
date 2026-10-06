@@ -4,7 +4,8 @@ import { readJson } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { GUIDE_TOPICS } from "#agents/guides";
 import { ISOLATION_MODES, DEFAULT_ISOLATION } from "#execution/isolation";
-import { finishBlockers, readHistory } from "#work/history";
+import { finishBlockers } from "#work/history";
+import { readHistory } from "#work/history-store";
 import { producedCandidate, readUnitCodeRun } from "#work/candidate";
 import { unitFile } from "#work/unit-ref";
 

@@ -7,7 +7,8 @@ import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, reviewWorkItems } from "#work/work-items";
 import { generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
-import { migrateHistoryEvents, readHistory } from "#work/history";
+import { migrateHistoryEvents } from "#work/history";
+import { readHistory } from "#work/history-store";
 import { addAuthorizedWorkItem, placeAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function fixture() {

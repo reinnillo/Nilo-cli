@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
-import { readHistory } from "#work/history";
+import { readHistory } from "#work/history-store";
 import { unitFile } from "#work/unit-ref";
 import { withLock } from "#core/lock";
 import { requireAuthorization } from "#work/human-gate";

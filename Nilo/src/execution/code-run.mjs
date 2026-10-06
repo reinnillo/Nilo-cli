@@ -14,7 +14,8 @@ import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#executio
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseBlockClaim, releaseClaim } from "#work/claims";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
-import { contentFingerprint, finishBlockers, readHistory, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
+import { contentFingerprint, finishBlockers, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
+import { readHistory } from "#work/history-store";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";

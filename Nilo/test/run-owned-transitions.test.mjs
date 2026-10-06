@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { readHistory } from "#work/history";
+import { readHistory } from "#work/history-store";
 import { getWorkItem } from "#work/work-items";
 import { openDebuggingTask, readCodeRun, startCodeRun } from "#execution/code-run";
 import { unitStatusForRunState } from "#execution/code-run-status";
-import { recordRoleOutcome } from "#agents/role-requirements";
+import { recordRoleOutcome } from "#work/history";
 import { UNIT, auditar, claimVivo, entregar, agotarRondas, proyecto, reclamar, soltar } from "./support/code-cycle.mjs";
 
 /**

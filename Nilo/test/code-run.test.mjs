@@ -10,7 +10,8 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { sha256 } from "#core/json";
 import { claimBlock, claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { readHistory, recordHistory } from "#work/history";
+import { recordHistory } from "#work/history";
+import { readHistory } from "#work/history-store";
 import {
   DEFAULT_MAX_ROUNDS, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun, tryAcceptance,
