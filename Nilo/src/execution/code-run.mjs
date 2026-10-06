@@ -1208,15 +1208,35 @@ function suiteFailure(result, recommendation) {
 
 /**
  * Un veredicto que la suite del proyecto reprueba (H2, 9.0.0): sus fallos se
- * suman a los de la entrega y la clase y la recuperación se recalculan con las
- * mismas reglas de `judgeDelivery`. Es la vía del culpable que nombró el
- * debugger en un bloque.
+ * suman a los de la entrega. Es la vía del culpable que nombró el debugger en
+ * un bloque.
  */
 export function withSuiteFailures(document, judgement, results, recommendation) {
   const failed = results.filter((result) => result.exit_code !== 0);
+  return withFailedCommands(document, judgement, failed, failed.map((result) => suiteFailure(result, recommendation)));
+}
+
+/**
+ * Un PASS cuyo commit rechaza un hook de git (U2, 9.0.0): es un FAIL de la unit,
+ * con la salida del hook como lo observado.
+ */
+export function withCommitRejection(document, judgement, result) {
+  const output = (result.stderr || result.stdout || "").trim();
+  return withFailedCommands(document, judgement, [result], [{ check: "commit de la unit",
+    expected: "el commit de lo que cubre su reserva pasa los hooks de git del proyecto",
+    observed: `exit ${result.exit_code}: ${output.split("\n").slice(-12).join("\n").slice(0, 2000)}`,
+    recommendation: "corrige lo que el hook rechaza dentro de tu reserva y vuelve a entregar; no lo saltes (--no-verify)" }]);
+}
+
+/**
+ * Los fallos de comandos que no son la aceptación se suman a los de la entrega,
+ * y la clase y la recuperación se recalculan con las mismas reglas de
+ * `judgeDelivery`.
+ */
+function withFailedCommands(document, judgement, failed, added) {
   if (!failed.length) return judgement;
   const target = auditTarget(document);
-  const failures = [...judgement.failures, ...failed.map((result) => suiteFailure(result, recommendation))];
+  const failures = [...judgement.failures, ...added];
   const commands = [...judgement.commands, ...failed];
   const drift = failedCommandDrift(commands);
   const blocked = drift.length > 0 || isInfrastructureOrBindingFailure(failures, commands);

@@ -330,7 +330,7 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   if (state.ready !== "audit") {
     return { do: `Esperar al bloque ${state.block}: se audita entero cuando entreguen las units que faltan`,
       command: `nilo code:block:show --block ${state.block}`,
-      why: `${item.id} ya entregó y el bloque ${state.block} se audita y se commitea entero; faltan ${state.working.join(", ") || "units por entregar"}` };
+      why: `${item.id} ya entregó y el bloque ${state.block} se audita entero; faltan ${state.working.join(", ") || "units por entregar"}` };
   }
   const live = claim && !claim.expired;
   if (live && (claim.role !== "auditor" || claim.block !== state.block)) {
@@ -348,7 +348,7 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       command: `nilo code:block:audit --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
         + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --check-results PATH`,
       why: `todas las units del bloque entregaron (${units}): un auditor las juzga juntas, con los checks de cada una etiquetados con su unit; `
-        + `un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo commitea el bloque y sus units quedan en DONE; ${where}` };
+        + `un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo hace un commit por unit y las cierra; ${where}` };
   }
   if (delegation) {
     return { do: `Reclamar el bloque ${state.block} como su auditor`, command: `nilo claim --block ${state.block} --owner ${delegation.agent_id} --role auditor`,

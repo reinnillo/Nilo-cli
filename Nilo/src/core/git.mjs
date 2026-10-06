@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 const repositoryRoots = new Set();
 
@@ -40,6 +40,16 @@ export function git(root, args, { optional = false } = {}) {
     const detail = error?.stderr?.toString().trim() || error.message;
     throw new Error(`git ${args.join(" ")} fallo: ${detail}`);
   }
+}
+
+/**
+ * Un comando de git cuyo fallo es un resultado, no una excepción: su código y su
+ * salida entera, que es lo que dice un hook que lo rechaza.
+ */
+export function gitResult(root, args) {
+  assertRepositoryRoot(root);
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  return { exit_code: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr || result.error?.message || "" };
 }
 
 export function candidate(root, head = "HEAD") {

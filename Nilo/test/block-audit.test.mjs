@@ -24,7 +24,7 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
  * Los developers de un bloque trabajan en paralelo; cuando todas sus units de
  * código entregan, un solo auditor juzga el bloque entero, un FAIL devuelve al
  * developer sólo la unit culpable, y con todo el bloque en PASS Nilo lo
- * commitea y sus units llegan a DONE. No hay modo que declarar ni vía por unit.
+ * hace un commit por unit y sus units llegan a DONE. No hay modo que declarar ni vía por unit.
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-block-audit-${process.pid}`);
@@ -309,55 +309,111 @@ test("una unit de código no se audita sola, ni cuando el debugger la devuelve a
   await auditarSola(b);
 });
 
-// B4 — con el bloque en PASS, un commit con lo del bloque y todas sus units en DONE.
+// B4 / U2 (9.0.0) — con el bloque en PASS, un commit por unit con lo de su reserva, y todas sus units en DONE.
 
-test("con el bloque en PASS, Nilo lo commitea en un commit con lo de sus units y las cierra todas", async (t) => {
+const RUTAS = ["src/a/helper.mjs", "src/b/helper.mjs", "src/c/helper.mjs"];
+
+/** Los commits desde la base, del más antiguo al más nuevo: asunto, cuerpo y rutas. */
+function commitsDesde(root, base) {
+  const shas = gitIn(root, ["rev-list", "--reverse", `${base}..HEAD`]).split("\n").filter(Boolean);
+  return shas.map((sha) => ({ sha, subject: gitIn(root, ["log", "-1", "--format=%s", sha]), body: gitIn(root, ["log", "-1", "--format=%b", sha]),
+    paths: gitIn(root, ["show", "--name-only", "--format=", sha]).split("\n").filter(Boolean).sort() }));
+}
+
+test("con el bloque en PASS, Nilo hace un commit por unit con lo de su reserva y su objetivo, y las cierra todas", async (t) => {
   const { root, units } = await bloque(t, "commit-bloque");
   const base = gitIn(root, ["rev-parse", "HEAD"]);
   for (const unit of units) await entregar(root, unit, units);
-  // Lo de otro dueño en el árbol no entra en el commit del bloque.
+  // Lo de otro dueño en el árbol no entra en ningún commit.
   await writeFile(join(root, "NOTAS.md"), "apuntes del propietario\n", "utf8");
   const auditado = await auditarBloque(root, units);
   assert.equal(auditado.verdict, "PASS");
-  const { commit } = auditado;
-  const delBloque = ["src/a/helper.mjs", "src/b/helper.mjs", "src/c/helper.mjs"];
-  assert.deepEqual(commit.paths, delBloque);
-  assert.equal(gitIn(root, ["rev-parse", "HEAD"]), commit.sha);
-  assert.equal(gitIn(root, ["rev-parse", `${commit.sha}~1`]), base, "un solo commit sobre la base del bloque");
-  assert.deepEqual(gitIn(root, ["show", "--name-only", "--format=", commit.sha]).split("\n").sort(), delBloque);
-  assert.match(gitIn(root, ["log", "-1", "--format=%b", commit.sha]), new RegExp(`^Bloque auditado entero por ${AUDITOR}\\.`));
-  assert.match(gitIn(root, ["status", "--porcelain"]), /\?\? NOTAS\.md/, "lo ajeno sigue sin commitear");
-  const registro = JSON.parse(await readFile(join(root, auditado.record), "utf8"));
-  assert.deepEqual(registro.entries.map((audit) => [audit.kind, audit.verdict, audit.commit]), [["audit", "PASS", commit.sha]]);
-  for (const unit of units) {
+  const commits = commitsDesde(root, base);
+  assert.deepEqual(commits.map((commit) => commit.paths), RUTAS.map((path) => [path]), "un commit por unit, con sus rutas, en el orden del bloque");
+  for (const [index, unit] of units.entries()) {
+    const { item } = await getWorkItem(root, unit);
+    assert.equal(commits[index].subject, `feat: ${item.goal}`);
+    assert.match(commits[index].body, new RegExp(`^Unit ${unit.replace("/", ".")} del bloque ${BLOCK.replace("/", ".")}, auditado entero por ${AUDITOR}\\.`));
+    assert.deepEqual(auditado.commits[unit], { sha: commits[index].sha, paths: [RUTAS[index]] });
     const run = await readCodeRun(root, unit);
     assert.equal(run.state, "COMPLETED");
-    assert.deepEqual(run.rounds[0].audit.block_commit, commit, `${unit}: su PASS nombra el commit del bloque`);
-    assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
+    assert.deepEqual(run.rounds[0].audit.unit_commit, { sha: commits[index].sha, paths: [RUTAS[index]] }, `${unit}: su PASS nombra su commit`);
+    assert.equal(item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
   }
+  assert.match(gitIn(root, ["status", "--porcelain"]), /\?\? NOTAS\.md/, "lo ajeno sigue sin commitear");
+  const registro = JSON.parse(await readFile(join(root, auditado.record), "utf8"));
+  assert.deepEqual(registro.entries.map((audit) => [audit.kind, audit.verdict, audit.commits]),
+    [["audit", "PASS", Object.fromEntries(units.map((unit, index) => [unit, commits[index].sha]))]]);
   assert.deepEqual(await claimsDelBloque(root), [], "con las units en DONE el auditor suelta el bloque");
 });
 
-// E2 (9.0.0): el commit va antes de registrar los PASS. Si falla, ninguna unit
-// queda en DONE sin su commit y la auditoría del bloque se repite tal cual.
-test("si el commit del bloque falla, no se registra ningún veredicto y repetir la auditoría lo cierra", async (t) => {
-  const { root, units } = await bloque(t, "commit-falla");
+/** Un pre-commit que rechaza el commit que contiene alguna de `rutas`, con su salida; sin rutas, rechaza todos. */
+async function hookQueRechaza(root, rutas) {
+  const hook = join(root, ".git", "hooks", "pre-commit");
+  const condicion = rutas.length ? `git diff --cached --name-only | grep -q -e ${rutas.map((ruta) => `'${ruta}'`).join(" -e ")}` : "true";
+  await writeFile(hook, `#!/bin/sh\nif ${condicion}; then echo "hook: lint rechaza el helper" >&2; exit 1; fi\nexit 0\n`, { encoding: "utf8", mode: 0o755 });
+  return hook;
+}
+
+// U2 (9.0.0): el rechazo de un hook es un FAIL de esa unit, en cualquier posición del bloque; las demás se commitean.
+for (const rechazadas of [[0], [1], [2], [0, 1, 2]]) {
+  test(`un hook que rechaza el commit de las units ${rechazadas.join(", ")} las devuelve con su salida y commitea las demás`, async (t) => {
+    const { root, units } = await bloque(t, `commit-rechazo-${rechazadas.join("")}`);
+    const base = gitIn(root, ["rev-parse", "HEAD"]);
+    for (const unit of units) await entregar(root, unit, units);
+    await hookQueRechaza(root, rechazadas.length === units.length ? [] : rechazadas.map((index) => RUTAS[index]));
+    const auditado = await auditarBloque(root, units);
+    const culpables = rechazadas.map((index) => units[index]);
+    assert.deepEqual([auditado.verdict, auditado.culprits], ["FAIL", culpables]);
+    const commits = commitsDesde(root, base);
+    const aceptadas = units.filter((unit) => !culpables.includes(unit));
+    assert.deepEqual(commits.map((commit) => commit.paths), aceptadas.map((unit) => [RUTAS[units.indexOf(unit)]]));
+    for (const unit of aceptadas) {
+      assert.equal((await getWorkItem(root, unit)).item.status, "DONE", `${unit} se commitea y se cierra`);
+      assert.equal((await readCodeRun(root, unit)).rounds[0].audit.block?.held, undefined, `${unit} no queda retenida por la culpable`);
+    }
+    for (const unit of culpables) {
+      const run = await readCodeRun(root, unit);
+      assert.deepEqual([run.state, run.round], ["DEVELOPING", 2], `${unit} vuelve a su developer con la ronda que cuesta`);
+      const fallo = run.rounds[0].audit.failures.find((failure) => failure.check === "commit de la unit");
+      assert.match(fallo.observed, /hook: lint rechaza el helper/, "el hallazgo lleva la salida del hook");
+      assert.ok(auditado.findings.some((finding) => finding.unit === unit && finding.check === "commit de la unit"));
+      assert.equal(auditado.commits[unit].rejected, true);
+    }
+    assert.equal(gitIn(root, ["diff", "--cached", "--name-only"]), "", "lo rechazado sale del índice");
+    const pendiente = gitIn(root, ["status", "--porcelain", "--", "src"]);
+    for (const unit of culpables) assert.match(pendiente, new RegExp(RUTAS[units.indexOf(unit)]), `lo de ${unit} sigue en el árbol`);
+  });
+}
+
+// Sin identidad de git no commitea ninguna unit: no es culpa de ninguna, así que no se registra nada.
+test("sin identidad de git no se registra ningún veredicto y, configurada, repetir la auditoría lo cierra", async (t) => {
+  const { root, units } = await bloque(t, "commit-sin-identidad");
   const base = gitIn(root, ["rev-parse", "HEAD"]);
   for (const unit of units) await entregar(root, unit, units);
-  const hook = join(root, ".git", "hooks", "pre-commit");
-  await writeFile(hook, "#!/bin/sh\necho 'hook: rechazado' >&2\nexit 1\n", { encoding: "utf8", mode: 0o755 });
-  await assert.rejects(auditarBloque(root, units), /^Error: BLOCK-COMMIT-FAILED: el commit del bloque .* no se registró ningún veredicto/);
+  const global = join(root, "..", "gitconfig-vacio");
+  await writeFile(global, "", "utf8");
+  const antes = { global: process.env.GIT_CONFIG_GLOBAL, system: process.env.GIT_CONFIG_NOSYSTEM };
+  process.env.GIT_CONFIG_GLOBAL = global; process.env.GIT_CONFIG_NOSYSTEM = "1";
+  t.after(() => {
+    for (const [key, value] of [["GIT_CONFIG_GLOBAL", antes.global], ["GIT_CONFIG_NOSYSTEM", antes.system]]) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  gitIn(root, ["config", "--unset", "user.email"]); gitIn(root, ["config", "--unset", "user.name"]);
+  gitIn(root, ["config", "user.useConfigOnly", "true"]);
+  await assert.rejects(auditarBloque(root, units), /^Error: BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque .* no se registró ningún veredicto/);
   assert.equal(gitIn(root, ["rev-parse", "HEAD"]), base, "no hay commit");
   for (const unit of units) {
     assert.equal((await readCodeRun(root, unit)).state, "AUDITING", `${unit} sigue esperando la auditoría`);
     assert.equal((await getWorkItem(root, unit)).item.status, "AWAITING_AUDIT", `${unit} no se cerró sin su commit`);
   }
   assert.equal((await blockAuditState(root, BLOCK)).ready, "audit", "el bloque sigue listo para auditarse");
-  await rm(hook);
+  gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
   await releaseBlockClaim({ project: root, block: BLOCK, claimId: (await claimsDelBloque(root))[0].claim_id, owner: AUDITOR });
   const repetido = await auditarBloque(root, units);
   assert.equal(repetido.verdict, "PASS");
-  assert.equal(gitIn(root, ["rev-parse", `${repetido.commit.sha}~1`]), base);
+  assert.equal(commitsDesde(root, base).length, units.length);
   for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE");
 });
 
@@ -455,8 +511,10 @@ test("next conduce un bloque de principio a fin: lo entregado espera a la culpab
   assert.ok(trasFail.length && trasFail.every((entry) => entry.unit === b || entry.command.includes(`--block ${BLOCK}`)), JSON.stringify(trasFail));
   assert.ok(pasos.some((entry) => entry.command.startsWith(`nilo delegation:add --session-id ${session.session_id} --block ${BLOCK} --role auditor`)));
   assert.ok(pasos.some((entry) => entry.command === `nilo claim --block ${BLOCK} --owner ${AUDITOR} --role auditor`));
-  const commits = gitIn(root, ["log", "--format=%s", "-n", "2"]).split("\n");
-  assert.match(commits[0], new RegExp(`^feat: Helpers del bloque \\(${BLOCK}\\)$`), "un commit del bloque");
+  const commits = gitIn(root, ["log", "--format=%s", "-n", String(units.length)]).split("\n").reverse();
+  const goals = [];
+  for (const unit of units) goals.push(`feat: ${(await getWorkItem(root, unit)).item.goal}`);
+  assert.deepEqual(commits, goals, "un commit por unit, en el orden del bloque");
 });
 
 test("con una unit del bloque entregada y otra trabajando, next sigue con la que trabaja y la entregada espera", async (t) => {

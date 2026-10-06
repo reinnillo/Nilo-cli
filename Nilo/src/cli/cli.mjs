@@ -485,8 +485,10 @@ Uso:
     write-set, sus checks y su aceptación, que corre por su carril: el host, o el runner Docker con
     execution.isolation: docker. Un FAIL
     devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
-    siguiente auditoría del bloque las vuelve a juzgar. Con todas en PASS, Nilo commitea el bloque y sus units
-    quedan en DONE; si el commit falla, no se registra nada y se repite. Con todas en PASS corren una vez las validaciones del proyecto que pide el riesgo (unit;
+    siguiente auditoría del bloque las vuelve a juzgar. Con todas en PASS, Nilo hace un commit por unit con lo
+    de su reserva y su objetivo, y las units quedan en DONE. Si un hook de git rechaza el commit de una unit, esa
+    vuelve a su developer como un FAIL con la salida del hook y las demás se cierran; sin identidad de git no se
+    registra nada (BLOCK-COMMIT-FAILED) y se repite. Con todas en PASS corren una vez las validaciones del proyecto que pide el riesgo (unit;
     integration desde high). Si fallan, nada se escribe en las units: el bloque queda BLOCKED hasta el diagnostico.
     Una categoria sin validacion registrada no detiene nada: abre un seguimiento del bloque para el planner.
   nilo code:block:diagnose --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --culprit UNIT|preexisting
