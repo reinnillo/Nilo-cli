@@ -39,7 +39,7 @@ const BUDGETS = Object.freeze({
   "role:product-designer": { max: 3_900, reason: "adaptador + product-designer.md instalado tras X2: 3705 (10309 al abrir 5.13.0)" },
   "role:skill-curator": { max: 4_200, reason: "adaptador + skill-curator.md instalado tras X2: 4059 (10663 al abrir 5.13.0)" },
   // Lo que el hook inyecta.
-  "next:compact": { max: 1_650, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524. 1349 desde que sin delegación del auditor el paso es delegation:add con sus flags obligatorios y no el claim (#61, 5.20.0). 1572 desde que active lleva placement, initiative_size y actor_role, que la statusline lee de la caché del hook sin recalcular next (SL2, 7.0.0)" },
+  "next:compact": { max: 1_650, reason: "next compacto con una unit de código en AUDITING (X1) y su guía (X2): 1154; el completo medía 2524. 1349 desde que sin delegación del auditor el paso es delegation:add con sus flags obligatorios y no el claim (#61, 5.20.0). 1572 desde que active lleva placement, initiative_size y actor_role, que la statusline lee de la caché del hook sin recalcular next (SL2, 7.0.0). 1324 en 9.0.0 con in_flight y blocks (S1): crecen con lo que está en curso, no con el árbol, y salen awaiting y active.block_audit" },
   "hook:unchanged": { max: 200, reason: "la línea de un turno sin cambios de estado (X1)" },
   // Salidas compactas de los comandos que más usa un agente (X3).
   "delegation:add:compact": { max: 1_050, reason: "X3 exige bajar al menos un 60% de los 2075 bytes medidos en 5.11.0; mide ~790 con launch_prompt (R2, 5.14.5), que absorbe brief_command, y ~1000 desde que el launch_prompt trae el claim del subagente y su identidad de registro (#61, 5.20.0)" },

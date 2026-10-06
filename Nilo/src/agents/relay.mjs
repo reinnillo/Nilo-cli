@@ -219,8 +219,10 @@ async function continueSession(root, input, payload) {
   await writeJsonAtomic(path, { key, unchanged, at: new Date().toISOString() });
   if (unchanged >= MAX_BLOCKS_WITHOUT_PROGRESS) return {};
   const step = payload.next;
+  // Un paso con `actor` es de un subagente (S1, 9.0.0): el orchestrator no lo ejecuta, lo relanza si no está en marcha.
+  const actor = step.actor ? `Lo ejecuta el subagente ${step.actor.agent_id} (${step.actor.role}): si no está en marcha, relánzalo con su launch_prompt.` : null;
   return { decision: "block",
-    reason: [`Nilo: sigue sin esperar al propietario. Paso: ${step.do} — \`${step.command}\``, step.why ? `(${step.why})` : null,
+    reason: [`Nilo: sigue sin esperar al propietario. Paso: ${step.do} — \`${step.command}\``, step.why ? `(${step.why})` : null, actor,
       unchanged ? "El estado no cambió desde el último aviso: si no puedes avanzar, dilo y para." : null].filter(Boolean).join(" ") };
 }
 

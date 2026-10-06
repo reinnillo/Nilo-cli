@@ -11,6 +11,7 @@ import { nextAction } from "#work/next";
 import { sessionContextPath } from "#agents/session-context";
 import { absenceReport, executableStep, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
 import { updateWorkItem } from "#work/work-items";
+import { claimWorkItem } from "#work/claims";
 import { addQuestions } from "#work/human-gate";
 import { RELAY_MARKER, configureAutonomy, readChain, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -348,6 +349,15 @@ test("un relevo adoptado por el propietario no lo detiene un /clear en el chat a
  * paso ejecutable que no es suyo, Stop la hace seguir con ese paso, mientras el
  * trabajo avance.
  */
+test("Stop no manda al orchestrator el paso de un subagente: lo nombra para relanzarlo si no está en marcha (S1, 9.0.0)", async (t) => {
+  const data = await fixture("paso-ajeno"); t.after(data.cleanup);
+  await measure(data.root, OWNER, 12);
+  await claimWorkItem({ project: data.root, id: "UNIT-RELEVO", owner: "dev-relevo", role: "developer" });
+  const { reason } = await stop(data.root, OWNER, { cli: fakeCli() });
+  assert.match(reason, /nilo history:record --id UNIT-RELEVO --role developer /);
+  assert.match(reason, /Lo ejecuta el subagente dev-relevo \(developer\): si no está en marcha, relánzalo/);
+});
+
 test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, y la deja parar sin él", async (t) => {
   const data = await fixture("seguir"); t.after(data.cleanup);
   await measure(data.root, OWNER, 12);

@@ -501,7 +501,7 @@ test("next conduce un bloque de principio a fin: lo entregado espera a la culpab
     const payload = await nextAction({ project: root });
     if (!payload.active) break;
     const { command } = payload.next;
-    pasos.push({ unit: payload.active.unit_id, status: payload.active.status, command, block: payload.active.block_audit ?? null });
+    pasos.push({ unit: payload.active.unit_id, status: payload.active.status, command, blocks: payload.blocks ?? null });
     assert.doesNotMatch(command, /code:run:audit|harness:feedback/, `next no audita una unit del bloque por su cuenta: ${command}`);
     assert.equal(checkCliCommand(command.replace(/ (ID|UUID|PATH|OWNER|SESSION|TEXT)(?= |$)/g, " x")).ok, true, `la CLI acepta ${command}`);
     await ejecutar(command);
@@ -528,7 +528,8 @@ test("con una unit del bloque entregada y otra trabajando, next sigue con la que
   const payload = await nextAction({ project: root });
   assert.equal(payload.active.unit_id, b, "la unit sin entregar es el trabajo");
   assert.equal(payload.next.command, `nilo code:run:start --id ${b}`);
-  assert.deepEqual(payload.active.block_audit, { block: BLOCK, ready: null, working: [b] });
+  // El bloque en curso dice lo entregado y lo que falta (S1, 9.0.0).
+  assert.deepEqual(payload.blocks, [{ block: BLOCK, delivered: [a, c], working: [b] }]);
 });
 
 // --- H2 (9.0.0): las validaciones del proyecto que pide el riesgo corren una vez por bloque ---
