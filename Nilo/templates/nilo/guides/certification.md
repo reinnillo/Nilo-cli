@@ -24,11 +24,12 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
 - La aceptación corre donde diga el proyecto: en el host por defecto, o en el runner Docker con
   `execution.isolation: docker` (guía `provisioning`).
 - Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta en su propio comando.
-- Un finding `DIRECT-CANDIDATE` abierto reprueba la entrega hasta resolverse. Corregido el candidato, se
-  resuelve con evidencia nueva y un retest auditor PASS del candidato commiteado:
-  `nilo quality:plan --id UNIT --base SHA`, `nilo quality:run --quality-plan PATH --role auditor --run-id ID
-  --claim-id UUID --owner AGENT_ID` y `nilo finding:resolve --id UNIT --finding-id ID --claim-id UUID
-  --owner AGENT_ID --quality-plan PATH --quality-run PATH --evidence PATH`. Después repite la auditoría.
+- Un finding `DIRECT-CANDIDATE` abierto reprueba su unit hasta que lo verificas corregido en la auditoría del
+  bloque: un check más en PATH, `{"unit": "INITIATIVE/U-000", "finding": "ID", "status": "PASS", "observed": "...",
+  "evidence": "..."}`. Con el bloque en PASS, Nilo lo resuelve sobre el commit de la unit. Sin ese check, o con
+  FAIL, la unit vuelve a su developer.
+- Una deuda que no es de este candidato va en `nilo finding:add --classification RELATED-FOLLOW-UP`. Sin
+  `--target-id` abre un seguimiento del bloque, y el planner crea la unit que la asume.
 
 ## El veredicto
 

@@ -104,12 +104,14 @@ async function runOwnedTransition(root, run, item, role, outcome, to) {
  *   - un rol obligatorio que no participó (el security-adversary de una l5),
  *     contando el evento que se va a registrar (`role`).
  */
-export async function finishBlockers(root, item, history, role) {
+export async function finishBlockers(root, item, history, role, { resolving = [] } = {}) {
   const blockers = [];
-  const open = await openDirectFindings(root, item.id);
+  // Lo que el auditor verificó corregido en esta auditoría se resuelve con su PASS (U3, 9.0.0).
+  const open = (await openDirectFindings(root, item.id)).filter((findingId) => !resolving.includes(findingId));
   if (open.length) {
-    blockers.push(`DONE-OPEN-FINDING: ${item.id} tiene abierto ${open.join(", ")} (DIRECT-CANDIDATE): resuélvelo antes de cerrar `
-      + `la unit (nilo finding:resolve --id ${item.id} --finding-id ID).`);
+    const how = item.kind === "code" ? "el auditor lo verifica corregido en la auditoría del bloque, con un check {\"unit\", \"finding\"}"
+      : `resuélvelo con nilo finding:resolve --id ${item.id} --finding-id ID`;
+    blockers.push(`DONE-OPEN-FINDING: ${item.id} tiene abierto ${open.join(", ")} (DIRECT-CANDIDATE): ${how} antes de cerrar la unit.`);
   }
   const roles = requiredRoleStatus(item, { ...history, events: [...(history?.events ?? []), { role }] }, await unitCodeRun(root, item.id));
   const missing = roles.filter((entry) => entry.status === "REQUIRED");

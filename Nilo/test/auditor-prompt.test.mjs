@@ -14,14 +14,16 @@ test("la guía de auditoría da el orden completo hasta DONE, y sólo cita coman
   const auditor = await readFile(join(root, "templates", "prompts", "auditor.md"), "utf8");
   assert.match(auditor, /nilo guide certification/, "el núcleo del auditor remite a la guía");
   const prompt = await readFile(join(root, "templates", "nilo", "guides", "certification.md"), "utf8");
-  // El orden es el claim del bloque, su estado, su auditoría y, si hay un finding DIRECT-CANDIDATE abierto, su resolución.
-  const order = ["claim --block", "code:block:show", "code:block:audit", "quality:plan", "quality:run", "finding:resolve"];
+  // El orden es el claim del bloque, su estado y su auditoría; un finding DIRECT-CANDIDATE abierto se verifica en ella (U3).
+  const order = ["claim --block", "code:block:show", "code:block:audit"];
   const positions = order.map((fragment) => prompt.indexOf(`nilo ${fragment}`));
   positions.forEach((position, index) => assert.notEqual(position, -1, `falta \`nilo ${order[index]}\``));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "los pasos están fuera de orden");
   assert.match(prompt, /`DONE`/, "la guía dice que el PASS lleva la unit a DONE");
   assert.match(prompt, /claim se suelta solo/, "la guía dice que el PASS suelta el claim");
   assert.match(prompt, /--owner AGENT_ID/);
+  assert.match(prompt, /"finding": "ID", "status": "PASS"/, "la guía da el check que verifica un hallazgo");
+  assert.doesNotMatch(prompt, /quality:plan|quality:run|--quality-plan/, "sin Quality Plan ni Quality Run");
 
   const help = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" }).stdout;
   const known = new Set([...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]));

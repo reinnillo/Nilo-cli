@@ -3,6 +3,7 @@ import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
 import { developerBrief, readCodeRun } from "#execution/code-run";
+import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { exploreProject } from "#knowledge/exploration";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
@@ -97,6 +98,13 @@ async function auditorSections(root, item, run, index, scope) {
     // declaración que contrastar, no una prueba.
     direct_tests: (round?.developer?.response?.direct_tests ?? []).map((entry) => ({ command: entry.command, exit_code: entry.exit_code, verified: false })),
   };
+  // Cada DIRECT-CANDIDATE abierto se verifica en la auditoría con un check que lo nombra (U3, 9.0.0).
+  const open = (await listFindings(root, item.id)).map(({ finding }) => finding)
+    .filter((finding) => finding?.body?.classification === "DIRECT-CANDIDATE" && finding.lifecycle?.status === "OPEN");
+  if (open.length) {
+    sections.open_findings = open.map(({ body }) => ({ finding: body.finding_id, summary: body.summary, paths: body.paths,
+      check: { unit: item.id, finding: body.finding_id, status: "PASS|FAIL", observed: "...", evidence: "..." } }));
+  }
   const how = { related_tests: "nilo related PATH", direct_tests: `nilo code:run:show --id ${item.id} --full` };
   if (index) {
     const found = relatedTests(index, projectGraph(index), changed, scope);

@@ -457,3 +457,28 @@ test("#66: sin pérdida, con la copia alterada o sin ser el auditor independient
   await writeJsonAtomic(join(root, registrada.path), { grant: { id: "legada", issuer: "nilo-owner-evidence-attestation" }, signature: "x" });
   assert.match((await verifyFindings(root, "WORK-001")).warnings.join("\n"), /DIRECT-001: la atestación legada no vale \(ATTESTATION-LEGACY-SIGNED/);
 });
+
+// U3 (9.0.0): sin retest. La auditoría del bloque es la prueba de una unit de código; el auditor con su claim, la de una general.
+test("una resolución por la auditoría del bloque o del auditor vale sin retest, y sin su prueba no", async (t) => {
+  const { root, cleanup } = await fixture("resolucion-9");
+  t.after(cleanup);
+  await seed(root);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  await openDirectFinding(root);
+  const base = { candidate: candidateAt(root, git(root, ["rev-parse", "HEAD"])), resolved_at: new Date().toISOString(), resolved_by: "aud-1" };
+  const evidence = [{ path: "src/feature.js", sha256: sha256(await readFile(join(root, "src", "feature.js"))) }];
+  const casos = [
+    [{ ...base, evidence: [], block_audit: { block: "iniciativa/B-000", observed: "la entrada se valida antes de usarla", evidence: "src/feature.js:1" } }, null],
+    [{ ...base, evidence: [], block_audit: { block: "", observed: "", evidence: "" } }, /resolución por la auditoría del bloque sin bloque, observado o evidencia/],
+    [{ ...base, evidence, audit: { claim_id: "claim-auditor" } }, null],
+    [{ ...base, evidence, audit: {} }, /resolución del auditor sin el claim/],
+    [{ ...base, evidence: [], audit: { claim_id: "claim-auditor" } }, /resolución sin evidencia nueva/],
+  ];
+  for (const [resolution, error] of casos) {
+    await markResolved(root, "WORK-001", "DIRECT-001", resolution);
+    const report = await verifyFindings(root, "WORK-001");
+    if (error) assert.match(report.errors.join("\n"), error, JSON.stringify(resolution));
+    else assert.equal(report.ok, true, `${JSON.stringify(resolution)}: ${report.errors.join("\n")}`);
+  }
+});

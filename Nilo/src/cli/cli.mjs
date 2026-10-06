@@ -398,9 +398,14 @@ Uso:
   nilo knowledge:fact:list [--scope PROJECT|ECOSYSTEM] [--status STATUS]
   nilo knowledge:fact:reconcile [--scope PROJECT|ECOSYSTEM]
   nilo finding:add --id ID --finding-id ID --classification CLASS --summary TEXT [--causality TEXT] [--path PATH] [--evidence PATH] [--target-id ID]
+    Un RELATED-FOLLOW-UP sin --target-id abre un seguimiento del bloque de la unit: next lo da al planner, que crea
+    la unit que lo asume y lo enlaza con finding:add --finding-id FU-... --target-id UNIT.
   nilo finding:list --id ID [--project PATH]
   nilo finding:verify --id ID [--project PATH]
-  nilo finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --quality-plan PATH --quality-run PATH --evidence PATH [--head SHA]
+  nilo finding:resolve --id ID --finding-id ID --claim-id UUID --owner OWNER --evidence PATH [--head SHA]
+    El auditor independiente de una unit que juzga sola (general) da por corregido un DIRECT-CANDIDATE con evidencia
+    nueva sobre un candidato nuevo. Una unit de código lo verifica en code:block:audit con un check {"unit",
+    "finding", "status", "observed", "evidence"} (FINDING-RESOLVE-BY-BLOCK-AUDIT).
     Lo usa un auditor independiente con su claim vivo de la unit: retest auditor PASS del candidato corregido
     y evidencia nueva. Mientras un DIRECT-CANDIDATE siga abierto, la auditoría no da PASS y la unit no llega a DONE.
   nilo finding:accept-limitation --id ID --finding-id ID [--approved-by OWNER] --reason TEXT --evidence PATH --apply
@@ -481,7 +486,9 @@ Uso:
   nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH]
     La única auditoría de código. El auditor del bloque (claim --block y delegation:add --block) lo juzga entero
     cuando todas sus units de código han entregado; una unit general no lo retiene. --check-results es una lista
-    de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}). Cada unit se juzga con su
+    de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}). Un DIRECT-CANDIDATE abierto de
+    una unit se verifica con un check {"unit", "finding", "status", "observed", "evidence"}: sin él, o con FAIL, la
+    unit reprueba; con el bloque en PASS queda resuelto sobre su commit. Cada unit se juzga con su
     write-set, sus checks y su aceptación, que corre por su carril: el host, o el runner Docker con
     execution.isolation: docker. Un FAIL
     devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
@@ -732,7 +739,6 @@ function parseArgs(args) {
     else if (arg === "--cost") options.cost = Number(args[++index]);
     else if (arg === "--verdict") options.verdict = args[++index];
     else if (arg === "--quality-plan") options.qualityPlan = args[++index];
-    else if (arg === "--quality-run") options.qualityRun = args[++index];
     else if (arg === "--finding-id") options.findingId = args[++index];
     else if (arg === "--classification") options.classification = args[++index];
     else if (arg === "--summary") options.summary = args[++index];

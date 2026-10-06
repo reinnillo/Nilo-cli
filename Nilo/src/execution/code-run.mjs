@@ -15,7 +15,7 @@ import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseClaim } from "#work/claims";
 import { contentFingerprint, finishBlockers, readHistory, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { unitFile, unitKey } from "#work/unit-ref";
-import { listFindings, openDirectFindings } from "#governance/findings";
+import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
@@ -1343,6 +1343,8 @@ export async function annotatePass({ project, id, recordedAt, annotation }) {
  */
 export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, runner, runnerOptions }) {
   assertState(document, "AUDITING", "auditBlock");
+  const { checks: acceptanceChecks, findings: findingChecks } = splitFindingChecks(checkResults);
+  await assertFindingChecks(root, id, findingChecks);
   const target = auditTarget(document);
   if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
   // Se captura antes de ejecutar nada: es la entrega sobre la que va a valer el
@@ -1366,21 +1368,26 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
     failures = scopeFailures(verification, changes, scope);
   } else {
-    assertCheckCoverage(unit.acceptance.checks, checkResults);
-    checks = normalizeCheckResults(checkResults);
+    assertCheckCoverage(unit.acceptance.checks, acceptanceChecks);
+    checks = normalizeCheckResults(acceptanceChecks);
     // Antes de gastar la suite: una clasificación que no se sostiene no debe
     // costar una ejecución.
-    declaredClass = declaredFailureClass(checkResults);
+    declaredClass = declaredFailureClass(acceptanceChecks);
     commands = [await runAcceptanceCommand({ root, workItemId: id, unit, runCommand,
       claimId, owner: agentId, runner, runnerOptions })];
     failures = checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => rest);
     if (commands[0].exit_code !== 0 && !failures.length) failures.push(commandFailure(commands[0], unit));
   }
-  // Un hallazgo directo abierto reprueba la entrega hasta resolverse: el PASS
-  // lleva la unit a DONE (9.0.0), y antes era `close` quien lo impedía.
+  // Un hallazgo directo abierto reprueba la entrega hasta que el auditor lo
+  // verifica corregido en esta auditoría (U3, 9.0.0): el PASS lo resuelve.
+  const verifiedFindings = [];
   for (const findingId of await openDirectFindings(root, id)) {
-    failures.push({ check: `hallazgo ${findingId}`, expected: "DIRECT-CANDIDATE resuelto", observed: "OPEN",
-      recommendation: `corrige lo que señala ${findingId} y resuélvelo con nilo finding:resolve --id ${id} --finding-id ${findingId}` });
+    const verdict = findingChecks.find((entry) => entry.finding === findingId);
+    if (verdict?.status === "PASS") { verifiedFindings.push({ finding: findingId, observed: verdict.observed, evidence: verdict.evidence }); continue; }
+    failures.push({ check: `hallazgo ${findingId}`, expected: "el defecto que señala, corregido y verificado en la auditoría del bloque",
+      observed: verdict ? verdict.observed : "sin verificar en esta auditoría",
+      recommendation: verdict ? `corrige lo que señala ${findingId}: ${verdict.evidence}`
+        : `verifícalo con un check {"unit": "${id}", "finding": "${findingId}", "status": "PASS|FAIL", "observed": "...", "evidence": "..."}` });
   }
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const followUps = await registeredFollowUps(root, id);
@@ -1432,7 +1439,33 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
   }
   // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, dependencyDrift, runnerDeficits };
+    mountDeficits, dependencyDrift, runnerDeficits, verifiedFindings };
+}
+
+/**
+ * Los checks de una unit en la auditoría: los de su aceptación y los que
+ * verifican sus hallazgos DIRECT-CANDIDATE abiertos (`finding`, U3 de 9.0.0).
+ */
+export function splitFindingChecks(checkResults) {
+  if (!Array.isArray(checkResults)) return { checks: checkResults, findings: [] };
+  return { checks: checkResults.filter((entry) => entry?.finding === undefined), findings: checkResults.filter((entry) => entry?.finding !== undefined) };
+}
+
+/** Un check de hallazgo nombra un DIRECT-CANDIDATE abierto de la unit, una vez, y sostiene su veredicto con lo observado. */
+export async function assertFindingChecks(root, unitId, findingChecks) {
+  const open = new Set(await openDirectFindings(root, unitId));
+  const seen = new Set();
+  const problems = [];
+  for (const entry of findingChecks) {
+    if (!open.has(entry.finding)) problems.push(`${JSON.stringify(entry.finding)} no es un hallazgo DIRECT-CANDIDATE abierto de ${unitId}`);
+    else if (seen.has(entry.finding)) problems.push(`${entry.finding} tiene más de un check`);
+    else if (!["PASS", "FAIL"].includes(entry.status)) problems.push(`${entry.finding}: status es PASS o FAIL`);
+    else if (!usefulText(entry.observed, 12) || !usefulText(entry.evidence, 12)) {
+      problems.push(`${entry.finding}: el veredicto sobre un hallazgo se sostiene con observed y evidence reales`);
+    }
+    seen.add(entry.finding);
+  }
+  if (problems.length) throw new Error(`CODE-AUDIT-FINDING-CHECK-INVALID: ${problems.join("; ")}`);
 }
 
 /**
@@ -1440,9 +1473,9 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
  * mitigation-retest no llega a DONE con él: espera su retest, y lo que exija
  * su cierre lo comprueba quien la cierre.
  */
-export async function passBlockers(root, item) {
+export async function passBlockers(root, item, resolving = []) {
   if (item.risk === "l5" && item.security?.phase === "mitigation-retest") return [];
-  return finishBlockers(root, item, await readHistory(root, item.id), "auditor");
+  return finishBlockers(root, item, await readHistory(root, item.id), "auditor", { resolving });
 }
 
 /**
@@ -1451,7 +1484,7 @@ export async function passBlockers(root, item) {
  */
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, dependencyDrift = [], runnerDeficits } = judgement;
+    mountDeficits, dependencyDrift = [], runnerDeficits, verifiedFindings = [] } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && result === "PASS";
@@ -1459,7 +1492,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   // run: un PASS que no puede llevarla a DONE no se escribe a medias.
   if (result === "PASS" && !held) {
     const root = await resolveProject(project);
-    const blockers = await passBlockers(root, (await getWorkItem(root, id)).item);
+    const blockers = await passBlockers(root, (await getWorkItem(root, id)).item, verifiedFindings.map((entry) => entry.finding));
     if (blockers.length) throw new Error(`${blockers.join(" ")} No se escribió nada.`);
   }
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
@@ -1535,6 +1568,13 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   });
   if (held) return documentAfterAudit;
   const rootAfterAudit = await resolveProject(project);
+  // Lo que el auditor verificó corregido queda resuelto con este PASS, sobre el candidato ya commiteado (U2, U3).
+  if (result === "PASS") {
+    for (const verified of verifiedFindings) {
+      await resolveVerifiedFinding({ project: rootAfterAudit, id, findingId: verified.finding, auditor: agentId, block: block?.ref ?? null,
+        observed: verified.observed, evidence: verified.evidence });
+    }
+  }
   await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, "auditor", result, agentId,
     [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`]);
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;

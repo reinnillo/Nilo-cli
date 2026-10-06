@@ -11,10 +11,11 @@ import { getWorkItem } from "#work/work-items";
 import { completeUnitDelegations, createDelegation, startAgentSession } from "#agents/agents";
 import { developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { nextAction } from "#work/next";
+import { roleBrief } from "#agents/briefs";
 import { checkCliCommand } from "#cli/cli";
 import { auditBlock, blockAuditState, diagnoseBlock } from "#execution/block-audit";
 import { auditCategories, auditValidationPlan } from "#quality/audit-validations";
-import { createFinding } from "#governance/findings";
+import { createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -724,4 +725,104 @@ test("con deriva y todo en verde el bloque pasa, y la deriva queda dicha en sus 
   assert.equal(resultado.verdict, "PASS");
   const [comando] = (await readCodeRun(root, units[0])).rounds[0].audit.commands;
   assert.deepEqual(comando.dependency_drift.map((entry) => entry.command), ["npm install"]);
+});
+
+// --- U3 (9.0.0): los hallazgos se verifican en la auditoría del bloque y una deuda sin destino abre su seguimiento ---
+
+const DIRECTO = { findingId: "DIRECT-B", classification: "DIRECT-CANDIDATE", summary: "El helper b no valida su entrada",
+  causality: "El helper b usa la entrada sin comprobarla antes", paths: ["src/b/helper.mjs"], evidence: ["src/b/helper.mjs"] };
+const verificacion = (unit, status) => ({ unit, finding: DIRECTO.findingId, status, observed: "el helper b rechaza la entrada vacía antes de usarla",
+  evidence: "src/b/helper.mjs: export const helper con la comprobación de la entrada" });
+
+async function auditarConHallazgo(root, units, { fallan = [], hallazgo = [] } = {}) {
+  const actor = await auditorDelBloque(root, units);
+  return auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runCommand: ejecuta(),
+    checkResults: [...await checksDelBloque(root, fallan), ...hallazgo] });
+}
+
+const estadoDe = async (root, unit) => (await listFindings(root, unit)).find(({ finding }) => finding.body.finding_id === DIRECTO.findingId).finding.lifecycle;
+
+test("un DIRECT-CANDIDATE abierto reprueba su unit hasta que la auditoría del bloque lo verifica, y sólo el PASS del bloque lo resuelve", async (t) => {
+  const { root, units } = await bloque(t, "hallazgo-directo");
+  const [a, b] = units;
+  for (const unit of units) await entregar(root, unit, units);
+  await createFinding({ project: root, id: b, ...DIRECTO });
+  // El brief del auditor nombra lo que tiene que verificar y el check que lo hace.
+  const brief = await roleBrief({ project: root, role: "auditor", id: b });
+  assert.deepEqual(brief.open_findings.map((entry) => [entry.finding, entry.check.finding, entry.check.unit]), [[DIRECTO.findingId, DIRECTO.findingId, b]]);
+  assert.equal((await roleBrief({ project: root, role: "auditor", id: a })).open_findings, undefined);
+  // Un check que nombra lo que no es un hallazgo abierto de la unit se rechaza sin ejecutar nada.
+  const actor = await auditorDelBloque(root, units);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, runCommand: ejecuta(),
+    checkResults: [...await checksDelBloque(root), { ...verificacion(a, "PASS") }] }),
+  /CODE-AUDIT-FINDING-CHECK-INVALID: "DIRECT-B" no es un hallazgo DIRECT-CANDIDATE abierto de/);
+  await releaseBlockClaim({ project: root, block: BLOCK, claimId: actor.claimId, owner: AUDITOR });
+  // La unit no se resuelve sola: la vía es la auditoría del bloque.
+  await assert.rejects(resolveFinding({ project: root, id: b, findingId: DIRECTO.findingId, claimId: "x", owner: AUDITOR, evidence: ["src/b/helper.mjs"] }),
+    /FINDING-RESOLVE-BY-BLOCK-AUDIT: .*"finding": "DIRECT-B"/);
+
+  // Sin verificarlo, la unit reprueba.
+  const sinVerificar = await auditarConHallazgo(root, units);
+  assert.deepEqual([sinVerificar.verdict, sinVerificar.culprits], ["FAIL", [b]]);
+  assert.ok(sinVerificar.findings.some((finding) => finding.unit === b && finding.check === "hallazgo DIRECT-B"
+    && finding.observed === "sin verificar en esta auditoría"), JSON.stringify(sinVerificar.findings));
+  await entregar(root, b, units, { contenido: 2 });
+
+  // Verificado, pero el bloque no pasa entero: un PASS retenido no lo resuelve.
+  const retenido = await auditarConHallazgo(root, units, { fallan: [a], hallazgo: [verificacion(b, "PASS")] });
+  assert.deepEqual([retenido.verdict, retenido.culprits], ["FAIL", [a]]);
+  assert.equal((await estadoDe(root, b)).status, "OPEN");
+  await entregar(root, a, units, { contenido: 2 });
+
+  // Verificado con el bloque en PASS: queda resuelto sobre el commit de la unit, y la unit se cierra.
+  const aprobado = await auditarConHallazgo(root, units, { hallazgo: [verificacion(b, "PASS")] });
+  assert.equal(aprobado.verdict, "PASS");
+  const resuelto = await estadoDe(root, b);
+  assert.equal(resuelto.status, "RESOLVED");
+  assert.deepEqual(resuelto.resolution.block_audit, { block: BLOCK, observed: verificacion(b).observed, evidence: verificacion(b).evidence });
+  assert.equal(resuelto.resolution.resolved_by, AUDITOR);
+  // El candidato de la resolución es el árbol con los commits del bloque, y contiene el de la unit.
+  assert.equal(resuelto.resolution.candidate.commit_sha, gitIn(root, ["rev-parse", "HEAD"]));
+  gitIn(root, ["merge-base", "--is-ancestor", aprobado.commits[b].sha, "HEAD"]);
+  assert.equal((await getWorkItem(root, b)).item.status, "DONE");
+  const verificado = await verifyFindings(root, b);
+  assert.equal(verificado.ok, true, verificado.errors.join("\n"));
+});
+
+test("un hallazgo que el auditor verifica en FAIL devuelve la unit con lo que observó", async (t) => {
+  const { root, units } = await bloque(t, "hallazgo-fail");
+  const b = units[1];
+  for (const unit of units) await entregar(root, unit, units);
+  await createFinding({ project: root, id: b, ...DIRECTO });
+  const auditado = await auditarConHallazgo(root, units, { hallazgo: [verificacion(b, "FAIL")] });
+  assert.deepEqual([auditado.verdict, auditado.culprits], ["FAIL", [b]]);
+  const fallo = auditado.findings.find((finding) => finding.check === "hallazgo DIRECT-B");
+  assert.equal(fallo.observed, verificacion(b).observed);
+  assert.equal((await estadoDe(root, b)).status, "OPEN");
+});
+
+test("un RELATED-FOLLOW-UP sin unit destino abre un seguimiento del bloque que el planner encauza", async (t) => {
+  const { root, units } = await bloque(t, "seguimiento-hallazgo");
+  for (const unit of units) await entregar(root, unit, units);
+  const deuda = { classification: "RELATED-FOLLOW-UP", summary: "El helper a duplica la normalización de rutas",
+    causality: "La normalización ya existe en otro módulo del proyecto", paths: ["src/a/helper.mjs"], evidence: ["src/a/helper.mjs"] };
+  const abierto = await createFinding({ project: root, id: units[0], findingId: "DEUDA-A", ...deuda });
+  assert.equal(abierto.block, BLOCK);
+  assert.equal(abierto.follow_up.kind, "finding");
+  assert.match(abierto.next, new RegExp(`finding:add --id ${units[0].replace("/", ".")} --finding-id ${abierto.follow_up.id} .*--target-id UNIT`));
+  assert.deepEqual(await listFindings(root, units[0]), [], "sin quien lo asuma no hay hallazgo en la unit");
+  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
+  assert.deepEqual([aviso.block, aviso.follow_up], [BLOCK, abierto.follow_up.id]);
+  assert.match(aviso.detail, /DEUDA-A de .*: El helper a duplica la normalización de rutas/);
+  // Repetirlo no abre otro.
+  assert.equal((await createFinding({ project: root, id: units[0], findingId: "DEUDA-A", ...deuda })).follow_up.id, abierto.follow_up.id);
+
+  // El planner crea la unit que lo asume y lo enlaza con un finding con el id del seguimiento.
+  await mkdir(join(root, "src", "d"), { recursive: true });
+  const arreglo = codeUnit("d");
+  const destino = await addAuthorizedWorkItem({ project: root, goal: "Unificar la normalización de rutas de los helpers",
+    kind: "code", risk: "medium", readSet: arreglo.scope.read_paths, writeSet: arreglo.scope.write_paths, acceptance: arreglo.acceptance.checks,
+    tests: [arreglo.acceptance.test_command], codeUnit: arreglo, assignedRole: "developer" });
+  await createFinding({ project: root, id: units[0], findingId: abierto.follow_up.id, ...deuda, targetId: destino.id });
+  assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
 });

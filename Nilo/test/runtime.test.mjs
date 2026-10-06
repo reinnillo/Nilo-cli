@@ -263,7 +263,7 @@ test("quality y auditoria independiente usan el candidato exacto y el PASS cierr
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
 });
 
-test("RELATED-FOLLOW-UP exige destino y crea relacion bidireccional", async (t) => {
+test("RELATED-FOLLOW-UP sin destino abre su seguimiento, y con destino crea la relacion bidireccional", async (t) => {
   const { root, cleanup } = await fixture("findings");
   t.after(cleanup);
   git(root, ["init"]);
@@ -277,7 +277,8 @@ test("RELATED-FOLLOW-UP exige destino y crea relacion bidireccional", async (t) 
   await mkdir(join(root, ".Nilo", "runtime", "evidence"), { recursive: true });
   await writeFile(evidencePath, "reproduccion minima\n", "utf8");
 
-  await assert.rejects(createFinding({
+  // Sin destino no se rechaza: abre un seguimiento del bloque para el planner, y la unit no tiene hallazgo todavía (U3, 9.0.0).
+  const sinDestino = await createFinding({
     project: root,
     id: "WORK-001",
     findingId: "FIND-000",
@@ -286,7 +287,9 @@ test("RELATED-FOLLOW-UP exige destino y crea relacion bidireccional", async (t) 
     causality: "La dependencia compartida conecta ambos comportamientos",
     paths: ["src/shared.js"],
     evidence: [".Nilo/runtime/evidence/related.txt"],
-  }), /target-id/);
+  });
+  assert.deepEqual([sinDestino.follow_up.kind, sinDestino.follow_up.finding, sinDestino.follow_up.units], ["finding", "FIND-000", ["WORK-001"]]);
+  assert.equal((await verifyFindings(root, "WORK-001")).findings.length, 0);
 
   await createFinding({
     project: root,
@@ -386,29 +389,18 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-b", agentId: "dev-b" });
   await releaseClaim({ project: root, id: "WORK-001", claimId: developerB.claim_id, owner: "dev-b" });
   git(root, ["add", "."]); git(root, ["commit", "-m", "fix direct finding"]);
-  await buildQualityPlan({ project: root, id: "WORK-001", base });
+  // 9.0.0 (U3): el auditor de una unit general la resuelve con su claim y evidencia nueva, sin Quality Plan ni Quality Run.
   const auditorB = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit-b", role: "auditor", ttlSeconds: 60 });
-  const run = await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
-    role: "auditor", runId: "audit-b", claimId: auditorB.claim_id, owner: "audit-b" });
   const resolutionPath = join(root, ".Nilo", "runtime", "evidence", "retest.txt");
-  await writeFile(resolutionPath, "retest exacto PASS\n");
+  await writeFile(resolutionPath, "la reproducción ya no falla\n");
   const resolved = await resolveFinding({ project: root, id: "WORK-001", findingId: "DIRECT-001",
-    claimId: auditorB.claim_id, owner: "audit-b", qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
-    qualityRun: run.path, evidence: [".Nilo/runtime/evidence/retest.txt"] });
+    claimId: auditorB.claim_id, owner: "audit-b", evidence: [".Nilo/runtime/evidence/retest.txt"] });
   assert.equal(resolved.finding.body_sha256, originalBodyHash);
   assert.equal(resolved.finding.lifecycle.status, "RESOLVED");
-  // quality:plan regenera el plan de la unit en la misma ruta: la resolución se
-  // verifica con el plan que fijó, no con el que haya ahora (#63).
-  const planPath = join(root, ".Nilo", "runtime", "quality", "plans", "WORK-001.json");
-  const fixedPlan = await readFile(planPath);
-  await writeFile(planPath, JSON.stringify({ ...JSON.parse(fixedPlan), generated_at: "regenerado" }), "utf8");
-  const replanned = await verifyFindings(root, "WORK-001");
-  assert.equal(replanned.ok, true, replanned.errors.join("\n"));
-  assert.match(replanned.warnings.join("\n"), /plan del retest .*se verificó con su copia/);
-  await writeFile(planPath, fixedPlan);
+  assert.deepEqual(resolved.finding.lifecycle.resolution.audit, { claim_id: auditorB.claim_id });
+  assert.equal((await verifyFindings(root, "WORK-001")).ok, true);
   await assert.rejects(resolveFinding({ project: root, id: "WORK-001", findingId: "DIRECT-001",
-    claimId: auditorB.claim_id, owner: "audit-b", qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json",
-    qualityRun: run.path, evidence: [".Nilo/runtime/evidence/retest.txt"] }), /OPEN -> RESOLVED/);
+    claimId: auditorB.claim_id, owner: "audit-b", evidence: [".Nilo/runtime/evidence/retest.txt"] }), /OPEN -> RESOLVED/);
   await alterarEvidenciaFijada(root, historicalPath, "evidencia histórica preservada pero con drift\n");
   const verified = await verifyFindings(root, "WORK-001");
   assert.equal(verified.ok, true, verified.errors.join("\n"));

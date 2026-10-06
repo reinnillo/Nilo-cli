@@ -10,7 +10,7 @@ import { releaseBlockClaim } from "#work/claims";
 import { git, gitResult } from "#core/git";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
-import { annotatePass, assertCheckCoverage, passBlockers, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
+import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
 /**
@@ -193,9 +193,11 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   const problems = [];
   for (const unit of units) {
     try {
-      assertCheckCoverage(runs.get(unit).run.unit.acceptance.checks, groups.get(unit));
-      normalizeCheckResults(groups.get(unit));
-      declaredFailureClass(groups.get(unit));
+      const { checks, findings } = splitFindingChecks(groups.get(unit));
+      assertCheckCoverage(runs.get(unit).run.unit.acceptance.checks, checks);
+      normalizeCheckResults(checks);
+      declaredFailureClass(checks);
+      await assertFindingChecks(root, unit, findings);
     } catch (error) { problems.push(`${unit}: ${error.message}`); }
   }
   if (problems.length) throw new Error(`CODE-AUDIT-CHECKS-INCOMPLETE: los checks del bloque ${state.block} no se sostienen; no se ejecutó nada:\n${problems.map((entry) => `  - ${entry}`).join("\n")}`);
@@ -236,7 +238,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   // Lo que impida cerrar una unit se sabe antes de commitear: el bloque se cierra entero o no se escribe nada.
   if (passed) {
     const blockers = [];
-    for (const unit of units) blockers.push(...await passBlockers(root, runs.get(unit).item));
+    for (const { unit, judgement } of judged) blockers.push(...await passBlockers(root, runs.get(unit).item, judgement.verifiedFindings.map((entry) => entry.finding)));
     if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.join(" ")} No se commiteó ni se escribió nada.`);
     assertCanCommit(root, state.block);
   }
