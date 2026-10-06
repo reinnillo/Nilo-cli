@@ -1,5 +1,119 @@
 # Notas de release
 
+## 9.0.0
+
+Nilo rápido y en paralelo. Un agente gobernado por Nilo registró su propia imagen
+de runner para que una prueba pasara, y el clasificador de Claude Code lo bloqueó:
+con Nilo el propietario tenía que estar pegado a la pantalla. La causa eran tres
+decisiones del modelo. La garantía era certificar el commit exacto de cada unit
+en un runner aislado, con un recibo firmado, y cada gate de esa cadena fallaba a
+su manera. El flujo era de un solo hilo y el trabajo no. Y el write-set era una
+jaula que fijaba quien no había investigado. 9.0.0 cambia las tres. Es una major:
+cambian la superficie de la CLI y el payload de `next`.
+
+**Sin certificación ni aprobaciones.** El PASS del auditor independiente lleva la
+unit a `DONE` en el mismo comando, y una entrega que no exige auditoría también.
+No hay recibos, Quality Plan firmado, propuestas, grants, clases `sensitive` y
+`release`, aprobaciones permanentes ni exenciones de calidad. Los comandos de una
+unit corren por su carril sin pedir permiso. La trazabilidad es el commit de cada
+unit, el registro de la auditoría de su bloque y sus hallazgos.
+
+**Pruebas en el host.** Las pruebas corren en el host por defecto.
+`execution.isolation` es la única fuente del carril, y aislarlas en Docker es una
+decisión del propietario: `nilo isolation docker --apply` lo activa y sólo
+entonces Nilo aprovisiona el runner. Con `host`, `quality:runner:configure` y
+`tools:ensure` se rechazan (`ISOLATION-HOST`), y `next` nunca manda a
+aprovisionar. Antes de cada comando de una unit, Nilo compara el lockfile con lo
+instalado: si difieren, el fallo no se carga al candidato y el resultado nombra
+el comando de instalación. Nilo no instala.
+
+**Pruebas por riesgo.** Una auditoría corre la aceptación de cada unit y, una vez
+por bloque, las validaciones del proyecto que pide el riesgo: `unit` salvo en
+`docs`, e `integration` desde `high`. Una categoría sin validación registrada no
+detiene nada: abre un seguimiento del bloque para el planner. Si la suite falla
+con todas las units en PASS, el bloque espera el diagnóstico del debugger
+(`nilo code:block:diagnose`) sin FAIL ni rondas.
+
+**Reservas, no jaulas.** El write-set de una unit es una reserva. Fuera de ella se
+escribe si nadie más la tiene reservada: la ruta se suma a la reserva por el
+`agent_id` del hook, y la entrega dice por qué la tocó. En la reserva de otra unit
+el gate deniega y nombra la unit y su agente. Lo que cambió una unit es lo que
+cubre su reserva, así que se retiran la foto del árbol por ronda,
+`pre_existing_dirty`, la atribución por instantes y `scope_foreign`/`scope_legacy`.
+Un claim se liga a su subagente: SubagentStop suelta lo que no entregó, y el TTL
+de 4 h es sólo una red.
+
+**Paralelo.** `next` (schema 2.0.0) da el lote lanzable (`launch`): las units
+listas de la fase abierta, sin dependencias abiertas ni preguntas pendientes y
+con reservas disjuntas, cada una con su comando. Describe todo lo que está en
+curso (`in_flight`, `blocks`, `unowned`) y el paso propio del orchestrator.
+Salen `awaiting` y `active.block_audit`. El estado se reinyecta cuando vuelve un
+subagente, y si `next` falla o pasa su presupuesto el hook lo dice. Con 200 units
+en curso, `next` pasa de unos 30 s a unos 3 s.
+
+**Auditoría por bloque.** El código se audita sólo por bloque: el auditor entra
+cuando todas sus units de código entregaron. Con el bloque en PASS, Nilo hace un
+commit por unit con lo de su reserva. Si un hook de git rechaza una, sólo esa
+vuelve como un FAIL. Un `DIRECT-CANDIDATE` se verifica en la siguiente auditoría
+del bloque y lo resuelve su PASS.
+
+**Rondas y debugger.** Cada unit tiene 3 FAIL de auditoría. Después entra el
+debugger y, si sigue, la unit va al planner con los hallazgos y el diagnóstico.
+La repetición ya no escala antes (`REPEATED_FAILURE`). El debugger se pide a
+demanda (`code:run:debug:open`): developer, auditor u orchestrator lo abren desde
+desarrollo, auditoría o escalación, en cualquier fase, riesgo o bloque. No gasta
+ronda, vuelve a quien lo pidió y tiene 2 sesiones por run.
+
+**Árbol.** Initiative → Fase → Bloque → Unit. La sesión sale y los números de
+bloques y units no cambian. Las fases son las etapas del trabajo (`exploracion`,
+`planeacion`, `diseno`, `desarrollo`, `verificacion`, `entrega`) y se abren en
+orden: una unit `READY` de una fase posterior espera (`WORK-PHASE-NOT-OPEN`). No
+hay topes por nivel, pero un bloque tiene al menos dos units
+(`WORK-TREE-BLOCK-SINGLE`).
+
+**Un solo planner.** El architect se integra en el planner, que investiga el
+código antes de fijar el alcance; `architect` responde `ROLE-RETIRED`. El
+Human-Gate es de la planificación: sólo el planner escribe preguntas
+(`HUMAN-GATE-PLANNER-ONLY`), y developer, auditor y debugger escalan a él. El
+developer de un ciclo de código escala con `nilo code:run:escalate`.
+
+**Flash.** La verificación del planner y la auditoría viven en el registro del
+flash: no hay unit de revisión ni initiative `revisiones-flash`.
+
+**Comandos retirados.** Cada uno responde con la versión que lo retiró y su
+reemplazo.
+
+| Retirado | Reemplazo |
+|---|---|
+| `execution:plan`, `execution:run` | la aceptación corre en `code:run:develop` y `code:block:audit`, y las validaciones en `quality:run`, por el carril de la unit |
+| `execution:approve`, `execution:rebind`, `quality:approve` | no hay aprobaciones de ejecución |
+| `audit:create` | el PASS de `code:block:audit` lleva sus units a `DONE`; en una unit general, `history:record --role auditor --outcome PASS` |
+| `audit:verify` | el commit de la unit y su registro de auditoría (`code:run:show`) |
+| `close`, `close:prepare` | no hay cierre aparte: la unit llega a `DONE` con el PASS o con la entrega que no exige auditoría |
+| `candidate:isolate`, `candidate:list`, `candidate:release` | el auditor juzga la entrega en el árbol del proyecto |
+| `quality:waive` | una categoría sin validación abre un seguimiento del bloque; el planner la registra con `quality:validation:add` |
+| `code:run:audit` | `code:block:audit` |
+| `code:run:reopen` | ninguna ronda reprueba por lo que escribe otra unit |
+| `heartbeat` | el claim vive lo que su subagente; uno vencido se vuelve a reclamar con `claim` |
+| `test:postgres:provision`, `test:postgres:release` | la prueba o el proyecto levantan el servicio en su propio comando |
+| `--block-audit` | todo bloque se audita entero |
+| `--session` y su declaración en la ubicación | la ubicación es fase y bloque (`UNIT-PLACEMENT-SESSION-RETIRED`) |
+| rol `architect` | `planner` |
+| `standing_approvals` del perfil | se lee para que el `OWNER.md` cargue y no concede nada |
+
+Nuevos: `nilo isolation`, `nilo code:run:escalate`, `nilo code:block:diagnose`, y
+`nilo write:gate` y `nilo claim:hook`, que usan los hooks.
+
+**Actualizar.** `nilo upgrade` lleva un proyecto 8.x al modelo nuevo. Aplana las
+sesiones del árbol y mapea `analisis` a `planeacion`. Una unit que esperaba el
+cierre (`AWAITING_ORCHESTRATOR`) va a `DONE`, de vuelta a auditoría o al planner,
+con la misma regla de `DONE`. El runner pasa a `host` salvo que el proyecto ya
+declare `isolation`, conservando la imagen. Las units del architect pasan al
+planner. Propuestas, recibos, exenciones, leases, guías retiradas y
+`revisiones-flash` se copian a `.Nilo/runtime/legacy-9/` sin borrar evidencia.
+La integración de agente se reinstala con los hooks nuevos (PostToolUse de
+`nilo claim` y de la herramienta Agent), como en cada cambio de versión.
+
 ## 8.1.0
 
 Segunda parte de las units en paralelo (#84): la ronda registrada con 8.0.0 se
