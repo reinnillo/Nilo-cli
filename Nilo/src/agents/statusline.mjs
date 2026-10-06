@@ -13,7 +13,7 @@ import { openRelay, pendingFailure, readChain } from "#agents/relay-state";
  * importa desde el CLI que la generó y escribe. Hasta 6.x la plantilla
  * replicaba la traducción a mano, así que cada dato nuevo era otra copia.
  *
- *   Nilo {architect} • creacion-componente-btnSubmint → P-000/S-001/B-009/U-000 · paso
+ *   Nilo {architect} • creacion-componente-btnSubmint → P-000/B-009/U-000 · paso
  *   ctx ▓▓░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41% · relevo: no
  *
  * Un dato que no llega se omite, nunca se inventa.
@@ -120,9 +120,9 @@ export function renderStatusline(state = {}, { columns = Infinity, color = true 
     });
     segments.push({ text: "}" });
     if (state.placement) {
-      const { initiative, phase, session, block, unit } = state.placement;
+      const { initiative, phase, block, unit } = state.placement;
       segments.push({ text: " • " }, { text: initiative, color: "bold" }, { text: " → " },
-        { text: `${[phase, session, block].join("/")}/`, color: "dim" }, { text: unit ?? "?", color: "bold" });
+        { text: `${phase}/${block}/`, color: "dim" }, { text: unit ?? "?", color: "bold" });
     } else if (state.unit) segments.push({ text: " • " }, { text: state.unit, color: "bold" });
     return segments;
   };

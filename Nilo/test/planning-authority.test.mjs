@@ -24,13 +24,13 @@ async function fixture() {
 function identity(data, overrides = {}) { return { agentId: "planner-1", claimId: data.claim.claim_id, delegationId: data.delegation.delegation_id, planningContext: "init-a", ...overrides }; }
 function unit(data, overrides = {}) { return { project: data.root, goal: "Implementar una unidad verificable y acotada", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Resultado disponible"], tests: ["node --test"], initiativeId: "init-a",
   phaseTitle: "Fase A", phaseKind: "analisis", phaseDeliverable: "El análisis de la iniciativa A", phaseExitCriteria: "El análisis está entregado",
-  sessionTitle: "Sesión A", sessionGoal: "Analizar la iniciativa A", blockTitle: "Bloque A", blockScope: ["docs/**", ".Nilo/docs/**"],
+  blockTitle: "Bloque A", blockScope: ["docs/**", ".Nilo/docs/**"],
   ...identity(data), ...overrides }; }
 
 test("sólo planner delegado con claim activo puede crear unit y plan", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addWorkItem(unit(data));
-  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-a", title: "Iniciativa A", status: "READY", phases: [{ id: "P-000", title: "Fase A", kind: "analisis", deliverable: "El análisis de la iniciativa A", exit_criteria: "El análisis está entregado", status: "READY", sessions: [{ id: "S-000", title: "Sesión A", goal: "Analizar la iniciativa A", status: "READY", blocks: [{ id: "B-000", title: "Bloque A", scope: ["docs/**"], status: "READY", units: [{ title: "Unit A", status: "READY", work_item_id: "init-a/U-000" }] }] }] }] }] };
+  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-a", title: "Iniciativa A", status: "READY", phases: [{ id: "P-000", title: "Fase A", kind: "analisis", deliverable: "El análisis de la iniciativa A", exit_criteria: "El análisis está entregado", status: "READY", blocks: [{ id: "B-000", title: "Bloque A", scope: ["docs/**"], status: "READY", units: [{ title: "Unit A", status: "READY", work_item_id: "init-a/U-000" }] }] }] }] };
   await writeWorkPlan({ project: data.root, plan, ...identity(data) });
   assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "work-plan.json"))).initiatives[0], "init-a");
 });
@@ -60,8 +60,8 @@ for (const [nombre, ligar] of [["sole-open-unit", {}], ["explícita", { workItem
     const planning = await createDelegation({ project: data.root, sessionId: session.session_id, planningContext: "init-a", role: "planner",
       agentId: "planner-1", objective: "Crear la unit destino de un follow-up", skillDecision: { mode: "none", reason: "No requiere capacidad adicional." } });
     const second = await addWorkItem(unit(data, { readSet: [".Nilo/docs/**"], writeSet: [".Nilo/docs/**"], delegationId: planning.delegation_id,
-      phase: "P-000", session: "S-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined, phaseDeliverable: undefined, phaseExitCriteria: undefined,
-      sessionTitle: undefined, sessionGoal: undefined, blockTitle: undefined, blockScope: undefined }));
+      phase: "P-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined, phaseDeliverable: undefined, phaseExitCriteria: undefined,
+      blockTitle: undefined, blockScope: undefined }));
     assert.equal(second.id, "init-a/U-001");
     // 7.1.0 (#79): la sesión trabaja la initiative de su unit, no sólo esa unit. Otra
     // unit de init-a se delega desde ella; una de otra initiative, no.
@@ -105,9 +105,9 @@ test("una escritura de planificación sólo toca la initiative que cubre el clai
     "updateWorkItem": (who) => updateWorkItem(data.root, foreign.id, { goal: "Otro objetivo verificable de init-b" }, who),
     "work:amend": (who) => amendWorkContract({ project: data.root, id: foreign.id, contract: { goal: "Otro objetivo verificable de init-b" },
       reason: "Cambio de objetivo desde otra initiative", ...who }),
-    "work:place": (who) => placeWorkItem({ project: data.root, id: foreign.id, initiativeId: "init-b", phase: "P-000", session: "S-000", block: "B-000", apply: true, ...who }),
-    "work:add": (who) => addWorkItem(unit(data, { initiativeId: "init-b", phase: "P-000", session: "S-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined,
-      phaseDeliverable: undefined, phaseExitCriteria: undefined, sessionTitle: undefined, sessionGoal: undefined, blockTitle: undefined, blockScope: undefined, ...who })),
+    "work:place": (who) => placeWorkItem({ project: data.root, id: foreign.id, initiativeId: "init-b", phase: "P-000", block: "B-000", apply: true, ...who }),
+    "work:add": (who) => addWorkItem(unit(data, { initiativeId: "init-b", phase: "P-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined,
+      phaseDeliverable: undefined, phaseExitCriteria: undefined, blockTitle: undefined, blockScope: undefined, ...who })),
     "work:plan:write (cambia init-b)": async (who) => writeWorkPlan({ project: data.root, ...who, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [bare(await treeOf(data.root, "init-a")),
       { ...bare(await treeOf(data.root, "init-b")), title: "Iniciativa B renombrada" }] } }),
     "work:plan:write (retira init-b)": async (who) => writeWorkPlan({ project: data.root, ...who, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [bare(await treeOf(data.root, "init-a"))] } }),

@@ -10,7 +10,7 @@ import { clip, paintStatusline, renderStatusline } from "#agents/statusline";
 import { trackSubagent } from "#runtime/live-subagents";
 
 const STATE = {
-  roles: ["architect"], placement: { initiative: "creacion-componente-btnSubmint", phase: "P-000", session: "S-001", block: "B-009", unit: "U-000" },
+  roles: ["architect"], placement: { initiative: "creacion-componente-btnSubmint", phase: "P-000", block: "B-009", unit: "U-000" },
   step: "Delegar al architect la propuesta de la validación integrada del componente",
   context: { pct: 7, window: 1_000_000 }, session_tokens: 1_200_000, subagent_tokens: 340_000, cache_pct: 94,
   five_hour_pct: 23, seven_day_pct: 41, relay: "no",
@@ -20,14 +20,14 @@ const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
 
 test("para un estado fijo, las dos líneas son exactamente las esperadas, sin color y con color", () => {
   const plain = renderStatusline(STATE, { color: false });
-  assert.equal(plain, "Nilo {architect} • creacion-componente-btnSubmint → P-000/S-001/B-009/U-000 · Delegar al architect la propuesta de la validación integrada del componente\n"
+  assert.equal(plain, "Nilo {architect} • creacion-componente-btnSubmint → P-000/B-009/U-000 · Delegar al architect la propuesta de la validación integrada del componente\n"
     + "ctx ▓▓░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41% · relevo: no");
   const colored = renderStatusline(STATE, { color: true });
   assert.notEqual(colored, plain);
   assert.equal(strip(colored), plain, "el color no cambia el texto");
   assert.match(colored, /\x1b\[1;36mNilo\x1b\[0m/, "Nilo en color de marca");
   assert.match(colored, /\x1b\[32m▓▓░░░░░░░░\x1b\[0m/, "por debajo del 20 % la barra es verde");
-  assert.match(colored, /\x1b\[2mP-000\/S-001\/B-009\/\x1b\[0m\x1b\[1mU-000\x1b\[0m/, "la ruta atenuada y la unit resaltada");
+  assert.match(colored, /\x1b\[2mP-000\/B-009\/\x1b\[0m\x1b\[1mU-000\x1b\[0m/, "la ruta atenuada y la unit resaltada");
   // La barra cambia de color en los umbrales del relevo y se llena al relevar.
   assert.match(renderStatusline({ ...STATE, context: { pct: 20, window: 1_000_000 } }), /\x1b\[33m▓▓▓▓▓▓▓░░░\x1b\[0m 20%/);
   assert.match(renderStatusline({ ...STATE, context: { pct: 30, window: 1_000_000 } }), /\x1b\[31m▓▓▓▓▓▓▓▓▓▓\x1b\[0m 30%/);
@@ -46,7 +46,7 @@ test("varios subagentes se agrupan por rol y, con COLUMNS estrecho, se compactan
   assert.equal(narrow[0], "Nilo {architect +2} • creacion-componente-btnSubmint →…");
   assert.ok(narrow.every((line) => line.length <= 60), narrow.join("\n"));
   const wider = renderStatusline({ ...STATE, roles }, { color: false, columns: 130 }).split("\n")[0];
-  assert.match(wider, /^Nilo \{architect, developer×2\} • .* · Delegar al architect la propuesta de…$/, "el paso se recorta en frontera de palabra, con …");
+  assert.match(wider, /^Nilo \{architect, developer×2\} • .* · Delegar al architect la propuesta de la…$/, "el paso se recorta en frontera de palabra, con …");
   assert.ok(wider.length <= 130);
   // Con color, el recorte sale igual y no parte ningún código.
   assert.equal(strip(renderStatusline({ ...STATE, roles }, { color: true, columns: 60 }).split("\n")[0]), narrow[0]);
@@ -76,7 +76,7 @@ test("la statusline pinta los subagentes vivos, lo que dejó el hook y lo consum
   const session = "sesion-sl";
   await mkdir(join(root, ".Nilo", "runtime", "context"), { recursive: true });
   await writeFile(join(root, ".Nilo", "runtime", "context", `hook-${session}.json`), JSON.stringify({ unit: "btn/U-000", step: "Implementar el botón",
-    placement: { initiative: "btn", phase: "P-000", session: "S-000", block: "B-000", unit: "U-000" }, actor_role: "developer" }));
+    placement: { initiative: "btn", phase: "P-000", block: "B-000", unit: "U-000" }, actor_role: "developer" }));
   const transcript = join(parent, "sesion.jsonl");
   await writeFile(transcript, `${JSON.stringify({ type: "assistant", message: { id: "m1", usage: { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 3500 } } })}\n`);
   const input = { session_id: session, transcript_path: transcript, model: { id: "claude-opus-5-5" },
@@ -84,7 +84,7 @@ test("la statusline pinta los subagentes vivos, lo que dejó el hook y lo consum
     prompt_cache: { hit_ratio: 0.5 }, rate_limits: { five_hour: { used_percentage: 12.4 }, seven_day: { used_percentage: 85 } } };
 
   const alone = await paintStatusline({ root, input, env: { NO_COLOR: "1" } });
-  assert.equal(alone, "Nilo {developer} • btn → P-000/S-000/B-000/U-000 · Implementar el botón\n"
+  assert.equal(alone, "Nilo {developer} • btn → P-000/B-000/U-000 · Implementar el botón\n"
     + "ctx ▓▓▓▓▓▓▓▓░░ 25% de 200k · sesión 5k tok · caché 50% · 5h 12% · 7d 85% · relevo: no");
   for (const [agent_id, agent_type] of [["a1", "nilo-architect"], ["a2", "nilo-developer"], ["a3", "nilo-developer"]]) {
     await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: session, cwd: root, agent_id, agent_type } });

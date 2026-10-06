@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
-import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
+import { readInitiativeTree, locateUnitInTree, treeBlocks } from "#work/unit-placement";
 import { developerBrief, readCodeRun } from "#execution/code-run";
 import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -155,14 +155,14 @@ async function plannerSections(root, item, _run, index, scope, initiativeId) {
   // Los hermanos son los del bloque que contiene la unit, no los de cualquier
   // bloque que se llame igual: un id de bloque sólo es único bajo su padre.
   if (found && placement) {
-    for (const phase of found.tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
+    for (const { block } of treeBlocks(found.tree)) {
       if ((block.units ?? []).some((unit) => unit.work_item_id === item.id)) for (const unit of block.units) siblings.add(unit.work_item_id);
     }
   }
   const related = open.filter((entry) => siblings.has(entry.id) || (item.depends_on ?? []).includes(entry.id) || (entry.depends_on ?? []).includes(item.id))
     .map((entry) => ({ id: entry.id, status: entry.status, goal: entry.goal }));
   const candidates = candidatePaths(index, scope);
-  const sections = { position: placement ? { initiative: initiativeId, phase: placement.phase, session: placement.session, block: placement.block } : null,
+  const sections = { position: placement ? { initiative: initiativeId, phase: placement.phase, block: placement.block } : null,
     depends_on: item.depends_on ?? [], related_units: related.slice(0, MAX_LISTED),
     ...(candidates ? { candidate_paths: candidates.slice(0, MAX_LISTED) } : {}) };
   return { sections, drop: ["candidate_paths", "related_units"], how: { candidate_paths: "nilo related PATH", related_units: "nilo work:list" } };

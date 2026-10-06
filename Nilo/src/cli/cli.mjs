@@ -175,21 +175,22 @@ Uso:
   nilo context [--project PATH]
   nilo generate [--project PATH]
   nilo work:add --from FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--dry-run] [--project PATH]
-    La unit en un JSON del proyecto: goal, kind, risk, deliverable, placement {initiative, phase, session, block},
+    La unit en un JSON del proyecto: goal, kind, risk, deliverable, placement {initiative, phase, block},
     depends_on, security y, con kind=code, code_unit sin id (objeto o ruta) y execution_profile {deterministic,
     ambiguity, architecture_dependency, justification}. Cada nivel de placement es el numero de un nodo existente
-    ("P-000") o uno nuevo con sus campos: fase {title, kind, deliverable, exit_criteria}, sesion {title, goal}, bloque
+    ("P-000") o uno nuevo con sus campos: fase {title, kind, deliverable, exit_criteria} o bloque
     {title, scope: [rutas]}. Nilo asigna la referencia (<initiative>/U-000) y los
     numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
     write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
     devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
-  nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--session S-000|--session-title TEXT --session-goal TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
+  nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative y, por nivel, el numero de un nodo existente (--phase P-000)
     o uno nuevo con su titulo (--phase-title TEXT). Una fase nueva declara su tipo (--phase-kind analisis|diseno|
     desarrollo|verificacion|entrega) y solo admite las units de ese tipo: rol, kind y deliverable (PHASE-KIND-MISMATCH).
-    Una fase nueva declara tambien lo que produce y cuando termina; una sesion, su objetivo; un bloque, las rutas
-    que cubre, y toda unit suya escribe dentro (WORK-TREE-SCOPE). Topes: ${TREE_LIMITS.units_per_block} units por bloque, ${TREE_LIMITS.blocks_per_session} bloques por sesion,
-    ${TREE_LIMITS.sessions_per_phase} sesiones por fase (WORK-TREE-LIMIT). Una unit general declara --assigned-role con un rol que su fase admita.
+    Una fase nueva declara tambien lo que produce y cuando termina; un bloque, las rutas que cubre, y toda unit
+    suya escribe dentro (WORK-TREE-SCOPE). Tope: ${TREE_LIMITS.units_per_block} units por bloque (WORK-TREE-LIMIT). El arbol es
+    initiative, fase, bloque y unit: --session y su declaracion se rechazan (UNIT-PLACEMENT-SESSION-RETIRED).
+    Una unit general declara --assigned-role con un rol que su fase admita.
     Todo bloque se audita entero: cuando entregan sus units de código, un auditor las juzga juntas (code:block:audit).
     Nilo numera los nodos nuevos y asigna la referencia de la
     unit (<initiative>/U-000); no hay --id. Omitir la ubicacion se rechaza con UNIT-PLACEMENT-REQUIRED. Una
@@ -212,11 +213,11 @@ Uso:
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   nilo work:list [--project PATH]
-  nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND ...] [--session S-000|--session-title TEXT --session-goal TEXT]
+  nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND ...]
     [--block B-000|--block-title TEXT --block-scope PATH...] --agent-id ID --claim-id UUID --delegation-id UUID --apply
-    Reubica una unit existente en una fase, sesion y bloque reales; conserva su numero.
+    Reubica una unit existente en una fase y un bloque reales; conserva su numero.
   nilo work:placement [--project PATH]
-    Lista las units que todavia no viven en una fase, sesion y bloque reales.
+    Lista las units que todavia no viven en una fase y un bloque reales.
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
   nilo project:explore [--project PATH] [--record]

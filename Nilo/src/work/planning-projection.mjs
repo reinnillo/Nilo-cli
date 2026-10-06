@@ -7,7 +7,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
  * Lo que el planner recibe al delegarle una initiative: una proyección de sólo
  * lectura de `.Nilo/work/`, no un permiso.
  *
- * El prompt del planner exige Initiative → Phase → Session → Block → Unit, pero
+ * El prompt del planner exige Initiative → Phase → Block → Unit, pero
  * la delegación por `planning_context` no le entregaba el árbol ni las
  * dependencias en las que apoyar esa ubicación, así que la elegía a ciegas.
  * Aquí se le entregan, junto con las reglas que el arnés aplicará al persistir.
@@ -20,7 +20,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 const MAX_PROJECTED_UNITS = 200;
 
 const RULES = Object.freeze([
-  "Toda unit nueva declara initiative, phase, session y block; sin los cuatro no se persiste.",
+  "Toda unit nueva declara initiative, phase y block; sin los tres no se persiste.",
   "Cada depends_on debe nombrar una unit que ya existe.",
   "Una unit kind=code declara deterministic, ambiguity, architecture_dependency y justification; el arnés deriva archivos, módulos, comando y ruta.",
   "index.json y snapshot.json son vistas derivadas: léelas, no las edites.",
@@ -30,12 +30,9 @@ function hierarchy(tree) {
   if (!tree) return null;
   return (tree.phases ?? []).map((phase) => ({
     id: phase.id, title: phase.title,
-    sessions: (phase.sessions ?? []).map((session) => ({
-      id: session.id, title: session.title,
-      blocks: (session.blocks ?? []).map((block) => ({
-        id: block.id, title: block.title,
-        units: (block.units ?? []).map((entry) => entry.work_item_id) })),
-    })),
+    blocks: (phase.blocks ?? []).map((block) => ({
+      id: block.id, title: block.title,
+      units: (block.units ?? []).map((entry) => entry.work_item_id) })),
   }));
 }
 
@@ -50,7 +47,7 @@ export async function buildPlanningProjection(root, planningContext) {
     const placement = tree ? locateUnitInTree(tree, item.id) : null;
     return { id: item.id, status: item.status, kind: item.kind ?? null, depends_on: item.depends_on ?? [],
       route: resolveExecutionRoute(item)?.route ?? null,
-      placement: placement ? { phase: placement.phase.id, session: placement.session.id, block: placement.block.id } : null };
+      placement: placement ? { phase: placement.phase.id, block: placement.block.id } : null };
   });
   return {
     schema_version: "1.0.0",

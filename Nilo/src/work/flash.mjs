@@ -7,7 +7,6 @@ import { withLock } from "#core/lock";
 import { git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { createWorkItem, updateWorkItem } from "#work/work-items";
 import { readInitiativeTree } from "#work/unit-placement";
-import { TREE_LIMITS } from "#work/phase-kinds";
 import { pathMatchesPattern } from "#execution/code-unit";
 
 /**
@@ -328,21 +327,15 @@ export const REVIEW_INITIATIVE = "revisiones-flash";
 
 /**
  * Dónde va la unit de revisión: un bloque por flash en la initiative de
- * revisiones, en una fase de verificación, abriendo sesión o fase cuando la
- * actual llega a su tope (`TREE_LIMITS`).
+ * revisiones, en su última fase de verificación, o en una nueva si no la hay.
  */
 async function reviewPlacement(root, flash) {
   const newPhase = { phaseTitle: "Revisiones flash", phaseKind: "verificacion",
     phaseDeliverable: "Cada cambio flash revisado, auditado y commiteado", phaseExitCriteria: "Ninguna unit de revisión flash abierta" };
-  const newSession = { sessionTitle: "Cambios desplegados en flash", sessionGoal: "Auditar y commitear lo que se desplegó con urgencia" };
   const newBlock = { blockTitle: `Revisión de ${flash.id}`, blockScope: flash.brief.paths };
   const tree = (await readInitiativeTree(root, REVIEW_INITIATIVE))?.tree;
   const phase = [...(tree?.phases ?? [])].reverse().find((entry) => entry.kind === "verificacion");
-  if (!phase) return { ...newPhase, ...newSession, ...newBlock };
-  const session = [...(phase.sessions ?? [])].reverse().find((entry) => (entry.blocks ?? []).length < TREE_LIMITS.blocks_per_session);
-  if (session) return { phase: phase.id, session: session.id, ...newBlock };
-  if ((phase.sessions ?? []).length < TREE_LIMITS.sessions_per_phase) return { phase: phase.id, ...newSession, ...newBlock };
-  return { ...newPhase, ...newSession, ...newBlock };
+  return phase ? { phase: phase.id, ...newBlock } : { ...newPhase, ...newBlock };
 }
 
 /** La unit de revisión: la traza del flash en el plan, asignada directamente al auditor. */

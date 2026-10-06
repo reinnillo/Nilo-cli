@@ -236,7 +236,7 @@ function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], { amen
   // la de una unit que no está en ningún bloque, y lo que le falta es el bloque.
   if (run.state === "AUDITING") {
     return { do: "Ubicar la unit en un bloque: una unit de código se audita con el suyo",
-      command: `nilo work:place --id ${unitId} --initiative SLUG --phase P-000 --session S-000 --block B-000 ${identity} --apply`,
+      command: `nilo work:place --id ${unitId} --initiative SLUG --phase P-000 --block B-000 ${identity} --apply`,
       why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}, y ${unitId} no está en ningún bloque que la audite` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
@@ -541,7 +541,7 @@ async function firstUnitStep(root, claims) {
       + `--ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT ${tail}`],
     prerequisites,
     why: "no hay units abiertas; work:add exige la autoridad del planner (claim de planificación y delegación del orchestrator) "
-      + `y la ubicación en initiative (${context}), fase, sesión y bloque: por nivel, el número de un nodo existente (P-000) o uno nuevo con su título; una fase nueva declara su tipo y la unit un rol que ese tipo admita. `
+      + `y la ubicación en initiative (${context}), fase y bloque: por nivel, el número de un nodo existente (P-000) o uno nuevo con su título; una fase nueva declara su tipo y la unit un rol que ese tipo admita. `
       + "--from PATH lee la unit de un JSON (goal, kind, placement y, con kind=code, code_unit y execution_profile: el resto se deriva) "
       + "y devuelve todos los errores juntos; --dry-run valida sin escribir. Nilo asigna la referencia de la unit (<initiative>/U-000) y los números de los nodos nuevos. "
       + "Ejecuta los prerequisites en orden y vuelve a pedir next: los valores que ya existan llegan escritos" };
@@ -845,7 +845,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     : { contextTokens, contextLimit };
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
-  // En orden del árbol: fase, sesión, bloque y unit por su número (7.0.0). Una
+  // En orden del árbol: fase, bloque y unit por su número (7.0.0). Una
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);
   const rank = (item) => order.get(item.id) ?? Infinity;

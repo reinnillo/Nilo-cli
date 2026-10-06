@@ -33,20 +33,24 @@ import { TREE_STATUSES } from "#work/unit-states";
  * ubica, no una unit colgada de un nodo que nadie eligió.
  */
 
-const KINDS = Object.freeze(["phase", "session", "block"]);
-const CHILDREN = Object.freeze({ phase: "sessions", session: "blocks", block: "units" });
+const KINDS = Object.freeze(["phase", "block"]);
+const CHILDREN = Object.freeze({ phase: "blocks", block: "units" });
 
 /**
  * Número de cada nivel del árbol (7.0.0).
  *
+ * Desde 9.0.0 el árbol es Initiative → Fase → Bloque → Unit: la sesión salió
+ * (sólo agrupaba bloques y su nombre chocaba con la sesión de chat que mide el
+ * relevo), y los números de fase, bloque y unit no cambiaron.
+ *
  * Hasta 6.x el id de cada nodo lo elegía el planner: cada uno nombraba a su
  * manera y el nombre no decía el nivel. Desde 7.0.0 Nilo lo asigna: `P-000`,
- * `S-000`, `B-000`, `U-000`, secuenciales en toda la initiative (no por padre)
+ * `B-000`, `U-000`, secuenciales en toda la initiative (no por padre)
  * y desde `000`. `sequences` guarda el siguiente número de cada nivel y nunca
  * retrocede: un número archivado o retirado no se reutiliza, porque la
  * referencia `<initiative>/U-000` es la clave de todo el runtime de la unit.
  */
-export const NODE_LEVELS = Object.freeze({ phase: "P", session: "S", block: "B", unit: "U" });
+export const NODE_LEVELS = Object.freeze({ phase: "P", block: "B", unit: "U" });
 
 const levelPattern = (level) => new RegExp(`^${NODE_LEVELS[level]}-\\d{3,}$`);
 
@@ -60,15 +64,15 @@ function highestNumber(tree, level) {
   const visit = (node, depth) => {
     for (const child of node?.[CHILDREN_OF[depth]] ?? []) {
       if (LEVEL_AT[depth] === level && isNodeNumber(child.id, level)) highest = Math.max(highest, Number(child.id.slice(2)));
-      if (depth < 3) visit(child, depth + 1);
+      if (depth < 2) visit(child, depth + 1);
     }
   };
   visit(tree, 0);
   return highest;
 }
 
-const LEVEL_AT = Object.freeze(["phase", "session", "block", "unit"]);
-const CHILDREN_OF = Object.freeze(["phases", "sessions", "blocks", "units"]);
+const LEVEL_AT = Object.freeze(["phase", "block", "unit"]);
+const CHILDREN_OF = Object.freeze(["phases", "blocks", "units"]);
 
 /**
  * El siguiente número de un nivel. Cuenta `sequences` del árbol activo y del
@@ -83,7 +87,7 @@ export function nextNodeNumber(tree, level, archived = null) {
 }
 
 export function emptySequences() {
-  return { phase: 0, session: 0, block: 0, unit: 0 };
+  return { phase: 0, block: 0, unit: 0 };
 }
 
 /** Las secuencias de dos árboles de la misma initiative: la mayor de cada nivel. */
@@ -96,7 +100,7 @@ export function mergedSequences(...trees) {
   return merged;
 }
 
-const FLAG_NAMES = Object.freeze({ phase: "--phase", session: "--session", block: "--block" });
+const FLAG_NAMES = Object.freeze({ phase: "--phase", block: "--block" });
 
 /**
  * Normaliza la ubicación de `work:add`/`work:place` (flags o `--from`), o
@@ -110,14 +114,17 @@ const FLAG_NAMES = Object.freeze({ phase: "--phase", session: "--session", block
  */
 export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal,
   block, blockTitle, blockScope } = {}) {
-  const raw = { phase: [phase, phaseTitle], session: [session, sessionTitle], block: [block, blockTitle] };
-  const extra = { phase: { kind: phaseKind, deliverable: phaseDeliverable, exit_criteria: phaseExitCriteria }, session: { goal: sessionGoal },
-    block: { scope: blockScope } };
-  const given = (kind) => [...raw[kind], ...Object.values(extra[kind])].some((value) => value !== undefined && value !== null);
+  const present = (value) => value !== undefined && value !== null;
+  // La sesión salió del árbol (9.0.0). Se lee sólo para rechazarla: ignorarla
+  // dejaría la ubicación a medias con un error que no dice por qué.
+  if ([session, sessionTitle, sessionGoal].some(present)) throw new Error(SESSION_RETIRED_ERROR);
+  const raw = { phase: [phase, phaseTitle], block: [block, blockTitle] };
+  const extra = { phase: { kind: phaseKind, deliverable: phaseDeliverable, exit_criteria: phaseExitCriteria }, block: { scope: blockScope } };
+  const given = (kind) => [...raw[kind], ...Object.values(extra[kind])].some(present);
   const declared = KINDS.filter(given);
   if (!declared.length) return null;
   if (declared.length !== KINDS.length) {
-    throw new Error(`UNIT-PLACEMENT-INCOMPLETE: una ubicación declara fase, sesión y bloque; faltan ${KINDS.filter((kind) => !declared.includes(kind)).join(", ")}`);
+    throw new Error(`UNIT-PLACEMENT-INCOMPLETE: una ubicación declara fase y bloque; falta ${KINDS.filter((kind) => !declared.includes(kind)).join(", ")}`);
   }
   const placement = {};
   for (const kind of KINDS) {
@@ -148,10 +155,8 @@ export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDelivera
   }
   // Un nodo nuevo no tiene hijos todavía: referenciar uno existente debajo de él
   // sería colgarlo de dos padres.
-  for (const [parent, child] of [["phase", "session"], ["session", "block"]]) {
-    if (placement[parent].id === null && placement[child].id !== null) {
-      throw new Error(`UNIT-PLACEMENT-PARENT-NEW: ${child} ${placement[child].id} ya existe bajo otra ${parent}; una ${parent} nueva sólo admite una ${child} nueva`);
-    }
+  if (placement.phase.id === null && placement.block.id !== null) {
+    throw new Error(`UNIT-PLACEMENT-PARENT-NEW: el bloque ${placement.block.id} ya existe bajo otra fase; una fase nueva sólo admite un bloque nuevo`);
   }
   return placement;
 }
@@ -166,7 +171,7 @@ function declaredNode(kind, fields) {
     throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: una ${kind} nueva no trae id; Nilo le asigna el número`);
   }
   // Cada nivel nace con lo que lo define (7.0.0): la fase, su tipo, lo que
-  // produce y cuándo termina; la sesión, su objetivo; el bloque, su ámbito.
+  // produce y cuándo termina; el bloque, su ámbito.
   // Y sólo con eso: un campo que su nivel no declara no se guarda en el árbol como si decidiera algo.
   const unknown = Object.keys(rest).filter((field) => !Object.hasOwn(NODE_DECLARATIONS[kind], field))
     .map((field) => ({ field, problem: `${field} no es un campo que ${LEVEL_NAMES[kind]} declare (declara ${Object.keys(NODE_DECLARATIONS[kind]).join(", ")})` }));
@@ -199,7 +204,7 @@ function findOrCreate(tree, parent, plural, node, kind, archived) {
 }
 
 /**
- * Inserta la unit en `initiative.json` en la fase, sesión y bloque declarados,
+ * Inserta la unit en `initiative.json` en la fase y el bloque declarados,
  * creando y numerando los nodos nuevos. Devuelve el nodo de la unit.
  *
  * Una unit nueva (sin `item.id`) recibe aquí su número y su referencia
@@ -208,13 +213,13 @@ function findOrCreate(tree, parent, plural, node, kind, archived) {
  */
 export function placeUnitInTree(initiative, item, placement, { archived = null } = {}) {
   assertTreeWritable(initiative);
+  assertTreeTraversable(initiative);
   initiative.sequences = mergedSequences(initiative, archived);
   // Los nodos referenciados se resuelven antes de retirar la unit de su bloque:
   // la poda de nodos vacíos no puede llevarse la fase a la que se reubica.
   const previous = item.id ? unitNodes(initiative).find((entry) => entry.work_item_id === item.id) ?? null : null;
   const phase = findOrCreate(initiative, initiative, "phases", placement.phase, "phase", archived);
-  const session = findOrCreate(initiative, phase, "sessions", placement.session, "session", archived);
-  const block = findOrCreate(initiative, session, "blocks", placement.block, "block", archived);
+  const block = findOrCreate(initiative, phase, "blocks", placement.block, "block", archived);
   const number = isNodeNumber(previous?.id, "unit") ? previous.id
     : unitNumberOf(item.id, initiative.id) ?? nextNodeNumber(initiative, "unit", archived);
   // Un número tomado de la unit o de su referencia también consume la secuencia.
@@ -226,7 +231,7 @@ export function placeUnitInTree(initiative, item, placement, { archived = null }
   return node;
 }
 
-const LEVEL_NAMES = Object.freeze({ phase: "la fase", session: "la sesión", block: "el bloque" });
+const LEVEL_NAMES = Object.freeze({ phase: "la fase", block: "el bloque" });
 const nodeLabel = (level, node) => `${LEVEL_NAMES[level]} ${node.id ?? "nueva"} «${node.title}»`;
 
 const TREE_STATUS_SET = new Set(TREE_STATUSES);
@@ -275,38 +280,37 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     if (!marked && count > max) errors.push(`WORK-TREE-LIMIT: ${nodeLabel(level, node)} tiene ${count} ${what} y el máximo es ${max}; ${next}`);
   };
   for (const phase of listOf(tree.phases)) {
-    shape("phase", phase, nodeLabel("phase", phase), "sessions");
+    // Un árbol anterior a 9.0.0 cuelga sus bloques de sesiones: se aplana con el
+    // upgrade, y leerlo a medias daría una lista de errores que no dice por qué.
+    if (Object.hasOwn(phase, "sessions")) {
+      errors.push(`WORK-TREE-SESSION-RETIRED: ${nodeLabel("phase", phase)} tiene sesiones; desde 9.0.0 los bloques cuelgan de su fase. `
+        + "Un árbol anterior se aplana con nilo upgrade --apply; uno que escribes declara phases[].blocks[]");
+      continue;
+    }
+    shape("phase", phase, nodeLabel("phase", phase), "blocks");
     if (marked && phase.kind !== null && !isPhaseKind(phase.kind)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel("phase", phase)} PHASE-KIND-UNKNOWN: ${JSON.stringify(phase.kind ?? null)}`);
     declarations("phase", phase);
-    const sessions = listOf(phase.sessions);
-    limit("phase", phase, sessions.length, TREE_LIMITS.sessions_per_phase, "sesiones", `abre otra fase ${phase.kind ?? ""} con ${newNodeFlags("phase")}`);
-    for (const session of sessions) {
-      shape("session", session, nodeLabel("session", session), "blocks");
-      declarations("session", session);
-      const blocks = listOf(session.blocks);
-      limit("session", session, blocks.length, TREE_LIMITS.blocks_per_session, "bloques", `abre otra sesión con ${newNodeFlags("session")}`);
-      for (const block of blocks) {
-        shape("block", block, nodeLabel("block", block), "units");
-        declarations("block", block);
-        const units = listOf(block.units);
-        limit("block", block, units.length, TREE_LIMITS.units_per_block, "units", `abre otro bloque con ${newNodeFlags("block")}`);
-        let scope = null;
-        try { scope = marked ? null : normalizeScope(block.scope); } catch { /* ya es un WORK-TREE-DECLARATION */ }
-        for (const unit of units) {
-          shape("unit", unit, `la unit ${unit.id} (${unit.work_item_id})`, null);
-          if (typeof unit.work_item_id !== "string" || !UNIT_REF.test(unit.work_item_id)) {
-            errors.push(`WORK-TREE-SHAPE: la unit ${unit.id} no referencia una unit (work_item_id ${JSON.stringify(unit.work_item_id ?? null)})`);
-            continue;
-          }
-          count(refs, unit.work_item_id);
-          const item = items.get(unit.work_item_id);
-          if (!item) { errors.push(`WORK-TREE-UNKNOWN-UNIT: la unit ${unit.id} referencia ${unit.work_item_id}, que no existe en la initiative`); continue; }
-          if (isPhaseKind(phase.kind) && phaseKindMismatches(phase.kind, item).length) errors.push(phaseKindError(tree, phase, item).message);
-          const outside = scope ? (item.write_set ?? []).filter((path) => !scopeFitsWorkSet(scope, [path])) : [];
-          if (outside.length) {
-            errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
-              + `va en un bloque cuyo ámbito lo cubra o abre uno con ${newNodeFlags("block")}`);
-          }
+    for (const block of listOf(phase.blocks)) {
+      shape("block", block, nodeLabel("block", block), "units");
+      declarations("block", block);
+      const units = listOf(block.units);
+      limit("block", block, units.length, TREE_LIMITS.units_per_block, "units", `abre otro bloque con ${newNodeFlags("block")}`);
+      let scope = null;
+      try { scope = marked ? null : normalizeScope(block.scope); } catch { /* ya es un WORK-TREE-DECLARATION */ }
+      for (const unit of units) {
+        shape("unit", unit, `la unit ${unit.id} (${unit.work_item_id})`, null);
+        if (typeof unit.work_item_id !== "string" || !UNIT_REF.test(unit.work_item_id)) {
+          errors.push(`WORK-TREE-SHAPE: la unit ${unit.id} no referencia una unit (work_item_id ${JSON.stringify(unit.work_item_id ?? null)})`);
+          continue;
+        }
+        count(refs, unit.work_item_id);
+        const item = items.get(unit.work_item_id);
+        if (!item) { errors.push(`WORK-TREE-UNKNOWN-UNIT: la unit ${unit.id} referencia ${unit.work_item_id}, que no existe en la initiative`); continue; }
+        if (isPhaseKind(phase.kind) && phaseKindMismatches(phase.kind, item).length) errors.push(phaseKindError(tree, phase, item).message);
+        const outside = scope ? (item.write_set ?? []).filter((path) => !scopeFitsWorkSet(scope, [path])) : [];
+        if (outside.length) {
+          errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
+            + `va en un bloque cuyo ámbito lo cubra o abre uno con ${newNodeFlags("block")}`);
         }
       }
     }
@@ -321,7 +325,19 @@ export function initiativeTreeErrors(tree, items = new Map()) {
 
 /** Lanza `WORK-TREE-INVALID` con todos los incumplimientos del árbol, o nada si cumple. */
 export function assertInitiativeTree(tree, items = new Map()) {
-  const errors = initiativeTreeErrors(tree, items);
+  return throwTreeErrors(tree, initiativeTreeErrors(tree, items));
+}
+
+/**
+ * Lo que impide recorrer el árbol para colgarle una unit: una fase con sesiones
+ * no tiene bloques en su sitio. Se rechaza con el error del validador antes de
+ * buscar nodos, que si no darían un «no existe» que no dice por qué.
+ */
+function assertTreeTraversable(tree) {
+  throwTreeErrors(tree, initiativeTreeErrors(tree).filter((entry) => entry.startsWith("WORK-TREE-SESSION-RETIRED")));
+}
+
+function throwTreeErrors(tree, errors) {
   if (!errors.length) return tree;
   const error = new Error(`WORK-TREE-INVALID: ${errors.length} error(es) en ${tree.id}; no se escribió nada:\n${errors.map((entry) => `  - ${entry}`).join("\n")}`);
   error.code = "WORK-TREE-INVALID";
@@ -329,13 +345,28 @@ export function assertInitiativeTree(tree, items = new Map()) {
   throw error;
 }
 
+/**
+ * Los bloques del árbol en su orden, cada uno con su fase. Es el único
+ * recorrido del árbol: quien necesita bloques o units no baja nivel a nivel por
+ * su cuenta, así que la forma del árbol se decide aquí y en ningún otro sitio.
+ * Devuelve los nodos del árbol, no copias: quien los muta, muta el árbol.
+ */
+export function treeBlocks(tree) {
+  return listOf(tree?.phases).flatMap((phase) => listOf(phase.blocks).map((block) => ({ phase, block })));
+}
+
+/** Las units del árbol en su orden, cada una con su fase y su bloque. */
+export function treeUnits(tree) {
+  return treeBlocks(tree).flatMap(({ phase, block }) => listOf(block.units).map((unit) => ({ phase, block, unit })));
+}
+
 function unitNodes(initiative) {
-  return (initiative.phases ?? []).flatMap((phase) => (phase.sessions ?? []).flatMap((session) => (session.blocks ?? []).flatMap((block) => block.units ?? [])));
+  return treeUnits(initiative).map(({ unit }) => unit);
 }
 
 function detachUnit(initiative, workItemId) {
   let removed = null;
-  for (const phase of initiative.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
+  for (const { block } of treeBlocks(initiative)) {
     removed ??= (block.units ?? []).find((entry) => entry.work_item_id === workItemId) ?? null;
     block.units = (block.units ?? []).filter((entry) => entry.work_item_id !== workItemId);
   }
@@ -343,11 +374,8 @@ function detachUnit(initiative, workItemId) {
 }
 
 function pruneEmpty(initiative) {
-  for (const phase of initiative.phases ?? []) {
-    for (const session of phase.sessions ?? []) session.blocks = (session.blocks ?? []).filter((block) => (block.units ?? []).length);
-    phase.sessions = (phase.sessions ?? []).filter((session) => session.blocks.length);
-  }
-  initiative.phases = (initiative.phases ?? []).filter((phase) => phase.sessions.length);
+  for (const phase of initiative.phases ?? []) phase.blocks = (phase.blocks ?? []).filter((block) => (block.units ?? []).length);
+  initiative.phases = (initiative.phases ?? []).filter((phase) => phase.blocks.length);
 }
 
 /**
@@ -359,19 +387,11 @@ function pruneEmpty(initiative) {
  * ya no elige ids. Una unit conserva su número; si no lo tiene, lo recibe.
  */
 export function numberInitiativeTree(incoming, current = null, archived = null) {
-  const assigned = { phase: new Set(), session: new Set(), block: new Set(), unit: new Map() };
-  for (const phase of current?.phases ?? []) {
-    assigned.phase.add(phase.id);
-    for (const session of phase.sessions ?? []) {
-      assigned.session.add(session.id);
-      for (const block of session.blocks ?? []) {
-        assigned.block.add(block.id);
-        for (const unit of block.units ?? []) assigned.unit.set(unit.work_item_id, unit.id);
-      }
-    }
-  }
+  const assigned = { phase: new Set(listOf(current?.phases).map((phase) => phase.id)),
+    block: new Set(treeBlocks(current).map(({ block }) => block.id)),
+    unit: new Map(treeUnits(current).map(({ unit }) => [unit.work_item_id, unit.id])) };
   const tree = { ...incoming, sequences: mergedSequences(current, archived) };
-  const seen = { phase: new Set(), session: new Set(), block: new Set(), unit: new Set() };
+  const seen = { phase: new Set(), block: new Set(), unit: new Set() };
   const number = (node, level) => {
     if (node.id === undefined || node.id === null) return { ...node, id: nextNodeNumber(tree, level, archived), status: node.status ?? "READY" };
     if (!assigned[level].has(node.id)) {
@@ -392,14 +412,10 @@ export function numberInitiativeTree(incoming, current = null, archived = null) 
     seen.unit.add(id);
     return { ...node, id, status: node.status ?? "READY" };
   };
-  tree.phases = (incoming.phases ?? []).map((phase) => {
-    const numbered = number(phase, "phase");
-    return { ...numbered, sessions: (phase.sessions ?? []).map((session) => {
-      const numberedSession = number(session, "session");
-      return { ...numberedSession, blocks: (session.blocks ?? []).map((block) => ({ ...number(block, "block"),
-        units: (block.units ?? []).map(unitNode) })) };
-    }) };
-  });
+  // Una fase con `sessions` se deja tal cual: el validador la rechaza con
+  // WORK-TREE-SESSION-RETIRED, que dice cuál es la forma nueva.
+  tree.phases = (incoming.phases ?? []).map((phase) => (isRecord(phase) && Object.hasOwn(phase, "sessions") ? phase : {
+    ...number(phase, "phase"), blocks: (phase.blocks ?? []).map((block) => ({ ...number(block, "block"), units: (block.units ?? []).map(unitNode) })) }));
   return tree;
 }
 
@@ -419,16 +435,10 @@ export function removeUnitFromTree(initiative, workItemId) {
 
 /** Ubicación efectiva de una unit, leída del árbol de su iniciativa. */
 export function locateUnitInTree(initiative, workItemId) {
-  for (const phase of initiative.phases ?? []) {
-    for (const session of phase.sessions ?? []) {
-      for (const block of session.blocks ?? []) {
-        if ((block.units ?? []).some((entry) => entry.work_item_id === workItemId)) {
-          return { phase: { id: phase.id, title: phase.title, kind: phase.kind ?? null }, session: { id: session.id, title: session.title }, block: { id: block.id, title: block.title } };
-        }
-      }
-    }
-  }
-  return null;
+  const found = treeUnits(initiative).find(({ unit }) => unit.work_item_id === workItemId);
+  if (!found) return null;
+  const { phase, block } = found;
+  return { phase: { id: phase.id, title: phase.title, kind: phase.kind ?? null }, block: { id: block.id, title: block.title } };
 }
 
 export async function readInitiativeTree(root, initiativeId) {
@@ -445,33 +455,23 @@ export async function readArchivedTree(root, initiativeId) {
 }
 
 /**
- * Dónde está una unit, con los ids que se muestran (`P-000/S-001/B-009/U-000`),
- * y el tamaño de su initiative: cuántas fases, sesiones, bloques y units tiene,
- * contando las archivadas. El tamaño real lo dice el árbol, no el nombre.
+ * Dónde está una unit, con los ids que se muestran (`P-000/B-009/U-000`), y el
+ * tamaño de su initiative: cuántas fases, bloques y units tiene, contando las
+ * archivadas. El tamaño real lo dice el árbol, no el nombre.
  */
 export async function unitPosition(root, initiativeId, workItemId) {
   const trees = [(await readInitiativeTree(root, initiativeId))?.tree, await readArchivedTree(root, initiativeId)].filter(Boolean);
-  const seen = { phase: new Set(), session: new Set(), block: new Set(), unit: new Set() };
+  const seen = { phase: new Set(), block: new Set(), unit: new Set() };
   let placement = null;
   for (const tree of trees) {
-    for (const phase of listOf(tree.phases)) {
-      seen.phase.add(phase.id);
-      for (const session of listOf(phase.sessions)) {
-        seen.session.add(session.id);
-        for (const block of listOf(session.blocks)) {
-          seen.block.add(block.id);
-          for (const unit of listOf(block.units)) {
-            seen.unit.add(unit.work_item_id);
-            if (!placement && unit.work_item_id === workItemId) {
-              placement = { initiative: initiativeId, phase: phase.id, session: session.id, block: block.id, unit: unit.id ?? null };
-            }
-          }
-        }
-      }
+    for (const phase of listOf(tree.phases)) seen.phase.add(phase.id);
+    for (const { block } of treeBlocks(tree)) seen.block.add(block.id);
+    for (const { phase, block, unit } of treeUnits(tree)) {
+      seen.unit.add(unit.work_item_id);
+      if (!placement && unit.work_item_id === workItemId) placement = { initiative: initiativeId, phase: phase.id, block: block.id, unit: unit.id ?? null };
     }
   }
-  return { placement, initiative_size: trees.length
-    ? { phases: seen.phase.size, sessions: seen.session.size, blocks: seen.block.size, units: seen.unit.size } : null };
+  return { placement, initiative_size: trees.length ? { phases: seen.phase.size, blocks: seen.block.size, units: seen.unit.size } : null };
 }
 
 export async function writeInitiativeTree(path, tree) {
@@ -523,6 +523,10 @@ export const NEW_NODE_FLAGS = KINDS.map(newNodeFlags).join(" ");
 /** Por nivel, la referencia a uno existente o la declaración de uno nuevo. */
 export const NODE_FLAGS_BY_LEVEL = Object.freeze(Object.fromEntries(KINDS.map((level) =>
   [level, `${FLAG_NAMES[level]} ${NODE_LEVELS[level]}-000|${newNodeFlags(level)}`])));
+
+export const SESSION_RETIRED_ERROR = "UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol (9.0.0): un bloque cuelga de su fase. "
+  + "Quita --session, --session-title y --session-goal (session, session_title y session_goal en --from) y declara, por nivel, "
+  + `el número de un nodo existente (${EXISTING_NODE_FLAGS}) o uno nuevo con lo que declara (${NEW_NODE_FLAGS})`;
 
 /**
  * El diagnostico de lo que ya existe: units nacidas antes de 5.0.0.

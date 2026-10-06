@@ -96,25 +96,23 @@ export function phaseKindError(tree, phase, unit, mismatches = phaseKindMismatch
 
 /**
  * Topes del árbol (7.0.0). Son del producto, no configuración del consumidor:
- * impiden amontonar —el módulo entero en un bloque— pero no exigen tamaño, así
- * que un árbol de 1·1·1·1 es válido. Una unit por bloque de más dice que ese
- * bloque son dos; una sesión de más bloques no cabe en una sesión de agente.
+ * impiden amontonar —el módulo entero en un bloque— pero no exigen tamaño. Una
+ * unit por bloque de más dice que ese bloque son dos. Los topes de la sesión
+ * salieron con ella (9.0.0).
  */
-export const TREE_LIMITS = Object.freeze({ units_per_block: 4, blocks_per_session: 3, sessions_per_phase: 4 });
+export const TREE_LIMITS = Object.freeze({ units_per_block: 4 });
 
 /**
  * Lo que declara cada nivel al nacer, con la flag que lo declara. La fase dice
- * qué tipo de trabajo admite, qué produce y cuándo está terminada; la sesión,
- * qué consigue; el bloque, qué rutas cubre, y toda unit que contiene escribe
- * dentro de ellas.
+ * qué tipo de trabajo admite, qué produce y cuándo está terminada; el bloque,
+ * qué rutas cubre, y toda unit que contiene escribe dentro de ellas.
  */
 export const NODE_DECLARATIONS = Object.freeze({
   phase: Object.freeze({ kind: "--phase-kind", deliverable: "--phase-deliverable", exit_criteria: "--phase-exit-criteria" }),
-  session: Object.freeze({ goal: "--session-goal" }),
   block: Object.freeze({ scope: "--block-scope" }),
 });
 
-const DECLARATION_HINT = Object.freeze({ kind: PHASE_KIND_IDS.join("|"), deliverable: "TEXT", exit_criteria: "TEXT", goal: "TEXT", scope: "PATH" });
+const DECLARATION_HINT = Object.freeze({ kind: PHASE_KIND_IDS.join("|"), deliverable: "TEXT", exit_criteria: "TEXT", scope: "PATH" });
 
 /** La flag de un campo que declara un nivel. */
 export function declarationFlagName(level, field) {

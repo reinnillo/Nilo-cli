@@ -86,8 +86,8 @@ export const INITIATIVE_ID = describedPattern(new RegExp(`^(?:${body(INITIATIVE_
   "slug de initiative (creacion-componente-btnSubmint) o id legado en MAYÚSCULAS");
 
 /** Número de un nodo del árbol: el nivel y su secuencia dentro de la initiative. */
-export const NODE_SEQ_ID = describedPattern(/^[PSBU]-\d{3,}$/,
-  "P-000, S-000, B-000 o U-000: el nivel y un número de al menos tres dígitos que asigna Nilo");
+export const NODE_SEQ_ID = describedPattern(/^[PBU]-\d{3,}$/,
+  "P-000, B-000 o U-000: el nivel y un número de al menos tres dígitos que asigna Nilo");
 
 /**
  * Referencia de una unit: `<initiative>/U-000` —la initiative es su slug, o el id

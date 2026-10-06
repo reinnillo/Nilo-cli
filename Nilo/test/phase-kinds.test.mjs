@@ -45,8 +45,8 @@ const code = (goal) => ({
 });
 
 const newPhase = (kind, title = `Fase de ${kind}`, scope = kind === "desarrollo" ? ["src/**"] : ["docs/**"]) => ({ phaseTitle: title, phaseKind: kind,
-  phaseDeliverable: `Lo que entrega la fase de ${kind}`, phaseExitCriteria: "Sus units terminan en DONE", sessionTitle: "Sesión de trabajo",
-  sessionGoal: "Completar el trabajo de la sesión", blockTitle: "Bloque de trabajo", blockScope: scope });
+  phaseDeliverable: `Lo que entrega la fase de ${kind}`, phaseExitCriteria: "Sus units terminan en DONE",
+  blockTitle: "Bloque de trabajo", blockScope: scope });
 
 async function tree(root) {
   return JSON.parse(await readFile(join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json"), "utf8"));
@@ -87,15 +87,15 @@ test("una unit kind=code en una fase de diseño falla y el error nombra la fase 
 
   await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseñar el contrato", "architect"), ...newPhase("diseno") });
   // Sin fase de desarrollo todavía: el error dice cómo abrirla.
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("implementar en diseño"), phase: "P-000", session: "S-000", block: "B-000" }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("implementar en diseño"), phase: "P-000", block: "B-000" }),
     /PHASE-KIND-MISMATCH: diseno no admite kind=code, el rol developer, deliverable=code|PHASE-KIND-MISMATCH: diseno no admite kind=code, el rol developer.*--phase-kind desarrollo/);
   const developed = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("implementar"), ...newPhase("desarrollo") });
   assert.equal((await tree(root)).phases[1].kind, "desarrollo");
   // Con ella, el rechazo la nombra.
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("otra en diseño"), phase: "P-000", session: "S-000", block: "B-000" }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("otra en diseño"), phase: "P-000", block: "B-000" }),
     (error) => /PHASE-KIND-MISMATCH: diseno no admite kind=code/.test(error.message) && /P-001 \(desarrollo, --phase P-001\)/.test(error.message));
   // Y una unit de diseño no entra en la fase de desarrollo.
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseño en desarrollo", "product-designer"), phase: "P-001", session: "S-001", block: "B-001" }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseño en desarrollo", "product-designer"), phase: "P-001", block: "B-001" }),
     /PHASE-KIND-MISMATCH: desarrollo no admite kind=general, el rol product-designer.*P-000 \(diseno, --phase P-000\)/);
   assert.equal(developed.ref, `${INITIATIVE}/U-001`);
 });
@@ -113,7 +113,7 @@ test("una unit general sin rol no entra en una fase tipada y una fase nueva sin 
   const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("con rol", "planner"), ...newPhase("analisis") });
   assert.equal(created.placement_review.placement.phase.kind, "analisis");
   // Una fase existente ya tiene su tipo: no se redefine al colgarle una unit.
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("redefinir", "planner"), phase: "P-000", phaseKind: "entrega", session: "S-000", block: "B-000" }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("redefinir", "planner"), phase: "P-000", phaseKind: "entrega", block: "B-000" }),
     /UNIT-PLACEMENT-AMBIGUOUS: --phase P-000 referencia una phase existente y --phase-kind declara una nueva/);
 });
 
@@ -123,14 +123,14 @@ test("work:add --from exige el tipo de una fase nueva y que admita la unit, con 
 
   const spec = (phase, extra = {}) => ({ goal: "Objetivo verificable: una unit desde fichero", kind: "general", risk: "low", assigned_role: "developer",
     read_set: ["docs/**"], write_set: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'],
-    placement: { initiative: INITIATIVE, phase, session: { title: "Sesión" }, block: { title: "Bloque" } }, ...extra });
+    placement: { initiative: INITIATIVE, phase, block: { title: "Bloque" } }, ...extra });
   const missing = await reviewWorkAddSpec({ project: root, spec: spec({ title: "Sin tipo" }) });
   assert.ok(missing.errors.some((entry) => entry.field === "placement.phase.kind" && /declara su tipo/.test(entry.problem)), JSON.stringify(missing.errors));
   const mismatch = await reviewWorkAddSpec({ project: root, spec: spec({ title: "Análisis", kind: "analisis" }) });
   assert.ok(mismatch.errors.some((entry) => entry.field === "placement.phase.kind" && /PHASE-KIND-MISMATCH: analisis no admite el rol developer/.test(entry.problem)), JSON.stringify(mismatch.errors));
   const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec(undefined), assigned_role: "architect", placement: { initiative: INITIATIVE,
     phase_title: "Diseño", phase_kind: "diseno", phase_deliverable: "El contrato decidido", phase_exit_criteria: "El contrato está aprobado",
-    session_title: "Sesión", session_goal: "Decidir el contrato", block_title: "Bloque", block_scope: ["docs/**"] } } });
+    block_title: "Bloque", block_scope: ["docs/**"] } } });
   assert.deepEqual(flat.errors, []);
   assert.equal(flat.options.phaseKind, "diseno");
 });
@@ -141,7 +141,7 @@ test("work:place y work:plan:write rechazan una unit en una fase que no la admit
 
   const report = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("informe", "auditor"), ...newPhase("verificacion") });
   await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("construir"), ...newPhase("desarrollo") });
-  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: report.id, initiativeId: INITIATIVE, phase: "P-001", session: "S-001", block: "B-001", apply: true }),
+  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: report.id, initiativeId: INITIATIVE, phase: "P-001", block: "B-001", apply: true }),
     /PHASE-KIND-MISMATCH: desarrollo no admite kind=general, el rol auditor.*abre una fase verificacion/);
 
   const current = await tree(root);
@@ -177,11 +177,11 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   assert.equal((await readWorkPlan(root)).initiatives[0].phases[0].kind, null);
   assert.equal((await generateWorkIndex(root)).units[created.id].phase_id, "P-000");
 
-  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva", "planner"), phase: "P-000", session: "S-000", block: "B-000" }),
+  await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva", "planner"), phase: "P-000", block: "B-000" }),
     /WORK-TREE-RESTRUCTURE-REQUIRED: tipos-de-fase es un árbol anterior al estándar de fases \(fases anteriores al estándar\).*nilo work:plan:write/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva fase", "planner"), ...newPhase("analisis") }),
     /WORK-TREE-RESTRUCTURE-REQUIRED/);
-  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: created.id, initiativeId: INITIATIVE, phase: "P-000", session: "S-000", blockTitle: "Otro bloque", apply: true }),
+  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: created.id, initiativeId: INITIATIVE, phase: "P-000", blockTitle: "Otro bloque", apply: true }),
     /WORK-TREE-RESTRUCTURE-REQUIRED/);
 
   // La marca no se reescribe: work:plan:write escribe el árbol ya reestructurado.
@@ -193,7 +193,7 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   const restructured = await tree(root);
   assert.equal(restructured.restructure_required, undefined);
   assert.equal(restructured.phases[0].kind, "analisis");
-  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("ya admite", "planner"), phase: "P-000", session: "S-000", block: "B-000" });
+  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("ya admite", "planner"), phase: "P-000", block: "B-000" });
 
   // Sin la marca, una fase sin tipo no se lee.
   await writeFile(path, JSON.stringify({ ...restructured, phases: restructured.phases.map((phase) => ({ ...phase, kind: null })) }, null, 2));

@@ -94,7 +94,7 @@ export function initiativeDirectory(root, initiativeId) {
 }
 
 /**
- * Registra una iniciativa y ubica la unit en su árbol, en la fase, sesión y
+ * Registra una iniciativa y ubica la unit en su árbol, en la fase y el
  * bloque declarados: los nodos existentes se referencian por su número y los
  * nuevos se crean y se numeran. No hay ubicación por defecto.
  */

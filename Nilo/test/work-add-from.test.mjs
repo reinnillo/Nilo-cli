@@ -43,8 +43,7 @@ const codeUnit = () => ({
 const specDeCodigo = (overrides = {}) => ({
   goal: "Normalizar las rutas del proyecto en el helper compartido", kind: "code", risk: "medium",
   placement: { initiative: CONTEXT, phase: { title: "Helpers compartidos", kind: "desarrollo", deliverable: "Los helpers compartidos normalizados",
-    exit_criteria: "Sus suites pasan en verde" }, session: { title: "Rutas", goal: "Normalizar las rutas del proyecto" },
-    block: { title: "Normalizar rutas", scope: ["src/**", "test/**"] } },
+    exit_criteria: "Sus suites pasan en verde" }, block: { title: "Normalizar rutas", scope: ["src/**", "test/**"] } },
   execution_profile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
     justification: "Cambio acotado a un módulo con aceptación por comando" },
   code_unit: codeUnit(),
@@ -67,7 +66,7 @@ test("una unit de código sale en un solo intento: alcance, aceptación, tests y
   assert.match(item.path, /^\.Nilo\/work\/queue\/normalizacion-rutas\/units\//);
   // La siguiente referencia los nodos existentes por su número (también con las claves planas de flags).
   const second = await addWorkItemFromSpec({ project: data.root, ...data.identity,
-    spec: specDeCodigo({ goal: "Documentar el helper de rutas en la guía compartida", placement: undefined, initiative: CONTEXT, phase: "P-000", session: "S-000", block_title: "Guía de rutas", block_scope: ["src/**", "test/**"] }) });
+    spec: specDeCodigo({ goal: "Documentar el helper de rutas en la guía compartida", placement: undefined, initiative: CONTEXT, phase: "P-000", block_title: "Guía de rutas", block_scope: ["src/**", "test/**"] }) });
   assert.equal(second.id, `${CONTEXT}/U-001`);
   assert.equal(second.placement_review.placement.block.id, "B-001");
 });
@@ -76,8 +75,7 @@ test("un fichero con cinco errores los devuelve los cinco, con su campo y un eje
   const data = await fixture("cinco-errores"); t.after(data.cleanup);
   const spec = { id: "unit-rutas", goal: "corto", kind: "general", risk: "extremo", deliverable: "video",
     assigned_role: "planner",
-    placement: { initiative: CONTEXT, phase: { title: "Helpers", kind: "analisis", deliverable: "El análisis de rutas", exit_criteria: "El análisis está revisado" },
-      session: { title: "Rutas", goal: "Analizar las rutas" } } };
+    placement: { initiative: CONTEXT, phase: { title: "Helpers", kind: "analisis", deliverable: "El análisis de rutas", exit_criteria: "El análisis está revisado" } } };
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec, source: "unit.json", ...data.identity }), (error) => {
     assert.equal(error.code, "WORK-ADD-INVALID");
     assert.deepEqual(error.errors.map((entry) => entry.field).sort(), ["deliverable", "goal", "id", "placement.block", "risk"]);
@@ -85,6 +83,22 @@ test("un fichero con cinco errores los devuelve los cinco, con su campo y un eje
     assert.match(error.message, /- id: Nilo asigna la referencia de la unit \(normalizacion-rutas\/U-000\); quita id del fichero/);
     return true;
   });
+  assert.deepEqual(await listWorkItems(data.root), []);
+});
+
+test("una sesión en la ubicación se rechaza con la forma nueva, anidada o con sus claves planas (A1, 9.0.0)", async (t) => {
+  const data = await fixture("sin-sesion"); t.after(data.cleanup);
+  const { block, ...sinBloque } = specDeCodigo().placement;
+  for (const placement of [{ ...specDeCodigo().placement, session: { title: "Rutas", goal: "Normalizar las rutas" } },
+    { ...specDeCodigo().placement, session: "S-000" }, { ...sinBloque, session_title: "Rutas", block },
+    { ...specDeCodigo().placement, session_goal: "Normalizar las rutas" }]) {
+    await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: specDeCodigo({ placement }), dryRun: true, ...data.identity }), (error) => {
+      assert.equal(error.code, "WORK-ADD-INVALID");
+      assert.match(error.message, /UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol/);
+      assert.match(error.message, /--phase P-000 --block B-000/, "dice la forma nueva");
+      return true;
+    }, JSON.stringify(placement));
+  }
   assert.deepEqual(await listWorkItems(data.root), []);
 });
 
@@ -111,7 +125,7 @@ test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación",
   const sinTitulo = specDeCodigo({ placement: { ...specDeCodigo().placement, block: {} } });
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: sinTitulo, dryRun: true, ...data.identity }), /placement\.block\.title/);
   // Y un número que la initiative no tiene, también.
-  const inventado = specDeCodigo({ placement: { initiative: CONTEXT, phase: "P-003", session: "S-000", block: "B-000" } });
+  const inventado = specDeCodigo({ placement: { initiative: CONTEXT, phase: "P-003", block: "B-000" } });
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: inventado, dryRun: true, ...data.identity }), /UNIT-PLACEMENT-UNKNOWN-NUMBER/);
   // El ensayo dice qué referencia y qué nodos recibiría.
   assert.equal(ensayo.id, `${CONTEXT}/U-000`);

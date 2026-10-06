@@ -38,22 +38,21 @@ async function withAuthority(project, context, operation) {
 /**
  * Ubicacion por defecto de los fixtures.
  *
- * Desde 5.0.0 `work:add` rechaza una unit sin fase, sesion y bloque, asi que un
+ * Desde 5.0.0 `work:add` rechaza una unit sin fase y bloque, asi que un
  * fixture sin ubicacion ya no describe nada que el producto pueda hacer. El
  * default se aplica solo cuando el test no declara la suya; los tests que
  * verifican el rechazo llaman a `addWorkItem` directamente. Desde 7.0.0 Nilo
  * numera los nodos, cada fase admite un solo tipo de trabajo y cada nivel
  * tiene tope y declaraciones: la unit va al primer bloque de una fase de su
  * tipo que tenga sitio y cuyo ámbito cubra lo que escribe; si no lo hay, se abre
- * un bloque, una sesión o una fase, lo primero que quepa.
+ * un bloque en esa fase o, sin fase de su tipo, una fase.
  */
 export const FIXTURE_PLACEMENT = Object.freeze({
-  initiativeId: "fixture", phaseTitle: "Ejecución", sessionTitle: "Tramo de prueba", blockTitle: "Bloque de prueba",
+  initiativeId: "fixture", phaseTitle: "Ejecución", blockTitle: "Bloque de prueba",
 });
 
 /** Lo que declara un nodo nuevo del fixture, salvo el ámbito del bloque, que es lo que escribe la unit. */
-const FIXTURE_DECLARATIONS = Object.freeze({ phaseDeliverable: "Lo que entrega la fase de prueba", phaseExitCriteria: "Sus units terminan en DONE",
-  sessionGoal: "Completar el tramo de prueba" });
+const FIXTURE_DECLARATIONS = Object.freeze({ phaseDeliverable: "Lo que entrega la fase de prueba", phaseExitCriteria: "Sus units terminan en DONE" });
 
 const fixtureScope = (unit) => (unit.write_set?.length ? unit.write_set : ["docs/**"]);
 
@@ -62,24 +61,19 @@ async function fixturePlacement(project, initiativeId, unit) {
   // Si ningún tipo la admite tal como está declarada, va a la fase de su kind y el rechazo es el del producto.
   const kinds = phaseKindsFor(unit).length ? phaseKindsFor(unit) : phaseKindsFor({ kind: unit.kind });
   const newBlock = { blockTitle: FIXTURE_PLACEMENT.blockTitle, blockScope: fixtureScope(unit) };
-  const newSession = { sessionTitle: FIXTURE_PLACEMENT.sessionTitle, sessionGoal: FIXTURE_DECLARATIONS.sessionGoal, ...newBlock };
   const covers = (block) => { try { return scopeFitsWorkSet(normalizeScope(block.scope), unit.write_set ?? []); } catch { return false; } };
-  for (const phase of (tree?.phases ?? []).filter((candidate) => kinds.includes(candidate.kind))) {
-    for (const session of phase.sessions) {
-      const block = session.blocks.find((candidate) => candidate.units.length < TREE_LIMITS.units_per_block && covers(candidate));
-      if (block) return { initiativeId, phase: phase.id, session: session.id, block: block.id };
-    }
-    const session = phase.sessions.find((candidate) => candidate.blocks.length < TREE_LIMITS.blocks_per_session);
-    if (session) return { initiativeId, phase: phase.id, session: session.id, ...newBlock };
-    if (phase.sessions.length < TREE_LIMITS.sessions_per_phase) return { initiativeId, phase: phase.id, ...newSession };
+  const phase = (tree?.phases ?? []).find((candidate) => kinds.includes(candidate.kind));
+  if (phase) {
+    const block = phase.blocks.find((candidate) => candidate.units.length < TREE_LIMITS.units_per_block && covers(candidate));
+    return block ? { initiativeId, phase: phase.id, block: block.id } : { initiativeId, phase: phase.id, ...newBlock };
   }
   return { initiativeId, phaseTitle: `Fase ${kinds[0] ?? "sin tipo"}`, phaseKind: kinds[0], phaseDeliverable: FIXTURE_DECLARATIONS.phaseDeliverable,
-    phaseExitCriteria: FIXTURE_DECLARATIONS.phaseExitCriteria, ...newSession };
+    phaseExitCriteria: FIXTURE_DECLARATIONS.phaseExitCriteria, ...newBlock };
 }
 
 /**
- * Un test que declara un nodo nuevo (`phaseTitle`, `sessionTitle`,
- * `blockTitle`) y no escribe lo que ese nivel declara recibe lo del fixture: el
+ * Un test que declara un nodo nuevo (`phaseTitle`, `blockTitle`) y no escribe
+ * lo que ese nivel declara recibe lo del fixture: el
  * tipo de la fase no, porque es lo que decide qué admite. Las pruebas de esas
  * declaraciones usan `addWorkItemAsPlanner`, sin adaptar.
  */
@@ -88,7 +82,6 @@ function withDeclarations(input) {
   if (out.phaseTitle !== undefined) {
     out.phaseDeliverable ??= FIXTURE_DECLARATIONS.phaseDeliverable; out.phaseExitCriteria ??= FIXTURE_DECLARATIONS.phaseExitCriteria;
   }
-  if (out.sessionTitle !== undefined) out.sessionGoal ??= FIXTURE_DECLARATIONS.sessionGoal;
   if (out.blockTitle !== undefined) out.blockScope ??= fixtureScope({ write_set: out.writeSet });
   return out;
 }
@@ -111,7 +104,7 @@ async function withLegacyId(project, created, legacyId) {
 `);
   const treePath = join(root.queue, created.path.split("/")[3], "initiative.json");
   const tree = JSON.parse(await readFile(treePath, "utf8"));
-  for (const phase of tree.phases) for (const session of phase.sessions) for (const block of session.blocks) {
+  for (const phase of tree.phases) for (const block of phase.blocks) {
     for (const unit of block.units) if (unit.work_item_id === created.id) unit.work_item_id = legacyId;
   }
   await writeFile(treePath, `${JSON.stringify(tree, null, 2)}
@@ -152,9 +145,9 @@ async function seedLegacyUnit(input, legacyId) {
   const tree = existing ?? { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", id: initiativeId,
     title: `Iniciativa ${initiativeId}`, status: "READY",
     [RESTRUCTURE_MARK]: { reason: "units anteriores al estándar de fases", marked_at: new Date().toISOString() },
-    sequences: { phase: 1, session: 1, block: 1, unit: 0 },
-    phases: [{ id: "P-000", title: "Fase legada", status: "READY", kind: null, sessions: [{ id: "S-000", title: "Sesión legada", status: "READY",
-      blocks: [{ id: "B-000", title: "Bloque legado", status: "READY", units: [] }] }] }] };
+    sequences: { phase: 1, block: 1, unit: 0 },
+    phases: [{ id: "P-000", title: "Fase legada", status: "READY", kind: null,
+      blocks: [{ id: "B-000", title: "Bloque legado", status: "READY", units: [] }] }] };
   const number = `U-${String(tree.sequences.unit).padStart(3, "0")}`;
   const ref = legacyId ?? `${initiativeId}/${number}`;
   const { item, definition } = await reviewNewWorkItem(project, input, ref);
@@ -166,7 +159,7 @@ async function seedLegacyUnit(input, legacyId) {
   const path = join(directory, unitFileName(ref, taken));
   await writeFile(path, `${JSON.stringify(item, null, 2)}\n`);
   tree.sequences.unit += 1;
-  tree.phases[0].sessions[0].blocks[0].units.push({ id: number, title: item.goal, status: "READY", work_item_id: ref });
+  tree.phases[0].blocks[0].units.push({ id: number, title: item.goal, status: "READY", work_item_id: ref });
   await writeFile(treePath, `${JSON.stringify(tree, null, 2)}\n`);
   const manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
   if (!manifest.initiatives.includes(initiativeId)) await writeManagedJson(paths.workPlan, { ...manifest, initiatives: [...manifest.initiatives, initiativeId].sort() });
@@ -186,7 +179,7 @@ async function defaultInitiative(project, legacy) {
   return legacy ? "fixture-legada" : "fixture-tipada";
 }
 
-const PLACEMENT_FIELDS = ["phase", "phaseTitle", "phaseKind", "session", "sessionTitle", "block", "blockTitle"];
+const PLACEMENT_FIELDS = ["phase", "phaseTitle", "phaseKind", "session", "sessionTitle", "sessionGoal", "block", "blockTitle"];
 
 export async function addAuthorizedWorkItem(input) {
   const { placed = true, id: legacyId, ...raw } = input;
@@ -260,14 +253,12 @@ async function planWithDeclarations(project, plan) {
     if (!initiative || typeof initiative !== "object" || !Array.isArray(initiative.phases)) { initiatives.push(initiative); continue; }
     const phases = [];
     for (const phase of initiative.phases) {
-      const sessions = [];
-      for (const session of phase.sessions ?? []) {
-        const blocks = [];
-        for (const block of session.blocks ?? []) blocks.push({ ...block, scope: block.scope ?? await scopeOf(block.units) });
-        sessions.push({ ...session, goal: session.goal ?? FIXTURE_DECLARATIONS.sessionGoal, blocks });
-      }
+      // Una fase con sesiones se pasa tal cual: es la forma que el producto rechaza.
+      if (Object.hasOwn(phase, "sessions")) { phases.push(phase); continue; }
+      const blocks = [];
+      for (const block of phase.blocks ?? []) blocks.push({ ...block, scope: block.scope ?? await scopeOf(block.units) });
       phases.push({ ...phase, deliverable: phase.deliverable ?? FIXTURE_DECLARATIONS.phaseDeliverable,
-        exit_criteria: phase.exit_criteria ?? FIXTURE_DECLARATIONS.phaseExitCriteria, sessions });
+        exit_criteria: phase.exit_criteria ?? FIXTURE_DECLARATIONS.phaseExitCriteria, blocks });
     }
     initiatives.push({ ...initiative, phases });
   }

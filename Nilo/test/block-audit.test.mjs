@@ -36,7 +36,7 @@ const LETRAS = ["a", "b", "c"];
 const AUDITOR = "aud-bloque";
 
 const DESARROLLO = { phaseTitle: "Construcción", phaseKind: "desarrollo", phaseDeliverable: "Los helpers construidos",
-  phaseExitCriteria: "Sus units están en DONE", sessionTitle: "Helpers", sessionGoal: "Construir los helpers del bloque" };
+  phaseExitCriteria: "Sus units están en DONE" };
 
 function codeUnit(letra) {
   const area = `src/${letra}/**`;
@@ -60,7 +60,7 @@ async function bloque(t, name, { risk = "medium", archivos = {} } = {}) {
   const units = [];
   for (const [index, letra] of LETRAS.entries()) {
     const placement = index === 0 ? { ...DESARROLLO, blockTitle: "Helpers del bloque", blockScope: ["src/**"] }
-      : { phase: "P-000", session: "S-000", block: "B-000" };
+      : { phase: "P-000", block: "B-000" };
     const unit = codeUnit(letra);
     const item = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir el helper ${letra} de forma verificable`,
       kind: "code", risk, readSet: unit.scope.read_paths, writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
@@ -150,7 +150,7 @@ test("una unit entregada espera a cada hermana de código en cualquier estado, y
     assignedRole: "planner" });
   const treePath = join(harnessPaths(root).queue, INITIATIVE, "initiative.json");
   const tree = JSON.parse(await readFile(treePath, "utf8"));
-  const nodos = tree.phases.flatMap((phase) => phase.sessions.flatMap((session) => session.blocks));
+  const nodos = tree.phases.flatMap((phase) => phase.blocks);
   const origen = nodos.find((block) => block.units.some((unit) => unit.work_item_id === general.id));
   const nodo = origen.units.find((unit) => unit.work_item_id === general.id);
   origen.units = origen.units.filter((unit) => unit !== nodo);

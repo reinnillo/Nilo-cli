@@ -216,7 +216,7 @@ const CONTENIDO = {
   SESSION: "SESION-N1", INITIATIVE: "iniciativa-n1", PLANNER: "planner-n1", "claude|codex|generic": "codex",
 };
 const TEXTOS = { goal: "Registrar la primera unit del proyecto", objective: "Planificar la primera unit del proyecto",
-  "skill-reason": "La planificación no necesita capability adicional", "phase-title": "Fase inicial", "session-title": "Tramo inicial",
+  "skill-reason": "La planificación no necesita capability adicional", "phase-title": "Fase inicial",
   "block-title": "Bloque inicial" };
 
 function rellenar(command) {
@@ -249,7 +249,7 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
   // Lo que escribe quien planifica: la unit en un fichero (W1).
   await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "planner",
     placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], phase_kind: "analisis", phase_deliverable: "El análisis inicial",
-      phase_exit_criteria: "El análisis está revisado", session_title: TEXTOS["session-title"], session_goal: "Registrar la primera unit", block_scope: ["docs/**"],
+      phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],
       block_title: TEXTOS["block-title"] } }), "utf8");
 
   const ejecutados = [];
@@ -279,7 +279,7 @@ test("con sólo una sesión ligada a una unit, next delega la planificación des
   const root = await resolveProject(created);
   await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "planner",
     placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], phase_kind: "analisis", phase_deliverable: "El análisis inicial",
-      phase_exit_criteria: "El análisis está revisado", session_title: TEXTOS["session-title"], session_goal: "Registrar la primera unit", block_scope: ["docs/**"],
+      phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],
       block_title: TEXTOS["block-title"] } }), "utf8");
   // La sesión quedó ligada a una unit que ya se cerró.
   const session = await startAgentSession({ project: root, provider: "codex", sessionId: "SESION-LIGADA", supportsSubagents: true });

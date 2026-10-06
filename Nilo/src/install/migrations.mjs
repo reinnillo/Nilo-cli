@@ -360,7 +360,27 @@ async function unitStorageMigration(root) {
 }
 
 
-const LEVELS = Object.freeze([["phase", "phases"], ["session", "sessions"], ["block", "blocks"], ["unit", "units"]]);
+const LEVELS = Object.freeze([["phase", "phases"], ["block", "blocks"], ["unit", "units"]]);
+
+/**
+ * 9.0.0: la sesión sale del árbol. Los bloques de cada sesión pasan a colgar de
+ * su fase, en el mismo orden y con sus números, y la secuencia de sesiones se
+ * descarta. Devuelve el mismo árbol si no tenía sesiones. Corre antes de la
+ * numeración de 7.0.0, así que un árbol anterior a 7.0.0 se aplana y se numera
+ * en el mismo upgrade, y la numeración sólo conoce la forma nueva.
+ */
+function withoutSessions(tree) {
+  const phases = Array.isArray(tree?.phases) ? tree.phases : [];
+  const nested = (phase) => Boolean(phase) && typeof phase === "object" && Object.hasOwn(phase, "sessions");
+  if (!phases.some(nested) && !Object.hasOwn(tree?.sequences ?? {}, "session")) return tree;
+  const { session: _session, ...sequences } = tree.sequences ?? {};
+  return { ...tree, ...(tree.sequences ? { sequences } : {}), phases: phases.map((phase) => {
+    if (!nested(phase)) return phase;
+    const { sessions, ...rest } = phase;
+    return { ...rest, blocks: [...(Array.isArray(rest.blocks) ? rest.blocks : []),
+      ...(Array.isArray(sessions) ? sessions : []).flatMap((session) => (Array.isArray(session?.blocks) ? session.blocks : []))] };
+  }) };
+}
 
 async function treeFiles(root) {
   const work = join(root, ".Nilo", "work");
@@ -371,9 +391,10 @@ async function treeFiles(root) {
       if (!entry.isDirectory() || entry.name === "events") continue;
       const path = join(base, entry.name, "initiative.json");
       if (!(await exists(path))) continue;
-      const tree = JSON.parse(await readFile(path, "utf8"));
+      const stored = JSON.parse(await readFile(path, "utf8"));
+      const tree = withoutSessions(stored);
       const files = found.get(entry.name) ?? {};
-      files[scope] = { path, relative_path: normalized(relative(root, path)), tree };
+      files[scope] = { path, relative_path: normalized(relative(root, path)), tree, flattened: tree !== stored };
       found.set(entry.name, files);
     }
   }
@@ -386,7 +407,7 @@ function unnumbered(tree) {
     const [level, plural] = LEVELS[depth];
     for (const child of Array.isArray(node?.[plural]) ? node[plural] : []) {
       if (!isNodeNumber(child?.id, level)) missing = true;
-      if (depth < 3) visit(child, depth + 1);
+      if (depth < 2) visit(child, depth + 1);
     }
   };
   visit(tree, 0);
@@ -394,9 +415,10 @@ function unnumbered(tree) {
 }
 
 /**
- * 7.0.0: los árboles anteriores al estándar de nombres y de fases.
+ * 7.0.0: los árboles anteriores al estándar de nombres y de fases; 9.0.0: los
+ * que todavía tienen sesiones (`withoutSessions`).
  *
- * Renumera fases, sesiones y bloques de cada initiative, activa y archivada,
+ * Renumera fases y bloques de cada initiative, activa y archivada,
  * en orden del árbol y desde `000`, y numera sus nodos de unit (`U-###`). Una
  * sola correspondencia por initiative para los dos árboles: el archivo se
  * fusiona con el activo por id, así que un nodo tiene el mismo número en ambos.
@@ -412,9 +434,10 @@ async function treeStandardMigration(root) {
     const renumber = Object.values(files).some(({ tree }) => unnumbered(tree));
     const mark = files.active && !isMarkedForRestructure(files.active.tree)
       && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind));
-    if (!renumber && !mark) continue;
-    const next = { phase: 0, session: 0, block: 0, unit: 0 };
-    const mapping = { phase: new Map(), session: new Map(), block: new Map(), unit: new Map() };
+    const flattened = Object.values(files).some((file) => file.flattened);
+    if (!renumber && !mark && !flattened) continue;
+    const next = { phase: 0, block: 0, unit: 0 };
+    const mapping = { phase: new Map(), block: new Map(), unit: new Map() };
     const numberOf = (level, node) => {
       const key = level === "unit" ? node.work_item_id : node.id;
       if (!mapping[level].has(key)) {
@@ -429,7 +452,7 @@ async function treeStandardMigration(root) {
       const [level, plural] = LEVELS[depth];
       const children = (Array.isArray(node[plural]) ? node[plural] : []).map((child) => {
         const numbered = renumber ? { ...child, id: numberOf(level, child) } : child;
-        return depth < 3 ? rewrite(numbered, depth + 1) : numbered;
+        return depth < 2 ? rewrite(numbered, depth + 1) : numbered;
       });
       return { ...node, [plural]: children };
     };

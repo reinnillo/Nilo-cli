@@ -24,6 +24,9 @@ const NOT_IN_USAGE = Object.freeze({
   "--human-gate": "retirado en 8.0.0: el parser lo rechaza y nombra human-gate:add",
   "--without-runner": "retirado en 8.0.0: el parser lo rechaza y nombra el carril de host del contrato de la unit",
   "--block-audit": "retirado en 9.0.0: el parser lo rechaza, todo bloque se audita entero",
+  "--session": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
+  "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
+  "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--repo": "no lo usa ningún comando; quitarlo cambia la CLI publicada y lo decide el propietario",
 });
 

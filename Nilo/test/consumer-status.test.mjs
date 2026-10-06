@@ -21,10 +21,10 @@ async function fixture() {
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumer status" }));
   await addAuthorizedWorkItem({ project: root, id: "UNIT-ALPHA", goal: "Implementar la primera unit del estado local", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "init-status" });
   await addAuthorizedWorkItem({ project: root, id: "UNIT-BRAVO", goal: "Implementar la segunda unit del estado local", kind: "general", assignedRole: "planner", risk: "medium", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"], dependsOn: ["UNIT-ALPHA"], initiativeId: "init-status" });
-  await writeAuthorizedWorkPlan({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-status", title: "Título no público", status: "READY", phases: [{ title: "Fase no pública", kind: "analisis", status: "READY", sessions: [{ title: "Sesión no pública", status: "READY", blocks: [{ title: "Bloque no público", status: "READY", units: [
+  await writeAuthorizedWorkPlan({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-status", title: "Título no público", status: "READY", phases: [{ title: "Fase no pública", kind: "analisis", status: "READY", blocks: [{ title: "Bloque no público", status: "READY", units: [
     { title: "Nodo no público", status: "READY", work_item_id: "UNIT-ALPHA" },
     { title: "Nodo no público", status: "READY", work_item_id: "UNIT-BRAVO" },
-  ] }] }] }] }] } });
+  ] }] }] }] } });
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 

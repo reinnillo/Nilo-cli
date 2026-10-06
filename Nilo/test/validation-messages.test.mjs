@@ -36,7 +36,7 @@ test("work:add responde con el mínimo del goal y rechaza un id elegido por el p
   await assert.rejects(addAuthorizedWorkItem({ ...base, id: "UNIT-CORTA", goal: "Once letras" }),
     /work-item\.goal necesita al menos 12 caracteres \(tiene 11\)/);
   await assert.rejects(addWorkItemAsPlanner({ ...base, id: "U1", goal: "Un objetivo con longitud suficiente", initiativeId: "mensajes",
-    phaseTitle: "Fase", sessionTitle: "Sesión", blockTitle: "Bloque" }), /WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit \(mensajes\/U-000\); quita --id/);
+    phaseTitle: "Fase", blockTitle: "Bloque" }), /WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit \(mensajes\/U-000\); quita --id/);
 });
 
 // Cada patrón que se pasa a assertString tiene que llegar con su descripción:

@@ -7,7 +7,7 @@ import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
-import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
+import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { UNIT_STATUSES } from "#work/unit-states";
@@ -272,11 +272,11 @@ export async function createWorkItem(root, { id, goal, risk = "medium", readSet 
   const placement = normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
   // 5.0.0: la ubicacion dejo de ser una advertencia. 4.2.0 la admitia omitida
   // durante una ventana de migracion y sus notas anunciaron que la siguiente
-  // major la rechazaria; esta es. Una unit que nace sin fase, sesion y bloque
+  // major la rechazaria; esta es. Una unit que nace sin fase y bloque
   // reales nace fuera del plan, y el unico gate que lo cazaba -`close`- llegaba
   // al final, cuando el trabajo ya estaba hecho.
   if (!placement) throw new Error(requiredPlacementError(initiativeId));
-  if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase, sesion y bloque viven dentro de una initiative; declara --initiative");
+  if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase y un bloque viven dentro de una initiative; declara --initiative");
   // El kind decide qué fase admite la unit: sin él no cabe en ninguna. Una unit
   // sin kind sólo existe en un proyecto anterior a los contratos de código.
   if (kind === undefined || kind === null) throw new Error("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code");
@@ -434,7 +434,9 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
 /** Lo que declara un nodo nuevo en claves planas de `--from`: `phase_kind`, `session_goal`, `block_scope`… */
 const FLAT_DECLARATIONS = Object.entries(NODE_DECLARATIONS).flatMap(([level, fields]) => Object.keys(fields)
   .map((field) => [`${level}_${field}`, level, field]));
-const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "session", "session_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key)];
+/** La sesión salió del árbol (9.0.0): sus claves se leen sólo para rechazarlas con la forma nueva. */
+const RETIRED_PLACEMENT_KEYS = Object.freeze(["session", "session_title", "session_goal"]);
+const PLACEMENT_KEYS = ["initiative", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
 const SPEC_KEYS = new Set(["id", "goal", "kind", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
   "read_set", "write_set", "acceptance", "tests", "assigned_role", "security"]);
 const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
@@ -443,7 +445,6 @@ const EXAMPLES = Object.freeze({
   id: null, goal: '"Normalizar las rutas del proyecto en el helper compartido"', kind: '"code" o "general"',
   risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"normalizacion-rutas"',
   phase: '"P-000" (una fase que ya existe) o {"title":"Implementación","kind":"desarrollo","deliverable":"...","exit_criteria":"..."} (una nueva)',
-  session: '"S-000" (una sesión que ya existe) o {"title":"Helpers de rutas","goal":"..."} (una nueva)',
   block: '"B-000" (un bloque que ya existe) o {"title":"Normalizar","scope":["src/paths.mjs"]} (uno nuevo; "audit":"block" lo audita entero)', title: '"Normalización de rutas"',
   execution_profile: '{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}',
   depends_on: '["normalizacion-rutas/U-000"]', code_unit: '{"title":"...","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
@@ -486,7 +487,9 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   // ámbito); uno existente ya lo tiene. Contra un nodo existente lo que la unit
   // tiene que cumplir lo comprueba work:add al leer el árbol.
   const newNodes = {};
-  for (const node of ["phase", "session", "block"]) {
+  const retired = RETIRED_PLACEMENT_KEYS.filter((key) => where[key] !== undefined);
+  if (retired.length) fail(`placement.${retired[0]}`, SESSION_RETIRED_ERROR, null);
+  for (const node of ["phase", "block"]) {
     const value = where[node]; const title = where[`${node}_title`];
     const flat = Object.fromEntries(FLAT_DECLARATIONS.filter(([key, level]) => level === node && where[key] !== undefined).map(([key, , field]) => [field, where[key]]));
     let declared = null;
@@ -574,8 +577,8 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   }
   const options = { goal: spec.goal, kind: spec.kind, risk, deliverable: spec.deliverable ?? null,
     initiativeId: where.initiative, phase: where.phase, phaseTitle: where.phase_title, phaseKind: where.phase_kind,
-    phaseDeliverable: where.phase_deliverable, phaseExitCriteria: where.phase_exit_criteria, session: where.session,
-    sessionTitle: where.session_title, sessionGoal: where.session_goal, block: where.block, blockTitle: where.block_title, blockScope: where.block_scope,
+    phaseDeliverable: where.phase_deliverable, phaseExitCriteria: where.phase_exit_criteria,
+    block: where.block, blockTitle: where.block_title, blockScope: where.block_scope,
     dependsOn: Array.isArray(dependencies) ? dependencies : [],
     readSet: spec.read_set ?? derived.read_set ?? [], writeSet: spec.write_set ?? derived.write_set ?? [],
     acceptance: spec.acceptance ?? derived.acceptance ?? [], tests: spec.tests ?? derived.tests ?? [],

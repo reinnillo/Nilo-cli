@@ -45,7 +45,7 @@ function deriveInitiatives(plan, unitById) {
     phases: ordered(initiative.phases, (left, right) => left.id.localeCompare(right.id)).map((phase) => {
       if (!TREE_STATUSES.includes(phase.status)) invalid();
       const units = [];
-      for (const session of phase.sessions) for (const block of session.blocks) for (const node of block.units) {
+      for (const node of phase.blocks.flatMap((block) => block.units)) {
         if (!unitById.has(node.work_item_id)) inconsistent();
         if (consumed.has(node.work_item_id)) inconsistent();
         consumed.add(node.work_item_id); units.push(publicUnit(unitById.get(node.work_item_id)));

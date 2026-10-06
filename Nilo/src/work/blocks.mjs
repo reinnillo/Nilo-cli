@@ -1,6 +1,6 @@
 import { INITIATIVE_ID } from "#core/json";
 import { getWorkItem } from "#work/work-items";
-import { isNodeNumber, readInitiativeTree } from "#work/unit-placement";
+import { isNodeNumber, readInitiativeTree, treeBlocks } from "#work/unit-placement";
 
 /**
  * Un bloque del árbol (8.1.0, #84).
@@ -30,17 +30,15 @@ export function parseBlockRef(ref) {
   return { initiative_id: initiativeId, block_id: blockId };
 }
 
-function describe(initiativeId, phase, session, block) {
-  return { ref: blockRef(initiativeId, block.id), initiative_id: initiativeId, path: `${phase.id}/${session.id}/${block.id}`,
+function describe(initiativeId, phase, block) {
+  return { ref: blockRef(initiativeId, block.id), initiative_id: initiativeId, path: `${phase.id}/${block.id}`,
     title: block.title,
     units: (block.units ?? []).map((unit) => unit.work_item_id).filter((unit) => typeof unit === "string") };
 }
 
 function find(tree, initiativeId, matches) {
-  for (const phase of tree?.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
-    if (matches(block)) return describe(initiativeId, phase, session, block);
-  }
-  return null;
+  const found = treeBlocks(tree).find(({ block }) => matches(block));
+  return found ? describe(initiativeId, found.phase, found.block) : null;
 }
 
 /** El bloque de la initiative que contiene la unit, o `null` si no está en ningún bloque de su árbol. */

@@ -5,7 +5,8 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree } from "#work/unit-placement";
+import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, treeBlocks,
+  treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { TREE_STATUSES, treeStatus } from "#work/unit-states";
@@ -25,7 +26,7 @@ function validateInitiative(value, items) {
     return { ...node, status: derive(children), [plural]: children };
   };
   const unit = (node) => ({ ...node, status: treeStatus(items.get(node.work_item_id).status) });
-  return level(tree, "phases", (phase) => level(phase, "sessions", (session) => level(session, "blocks", (block) => level(block, "units", unit))));
+  return level(tree, "phases", (phase) => level(phase, "blocks", (block) => level(block, "units", unit)));
 }
 
 export function validateWorkPlan(value, items = []) {
@@ -39,13 +40,16 @@ export function validateWorkPlan(value, items = []) {
   return { ...plan, initiatives };
 }
 
-/** 2.2.0: fase, sesión y bloque se indexan por initiative (ver `nodeKey`). */
-const INDEX_VERSION = "2.2.0";
+/**
+ * 2.2.0: fase y bloque se indexan por initiative (ver `nodeKey`). 3.0.0: sin
+ * mapa de sesiones, y cada bloque cuelga de su fase (`phase_id`).
+ */
+const INDEX_VERSION = "3.0.0";
 
-/** Clave de una fase, sesión o bloque en el índice: su id es único dentro de su initiative. */
+/** Clave de una fase o un bloque en el índice: su id es único dentro de su initiative. */
 const nodeKey = (initiativeId, id) => `${initiativeId}/${id}`;
 
-function rows(plan) { const out = []; for (const initiative of plan.initiatives) for (const phase of initiative.phases) for (const session of phase.sessions) for (const block of session.blocks) for (const unit of block.units) out.push({ initiative, phase, session, block, unit }); return out; }
+function rows(plan) { return plan.initiatives.flatMap((initiative) => treeUnits(initiative).map((row) => ({ initiative, ...row }))); }
 // Queue is intentionally read as a snapshot.  This migration never creates a
 // work item, so the set being mirrored cannot grow because of its own bookkeeping.
 export async function snapshotQueue(project = ".") {
@@ -71,7 +75,7 @@ function hierarchyFor(entry, planRows) {
   const row = planRows.get(entry.item.id);
   if (!row || row.initiative.id !== entry.initiative_id) return null;
   return { initiative_id: row.initiative.id, initiative_title: row.initiative.title, phase_id: row.phase.id, phase_title: row.phase.title,
-    session_id: row.session.id, session_title: row.session.title, block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title };
+    block_id: row.block.id, block_title: row.block.title, unit_title: row.unit.title };
 }
 
 /** Las filas del plan curado. Un árbol inválido es un error, no una jerarquía vacía. */
@@ -122,17 +126,16 @@ export async function buildInitiativesWorkspace(project = ".", snapshot = null, 
     units.push({ id: entry.id, title: hierarchy?.unit_title ?? entry.item.goal, path: entry.file, sha256: entry.sha256,
       status: entry.item.status, ...(hierarchy ?? { initiative_id: entry.initiative_id, orphan: true }) });
   }
-  const hierarchyMaps = { initiatives: {}, phases: {}, sessions: {}, blocks: {} };
+  const hierarchyMaps = { initiatives: {}, phases: {}, blocks: {} };
   for (const unit of units.filter((entry) => !entry.orphan)) {
-    // Fase, sesión y bloque son únicos dentro de su initiative, no en el
+    // Fase y bloque son únicos dentro de su initiative, no en el
     // proyecto: el mapa los indexa por `<initiative>/<id>` y cada hijo se
     // nombra por su id mostrable, que se resuelve con la initiative del padre.
     const add = (map, key, id, value, childKey, child) => { if (!map[key]) map[key] = { id, ...value, [childKey]: [] }; if (!map[key][childKey].includes(child)) map[key][childKey].push(child); };
     const scoped = (id) => nodeKey(unit.initiative_id, id);
     add(hierarchyMaps.initiatives, unit.initiative_id, unit.initiative_id, { title: unit.initiative_title }, "phase_ids", unit.phase_id);
-    add(hierarchyMaps.phases, scoped(unit.phase_id), unit.phase_id, { title: unit.phase_title, initiative_id: unit.initiative_id }, "session_ids", unit.session_id);
-    add(hierarchyMaps.sessions, scoped(unit.session_id), unit.session_id, { title: unit.session_title, initiative_id: unit.initiative_id, phase_id: unit.phase_id }, "block_ids", unit.block_id);
-    add(hierarchyMaps.blocks, scoped(unit.block_id), unit.block_id, { title: unit.block_title, initiative_id: unit.initiative_id, session_id: unit.session_id }, "unit_ids", unit.id);
+    add(hierarchyMaps.phases, scoped(unit.phase_id), unit.phase_id, { title: unit.phase_title, initiative_id: unit.initiative_id }, "block_ids", unit.block_id);
+    add(hierarchyMaps.blocks, scoped(unit.block_id), unit.block_id, { title: unit.block_title, initiative_id: unit.initiative_id, phase_id: unit.phase_id }, "unit_ids", unit.id);
   }
   const index = { schema_version: INDEX_VERSION, generated: true, source: ".Nilo/work/queue",
     snapshot: queue.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })),
@@ -189,23 +192,22 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
   detectCycles(expected.entries, await archivedTerminalIds(paths));
   const expectedEdges = expected.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]);
   if (canonicalJson(index.edges) !== canonicalJson(expectedEdges)) throw new Error("work index tiene edges distintos a queue");
-  const maps = ["initiatives", "phases", "sessions", "blocks"];
-  if (maps.some((key) => !index[key] || typeof index[key] !== "object" || Array.isArray(index[key]))) throw new Error("work index sin mapas jerárquicos v2");
+  const maps = ["initiatives", "phases", "blocks"];
+  if (maps.some((key) => !index[key] || typeof index[key] !== "object" || Array.isArray(index[key]))) throw new Error("work index sin mapas jerárquicos v3");
   if (!Array.isArray(index.orphans) || canonicalJson(index.orphans) !== canonicalJson(Object.values(index.units).filter((unit) => unit.orphan).map((unit) => unit.id))) {
     throw new Error("work index con lista de huérfanas inconsistente");
   }
   for (const unit of Object.values(index.units)) {
     if (unit.orphan) continue;
     const scoped = (id) => nodeKey(unit.initiative_id, id);
-    const block = index.blocks[scoped(unit.block_id)]; const session = index.sessions[scoped(unit.session_id)]; const phase = index.phases[scoped(unit.phase_id)]; const initiative = index.initiatives[unit.initiative_id];
-    if (!block || !session || !phase || !initiative) throw new Error(`work index con padre inexistente: ${unit.id}`);
-    if (!block.unit_ids.includes(unit.id) || !session.block_ids.includes(unit.block_id) || !phase.session_ids.includes(unit.session_id) || !initiative.phase_ids.includes(unit.phase_id)) throw new Error(`work index con hijo fuera de jerarquía: ${unit.id}`);
-    if (block.session_id !== unit.session_id || session.phase_id !== unit.phase_id || phase.initiative_id !== unit.initiative_id) throw new Error(`work index con relación de padre inválida: ${unit.id}`);
+    const block = index.blocks[scoped(unit.block_id)]; const phase = index.phases[scoped(unit.phase_id)]; const initiative = index.initiatives[unit.initiative_id];
+    if (!block || !phase || !initiative) throw new Error(`work index con padre inexistente: ${unit.id}`);
+    if (!block.unit_ids.includes(unit.id) || !phase.block_ids.includes(unit.block_id) || !initiative.phase_ids.includes(unit.phase_id)) throw new Error(`work index con hijo fuera de jerarquía: ${unit.id}`);
+    if (block.phase_id !== unit.phase_id || phase.initiative_id !== unit.initiative_id) throw new Error(`work index con relación de padre inválida: ${unit.id}`);
   }
   const childOf = (map, parent, child) => map[nodeKey(parent.initiative_id, child)];
   for (const [key, block] of Object.entries(index.blocks)) for (const child of block.unit_ids) if (!index.units[child] || index.units[child].block_id !== block.id || index.units[child].initiative_id !== block.initiative_id) throw new Error(`block con unit inválida: ${key}`);
-  for (const [key, session] of Object.entries(index.sessions)) for (const child of session.block_ids) if (childOf(index.blocks, session, child)?.session_id !== session.id) throw new Error(`session con block inválido: ${key}`);
-  for (const [key, phase] of Object.entries(index.phases)) for (const child of phase.session_ids) if (childOf(index.sessions, phase, child)?.phase_id !== phase.id) throw new Error(`phase con session inválida: ${key}`);
+  for (const [key, phase] of Object.entries(index.phases)) for (const child of phase.block_ids) if (childOf(index.blocks, phase, child)?.phase_id !== phase.id) throw new Error(`phase con block inválido: ${key}`);
   for (const [id, initiative] of Object.entries(index.initiatives)) for (const child of initiative.phase_ids) if (childOf(index.phases, { initiative_id: id }, child)?.initiative_id !== id) throw new Error(`initiative con phase inválida: ${id}`);
   for (const entry of expected.entries) {
     const unit = index.units[entry.id];
@@ -222,7 +224,7 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
 
 function treeReferences(tree) {
   const seen = new Map();
-  for (const phase of tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) for (const unit of block.units ?? []) {
+  for (const { unit } of treeUnits(tree)) {
     if (typeof unit?.work_item_id !== "string") throw new Error("WORK-TREE-INVALID-REFERENCE: una referencia de unit no tiene work_item_id");
     if (seen.has(unit.work_item_id)) throw new Error(`WORK-TREE-DUPLICATE-UNIT: ${unit.work_item_id}`);
     seen.set(unit.work_item_id, unit);
@@ -231,12 +233,11 @@ function treeReferences(tree) {
 }
 
 function normalizeTreeStatus(tree, items) {
-  for (const phase of tree.phases ?? []) for (const session of phase.sessions ?? []) for (const block of session.blocks ?? []) {
+  for (const { block } of treeBlocks(tree)) {
     for (const unit of block.units ?? []) unit.status = treeStatus(items.get(unit.work_item_id)?.status ?? unit.status ?? "READY");
     block.status = derive(block.units ?? []);
-    session.status = derive(session.blocks ?? []);
-    phase.status = derive(phase.sessions ?? []);
   }
+  for (const phase of tree.phases ?? []) phase.status = derive(phase.blocks ?? []);
   tree.status = derive(tree.phases ?? []);
   return tree;
 }
@@ -343,14 +344,9 @@ export async function verifyWorkTree({ project = "." } = {}) {
 
 function filteredTree(tree, ids) {
   const copy = JSON.parse(JSON.stringify(tree));
-  for (const phase of copy.phases ?? []) {
-    for (const session of phase.sessions ?? []) {
-      for (const block of session.blocks ?? []) block.units = (block.units ?? []).filter((unit) => ids.has(unit.work_item_id));
-      session.blocks = session.blocks.filter((block) => block.units.length);
-    }
-    phase.sessions = phase.sessions.filter((session) => session.blocks.length);
-  }
-  copy.phases = (copy.phases ?? []).filter((phase) => phase.sessions.length);
+  for (const { block } of treeBlocks(copy)) block.units = (block.units ?? []).filter((unit) => ids.has(unit.work_item_id));
+  for (const phase of copy.phases ?? []) phase.blocks = (phase.blocks ?? []).filter((block) => block.units.length);
+  copy.phases = (copy.phases ?? []).filter((phase) => phase.blocks.length);
   return copy;
 }
 
@@ -362,15 +358,11 @@ function mergeArchivedTree(existing, incoming) {
   for (const phase of incoming.phases ?? []) {
     let targetPhase = (output.phases ?? []).find((candidate) => candidate.id === phase.id);
     if (!targetPhase) { output.phases.push(phase); continue; }
-    for (const session of phase.sessions ?? []) {
-      let targetSession = (targetPhase.sessions ?? []).find((candidate) => candidate.id === session.id);
-      if (!targetSession) { targetPhase.sessions.push(session); continue; }
-      for (const block of session.blocks ?? []) {
-        let targetBlock = (targetSession.blocks ?? []).find((candidate) => candidate.id === block.id);
-        if (!targetBlock) { targetSession.blocks.push(block); continue; }
-        const known = new Set((targetBlock.units ?? []).map((unit) => unit.work_item_id));
-        targetBlock.units.push(...(block.units ?? []).filter((unit) => !known.has(unit.work_item_id)));
-      }
+    for (const block of phase.blocks ?? []) {
+      const targetBlock = (targetPhase.blocks ?? []).find((candidate) => candidate.id === block.id);
+      if (!targetBlock) { targetPhase.blocks.push(block); continue; }
+      const known = new Set((targetBlock.units ?? []).map((unit) => unit.work_item_id));
+      targetBlock.units.push(...(block.units ?? []).filter((unit) => !known.has(unit.work_item_id)));
     }
   }
   output.status = "DONE";
@@ -491,7 +483,7 @@ const byNumber = (nodes) => [...(Array.isArray(nodes) ? nodes : [])].sort((left,
 
 /**
  * El orden en que se trabaja el plan (7.0.0): initiative por su id y, dentro,
- * fase, sesión, bloque y unit por su número. Devuelve `work_item_id → rango`.
+ * fase, bloque y unit por su número. Devuelve `work_item_id → rango`.
  * Hasta 6.x `next` elegía por id de unit, que con `U-000` en cada initiative
  * intercalaría initiatives y no respetaría las fases.
  */
@@ -499,7 +491,7 @@ export async function workTreeOrder(project = ".") {
   const root = await resolveProject(project);
   const order = new Map();
   for (const tree of await activeTrees(harnessPaths(root))) {
-    for (const phase of byNumber(tree.phases)) for (const session of byNumber(phase.sessions)) for (const block of byNumber(session.blocks)) {
+    for (const phase of byNumber(tree.phases)) for (const block of byNumber(phase.blocks)) {
       for (const unit of byNumber(block.units)) if (typeof unit?.work_item_id === "string" && !order.has(unit.work_item_id)) order.set(unit.work_item_id, order.size);
     }
   }

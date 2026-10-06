@@ -182,7 +182,7 @@ async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runI
       project,
       id: unit.id,
       // Su propio bloque: el de la fixture se audita cuando entrega también su unit (U1, 9.0.0).
-      initiativeId: "fixture", phase: "P-000", session: "S-000", blockTitle: `Bloque de ${unit.id}`,
+      initiativeId: "fixture", phase: "P-000", blockTitle: `Bloque de ${unit.id}`,
       goal: "Desarrollar la unit de código persistida para el test",
       kind: "code",
       codeUnit: unit,

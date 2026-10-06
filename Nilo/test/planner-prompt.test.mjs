@@ -18,7 +18,7 @@ test("el prompt del planner es un contrato operativo conciso, sin historia de mi
 
 test("el prompt del planner declara el árbol, los insumos de inspección y los criterios de unit y block", async () => {
   const prompt = await readFile(promptPath, "utf8");
-  assert.match(prompt, /Initiative → Phase → Session → Block → Unit/);
+  assert.match(prompt, /Initiative → Phase → Block → Unit/);
   assert.match(prompt, /## Fuentes de verdad/);
   for (const fuente of ["initiative.json", "units/<unit>.json", "code:unit:validate", "index.json", "snapshot.json"]) {
     assert.ok(prompt.includes(fuente), `falta la fuente de verdad ${fuente}`);
@@ -53,11 +53,12 @@ test("el prompt del planner enseña los tipos de fase, los topes y que Nilo nume
   for (const [kind, { roles }] of Object.entries(PHASE_KINDS)) {
     assert.ok(prompt.includes(`\`${kind}\` (${roles.join(", ")}`), `el prompt no enseña la fase ${kind} con sus roles ${roles.join(", ")}`);
   }
-  assert.match(prompt, new RegExp(`${TREE_LIMITS.units_per_block} units por bloque, ${TREE_LIMITS.blocks_per_session} bloques por sesión, ${TREE_LIMITS.sessions_per_phase} sesiones por fase`));
+  assert.match(prompt, new RegExp(`Tope: ${TREE_LIMITS.units_per_block} units por bloque\\.`));
+  assert.match(prompt, /Initiative → Phase → Block → Unit/);
   assert.match(prompt, /PHASE-KIND-MISMATCH/);
   for (const declared of ["kind, deliverable, exit_criteria", "goal", "scope[]"]) assert.ok(prompt.includes(declared), `falta lo que declara un nodo nuevo: ${declared}`);
   // Nada que el agente nombre: ni --id al crear, ni ids de nodo, ni relleno.
-  for (const legacy of ["work:add --id", "phase_title", "session_title", "block_title", "ids de relleno", "-PHASE", "elige ids"]) {
+  for (const legacy of ["work:add --id", "phase_title", "session_title", "block_title", "ids de relleno", "-PHASE", "elige ids", "Session", "sesión `{", "S-0"]) {
     assert.equal(prompt.includes(legacy), false, `el prompt enseña un id elegido por el agente: ${legacy}`);
   }
   assert.match(prompt, /tú no eliges números/);

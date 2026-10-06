@@ -30,7 +30,7 @@ const INITIATIVE = "debugger-demanda";
 const BLOCK = `${INITIATIVE}/B-000`;
 const LETRAS = ["a", "b", "c"];
 const DESARROLLO = { phaseTitle: "Construcción", phaseKind: "desarrollo", phaseDeliverable: "Los helpers construidos",
-  phaseExitCriteria: "Sus units están en DONE", sessionTitle: "Helpers", sessionGoal: "Construir los helpers del bloque" };
+  phaseExitCriteria: "Sus units están en DONE" };
 const RAZON = "la aceptación falla y no sé por qué";
 
 /** Un bloque de tres units de código con write-sets disjuntos y el riesgo dado. */
@@ -51,7 +51,7 @@ async function bloque(t, name, risk) {
     const unit = { ...CODE_UNIT, title: `Construir el helper ${letra}`, scope: { read_paths: [area], write_paths: [area], forbidden_paths: [], max_files_changed: 5 },
       implementation_guidance: { ...CODE_UNIT.implementation_guidance, references: [`src/${letra}/base.mjs`] } };
     const placement = index === 0 ? { ...DESARROLLO, blockTitle: "Helpers del bloque", blockScope: ["src/**"] }
-      : { phase: "P-000", session: "S-000", block: "B-000" };
+      : { phase: "P-000", block: "B-000" };
     const item = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir el helper ${letra} de forma verificable`,
       kind: "code", risk, readSet: unit.scope.read_paths, writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
       tests: [unit.acceptance.test_command], codeUnit: unit, assignedRole: "developer", ...placement });

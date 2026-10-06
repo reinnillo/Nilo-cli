@@ -22,13 +22,13 @@ async function fixture() {
 const INITIATIVE = "creacion-componente-btnSubmint";
 const unit = (goal) => ({ initiativeId: INITIATIVE, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "planner", risk: "low",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'] });
-const PHASE = (title) => ({ phaseTitle: title, phaseKind: "analisis", sessionTitle: "Sesión", blockTitle: "Bloque" });
+const PHASE = (title) => ({ phaseTitle: title, phaseKind: "analisis", blockTitle: "Bloque" });
 
-/** Una initiative de 2 fases, 2 sesiones, 3 bloques y 4 units. */
+/** Una initiative de 2 fases, 3 bloques y 4 units. */
 async function tree(root) {
   const first = await addAuthorizedWorkItem({ project: root, ...unit("primera"), ...PHASE("Análisis") });
-  await addAuthorizedWorkItem({ project: root, ...unit("segunda"), phase: "P-000", session: "S-000", block: "B-000" });
-  await addAuthorizedWorkItem({ project: root, ...unit("tercera"), phase: "P-000", session: "S-000", blockTitle: "Otro bloque" });
+  await addAuthorizedWorkItem({ project: root, ...unit("segunda"), phase: "P-000", block: "B-000" });
+  await addAuthorizedWorkItem({ project: root, ...unit("tercera"), phase: "P-000", blockTitle: "Otro bloque" });
   await addAuthorizedWorkItem({ project: root, ...unit("cuarta"), ...PHASE("Análisis posterior") });
   return first;
 }
@@ -46,8 +46,8 @@ test("next.active dice la posición completa de la unit, el tamaño de su initia
   const first = await tree(root);
   const idle = (await nextAction({ project: root })).active;
   assert.equal(idle.unit_id, first.id);
-  assert.deepEqual(idle.placement, { initiative: INITIATIVE, phase: "P-000", session: "S-000", block: "B-000", unit: "U-000" });
-  assert.deepEqual(idle.initiative_size, { phases: 2, sessions: 2, blocks: 3, units: 4 });
+  assert.deepEqual(idle.placement, { initiative: INITIATIVE, phase: "P-000", block: "B-000", unit: "U-000" });
+  assert.deepEqual(idle.initiative_size, { phases: 2, blocks: 3, units: 4 });
   assert.equal(idle.actor_role, "orchestrator", "sin delegación ni claim, la unit está con quien tiene la sesión");
 
   const session = await startAgentSession({ project: root, provider: "claude", sessionId: "sesion-posicion", supportsSubagents: true });
@@ -64,14 +64,14 @@ test("el hook de contexto deja la posición, el tamaño y el rol en su caché, y
   assert.equal(run.error, null);
   const cache = JSON.parse(await readFile(join(root, ".Nilo", "runtime", "context", "hook-sesion-hook.json"), "utf8"));
   assert.equal(cache.unit, first.id);
-  assert.deepEqual(cache.placement, { initiative: INITIATIVE, phase: "P-000", session: "S-000", block: "B-000", unit: "U-000" });
-  assert.deepEqual(cache.initiative_size, { phases: 2, sessions: 2, blocks: 3, units: 4 });
+  assert.deepEqual(cache.placement, { initiative: INITIATIVE, phase: "P-000", block: "B-000", unit: "U-000" });
+  assert.deepEqual(cache.initiative_size, { phases: 2, blocks: 3, units: 4 });
   assert.equal(cache.actor_role, "orchestrator");
 
   const reply = await handleMcpMessage(createMcpServer(root), { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "context", arguments: {} } });
   const context = reply.result.structuredContent;
   assert.match(reply.result.content[0].text,
-    /unit creacion-componente-btnSubmint\/U-000 en P-000\/S-000\/B-000\/U-000 con orchestrator · initiative creacion-componente-btnSubmint: 2 phases, 2 sessions, 3 blocks, 4 units/);
+    /unit creacion-componente-btnSubmint\/U-000 en P-000\/B-000\/U-000 con orchestrator · initiative creacion-componente-btnSubmint: 2 phases, 3 blocks, 4 units/);
   assert.equal(context.unit_id, first.id);
   assert.deepEqual(context.placement, cache.placement);
   assert.deepEqual(context.initiative_size, cache.initiative_size);
