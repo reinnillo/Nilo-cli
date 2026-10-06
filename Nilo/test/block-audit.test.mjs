@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
@@ -45,7 +45,7 @@ function codeUnit(letra) {
 }
 
 /** Un proyecto con un bloque `audit: block` de tres units de código con write-sets disjuntos. */
-async function bloque(t, name, { audit = "block", risk = "medium" } = {}) {
+async function bloque(t, name, { audit = "block", risk = "medium", archivos = {} } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-audit-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, name);
@@ -68,6 +68,11 @@ async function bloque(t, name, { audit = "block", risk = "medium" } = {}) {
     await writeFile(join(root, "src", letra, "base.mjs"), `export const ${letra} = 0;\n`, "utf8");
   }
   gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
+  // Después de `git init`: un fichero puede ser `.git/info/exclude`.
+  for (const [path, content] of Object.entries(archivos)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content), "utf8");
+  }
   gitIn(root, ["add", "."]); gitIn(root, ["commit", "-m", "baseline"]);
   return { root, units };
 }
@@ -581,4 +586,86 @@ test("auditada sola (hasta U1), la suite que falla es un FAIL de esa unit y la c
   assert.deepEqual(ejecutor.corridas, [SUITE]);
   const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
   assert.equal(aviso.block, BLOCK);
+});
+
+// --- H3 (9.0.0): un comando que falla con lo instalado distinto del lockfile no es del candidato ---
+
+const instalado = (version) => ({ name: "app", lockfileVersion: 3, packages: { "node_modules/left-pad": { version } } });
+/** Un proyecto npm cuyo lockfile fija left-pad 1.3.0 y que tiene instalado 1.1.0; node_modules fuera de git. */
+const CON_DERIVA = { ".git/info/exclude": "node_modules/\n", "package.json": { name: "app", dependencies: { "left-pad": "^1.3.0" } },
+  "package-lock.json": { name: "app", lockfileVersion: 3, packages: { "": { name: "app" }, "node_modules/left-pad": { version: "1.3.0" } } },
+  "node_modules/.package-lock.json": instalado("1.1.0") };
+const instalar = (root, version = "1.3.0") => writeFile(join(root, "node_modules", ".package-lock.json"), JSON.stringify(instalado(version)), "utf8");
+const SIN_LEFT_PAD = { exitCode: 1, stderr: "Error: Cannot find module 'left-pad'" };
+
+test("en el bloque, una aceptación que falla con deriva no tiene culpable: next da la instalación e, instalado, el bloque se audita", async (t) => {
+  const { root, units } = await bloque(t, "deriva-aceptacion", { archivos: CON_DERIVA });
+  for (const unit of units) await entregar(root, unit, units);
+  const parado = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...await auditorDelBloque(root, units),
+    checkResults: await checksDelBloque(root, units), runCommand: ejecuta(SIN_LEFT_PAD) });
+  assert.deepEqual([parado.verdict, parado.blocked_by, parado.culprits], ["BLOCKED", "dependencies", []]);
+  assert.deepEqual(parado.dependency_drift.map(({ command, changed }) => [command, changed]),
+    [["npm install", [{ name: "left-pad", locked: "1.3.0", installed: "1.1.0" }]]]);
+  for (const unit of units) {
+    const run = await readCodeRun(root, unit);
+    assert.deepEqual([run.state, run.round, run.rounds[0].audit], ["AUDITING", 1, null], `${unit} no gasta ronda ni recibe veredicto`);
+  }
+  assert.deepEqual(await claimsDelBloque(root), [], "el auditor soltó el bloque");
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "install");
+  const paso = (await nextAction({ project: root })).next;
+  assert.equal(paso.command, "npm install");
+  assert.match(paso.why, /left-pad 1\.1\.0 \(fija 1\.3\.0\).*ninguna unit gastó ronda/);
+
+  const actor = await auditorDelBloque(root, units);
+  await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, checkResults: await checksDelBloque(root), runCommand: ejecuta() }),
+    /BLOCK-AWAITS-INSTALL: .*instala con npm install/);
+  await instalar(root);
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "audit", "instalar basta: la deriva se vuelve a medir");
+  const resultado = await auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, checkResults: await checksDelBloque(root), runCommand: ejecuta() });
+  assert.equal(resultado.verdict, "PASS");
+  for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE");
+});
+
+test("la suite que falla con deriva tampoco llama al debugger, y el diagnóstico pendiente sigue valiendo tras instalar", async (t) => {
+  const { root, units } = await bloque(t, "deriva-suite", { archivos: CON_DERIVA });
+  const b = units[1];
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  await instalar(root);
+  for (const unit of units) await entregar(root, unit, units);
+  await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  await diagnoseBlock({ project: root, block: BLOCK, ...await debuggerDelBloque(root, units), diagnosis: DIAGNOSIS, culprit: b });
+  await instalar(root, "1.1.0");
+  const parado = await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  assert.deepEqual([parado.verdict, parado.blocked_by], ["BLOCKED", "dependencies"], "la aceptación pasó con deriva; la suite falló con ella");
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "install", "no espera al debugger");
+  await instalar(root);
+  const resultado = await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  assert.deepEqual([resultado.verdict, resultado.culprits], ["FAIL", [b]], "el diagnóstico de antes de la deriva se aplica");
+});
+
+test("con deriva y todo en verde el bloque pasa, y la deriva queda dicha en sus comandos", async (t) => {
+  const { root, units } = await bloque(t, "deriva-verde", { archivos: CON_DERIVA });
+  for (const unit of units) await entregar(root, unit, units);
+  const resultado = await auditarBloque(root, units);
+  assert.equal(resultado.verdict, "PASS");
+  const [comando] = (await readCodeRun(root, units[0])).rounds[0].audit.commands;
+  assert.deepEqual(comando.dependency_drift.map((entry) => entry.command), ["npm install"]);
+});
+
+test("auditada sola (hasta U1), la aceptación o la suite que fallan con deriva son INFRASTRUCTURE con la instalación como recuperación", async (t) => {
+  const { root, units } = await bloque(t, "deriva-por-unit", { audit: null, archivos: CON_DERIVA });
+  const [a, b] = units;
+  await entregar(root, a, units);
+  const aceptacion = (await auditRound({ project: root, id: a, agentId: AUDITOR, ...await auditorDeUnit(root, a), checkResults: [FAIL_CHECK],
+    runCommand: ejecuta(SIN_LEFT_PAD) })).rounds[0].audit;
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  await entregar(root, b, units);
+  const suite = (await auditRound({ project: root, id: b, agentId: AUDITOR, ...await auditorDeUnit(root, b), checkResults: [PASS_CHECK],
+    runCommand: ejecutorDeSuite([SUITE]).run })).rounds[0].audit;
+  for (const audit of [aceptacion, suite]) {
+    assert.deepEqual([audit.result, audit.classification.class, audit.recovery.commands, audit.recovery.consumes_round],
+      ["BLOCKED", "INFRASTRUCTURE", ["npm install"], false]);
+    assert.match(audit.classification.basis, /package-lock\.json \(npm\).*hasta instalar/);
+    assert.equal(audit.dependency_drift[0].command, "npm install");
+  }
 });

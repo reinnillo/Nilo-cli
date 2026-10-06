@@ -348,6 +348,14 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
   if (phase !== "awaiting") return null;
   if (state.ready === "debug") return blockDebugStep(item, claim, state, { delegations, sessions, initiative });
+  // Lo instalado no es lo del lockfile: instalar es del orchestrator, no de un subagente,
+  // porque reinstala bajo los pies de quien esté probando en el árbol (H3, 9.0.0).
+  if (state.ready === "install") {
+    const [first] = state.dependency_drift;
+    return { do: `Instalar las dependencias antes de volver a auditar el bloque ${state.block}`, command: first.command,
+      why: `${state.dependency_drift.map((entry) => entry.detail).join("; ")}. La última auditoría paró sin juzgar: ninguna unit gastó ronda. `
+        + "Con lo instalado igual al lockfile el bloque vuelve a estar listo para auditar" };
+  }
   if (state.ready !== "audit") {
     return { do: `Esperar al bloque ${state.block}: se audita entero cuando entreguen las units que faltan`,
       command: `nilo code:block:show --block ${state.block}`,

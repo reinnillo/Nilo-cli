@@ -1,7 +1,8 @@
 import { harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
-import { appendBlockEntry, awaitingDiagnosis, openFollowUps, pendingDiagnosis, readBlockRecord } from "#work/block-record";
+import { appendBlockEntry, awaitingDiagnosis, awaitingInstall, openFollowUps, pendingDiagnosis, readBlockRecord } from "#work/block-record";
+import { dependencyDrift } from "#execution/dependency-drift";
 import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollowUp } from "#quality/audit-validations";
 import { readBlock } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
@@ -11,7 +12,7 @@ import { foreignWork } from "#work/foreign-work";
 import { git } from "#core/git";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
-import { annotatePass, assertCheckCoverage, assertDiagnosis, auditTarget, judgeDelivery,
+import { annotatePass, assertCheckCoverage, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
 /**
@@ -71,12 +72,30 @@ export async function blockAuditState(root, ref) {
   const of = (phase) => units.filter((entry) => entry.phase === phase).map((entry) => entry.unit);
   const working = of("working");
   const record = await readBlockRecord(root, block.ref);
+  const complete = !working.length && of("awaiting").length > 0;
   // Una suite que falló con el bloque entero espera al debugger antes de otra auditoría (H2, 9.0.0).
-  const blocked = !working.length && of("awaiting").length ? awaitingDiagnosis(record) : null;
-  const ready = !working.length && of("awaiting").length ? (blocked ? "debug" : "audit") : null;
+  const blocked = complete ? awaitingDiagnosis(record) : null;
+  // Una auditoría que paró por la deriva de dependencias espera la instalación: se
+  // vuelve a medir, así que instalar basta para auditar de nuevo (H3, 9.0.0).
+  const drift = complete && !blocked ? await remainingDrift(root, awaitingInstall(record)) : [];
+  const ready = complete ? (blocked ? "debug" : (drift.length ? "install" : "audit")) : null;
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, audit: block.audit, units,
     awaiting: of("awaiting"), working, ready,
-    ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}) };
+    ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}),
+    ...(drift.length ? { dependency_drift: drift } : {}) };
+}
+
+/** La deriva que paró la última auditoría, medida de nuevo en cada lockfile que la tenía. */
+async function remainingDrift(root, entry) {
+  const drift = [];
+  for (const directory of new Set((entry?.dependency_drift ?? []).map((value) => value.directory))) drift.push(...await dependencyDrift(root, directory));
+  return drift;
+}
+
+/** Un bloque cuya auditoría paró por la deriva de dependencias espera la instalación: auditarlo antes repetiría el bloqueo. */
+function blockAwaitsInstall(ref, drift) {
+  return new Error(`BLOCK-AWAITS-INSTALL: lo instalado no es lo que fija el lockfile y el bloque ${ref} no se puede juzgar; `
+    + `instala con ${drift.map((entry) => entry.command).join(" y ")} y vuelve a auditar`);
 }
 
 /** Las units de cada check: el fichero es una lista de checks, cada uno con la unit que juzga. */
@@ -142,6 +161,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
     throw new Error(`BLOCK-AUDIT-NOT-DECLARED: ${state.block} se audita por unit; cada unit va por nilo code:run:audit --id UNIT`);
   }
   if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
+  if (state.ready === "install") throw blockAwaitsInstall(state.block, state.dependency_drift);
   if (state.ready !== "audit") {
     const waiting = state.units.filter((entry) => entry.phase === "working").map((entry) => `${entry.unit} (${entry.run_state ?? "sin run"})`);
     throw new Error(`BLOCK-NOT-READY: ${state.block} se audita cuando todas sus units han entregado; `
@@ -175,6 +195,10 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
     judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, item, document: run, agentId, claimId, checkResults: groups.get(unit),
       runCommand, runner, runnerOptions, suite: false }) });
   }
+  // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
+  // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
+  const acceptanceDrift = failedCommandDrift(judged.flatMap((entry) => entry.judgement.commands));
+  if (acceptanceDrift.length) return blockedByDependencies({ root, state, agentId, claimId, model, drift: acceptanceDrift, suite: [] });
   // La suite del proyecto, una vez por bloque y sólo con todas en PASS: una entrega
   // que ya falla no la gasta, y su culpable no es ambiguo.
   const record = await readBlockRecord(root, state.block);
@@ -185,6 +209,8 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   if (judged.every((entry) => entry.judgement.result === "PASS") && plan.validations.length) {
     suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId, runner, runnerOptions });
     const failed = suite.filter((entry) => entry.exit_code !== 0);
+    const suiteDrift = failedCommandDrift(failed);
+    if (suiteDrift.length) return blockedByDependencies({ root, state, agentId, claimId, model, drift: suiteDrift, suite });
     if (failed.length && !diagnosis) return blockedBySuite({ root, state, agentId, claimId, model, suite, followUps });
     if (failed.length && diagnosis.culprit === "preexisting") {
       followUps.push(...failed.map((entry) => preexistingFailureFollowUp(entry, units, diagnosis)));
@@ -250,6 +276,22 @@ async function blockedBySuite({ root, state, agentId, claimId, model, suite, fol
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", culprits: [],
     units: state.awaiting.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: suiteSummary(suite), follow_ups: opened,
     next: `el debugger nombra al culpable: nilo code:block:diagnose --block ${state.block}`, record: recordPath, audited_at: at };
+}
+
+/**
+ * Un comando falló con lo instalado distinto del lockfile (H3, 9.0.0): nada se
+ * escribe en las units, no se gasta ronda ni se llama al debugger. El registro
+ * guarda la deriva, el auditor suelta el bloque y `next` da la instalación.
+ */
+async function blockedByDependencies({ root, state, agentId, claimId, model, drift, suite }) {
+  const at = new Date().toISOString();
+  const units = state.awaiting.map((unit) => ({ unit, held: true }));
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict: "BLOCKED",
+    blocked_by: "dependencies", culprits: [], units, findings: [], suite: suiteSummary(suite), dependency_drift: drift });
+  await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", blocked_by: "dependencies", culprits: [],
+    units, findings: [], suite: suiteSummary(suite), follow_ups: [], dependency_drift: drift,
+    next: `instala las dependencias (${drift.map((entry) => entry.command).join(" y ")}) y vuelve a auditar el bloque`, record: recordPath, audited_at: at };
 }
 
 /**

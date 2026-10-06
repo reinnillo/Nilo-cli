@@ -20,6 +20,7 @@ import { VERSION } from "#core/version";
 import { classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
+import { dependencyDrift } from "#execution/dependency-drift";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockOf } from "#work/blocks";
 import { auditValidationPlan, missingValidationFollowUp } from "#quality/audit-validations";
@@ -468,6 +469,7 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
     runner: command.enforcement?.runner ?? null, image: command.enforcement?.image ?? null,
     runner_diagnostics: failed ? runnerDiagnostics(command, { writeSet: item.write_set }) : [],
     mount_deficits: failed ? await runnerVisibilityDiagnostics(root, [item]) : [],
+    dependency_drift: command.dependency_drift ?? [],
     note: "no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación" };
 }
 
@@ -1195,6 +1197,8 @@ function isInfrastructureOrBindingFailure(failures, commands) {
 async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, runner, runnerOptions }) {
   const parsed = parseCommand(command);
   const argv = [parsed.executable, ...parsed.args];
+  // Antes de probar: si lo instalado no es lo del lockfile, el resultado lo dice (H3, 9.0.0).
+  const drift = await dependencyDrift(root, cwd);
   let result;
   let authorizationMode = null;
   let executionRunId = null;
@@ -1220,7 +1224,14 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
     enforcement: result?.enforcement ?? null,
     ...(authorizationMode ? { authorization_mode: authorizationMode } : {}),
     ...(executionRunId ? { execution_run_id: executionRunId } : {}),
+    ...(drift.length ? { dependency_drift: drift } : {}),
   };
+}
+
+/** La deriva de dependencias de los comandos que fallaron: con ella, el fallo no es del candidato. */
+export function failedCommandDrift(commands) {
+  const drift = commands.filter((command) => command && command.exit_code !== 0).flatMap((command) => command.dependency_drift ?? []);
+  return [...new Map(drift.map((entry) => [`${entry.directory}:${entry.lockfile}`, entry])).values()];
 }
 
 function runAcceptanceCommand({ unit, ...options }) {
@@ -1260,14 +1271,21 @@ export function withSuiteFailures(document, judgement, results, recommendation) 
   const target = auditTarget(document);
   const failures = [...judgement.failures, ...failed.map((result) => suiteFailure(result, recommendation))];
   const commands = [...judgement.commands, ...failed];
-  const blocked = isInfrastructureOrBindingFailure(failures, commands);
+  const drift = failedCommandDrift(commands);
+  const blocked = drift.length > 0 || isInfrastructureOrBindingFailure(failures, commands);
   const result = blocked ? "BLOCKED" : "FAIL";
   const classification = classifyAudit({ result, blocked, failures, commands, verification: judgement.verification,
     pendingScopeFailure: false, previousAudits: priorAudits(document, target.entry), declared: null,
-    mountDeficits: judgement.mountDeficits, runnerDeficits: judgement.runnerDeficits });
-  const recovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
-    maxRounds: document.max_rounds, scopeOk: judgement.verification.ok });
-  return { ...judgement, result, blocked, failures, commands, classification, recovery };
+    mountDeficits: judgement.mountDeficits, dependencyDrift: drift, runnerDeficits: judgement.runnerDeficits });
+  const recovery = withRemedies(recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
+    maxRounds: document.max_rounds, scopeOk: judgement.verification.ok }), [...drift, ...judgement.runnerDeficits]);
+  return { ...judgement, result, blocked, failures, commands, classification, recovery, dependencyDrift: drift };
+}
+
+/** La recuperación con los comandos que la arreglan, si un diagnóstico los sabe. */
+function withRemedies(recovery, diagnostics) {
+  const commands = [...new Set(diagnostics.map((entry) => entry.command).filter(Boolean))];
+  return recovery && commands.length ? { ...recovery, commands } : recovery;
 }
 
 function hypothesesFrom(document) {
@@ -1448,20 +1466,22 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
         + "el planner declara en el contrato de la unit code_unit.acceptance.runner: host "
         + "(corre en el host, no aislada)" } : failure);
   }
-  const blocked = !passed && (mountDeficits.length > 0 || runnerDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
+  // Y con las dependencias: una aceptación que falla con lo instalado distinto del
+  // lockfile no dice nada del candidato hasta instalar (H3, 9.0.0).
+  const dependencyDrift = failedCommandDrift(commands);
+  const blocked = !passed && (mountDeficits.length > 0 || dependencyDrift.length > 0 || runnerDeficits.length > 0
+    || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");
   // Las auditorías anteriores de esta misma unit, rondas del implementador y
   // vueltas del debugger: la repetición se mide contra ellas. Una ronda devuelta
   // no juzgó el candidato y no cuenta (#84).
   const previousAudits = priorAudits(document, target.entry);
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
-    pendingScopeFailure: !verification.ok, previousAudits, declared: declaredClass, mountDeficits, runnerDeficits });
+    pendingScopeFailure: !verification.ok, previousAudits, declared: declaredClass, mountDeficits, dependencyDrift, runnerDeficits });
   // Tras una vuelta del debugger no se reabren rondas del developer: el
   // presupuesto que importa ya se gastó o se saltó al escalar.
-  const baseRecovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
-    maxRounds: document.max_rounds, scopeOk: verification.ok });
-  const remedies = runnerDeficits.map((entry) => entry.command).filter(Boolean);
-  const recovery = baseRecovery && remedies.length ? { ...baseRecovery, commands: [...new Set(remedies)] } : baseRecovery;
+  const recovery = withRemedies(recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
+    maxRounds: document.max_rounds, scopeOk: verification.ok }), [...dependencyDrift, ...runnerDeficits]);
 
   // Una deuda con unit responsable no es un defecto de este candidato, y sin
   // embargo reprobar por ella consume una ronda y acerca la escalación sin que
@@ -1476,7 +1496,7 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
       + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
   }
   const judgement = { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, runnerDeficits, attribution: measured.decided ? measured : null };
+    mountDeficits, dependencyDrift, runnerDeficits, attribution: measured.decided ? measured : null };
   // La suite del proyecto, cuando la unit se audita sola (hasta U1): en un bloque
   // corre una vez para todas (`auditBlock`). Sólo tras pasar la aceptación: una
   // entrega que ya falla no gasta la suite, y su culpable no es ambiguo.
@@ -1510,7 +1530,7 @@ function recordAttribution(entry, delivery, { attribution, verification, failure
  */
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, runnerDeficits, validations = null, missingValidations = [] } = judgement;
+    mountDeficits, dependencyDrift = [], runnerDeficits, validations = null, missingValidations = [] } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && result === "PASS";
@@ -1557,6 +1577,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       classification,
       recovery,
       ...(mountDeficits.length ? { mount_scope_deficits: mountDeficits } : {}),
+      ...(dependencyDrift.length ? { dependency_drift: dependencyDrift } : {}),
       ...(runnerDeficits.length ? { runner_diagnostics: runnerDeficits } : {}),
       // Las validaciones del proyecto que corrieron y las categorías que faltaban (H2, 9.0.0).
       ...(validations ? { validations: validations.map(({ id: validationId, category, command, exit_code: exitCode }) => ({ id: validationId, category, command, exit_code: exitCode })) } : {}),
@@ -1759,7 +1780,8 @@ function returnReopensDevelopment(document, returned) {
   const classification = classifyAudit({ result: audit.result, blocked: audit.result === "BLOCKED", failures: audit.failures ?? [],
     commands: audit.commands ?? [], verification: audit.scope_verification, pendingScopeFailure: audit.scope_verification?.ok === false,
     previousAudits: priorAudits(document, escalating).filter((previous) => previous.entry.round < escalating.round),
-    declared: audit.classification?.declared ?? null, mountDeficits: audit.mount_scope_deficits ?? [], runnerDeficits: audit.runner_diagnostics ?? [] });
+    declared: audit.classification?.declared ?? null, mountDeficits: audit.mount_scope_deficits ?? [], dependencyDrift: audit.dependency_drift ?? [],
+    runnerDeficits: audit.runner_diagnostics ?? [] });
   const recovery = recoveryFor(classification, { round: document.round, maxRounds: document.max_rounds,
     scopeOk: audit.scope_verification?.ok !== false });
   return { reopen: recovery?.action === "retry", reclassified: { round: escalating.round, class: classification?.class ?? null,

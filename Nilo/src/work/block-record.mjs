@@ -60,14 +60,30 @@ function lastAudit(record) {
  * después de la última auditoría. Un diagnóstico vale para una sola auditoría.
  */
 export function pendingDiagnosis(record) {
-  const last = record.entries.at(-1);
+  const last = lastJudging(record);
   return last?.kind === "diagnosis" ? last : null;
 }
 
 /** ¿Espera el bloque el diagnóstico del debugger? Su última entrada es una auditoría BLOCKED por la suite. */
 export function awaitingDiagnosis(record) {
-  const last = record.entries.at(-1);
+  const last = lastJudging(record);
   return last?.kind === "audit" && last.verdict === "BLOCKED" ? last : null;
+}
+
+/**
+ * Una auditoría que paró porque lo instalado no era lo del lockfile no juzgó el
+ * bloque (H3, 9.0.0): ni gasta el diagnóstico pendiente ni espera al debugger.
+ */
+const byDependencies = (entry) => entry.kind === "audit" && entry.blocked_by === "dependencies";
+
+function lastJudging(record) {
+  return record.entries.filter((entry) => !byDependencies(entry)).at(-1) ?? null;
+}
+
+/** La auditoría que paró por la deriva de dependencias, si es la última entrada: el bloque espera la instalación. */
+export function awaitingInstall(record) {
+  const last = record.entries.at(-1);
+  return last && byDependencies(last) ? last : null;
 }
 
 const followUpKey = (entry) => `${entry.kind}:${entry.category ?? ""}:${entry.validation ?? ""}`;

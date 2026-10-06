@@ -108,7 +108,7 @@ function repeatedFrom(failures, previousAudits) {
  * ofrecía. Una repetición pesa más que un `LOCAL_IMPLEMENTATION` declarado
  * porque el implementador ya lo intentó localmente y el síntoma no cambió.
  */
-export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null, mountDeficits = [], runnerDeficits = [] }) {
+export function classifyAudit({ result, blocked, failures, commands, verification, pendingScopeFailure, previousAudits = [], declared = null, mountDeficits = [], dependencyDrift = [], runnerDeficits = [] }) {
   if (result === "PASS") return null;
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared };
   if (blocked && mountDeficits.length) {
@@ -116,6 +116,11 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
       basis: `lo que la unit necesita ver en el runner no está montado (${named}); el candidato no se puede juzgar`,
       evidence_refs: mountDeficits.map((_, index) => `audit.mount_scope_deficits[${index}]`) };
+  }
+  if (blocked && dependencyDrift.length) {
+    return { ...base, class: "INFRASTRUCTURE", origin: "derived",
+      basis: `${dependencyDrift.map((entry) => entry.detail).join("; ")}; el candidato no se puede juzgar hasta instalar`,
+      evidence_refs: dependencyDrift.map((_, index) => `audit.dependency_drift[${index}]`) };
   }
   if (blocked && runnerDeficits.length) {
     const named = runnerDeficits.map((entry) => entry.code === "RUNNER-EXECUTABLE-MISSING"
