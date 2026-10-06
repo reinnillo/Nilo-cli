@@ -27,14 +27,11 @@ import { blockContaining } from "#work/blocks";
 import { blockAuditState } from "#execution/block-audit";
 import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
-import { isValidationProposal } from "#quality/quality";
-import { planMatchesHead, readUnitPlan } from "#quality/plan-identity";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
 import { agentIntegrationStatus } from "#agents/hooks";
-import { remediationSteps } from "#core/errors";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -193,44 +190,6 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
       why: `${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger` };
   }
   return null;
-}
-
-/**
- * Un plan `CONFIGURATION_REQUIRED` persistido deja la unit sin paso siguiente:
- * `quality:run` lo rechaza y nadie tiene el comando que falta. El hueco se
- * conduce desde el estado persistido —delegación al architect, decisión del
- * propietario, registro— y no desde lo que recuerde el prompt. Sólo cuenta el
- * plan de esta unit y del head vigente: uno obsoleto describe otro candidato.
- */
-async function qualityGapFor(root, item) {
-  const plan = (await readUnitPlan(root, item.id))?.plan;
-  if (plan?.status !== "CONFIGURATION_REQUIRED") return null;
-  try { if (!planMatchesHead(plan, root)) return null; } catch { return null; }
-  const entry = (plan.remediation?.missing_categories ?? []).find((value) => remediationSteps(value).length === 2);
-  if (!entry) return null;
-  const [propose, register] = remediationSteps(entry);
-  const missing = plan.missing_required_categories ?? [entry.category];
-  const why = `el Quality Plan de ${item.id} está en CONFIGURATION_REQUIRED para el head vigente: falta ${missing.join(", ")} `
-    + `(${entry.required_by.map((reason) => reason.reason).join("; ")}); Nilo no inventa el comando de prueba`;
-  const proposals = (await listDelegations(root).catch(() => []))
-    .filter((entry_) => entry_.work_item_id === item.id && entry_.to_role === "architect" && isValidationProposal(entry_.objective, entry.category));
-  const proposed = proposals.some((entry_) => entry_.status === "COMPLETED");
-  const open = proposals.find((entry_) => entry_.status === "DISPATCHED");
-  let step;
-  if (!proposed && open) {
-    step = { do: `Recibir la propuesta del architect para ${entry.category} y cerrar su delegación`,
-      command: `nilo delegation:complete --delegation-id ${open.delegation_id} --outcome COMPLETED --evidence TEXT`, why };
-  } else if (!proposed) {
-    step = { do: `Delegar al architect la propuesta de la validación ${entry.category}`, command: propose.command, why };
-  } else {
-    // La propuesta del architect, sobre el stack real, es la decisión (F1,
-    // 8.0.0): el orchestrator la registra sin pasar por el propietario.
-    step = { do: `Registrar la validación ${entry.category} que propuso el architect`, command: register.command,
-      why: `${why}; el architect ya la propuso: registra exactamente el comando propuesto y vuelve a generar quality:plan` };
-  }
-  return { step, blocker: { code: "QUALITY-VALIDATION-REQUIRED", unit_id: item.id, categories: missing,
-    detail: `El Quality Plan no es ejecutable: falta ${missing.join(", ")}; el comando lo propone el architect y lo registra el orchestrator.`,
-    command: step.command } };
 }
 
 /** Lo que aprovisiona el runner (T3, 8.0.0): Docker y la imagen, sin preguntar a nadie. */
@@ -432,14 +391,13 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
     why: `para auditar el bloque entero (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt` };
 }
 
-function unitStep(item, roles, run, claim, mountDeficits = [], qualityGap = null, expired = null, context = {}) {
+function unitStep(item, roles, run, claim, mountDeficits = [], expired = null, context = {}) {
   if (run && context.returnable?.length) return returnRoundStep(item.id, context.returnable);
   if (context.block) {
     const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative });
     if (step) return step;
   }
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, expired, context);
-  if (qualityGap) return qualityGap.step;
   const live = claim && !claim.expired;
   if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment);
   if (item.status === "BLOCKED") {
@@ -828,11 +786,10 @@ async function humanGateHolds(root, items, initiativeOf) {
 /**
  * La guía que el paso necesita (X2). El procedimiento ya no viaja en el prompt
  * de cada rol: llega cuando el estado lo pide. Un bloqueo manda sobre el
- * comando, porque el mismo `delegation:add` significa otra cosa cuando lo
- * pide un hueco de calidad.
+ * comando, porque el mismo comando significa otra cosa cuando lo pide un
+ * bloqueo.
  */
-const BLOCKER_GUIDES = Object.freeze({ "QUALITY-VALIDATION-REQUIRED": "quality-gap",
-  "RUNNER-PROVISION-REQUIRED": "provisioning", "NO-PATH-TO-DONE": "harness-feedback" });
+const BLOCKER_GUIDES = Object.freeze({ "RUNNER-PROVISION-REQUIRED": "provisioning", "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
   [/^nilo (?:code:run:audit|code:block:audit|code:block:show|quality:plan|quality:run)\b/, "certification"],
@@ -954,8 +911,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     const history = await readHistory(root, target.id);
     const roles = requiredRoleStatus(target, history, run);
     const claim = claimFor(claims, target.id);
-    const qualityGap = !run || TERMINAL_RUN_STATES.has(run.state) ? await qualityGapFor(root, target) : null;
-    if (qualityGap) blockers.push(qualityGap.blocker);
     const targetInitiative = (await getWorkItem(root, target.id)).initiative_id;
     const position = await unitPosition(root, targetInitiative, target.id);
     active = { unit_id: target.id, status: target.status, risk: target.risk, kind: target.kind ?? null,
@@ -984,7 +939,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
           command: claim.block ? `nilo heartbeat --block ${claim.block} --claim-id ${claim.claim_id} --owner ${claim.owner}`
             : `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
           why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
-        : unitStep(target, roles, run, claim, mountDeficits, qualityGap,
+        : unitStep(target, roles, run, claim, mountDeficits,
           claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
             amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
             returnable: run ? await harnessFaultRounds(root, run) : [],

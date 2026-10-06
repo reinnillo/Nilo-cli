@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { configurationRequiredError } from "#core/errors";
-import { buildQualityPlan, requiredQualityCategories, requiredQualityCategoryReasons, validationProposalObjective } from "#quality/quality";
+import { buildQualityPlan, requiredQualityCategories, requiredQualityCategoryReasons } from "#quality/quality";
+import { executeQualityPlan } from "#quality/quality-executor";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { claimWorkItem } from "#work/claims";
+import { claimWorkItem, releaseClaim } from "#work/claims";
 import { updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -86,37 +86,7 @@ test("las categorias obligatorias declaran su procedencia", () => {
   assert.deepEqual(requiredQualityCategories(["authentication-authorization"], "high"), ["e2e", "integration", "security", "unit"]);
 });
 
-test("un plan CONFIGURATION_REQUIRED explica que falta, por que y como declararlo", async (t) => {
-  const { parent, root, base } = await fixture([
-    { id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' },
-  ]);
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  await addAuthorizedWorkItem({ project: root, id: "WORK-001", goal: "Endurecer la caducidad de sesiones", risk: "high",
-    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La sesion caduca"], tests: ['node -e "process.exit(0)"'] });
-  await commit(root, { "src/auth/session.js": "export const session = 1;\n" }, "sesiones");
-
-  const { plan } = await buildQualityPlan({ project: root, id: "WORK-001", base });
-  assert.equal(plan.status, "CONFIGURATION_REQUIRED");
-  assert.ok(plan.missing_required_categories.includes("security"));
-
-  const security = plan.remediation.missing_categories.find((entry) => entry.category === "security");
-  assert.ok(security, "cada categoria faltante trae su bloque de remediacion");
-  // Lo que antes habia que reconstruir a mano: la regla y el fichero del diff.
-  assert.ok(security.required_by.length, "la categoria nombra la regla que la exige");
-  assert.deepEqual(security.triggering_paths, ["src/auth/session.js"]);
-  assert.match(security.declare_with, /quality:validation:add --id security-1 --category security/);
-
-  // La remediacion viaja dentro del cuerpo firmado: el auditor lee lo mismo.
-  assert.equal(typeof plan.plan_sha256, "string");
-
-  const error = configurationRequiredError(plan);
-  assert.match(error.message, /QUALITY-CONFIGURATION-REQUIRED/);
-  assert.match(error.message, /security/);
-  assert.match(error.message, /src\/auth\/session\.js/);
-  assert.match(error.message, /quality:validation:add/);
-});
-
-test("un plan READY no arrastra remediacion y el riesgo divergente ofrece la correccion", async (t) => {
+test("un plan al que no le falta ninguna categoría no lleva remediación ni estado", async (t) => {
   const { parent, root, base } = await fixture([
     { id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' },
   ]);
@@ -126,22 +96,9 @@ test("un plan READY no arrastra remediacion y el riesgo divergente ofrece la cor
   await commit(root, { "src/widget.js": "export const widget = 1;\n" }, "ajuste");
 
   const { plan } = await buildQualityPlan({ project: root, id: "WORK-001", base });
-  assert.equal(plan.status, "READY");
-  assert.equal(plan.remediation, null, "un plan ejecutable no lleva remediacion");
-});
-
-test("un plan sin ninguna validacion declarada nombra el vacio en vez de callarse", async (t) => {
-  const { parent, root, base } = await fixture();
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  await addAuthorizedWorkItem({ project: root, id: "WORK-001", goal: "Ajuste local medible del widget", risk: "low",
-    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Sigue funcionando"], tests: ['node -e "process.exit(0)"'] });
-  await commit(root, { "src/widget.js": "export const widget = 1;\n" }, "ajuste");
-
-  const { plan } = await buildQualityPlan({ project: root, id: "WORK-001", base });
-  assert.equal(plan.status, "CONFIGURATION_REQUIRED");
-  const error = configurationRequiredError(plan);
-  assert.match(error.message, /unit/);
-  assert.match(error.message, /quality:validation:add/);
+  assert.deepEqual(plan.missing_required_categories, []);
+  assert.equal(plan.remediation, null, "sin categorías que falten no hay remediación");
+  assert.equal(Object.hasOwn(plan, "status"), false);
 });
 
 // `code:run` acepta un candidato sin commitear, pero el plan mide base..HEAD: el
@@ -224,105 +181,68 @@ test("la CLI entrega --diff-project al planificador de un repositorio hermano", 
   assert.deepEqual(output.plan.changed_files, [{ status: "M", path: "service.mjs" }]);
 });
 
-// #39: la unit toca authentication-authorization y el proyecto no declara e2e.
-// El hueco tiene que acabar en un paso con dueño, no en un placeholder.
-const VALIDACIONES_SIN_E2E = [
-  { id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' },
-  { id: "integration-1", category: "integration", scope: ".", command: 'node -e "process.exit(0)"' },
-  { id: "security-1", category: "security", scope: ".", command: 'node -e "process.exit(0)"' },
+const PASS = 'node -e "process.exit(0)"';
+
+function hostFixtureRunner() {
+  return {
+    enforces_network: true, isolates_credentials: true, confines_workspace: true,
+    run(operation, root) {
+      return new Promise((resolve) => {
+        const started_at = new Date().toISOString(); let stdout = ""; let stderr = "";
+        const child = spawn(operation.executable, operation.args, { cwd: join(root, operation.cwd), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        child.stdout.on("data", (chunk) => { stdout += chunk; }); child.stderr.on("data", (chunk) => { stderr += chunk; });
+        child.on("error", (error) => resolve({ exit_code: -1, stdout, stderr: error.message, started_at, finished_at: new Date().toISOString(), enforcement: { network_enforced: true } }));
+        child.on("close", (code) => resolve({ exit_code: code ?? -1, stdout, stderr, started_at, finished_at: new Date().toISOString(), enforcement: { network_enforced: true } }));
+      });
+    },
+  };
+}
+
+// E3 (9.0.0): una categoría sin validación es un dato del plan, no un estado que
+// alguien lea como bloqueo. La unit toca authentication-authorization, es high y
+// su aceptación pide end-to-end, visual y accesibilidad: exige las seis
+// categorías. Falte la que falte, el plan la nombra, quality:run lo ejecuta y
+// next no se detiene.
+const CATEGORIAS = ["a11y", "e2e", "integration", "security", "unit", "visual"];
+const declarada = (category) => ({ id: `${category}-1`, category, scope: ".", command: PASS });
+const HUECOS = [
+  { nombre: "ninguna declarada", faltan: CATEGORIAS },
+  { nombre: "sólo unit declarada", faltan: CATEGORIAS.filter((category) => category !== "unit") },
+  ...CATEGORIAS.map((category) => ({ nombre: `falta ${category}`, faltan: [category] })),
 ];
 
-async function huecoE2e(t) {
-  const data = await fixture(VALIDACIONES_SIN_E2E);
-  t.after(() => rm(data.parent, { recursive: true, force: true }));
-  await addAuthorizedWorkItem({ project: data.root, id: "WORK-AUTH", goal: "Endurecer la caducidad de sesiones", risk: "medium",
-    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La sesion caduca"], tests: ['node -e "process.exit(0)"'] });
-  await commit(data.root, { "src/auth/session.js": "export const session = 1;\n" }, "sesiones");
-  const { plan } = await buildQualityPlan({ project: data.root, id: "WORK-AUTH", base: data.base });
-  return { ...data, plan };
-}
+for (const hueco of HUECOS) {
+  test(`una categoría sin validación no detiene nada: ${hueco.nombre}`, async (t) => {
+    const { parent, root, base } = await fixture(CATEGORIAS.filter((category) => !hueco.faltan.includes(category)).map(declarada));
+    t.after(() => rm(parent, { recursive: true, force: true }));
+    await addAuthorizedWorkItem({ project: root, id: "WORK-AUTH", goal: "Endurecer la caducidad de sesiones", risk: "high",
+      readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La sesion caduca end-to-end, sin regresion visual y con a11y"],
+      tests: [PASS] });
+    const claim = await claimWorkItem({ project: root, id: "WORK-AUTH", owner: "dev", role: "developer", ttlSeconds: 120 });
+    await commit(root, { "src/auth/session.js": "export const session = 1;\n" }, "sesiones");
 
-async function proponer(root, { status = "COMPLETED" } = {}) {
-  const dir = join(root, ".Nilo", "runtime", "agents", "delegations");
-  await mkdir(dir, { recursive: true });
-  const delegation = { delegation_id: `arch-${status}`, work_item_id: "WORK-AUTH", from_role: "orchestrator", to_role: "architect",
-    agent_id: "arch-1", objective: validationProposalObjective("e2e", ["src/auth/session.js"]), status,
-    dispatched_at: new Date(Date.now() - 1000).toISOString(), ...(status === "COMPLETED" ? { completed_at: new Date().toISOString() } : {}) };
-  await writeFile(join(dir, `${delegation.delegation_id}.json`), JSON.stringify(delegation), "utf8");
-}
+    const { plan, path } = await buildQualityPlan({ project: root, id: "WORK-AUTH", base });
+    assert.deepEqual(plan.missing_required_categories, hueco.faltan);
+    assert.equal(Object.hasOwn(plan, "status"), false, "ningún estado del plan dice si se puede ejecutar");
+    assert.deepEqual(plan.remediation.missing_categories.map((entry) => entry.category), hueco.faltan);
+    for (const entry of plan.remediation.missing_categories) {
+      assert.ok(entry.required_by.length, `${entry.category} nombra la regla que la exige`);
+      assert.match(entry.declare_with, new RegExp(`^nilo quality:validation:add --id ${entry.category}-1 --category ${entry.category} `));
+      for (const circuito of ["role_path", "owner_path", "waive_with", "waiver_rejected"]) assert.equal(Object.hasOwn(entry, circuito), false, `${entry.category}: ${circuito}`);
+    }
+    for (const entry of plan.remediation.missing_categories.filter((value) => ["e2e", "security", "integration"].includes(value.category))) {
+      assert.deepEqual(entry.triggering_paths, ["src/auth/session.js"], `${entry.category} nombra la ruta que la dispara`);
+    }
 
-// F1 (8.0.0): la validación la propone el architect y la registra el
-// orchestrator; no hay decisión del propietario entre medias.
-test("CONFIGURATION_REQUIRED nombra la propuesta del architect y su registro, sin decisión del propietario", async (t) => {
-  const { plan } = await huecoE2e(t);
-  assert.equal(plan.status, "CONFIGURATION_REQUIRED");
-  assert.deepEqual(plan.missing_required_categories, ["e2e"]);
-  const e2e = plan.remediation.missing_categories[0];
-  assert.equal(e2e.owner_path, undefined);
-  assert.deepEqual(e2e.role_path.map((step) => [step.step, step.actor]), [["propose", "architect"], ["register", "orchestrator"]]);
-  assert.match(e2e.role_path[0].command, /^nilo delegation:add .*--id WORK-AUTH --role architect .*Proponer la validación e2e para src\/auth\/session\.js/);
-  assert.equal(e2e.role_path[1].command, e2e.declare_with);
-  assert.match(e2e.declare_with, /<comando que propuso el architect>/, "Nilo no inventa el comando");
-  assert.deepEqual(plan.commands, [...plan.commands], "el plan no registra ni ejecuta nada nuevo");
+    const run = await executeQualityPlan({ project: root, qualityPlan: relative(root, path).replaceAll("\\", "/"), role: "developer",
+      runId: "hueco", executionRunner: hostFixtureRunner(), claimId: claim.claim_id, owner: claim.owner });
+    assert.deepEqual(run.results.map((entry) => entry.id).sort(), plan.required.map((entry) => entry.id).sort());
 
-  const message = configurationRequiredError(plan).message;
-  assert.match(message, /1\. architect: nilo delegation:add/);
-  assert.match(message, /2\. orchestrator: nilo quality:validation:add/);
-  assert.doesNotMatch(message, /await:owner/);
-  // Un plan persistido antes de 8.0.0 se lee sin el paso del propietario.
-  const persisted = { ...plan, remediation: { ...plan.remediation, missing_categories: [{ ...e2e, role_path: undefined,
-    owner_path: [e2e.role_path[0], { step: "decide", actor: "owner", command: "nilo await:owner --id WORK-AUTH" }, e2e.role_path[1]] }] } };
-  assert.doesNotMatch(configurationRequiredError(persisted).message, /await:owner/);
-  assert.match(configurationRequiredError(persisted).message, /2\. orchestrator: nilo quality:validation:add/);
-  // Un plan anterior a 5.11.0 no trae la secuencia y conserva la plantilla.
-  const legacy = { ...plan, remediation: { ...plan.remediation, missing_categories: [{ ...e2e, role_path: undefined }] } };
-  assert.match(configurationRequiredError(legacy).message, /Declarala con: nilo quality:validation:add/);
-});
-
-test("next conduce el hueco de calidad: architect, registro y vuelta a READY, sin el propietario", async (t) => {
-  const { root, base } = await huecoE2e(t);
-  const paso = async () => nextAction({ project: root });
-
-  let actual = await paso();
-  assert.match(actual.next.command, /^nilo delegation:add .*--role architect/);
-  const blocker = actual.blockers.find((entry) => entry.code === "QUALITY-VALIDATION-REQUIRED");
-  assert.deepEqual([blocker.unit_id, blocker.categories, blocker.owner_decision], ["WORK-AUTH", ["e2e"], undefined]);
-
-  await proponer(root, { status: "DISPATCHED" });
-  assert.match((await paso()).next.command, /^nilo delegation:complete --delegation-id arch-DISPATCHED/);
-
-  // Como en #39: la entrega espera auditoría y el plan no es ejecutable; el hueco va antes que la auditoría.
-  await updateWorkItem(root, "WORK-AUTH", { status: "AWAITING_AUDIT" });
-  await proponer(root);
-  actual = await paso();
-  assert.match(actual.next.command, /^nilo quality:validation:add --id e2e-1 --category e2e .*--apply$/);
-  assert.match(actual.next.why, /el architect ya la propuso/);
-  assert.ok(!actual.next.owner_decision);
-
-  // Declarada la validación, el plan nuevo sale READY y el hueco desaparece.
-  const configPath = join(root, ".Nilo", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.validations.push({ id: "e2e-1", category: "e2e", scope: ".", command: 'node -e "process.exit(0)"' });
-  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  const { plan } = await buildQualityPlan({ project: root, id: "WORK-AUTH", base });
-  assert.equal(plan.status, "READY");
-  actual = await paso();
-  assert.equal(actual.blockers.some((entry) => entry.code === "QUALITY-VALIDATION-REQUIRED"), false);
-  assert.doesNotMatch(actual.next.command, /quality:validation:add|--role architect|await:owner/);
-  assert.match(actual.next.command, /^nilo delegation:add .*--id WORK-AUTH --role auditor /, "sin hueco, sigue la auditoría que esperaba");
-});
-
-test("next ignora un plan CONFIGURATION_REQUIRED de otro head o de otra unit", async (t) => {
-  const { root, plan } = await huecoE2e(t);
-  const planPath = join(root, ".Nilo", "runtime", "quality", "plans", "WORK-AUTH.json");
-  const sinHueco = async () => {
+    await releaseClaim({ project: root, id: "WORK-AUTH", claimId: claim.claim_id, owner: claim.owner });
+    await updateWorkItem(root, "WORK-AUTH", { status: "AWAITING_AUDIT" });
     const actual = await nextAction({ project: root });
-    assert.equal(actual.blockers.some((entry) => entry.code === "QUALITY-VALIDATION-REQUIRED"), false);
-    assert.doesNotMatch(actual.next.command, /delegation:add/);
-  };
-  await writeFile(planPath, JSON.stringify({ ...plan, work_item_id: "OTRA-UNIT" }));
-  await sinHueco();
-  await writeFile(planPath, JSON.stringify(plan));
-  await commit(root, { "src/auth/other.js": "export const other = 1;\n" }, "otro candidato");
-  await sinHueco();
-});
+    assert.deepEqual(actual.blockers.filter((entry) => /QUALITY/.test(entry.code ?? "")), []);
+    assert.doesNotMatch(actual.next.command, /quality:validation:add|quality:waive|--role architect/);
+    assert.match(actual.next.command, /^nilo delegation:add .*--id WORK-AUTH --role auditor /, "sigue la auditoría que esperaba");
+  });
+}

@@ -85,3 +85,17 @@ test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su
     assert.match(result.stderr, use, command);
   }
 });
+
+// E3 (9.0.0): una categoría sin validación no detiene nada, así que no hay
+// excepción que pedir; owner:waive (8.0.0) tampoco apunta ya a ella.
+test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(help, /quality:waive/);
+  const waive = spawnSync(process.execPath, [cli, "quality:waive"], { encoding: "utf8" });
+  assert.notEqual(waive.status, 0);
+  assert.match(waive.stderr, /quality:waive se retiró en 9\.0\.0: .*no detiene la unit.*missing_required_categories/);
+  const owner = spawnSync(process.execPath, [cli, "owner:waive"], { encoding: "utf8" });
+  assert.match(owner.stderr, /owner:waive se retiró en 8\.0\.0: /);
+  assert.doesNotMatch(owner.stderr, /quality:waive/);
+});

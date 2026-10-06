@@ -84,9 +84,10 @@ test("quality:doctor explica la decisión cuando falta V2 para una unit auditada
   assert.match(report.warnings.join("\n"), /QUALITY-V2-SETUP-REQUIRED/);
   const decision = report.decisions.find((entry) => entry.code === "QUALITY-V2-SETUP-REQUIRED");
   assert.equal(decision.unit_id, "WORK-001");
-  assert.equal(decision.actor, "architect", "la propone el architect, no la decide el propietario (F1)");
-  assert.match(decision.decision, /pruebas reales/i);
-  assert.match(decision.impact, /no podrá auditarse/i);
+  assert.equal(decision.actor, "planner", "la registra el planner al planificar (E3)");
+  assert.match(decision.decision, /pruebas que el proyecto ya usa/i);
+  assert.match(decision.impact, /avanza igual[^]*missing_required_categories/i);
+  assert.doesNotMatch(decision.impact, /no podrá auditarse/i);
   assert.match(decision.recommendation, /no inventará comandos/i);
 });
 
@@ -217,7 +218,6 @@ test("Nilo declara gates de release que cubren un riesgo auth", async (t) => {
   });
   t.after(data.cleanup);
   const plan = (await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base })).plan;
-  assert.equal(plan.status, "READY");
   assert.deepEqual(plan.missing_required_categories, []);
   assert.deepEqual(plan.required.map((entry) => entry.id).sort(), [...expected.keys()].sort());
   assert.deepEqual(plan.commands.sort(), [...expected.values()].sort());

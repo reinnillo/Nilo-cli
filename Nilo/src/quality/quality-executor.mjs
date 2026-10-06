@@ -6,7 +6,6 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { recordTelemetry, runtimeTiming } from "#runtime/telemetry";
 import { readHistory } from "#work/history";
 import { unitDirectory } from "#work/unit-ref";
-import { configurationRequiredError } from "#core/errors";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
 import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
 import { readHarnessConfig } from "#install/install";
@@ -191,7 +190,6 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const planPath = safeRelativePath(qualityPlan, "quality-plan");
   const plan = await readJson(underRoot(root, planPath));
   if (plan.schema_version !== "2.0.0") throw new Error("quality:run requiere Quality Plan V2");
-  if (plan.status !== "READY" || plan.missing_required_categories?.length) throw configurationRequiredError(plan);
   assertPlanHead(plan, root);
   const diffRoot = planDiffRoot(plan, root);
   // La corrida se vincula a la superficie de la unit. Un fichero ajeno escrito

@@ -254,7 +254,7 @@ test("quality y auditoria independiente usan el candidato exacto y el PASS cierr
   await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
 
   const quality = await buildQualityPlan({ project: root, id: "WORK-001", base, environment: "test" });
-  assert.equal(quality.plan.status, "READY");
+  assert.deepEqual(quality.plan.missing_required_categories, []);
   assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
   assert.equal(quality.plan.global_health.candidate_effect, "none");
   const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });

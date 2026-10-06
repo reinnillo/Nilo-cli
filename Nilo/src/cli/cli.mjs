@@ -16,7 +16,6 @@ import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
 import { setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
-import { auditorWaive } from "#governance/quality-waiver";
 import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { recordRoleOutcome, unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
@@ -119,11 +118,6 @@ Uso:
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
     El perfil no aporta identidad a quien aprueba: sin --approved-by o --corrected-by, la decision
     queda a nombre del agente del claim o de --agent-id (approver.source: flag|agent).
-  nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR [--expires-in SECONDS] [--project PATH]
-    El auditor con el claim vivo de la unit, que no entrego el candidato, exime una categoria que exige el
-    Quality Plan persistido: le falte validacion o la suya no pueda pasar en su entorno. quality:plan la
-    descuenta, deja de exigir sus validaciones y la declara en waived_categories; otro candidato no la hereda.
-    Vence en 7 dias (maximo 30). Un finding aceptado no exime categorias.
   nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR [--project PATH]
     El auditor independiente de la unit registra que la evidencia que fijo un finding ya no se puede recuperar
     (fijada antes de 5.20.1, sin copia, y reescrita despues). Nilo calcula que refs se perdieron; finding:verify
@@ -539,6 +533,8 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
  */
 const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit (el runner aislado o el carril de host de su contrato)";
 
+const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y el Quality Plan la deja en missing_required_categories con el quality:validation:add con el que la registra el planner";
+
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
@@ -548,7 +544,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "owner:sign": "la aceptación corre en el runner aislado (nilo tools:ensure runner --apply lo aprovisiona) o, si la prueba necesita el host, en el carril que el planner declara en el contrato de la unit: code_unit.acceptance.runner host con host_reason",
   "owner:revoke": "no hay grants del propietario que revocar: las excepciones y atestaciones son registros del auditor",
   "--without-runner": "la aceptación corre en el runner aislado (nilo tools:ensure runner --apply lo aprovisiona) o, si la prueba necesita el host, en el carril que el planner declara en el contrato de la unit: code_unit.acceptance.runner host con host_reason",
-  "owner:waive": "la excepción la decide el auditor independiente con su motivo: nilo quality:waive --id ID --category CATEGORIA --reason TEXT --claim-id UUID --owner AUDITOR",
+  "owner:waive": CATEGORY_GAP,
   "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
 }, "9.0.0": {
   "execution:plan": `la aceptación (code:run:develop, code:run:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
@@ -565,6 +561,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "candidate:isolate": "sin certificación no hay candidato que aislar para firmarlo: el auditor juzga la entrega en el árbol del proyecto",
   "candidate:list": "sin certificación no hay árboles aislados de candidatos",
   "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
+  "quality:waive": CATEGORY_GAP,
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -1434,12 +1431,6 @@ export async function runCli(args) {
 
   if (command === "quality:plan") {
     printJson(await buildQualityPlan(options));
-    return;
-  }
-
-  if (command === "quality:waive") {
-    printJson(await auditorWaive({ project: options.project, id: options.id, category: options.category, reason: options.reason,
-      claimId: options.claimId, owner: options.owner, ...(options.expiresInSeconds === undefined ? {} : { expiresInSeconds: options.expiresInSeconds }) }));
     return;
   }
 

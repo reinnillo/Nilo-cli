@@ -13,7 +13,6 @@ import { affectedWorkspaceNames, buildWorkspaceGraph, dependencyClosure, package
 import { isGlobalHealthCommand } from "#quality/quality-validations";
 import { OperationCwdError, resolveOperationCwd } from "#execution/operation-cwd";
 import { qualityPlanPath } from "#quality/plan-identity";
-import { validWaivers, waivableCategories } from "#governance/quality-waiver";
 
 const LEVEL = Object.freeze({ docs: 0, low: 1, medium: 2, high: 3, critical: 4, l5: 5 });
 const COST = Object.freeze({ lint: "low", typecheck: "low", unit: "low", harness: "low", build: "medium",
@@ -211,82 +210,30 @@ export function requiredQualityCategories(surfaces, risk, acceptance = []) {
 }
 
 /**
- * Qué hacer con un plan que no puede ejecutarse, en el mismo documento firmado.
- *
- * Nilo no inventa comandos de prueba —esa sigue siendo una decisión del
- * proyecto—, así que la plantilla deja el comando como un hueco explícito. Lo
- * que sí aporta es todo lo que el operador tendría que reconstruir a mano: la
- * regla que exige la categoría, los ficheros del diff que la dispararon y la
- * alternativa legítima de corregir un riesgo declarado por encima de su impacto
- * real.
+ * Las categorías obligatorias que se quedaron sin validación, como dato del plan
+ * (E3, 9.0.0). Hasta 8.x eran un estado del plan (`CONFIGURATION_REQUIRED`) que
+ * `quality:run`, `finding:resolve` y `next` leían como bloqueo, con un circuito
+ * de propuesta, registro y excepción para salir de él. Ahora no detienen nada: el
+ * plan dice por qué se exige cada una, qué rutas del diff la disparan y con qué
+ * comando la registra el planner. Nilo no inventa el comando de prueba.
  */
-/**
- * Objetivo de la delegación que propone una validación. Es también la clave con
- * la que `next` reconoce esa delegación: una categoría, una propuesta.
- */
-export function validationProposalObjective(category, paths = []) {
-  const where = paths.length ? paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", ..." : "") : "el diff del candidato";
-  return `Proponer la validación ${category} para ${where}: comando real, infraestructura, fixtures y límites`;
-}
-
-export function isValidationProposal(objective, category) {
-  return typeof objective === "string" && objective.startsWith(`Proponer la validación ${category} para `);
-}
-
-/**
- * Quién resuelve el hueco y en qué orden. El comando de prueba sólo lo conoce el
- * proyecto: el architect lo propone sobre el stack real, el propietario decide y
- * sólo entonces se registra. Nilo no ejecuta ni registra nada de esta secuencia.
- */
-/**
- * Quién lleva una categoría que falta a una validación declarada: el architect
- * la propone sobre el stack real y el orchestrator registra lo propuesto. Hasta
- * 7.1.2 había entre medias una decisión del propietario (F1, 8.0.0).
- */
-function rolePathFor(id, category, paths, declareWith) {
-  return [
-    { step: "propose", actor: "architect",
-      // Con la decisión de skill que delegation:add exige: sin ella el paso fallaba al ejecutarlo (5.18.0, L1).
-      command: `nilo delegation:add --session-id ID --id ${id} --role architect --agent-id ID `
-        + `--objective "${validationProposalObjective(category, paths)}" --skill-decision none --skill-reason TEXT` },
-    { step: "register", actor: "orchestrator", command: declareWith },
-  ];
-}
-
-function remediationFor({ workItemId, missingCategories, reasons, classified, effectiveRisk, declaredRisk, derivedRisk, scope, hasRequired,
-  waived = [], rejectedWaivers = [] }) {
+function remediationFor({ missingCategories, reasons, classified, effectiveRisk, declaredRisk, derivedRisk, scope }) {
   const categories = missingCategories.map((category) => {
     const why = reasons.filter((entry) => entry.category === category);
     const triggeringSurfaces = [...new Set(why.flatMap((entry) => entry.surfaces))].sort();
     const paths = triggeringSurfaces.length
       ? classified.filter((change) => change.surfaces.some((surface) => triggeringSurfaces.includes(surface)))
       : classified.filter((change) => change.level === effectiveRisk);
-    const triggeringPaths = [...new Set(paths.map((change) => change.path))].sort();
-    const rejected = rejectedWaivers.filter((entry) => entry.category === category).map(({ waiver_id, reason }) => ({ waiver_id, reason }));
-    const declareWith = `nilo quality:validation:add --id ${category}-1 --category ${category} --scope ${scope}`
-      + ' --command "<comando que propuso el architect>" --apply';
     return {
       category,
       required_by: why.map(({ trigger, reason }) => ({ trigger, reason })),
       triggering_surfaces: triggeringSurfaces,
-      triggering_paths: triggeringPaths,
-      declare_with: declareWith,
-      role_path: rolePathFor(workItemId, category, triggeringPaths, declareWith),
-      // Si la categoría no aplica, la exime el auditor independiente con su
-      // motivo; un finding aceptado no lo hace (#57, S2 de 8.0.0).
-      waive_with: `nilo quality:waive --id ${workItemId} --category ${category} --reason TEXT --claim-id UUID --owner AUDITOR`,
-      ...(rejected.length ? { waiver_rejected: rejected } : {}),
+      triggering_paths: [...new Set(paths.map((change) => change.path))].sort(),
+      declare_with: `nilo quality:validation:add --id ${category}-1 --category ${category} --scope ${scope}`
+        + ' --command "<comando que el proyecto ya usa>" --apply',
     };
   });
   const alternatives = [];
-  if (!hasRequired && !missingCategories.length) {
-    alternatives.push("Ninguna validación declarada quedó seleccionada como requerida para este diff: "
-      + "revisa el scope de las validaciones con quality:validation:list y quality:doctor.");
-    if (waived.length) {
-      alternatives.push(`Las categorías eximidas (${waived.map((entry) => entry.category).join(", ")}) no sustituyen a una validación: `
-        + "el plan necesita al menos una validación requerida que ejecutar.");
-    }
-  }
   if (declaredRisk !== derivedRisk) {
     alternatives.push(`El riesgo efectivo ${effectiveRisk} sale de max(declarado ${declaredRisk}, derivado ${derivedRisk}). `
       + "Si el riesgo declarado está por encima del impacto real, corrígelo con work:risk y vuelve a planificar; "
@@ -531,28 +478,10 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   }
   const categoryReasons = allReasons.filter((entry) => !deferred.has(entry.category));
   const requiredCategories = [...new Set(categoryReasons.map((entry) => entry.category))].sort();
-  // Una categoría obligatoria sólo deja de exigirse con la excepción firmada por
-  // el propietario para este candidato (#57), falte su validación o no pueda
-  // pasar en este entorno (#59); un finding aceptado no basta. Sus validaciones
-  // requeridas quedan como recomendadas: siguen disponibles como dependencia.
-  const waivable = waivableCategories({ required_categories: requiredCategories,
-    required: selected.filter((entry) => entry.selection_bucket === "required") });
-  const waivers = waivable.length ? await validWaivers(root, id, candidateHead) : { waived: new Map(), rejected: [] };
-  const waived = waivable.filter((category) => waivers.waived.has(category));
-  for (const validation of selected) {
-    if (validation.selection_bucket !== "required" || !waived.includes(validation.category)) continue;
-    const waiver = waivers.waived.get(validation.category);
-    Object.assign(validation, { selection_bucket: "recommended", trigger: "waiver",
-      reason: `categoría ${validation.category} eximida por el ${waiver.decided_by?.role ?? "auditor"} ${waiver.decided_by?.agent_id ?? ""} (excepción ${waiver.waiver_id}): ${waiver.reason}` });
-  }
   const buckets = { required: [], recommended: [], prohibited_unless_justified: [] };
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
-  const uncovered = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
-  const waivedCategories = waived.map((category) => ({ ...waivers.waived.get(category),
-    validations: buckets.recommended.filter((entry) => entry.trigger === "waiver" && entry.category === category).map((entry) => entry.id) }));
-  const missingCategories = uncovered.filter((category) => !waivers.waived.has(category));
-  const ready = !missingCategories.length && (buckets.required.length || effectiveRisk === "docs" || deferredCategories.length);
+  const missingCategories = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
   const generatedAt = git(diffRoot, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
@@ -567,17 +496,14 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     evidence_context: { environment_fingerprint: environmentFingerprint, platform: `${process.platform}-${process.arch}`, node: process.version },
     ...buckets,
     required_categories: requiredCategories, missing_required_categories: missingCategories,
-    // Sólo con excepciones: un plan sin ellas conserva sus bytes de siempre.
-    ...(waivedCategories.length ? { waived_categories: waivedCategories } : {}),
     // Sólo en un bloque de varias units: el plan de una unit sola no cambia.
     ...(regression ? { block_regression: { block: regression.block, units: regression.units, closes_block: regression.closes_block } } : {}),
     ...(deferredCategories.length ? { deferred_categories: deferredCategories } : {}),
     // Sólo al certificar un bloque entero: el plan de una unit por su cuenta conserva sus bytes.
-    remediation: ready ? null : remediationFor({
-      workItemId: id, missingCategories, reasons: categoryReasons, classified, effectiveRisk,
+    remediation: missingCategories.length ? remediationFor({
+      missingCategories, reasons: categoryReasons, classified, effectiveRisk,
       declaredRisk: item.risk, derivedRisk, scope: affectedPackages.join(","),
-      hasRequired: Boolean(buckets.required.length), waived: waivedCategories, rejectedWaivers: waivers.rejected,
-    }),
+    }) : null,
     revalidation: {
       previously_failed: [...new Set((await readTelemetry(root, id)).filter((event) => event.operation_type === "validation" && event.exit_code !== 0).map((event) => event.validation_id))].sort(),
       reusable_evidence: selected.filter((entry) => entry.reuse_candidate).map((entry) => entry.id).sort(),
@@ -585,7 +511,6 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     },
     validation_budget: await validationBudget(root, effectiveRisk),
     commands: buckets.required.map((entry) => entry.command),
-    status: ready ? "READY" : "CONFIGURATION_REQUIRED",
     generated_at: generatedAt,
   };
   const plan = { ...body, plan_sha256: sha256(body) };

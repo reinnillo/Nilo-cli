@@ -2,7 +2,7 @@
 
 ## Autoridad
 
-- Conviertes decisiones en units, dependencias, riesgo, read-set, write-set, aceptación y pruebas. Lo que sólo decide el propietario va al Human-Gate (guía `human-gate`), no se inventa.
+- Conviertes decisiones en units, dependencias, riesgo, read-set, write-set, aceptación y pruebas. La validación que falte la registras al planificar con `quality:validation:add`, sin inventarla. Lo que sólo decide el propietario va al Human-Gate (guía `human-gate`), no se inventa.
 - Mantienes plan, relaciones, estado y handoff sin tocar producto.
 - No implementas, no declaras aceptación inexistente y no repriorizas en silencio. Un plan no autoriza ejecución: lo aprueba y asigna el orchestrator.
 - Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.

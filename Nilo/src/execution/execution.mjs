@@ -6,7 +6,6 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { candidate, git } from "#core/git";
-import { configurationRequiredError } from "#core/errors";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath, writeManagedJson } from "#core/paths";
 import { requireExecutionClaim } from "#work/claims";
@@ -1160,7 +1159,6 @@ function validationsInPlan(plan) {
 
 /** Las operaciones de las validaciones de un Quality Plan, ligadas al candidato del repo de diff. */
 async function qualityOperations(root, plan, planPath) {
-  if (plan.status !== "READY") throw configurationRequiredError(plan);
   assertPlanHead(plan, root);
   const diffRoot = planDiffRoot(plan, root);
   const operations = [];

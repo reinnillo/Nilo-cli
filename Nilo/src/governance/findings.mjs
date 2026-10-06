@@ -334,9 +334,9 @@ export async function resolveFinding({
     const planFile = await pinFile(root, qualityPlan, "quality-plan");
     const plan = await readJson(planFile.absolute);
     const { plan_sha256: planHash, ...planBody } = plan;
-    if (planHash !== sha256(planBody) || plan.status !== "READY" || plan.work_item_id !== id
+    if (planHash !== sha256(planBody) || plan.work_item_id !== id
       || plan.validation_scope !== "candidate-diff-and-direct-acceptance-only" || !sameCandidate(plan.head, currentCandidate)) {
-      throw new Error("Quality Plan no está READY o no liga exactamente unit/candidato");
+      throw new Error("Quality Plan alterado o no liga exactamente unit/candidato");
     }
     const runFile = await pinFile(root, qualityRun, "quality-run");
     const run = await readJson(runFile.absolute);
@@ -578,7 +578,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
               }
               const plan = JSON.parse(planPinned.bytes);
               const run = JSON.parse(runPinned.bytes);
-              if (!sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id || plan.status !== "READY"
+              if (!sameCandidate(plan.head, resolution.candidate) || plan.work_item_id !== id
                 || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
                 || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
                 || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {

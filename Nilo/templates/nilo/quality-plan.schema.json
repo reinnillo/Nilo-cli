@@ -22,7 +22,7 @@
     },
     "validation_budget": { "type": "object" },
     "remediation": {
-      "description": "Null cuando el plan es READY. Cuando no lo es, nombra cada categoria obligatoria sin validacion declarada, la regla que la exige, los ficheros del diff que la disparan y el comando con el que se declara.",
+      "description": "Null cuando no falta ninguna categoria obligatoria. Si falta alguna, nombra cada una, la regla que la exige, los ficheros del diff que la disparan y el comando con el que el planner la registra. Es un dato: no impide ejecutar el plan.",
       "type": ["object", "null"],
       "required": ["missing_categories", "alternatives", "doctor"],
       "properties": {

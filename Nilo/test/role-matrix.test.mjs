@@ -11,6 +11,7 @@ import { claimWorkItem } from "#work/claims";
 import { recordHistory } from "#work/history";
 import { applyUpgrade } from "#install/migrations";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { exists } from "#core/paths";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "harness-role-matrix-"));
@@ -368,26 +369,19 @@ test("el perfil del proveedor sigue al tier efectivo y dice por qué subió", ()
   assert.equal(providerRoleProfile("codex", "developer", { deliverable: "report" }).model, "gpt-5.6-terra");
 });
 
-// #39: el hueco de calidad se resuelve por propuesta, decisión y registro; el
-// prompt no puede dejar que orchestrator o architect escriban el comando.
-test("orchestrator y architect conducen una validación que falta sin registrarla por su cuenta", async (t) => {
+// E3 (9.0.0): una validación que falta no abre un circuito de propuesta y
+// registro a mitad del trabajo. La registra el planner al planificar, con el
+// comando que el proyecto ya usa, y una categoría sin validación no detiene nada.
+test("el planner registra las validaciones al planificar y ningún rol conduce un hueco de calidad", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  // Desde 5.13.0 el procedimiento vive en la guía quality-gap, que next nombra
-  // con el bloqueo, y el núcleo del orchestrator remite a ella.
-  const nucleo = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
-  assert.match(nucleo, /guía `quality-gap`/);
-  const orchestrator = await readFile(join(data.root, ".Nilo", "guides", "quality-gap.md"), "utf8");
-  assert.match(orchestrator, /QUALITY-CONFIGURATION-REQUIRED[^]*No escribas tú el comando/);
-  const order = ["nilo delegation:add", "nilo quality:validation:add"].map((fragment) => orchestrator.indexOf(fragment, orchestrator.indexOf("QUALITY-CONFIGURATION-REQUIRED")));
-  order.forEach((position) => assert.notEqual(position, -1));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "propuesta y registro en ese orden");
-  // F1 (8.0.0): la propuesta del architect es la decisión; el propietario no está en medio.
-  assert.match(orchestrator, /La decisión es del architect: no se le pregunta al propietario/);
-  assert.doesNotMatch(orchestrator.slice(0, orchestrator.indexOf("Si el propietario decide que la categoría")), /await:owner/);
-
-  const architect = await readFile(join(data.root, ".Nilo", "prompts", "architect.md"), "utf8");
-  assert.match(architect, /CONFIGURATION_REQUIRED[^]*stack real[^]*fixtures[^]*qué no cubre/);
-  assert.match(architect, /No la registres ni la ejecutes[^]*registra exactamente lo que propones/);
+  const prompt = (role) => readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8");
+  const [nucleo, architect, planner] = await Promise.all(["orchestrator", "architect", "planner"].map(prompt));
+  assert.equal(await exists(join(data.root, ".Nilo", "guides", "quality-gap.md")), false, "la guía del circuito no se instala");
+  for (const [role, text] of [["orchestrator", nucleo], ["architect", architect], ["planner", planner]]) {
+    assert.doesNotMatch(text, /quality-gap|CONFIGURATION_REQUIRED|quality:waive/, role);
+  }
+  assert.match(nucleo, /Una validación que falta no la escribes tú: la registra el planner al planificar/);
+  assert.match(planner, /La validación que falte la registras al planificar con `quality:validation:add`, sin inventarla/);
   assert.match(architect, /nilo decision:record --role architect/);
   for (const role of ["orchestrator", "architect"]) {
     const prompt = role === "orchestrator" ? nucleo : architect;

@@ -36,17 +36,16 @@ function setupDecision(item) {
   return {
     code: "QUALITY-V2-SETUP-REQUIRED",
     unit_id: item.id,
-    // Lo decide el flujo, no el propietario (F1, 8.0.0): el architect propone
-    // sobre el stack real y el orchestrator registra.
-    actor: "architect",
-    decision: "Definir las pruebas reales para auditar esta unidad.",
-    impact: "La unidad no podrá auditarse ni cerrarse hasta que sus validaciones estén configuradas.",
-    recommendation: "Delegar al architect la propuesta de las validaciones V2 que el proyecto realmente usa y registrarlas con quality:validation:add; Nilo no inventará comandos de prueba.",
+    // Las validaciones del proyecto las registra el planner al planificar (E3, 9.0.0).
+    actor: "planner",
+    decision: "Registrar las pruebas que el proyecto ya usa para las categorías que exige esta unidad.",
+    impact: "La unidad avanza igual, pero sus categorías obligatorias quedan sin evidencia en el Quality Plan (missing_required_categories).",
+    recommendation: "Registrar con quality:validation:add las validaciones V2 que el proyecto realmente usa; Nilo no inventará comandos de prueba.",
     options: [
-      "Configurar validaciones V2: permite continuar con auditoría verificable.",
-      "Corregir el riesgo si fue clasificado por encima de su impacto real: cambia los gates aplicables.",
+      "Registrar las validaciones V2: la auditoría las ejecuta.",
+      "Corregir el riesgo si fue clasificado por encima de su impacto real: cambia las categorías exigidas.",
     ],
-    if_undecided: "La unidad permanece sin ruta legítima de auditoría.",
+    if_undecided: "La unidad avanza y sus categorías sin validación quedan nombradas en el Quality Plan.",
   };
 }
 

@@ -14,8 +14,5 @@
   hay código accesible, declara el déficit y lleva al Human-Gate la fuente contractual alternativa: no inventes un API.
 - Declara superficies y riesgo esperados. De ahí salen las obligaciones de validación y los roles
   necesarios; adivinarlos por nombre de fichero es el fallback, no el contrato.
-- Si te delegan una validación que falta (plan `CONFIGURATION_REQUIRED`), propónla sobre el stack real: comando,
-  servicios e infraestructura, fixtures y datos, y qué cubre y qué no cubre. No la registres ni la ejecutes: el
-  orchestrator registra exactamente lo que propones. Si el proyecto no puede ejecutarla, dilo; no inventes cobertura.
 - Una escalación de arquitectura que te delegan la decides con `nilo decision:record --role architect`.
 - No implementes producto y no crees units. Tu salida es la entrada de `planner`.

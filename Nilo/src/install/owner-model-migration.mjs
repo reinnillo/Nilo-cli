@@ -4,7 +4,6 @@ import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { verifySignedEnvelope } from "#governance/approval-authority";
 import { loadOwnerProfile, ownerHome } from "#governance/owner-profile";
-import { LEGACY_WAIVER_ISSUER, WAIVER_ISSUER, waiversDirectory } from "#governance/quality-waiver";
 import { EVIDENCE_ATTESTATION_ISSUER, LEGACY_ATTESTATION_ISSUER } from "#governance/evidence-attestation";
 import { appendQuestions, humanGatePath, readHumanGate } from "#work/human-gate";
 
@@ -20,10 +19,11 @@ import { appendQuestions, humanGatePath, readHumanGate } from "#work/human-gate"
  *   la unit hasta responderse, como la retenía la espera.
  * - Las `owner_decisions` que no respondían a un gate pasan a `decisions[]` de la
  *   unit, con `role: owner` y `migrated_from`.
- * - Las exenciones y atestaciones firmadas pasan a registros con
- *   `migrated_from: owner-signature` y quien las firmó, si la firma verifica con
- *   la clave del perfil y no está revocada. Si no, se archivan, igual que los
- *   grants: ya no autorizan nada.
+ * - Las atestaciones firmadas pasan a registros con `migrated_from: owner-signature`
+ *   y quien las firmó, si la firma verifica con la clave del perfil y no está
+ *   revocada. Si no, se archivan, igual que los grants: ya no autorizan nada.
+ * - Las exenciones de categoría firmadas se archivan: desde 9.0.0 una categoría
+ *   sin validación no detiene nada y no hay exención que conservar.
  *
  * Todo es puro respecto al disco: devuelve contenido y retiradas para que
  * `upgrade` los escriba con su backup y su rollback. Es idempotente porque lo que
@@ -31,6 +31,8 @@ import { appendQuestions, humanGatePath, readHumanGate } from "#work/human-gate"
  */
 
 export const MIGRATED_FROM = "owner-signature";
+/** La exención firmada por el propietario en 7.x. */
+const LEGACY_WAIVER_ISSUER = "nilo-owner-waiver";
 const VIA = "upgrade-8.0.0";
 const ARCHIVE = ".Nilo/archive/owner-signature";
 const LEGACY_FIELDS = ["human_gate", "awaiting_owner", "owner_decisions"];
@@ -173,13 +175,9 @@ export async function signedRecordTargets(root) {
     targets.push({ relative_path: rel(path), content: `${JSON.stringify({ [key]: record, [`${key}_sha256`]: sha256(record) }, null, 2)}\n` });
     report.converted.push({ path: rel(path), id: record.id });
   };
-  for (const path of await jsonFiles(waiversDirectory(root))) {
+  for (const path of await jsonFiles(join(harnessPaths(root).runtime, "quality", "waivers"))) {
     const envelope = await readJson(path).catch(() => null);
-    if (envelope?.grant?.issuer !== LEGACY_WAIVER_ISSUER) continue;
-    const refused = verification(envelope, authority);
-    if (refused) { await archive(path, refused); continue; }
-    const { authentication, signed_by: signedBy, issuer, ...waiver } = envelope.grant;
-    convert(path, "waiver", { ...waiver, issuer: WAIVER_ISSUER, decided_by: { role: "owner", agent_id: signedBy ?? "owner" }, migrated_from: MIGRATED_FROM });
+    if (envelope?.grant?.issuer === LEGACY_WAIVER_ISSUER) await archive(path, "las exenciones de categoría no existen desde 9.0.0: una categoría sin validación no detiene nada");
   }
   const findings = harnessPaths(root).findings;
   for (const unit of (await exists(findings)) ? (await readdir(findings, { withFileTypes: true })).filter((entry) => entry.isDirectory()) : []) {

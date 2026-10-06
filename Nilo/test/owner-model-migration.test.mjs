@@ -108,7 +108,7 @@ test("upgrade convierte gates, esperas y decisiones de 7.x al Human-Gate y a dec
   assert.doesNotMatch(JSON.stringify(payload), /owner:sign|owner:waive|await:owner|passphrase/);
 });
 
-test("upgrade convierte las exenciones y atestaciones firmadas que verifican y archiva las demás y los grants", async (t) => {
+test("upgrade convierte las atestaciones firmadas que verifican y archiva las demás, las exenciones y los grants", async (t) => {
   const { root } = await proyecto712(t);
   const firmar = await firmante(root);
   const waivers = join(harnessPaths(root).runtime, "quality", "waivers");
@@ -121,7 +121,7 @@ test("upgrade convierte las exenciones y atestaciones firmadas que verifican y a
     candidate_head: { commit_sha: "b".repeat(40), tree_sha: "c".repeat(40) }, candidate_sha256: "d".repeat(64),
     not_before: ahora(-60_000), expires_at: ahora(86_400_000) };
   await writeFile(join(waivers, "exencion-1.json"), JSON.stringify(firmar(exencion)), "utf8");
-  // Una firma que no verifica no se convierte: se archiva con su motivo.
+  // Sin exenciones en 9.0.0, se archivan las dos, verifique su firma o no.
   const ajena = { ...firmar({ ...exencion, id: "exencion-2" }), signature: Buffer.from("otra").toString("base64") };
   await writeFile(join(waivers, "exencion-2.json"), JSON.stringify(ajena), "utf8");
   const atestacion = { id: "atestacion-1", issuer: "nilo-owner-evidence-attestation", authentication: "passphrase", signed_by: "alex",
@@ -133,17 +133,12 @@ test("upgrade convierte las exenciones y atestaciones firmadas que verifican y a
 
   await applyUpgrade({ project: root, apply: true });
 
-  const convertida = JSON.parse(await readFile(join(waivers, "exencion-1.json"), "utf8"));
-  assert.equal(convertida.waiver_sha256, sha256(convertida.waiver));
-  assert.equal(convertida.waiver.issuer, "nilo-auditor-waiver");
-  assert.equal(convertida.waiver.migrated_from, "owner-signature");
-  assert.deepEqual(convertida.waiver.decided_by, { role: "owner", agent_id: "alex" });
-  assert.equal(convertida.waiver.expires_at, exencion.expires_at, "conserva su vigencia");
-  assert.equal(Object.hasOwn(convertida.waiver, "authentication"), false);
-
   const archivo = join(root, ".Nilo", "archive", "owner-signature");
-  assert.equal(await exists(join(waivers, "exencion-2.json")), false);
-  assert.deepEqual(JSON.parse(await readFile(join(archivo, "quality", "waivers", "exencion-2.json"), "utf8")), ajena, "se archiva tal cual");
+  for (const [name, original] of [["exencion-1.json", firmar(exencion)], ["exencion-2.json", ajena]]) {
+    assert.equal(await exists(join(waivers, name)), false, `${name} sale del runtime`);
+    const archivada = JSON.parse(await readFile(join(archivo, "quality", "waivers", name), "utf8"));
+    assert.deepEqual(archivada.grant, original.grant, `${name} se archiva tal cual`);
+  }
 
   const atestada = JSON.parse(await readFile(join(attestations, "DIRECT-001.atestacion-1.json"), "utf8"));
   assert.equal(atestada.attestation_sha256, sha256(atestada.attestation));

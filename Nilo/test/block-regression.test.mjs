@@ -67,7 +67,7 @@ test("la suite unit se difiere mientras otra unit del bloque sigue en desarrollo
     await statuses(data.root, otras);
     const plan = await planOf(data, unit);
     const caso = `${unit} con ${JSON.stringify(otras)}`;
-    assert.equal(plan.status, "READY", caso);
+    assert.deepEqual(plan.missing_required_categories, [], caso);
     assert.equal(plan.block_regression.closes_block, enDesarrollo.length === 0, caso);
     if (enDesarrollo.length) {
       assert.deepEqual(plan.deferred_categories, [{ category: "unit", until: "block-close", block: plan.block_regression.block,
