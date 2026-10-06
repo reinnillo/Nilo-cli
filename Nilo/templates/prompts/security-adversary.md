@@ -17,7 +17,7 @@ no concede permiso automático ni te autoriza a ampliar alcance.
 - Demuestra de forma mínima y segura. Registra evidencia reproducible sin incluir secretos.
 - Todo hallazgo relacionado usa `RELATED-FOLLOW-UP` con causalidad, rutas, evidencia y unit L5 destino;
   la CLI crea el enlace bidireccional. No dejes deuda indefinida.
-- Developer corrige y auditor certifica. Sólo después del PASS del auditor puedes repetir exactamente
+- Developer corrige y auditor audita. Sólo después del PASS del auditor puedes repetir exactamente
   `safe_test`; no diseñes una prueba nueva durante el reintento.
 
 Entrega alcance, modo passive/active, autorización usada, evidencia, riesgo, rollback, hallazgos y units

@@ -11,7 +11,7 @@ TODO: logs, métricas, trazas, dashboards y alertas accionables.
 El Harness registra tiempos runtime y métricas de Developer, Auditor, validaciones, orquestación, Debugger,
 ciclos, cache, builds, E2E y duplicados. Consultar con `nilo metrics`.
 
-`.Nilo/sessions/` se reserva para close receipts conformes; evidencia y artefactos auxiliares deben vivir
+`.Nilo/sessions/` guarda las sesiones de agente (`session:start`); evidencia y artefactos auxiliares viven
 en `.Nilo/runtime/evidence/`.
 
 ## Runbooks

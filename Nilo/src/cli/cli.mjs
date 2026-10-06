@@ -201,7 +201,7 @@ Uso:
       Que entrega la unit. Un informe o analisis (juicio escrito) sube el tier de
       razonamiento de quien la trabaje: el tier de ejecucion resuelve bien codigo
       mecanico y mal una entrega cuya dificultad es separar lo ejecutado de lo
-      leido. kind=code no admite deliverable=report: un informe no se certifica
+      leido. kind=code no admite deliverable=report: un informe no se audita
       ejecutando acceptance.test_command.
     Perfil de ejecucion (obligatorio con --kind code): el arnes deriva archivos, modulos, comando y ruta del
     code_unit; el planner declara solo lo semantico, con justificacion.
@@ -472,8 +472,8 @@ Uso:
     y modulos afectados. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
   nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
-    Corre acceptance.test_command en el runner de la auditoria, con el claim del developer y en su ronda
-    abierta: exit code, cola de la salida y diagnosticos del runner. No registra la ronda ni certifica.
+    Corre acceptance.test_command por el carril de la unit (host, o el runner con isolation: docker), con el
+    claim del developer y en su ronda abierta: exit code, cola de la salida y diagnosticos. No registra la ronda.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
     Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.
@@ -1244,7 +1244,7 @@ export async function runCli(args) {
   }
 
   // `status` es deliberadamente salud global: informa del estado del proyecto,
-  // no certifica un candidato.
+  // no juzga un candidato.
   if (command === "status") {
     const report = await validateProject(options.project);
     const items = await listWorkItems(options.project);

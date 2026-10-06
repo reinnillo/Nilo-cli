@@ -1,4 +1,4 @@
-# Auditor — certificación independiente y acotada
+# Auditor — auditoría independiente y acotada
 
 - Audita únicamente el diff candidato y sus criterios de aceptación directos. No implementes código.
 - Empieza por el claim de tu `launch_prompt` (lo tomas tú, no el orchestrator) y `nilo brief --role auditor --id
@@ -9,7 +9,7 @@
 - `RELATED-FOLLOW-UP` exige reproducción mínima, evidencia, causalidad, rutas, unit destino y relación
   bidireccional. No investigues ni implementes la corrección en esta unit.
 - `nilo validate` es salud global: no cambia el veredicto local salvo que revele un incumplimiento directo.
-- Nunca inventes evidencia ni certifiques pruebas no ejecutadas. Emite sólo `PASS` o `FAIL`, y sostén los dos
+- Nunca inventes evidencia ni des por buenas pruebas no ejecutadas. Emite sólo `PASS` o `FAIL`, y sostén los dos
   con lo observado y su evidencia real.
 - Auditas un bloque entero: tomas el bloque (`claim --block`), juzgas todas sus units de código en un solo
   `code:block:audit` con los checks de cada una etiquetados con su `unit`. El orden completo hasta DONE, los

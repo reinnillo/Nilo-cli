@@ -8,48 +8,47 @@ repositorio construye el producto; el paquete instalado lo consume.
 ## Trabaja solo: Human-Gate, sin permisos y modo flash
 
 Nilo no ata al propietario a la terminal. Lo único que le pregunta es el **Human-Gate** de cada initiative: las
-decisiones que sólo él puede tomar, declaradas por el planner al planificar y preguntadas en lote, por
-adelantado, con la herramienta de opción múltiple (`nilo human-gate:list`, `human-gate:answer`). Una pregunta
-sin responder sólo retiene las units que afecta; el resto del trabajo sigue.
+decisiones que sólo él puede tomar. El Human-Gate es de la planificación: sólo el planner escribe las preguntas,
+y el orchestrator las pregunta en lote, por adelantado, con la herramienta de opción múltiple
+(`nilo human-gate:list`, `human-gate:answer`). Developer, auditor y debugger no preguntan: escalan al planner, que
+decide con motivo o pregunta. Una pregunta sin responder sólo retiene las units que afecta; el resto sigue.
 
-No hay permisos ni firmas. La integración autoriza `Bash(nilo:*)` con una sola regla, y cada comando vuelve a
-comprobar claim, delegación, alcance y aislamiento. El gate de escritura no pregunta: deja escribir dentro del
-write-set y fuera de él deniega con el comando que lo arregla. Las decisiones del flujo son de sus roles. El
-architect propone la validación que falta, el planner o el architect deciden una escalación y el auditor
-independiente exime una categoría que no aplica. La calidad la garantizan los agentes, las pruebas, el runner
-y la auditoría, no una passphrase.
-
-Nilo instala lo que necesita cuando lo necesita: `nilo tools:ensure docker|runner --apply` instala Docker si falta y
-construye la imagen del runner desde la toolchain del proyecto. Lo que exija privilegios del sistema entra en el
-Human-Gate y sólo retiene la certificación.
+No hay permisos, firmas, propuestas ni aprobaciones. La integración autoriza `Bash(nilo:*)` con una sola regla, y
+cada comando vuelve a comprobar claim, delegación y alcance. Las pruebas corren en el host por defecto; aislarlas
+en Docker es una decisión del propietario (`nilo isolation docker --apply`), y sólo entonces Nilo aprovisiona el
+runner. La calidad la garantizan el contrato de la unit, las pruebas, el auditor que no codeó y los hallazgos.
 
 Una urgencia de última hora abre un **flash** (`nilo flash:start`): Nilo investiga, el developer codea con una
-prueba concreta y el orchestrator despliega sin commit ni push, dejándolo documentado. Después el architect
-verifica y abre una unit de revisión que va directa al auditor. Con PASS se commitea y se pushea; si no, vuelve
-al developer.
+prueba concreta y el orchestrator despliega sin commit ni push, dejándolo documentado. Después el planner
+verifica y el auditor lo juzga, todo en el registro del flash. Con PASS se commitea y se pushea; si no, vuelve al
+developer.
 
-## Units en paralelo y auditoría por bloque
+## Units en paralelo, reservas y auditoría por bloque
 
-Varias units de un bloque se desarrollan a la vez en el mismo árbol. Lo que una hermana escribe en curso no es
-del candidato de otra, tampoco en una ronda registrada con 8.0.0 que se audita después de actualizar: se atribuye
-con quien escribía al registrarla. Una ronda que gastó un falso positivo de alcance del arnés se devuelve con
-`nilo code:run:reopen --round N --reason HARNESS-SCOPE-FALSE-POSITIVE`, sin superseded, y Nilo comprueba antes
-que lo es.
+Lanzar varios agentes a la vez es el proceso normal. `next` da el lote lanzable (`launch`): las units listas de
+la fase abierta, sin dependencias abiertas ni preguntas pendientes, y con write-sets disjuntos entre sí y con lo
+que está en curso. Y describe todo lo que está en curso (`in_flight`, `blocks`), no una unit.
 
-El planner puede declarar un bloque `audit: "block"`. Cuando todas sus units entregan, un solo auditor lo toma
-entero (`claim --block`) y lo juzga con `nilo code:block:audit`, con hallazgos que nombran la unit culpable. Un
-FAIL devuelve al developer sólo esa unit. Con el bloque en PASS, Nilo lo commitea en un commit y lo certifica
-entero, ejecutando cada validación una vez para todo el bloque.
+El write-set es una reserva, no una jaula. El developer que necesita un fichero fuera de él lo escribe si nadie
+más lo tiene reservado: la ruta se suma a su reserva y su entrega dice por qué. En la reserva de otra unit el
+gate deniega y nombra la unit y su agente, así que dos developers en paralelo no se pisan. Lo que cambió una unit
+es lo que cubre su reserva. Un claim vive lo que vive su subagente.
 
-## Runner Docker que certifica proyectos reales
+Todo bloque se audita entero. Cuando todas sus units de código entregaron, un solo auditor lo toma
+(`claim --block`) y lo juzga con `nilo code:block:audit`, con hallazgos que nombran la unit culpable. Un FAIL
+devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, el planner. Con el
+bloque en PASS, Nilo hace un commit por unit con lo de su reserva, y las units quedan en `DONE`. El debugger se
+pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda.
 
-El runner aislado ejecuta exactamente el executable que declara la unit (`--entrypoint`), da a las cachés de
-herramientas un tmpfs escribible dentro de `/workspace` (`.vite-temp`, `.vite`, `.vitest`, `.cache` y lo que se
-declare con `--scratch RUTA`) y, con `--extra-mount RUTA:ephemeral`, una copia escribible de un directorio que se
-borra al terminar. El proyecto del host nunca es escribible. Un executable ausente en la imagen o un EROFS se
-clasifican como infraestructura sin gastar rondas, con el comando que lo arregla. Una prueba que necesita el
-host (p. ej. Docker real) la declara el planner en el contrato de la unit (`code_unit.acceptance.runner: host`
-con `host_reason`): corre fuera del runner y su recibo queda no aislado.
+## Runner Docker opcional
+
+Con `isolation: docker`, el runner aislado ejecuta exactamente el executable que declara la unit
+(`--entrypoint`), da a las cachés de herramientas un tmpfs escribible dentro de `/workspace` (`.vite-temp`,
+`.vite`, `.vitest`, `.cache` y lo que se declare con `--scratch RUTA`) y, con `--extra-mount RUTA:ephemeral`, una
+copia escribible de un directorio que se borra al terminar. El proyecto del host nunca es escribible. Un
+executable ausente en la imagen o un EROFS se clasifican como infraestructura sin gastar rondas, con el comando
+que lo arregla. Una prueba que necesita el host (p. ej. Docker real) la declara el planner en el contrato de la
+unit (`code_unit.acceptance.runner: host`). Con `host`, Nilo no deja configurar el runner (`ISOLATION-HOST`).
 
 El feedback va sólo por issue: `nilo harness:feedback` lo abre en un paso y no guarda nada en el proyecto, y lo
 que sigue se comenta en el mismo issue con `harness:feedback:comment`, `:show` y `:list`.
@@ -66,16 +65,12 @@ lenguaje, sin contenido ni ficheros sensibles— y `nilo find|outline|related|wh
 torno a 100 ms sobre 10.000 ficheros. `nilo mcp` sirve esas lecturas como herramientas MCP de sólo lectura,
 con el índice en memoria y texto compacto, más `symbol`, `read`, `changes`, `write_check` y `context`.
 
-## Perfil del propietario, cuenta Git por repo y certificación sin papeleo
+## Perfil del propietario y cuenta Git por repo
 
 El propietario tiene un perfil: `~/.nilo/OWNER.md` con su identidad y sus cuentas Git, y `.Nilo/OWNER.md`, que
 se commitea sin datos personales. Sólo `nilo owner:set` lo escribe: el write-gate de Claude deniega editarlo y
-una edición a mano lo deja en deriva hasta reconfirmarlo. Una aprobación queda a nombre del agente que actúa
+una edición a mano lo deja en deriva hasta reconfirmarlo. Una decisión queda a nombre del agente que actúa
 (`approver.source: agent`) o de quien nombre `--approved-by`, nunca del perfil.
-
-Con el runner aislado, `code:run:audit` ejecuta la aceptación sin proposal ni aprobación y, con el PASS,
-certifica en el mismo comando: plan de calidad, ejecución reutilizando la aceptación y audit receipt. Sin
-runner, `next` lo aprovisiona (`nilo tools:ensure runner --apply`); nadie firma nada.
 
 `nilo git:identity:apply --apply` ata cada repo a su cuenta de GitHub con configuración local, sin
 `gh auth switch`; `git:hooks:install`, el hook de Claude y `next` avisan antes de que salga un commit o un
@@ -100,11 +95,11 @@ La aceptación y las validaciones corren sin propuesta ni aprobación. Una prueb
 
 ## Auditoría con repositorios hermanos
 
-El runner Docker sólo monta la raíz del proyecto y los repositorios hermanos declarados en `execution.runners.docker.extra_mounts`. `nilo quality:runner:configure` valida esa declaración; no descubre ni monta repositorios automáticamente. Cada mount es relativo, canónico y con el mínimo modo necesario: una ruta externa ausente o un `write_set` bajo un mount de sólo lectura se detiene en `quality:doctor`/`execution:doctor` con el comando que monta lo que falta.
+Con `isolation: docker`, el runner sólo monta la raíz del proyecto y los repositorios hermanos declarados en `execution.runners.docker.extra_mounts`. `nilo quality:runner:configure` valida esa declaración; no descubre ni monta repositorios automáticamente. Cada mount es relativo, canónico y con el mínimo modo necesario: una ruta externa ausente o un `write_set` bajo un mount de sólo lectura se detiene en `quality:doctor`/`execution:doctor` con el comando que monta lo que falta.
 
 Si la imagen pineada desaparece del host (p. ej. tras un `docker image prune`), la auditoría falla con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y nombra la imagen. Nilo la recupera solo con `nilo tools:ensure runner --apply`: descarga la referencia `REPO@sha256:DIGEST` ya registrada, o reconstruye desde la toolchain la que se construyó en local.
 
-Un proyecto con units en dos toolchains (p. ej. `web/` en Node y `service/` en Python) registra una imagen por directorio: `nilo quality:runner:configure --image python:3.12-slim --path service --apply` la guarda en `execution.runners.docker.scoped_images` y conserva la del proyecto. Una unit cuyo `write_set` cae entero bajo un ámbito corre en su imagen (gana el más largo); las demás, en la del proyecto. El recibo nombra imagen y ámbito (`image_scope`), y `tools:ensure runner` recupera también las de cada ámbito. El perfil endurecido, los mounts y los scratch son los mismos para todas.
+Un proyecto con units en dos toolchains (p. ej. `web/` en Node y `service/` en Python) registra una imagen por directorio: `nilo quality:runner:configure --image python:3.12-slim --path service --apply` la guarda en `execution.runners.docker.scoped_images` y conserva la del proyecto. Una unit cuyo `write_set` cae entero bajo un ámbito corre en su imagen (gana el más largo); las demás, en la del proyecto. La ejecución registra imagen y ámbito (`image_scope`), y `tools:ensure runner` recupera también las de cada ámbito. El perfil endurecido, los mounts y los scratch son los mismos para todas.
 ## Distribución de una sola vía
 
 El producto fluye del productor al consumidor mediante un artefacto publicado y
@@ -153,6 +148,17 @@ del planner sólo escribe su initiative.
 se retiran. Lo que sólo él decide es una pregunta del Human-Gate de la
 initiative, y el resto lo deciden los roles del flujo. `upgrade` convierte los
 gates, esperas, decisiones y registros firmados de 7.x sin perder ninguno.
+
+9.0.0 hace rápido el trabajo en paralelo. Se retiran la certificación y sus
+recibos, las propuestas y aprobaciones de ejecución, las exenciones de calidad
+y el cierre aparte: el PASS del auditor del bloque lleva sus units a `DONE` con
+un commit por unit. Las pruebas corren en el host por defecto y Docker es
+opcional. El árbol pierde la sesión (Initiative → Fase → Bloque → Unit), sus
+fases son las etapas del trabajo y se abren en orden, y un bloque tiene al menos
+dos units. El architect se integra en el planner, que es el dueño del
+Human-Gate. Cada comando retirado responde con su reemplazo, y `upgrade` lleva
+un proyecto 8.x al modelo nuevo archivando lo retirado en
+`.Nilo/runtime/legacy-9/` sin borrar evidencia.
 
 ## Distribución privada y actualizaciones
 
@@ -212,20 +218,19 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 ## Capacidades actuales
 
 - `validate --scope integrity` verifica el candidato atribuible; `--scope global-health` es diagnóstico global.
-- Quality Plans y recibos ligan validaciones, candidato y auditoría al commit exacto. Si la unit vive en un repo hermano, `quality:plan --diff-project RUTA` fija ese repo de diff; Nilo no lo infiere ni mezcla diffs.
-- Una categoría obligatoria que no aplica al candidato, o cuya validación no puede pasar en su entorno, la
-  exime el auditor independiente con su motivo (`quality:waive`). El plan la declara en `waived_categories`,
-  con quién la decidió y las validaciones que deja de exigir. Un finding aceptado no exime categorías.
-- Sin runner verificable, el carril local sólo existe si el contrato de la unit declara el carril de host; el
-  recibo declara `unit-local-host`, `network_enforced: false` y `UNVERIFIED`.
-- `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas persistidas.
-  El alcance se aplica al candidato: las rutas que la unit entregó y ya no están como en su base. Lo que ya
-  estaba sin commitear al abrir la ronda se declara aparte y no se le imputa a la unit, y devolver una ruta a
-  la base deja de contar. Un run nuevo sobre otro sin certificar hereda su base. Agotado el presupuesto, la
-  unit queda donde sólo el debugger puede reclamarla. Una ronda que gastó un fallo del arnés comprobado se
-  devuelve (`code:run:reopen --round N`).
-- Un bloque `audit: "block"` se audita, certifica y commitea entero (`code:block:audit`, `code:block:show`):
-  un auditor, checks por unit, la culpable sola de vuelta al developer y las demás esperando sin gastar ronda.
+- Una auditoría corre la aceptación de cada unit y, una vez por bloque, las validaciones del proyecto que pide
+  el riesgo (`unit` salvo en `docs`, `integration` desde `high`). Una categoría sin validación registrada no
+  detiene nada: abre un seguimiento del bloque para el planner. Si la suite falla con todas las units en PASS,
+  el bloque espera el diagnóstico del debugger (`code:block:diagnose`) sin gastar rondas.
+- Antes de probar, Nilo compara el lockfile con lo instalado; si difieren, el fallo no se carga al candidato y
+  el resultado nombra el comando de instalación del proyecto. Nilo no instala.
+- Con `isolation: host` la ejecución queda registrada como `unit-local-host`, sin aislamiento verificado.
+- `code:*` valida units de código y registra el flujo developer → auditor → debugger con alcance y rondas
+  persistidas. Lo que entrega una unit es lo que cubre su reserva y difiere de su base, commiteado o no, y
+  devolver una ruta a la base deja de contar. Cada unit tiene 3 FAIL de auditoría; después, el debugger
+  (2 sesiones por run) y, si sigue, el planner.
+- `code:block:audit` y `code:block:show`: un auditor por bloque, checks por unit, la culpable sola de vuelta al
+  developer, las demás esperando sin gastar ronda y, con el PASS, un commit por unit.
 - La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) la atesta el
   auditor independiente (`finding:attest-evidence`): queda como aviso que lo nombra, nunca como verificada.
 - Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el
@@ -233,8 +238,9 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   ejecutó— y se contrastan con la única ejecución real cuando declaran el mismo comando.
 - Una unit declara `deliverable: code|report`; un informe, o un riesgo alto, sube el tier de razonamiento de
   quien la trabaje en vez de resolverse siempre por el rol.
-- Una pregunta del Human-Gate retiene sólo las units que afecta y hasta la fase que declara; `close` no cierra
-  por encima de una pendiente. `next` sigue con el trabajo libre y, si todo espera, pide preguntar el lote.
+- Una pregunta del Human-Gate retiene sólo las units que afecta y hasta el paso que declara; ninguna unit llega
+  a `DONE` por encima de una pendiente. `next` sigue con el trabajo libre y, si todo espera, pide preguntar el
+  lote.
 - La integración de agente está activa por defecto: `init` la instala y `upgrade` la activa. Instala los hooks
   de reanclaje y autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, para que el flujo no pida
   permiso paso a paso. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
@@ -245,8 +251,9 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   `/clear`). A la vuelta, `nilo relay:report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.
 - `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
   contexto de planificación y no representa una unit. `nilo claims` muestra
-  su `release_id`; usa ese `planning_context` con `heartbeat` o `release`, sin
-  conocer nombres internos de archivos. Si `release` rechaza la operación, el
+  su `release_id`; usa ese `planning_context` con `release`, sin conocer
+  nombres internos de archivos. Un claim no se renueva: vive lo que vive su
+  subagente, y su TTL de 4 h es sólo una red. Si `release` rechaza la operación, el
   claim permanece activo: Nilo valida antes de mover o revocar el archivo.
 
 El directorio `.Nilo/` es estado local del proyecto, no la identidad del

@@ -41,7 +41,7 @@ TODO: control, ubicación, propietario, prueba y frecuencia.
 - Cubre autenticación/sesión, autorización, tenants/IDOR, APIs/webhooks, secretos/configuración,
   dependencias/Cloudflare y riesgos de agentes/IA.
 - Cada hallazgo relacionado enlaza bidireccionalmente una unit L5 responsable. Developer corrige, auditor
-  certifica y el adversario sólo reintenta la misma prueba segura.
+  audita y el adversario sólo reintenta la misma prueba segura.
 
 ## Secretos
 

@@ -1,5 +1,17 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 9.0.0
+
+- Sin certificación, recibos, propuestas, aprobaciones de ejecución ni exenciones: el PASS del auditor del bloque
+  lleva sus units a `DONE` con un commit por unit. Lo que las secciones de abajo dicen de recibos, close receipts
+  y certificación describe versiones anteriores; `upgrade` archivó esos registros en `.Nilo/runtime/legacy-9/`.
+- Las pruebas corren en el host por defecto; `nilo isolation docker --apply` activa el runner aislado.
+- El write-set es una reserva: fuera de él se escribe si nadie lo tiene reservado, y la reserva de otra unit se
+  deniega. `next` da el lote que se puede lanzar en paralelo y todo lo que está en curso.
+- Árbol Initiative → Fase → Bloque → Unit, con fases que se abren en orden y bloques de al menos dos units.
+- Un solo planner, dueño del Human-Gate; el architect se retiró. El debugger se pide cuando hace falta.
+- `.Nilo/sessions/` guarda las sesiones de agente.
+
 ## Knowledge Registry 1.5
 
 - Modos exclusivos: `standalone` para un repositorio y `ecosystem` para una raíz con múltiples proyectos.

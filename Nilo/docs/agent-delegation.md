@@ -85,9 +85,11 @@ proveedor aplica al momento de lanzar el subagente.
 Un gate conserva una decisión humana; no es una instrucción para que el
 propietario aprenda nombres internos, comandos o estados de Nilo, ni una espera
 que detenga el flujo. Lo que sólo él decide es una pregunta del Human-Gate de la
-initiative: la declara el planner al planificar o la añade el rol con claim
-(`nilo human-gate:add`), y el orchestrator la pregunta en lote, por adelantado,
-con la herramienta de opción múltiple. Se escribe en lenguaje del proyecto:
+initiative, y el Human-Gate es de la planificación: sólo el planner la escribe
+(`nilo human-gate:add`), al planificar o al decidir una escalación, y el
+orchestrator la pregunta en lote, por adelantado, con la herramienta de opción
+múltiple. Developer, auditor y debugger no preguntan: escalan al planner por la
+vía de su resultado. Se escribe en lenguaje del proyecto:
 
 - **question:** una pregunta concreta, con un `header` de hasta 12 caracteres.
 - **options:** de 2 a 4, cada una con su consecuencia en resultado, plazo, costo o riesgo.
@@ -104,23 +106,24 @@ Mientras una pregunta espera, el trabajo que no depende de ella sigue.
 Nilo no deja que un agente deduzca el flujo de auditoría a partir de
 `required_roles`. En una code unit, cuando el developer registra una entrega,
 Nilo guarda también el evento de historial y mueve la unit a
-`AWAITING_AUDIT`. El auditor puede entonces reclamarla con su claim
-independiente. Un PASS la entrega al orchestrator; un FAIL abre la siguiente
-ronda o, al agotar el presupuesto, deja la unit en `BLOCKED`, que es
-exactamente el estado desde el que el debugger puede reclamarla. El estado de la
-unit lo escribe el run mientras el ciclo esté abierto, así que los dos no pueden
-contradecirse.
+`AWAITING_AUDIT`. Cuando todas las units de código de su bloque entregaron, el
+orchestrator delega el bloque a un solo auditor independiente
+(`delegation:add --block`), que lo reclama entero (`claim --block`). El PASS del
+bloque hace un commit por unit y las lleva a `DONE`; un FAIL devuelve sólo la
+culpable a su developer y, al agotar sus 3 FAIL, entra el debugger. El estado de
+la unit lo escribe el run mientras el ciclo esté abierto, así que los dos no
+pueden contradecirse.
 
 `next` completa ese paso con lo que el comando siguiente va a exigir: el claim
-que falta, la ventana de ejecución vigente —proposal y approval, con sus
-segundos restantes— y, cuando no hay ninguna viva, el comando para planificarla
-y aprobarla. Un agente no debería descubrir al chocar que la aprobación caducó.
+que falta, el lote que se puede lanzar y, para cada bloque, qué entregó y qué
+sigue trabajando. No hay ventanas de ejecución ni aprobaciones que caduquen: los
+comandos de una unit corren por su carril.
 
-Antes de una auditoría, el agente debe ejecutar `nilo quality:doctor`. Cuando
-una unit `high`, `critical` o `l5` no tiene validaciones Quality Plan V2,
-`decisions` devuelve qué rol actúa y con qué comando. Nilo no inventa comandos
-de prueba: el architect propone el que el proyecto ya usa y el orchestrator lo
-registra con `quality:validation:add` (guía `quality-gap`).
+Antes de planificar una unit `high`, `critical` o `l5`, el planner ejecuta
+`nilo quality:doctor`: `decisions` dice qué categoría pide el riesgo sin
+validación registrada. Nilo no inventa comandos de prueba: el planner registra
+el que el proyecto ya usa con `quality:validation:add`. Si falta al auditar, no
+detiene nada: abre un seguimiento del bloque que `next` da al planner.
 
 ## Claude Code: perfiles nativos opcionales
 
@@ -179,20 +182,23 @@ aplique la matriz antes de crear cada agente.
 El prompt del `planner` (`.Nilo/prompts/planner.md`) sólo lleva el contrato
 operativo vigente. Lo que explica cómo se llegó a él vive aquí.
 
-- Desde 5.0.0 toda unit nace ubicada en Initiative → Phase → Session → Block.
-  `UNASSIGNED` dejó de ser un destino de creación y `work:add` rechaza la
-  ubicación omitida con `UNIT-PLACEMENT-REQUIRED`.
-- Las units anteriores a 5.0.0 siguen sin ubicar y `close` las bloquea:
-  consúltalas con `nilo work:placement` y reubícalas con `work:place --apply`.
+- Desde 5.0.0 toda unit nace ubicada en el árbol. `UNASSIGNED` dejó de ser un
+  destino de creación y `work:add` rechaza la ubicación omitida con
+  `UNIT-PLACEMENT-REQUIRED`. Las units anteriores a 5.0.0 se consultan con
+  `nilo work:placement` y se reubican con `work:place --apply`.
 - Desde 7.0.0 el planner no elige ids: nombra la initiative con un slug y Nilo
-  numera fases, sesiones, bloques y units por initiative desde `000`. Los ids
-  de relleno y el árbol de arranque desaparecieron.
-- Desde 7.0.0 cada fase declara su tipo (`analisis`, `diseno`, `desarrollo`,
-  `verificacion`, `entrega`) y sólo admite las units de ese tipo; cada nivel
-  declara lo que lo define y tiene tope. El prompt enseña la tabla y el código
-  la hace cumplir (`src/work/phase-kinds.mjs`): antes estaba sólo en el prompt,
-  que es orientativo, y el árbol plano era el camino barato.
-- Una unit de código se certifica ejecutando su `acceptance.test_command`; por
+  numera fases, bloques y units por initiative desde `000`.
+- Desde 9.0.0 el árbol es Initiative → Fase → Bloque → Unit: la sesión salió y
+  los números de bloques y units no cambiaron. Las fases son las etapas del
+  trabajo (`exploracion`, `planeacion`, `diseno`, `desarrollo`, `verificacion`,
+  `entrega`), cada una con sus roles y tipos de unit, y se abren en orden: una
+  unit `READY` de una fase posterior espera a que la abierta esté en `DONE`. No
+  hay topes por nivel, pero un bloque se lanza con al menos dos units
+  (`WORK-TREE-BLOCK-SINGLE`). El prompt enseña la tabla y el código la hace
+  cumplir (`src/work/phase-kinds.mjs`).
+- Un solo planner investiga y planifica: antes de fijar el write-set de una unit
+  lee el código que toca. El architect se retiró en 9.0.0.
+- Una unit de código se audita ejecutando su `acceptance.test_command`; por
   eso `kind: "code"` no admite `deliverable: report`. Una unit de informe
   resuelta en el tier de ejecución produce un PASS sin ejecución.
 - `code:unit:validate` devuelve `warnings` cuando un criterio de aceptación o
@@ -219,10 +225,10 @@ entregado. La lista no señala ficheros con nombre sensible.
 los esquemas de símbolos de lo que se lee. Los demás roles tienen el suyo:
 auditor (candidato, checks, aceptación, pruebas relacionadas y `direct_tests`
 marcados como no verificados), debugger (rondas fallidas, clase, hipótesis y
-rangos de línea), planner (posición en el árbol, units relacionadas y rutas
-candidatas con sus dependientes) y architect (stack, contratos externos y
-módulos afectados). Cada brief tiene presupuesto en bytes y declara lo que
-omitió y cómo pedirlo.
+rangos de línea) y planner (posición en el árbol, units relacionadas, rutas
+candidatas con sus dependientes, stack, contratos externos y módulos
+afectados). Cada brief tiene presupuesto en bytes y declara lo que omitió y cómo
+pedirlo.
 
 ## Perfil de ejecución y selección de tier
 
@@ -252,8 +258,8 @@ decisiones separadas en `role_profile`.
 Al delegar planificación (`--planning-context`), la delegación incluye
 `planning_projection`: árbol, units, dependencias y ruta de la initiative como
 proyección de sólo lectura. `index.json` y `snapshot.json` van marcados como
-vistas derivadas y el gate de escritura (`next --write-path`) pregunta antes de
-permitir editarlas.
+vistas derivadas, y el gate de escritura deniega editarlas: se regeneran desde el
+árbol y las units.
 
 El claim de planificación es el cerrojo de su initiative: `work:add`,
 `work:place`, `work:amend`, `work:risk`, `work:profile` y `work:plan:write` sólo
@@ -263,58 +269,59 @@ opcional. Si se declara otro, se rechaza con `PLANNING-AUTHORITY-CONTEXT-MISMATC
 `work:place` entre initiatives necesita la de destino: la de origen sólo pierde la
 unit.
 
-El gate de escritura juzga contra todos los claims vivos: autoriza lo que cubre el
-write-set de cualquier unit reclamada. Si la ruta es de una unit delegada que nadie
-reclamó, responde `deny` con el `nilo claim` exacto para el subagente, porque sólo
-él lo puede arreglar. Fuera de todo write-set también deniega, con el comando
-que lo resuelve; nunca pregunta, porque preguntar paraba el flujo a esperar a
-alguien que puede no estar.
+El gate de escritura juzga contra las reservas vivas y sabe quién escribe por el
+`agent_id` del hook. El subagente que trabaja una unit escribe en su reserva y,
+fuera de toda reserva viva, la extiende: la ruta se suma a su reserva y su
+entrega dice por qué la tocó. La reserva de otra unit se deniega con la unit y
+su agente. El orchestrator, sin unit propia, escribe sólo fuera de las reservas
+vivas. Nunca pregunta, porque preguntar paraba el flujo a esperar a alguien que
+puede no estar.
 
 ## Taxonomía de fallos de auditoría
 
-Cada auditoría FAIL o BLOCKED de `code:run:audit` guarda en
-`audit.classification` una clase única, su origen y las referencias a la
+Cada FAIL o BLOCKED de una auditoría (`code:block:audit` para el código) guarda
+en `audit.classification` una clase única, su origen y las referencias a la
 evidencia que la sostiene. El resultado original no se reemplaza: la clase lo
 explica.
 
 | Clase | Origen | Cuándo |
 |---|---|---|
-| `INFRASTRUCTURE` | derivada | la salida del comando identifica infraestructura o binding de forma inequívoca (produce BLOCKED) |
-| `LOCAL_IMPLEMENTATION` | derivada o auditor | fallo funcional o diff fuera del write-set corregible dentro del alcance |
-| `REPEATED_FAILURE` | derivada | el mismo check con el mismo observado ya falló en una auditoría anterior de la unit; cuando el fallo lo escribe el arnés (el comando de aceptación en rojo con los checks aprobados), su observado lleva el exit code y la cola de la salida, así que otra causa del mismo comando no es repetición |
+| `INFRASTRUCTURE` | derivada | un mount que falta, dependencias instaladas que no son las del lockfile, un runner que no puede ejecutar, o una salida que identifica infraestructura de forma inequívoca (produce BLOCKED) |
+| `LOCAL_IMPLEMENTATION` | derivada o auditor | fallo funcional o incumplimiento del alcance (rutas prohibidas, límite de ficheros) corregible dentro de la reserva |
 | `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, `ARCHITECTURAL_CONFLICT` | auditor | el arnés no puede leerlo del código; se declara con `failure_class` en el check FAIL |
 
-Precedencia: infraestructura medida, clase semántica declarada, repetición
-medida y, por último, fallo local. Una repetición pesa más que un
-`LOCAL_IMPLEMENTATION` declarado porque el implementador ya lo intentó.
+Precedencia: infraestructura medida, clase semántica declarada y, por último,
+fallo local. Que un fallo se repita no cambia su clase: lo que acota los
+intentos es el presupuesto de 3 FAIL por unit. Hasta 8.1.0 una repetición
+(`REPEATED_FAILURE`) escalaba antes de agotarlo; 9.0.0 la retiró.
 
-El auditor no puede declarar `INFRASTRUCTURE` ni `REPEATED_FAILURE`, ni una
-clase sobre un check aprobado, ni dos clases distintas en un mismo veredicto;
-todo eso falla antes de ejecutar la suite. Una clase nunca convierte un FAIL en
-otro resultado. Los documentos de run 1.1.0 se leen sin clasificación.
+El auditor no puede declarar `INFRASTRUCTURE`, ni una clase sobre un check
+aprobado, ni dos clases distintas en un mismo veredicto; todo eso falla antes de
+ejecutar nada. Una clase nunca convierte un FAIL en otro resultado. Los
+documentos de run 1.1.0 se leen sin clasificación.
 
 ## Recuperación por clase de fallo
 
 La clase de la auditoría decide la transición (`audit.recovery`, y
-`escalation.recovery` cuando el run escala). Un FAIL ya no vuelve a developer
-sin mirar la causa.
+`escalation.recovery` cuando el run escala). Un FAIL no vuelve al developer sin
+mirar la causa.
 
 | Clase | Transición | Quién actúa | Gate antes de abrir la depuración |
 |---|---|---|---|
 | `LOCAL_IMPLEMENTATION` | reintento del developer mientras haya presupuesto; luego debugger | developer, luego debugger | — |
 | `SPEC_MISMATCH` | reintento sólo si la corrección cabe en el write-set y hay presupuesto; si no, decisión de alcance | developer, o el planner | `role-decision` si sale del write-set |
-| `INFRASTRUCTURE` | bloquea sin consumir ronda | orchestrator (configuración; Nilo aprovisiona el runner) | `configuration`: `next` lo anuncia primero |
+| `INFRASTRUCTURE` | bloquea sin consumir ronda | orchestrator con el comando que la resuelve (instalar las dependencias, montar lo que falta); sin un comando concreto, el debugger | `configuration`: `next` lo anuncia primero |
 | `AMBIGUOUS_REQUIREMENT` | escala aunque quede presupuesto | planner | `role-decision` |
-| `ARCHITECTURAL_CONFLICT` | escala | architect | `role-decision` |
+| `ARCHITECTURAL_CONFLICT` | escala | planner | `role-decision` |
 | `CROSS_MODULE_REGRESSION` | escala | planner (alcance) | `role-decision` |
-| `REPEATED_FAILURE` | escala | debugger | — |
 
 Escalar no consume ronda. Con gate `role-decision`, `code:run:debug:open`
-rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que el rol dueño (planner o
-architect, delegado) registre su decisión con `decision:record` después de la
-escalación; `next` anticipa cada paso (delegar al rol, registrar la decisión,
-reclamar como debugger). Hasta 7.1.2 ese gate era `owner-decision` y esperaba
-al propietario; un run de entonces se lee con el rol de su ruta. Una decisión de
+rechaza con `CODE-RUN-DECISION-REQUIRED` hasta que el planner, delegado,
+registre su decisión con `decision:record` después de la escalación; `next`
+anticipa cada paso (delegar al planner, registrar la decisión, reclamar como
+debugger). Una escalación persistida con la ruta del architect, de antes de
+9.0.0, se lee como la del planner. Hasta 7.1.2 ese gate era `owner-decision` y
+esperaba al propietario; un run de entonces se lee con el rol de su ruta. Una decisión de
 alcance (`scope-decision`) o de requisito (`planner-decision`) cambia lo que
 la unit entrega, y el run audita el contrato con que se abrió: tras registrarla,
 `next` propone que el planner la aplique con `work:amend`, que sustituye el
@@ -322,10 +329,17 @@ contrato, deja constancia en `contract_amendments` y cierra el run abierto
 (`FAILED`, evento `contract-amend`). Después, `code:run:start` abre el ciclo con
 el contrato enmendado. Una limitación aceptada durante el run
 (`finding:accept-limitation`) cuenta como esa decisión. Si la decisión mantiene el
-contrato, sigue la vía del debugger. Un run `FAILED` lleva a `code:run:start`,
-y antes a `work:amend` si su decisión cambia el contrato. Tras una vuelta del debugger no se reabren
-rondas del developer. La política no cambia write-set, riesgo, aceptación ni
-approvals: sólo elige el siguiente estado y quién actúa; los runs anteriores a
+contrato, sigue la vía del debugger.
+
+El debugger también se pide a demanda, sin escalación: developer, auditor u
+orchestrator abren una sesión (`code:run:debug:open`) sobre una unit en
+desarrollo, en auditoría o escalada. La sesión no gasta ronda y vuelve a quien
+la pidió: al developer en la misma ronda, con el diagnóstico en su brief, o al
+auditor. Cada run tiene 2 sesiones; con ellas gastadas, el run termina `FAILED`
+con un dossier de las auditorías y los diagnósticos, y `next` lo lleva al
+planner: `work:amend` si cambia el contrato, o `decision:record` y
+`code:run:start` si lo mantiene. La política no cambia write-set, riesgo ni
+aceptación: sólo elige el siguiente estado y quién actúa; los runs anteriores a
 5.5.0 no llevan política y siguen el camino de siempre.
 
 ## Trazabilidad y métricas del enrutamiento

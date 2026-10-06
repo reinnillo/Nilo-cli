@@ -27,4 +27,4 @@
   INITIATIVE/B-000 --role auditor ...`. La delegación cubre sus units, su `launch_prompt` reclama el bloque
   (`claim --block`) y trae el brief de cada unit, y se completa al cerrar la última.
 - Las delegaciones del planner cuelgan de un `planning-context`: complétalas tú con `nilo delegation:complete`
-  cuando entregue su plan; `close --apply` sólo cierra las de la unit.
+  cuando entregue su plan; las de una unit se completan solas cuando llega a `DONE`.
