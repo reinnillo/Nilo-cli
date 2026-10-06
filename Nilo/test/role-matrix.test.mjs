@@ -6,9 +6,8 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan, isHarnessProductRepo } from "#install/install";
 import { agentRuntimeDoctor, createDelegation, roleMatrixDoctor, startAgentSession } from "#agents/agents";
 import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, TERRA_ESCALATION_CATEGORIES, effectiveReasoningTier, ownerDecisionBlock, providerRoleProfile, roleContractBlock, roleModelMatrix } from "#agents/roles";
-import { addWorkItem, getWorkItem } from "#work/work-items";
+import { addWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
-import { recordHistory } from "#work/history";
 import { applyUpgrade } from "#install/migrations";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { exists } from "#core/paths";
@@ -23,7 +22,7 @@ async function idsIn(directory) {
   return (await readdir(directory)).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).sort();
 }
 
-test("catálogo, prompts y ownership cubren exactamente los 9 roles", async (t) => {
+test("catálogo, prompts y ownership cubren exactamente los 8 roles", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const expected = [...ROLE_IDS].sort();
   const catalog = JSON.parse(await readFile(join(data.root, ".Nilo", "roles", "catalog.json"), "utf8"));
@@ -32,7 +31,7 @@ test("catálogo, prompts y ownership cubren exactamente los 9 roles", async (t) 
   assert.deepEqual(Object.keys(ownership.roles).sort(), expected);
   assert.deepEqual(await idsIn(join(data.root, ".Nilo", "prompts")), expected);
   const report = await roleMatrixDoctor(data.root);
-  assert.equal(report.ok, true); assert.equal(report.roles, 9); assert.equal(report.profiles, 0);
+  assert.equal(report.ok, true); assert.equal(report.roles, 8); assert.equal(report.profiles, 0);
   assert.equal((await agentRuntimeDoctor(data.root)).ok, true);
 });
 
@@ -55,12 +54,11 @@ const APPROVED_MODEL_MATRIX = {
   debugger: { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
   "skill-curator": { claude: ["sonnet", "high"], codex: ["gpt-5.6-terra", "max"] },
   planner: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "high"] },
-  architect: { claude: ["opus", "medium"], codex: ["gpt-5.6-sol", "high"] },
   "product-designer": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
   "security-adversary": { claude: ["opus", "high"], codex: ["gpt-5.6-sol", "max"] },
 };
 
-test("el perfil declara modelo y razonamiento para los 9 roles en claude y codex", async () => {
+test("el perfil declara modelo y razonamiento para los 8 roles en claude y codex", async () => {
   assert.deepEqual(Object.keys(APPROVED_MODEL_MATRIX).sort(), [...ROLE_IDS].sort());
   for (const role of ROLE_IDS) {
     for (const provider of PROVIDER_IDS) {
@@ -262,10 +260,10 @@ test("la migración inyecta el contrato en prompts legacy sin bloque", async (t)
   assert.ok((await readFile(path, "utf8")).includes(roleContractBlock("auditor")));
 });
 
-test("la matriz tiene 9 roles, incluye architect y no conserva los retirados", async (t) => {
+test("la matriz tiene 8 roles y no conserva los retirados: el architect se fundió en el planner", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  assert.equal(ROLE_IDS.length, 9);
-  assert.ok(ROLE_IDS.includes("architect"));
+  assert.equal(ROLE_IDS.length, 8);
+  assert.equal(ROLE_IDS.includes("architect"), false);
   for (const retired of RETIRED_ROLE_IDS) assert.equal(ROLE_IDS.includes(retired), false, retired);
   // No queda ningún prompt de un rol retirado.
   const prompts = await idsIn(join(data.root, ".Nilo", "prompts"));
@@ -291,7 +289,7 @@ test("una delegación histórica a un rol retirado sigue siendo legible", async 
   // Pero ya no se puede crear una nueva.
   await assert.rejects(() => createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-HIST",
     role: "frontend-developer", agentId: "a2", objective: "implementar la vista previa",
-    skillDecision: { mode: "none", reason: "sin skill nueva para este cambio" } }), /Rol no delegable/);
+    skillDecision: { mode: "none", reason: "sin skill nueva para este cambio" } }), /ROLE-RETIRED: frontend-developer .*developer/);
 });
 
 test("harness-maintainer esta retirado en todas partes, no solo en consumidores", async (t) => {
@@ -304,7 +302,7 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-HM", goal: "Cambiar el arnes desde este proyecto",
     risk: "critical", readSet: [".Nilo/**"], writeSet: [".Nilo/**"], acceptance: ["ok"], tests: ["npm test"] });
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
-    role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
+    role: "harness-maintainer", ttlSeconds: 60 }), /ROLE-RETIRED: harness-maintainer .*developer/);
   // Ni siquiera en el repositorio del propio producto.
   await mkdir(join(data.root, "src"), { recursive: true });
   await writeFile(join(data.root, "src", "version.mjs"), "export const VERSION = \"0.0.0\";");
@@ -313,24 +311,10 @@ test("harness-maintainer esta retirado en todas partes, no solo en consumidores"
   await writeFile(join(data.root, "package.json"), JSON.stringify({ name: "nilo-cli" }, null, 2));
   assert.equal(await isHarnessProductRepo(data.root), true);
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev",
-    role: "harness-maintainer", ttlSeconds: 60 }), /Rol desconocido/);
+    role: "harness-maintainer", ttlSeconds: 60 }), /ROLE-RETIRED: harness-maintainer .*developer/);
   // El trabajo sobre el arnes en su propio repositorio lo cubre developer: alli
   // el codigo del Harness es el producto, y el alcance lo declara la unit.
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-HM", owner: "dev", role: "developer", ttlSeconds: 60 });
-  assert.ok(claim.claim_id);
-});
-
-test("architect entrega una propuesta que cierra la unit, nunca a auditoría", async (t) => {
-  const data = await fixture(); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-ARCH", goal: "Proponer stack para el modulo nuevo",
-    risk: "high", readSet: [".Nilo/docs/**"], writeSet: [".Nilo/docs/**"], acceptance: ["Propuesta con alternativas"], tests: ["npm test"] });
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-ARCH", owner: "arch", role: "architect", ttlSeconds: 60 });
-  await recordHistory({ project: data.root, id: "UNIT-ARCH", role: "architect", outcome: "COMPLETED",
-    runId: "arch-1", agentId: "arch", reason: "propuesta entregada", evidence: [] });
-  const { item } = await getWorkItem(data.root, "UNIT-ARCH");
-  // Riesgo high mandaría un candidato a AWAITING_AUDIT; una propuesta no es un
-  // candidato, así que la entrega cierra la unit.
-  assert.equal(item.status, "DONE");
   assert.ok(claim.claim_id);
 });
 
@@ -375,16 +359,16 @@ test("el perfil del proveedor sigue al tier efectivo y dice por qué subió", ()
 test("el planner registra las validaciones al planificar y ningún rol conduce un hueco de calidad", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const prompt = (role) => readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8");
-  const [nucleo, architect, planner] = await Promise.all(["orchestrator", "architect", "planner"].map(prompt));
+  const [nucleo, planner] = await Promise.all(["orchestrator", "planner"].map(prompt));
   assert.equal(await exists(join(data.root, ".Nilo", "guides", "quality-gap.md")), false, "la guía del circuito no se instala");
-  for (const [role, text] of [["orchestrator", nucleo], ["architect", architect], ["planner", planner]]) {
+  for (const [role, text] of [["orchestrator", nucleo], ["planner", planner]]) {
     assert.doesNotMatch(text, /quality-gap|CONFIGURATION_REQUIRED|quality:waive/, role);
   }
   assert.match(nucleo, /Una validación que falta no la escribes tú: la registra el planner al planificar/);
   assert.match(planner, /Registras al planificar la validación que falte \(`quality:validation:add`\), sin inventarla/);
-  assert.match(architect, /nilo decision:record --role architect/);
-  for (const role of ["orchestrator", "architect"]) {
-    const prompt = role === "orchestrator" ? nucleo : architect;
+  assert.match(planner, /nilo decision:record --role planner/);
+  for (const role of ["orchestrator", "planner"]) {
+    const prompt = role === "orchestrator" ? nucleo : planner;
     assert.ok(prompt.includes(roleContractBlock(role)), `${role} conserva su bloque de contrato`);
   }
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);

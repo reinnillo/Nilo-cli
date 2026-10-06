@@ -18,7 +18,7 @@ import { sha256, writeJsonAtomic } from "#core/json";
  * 1. **El Harness es un CLI: no puede llamar a una IA.** Así que aquí no se
  *    interpreta nada. Se descubre lo que se puede afirmar leyendo ficheros, y
  *    la interpretación —qué significa, qué stack es de verdad, qué conviene
- *    hacer— la hace el rol `architect` sobre este informe.
+ *    hacer— la hace el `planner` sobre este informe.
  * 2. **No se ejecuta nada.** Ni `npm ls`, ni `pip freeze`, ni red. Toda
  *    ejecución externa pasa por el broker con aprobación, y una exploración que
  *    corriera comandos de un proyecto desconocido sería exactamente el agujero
@@ -259,7 +259,7 @@ export async function exploreProject(project = ".") {
     project: root,
     // Se dice explícitamente para que nadie lea el informe como un análisis.
     method: "deterministic-file-reads-only",
-    interpretation: "architect",
+    interpretation: "planner",
     scanned_files: files.length,
     truncated: files.length >= MAX_ENTRIES,
     stack,

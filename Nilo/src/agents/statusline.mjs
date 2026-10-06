@@ -13,7 +13,7 @@ import { openRelay, pendingFailure, readChain } from "#agents/relay-state";
  * importa desde el CLI que la generó y escribe. Hasta 6.x la plantilla
  * replicaba la traducción a mano, así que cada dato nuevo era otra copia.
  *
- *   Nilo {architect} • creacion-componente-btnSubmint → P-000/B-009/U-000 · paso
+ *   Nilo {planner} • creacion-componente-btnSubmint → P-000/B-009/U-000 · paso
  *   ctx ▓▓░░░░░░░░ 7% de 1M · sesión 1.2M tok (sub 340k) · caché 94% · 5h 23% · 7d 41% · relevo: no
  *
  * Un dato que no llega se omite, nunca se inventa.
@@ -82,7 +82,7 @@ function fitSegments(segments, width, paint) {
   return keep < plain.length ? `${out}…` : out;
 }
 
-/** `{architect, developer×2}` o, sin sitio, `{architect +2}`. */
+/** `{planner, developer×2}` o, sin sitio, `{planner +2}`. */
 function rolesLabel(roles, compact) {
   const counts = new Map();
   for (const role of roles) counts.set(role, (counts.get(role) ?? 0) + 1);

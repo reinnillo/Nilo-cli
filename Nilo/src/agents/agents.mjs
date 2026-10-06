@@ -16,7 +16,7 @@ import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { connectorDoctor } from "#agents/connectors";
-import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
+import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, GENERATED_PROFILE_MARKER, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { resolveSkillDecision } from "#agents/capabilities";
 
 export const AGENT_ROLES = ROLE_IDS;
@@ -237,7 +237,7 @@ export async function syncClaudeSubagentProfiles({ project = ".", target } = {})
     const content = [
       "---", `name: nilo-${role}`, `description: Rol Nilo ${role}; úsalo sólo para trabajo delegado de este rol.`,
       `model: ${profile.model}`, `effort: ${profile.thinking}`, "---", "",
-      "<!-- Generado por `nilo agents:profiles:sync`; fuente de verdad: .Nilo. No editar. -->", "", prompt.trimEnd(), "",
+      GENERATED_PROFILE_MARKER, "", prompt.trimEnd(), "",
     ].join("\n");
     profiles.push({ role, model: profile.model, effort: profile.thinking, path: join(directory, `nilo-${role}.md`), content });
   }
@@ -261,7 +261,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   assertString(role, "role");
   assertString(agentId, "agent-id");
   assertString(objective, "objective", { min: 12 });
-  if (!DELEGATE_ROLES.has(role)) throw new Error(`Rol no delegable: ${role}`);
+  if (!DELEGATE_ROLES.has(role)) throw retiredRoleError(role) ?? new Error(`Rol no delegable: ${role}`);
   if (!new Set(["background", "sequential"]).has(mode)) throw new Error("mode debe ser background o sequential");
   const root = await resolveProject(project);
   const paths = agentPaths(root);

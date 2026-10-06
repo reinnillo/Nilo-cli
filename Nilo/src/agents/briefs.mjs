@@ -8,7 +8,7 @@ import { pathMatchesPattern } from "#execution/code-unit";
 import { exploreProject } from "#knowledge/exploration";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { indexPaths, indexStatus, indexedRecords, projectGraph, refreshProjectIndex } from "#knowledge/project-index";
-import { BRIEF_ROLES } from "#agents/roles";
+import { BRIEF_ROLES, retiredRoleError } from "#agents/roles";
 
 /**
  * Briefs por rol (X4, 5.13.0): lo que cada agente necesita en este momento, y
@@ -27,7 +27,7 @@ import { BRIEF_ROLES } from "#agents/roles";
 
 export { BRIEF_ROLES };
 
-export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, auditor: 4_000, debugger: 4_000, planner: 3_000, architect: 3_000 });
+export const DEFAULT_BRIEF_BUDGETS = Object.freeze({ developer: 12_000, auditor: 4_000, debugger: 4_000, planner: 3_000 });
 
 const MAX_OUTLINED_FILES = 12;
 const MAX_LISTED = 20;
@@ -147,7 +147,7 @@ function candidatePaths(index, scope) {
     .sort((left, right) => right.dependents - left.dependents || left.path.localeCompare(right.path));
 }
 
-async function plannerSections(root, item, _run, index, scope, initiativeId) {
+async function plannerSections(root, item, run, index, scope, initiativeId) {
   const found = initiativeId ? await readInitiativeTree(root, initiativeId).catch(() => null) : null;
   const placement = found ? locateUnitInTree(found.tree, item.id) : null;
   const open = (await listWorkItems(root)).filter((entry) => entry.status !== "DONE" && entry.id !== item.id);
@@ -162,15 +162,24 @@ async function plannerSections(root, item, _run, index, scope, initiativeId) {
   const related = open.filter((entry) => siblings.has(entry.id) || (item.depends_on ?? []).includes(entry.id) || (entry.depends_on ?? []).includes(item.id))
     .map((entry) => ({ id: entry.id, status: entry.status, goal: entry.goal }));
   const candidates = candidatePaths(index, scope);
-  const sections = { position: placement ? { initiative: initiativeId, phase: placement.phase, block: placement.block } : null,
-    depends_on: item.depends_on ?? [], related_units: related.slice(0, MAX_LISTED),
-    ...(candidates ? { candidate_paths: candidates.slice(0, MAX_LISTED) } : {}) };
-  return { sections, drop: ["candidate_paths", "related_units"], how: { candidate_paths: "nilo related PATH", related_units: "nilo work:list" } };
-}
-
-async function architectSections(root, item, run, index, scope) {
+  // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set
+  // con el stack, los contratos externos y quién usa lo que la unit toca.
   const explored = await exploreProject(root).catch(() => null);
   const contracts = await validateExternalContractsForUnit({ project: root, unit: run?.unit ?? item.code_unit ?? {} }).catch((error) => [{ error: error.message }]);
+  const sections = { position: placement ? { initiative: initiativeId, phase: placement.phase, block: placement.block } : null,
+    depends_on: item.depends_on ?? [], related_units: related.slice(0, MAX_LISTED),
+    stack: explored?.stack ?? null,
+    ...(explored?.gaps?.length ? { gaps: explored.gaps.slice(0, MAX_LISTED) } : {}),
+    external_contracts: contracts.map((contract) => contract.error ? contract
+      : { contract_id: contract.contract_id, service_id: contract.service_id, aspects: Object.keys(contract.limits ?? {}) }),
+    affected_modules: affectedModules(index, scope),
+    ...(candidates ? { candidate_paths: candidates.slice(0, MAX_LISTED) } : {}) };
+  return { sections, drop: ["gaps", "candidate_paths", "affected_modules", "related_units"],
+    how: { gaps: "nilo project:explore", candidate_paths: "nilo related PATH", affected_modules: "nilo related PATH", related_units: "nilo work:list" } };
+}
+
+/** Los módulos que toca el write-set, con cuántos ficheros y qué otros módulos los importan. */
+function affectedModules(index, scope) {
   const modules = new Map();
   if (index) {
     const graph = projectGraph(index);
@@ -185,17 +194,10 @@ async function architectSections(root, item, run, index, scope) {
       modules.set(module, entry);
     }
   }
-  const sections = {
-    stack: explored?.stack ?? null,
-    ...(explored?.gaps?.length ? { gaps: explored.gaps.slice(0, MAX_LISTED) } : {}),
-    external_contracts: contracts.map((contract) => contract.error ? contract
-      : { contract_id: contract.contract_id, service_id: contract.service_id, aspects: Object.keys(contract.limits ?? {}) }),
-    affected_modules: [...modules.values()].map((entry) => ({ module: entry.module, files: entry.files, used_by: [...entry.importers_outside].sort() })),
-  };
-  return { sections, drop: ["gaps", "affected_modules"], how: { gaps: "nilo project:explore", affected_modules: "nilo related PATH" } };
+  return [...modules.values()].map((entry) => ({ module: entry.module, files: entry.files, used_by: [...entry.importers_outside].sort() }));
 }
 
-const BUILDERS = { developer: developerSections, auditor: auditorSections, debugger: debuggerSections, planner: plannerSections, architect: architectSections };
+const BUILDERS = { developer: developerSections, auditor: auditorSections, debugger: debuggerSections, planner: plannerSections };
 
 /**
  * Lo que el brief ocupa en la ventana de quien lo lee. El `context` del de
@@ -210,7 +212,7 @@ const size = ({ context: _context, ...value }) => Buffer.byteLength(JSON.stringi
  * una queda declarada con el comando que la trae entera.
  */
 export async function roleBrief({ project = ".", role, id, budget } = {}) {
-  if (!BRIEF_ROLES.includes(role)) throw new Error(`--role debe ser ${BRIEF_ROLES.join(", ")}`);
+  if (!BRIEF_ROLES.includes(role)) throw retiredRoleError(role) ?? new Error(`--role debe ser ${BRIEF_ROLES.join(", ")}`);
   if (typeof id !== "string" || !id) throw new Error("brief requiere --id UNIT");
   const root = await resolveProject(project);
   const { item, initiative_id: initiativeId } = await getWorkItem(root, id);

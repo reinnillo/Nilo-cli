@@ -5,7 +5,7 @@ import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, asser
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
-import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
+import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { archivedUnitLocations, assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, unitFileName, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
 import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
@@ -201,7 +201,7 @@ export function validateWorkItem(value) {
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");
   normalizeRelations(item.relations ?? []);
-  if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
+  if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw retiredRoleError(item.assigned_role) ?? new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
   const dependencies = item.depends_on ?? [];
   if (!Array.isArray(dependencies)) throw new Error("work-item.depends_on debe ser una lista");
   for (const dependency of dependencies) assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
@@ -211,7 +211,7 @@ export function validateWorkItem(value) {
 
   // `human_gate`, `awaiting_owner` y `owner_decisions` son de 7.x: upgrade los
   // convierte en las units abiertas (M1) y nadie los lee, así que no se validan.
-  // Decisiones de rol (F1, 8.0.0): las registra el planner o el architect delegado.
+  // Decisiones de rol (F1, 8.0.0): las registra el planner delegado (antes de 9.0.0, también el architect).
   if (item.decisions !== undefined && !(Array.isArray(item.decisions) && item.decisions.every((entry) => entry && typeof entry === "object"
     && typeof entry.role === "string" && typeof entry.agent_id === "string" && typeof entry.decision === "string"
     && Number.isFinite(Date.parse(entry.decided_at))))) {
@@ -257,7 +257,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
 /**
  * Crea la unit: valida, ubica, numera y escribe. No comprueba autoridad: la
  * comprueba quien la pide —`work:add` con la del planner, el flujo flash con la
- * verificación del architect (X1, 8.0.0)—, y la creación es una sola.
+ * verificación del planner (X1, 8.0.0)—, y la creación es una sola.
  */
 export async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,

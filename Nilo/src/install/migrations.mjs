@@ -7,7 +7,7 @@ import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } fr
 import { renderRolePrompt, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { PRODUCT_NAME, VERSION } from "#core/version";
-import { ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
+import { GENERATED_PROFILE_MARKER, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { unitFileName, unitLocations } from "#work/unit-storage";
@@ -28,15 +28,19 @@ function normalized(path) { return path.replaceAll("\\", "/"); }
  * que fusionar dos roles habría dejado su prompt y sus profiles en disco y en el
  * manifest: `roles:doctor` los leería como ids sobrantes y el proyecto quedaría
  * en INVALID después de un upgrade correcto.
+ *
+ * El perfil de subagente que generó `agents:profiles:sync` para el rol también
+ * sale: publicaría un subagente que ya no se puede delegar. Sin la marca de
+ * generado, el fichero es del propietario y se queda.
  */
 async function retiredRoleFiles(root) {
   const retirements = [];
   for (const role of RETIRED_ROLE_IDS) {
-    const paths = [`.Nilo/prompts/${role}.md`];
-    for (const relative_path of paths) {
-      const path = join(root, relative_path);
-      if (await exists(path)) retirements.push({ label: "project", root, relative_path, path });
-    }
+    const prompt = `.Nilo/prompts/${role}.md`;
+    if (await exists(join(root, prompt))) retirements.push({ label: "project", root, relative_path: prompt, path: join(root, prompt) });
+    const profile = `.claude/agents/nilo-${role}.md`;
+    const generated = await readFile(join(root, profile), "utf8").then((content) => content.includes(GENERATED_PROFILE_MARKER), () => false);
+    if (generated) retirements.push({ label: "project", root, relative_path: profile, path: join(root, profile) });
   }
   return retirements;
 }

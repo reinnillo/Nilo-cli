@@ -34,8 +34,7 @@ const BUDGETS = Object.freeze({
   "role:auditor": { max: 4_500, reason: "adaptador + auditor.md instalado tras X2: 4279 (16459 al abrir 5.13.0)" },
   "role:developer": { max: 6_700, reason: "adaptador + developer.md instalado tras X2: 6423 (13027 al abrir 5.13.0)" },
   "role:debugger": { max: 5_900, reason: "adaptador + debugger.md instalado tras X2: 5679 (12283 al abrir 5.13.0)" },
-  "role:planner": { max: 7_700, reason: "adaptador + planner.md instalado tras X2: 7427 (14031 al abrir 5.13.0)" },
-  "role:architect": { max: 5_300, reason: "adaptador + architect.md instalado tras X2: 5116 (11720 al abrir 5.13.0)" },
+  "role:planner": { max: 8_100, reason: "adaptador + planner.md instalado tras X2: 7427 (14031 al abrir 5.13.0); 7815 en 9.0.0 al absorber al architect, cuyo techo de 5300 sale (P1)" },
   "role:security-adversary": { max: 4_800, reason: "adaptador + security-adversary.md instalado tras X2: 4578 (11182 al abrir 5.13.0)" },
   "role:product-designer": { max: 3_900, reason: "adaptador + product-designer.md instalado tras X2: 3705 (10309 al abrir 5.13.0)" },
   "role:skill-curator": { max: 4_200, reason: "adaptador + skill-curator.md instalado tras X2: 4059 (10663 al abrir 5.13.0)" },
@@ -47,8 +46,7 @@ const BUDGETS = Object.freeze({
   // El brief de cada rol en su momento del ciclo, con el índice construido (X4).
   "brief:developer": { max: 2_000, reason: "prompt de la ronda más esquemas de símbolos: 1613 medidos en 5.13.0" },
   "brief:auditor": { max: 700, reason: "candidato, checks, aceptación y pruebas relacionadas: 410 medidos en 5.13.0" },
-  "brief:planner": { max: 700, reason: "posición, units relacionadas y rutas candidatas: 438 medidos en 5.13.0" },
-  "brief:architect": { max: 1_100, reason: "stack, contratos externos y módulos afectados: 817 medidos en 5.13.0" },
+  "brief:planner": { max: 1_300, reason: "posición, units relacionadas y rutas candidatas: 438 medidos en 5.13.0; 1105 en 9.0.0 con el stack, los contratos externos y los módulos afectados del brief del architect, cuyo techo de 1100 sale (P1)" },
   "code:run:show:compact": { max: 600, reason: "X3 exige bajar al menos un 70%; una ronda entregada mide 350 compacta" },
 });
 
@@ -103,7 +101,6 @@ async function medir(root) {
   await buildProjectIndex({ project: root });
   const brief = async (role) => (await roleBrief({ project: root, role, id: UNIT })).budget.bytes;
   measured["brief:planner"] = await brief("planner");
-  measured["brief:architect"] = await brief("architect");
   const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dev-budget", role: "developer", ttlSeconds: 900 });
   await startCodeRun({ project: root, workItemId: UNIT });
   measured["brief:developer"] = await brief("developer");

@@ -1756,7 +1756,7 @@ test("cada clase alcanza sólo su estado permitido y no consume ronda cuando no 
     { clase: "LOCAL_IMPLEMENTATION", estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
     { clase: "SPEC_MISMATCH", estado: "DEVELOPING", ronda: 2, accion: "retry", ruta: "developer", consume: true },
     { clase: "AMBIGUOUS_REQUIREMENT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "planner-decision", gate: "role-decision" },
-    { clase: "ARCHITECTURAL_CONFLICT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "architect-decision", gate: "role-decision" },
+    { clase: "ARCHITECTURAL_CONFLICT", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "architecture-decision", gate: "role-decision" },
     { clase: "CROSS_MODULE_REGRESSION", estado: "ESCALATED", ronda: 1, accion: "escalate", ruta: "scope-decision", gate: "role-decision" },
   ];
   for (const caso of casos) {
@@ -1805,8 +1805,9 @@ test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; ago
   assert.equal((await openDebuggingTask({ project: repetido.root, id })).state, "DEBUGGING");
 });
 
-// F1 (8.0.0): la decisión que exige una escalación es del rol dueño —planner o
-// architect—, delegada y registrada por él; nunca espera al propietario.
+// F1 (8.0.0): la decisión que exige una escalación es del rol dueño —el planner,
+// desde 9.0.0 también la de arquitectura—, delegada y registrada por él; nunca
+// espera al propietario.
 test("una escalacion que exige decision no se abre al debugger hasta que el rol dueño la registra", async (t) => {
   const data = await fixture("recuperacion-decision"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
@@ -1832,8 +1833,6 @@ test("una escalacion que exige decision no se abre al debugger hasta que el rol 
   assert.match(paso.command, new RegExp(`^nilo decision:record --id ${id} --role planner --agent-id plan-1 --delegation-id decide-planner --decision TEXT$`));
   await assert.rejects(recordRoleDecision({ project: data.root, id, role: "planner", agentId: "otro", delegationId: "decide-planner",
     decision: "Una decisión de quien no tiene la delegación" }), /ROLE-DECISION-DELEGATION-MISMATCH/);
-  await assert.rejects(recordRoleDecision({ project: data.root, id, role: "architect", agentId: "plan-1", delegationId: "decide-planner",
-    decision: "Un rol distinto del delegado no decide" }), /ROLE-DECISION-DELEGATION-MISMATCH/);
   await recordRoleDecision({ project: data.root, id, role: "planner", agentId: "plan-1", delegationId: "decide-planner",
     decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
   paso = (await nextAction({ project: data.root })).next;
@@ -1845,8 +1844,9 @@ test("una escalacion que exige decision no se abre al debugger hasta que el rol 
 });
 
 test("una escalacion persistida antes de 8.0.0 se lee con el rol que hoy la decide", () => {
-  for (const [route, role] of [["planner-or-owner-decision", "planner"], ["architect-decision", "architect"], ["scope-decision", "planner"]]) {
-    assert.deepEqual(decisionPolicy({ gate: "owner-decision", route }), { route: route === "planner-or-owner-decision" ? "planner-decision" : route, role });
+  const today = { "planner-or-owner-decision": "planner-decision", "architect-decision": "architecture-decision" };
+  for (const route of ["planner-or-owner-decision", "architect-decision", "scope-decision"]) {
+    assert.deepEqual(decisionPolicy({ gate: "owner-decision", route }), { route: today[route] ?? route, role: "planner" });
   }
   assert.equal(decisionPolicy({ gate: "configuration", route: "configuration" }), null);
   assert.equal(decisionPolicy({ gate: null, route: "debugger" }), null);
@@ -2037,7 +2037,7 @@ test("next lleva ruta, clase del ultimo fallo y hacia donde la lleva la politica
   assert.deepEqual((await nextAction({ project: data.root })).active.code_run, { state: "DEVELOPING", round: 1, max_rounds: 3, route: "control", failure_class: null, recovery: null });
   await fallaConClase(data, inicial.unit_id, "ARCHITECTURAL_CONFLICT");
   const code = (await nextAction({ project: data.root })).active.code_run;
-  assert.deepEqual([code.state, code.failure_class, code.recovery], ["ESCALATED", "ARCHITECTURAL_CONFLICT", "architect-decision"]);
+  assert.deepEqual([code.state, code.failure_class, code.recovery], ["ESCALATED", "ARCHITECTURAL_CONFLICT", "architecture-decision"]);
 });
 
 test("los agregados por release cuentan distribucion, fallos, reintentos, escalaciones y bloqueos", async (t) => {

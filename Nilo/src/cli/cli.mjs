@@ -268,9 +268,9 @@ Uso:
     Registra lo que respondio el propietario. FILE es el objeto answers que devuelve la herramienta (clave =
     pregunta), o {"answers": {...}, "annotations": {...}}; una pregunta que no esta pendiente invalida el
     fichero entero. Una respuesta que no es una opcion se guarda como texto propio.
-  nilo decision:record --id ID --role planner|architect --agent-id ID --delegation-id UUID --decision TEXT [--project PATH]
-    El rol delegado registra su decision sobre una escalacion: requisito ambiguo o alcance (planner),
-    conflicto de arquitectura (architect). Su autoridad es la delegacion abierta del orchestrator sobre esa
+  nilo decision:record --id ID --role planner --agent-id ID --delegation-id UUID --decision TEXT [--project PATH]
+    El planner delegado registra su decision sobre una escalacion: requisito ambiguo, alcance o conflicto de
+    arquitectura. Su autoridad es la delegacion abierta del orchestrator sobre esa
     unit. Con ella, code:run:debug:open admite la escalacion; en las de contrato, el planner la aplica antes
     con work:amend. Sobre un run FAILED, la del planner que mantiene el contrato reabre el ciclo
     (code:run:start). No se le pregunta al propietario.
@@ -424,7 +424,7 @@ Uso:
   nilo code:run:show --id ID [--project PATH]
   nilo flash:start --request TEXT [--requested-by NAME] [--project PATH]
     Modo flash: una urgencia del propietario que no puede esperar al flujo normal. Abre FLASH-NNN; la peticion
-    autoriza desplegar sin commit ni push, y la revision posterior (architect, auditor, commit) es obligatoria.
+    autoriza desplegar sin commit ni push, y la revision posterior (planner, auditor, commit) es obligatoria.
     Todo queda en .Nilo/work/flash/FLASH-NNN.md para retomarlo con el flujo normal.
   nilo flash:brief --id FLASH-NNN --agent-id ID --instruction TEXT --path PATH --test COMMAND --deploy COMMAND [--project PATH]
     La investigacion hecha indicacion para el developer: que codear, en que rutas (--path, repetible), la
@@ -436,7 +436,7 @@ Uso:
     El orchestrator ejecuta el comando de despliegue del brief, sin commit ni push. Si el arbol cambio tras la
     prueba (FLASH-TREE-CHANGED) no despliega y vuelve a codearse.
   nilo flash:verify --id FLASH-NNN --agent-id ID --verdict OK|ISSUES --notes TEXT [--project PATH]
-    El architect verifica lo desplegado. Con OK crea la unit de revision (initiative revisiones-flash, asignada
+    El planner verifica lo desplegado. Con OK crea la unit de revision (initiative revisiones-flash, asignada
     al auditor) y el flash pasa a IN_REVIEW; con ISSUES abre otra ronda de codigo.
   nilo flash:audit --id FLASH-NNN --agent-id ID --verdict PASS|FAIL --notes TEXT [--project PATH]
     El auditor, que no codeo ninguna ronda, juzga el cambio. Con FAIL vuelve al developer y, tras redesplegar,
@@ -464,12 +464,12 @@ Uso:
     next lo nombra en guide cuando el estado lo pide. Sin TEMA, lista las guias.
   nilo code:run:brief --id ID [--budget BYTES] [--project PATH]
     Alias de brief --role developer.
-  nilo brief --role developer|auditor|debugger|planner|architect --id ID [--budget BYTES] [--project PATH]
+  nilo brief --role developer|auditor|debugger|planner --id ID [--budget BYTES] [--project PATH]
     Lo que ese rol necesita ahora de la unit, acotado a BYTES: developer, el prompt de la ronda y los esquemas
     de simbolos de lo que lee; auditor, el candidato, los checks, la aceptacion, las pruebas relacionadas y los
     direct_tests como no verificados; debugger, rondas fallidas, clase, hipotesis y rangos de linea; planner,
-    posicion en el arbol, units relacionadas y rutas candidatas con sus dependientes; architect, stack,
-    contratos externos y modulos afectados. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
+    posicion en el arbol, units relacionadas, rutas candidatas con sus dependientes, stack, contratos externos
+    y modulos afectados. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
   nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
     Corre acceptance.test_command en el runner de la auditoria, con el claim del developer y en su ronda
@@ -1307,7 +1307,7 @@ export async function runCli(args) {
         `EXPLORACION DEL PROYECTO — ${report.project}`,
         "",
         "Metodo: sólo lecturas de fichero. No se ejecuto ningun comando ni hubo red.",
-        "La interpretacion corresponde al rol architect; esto es observacion, no analisis.",
+        "La interpretacion corresponde al planner; esto es observacion, no analisis.",
         "",
         `Stack observado: ${JSON.stringify(report.stack)}`,
         `Ficheros de prueba: ${report.observed.test_files}. Workflows CI: ${report.observed.ci_workflows}.`,

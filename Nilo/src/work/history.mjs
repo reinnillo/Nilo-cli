@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, newRunId, updateWorkItem } from "#work/work-items";
 import { runtimeTiming } from "#runtime/telemetry";
-import { ROLE_IDS } from "#agents/roles";
+import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
 import { unitDirectory, unitFile } from "#work/unit-ref";
@@ -29,7 +29,7 @@ function destination(item, role, outcome, counters) {
     return requiresAudit(item) ? "AWAITING_AUDIT" : "DONE";
   }
   // Una propuesta, un plan o una skill no son un candidato: no hay nada que auditar.
-  if (role === "planner" || role === "architect" || role === "skill-curator") {
+  if (role === "planner" || role === "skill-curator") {
     if (outcome === "BLOCKED") return "BLOCKED";
     if (outcome !== "COMPLETED") throw new Error(`${role} solo puede devolver COMPLETED o BLOCKED`);
     return "DONE";
@@ -163,7 +163,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
   assertString(outcome, "outcome");
   assertString(runId, "run-id");
   assertString(agentId, "agent-id");
-  if (!ROLES.has(role)) throw new Error(`Rol desconocido: ${role}`);
+  if (!ROLES.has(role)) throw retiredRoleError(role) ?? new Error(`Rol desconocido: ${role}`);
   if (!OUTCOMES.has(outcome)) throw new Error(`Outcome desconocido: ${outcome}`);
   if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw new Error("evidence debe ser una lista de textos");
   const root = await resolveProject(project);

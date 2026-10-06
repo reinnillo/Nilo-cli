@@ -17,12 +17,12 @@ import { CODE_UNIT } from "./support/code-cycle.mjs";
  * catálogo se aparta de ella, no si se aparta de sí mismo.
  */
 const TABLE = {
-  exploracion: { roles: ["architect", "planner", "skill-curator"], kind: "general", deliverable: "report" },
-  planeacion: { roles: ["architect", "planner", "skill-curator"], kind: "general", deliverable: "report" },
-  diseno: { roles: ["product-designer", "architect"], kind: "general", deliverable: "report" },
+  exploracion: { roles: ["planner", "skill-curator"], kind: "general", deliverable: "report" },
+  planeacion: { roles: ["planner", "skill-curator"], kind: "general", deliverable: "report" },
+  diseno: { roles: ["product-designer", "planner"], kind: "general", deliverable: "report" },
   desarrollo: { roles: ["developer"], kind: "code", deliverable: "code" },
   verificacion: { roles: ["auditor", "security-adversary", "debugger"], kind: "general", deliverable: "report" },
-  entrega: { roles: ["planner", "architect"], kind: "general", deliverable: "report" },
+  entrega: { roles: ["planner"], kind: "general", deliverable: "report" },
 };
 
 const INITIATIVE = "tipos-de-fase";
@@ -86,7 +86,7 @@ test("una unit kind=code en una fase de diseño falla y el error nombra la fase 
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
 
-  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseñar el contrato", "architect"), ...newPhase("diseno") });
+  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("diseñar el contrato", "product-designer"), ...newPhase("diseno") });
   // Sin fase de desarrollo todavía: el error dice cómo abrirla.
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("implementar en diseño"), phase: "P-000", block: "B-000" }),
     /PHASE-KIND-MISMATCH: diseno no admite kind=code, el rol developer, deliverable=code|PHASE-KIND-MISMATCH: diseno no admite kind=code, el rol developer.*--phase-kind desarrollo/);
@@ -106,7 +106,7 @@ test("una unit general sin rol no entra en una fase tipada y una fase nueva sin 
   t.after(() => rm(parent, { recursive: true, force: true }));
 
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("sin rol", null), ...newPhase("planeacion") }),
-    /PHASE-KIND-MISMATCH: planeacion no admite una unit sin rol asignado \(declara uno de architect, planner, skill-curator\)/);
+    /PHASE-KIND-MISMATCH: planeacion no admite una unit sin rol asignado \(declara uno de planner, skill-curator\)/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("fase sin tipo", "planner"), ...newPhase(undefined) }),
     /UNIT-PLACEMENT-DECLARATION: la fase nueva «Fase de undefined» no declara su tipo \(--phase-kind exploracion\|planeacion\|diseno/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("tipo desconocido", "planner"), ...newPhase("investigacion") }),
@@ -129,7 +129,7 @@ test("work:add --from exige el tipo de una fase nueva y que admita la unit, con 
   assert.ok(missing.errors.some((entry) => entry.field === "placement.phase.kind" && /declara su tipo/.test(entry.problem)), JSON.stringify(missing.errors));
   const mismatch = await reviewWorkAddSpec({ project: root, spec: spec({ title: "Análisis", kind: "planeacion" }) });
   assert.ok(mismatch.errors.some((entry) => entry.field === "placement.phase.kind" && /PHASE-KIND-MISMATCH: planeacion no admite el rol developer/.test(entry.problem)), JSON.stringify(mismatch.errors));
-  const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec(undefined), assigned_role: "architect", placement: { initiative: INITIATIVE,
+  const flat = await reviewWorkAddSpec({ project: root, spec: { ...spec(undefined), assigned_role: "product-designer", placement: { initiative: INITIATIVE,
     phase_title: "Diseño", phase_kind: "diseno", phase_deliverable: "El contrato decidido", phase_exit_criteria: "El contrato está aprobado",
     block_title: "Bloque", block_scope: ["docs/**"] } } });
   assert.deepEqual(flat.errors, []);

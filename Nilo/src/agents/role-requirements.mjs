@@ -138,8 +138,8 @@ export async function verifyRequiredRoles(root, id, item) {
   const history = await readHistory(root, id);
   const run = await readUnitCodeRun(root, id);
   const required = requiredRoleStatus(item, history, run);
-  // Solo `REQUIRED` bloquea. `CONDITIONAL` es la salida de las units de `planner`
-  // y `architect`: entregan una propuesta, no un candidato, y no hay nada que auditar.
+  // Solo `REQUIRED` bloquea. `CONDITIONAL` es la salida de las units del `planner`:
+  // entregan un plan o una propuesta, no un candidato, y no hay nada que auditar.
   const missing = required.filter((entry) => entry.status === "REQUIRED");
   return { ok: !missing.length, required, missing, produced_candidate: producedCandidate(history, run) };
 }

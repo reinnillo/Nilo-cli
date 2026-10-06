@@ -133,7 +133,7 @@ test("mientras se codea, el write-gate abre las rutas del flash aunque haya otro
     "desplegado, el flash ya no abre sus rutas");
 });
 
-// X4: tras el despliegue, el architect verifica, la unit de revisión va directa
+// X4: tras el despliegue, el planner verifica, la unit de revisión va directa
 // al auditor y sólo su PASS se commitea y pushea.
 async function desplegado(t, name) {
   const data = await enCodigo(t, name);
@@ -147,14 +147,14 @@ async function desplegado(t, name) {
   return { ...data, remote };
 }
 
-test("el architect verifica: con problemas vuelve al developer y, con OK, crea la unit de revisión del auditor", async (t) => {
+test("el planner verifica: con problemas vuelve al developer y, con OK, crea la unit de revisión del auditor", async (t) => {
   const { root, id } = await desplegado(t, "verifica");
   const problemas = await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "ISSUES", notes: "Falta Ceuta y Melilla, que tampoco llevan IVA peninsular" });
   assert.equal(problemas.status, "CODING");
   assert.deepEqual(problemas.rounds.at(-1), { ...problemas.rounds.at(-1), n: 2, return_to: "deploy" });
   await codear(root, "export const precio = (n, region) => n * ([\"CN\", \"CE\", \"ML\"].includes(region) ? 1.07 : 1.21);\n");
   await deliverFlash({ project: root, id, agentId: "dev-1", summary: "Añade Ceuta y Melilla" });
-  assert.equal((await deployFlash({ project: root, id, agentId: "orq-1", apply: true })).status, "DEPLOYED", "tras el architect, vuelve al architect");
+  assert.equal((await deployFlash({ project: root, id, agentId: "orq-1", apply: true })).status, "DEPLOYED", "tras el planner, vuelve al planner");
 
   const ok = await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien en las tres regiones" });
   assert.equal(ok.status, "IN_REVIEW");

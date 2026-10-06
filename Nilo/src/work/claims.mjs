@@ -10,7 +10,7 @@ import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
-import { ROLE_IDS } from "#agents/roles";
+import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
 import { blockOf, readBlock } from "#work/blocks";
 import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
@@ -91,7 +91,7 @@ async function allowedRole(root, item, role, owner) {
 function assertClaimRequest({ owner, role, ttlSeconds }) {
   assertString(owner, "owner");
   assertString(role, "role");
-  if (!KNOWN_ROLES.has(role)) throw new Error(`Rol desconocido: ${role}`);
+  if (!KNOWN_ROLES.has(role)) throw retiredRoleError(role) ?? new Error(`Rol desconocido: ${role}`);
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
 }
 

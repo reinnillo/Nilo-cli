@@ -334,7 +334,7 @@ export async function projectToolchain(root, { hostNode = process.versions.node 
 export function runnerDockerfile(toolchain) {
   if (!toolchain.node && !toolchain.python) {
     throw new Error("TOOLCHAIN-UNKNOWN: Nilo no reconoce la toolchain del proyecto (ni package.json, ni .nvmrc, ni pyproject.toml/requirements.txt); "
-      + "el architect decide la imagen y se registra con nilo quality:runner:configure --image REFERENCIA --apply");
+      + "el planner decide la imagen y se registra con nilo quality:runner:configure --image REFERENCIA --apply");
   }
   const base = toolchain.node ? `node:${toolchain.node.major}-bookworm-slim` : `python:${toolchain.python.version}-slim`;
   const packages = ["git", "ca-certificates", ...(toolchain.node && toolchain.python ? ["python3", "python3-pip", "python3-venv"] : [])];
@@ -360,7 +360,7 @@ const projectSlug = (root) => basename(root).toLowerCase().replace(/[^a-z0-9]+/g
  * gestor) o una imagen borrada, sí. Sustituye a `quality:runner:repair`.
  */
 /**
- * Las imágenes por ámbito (#54) las registra el architect, no Nilo: si una
+ * Las imágenes por ámbito (#54) las registra el planner, no Nilo: si una
  * pineada desapareció del host se vuelve a descargar la misma referencia
  * (lo que hacía `quality:runner:repair`); una que no se puede descargar se dice.
  */

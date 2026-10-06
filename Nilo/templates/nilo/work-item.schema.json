@@ -32,7 +32,7 @@
         }
       }
     },
-    "assigned_role": { "type": ["string", "null"], "enum": [null, "architect", "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator"] },
+    "assigned_role": { "type": ["string", "null"], "enum": [null, "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator"] },
     "risk_corrections": {
       "type": "array",
       "description": "Historial inmutable de correcciones del riesgo declarado. Conserva el valor anterior para que el registro no afirme que la unit siempre estuvo a su nivel actual.",
@@ -133,7 +133,7 @@
     },
     "owner_decisions": { "type": "array", "items": { "type": "object" }, "description": "Heredado de 7.x y de sólo lectura: nadie lo lee ni lo escribe desde 8.0.0; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
     "decisions": { "type": "array", "items": { "type": "object", "required": ["role", "agent_id", "decision", "decided_at"],
-      "properties": { "role": { "enum": ["planner", "architect", "owner"], "description": "owner sólo en las decisiones que upgrade trajo de 7.x" },
+      "properties": { "role": { "enum": ["planner", "architect", "owner"], "description": "owner sólo en las decisiones que upgrade trajo de 7.x; architect, en las anteriores a 9.0.0, cuando aún era un rol" },
         "agent_id": { "type": "string" }, "delegation_id": { "type": "string" }, "decision": { "type": "string", "minLength": 12 },
         "migrated_from": { "const": "owner_decisions" },
         "decided_at": { "type": "string", "format": "date-time" } } } },

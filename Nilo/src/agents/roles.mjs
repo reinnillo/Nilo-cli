@@ -3,14 +3,10 @@ export const ROLE_CATALOG = Object.freeze({
     [".Nilo/runtime/agents/**", ".Nilo/work/queue/**", ".Nilo/sessions/**"],
     ["product implementation", "fake delegation", "self-audit"],
     "Inicia sesiones, coordina especialistas y aplica gates; no implementa producto."),
-  architect: role("discovery", "proposal-only", true,
-    [".Nilo/docs/**", ".Nilo/knowledge/**"],
-    ["product implementation", "unit creation", "self-approval", "unapproved stack decision"],
-    "Investiga y propone función, arquitectura y stack como decisión aprobable; no implementa ni crea units."),
   planner: role("planning", "planning-and-status-only", true,
-    [".Nilo/work/queue/**", ".Nilo/docs/**", ".Nilo/CURRENT.json", ".Nilo/HANDOFF.md"],
-    ["product implementation", "self-approval", "scope expansion", "acceptance invention", "silent reprioritization"],
-    "Convierte decisiones aprobadas en units, dependencias, riesgos, write-sets y aceptación verificable, y mantiene plan y estado."),
+    [".Nilo/work/queue/**", ".Nilo/docs/**", ".Nilo/knowledge/**", ".Nilo/CURRENT.json", ".Nilo/HANDOFF.md"],
+    ["product implementation", "self-approval", "scope expansion", "acceptance invention", "silent reprioritization", "unapproved stack decision"],
+    "Investiga el código, las alternativas técnicas y los contratos externos, y convierte las decisiones en units, dependencias, riesgos, write-sets investigados y aceptación verificable; mantiene plan y estado."),
   "product-designer": role("specialist", "design-contract-only", true,
     [".Nilo/docs/**", ".Nilo/runtime/evidence/**"], ["product implementation", "self-audit", "commit", "push"],
     "Especifica UI/UX y entrega un contrato verificable al developer."),
@@ -51,9 +47,30 @@ export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
  * Se conservan aquí porque el historial es inmutable: hay delegaciones y eventos
  * ya escritos con esos roles y `agentRuntimeDoctor` los leería como desconocidos.
  * Se aceptan al leer evidencia pasada; nunca para una delegación nueva.
+ *
+ * `architect` se funde en `planner` en 9.0.0 (P1): investigaba sin fijar el
+ * alcance, y el planner fijaba el write-set sin estar obligado a investigar.
  */
-export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer"]);
-export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner", "harness-maintainer": "developer" });
+export const RETIRED_ROLE_IDS = Object.freeze(["frontend-developer", "plan-maintainer", "harness-maintainer", "architect"]);
+export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "developer", "plan-maintainer": "planner", "harness-maintainer": "developer",
+  architect: "planner" });
+
+/**
+ * Marca de los perfiles de subagente que escribe `agents:profiles:sync`
+ * (`.claude/agents/nilo-<rol>.md`). Con ella `upgrade` distingue el perfil que
+ * generó Nilo para un rol retirado, que retira, del que escribió el propietario.
+ */
+export const GENERATED_PROFILE_MARKER = "<!-- Generado por `nilo agents:profiles:sync`; fuente de verdad: .Nilo. No editar. -->";
+
+/**
+ * El rechazo de un rol retirado, o null si no lo es. Única redacción para toda
+ * entrada que recibe un rol (delegación, claim, historial, decisión, brief,
+ * `assigned_role`): cada una decía algo distinto y ninguna a quién va el trabajo.
+ */
+export function retiredRoleError(role) {
+  if (!Object.hasOwn(RETIRED_ROLE_REPLACEMENT, role)) return null;
+  return new Error(`ROLE-RETIRED: ${role} es un rol retirado; su trabajo es del ${RETIRED_ROLE_REPLACEMENT[role]}`);
+}
 
 /**
  * `harness-maintainer` se retira en 2.1.9. Restringirlo al repositorio del
@@ -71,7 +88,7 @@ export const ASSIGNABLE_ROLE_IDS = Object.freeze(ROLE_IDS.filter((id) => id !== 
 export const DELEGATE_ROLE_IDS = ASSIGNABLE_ROLE_IDS;
 
 /** Roles con brief propio (`nilo brief`): lo que cada uno necesita en su momento del ciclo. */
-export const BRIEF_ROLES = Object.freeze(["developer", "auditor", "debugger", "planner", "architect"]);
+export const BRIEF_ROLES = Object.freeze(["developer", "auditor", "debugger", "planner"]);
 export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
 
 /**
@@ -83,8 +100,8 @@ export const PROVIDER_IDS = Object.freeze(["claude", "codex"]);
  * reexpresa aquí: la exigencia del rol es el *tier* de razonamiento, y cada
  * proveedor declara qué modelo suyo sirve ese tier.
  *
- * Dos tablas, no una matriz de 9x2: el rol declara su tier una sola vez y
- * añadir un proveedor es añadir cuatro filas, no repetir los nueve roles.
+ * Dos tablas, no una matriz rol x proveedor: el rol declara su tier una sola
+ * vez y añadir un proveedor es añadir cuatro filas, no repetir todos los roles.
  */
 export const ROLE_REASONING_TIER = Object.freeze({
   developer: "execution",
@@ -93,7 +110,6 @@ export const ROLE_REASONING_TIER = Object.freeze({
   debugger: "control",
   "skill-curator": "control",
   planner: "research",
-  architect: "research",
   "product-designer": "deep-research",
   "security-adversary": "deep-research",
 });

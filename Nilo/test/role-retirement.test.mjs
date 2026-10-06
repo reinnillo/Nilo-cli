@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { applyUpgrade } from "#install/migrations";
+import { createDelegation, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
+import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS } from "#agents/roles";
+import { roleBrief } from "#agents/briefs";
+import { claimWorkItem } from "#work/claims";
+import { recordHistory } from "#work/history";
+import { recordRoleDecision } from "#work/role-decision";
+import { getWorkItem } from "#work/work-items";
+import { unitLocations } from "#work/unit-storage";
+import { decisionPolicy, recoveryFor } from "#execution/failure-taxonomy";
+import { PHASE_KINDS } from "#work/phase-kinds";
+import { exists } from "#core/paths";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
+
+// P1 (9.0.0): el architect se funde en el planner. La invariante es la de todo
+// rol retirado: ninguna entrada que recibe un rol lo acepta para trabajo nuevo,
+// y todas dicen a quién va ese trabajo; la evidencia pasada se sigue leyendo y
+// `upgrade` deja el proyecto sin rastro operativo del rol.
+
+async function fixture(name) {
+  const root = await mkdtemp(join(tmpdir(), `nilo-role-retirement-${name}-`));
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Role retirement", docsProfile: "minimal" }));
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-R", goal: "Unit para probar los roles retirados", risk: "medium",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["npm test"] });
+  return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
+}
+
+const retired = (role) => new RegExp(`ROLE-RETIRED: ${role} .*${RETIRED_ROLE_REPLACEMENT[role]}`);
+
+test("el architect es un rol retirado, sucedido por el planner, y no queda en el catálogo ni en las fases", () => {
+  assert.equal(ROLE_IDS.includes("architect"), false);
+  assert.ok(RETIRED_ROLE_IDS.includes("architect"));
+  assert.equal(RETIRED_ROLE_REPLACEMENT.architect, "planner");
+  for (const [kind, { roles }] of Object.entries(PHASE_KINDS)) assert.equal(roles.includes("architect"), false, kind);
+});
+
+test("toda entrada que recibe un rol rechaza cada rol retirado y nombra a su sucesor", async (t) => {
+  const data = await fixture("entradas"); t.after(data.cleanup);
+  const session = await startAgentSession({ project: data.root, provider: "claude", supportsSubagents: true });
+  for (const role of RETIRED_ROLE_IDS) {
+    await assert.rejects(createDelegation({ project: data.root, sessionId: session.session_id, id: "UNIT-R", role, agentId: "a1",
+      objective: "trabajo de un rol que ya no existe", skillDecision: { mode: "none", reason: "sin skill para este cambio" } }), retired(role), `delegation:add ${role}`);
+    await assert.rejects(claimWorkItem({ project: data.root, id: "UNIT-R", owner: "a1", role, ttlSeconds: 60 }), retired(role), `claim ${role}`);
+    await assert.rejects(recordHistory({ project: data.root, id: "UNIT-R", role, outcome: "COMPLETED", runId: `r-${role}`, agentId: "a1",
+      reason: "entrega", evidence: [] }), retired(role), `history:record ${role}`);
+    await assert.rejects(recordRoleDecision({ project: data.root, id: "UNIT-R", role, agentId: "a1", delegationId: "d1",
+      decision: "una decisión con motivo suficiente" }), retired(role), `decision:record ${role}`);
+    await assert.rejects(roleBrief({ project: data.root, role, id: "UNIT-R" }), retired(role), `brief ${role}`);
+    await assert.rejects(addAuthorizedWorkItem({ project: data.root, id: `UNIT-${role.toUpperCase()}`, goal: "Unit asignada a un rol retirado",
+      risk: "medium", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: role }), retired(role), `work:add ${role}`);
+    // En una fase tipada nueva, la fase la valida antes que el rol: también dice el sucesor.
+    await assert.rejects(addAuthorizedWorkItem({ project: data.root, initiativeId: "tipada", id: `UNIT-T-${role.toUpperCase()}`,
+      goal: "Unit de un rol retirado en una fase tipada", kind: "general", risk: "low", assignedRole: role,
+      readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"],
+      phaseTitle: "Diseño", phaseKind: "diseno", phaseDeliverable: "El diseño decidido", phaseExitCriteria: "Sus units en DONE",
+      blockTitle: "Bloque", blockScope: ["docs/**"] }), retired(role), `work:add ${role} en fase tipada`);
+  }
+});
+
+test("una escalación de arquitectura la decide el planner, también la persistida con la ruta del architect", () => {
+  const recovery = recoveryFor({ class: "ARCHITECTURAL_CONFLICT" }, { round: 1, maxRounds: 3 });
+  assert.equal(recovery.actor, "planner");
+  assert.deepEqual(decisionPolicy(recovery), { route: "architecture-decision", role: "planner" });
+  // Escrita por 8.x: se lee igual sin reescribir el run.
+  assert.deepEqual(decisionPolicy({ ...recovery, route: "architect-decision", actor: "architect" }), { route: "architecture-decision", role: "planner" });
+});
+
+test("upgrade reasigna al planner, quita el prompt y el perfil generado del architect y conserva el perfil ajeno", async (t) => {
+  const data = await fixture("upgrade"); t.after(data.cleanup);
+  const location = (await unitLocations(data.root)).get("UNIT-R");
+  const unitPath = join(data.root, ".Nilo", "work", location.relative_path);
+  await writeFile(unitPath, JSON.stringify({ ...JSON.parse(await readFile(unitPath, "utf8")), assigned_role: "architect" }, null, 2));
+  const prompt = join(data.root, ".Nilo", "prompts", "architect.md");
+  await writeFile(prompt, "# Architect\n");
+  const agents = join(data.root, ".claude", "agents");
+  await syncClaudeSubagentProfiles({ project: data.root });
+  const generated = join(agents, "nilo-architect.md");
+  // El perfil generado por una versión que todavía tenía el rol: misma marca.
+  await writeFile(generated, (await readFile(join(agents, "nilo-planner.md"), "utf8")).replaceAll("planner", "architect"));
+
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal((await getWorkItem(data.root, "UNIT-R")).item.assigned_role, "planner");
+  assert.equal(await exists(prompt), false, "el prompt del rol retirado sale");
+  assert.equal(await exists(generated), false, "el perfil que generó Nilo sale");
+  assert.equal((await roleMatrixDoctor(data.root)).ok, true);
+
+  // Uno con el mismo nombre y sin la marca de Nilo lo escribió el propietario: no se toca.
+  await mkdir(agents, { recursive: true });
+  await writeFile(generated, "---\nname: nilo-architect\n---\nMío.\n");
+  await applyUpgrade({ project: data.root, apply: true });
+  assert.equal(await readFile(generated, "utf8"), "---\nname: nilo-architect\n---\nMío.\n");
+});

@@ -80,7 +80,7 @@ test("la exploracion observa y propone, nunca decide", async (t) => {
   // El metodo se declara en el propio informe para que nadie lo lea como
   // analisis: el Harness es un CLI y no interpreta.
   assert.equal(report.method, "deterministic-file-reads-only");
-  assert.equal(report.interpretation, "architect");
+  assert.equal(report.interpretation, "planner");
   // Los hechos salen como propuesta: publicarlos exige knowledge:fact:publish
   // con aprobacion del propietario.
   const keys = report.proposed_facts.map((entry) => entry.key);

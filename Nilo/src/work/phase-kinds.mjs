@@ -1,4 +1,4 @@
-import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
+import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { isWholeProjectPattern } from "#execution/code-unit";
 import { scopedRelativePath } from "#core/paths";
 
@@ -28,15 +28,15 @@ import { scopedRelativePath } from "#core/paths";
  */
 export const PHASE_KINDS = Object.freeze({
   exploracion: phaseKind("entender un proyecto existente: stack, estructura, convenciones, pruebas y despliegue",
-    ["architect", "planner", "skill-curator"], ["general"], ["report"]),
+    ["planner", "skill-curator"], ["general"], ["report"]),
   planeacion: phaseKind("decidir arquitectura, lenguaje, framework, librerías, datos, integraciones y validaciones, "
-    + "y llevar al Human-Gate lo que es del propietario", ["architect", "planner", "skill-curator"], ["general"], ["report"]),
+    + "y llevar al Human-Gate lo que es del propietario", ["planner", "skill-curator"], ["general"], ["report"]),
   diseno: phaseKind("UI, UX, estilo visual, organización de las partes y recursos (imágenes, video)",
-    ["product-designer", "architect"], ["general"], ["report"]),
+    ["product-designer", "planner"], ["general"], ["report"]),
   desarrollo: phaseKind("construir el producto", ["developer"], ["code"], ["code"]),
   verificacion: phaseKind("validar lo integrado: e2e entre bloques, rendimiento y seguridad L5",
     ["auditor", "security-adversary", "debugger"], ["general"], ["report"]),
-  entrega: phaseKind("despliegue, documentación de usuario, notas y migración", ["planner", "architect"], ["general"], ["report"]),
+  entrega: phaseKind("despliegue, documentación de usuario, notas y migración", ["planner"], ["general"], ["report"]),
 });
 
 /** Tipos de fase que 9.0.0 renombró, con el que los sustituye: los migra `upgrade`. */
@@ -73,7 +73,7 @@ export function phaseKindMismatches(kind, unit) {
   const unitKind = unit?.kind ?? "general";
   if (!catalog.kinds.includes(unitKind)) mismatches.push(`kind=${unitKind}`);
   if (unit?.assigned_role === undefined || unit?.assigned_role === null) mismatches.push(`una unit sin rol asignado (declara uno de ${catalog.roles.join(", ")})`);
-  else if (!catalog.roles.includes(unit.assigned_role)) mismatches.push(`el rol ${unit.assigned_role}`);
+  else if (!catalog.roles.includes(unit.assigned_role)) mismatches.push(retiredRoleError(unit.assigned_role)?.message ?? `el rol ${unit.assigned_role}`);
   if (unit?.deliverable !== undefined && unit?.deliverable !== null && !catalog.deliverables.includes(unit.deliverable)) {
     mismatches.push(`deliverable=${unit.deliverable}`);
   }

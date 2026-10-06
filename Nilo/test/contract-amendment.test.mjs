@@ -219,7 +219,7 @@ for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-decision
 test("next: tras una decisión de arquitectura sigue la vía del debugger", async (t) => {
   const root = await fixture(t, "arquitectura");
   await escalarPorClase(root, "ARCHITECTURAL_CONFLICT");
-  await decidir(root, "architect");
+  await decidir(root, "planner");
   const step = (await nextAction({ project: root })).next;
   assert.doesNotMatch(step.command, /work:amend/);
   // N2 (9.0.0): abrir va antes de reclamar.

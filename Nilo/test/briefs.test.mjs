@@ -106,13 +106,11 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   assert.equal(planner.position.block.id, "B-000");
   assert.equal(planner.role_prompt, ".Nilo/prompts/planner.md", "el brief nombra el prompt del rol");
   assert.deepEqual(planner.candidate_paths.find((entry) => entry.path === "src/base.mjs"), { path: "src/base.mjs", dependents: 2 });
+  // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set con ello.
+  assert.ok(planner.stack);
+  assert.deepEqual(planner.external_contracts, []);
+  assert.deepEqual(planner.affected_modules.find((entry) => entry.module === "src"), { module: "src", files: 2, used_by: ["test"] }, "lo sensible no cuenta: no está en el índice");
   assertAcotado(planner);
-
-  const architect = await roleBrief({ project: data.root, role: "architect", id: UNIT });
-  assert.ok(architect.stack);
-  assert.deepEqual(architect.external_contracts, []);
-  assert.deepEqual(architect.affected_modules.find((entry) => entry.module === "src"), { module: "src", files: 2, used_by: ["test"] }, "lo sensible no cuenta: no está en el índice");
-  assertAcotado(architect);
 
   const actor = await actuar(data, "developer", "dev-brief");
   assert.equal(actor.delegation.brief_command, `nilo brief --role developer --id ${UNIT}`, "el subagente pide su propio contexto");
