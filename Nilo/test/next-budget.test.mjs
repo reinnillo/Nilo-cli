@@ -29,6 +29,7 @@ process.env.NILO_HOME = join(tmpdir(), `nilo-home-next-budget-${process.pid}`);
 const UNITS = 200;
 const PER_BLOCK = 4;
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+const CPU_USAGE = new URL("./support/cpu-usage.mjs", import.meta.url).href;
 const ref = (index) => `fixture/U-${String(index).padStart(3, "0")}`;
 const area = (index) => `src/area-${String(index).padStart(3, "0")}`;
 const agent = (index) => `dev-area-${String(index).padStart(3, "0")}`;
@@ -100,18 +101,29 @@ async function proyectoGrande(t) {
   return root;
 }
 
+/**
+ * Se compara el tiempo de CPU del proceso de `next`, no su reloj de pared:
+ * `node --test` corre los ficheros en paralelo, y dentro de `npm run check` el
+ * reloj de pared incluye la CPU de las demás pruebas. El defecto que esto guarda
+ * (buscar una unit leía todas) es trabajo de `next`, y su CPU lo mide.
+ */
 test(`S2: next sobre ${UNITS} units en paralelo responde dentro del presupuesto del hook`, async (t) => {
   const root = await proyectoGrande(t);
   const started = Date.now();
-  const stdout = await new Promise((resolve, reject) => {
-    execFile(process.execPath, [CLI, "next", "--project", root, "--compact"], { env: { ...process.env, NILO_AGENT: "1" }, maxBuffer: 16 * 1024 * 1024 },
-      (error, out) => (error ? reject(error) : resolve(out)));
+  const { stdout, stderr } = await new Promise((resolve, reject) => {
+    execFile(process.execPath, ["--import", CPU_USAGE, CLI, "next", "--project", root, "--compact"],
+      { env: { ...process.env, NILO_AGENT: "1" }, maxBuffer: 16 * 1024 * 1024 },
+      (error, out, err) => (error ? reject(error) : resolve({ stdout: out, stderr: err })));
   });
   const elapsed = Date.now() - started;
+  const cpu = Number(/NILO_CPU_MS=(\d+)/.exec(stderr)?.[1]);
   const payload = JSON.parse(stdout);
   // La fixture es la que se mide: todas en curso, cada una con su agente y su bloque.
   assert.equal(payload.in_flight.length, UNITS - 1, "las sembradas y la creada por la API están en curso; la otra creada espera en el lote");
   assert.ok(payload.in_flight.every((entry) => entry.agent && entry.block), "cada unit en curso con su agente y su bloque");
   assert.equal(payload.blocks.length, UNITS / PER_BLOCK);
-  assert.ok(elapsed < NEXT_TIME_BUDGET_MS, `next tardó ${elapsed} ms con ${UNITS} units en paralelo; el hook lo corta a los ${NEXT_TIME_BUDGET_MS} ms`);
+  assert.ok(Number.isFinite(cpu), `la precarga no informó el tiempo de CPU de next: ${stderr}`);
+  t.diagnostic(`next: ${cpu} ms de CPU, ${elapsed} ms de reloj`);
+  assert.ok(cpu < NEXT_TIME_BUDGET_MS,
+    `next usó ${cpu} ms de CPU (${elapsed} ms de reloj) con ${UNITS} units en paralelo; el hook lo corta a los ${NEXT_TIME_BUDGET_MS} ms`);
 });
