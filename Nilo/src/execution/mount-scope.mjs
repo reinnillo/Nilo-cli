@@ -1,6 +1,7 @@
 import { readdir, readlink, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readHarnessConfig } from "#install/install";
+import { projectIsolation } from "#execution/isolation";
 
 function staticPath(pattern) {
   if (typeof pattern !== "string" || !pattern.trim() || isAbsolute(pattern) || /\0/.test(pattern)) return null;
@@ -64,7 +65,9 @@ export function mountFlagFor(deficit) {
 }
 
 export async function externalMountDiagnostics(root, items) {
-  return mountScopeDeficits(root, await readHarnessConfig(root), items);
+  const config = await readHarnessConfig(root);
+  // En el host una ruta hermana no necesita mount: sólo el contenedor la oculta (H1, 9.0.0).
+  return projectIsolation(config) === "docker" ? mountScopeDeficits(root, config, items) : [];
 }
 
 /**
@@ -149,5 +152,6 @@ export async function dependencyLinkDeficits(root, config, items) {
 /** Todo lo que la unit necesita ver en el runner y no está montado: su superficie declarada y sus dependencias enlazadas. */
 export async function runnerVisibilityDiagnostics(root, items) {
   const config = await readHarnessConfig(root);
+  if (projectIsolation(config) !== "docker") return [];
   return [...mountScopeDeficits(root, config, items), ...await dependencyLinkDeficits(root, config, items)];
 }

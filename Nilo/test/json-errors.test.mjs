@@ -75,15 +75,19 @@ test("un conflicto de claim sale con código 4, en JSON y en texto", async (t) =
   assert.equal(JSON.parse(porEntorno.stderr).error.code, "CLAIM-CONFLICT");
 });
 
-// T3 (8.0.0): sin runner no hay a quién pedir permiso: es infraestructura que Nilo aprovisiona.
-test("RUNNER-PROVISION-REQUIRED sale como infraestructura, con el comando que lo arregla", async (t) => {
+// H1 (9.0.0): con Docker activo y sin runner no hay a quién pedir permiso: es infraestructura.
+test("ISOLATION-RUNNER-UNAVAILABLE sale como infraestructura, con el comando que lo arregla", async (t) => {
   const data = await fixture("autoridad"); t.after(data.cleanup);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.isolation = "docker";
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-ERR", owner: "dev", role: "developer", ttlSeconds: 300 });
   const error = await authorizeOperation({ root: data.root, workItemId: "UNIT-ERR", claimId: claim.claim_id, owner: "dev",
     operation: { cwd: ".", network_policy: "deny", environment_allowlist: [] }, runner: null }).catch((caught) => caught);
   const described = describeCliError(error);
   assert.equal(described.exit_code, EXIT_CODES.infrastructure);
-  assert.equal(described.code, "RUNNER-PROVISION-REQUIRED");
+  assert.equal(described.code, "ISOLATION-RUNNER-UNAVAILABLE");
   assert.equal(described.fix, "nilo tools:ensure runner --apply");
 });
 

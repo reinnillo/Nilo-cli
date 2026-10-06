@@ -60,7 +60,7 @@ const SHAPE = Object.freeze({
   scope: ["read_paths", "write_paths", "forbidden_paths", "max_files_changed"],
   contract: ["inputs", "outputs", "invariants", "edge_cases"],
   implementation_guidance: ["required", "forbidden", "references"],
-  acceptance: ["checks", "test_command", "runner", "host_reason"],
+  acceptance: ["checks", "test_command", "runner"],
 });
 
 function objectAt(value, label, errors) {
@@ -305,33 +305,11 @@ function reviewAcceptance(acceptance, errors) {
   const checks = textListAt(value.checks, "acceptance.checks", 1, errors);
   const command = textAt(value.test_command, "acceptance.test_command", 1, errors);
   if (command && SHELL_SYNTAX.test(command)) errors.push("acceptance.test_command no puede usar shell");
-  if (value.runner === undefined) {
-    if (value.host_reason !== undefined) errors.push("acceptance.host_reason sólo acompaña a acceptance.runner: host");
-    return { checks, test_command: command };
-  }
-  if (!HOST_RUNNERS.has(value.runner)) errors.push(`acceptance.runner debe ser ${[...HOST_RUNNERS].join(" o ")}`);
-  if (value.runner !== "host") {
-    if (value.host_reason !== undefined) errors.push("acceptance.host_reason sólo acompaña a acceptance.runner: host");
-    return { checks, test_command: command, runner: value.runner };
-  }
-  const reason = textAt(value.host_reason, "acceptance.host_reason", 20, errors);
-  return { checks, test_command: command, runner: "host", host_reason: reason };
-}
-
-/**
- * Dónde se certifica la aceptación. Por defecto, en el runner aislado. El
- * planner puede declarar `runner: "host"` con su motivo cuando la prueba
- * necesita el host, por ejemplo Docker real o un dispositivo. Hasta 7.1.2 esa
- * salida era una firma del propietario (`owner:sign --without-runner`). Desde
- * 8.0.0 es una decisión de arquitectura que queda en el contrato de la unit, y
- * su recibo la registra no aislada (S1).
- */
-const HOST_RUNNERS = new Set(["isolated", "host"]);
-
-/** El carril de host que declara la unit, o `null`: única fuente para la política y para `next`. */
-export function declaredHostLane(item) {
-  const acceptance = item?.code_unit?.acceptance;
-  return acceptance?.runner === "host" ? { reason: acceptance.host_reason } : null;
+  if (value.runner === undefined) return { checks, test_command: command };
+  // Las pruebas corren donde diga el proyecto (`execution.isolation`, H1 de 9.0.0).
+  // `runner: host` sólo dice algo con Docker: la prueba que necesita el host.
+  if (value.runner !== "host") errors.push("acceptance.runner sólo admite host: la prueba corre en el host aunque el proyecto use Docker");
+  return { checks, test_command: command, runner: "host" };
 }
 
 function reviewExternalContracts(value, errors) {

@@ -191,7 +191,9 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seed
       network: { default: "deny", unenforced: "record-only", unrestricted_requires_explicit_override: true },
       approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
       classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
-      runners: { docker: { enabled: false, executable: "docker", image: null, user: "65534:65534", cpus: 2,
+      // Dónde corren las pruebas (H1, 9.0.0): el host, salvo que el propietario active Docker con nilo isolation.
+      isolation: "host",
+      runners: { docker: { executable: "docker", image: null, user: "65534:65534", cpus: 2,
         memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, extra_mounts: [], rootfs_read_only: true,
         no_new_privileges: true, cap_drop_all: true } },
     },

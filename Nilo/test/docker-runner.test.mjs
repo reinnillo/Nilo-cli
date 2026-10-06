@@ -11,8 +11,17 @@ import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { describeCliError } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
+// El runner Docker sólo existe con execution.isolation: docker (H1, 9.0.0): lo activa el propietario.
+async function installWithDocker(root, name) {
+  await applyInstallPlan(await buildInstallPlan({ project: root, name }));
+  const path = join(root, ".Nilo", "config.json");
+  const value = JSON.parse(await readFile(path, "utf8"));
+  value.execution.isolation = "docker";
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
 const digest = "a".repeat(64);
-const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image: `harness-test@sha256:${digest}`,
+const config = { execution: { isolation: "docker", runners: { docker: { executable: "docker", image: `harness-test@sha256:${digest}`,
   user: "65534:65534", cpus: 2, memory_mb: 1024, pids: 128, tmpfs_mb: 32, workspace_read_only: true,
   rootfs_read_only: true, no_new_privileges: true, cap_drop_all: true } } } };
 const operation = { requested_executable: "npm.cmd", executable: "C:/host/npm.cmd", args: ["test"], cwd: "packages/core", network_policy: "deny" };
@@ -136,13 +145,12 @@ test("Docker runner conecta PostgreSQL sólo por la red interna del lease", () =
   assert.equal(capabilities.isolates_credentials, true);
 });
 
-test("quality:run elige automáticamente sólo un Docker ya habilitado y fijado", async (t) => {
+test("quality:run elige Docker sólo con isolation: docker y una imagen fijada", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-default-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker default" }));
+  await installWithDocker(root, "Docker default");
   const path = join(root, ".Nilo", "config.json");
   const enabled = JSON.parse(await readFile(path, "utf8"));
-  enabled.execution.runners.docker.enabled = true;
   enabled.execution.runners.docker.image = `harness-test@sha256:${digest}`;
   await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
 
@@ -152,9 +160,9 @@ test("quality:run elige automáticamente sólo un Docker ya habilitado y fijado"
   assert.equal(automatic.isolates_credentials, true);
   assert.equal(automatic.confines_workspace, true);
 
-  enabled.execution.runners.docker.enabled = false;
+  enabled.execution.isolation = "host";
   await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
-  assert.equal(await configuredQualityRunner(root), null);
+  assert.equal(await configuredQualityRunner(root), null, "en el host no hay runner aunque quede la imagen");
 });
 
 // Docker responde lo que respondería para una imagen presente en la máquina.
@@ -168,7 +176,7 @@ const dockerInspect = ({ repoDigests = [], exitCode = 0, stderr = "" } = {}) => 
 test("configurar Docker exige apply, digest inmutable y conserva el perfil endurecido", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-configure-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker configure" }));
+  await installWithDocker(root, "Docker configure");
   const invoke = dockerInspect();
   const preview = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`, invoke });
   assert.equal(preview.status, "preview");
@@ -184,7 +192,7 @@ test("configurar Docker valida y persiste mounts hermanos declarados", async (t)
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-mount-"));
   const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-sibling-"));
   t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(sibling, { recursive: true, force: true })]));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker mount" }));
+  await installWithDocker(root, "Docker mount");
   const configured = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     extraMounts: [{ host_path: relative(root, sibling).replaceAll("\\", "/"), read_only: true }], apply: true, invoke: dockerInspect() });
   assert.deepEqual(configured.runner.extra_mounts, [{ host_path: `../${basename(sibling)}`, read_only: true }]);
@@ -198,7 +206,7 @@ test("configurar Docker valida y persiste mounts hermanos declarados", async (t)
 test("quality:runner:repair descarga sólo la referencia ya pineada y no toca la configuración (#51)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-repair-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker repair" }));
+  await installWithDocker(root, "Docker repair");
   const image = `harness-test@sha256:${digest}`;
   await configureDockerQualityRunner({ project: root, image, apply: true, invoke: dockerInspect() });
   const configPath = join(root, ".Nilo", "config.json");
@@ -246,7 +254,7 @@ test("quality:runner:repair descarga sólo la referencia ya pineada y no toca la
 test("quality:runner:repair no descarga un image id de build local: hay que reconstruirlo (#51)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-repair-local-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker repair local" }));
+  await installWithDocker(root, "Docker repair local");
   await configureDockerQualityRunner({ project: root, image: "harness-local:dev", apply: true, invoke: dockerInspect() });
   const calls = [];
   const invoke = async (executable, args) => { calls.push(args); return { exit_code: 1, stdout: "", stderr: "No such image" }; };
@@ -261,7 +269,7 @@ test("quality:runner:repair no descarga un image id de build local: hay que reco
 test("una etiqueta se acepta y se fija al digest que Docker reporta", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-tag-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker tag" }));
+  await installWithDocker(root, "Docker tag");
   const publicado = await configureDockerQualityRunner({ project: root, image: "harness-test:20", apply: true,
     invoke: dockerInspect({ repoDigests: [`harness-test@sha256:${digest}`] }) });
   assert.equal(publicado.runner.image, `harness-test@sha256:${digest}`);
@@ -282,7 +290,7 @@ test("una etiqueta se acepta y se fija al digest que Docker reporta", async (t) 
 test("una imagen que Docker no conoce se rechaza al configurar y no deja configuración", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-ausente-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker ausente" }));
+  await installWithDocker(root, "Docker ausente");
   await assert.rejects(
     () => configureDockerQualityRunner({ project: root, image: "no-existe:1", apply: true,
       invoke: dockerInspect({ exitCode: 1, stderr: "No such image" }) }),
@@ -506,7 +514,7 @@ test("un mount extra dentro del proyecto aterriza en su ruta bajo /workspace y e
 test("configurar rechaza un mount read-write dentro del proyecto y propone scratch o ephemeral (#45)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-inner-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker inner" }));
+  await installWithDocker(root, "Docker inner");
   await mkdir(join(root, "node_modules", ".vite-temp"), { recursive: true });
   await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     extraMounts: [{ host_path: "node_modules/.vite-temp", read_only: false }], invoke: dockerInspect() }),
@@ -561,7 +569,7 @@ test("configurar suma --scratch y --extra-mount a lo que ya había", async (t) =
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-merge-"));
   const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-merge-sibling-"));
   t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(sibling, { recursive: true, force: true })]));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker merge" }));
+  await installWithDocker(root, "Docker merge");
   const siblingPath = relative(root, sibling).replaceAll("\\", "/");
   await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     extraMounts: [{ host_path: siblingPath, read_only: false }], apply: true, invoke: dockerInspect() });
@@ -778,7 +786,7 @@ test("configurar acepta RUTA:ephemeral dentro del proyecto y la rechaza fuera", 
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-configure-"));
   const sibling = await mkdtemp(join(tmpdir(), "nilo-docker-ephemeral-sibling-"));
   t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(sibling, { recursive: true, force: true })]));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker ephemeral" }));
+  await installWithDocker(root, "Docker ephemeral");
   await mkdir(join(root, "rrhh-web"));
   const configured = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     extraMounts: [{ host_path: "rrhh-web", read_only: false, mode: "ephemeral" }, { host_path: ".", read_only: false, mode: "ephemeral" }],
@@ -870,7 +878,7 @@ test("el diagnóstico del runner reconoce EACCES como infraestructura (#49)", ()
 test("configurar avisa si la imagen no trae el executable que declaran las units activas (#44)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-executables-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker executables" }));
+  await installWithDocker(root, "Docker executables");
   const unit = { id: "RE-ORG-MENSAJE-DILUCION-001", title: "Mensaje de dilucion",
     objective: { outcome: "La participacion muestra el mensaje de dilucion", non_goals: ["Tocar el backend"] },
     scope: { read_paths: ["src/**"], write_paths: ["src/**"], forbidden_paths: [], max_files_changed: 3 },
@@ -908,7 +916,7 @@ test("configurar avisa si la imagen no trae el executable que declaran las units
 test("configurar --path registra la imagen de un ámbito y conserva la del proyecto (#54)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped" }));
+  await installWithDocker(root, "Docker scoped");
   const python = "b".repeat(64);
   const invoke = (id) => async (executable, args) => {
     const now = new Date().toISOString();
@@ -936,11 +944,11 @@ test("configurar --path registra la imagen de un ámbito y conserva la del proye
 test("cada unit corre en la imagen del ámbito que contiene todo su write_set (#54)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-run-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped run" }));
+  await installWithDocker(root, "Docker scoped run");
   const path = join(root, ".Nilo", "config.json");
   const enabled = JSON.parse(await readFile(path, "utf8"));
   const node = `node@sha256:${digest}`; const python = `python@sha256:${"b".repeat(64)}`; const tools = `tools@sha256:${"c".repeat(64)}`;
-  enabled.execution.runners.docker = { ...enabled.execution.runners.docker, enabled: true, image: node,
+  enabled.execution.runners.docker = { ...enabled.execution.runners.docker, image: node,
     scoped_images: [{ path: "rrhh-service", image: python }, { path: "rrhh-service/tools", image: tools }] };
   await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
   const units = { "U-PY": ["rrhh-service/app/router.py", "rrhh-service/tests/**"], "U-MIXED": ["rrhh-web/src/app.ts", "rrhh-service/app/router.py"],
@@ -979,10 +987,10 @@ test("la imagen ausente de un ámbito nombra su salida y repair --path la recupe
 
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-repair-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped repair" }));
+  await installWithDocker(root, "Docker scoped repair");
   const path = join(root, ".Nilo", "config.json");
   const enabled = JSON.parse(await readFile(path, "utf8"));
-  enabled.execution.runners.docker = { ...enabled.execution.runners.docker, enabled: true, image: `node@sha256:${digest}`,
+  enabled.execution.runners.docker = { ...enabled.execution.runners.docker, image: `node@sha256:${digest}`,
     scoped_images: [{ path: "rrhh-service", image: python }] };
   await writeFile(path, `${JSON.stringify(enabled, null, 2)}\n`);
   const before = await readFile(path, "utf8");
@@ -1007,7 +1015,7 @@ test("la imagen ausente de un ámbito nombra su salida y repair --path la recupe
 test("configurar pregunta cada executable a la imagen que usará su unit (#54)", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nilo-docker-scoped-exec-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Docker scoped executables" }));
+  await installWithDocker(root, "Docker scoped executables");
   const unit = { id: "MCR-F07-S01-B01-U19", title: "Calculo de comisiones",
     objective: { outcome: "El router calcula las comisiones", non_goals: ["Tocar el frontend"] },
     scope: { read_paths: ["rrhh-service/**"], write_paths: ["rrhh-service/app/commissions/router.py", "rrhh-service/tests/test_commission_calculos.py"],

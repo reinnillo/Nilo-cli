@@ -74,43 +74,36 @@ test("el payload cabe en un turno", async (t) => {
   assert.ok(bytes < 4096, `next devolvió ${bytes} bytes`);
 });
 
-// El bloqueo de aislamiento se anuncia antes de trabajar, no al certificar.
-test("next anuncia el bloqueo de aislamiento de una unit de riesgo alto", async (t) => {
-  const data = await fixture("aislamiento", { risk: "high" }); t.after(data.cleanup);
-  const report = await nextAction({ project: data.root });
-  assert.equal(report.isolation_verified, false);
-  // T3 (8.0.0): la falta de runner la resuelve Nilo aprovisionándolo, no el propietario.
-  const blocker = report.blockers.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
-  assert.match(blocker.detail, /Nilo lo instala y lo construye/);
-  assert.equal(blocker.command, "nilo tools:ensure runner --apply");
-  assert.equal(blocker.owner_decision, undefined);
-});
+// H1 (9.0.0): las pruebas corren en el host por defecto. Ninguna unit, sea
+// cual sea su riesgo o tipo, anuncia un bloqueo de aislamiento ni manda a
+// aprovisionar: ni next ni quality:doctor.
+for (const [nombre, opciones] of [["alto", { risk: "high" }], ["codigo-medio", { risk: "medium", code: true }], ["general-medio", { risk: "medium" }]]) {
+  test(`en el host, una unit ${nombre} no anuncia bloqueo de aislamiento ni manda a aprovisionar`, async (t) => {
+    const data = await fixture(`host-${nombre}`, opciones); t.after(data.cleanup);
+    const report = await nextAction({ project: data.root });
+    assert.equal(report.isolation_verified, false);
+    assert.equal(report.blockers.some((entry) => /RUNNER|ISOLATION/.test(entry.code ?? "")), false);
+    assert.doesNotMatch(JSON.stringify(report), /tools:ensure/);
+    const doctor = await qualityDoctor(data.root);
+    assert.equal(doctor.isolation, "host");
+    assert.equal(doctor.decisions.some((entry) => /RUNNER|ISOLATION/.test(entry.code ?? "")), false);
+    assert.doesNotMatch(doctor.warnings.join(" | "), /RUNNER-PROVISION-REQUIRED|ISOLATION-RUNNER-UNAVAILABLE/);
+  });
+}
 
-// `code:run:audit` exige el runner aislado a toda unit de código, sea cual sea su
-// riesgo: avisar sólo a las de riesgo alto dejaba el fallo para después del trabajo.
-test("next anuncia el bloqueo de aislamiento de una unit de código de riesgo medio", async (t) => {
-  const data = await fixture("aislamiento-codigo", { risk: "medium", code: true }); t.after(data.cleanup);
-  const report = await nextAction({ project: data.root });
-  assert.equal(report.isolation_verified, false);
-  const blocker = report.blockers.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
-  assert.ok(blocker, "una unit kind=code medium sin runner lo anuncia");
-  assert.equal(blocker.owner_decision, undefined);
-  assert.equal(blocker.command, "nilo tools:ensure runner --apply");
-});
-
-test("quality:doctor lista la decisión de aislamiento de una unit de código de riesgo medio", async (t) => {
-  const data = await fixture("doctor-codigo", { risk: "medium", code: true }); t.after(data.cleanup);
+test("con isolation: docker y el runner caído, quality:doctor lo dice con las units auditadas y las dos salidas", async (t) => {
+  const data = await fixture("doctor-docker", { risk: "medium", code: true }); t.after(data.cleanup);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.isolation = "docker";
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   const report = await qualityDoctor(data.root);
-  assert.equal(report.isolation_verified, false);
-  assert.match(report.warnings.join(" | "), /RUNNER-PROVISION-REQUIRED/);
-  const decision = report.decisions.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
+  assert.equal(report.isolation, "docker");
+  assert.match(report.warnings.join(" | "), /ISOLATION-RUNNER-UNAVAILABLE/);
+  const decision = report.decisions.find((entry) => entry.code === "ISOLATION-RUNNER-UNAVAILABLE");
   assert.deepEqual(decision.unit_ids, ["UNIT-NEXT"]);
-});
-
-test("next no bloquea por aislamiento una unit general de riesgo medio", async (t) => {
-  const data = await fixture("sin-aislamiento", { risk: "medium" }); t.after(data.cleanup);
-  const report = await nextAction({ project: data.root });
-  assert.equal(report.blockers.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED"), undefined);
+  assert.match(decision.recommendation, /nilo tools:ensure runner --apply/);
+  assert.match(decision.options.join(" "), /nilo isolation host --apply/);
 });
 
 // Un claim vencido deja de existir para el harness: no se renueva, se vuelve a
@@ -319,7 +312,7 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
   // Con el runner aislado el paso es auditar directamente (C1, 5.12.0), con el claim vivo escrito.
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.runners.docker.enabled = true;
+  config.execution.isolation = "docker";
   config.execution.runners.docker.image = `nilo-test@sha256:${"e".repeat(64)}`;
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   const vivo = (await nextAction({ project: data.root })).next;

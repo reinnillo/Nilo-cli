@@ -103,7 +103,7 @@ test("con Docker real y runner.user no-root, cada clase escribible se escribe, e
   const writes = { ...WRITES, [`${externalMountDestination(sibling)}/sonda`]: "montaje externo escribible" };
 
   const image = localImage();
-  const config = { execution: { runners: { docker: { enabled: true, executable: "docker", image, user: "65534:65534",
+  const config = { execution: { isolation: "docker", runners: { docker: { executable: "docker", image, user: "65534:65534",
     cpus: 1, memory_mb: 256, pids: 64, tmpfs_mb: 16, scratch_paths: [".cache-declarada"],
     extra_mounts: [{ host_path: "../hermano", read_only: false }, { host_path: "web", mode: "ephemeral", read_only: false }] } } } };
   const runner = createDockerQualityRunner(config);

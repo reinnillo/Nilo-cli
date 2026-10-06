@@ -93,17 +93,24 @@ test("quality:doctor explica la decisión cuando falta V2 para una unit auditada
 
 // El doctor anunciaba un solo gate y el cierre moría en otro: una unit auditada
 // sin runner verificable llegaba hasta `code:run:audit` para recibir
-// EXTERNAL-AUTHORITY-REQUIRED. El bloqueo real tiene que verse antes del trabajo.
-test("quality:doctor anuncia el bloqueo de aislamiento que aparecerá al certificar", async (t) => {
+// EXTERNAL-AUTHORITY-REQUIRED. Con Docker activo (H1, 9.0.0), el runner caído
+// tiene que verse antes del trabajo; en el host no hay runner que pedir.
+test("quality:doctor anuncia el runner caído sólo con isolation: docker", async (t) => {
   const data = await candidateFixture("quality-doctor-isolation", { risk: "high" }); t.after(data.cleanup);
+  const enHost = await qualityDoctor(data.root);
+  assert.deepEqual([enHost.isolation, enHost.runner], ["host", null]);
+  assert.equal(enHost.decisions.some((entry) => entry.code === "ISOLATION-RUNNER-UNAVAILABLE"), false);
+  const configPath = join(data.root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.isolation = "docker";
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
   const report = await qualityDoctor(data.root);
   assert.equal(report.isolation_verified, false);
-  assert.equal(report.runner, null);
-  assert.match(report.warnings.join("\n"), /RUNNER-PROVISION-REQUIRED/);
-  const decision = report.decisions.find((entry) => entry.code === "RUNNER-PROVISION-REQUIRED");
+  assert.match(report.warnings.join("\n"), /ISOLATION-RUNNER-UNAVAILABLE/);
+  const decision = report.decisions.find((entry) => entry.code === "ISOLATION-RUNNER-UNAVAILABLE");
   assert.deepEqual(decision.unit_ids, ["WORK-001"]);
   assert.equal(decision.actor, "orchestrator");
-  assert.match(decision.impact, /RUNNER-PROVISION-REQUIRED/);
+  assert.match(decision.impact, /ISOLATION-RUNNER-UNAVAILABLE/);
   assert.match(decision.recommendation, /nilo tools:ensure runner --apply/);
 });
 

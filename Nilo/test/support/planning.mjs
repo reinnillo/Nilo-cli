@@ -211,21 +211,20 @@ export async function addAuthorizedWorkItem(input) {
 function withoutId({ id, ...unit }) { return unit; }
 
 /**
- * Unit de código cuyo contrato declara el carril de host (S1, 8.0.0): sus
- * operaciones locales corren en el host, no aisladas, sin firma de nadie. Es
- * la fixture de las pruebas que ejercen la ejecución real en el host.
+ * Unit de código que ejecuta `command` como aceptación. Corre en el carril por
+ * defecto, el host (H1, 9.0.0): es la fixture de las pruebas que ejercen la
+ * ejecución real.
  */
-export async function addHostLaneUnit({ project, id, command, risk = "low",
-  reason = "La prueba ejercita el binario real del host, que el runner aislado no trae" }) {
+export async function addCodeUnit({ project, id, command, risk = "low" }) {
   const check = `${command} termina en verde`;
   return addAuthorizedWorkItem({ project, id, goal: `Ejecutar ${command} en el host`, risk, kind: "code", assignedRole: "developer",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: [check], tests: [command],
     codeUnit: { id, title: `Ejecutar ${command} en el host`,
-      objective: { outcome: "La operación corre en el host y su recibo lo dice", non_goals: ["Aislarla"] },
+      objective: { outcome: "La operación corre en el host y su registro lo dice", non_goals: ["Aislarla"] },
       scope: { read_paths: ["src/**"], write_paths: ["src/**"], forbidden_paths: [], max_files_changed: 5 },
       contract: { inputs: ["El comando"], outputs: ["Su salida"], invariants: ["Corre sin shell"], edge_cases: ["Binario ausente"] },
       implementation_guidance: { required: ["Usar el comando declarado"], forbidden: ["Abrir shell"], references: ["src/**"] },
-      acceptance: { checks: [check], test_command: command, runner: "host", host_reason: reason } } });
+      acceptance: { checks: [check], test_command: command } } });
 }
 
 /** `work:add` tal cual lo recibe el producto, sin ubicación ni id adaptados: para probar sus rechazos. */

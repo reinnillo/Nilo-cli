@@ -1193,8 +1193,8 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, claimI
   if (typeof runCommand === "function") {
     result = await runCommand({ root, command: unit.acceptance.test_command, argv });
   } else {
-    // Sin carril, el rechazo de la política ya nombra la unit y sus dos salidas
-    // (aprovisionar el runner o el carril de host del contrato): se propaga tal cual.
+    // Sin carril (Docker activo y el runner caído), el rechazo de la política ya
+    // nombra sus dos salidas: se propaga tal cual.
     const run = await runUnitLocalOperation({ project: root, workItemId, command: unit.acceptance.test_command,
       claimId, owner, runner, runnerOptions });
     result = run.result;
@@ -1386,8 +1386,8 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
     const remedy = runnerDeficits.map((entry) => entry.command ? `${entry.detail}: ${entry.command}` : entry.detail).join("; ");
     failures = failures.map((failure) => failure.check === `comando de aceptación ${unit.acceptance.test_command}`
       ? { ...failure, recommendation: `no es un defecto del candidato: ${remedy}. Si la prueba necesita el host y no puede pasar en el runner, `
-        + "el planner declara en el contrato de la unit code_unit.acceptance.runner: host con host_reason "
-        + "(su recibo queda no aislado)" } : failure);
+        + "el planner declara en el contrato de la unit code_unit.acceptance.runner: host "
+        + "(corre en el host, no aislada)" } : failure);
   }
   const blocked = !passed && (mountDeficits.length > 0 || runnerDeficits.length > 0 || isInfrastructureOrBindingFailure(failures, commands));
   const result = passed ? "PASS" : (blocked ? "BLOCKED" : "FAIL");

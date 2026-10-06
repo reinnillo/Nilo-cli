@@ -31,7 +31,7 @@ import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
-import { ensureTools, toolsStatus } from "#install/provision";
+import { ensureTools, setIsolation, toolsStatus } from "#install/provision";
 import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
 import { buildQualityPlan } from "#quality/quality";
 import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
@@ -284,11 +284,10 @@ Uso:
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--diff-project PATH] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
-    Usa automáticamente Docker sólo si el proyecto ya lo habilitó con una imagen fijada por digest.
-    Las validaciones corren sin aprobación, por el carril de la unit (runner aislado o carril de host
-    del contrato), con --claim-id/--owner del claim vivo.
+    Las validaciones corren sin aprobación, por el carril de la unit (el host, o el runner Docker con
+    execution.isolation: docker), con --claim-id/--owner del claim vivo.
   nilo quality:runner:configure --image REFERENCIA [--path RUTA] [--extra-mount RUTA:read-only|read-write|ephemeral] [--scratch RUTA] [--project PATH] --apply
-    (acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
+    (solo con execution.isolation: docker; acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
      Un --extra-mount hermano (../repo) se monta en su misma ruta del host (/c/... en Windows); uno dentro del
@@ -437,9 +436,13 @@ Uso:
   nilo flash:list [--open] [--project PATH]
   nilo tools:status
     Que herramientas del arnes hay en esta maquina (Docker: cliente y daemon) y que registro la ultima provision.
+  nilo isolation [host|docker] [--apply] [--project PATH]
+    Donde corren las pruebas del proyecto (execution.isolation). host, por defecto: en el host, con red y entorno
+    contenidos y no verificados. docker: en el runner aislado; escribe el modo y aprovisiona Docker y la imagen
+    (tools:ensure runner). Volver a host conserva la configuracion del runner. Sin modo, dice el actual.
   nilo tools:ensure docker|runner [--apply] [--project PATH]
-    Deja Docker instalado y en marcha sin interaccion (winget, colima o el script oficial). Lo que el sistema
-    reserva al propietario (elevacion, reinicio) queda PENDING y entra como pregunta en el Human-Gate de las
+    Solo con execution.isolation: docker. Deja Docker instalado y en marcha sin interaccion (winget, colima o el
+    script oficial). Lo que el sistema reserva al propietario (elevacion, reinicio) queda PENDING y entra como pregunta en el Human-Gate de las
     initiatives que se auditan, reteniendo solo su auditoria; con "Instalar ahora", el siguiente intento lo hace.
     runner asegura Docker y construye la imagen del runner desde la toolchain del proyecto (Node de engines,
     .nvmrc o el host; gestor por packageManager; Python), la registra con referencia inmutable y la rehace si
@@ -467,8 +470,8 @@ Uso:
     presupuesto y, si el run escaló por ella, abre otra ronda del developer. Sin superseded ni run nuevo;
     --evidence adjunta la del auditor. Si la regla sostiene el FAIL, CODE-RUN-REOPEN-NOT-APPLICABLE.
   nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH
-    La aceptacion corre sin aprobacion, por el carril de la unit: el runner aislado o el carril de host
-    que declara su contrato.
+    La aceptacion corre sin aprobacion, por el carril de la unit: el host, o el runner Docker con
+    execution.isolation: docker.
   nilo code:run:debug:open --id ID [--project PATH]
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED [--scope-authorization PATH]
     El debugger no cierra el run: lo que corrige vuelve al auditor (AUDITING); lo que no tiene arreglo, FAILED.
@@ -522,7 +525,7 @@ const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: la consulta, la ruta o el
  * símbolo. En el resto, un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["tools:ensure", "find", "outline", "related", "where", "guide"]);
+const POSITIONAL_COMMANDS = new Set(["tools:ensure", "isolation", "find", "outline", "related", "where", "guide"]);
 
 /** Las consultas del índice son para agentes: compactas por defecto, --full las da con sangría. */
 const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
@@ -531,8 +534,9 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
  * Lo que 8.0.0 retiró y su sustituto. Un script o un prompt viejo recibe la vía
  * nueva en el error, no un "desconocido" que obligue a adivinar.
  */
-const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit (el runner aislado o el carril de host de su contrato)";
+const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit (el host, o el runner Docker con execution.isolation: docker)";
 
+const HOST_DEFAULT = "las pruebas corren en el host por defecto, sin firma ni aprobación; el aislamiento con Docker lo activa el propietario con nilo isolation docker --apply";
 const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y el Quality Plan la deja en missing_required_categories con el quality:validation:add con el que la registra el planner";
 
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
@@ -541,9 +545,9 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
   "quality:runner:repair": "Nilo recupera solo la imagen del runner (la del proyecto y las de cada ámbito): nilo tools:ensure runner --apply",
   "owner:key:init": "Nilo ya no usa clave del propietario: ninguna decisión del flujo se firma",
-  "owner:sign": "la aceptación corre en el runner aislado (nilo tools:ensure runner --apply lo aprovisiona) o, si la prueba necesita el host, en el carril que el planner declara en el contrato de la unit: code_unit.acceptance.runner host con host_reason",
+  "owner:sign": HOST_DEFAULT,
   "owner:revoke": "no hay grants del propietario que revocar: las excepciones y atestaciones son registros del auditor",
-  "--without-runner": "la aceptación corre en el runner aislado (nilo tools:ensure runner --apply lo aprovisiona) o, si la prueba necesita el host, en el carril que el planner declara en el contrato de la unit: code_unit.acceptance.runner host con host_reason",
+  "--without-runner": HOST_DEFAULT,
   "owner:waive": CATEGORY_GAP,
   "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
 }, "9.0.0": {
@@ -864,7 +868,7 @@ export const EXIT_CODES = Object.freeze({ usage: 2, gate: 3, claim: 4, infrastru
 
 const USAGE_ERROR = /Argumento desconocido|Comando desconocido|sin valor|requiere --|debe ser texto|debe ser relativa|debe ser una ruta|debe ser una lista|debe ser un objeto|formato inválido|necesita al menos|WORK-ITEM-KIND-REQUIRED|--extra-mount requiere/;
 const CLAIM_ERROR = /Conflicto con claim activo|CLAIM-CONFLICT|ACTOR-CLAIM-(?:MISMATCH|INACTIVE)|EXECUTION-CLAIM-IDENTITY-MISMATCH|no tiene claim activo|no pertenece al claim activo/;
-const INFRASTRUCTURE_ERROR = /^(?:DOCKER-|TEST-SERVICE-|RUNNER-)|git .* fallo|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
+const INFRASTRUCTURE_ERROR = /^(?:DOCKER-|TEST-SERVICE-|RUNNER-|ISOLATION-RUNNER-)|git .* fallo|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
 const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|ISOLATION|AUTHORIZ|FORBIDDEN|OWNER-|AUDITOR-|AUDIT-NO-CANDIDATE|EXECUTION-CLAIM-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT|no espera auditoria|Human gate|requiere --apply/;
 
 function missingFlags(args) {
@@ -1710,6 +1714,10 @@ export async function runCli(args) {
   if (command === "flash:list") { printJson(await listFlashes({ project: options.project, open: Boolean(options.open) })); return; }
 
   if (command === "tools:status") { printJson(await toolsStatus()); return; }
+  if (command === "isolation") {
+    printJson(await setIsolation({ project: options.project, mode: options.positional, apply: Boolean(options.apply) }));
+    return;
+  }
   if (command === "tools:ensure") {
     printJson(await ensureTools({ project: options.project, tools: [options.positional ?? "docker"], apply: Boolean(options.apply) }));
     return;

@@ -22,7 +22,7 @@
 
 Recibes sólo la `code_unit` validada, los archivos permitidos por `read_paths` y, desde la segunda ronda, el diff previo y el último reporte estructurado del auditor. No uses transcripciones anteriores. No modifiques fuera de `write_paths`, `forbidden_paths` o `max_files_changed`; no cambies dependencias, configuración, schemas ni contratos públicos; no amplíes alcance. Una infracción de scope entra en auditoría como FAIL con diagnóstico preciso.
 
-Antes de entregar, corre la aceptación donde se audita (`nilo code:run:try`): un verde en el host no lo es en el runner.
+Antes de entregar, corre la aceptación donde se audita (`nilo code:run:try`): con Docker, un verde en el host no lo es en el runner.
 
 Tu entrega es un JSON con `summary`, `files_changed`, `assumptions` y `direct_tests`. Cada `direct_test` declara `command`, `exit_code`, `stdout` y `stderr` **reales**: lo que ejecutaste tú, no lo que esperabas.
 

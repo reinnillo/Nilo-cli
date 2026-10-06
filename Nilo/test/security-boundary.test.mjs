@@ -13,7 +13,7 @@ import { sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
 
 import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
-import { addAuthorizedWorkItem, addHostLaneUnit } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addCodeUnit } from "./support/planning.mjs";
 
 function git(root, args) { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
 
@@ -27,7 +27,7 @@ async function fixture() {
 
 /** Con `hostCommand`, la unit declara el carril de host y ese comando corre en el host (S1, 8.0.0). */
 async function executionIdentity(root, id, { hostCommand } = {}) {
-  if (hostCommand) await addHostLaneUnit({ project: root, id, command: hostCommand });
+  if (hostCommand) await addCodeUnit({ project: root, id, command: hostCommand });
   else await addAuthorizedWorkItem({ project: root, id, goal: `Verificar frontera de ejecución ${id}`, risk: "low", acceptance: ["fail closed"], tests: ["node --test"] });
   const claim = await claimWorkItem({ project: root, id, owner: "security-fixture", role: "developer" });
   return { claimId: claim.claim_id, owner: claim.owner };
@@ -59,7 +59,7 @@ test("ejecución local exige unit, claim y runner que aísle red, credenciales y
   await assert.rejects(ejecutar({ runner: isolatedRunner() }), /CLAIM-IDENTITY/);
   let invoked = false;
   await assert.rejects(ejecutar({ ...identity, runner: { enforces_network: true, run: async () => { invoked = true; return { exit_code: 0 }; } } }),
-    /RUNNER-PROVISION-REQUIRED: el runner configurado no acredita: isolates_credentials, confines_workspace/);
+    /ISOLATION-RUNNER-UNAVAILABLE: el runner configurado no acredita: isolates_credentials, confines_workspace/);
   assert.equal(invoked, false);
   const run = await ejecutar({ ...identity, runner: isolatedRunner() });
   assert.equal(run.authorization.mode, "unit-local-isolated"); assert.equal(run.result.exit_code, 0);
@@ -139,7 +139,7 @@ test("el hash de la operación liga requested_executable y el binding npm_cli co
 test("el runner docker incluido alcanza el carril aislado sin autoridad externa", async (t) => {
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-DOCKER");
   const digest = "b".repeat(64);
-  const config = { execution: { runners: { docker: { enabled: true, executable: "docker",
+  const config = { execution: { isolation: "docker", runners: { docker: { executable: "docker",
     image: `harness-test@sha256:${digest}`, user: "65534:65534", cpus: 1, memory_mb: 512, pids: 64, tmpfs_mb: 16 } } } };
   const docker = createDockerQualityRunner(config, { invoke: async (executable, args) => {
     const now = new Date().toISOString();
@@ -161,7 +161,7 @@ test("el runner docker incluido alcanza el carril aislado sin autoridad externa"
 test("runner sin aislamiento no puede usar una autorización local implícita", async (t) => {
   const data = await fixture(); t.after(data.cleanup); const identity = await executionIdentity(data.root, "SEC-002");
   await assert.rejects(runUnitLocalOperation({ project: data.root, workItemId: "SEC-002", command: "node -e process.exit(0)", ...identity,
-    runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /RUNNER-PROVISION-REQUIRED: el runner configurado no acredita/);
+    runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /ISOLATION-RUNNER-UNAVAILABLE: el runner configurado no acredita/);
 });
 
 test("connectors bloquea drift, vencimiento y revocación", async (t) => {

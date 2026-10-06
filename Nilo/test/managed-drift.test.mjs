@@ -16,6 +16,7 @@ import { publishKnowledgeFact } from "#knowledge/knowledge-facts";
 import { approveKnowledge, proposeKnowledge, syncClaudeAdapter } from "#knowledge/knowledge";
 import { initializeStorage, processSignals, submitSignal, updateStorageRecord } from "#runtime/storage";
 import { configureDockerQualityRunner } from "#execution/execution";
+import { setIsolation } from "#install/provision";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // Invariante de 6.0.1: una escritura gobernada de un fichero gestionado no
@@ -76,7 +77,9 @@ const WRITERS = [
     await configureAutonomy({ project: root, enabled: false });
     return ".Nilo/config.json";
   }],
-  ["quality:runner:configure --apply", async ({ root }) => {
+  ["isolation docker --apply y quality:runner:configure --apply", async ({ root }) => {
+    await setIsolation({ project: root, mode: "docker", apply: true, deps: { ensureTools: async () => ({ status: "pending", tools: {} }) } });
+    assert.deepEqual(await drift(root), []);
     await configureDockerQualityRunner({ project: root, image: `nilo-test@sha256:${digest}`, apply: true, invoke: dockerInspect });
     return ".Nilo/config.json";
   }],

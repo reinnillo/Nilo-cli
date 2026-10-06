@@ -15,7 +15,7 @@ export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntrie
 import { authorizeOperation } from "#execution/execution-policy";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { getWorkItem, listWorkItems } from "#work/work-items";
-import { declaredHostLane } from "#execution/code-unit";
+import { assertDockerIsolation, executionLane, projectIsolation } from "#execution/isolation";
 import { readHarnessConfig } from "#install/install";
 import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
 import { parseCommand } from "#execution/command-line";
@@ -164,7 +164,6 @@ export async function unitScopePaths(root, workItemId) {
 
 function dockerConfig(config) {
   const value = config?.execution?.runners?.docker;
-  if (!value?.enabled) throw new Error("DOCKER-RUNNER-DISABLED");
   if (!IMMUTABLE_IMAGE.test(value.image ?? "")) throw new Error("DOCKER-IMAGE-MUST-BE-PINNED-BY-DIGEST");
   if (value.user === "0:0") throw new Error("DOCKER-RUNNER-REQUIRES-NONROOT-USER");
   for (const entry of value.scoped_images ?? []) {
@@ -737,17 +736,17 @@ export function createDockerQualityRunner(config, { invoke = invokeDocker, build
 /**
  * Qué runner ejecuta las operaciones de una unit.
  *
- * Un runner explícito (incluido `null`) manda, y también un nombre de runner
- * pedido explícitamente. Si no, el runner Docker habilitado, salvo que el
- * contrato de la unit declare el carril de host (`code_unit.acceptance.runner:
- * host`): una prueba que necesita el host (p. ej. Docker real) no puede pasar
- * dentro del runner aunque este funcione (#42). Hasta 7.1.2 esa salida era una
- * firma del propietario (`owner:sign --without-runner`); desde 8.0.0 la decide
- * el planner y queda en la unit (S1).
+ * Un runner explícito (incluido `null`) manda. Si no, el carril de la unit
+ * (H1, 9.0.0): el host por defecto, o el runner Docker con `isolation: docker`,
+ * salvo que la unit declare `acceptance.runner: host` porque su prueba necesita
+ * el host (p. ej. Docker real, #42). Pedir `docker` por nombre exige ese modo.
  */
 export async function selectExecutionRunner(project, { workItemId, runner, runnerName, runnerOptions } = {}) {
   if (runner !== undefined) return runner;
-  if (!runnerName && workItemId && declaredHostLane((await getWorkItem(project, workItemId).catch(() => ({ item: null }))).item)) return null;
+  if (!runnerName && workItemId) {
+    const item = (await getWorkItem(project, workItemId).catch(() => ({ item: null }))).item;
+    if (executionLane(await readHarnessConfig(project), item).lane === "host") return null;
+  }
   return configuredQualityRunner(project, runnerName ?? undefined, { ...runnerOptions, workItemId });
 }
 
@@ -757,15 +756,13 @@ export async function configuredQualityRunner(project, name, { workItemId, ...op
   const config = workItemId && read?.execution?.runners?.docker?.scoped_images?.length
     ? runnerConfigForUnit(read, (await getWorkItem(project, workItemId).catch(() => ({ item: null }))).item?.write_set)
     : read;
-  // Un proyecto que ya habilitó un runner Docker con imagen inmutable no debe
-  // depender de que cada agente recuerde una flag opcional. La selección sigue
-  // siendo opt-in: si Docker no está habilitado, no se intenta ejecutar nada
-  // localmente y el flujo conserva el requisito de autoridad externa.
-  if (!name) {
-    if (!config?.execution?.runners?.docker?.enabled) return null;
-    return createDockerQualityRunner(config, options);
-  }
-  if (name !== "docker") throw new Error(`execution runner desconocido: ${name}`);
+  // El runner Docker sólo existe con `isolation: docker` (H1, 9.0.0): en el host
+  // no hay runner, y pedirlo por nombre dice cómo activar el perfil.
+  if (name && name !== "docker") throw new Error(`execution runner desconocido: ${name}`);
+  if (!name && projectIsolation(read) !== "docker") return null;
+  assertDockerIsolation(read, "--execution-runner docker");
+  // Con Docker activo y sin imagen todavía no hay runner: la política lo dice con sus salidas.
+  if (!name && !read?.execution?.runners?.docker?.image) return null;
   return createDockerQualityRunner(config, options);
 }
 
@@ -939,9 +936,12 @@ function mergeExtraMounts(current = [], requested = []) {
 export async function configureDockerQualityRunner({ project = ".", image, paths = [], extraMounts, scratchPaths, apply = false, invoke = invokeDocker } = {}) {
   const root = await resolveProject(project);
   const config = await readHarnessConfig(root);
+  // Registrar una imagen no cambia dónde corren las pruebas (H1, 9.0.0): eso lo
+  // decide el propietario con `nilo isolation`.
+  assertDockerIsolation(config, "quality:runner:configure");
   const current = config?.execution?.runners?.docker ?? {};
   // Sin imagen de proyecto, las units fuera de todo ámbito se quedarían sin runner.
-  if (paths?.length && !(current.enabled && IMMUTABLE_IMAGE.test(current.image ?? ""))) {
+  if (paths?.length && !IMMUTABLE_IMAGE.test(current.image ?? "")) {
     throw new Error("DOCKER-RUNNER-DEFAULT-IMAGE-REQUIRED: registra primero la imagen del proyecto con "
       + "`nilo quality:runner:configure --image NOMBRE:TAG --apply`; --path añade la de un ámbito a esa.");
   }
@@ -953,7 +953,6 @@ export async function configureDockerQualityRunner({ project = ".", image, paths
   const scoped = paths?.length ? mergeScopedImages(current.scoped_images, paths, resolved.pinned) : current.scoped_images;
   const docker = {
     ...current,
-    enabled: true,
     image: paths?.length ? current.image : resolved.pinned,
     ...(scoped?.length ? { scoped_images: scoped } : {}),
     user: "65534:65534",
@@ -1114,8 +1113,8 @@ function spawnChild(operation, root, { runner } = {}) {
  *
  * La operación se construye aquí, no se recibe: red `deny`, sin entorno
  * heredado y el comando que se le pase, que el llamante toma de la unit
- * persistida. Sin carril (runner aislado o carril de host del contrato) la
- * autorización falla antes de ejecutar nada.
+ * persistida. Sin carril (Docker activo y el runner caído) la autorización falla
+ * antes de ejecutar nada.
  */
 export async function runUnitLocalOperation({ project = ".", workItemId, command, claimId, owner, runner, runnerOptions } = {}) {
   const root = await resolveProject(project);
@@ -1141,15 +1140,17 @@ export async function executionDoctor(project = ".") {
   const mountDeficits = await runnerVisibilityDiagnostics(root, items.filter((item) => item.status !== "DONE"));
   const runner = await configuredQualityRunner(root).catch(() => null);
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
+  const isolation = projectIsolation(await readHarnessConfig(root));
   if (isolated) warnings.push(`runner ${runner.name} acredita aislamiento; las ejecuciones locales deny/loopback corren en él`);
-  else {
-    warnings.push("sin runner verificable, una ejecución local termina en RUNNER-PROVISION-REQUIRED: "
-      + "no existe carril degradado que ejecute igual y declare network_enforced=false. "
-      + "Nilo lo aprovisiona con `nilo tools:ensure runner --apply`; sólo una unit cuyo contrato declara el carril de host "
-      + "(code_unit.acceptance.runner: host) corre fuera de él, y su recibo lo dice.");
+  else if (isolation === "docker") {
+    warnings.push("ISOLATION-RUNNER-UNAVAILABLE: el proyecto aísla con Docker y el runner no acredita aislamiento; "
+      + "`nilo tools:ensure runner --apply` lo reconstruye, o el propietario vuelve al host con `nilo isolation host --apply`.");
+  } else {
+    warnings.push("las pruebas corren en el host (execution.isolation: host): red y entorno contenidos y no verificados; "
+      + "el aislamiento con Docker lo activa el propietario con `nilo isolation docker --apply`.");
   }
   for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}${deficit.detail ? ` (${deficit.detail})` : ""}`);
-  return { ok: true, isolation_verified: isolated, runner: runner?.name ?? null, errors: [], warnings, decisions: mountDeficits };
+  return { ok: true, isolation, isolation_verified: isolated, runner: runner?.name ?? null, errors: [], warnings, decisions: mountDeficits };
 }
 
 function validationsInPlan(plan) {
@@ -1188,7 +1189,7 @@ async function qualityOperations(root, plan, planPath) {
 
 /**
  * Contexto de ejecución de un Quality Plan: sus operaciones, cada una con el
- * carril que le da la política de la unit (runner aislado o carril de host).
+ * carril que le da la política de la unit (el host, o el runner Docker).
  * No hay aprobación: lo que no tiene carril falla aquí, antes de ejecutar nada.
  */
 export async function qualityExecutionContext({ project = ".", qualityPlan, runner, claimId, owner } = {}) {

@@ -171,7 +171,7 @@ test("ensureRunner construye y registra la imagen una vez, y la rehace si cambia
     return { exit_code: 0, stdout: "", stderr: "" };
   };
   const configure = async ({ image }) => {
-    config = { execution: { runners: { docker: { enabled: true, image: `${image.split(":")[0]}@sha256:${"a".repeat(64)}` } } } };
+    config = { execution: { isolation: "docker", runners: { docker: { image: `${image.split(":")[0]}@sha256:${"a".repeat(64)}` } } } };
     return { runner: { image: config.execution.runners.docker.image } };
   };
   const deps = { run, configure, readConfig: async () => structuredClone(config), writeConfig: async (_root, value) => { config = value; } };
@@ -201,6 +201,11 @@ async function proyectoNilo(t) {
   const created = join(parent, "proyecto");
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Tools" }));
+  // Aprovisionar es del perfil Docker (H1, 9.0.0): lo activa el propietario.
+  const configPath = join(created, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.isolation = "docker";
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, id: "UNIT-ALTA", goal: "Unit de riesgo alto que se certifica", risk: "high",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
@@ -253,9 +258,9 @@ test("tools:ensure runner asegura Docker y construye y registra la imagen del pr
     if (executable === "docker" && args[0] === "image") return { exit_code: 1, stdout: "", stderr: "No such image" };
     return fake.run(executable, args, options);
   };
-  let config = { execution: { runners: {} } };
+  let config = { execution: { isolation: "docker", runners: {} } };
   const deps = { ...options("linux", { run }), configure: async ({ image }) => {
-    config = { execution: { runners: { docker: { enabled: true, image: `${image.split(":")[0]}@sha256:${"b".repeat(64)}` } } } };
+    config = { execution: { isolation: "docker", runners: { docker: { image: `${image.split(":")[0]}@sha256:${"b".repeat(64)}` } } } };
     return { runner: { image: config.execution.runners.docker.image } };
   }, readConfig: async () => structuredClone(config), writeConfig: async (_root, value) => { config = value; } };
   const result = await ensureTools({ project: root, tools: ["runner"], apply: true, deps });

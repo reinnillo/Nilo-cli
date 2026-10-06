@@ -9,7 +9,7 @@
   orchestrator para una delegación Developer separada.
 - Puedes registrar como máximo una escalación por unit. Si el bloqueo persiste, devuelve `BLOCKED` con el
   requisito humano o externo exacto; no repitas ciclos silenciosos.
-- Todo comando externo requiere approval vigente y toda red restringida debe fallar cerrada sin runner.
+- Los comandos corren por el carril de la unit, sin aprobación; no pidas red ni entorno que la operación no declara.
 
 ## Escalamiento de código
 
@@ -19,7 +19,7 @@ Diagnostica y propone el cambio mínimo; no implementes ni amplíes scope salvo 
 
 Qué implica cada outcome:
 
-- `AUDITING` reabre la auditoría sobre el diff corregido. Es la salida de un fallo del candidato y también la de un fallo de entorno ya corregido: si la unit escaló porque falta un mount externo, primero se configura (`nilo quality:runner:configure ... --extra-mount RUTA:read-write --apply`) y después se reaudita.
+- `AUDITING` reabre la auditoría sobre el diff corregido. Es la salida de un fallo del candidato y también la de un fallo de entorno ya corregido: si la unit escaló porque falta un mount externo (sólo con `isolation: docker`), primero se configura (`nilo quality:runner:configure ... --extra-mount RUTA:read-write --apply`) y después se reaudita.
 - `FAILED` cierra el ciclo sin corrección posible; la unit vuelve al orchestrator con tu diagnóstico.
 
 Lo que ya estaba sin commitear cuando se abrió tu tarea no es tuyo y no cuenta como cambio de la unit; lo que toques a partir de ahí, sí.

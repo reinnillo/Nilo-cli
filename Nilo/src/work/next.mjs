@@ -11,7 +11,8 @@ import { requiresAudit } from "#work/unit-states";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, harnessFaultRounds, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
-import { declaredHostLane, pathMatchesPattern } from "#execution/code-unit";
+import { pathMatchesPattern } from "#execution/code-unit";
+import { executionLane } from "#execution/isolation";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -29,6 +30,7 @@ import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
+import { readHarnessConfig } from "#install/install";
 import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
 import { agentIntegrationStatus } from "#agents/hooks";
@@ -183,21 +185,19 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
       why: `${because}; no es trabajo del debugger ni del propietario: lo decide el ${policy.role}, y code:run:debug:open rechaza `
         + "la escalación (CODE-RUN-DECISION-REQUIRED) hasta que registre su decisión con nilo decision:record" };
   }
-  if (recovery.gate === "configuration" && !(live && claim.role === "debugger")) {
+  // El diagnóstico del runner ya sabe qué configurar (#44, #45). Sin un comando
+  // concreto no hay configuración que anunciar: sigue el debugger, que diagnostica.
+  if (recovery.gate === "configuration" && recovery.commands?.length && !(live && claim.role === "debugger")) {
     return { do: "Resolver la configuración o la autoridad de ejecución antes de volver a auditar",
-      // El diagnóstico del runner ya sabe qué configurar (#44, #45).
-      command: recovery.commands?.[0] ?? RUNNER_PROVISION,
+      command: recovery.commands[0],
       why: `${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger` };
   }
   return null;
 }
 
-/** Lo que aprovisiona el runner (T3, 8.0.0): Docker y la imagen, sin preguntar a nadie. */
-const RUNNER_PROVISION = "nilo tools:ensure runner --apply";
-
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
 function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], expired = null,
-  { isolated = false, amendment = null, delegations = [] } = {}) {
+  { lane = null, amendment = null, delegations = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -224,26 +224,11 @@ function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], expire
           : "code:run está en AUDITING y no hay claim de auditor; el auditor tiene que ser otro agente que el developer" };
     }
     // La aceptación corre por el carril de la unit, sin propuesta ni aprobación
-    // (9.0.0): el runner aislado o el carril de host que declara su contrato.
-    if (isolated) {
-      return { do: "Delegar la auditoría y registrar su veredicto: el runner aislado ejecuta la aceptación",
-        command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
-        why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el runner verificado aísla red, credenciales `
-          + "y workspace" };
-    }
-    const host = declaredHostLane(item);
-    if (host) {
-      return { do: "Delegar la auditoría y registrar su veredicto: la unit declara el carril de host",
-        command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
-        why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; el planner declaró que la aceptación corre en el host `
-          + `(${host.reason}); lo que corra queda network_enforced: false y no verificado en el recibo` };
-    }
-    // Sin runner no hay carril. No se pregunta a nadie: Nilo instala Docker y
-    // construye la imagen del runner desde la toolchain del proyecto (T3).
-    return { do: "Aprovisionar el runner aislado antes de auditar", command: RUNNER_PROVISION,
-      why: "este proyecto no tiene runner que aísle red, credenciales y workspace: Nilo lo instala y lo construye (puede tardar "
-        + "minutos: lánzalo en segundo plano). Lo que el sistema reserve al propietario entra en el Human-Gate y sólo retiene "
-        + "la auditoría" };
+    // (9.0.0): el host por defecto, o el runner Docker con isolation: docker (H1).
+    const where = lane?.lane === "docker" ? "el runner aislado ejecuta la aceptación" : `la aceptación corre en el host: ${lane?.reason ?? "el carril del proyecto"}`;
+    return { do: `Delegar la auditoría y registrar su veredicto: ${where}`,
+      command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
+      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; ${where}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
     const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, delegations) : null;
@@ -627,17 +612,10 @@ function withKnownValues(step, claim, agents, unitId) {
 }
 
 /** Bloqueos que ya existen y van a aparecer más adelante si nadie los mira. */
-async function blockersFor(root, audited) {
+async function blockersFor(root) {
   const blockers = [];
   const runner = await configuredQualityRunner(root).catch(() => null);
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
-  // Una unit que declara el carril de host no necesita el runner (S1).
-  const needRunner = audited.filter((item) => !declaredHostLane(item));
-  if (!isolated && needRunner.length) {
-    blockers.push({ code: "RUNNER-PROVISION-REQUIRED",
-      detail: `${needRunner.length} unit(s) que exigen auditoría necesitan el runner aislado y este proyecto no lo tiene: Nilo lo instala y lo construye desde la toolchain del proyecto`,
-      command: RUNNER_PROVISION });
-  }
   if (!(await exists(harnessPaths(root).config))) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
   }
@@ -789,7 +767,7 @@ async function humanGateHolds(root, items, initiativeOf) {
  * comando, porque el mismo comando significa otra cosa cuando lo pide un
  * bloqueo.
  */
-const BLOCKER_GUIDES = Object.freeze({ "RUNNER-PROVISION-REQUIRED": "provisioning", "NO-PATH-TO-DONE": "harness-feedback" });
+const BLOCKER_GUIDES = Object.freeze({ "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
   [/^nilo (?:code:run:audit|code:block:audit|code:block:show|quality:plan|quality:run)\b/, "certification"],
@@ -898,7 +876,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const target = choose(workable.filter(inFocus)) ?? choose(workable) ?? workable[0]
     ?? eligible.find(inFocus) ?? eligible[0] ?? null;
 
-  const { blockers, isolation_verified } = await blockersFor(root, audited);
+  const { blockers, isolation_verified } = await blockersFor(root);
   const mountDeficits = await externalMountDiagnostics(root, audited);
   for (const deficit of mountDeficits) blockers.push({ ...deficit,
     command: "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply",
@@ -940,7 +918,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
             : `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
           why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
         : unitStep(target, roles, run, claim, mountDeficits,
-          claim ? null : await lastExpiredClaim(root, target.id), { isolated: isolation_verified,
+          claim ? null : await lastExpiredClaim(root, target.id), { lane: executionLane(await readHarnessConfig(root), target),
             amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
             returnable: run ? await harnessFaultRounds(root, run) : [],
             block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative });

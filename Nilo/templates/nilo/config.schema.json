@@ -364,11 +364,16 @@
         "network",
         "approval",
         "classes",
+        "isolation",
         "runners"
       ],
       "properties": {
         "mode": {
           "const": "approval-required"
+        },
+        "isolation": {
+          "enum": ["host", "docker"],
+          "description": "Donde corren las pruebas: host por defecto; docker lo activa el propietario con nilo isolation docker --apply."
         },
         "automatic_actions": {
           "const": "internal-read-only"
@@ -476,7 +481,6 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "enabled",
                 "executable",
                 "image",
                 "user",
@@ -490,9 +494,6 @@
                 "cap_drop_all"
               ],
               "properties": {
-                "enabled": {
-                  "type": "boolean"
-                },
                 "executable": {
                   "type": "string",
                   "minLength": 1

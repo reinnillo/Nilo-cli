@@ -10,9 +10,8 @@ El PASS del auditor lleva la unit a `DONE` en el mismo comando que da el veredic
    tu claim se suelta solo. Un FAIL devuelve la unit al developer: suelta el claim con
    `nilo release --id UNIT --claim-id UUID --owner AGENT_ID`.
 
-- Sin runner aislado, la aceptación no corre: `nilo tools:ensure runner --apply` instala Docker si falta y
-  construye la imagen (guía `provisioning`). Sólo una unit cuyo contrato declara el carril de host
-  (`code_unit.acceptance.runner: host`, decisión del planner) corre fuera de él.
+- La aceptación corre donde diga el proyecto: en el host por defecto, o en el runner Docker con
+  `execution.isolation: docker` (guía `provisioning`).
 - Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta en su propio comando.
 - Un finding `DIRECT-CANDIDATE` abierto reprueba la entrega hasta resolverse. Corregido el candidato, se
   resuelve con evidencia nueva y un retest auditor PASS del candidato commiteado:

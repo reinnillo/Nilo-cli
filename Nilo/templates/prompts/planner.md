@@ -50,6 +50,6 @@ Integración externa exige `external_contract_refs[]` verificadas.
 
 Perfil en `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`. No declares señales para abaratarla. `work:profile` completa un perfil; `work:amend --id ID --from FILE --reason TEXT` cambia el contrato y cierra su run.
 
-`test_command` prueba sólo lo que la unit cambia, en el runner aislado; si necesita el host (Docker real), declara `runner: "host"` y `host_reason`.
+`test_command` prueba sólo lo que la unit cambia. Si el proyecto aísla con Docker y la prueba necesita el host (Docker real), declara `runner: "host"`.
 
 Corre `code:unit:validate` y corrige errores y `warnings` antes de delegar. Se ejecuta con `code:run:start --id WORK-ITEM-ID`.

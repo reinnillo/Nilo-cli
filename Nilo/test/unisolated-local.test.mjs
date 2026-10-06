@@ -9,13 +9,19 @@ import { claimWorkItem, releaseClaim } from "#work/claims";
 import { executionDoctor, runUnitLocalOperation } from "#execution/execution";
 import { authorizeOperation } from "#execution/execution-policy";
 import { resolveProject } from "#core/paths";
-import { addAuthorizedWorkItem, addHostLaneUnit } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addCodeUnit } from "./support/planning.mjs";
 
-async function fixture(name) {
+async function fixture(name, { isolation } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "harness-unisolated-"));
   const created = join(parent, name);
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Unisolated" }));
+  if (isolation) {
+    const configPath = join(created, ".Nilo", "config.json");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    config.execution.isolation = isolation;
+    await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+  }
   const git = (args) => execFileSync("git", args, { cwd: created, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
   git(["add", "."]); git(["commit", "-m", "baseline"]);
@@ -32,65 +38,66 @@ const localOperation = (overrides = {}) => ({
   ...overrides,
 });
 
-// Desde 8.0.0 el carril local no se firma (S1) y desde 9.0.0 no hay grants ni
-// aprobaciones: sólo el runner aislado o el carril de host que declara el
-// contrato de la unit.
-test("sin runner ni carril de host, el carril local no se concede", async (t) => {
-  const data = await fixture("cerrado"); t.after(data.cleanup);
+// Desde 8.0.0 el carril local no se firma (S1); desde 9.0.0 no hay grants ni
+// aprobaciones, y el carril lo da el modo del proyecto (H1): el host por defecto.
+test("en el host por defecto, el carril local se concede sin runner", async (t) => {
+  const data = await fixture("host-por-defecto"); t.after(data.cleanup);
   const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
     operation: localOperation(), runner: null };
-  await assert.rejects(() => authorizeOperation(args), /RUNNER-PROVISION-REQUIRED/);
+  const authorization = await authorizeOperation(args);
+  assert.deepEqual([authorization.mode, authorization.network_enforced, authorization.enforcement_verified], ["unit-local-host", false, false]);
 });
 
-// `execution:doctor` prometía un carril local degradado que este gate nunca
-// concede. Mientras el gate siga cerrado, el rechazo debe nombrar la causa y las
-// dos únicas salidas soportadas, en vez de dejar un código sin destino.
-test("el rechazo sin carril explica la causa y las vías soportadas", async (t) => {
-  const data = await fixture("explicado"); t.after(data.cleanup);
+// Con Docker activo y el runner caído, el rechazo nombra la causa y las dos
+// salidas, en vez de dejar un código sin destino.
+test("con isolation: docker y sin runner, el rechazo explica la causa y las dos salidas", async (t) => {
+  const data = await fixture("explicado", { isolation: "docker" }); t.after(data.cleanup);
   const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
     operation: localOperation(), runner: null };
   await assert.rejects(() => authorizeOperation(args), (error) => {
-    assert.match(error.message, /^RUNNER-PROVISION-REQUIRED: no hay runner de aislamiento configurado/);
+    assert.match(error.message, /^ISOLATION-RUNNER-UNAVAILABLE: el proyecto aísla las pruebas con Docker y no hay runner Docker que ejecute/);
     assert.match(error.message, /`nilo tools:ensure runner --apply`/);
-    assert.match(error.message, /contrato de UNIT-LOCAL: code_unit\.acceptance\.runner: host con host_reason/);
+    assert.match(error.message, /`nilo isolation host --apply`/);
     return true;
   });
 });
 
 test("el rechazo nombra la capacidad exacta que al runner le falta", async (t) => {
-  const data = await fixture("capacidad"); t.after(data.cleanup);
+  const data = await fixture("capacidad", { isolation: "docker" }); t.after(data.cleanup);
   const runner = { name: "docker", enforces_network: true, isolates_credentials: false, confines_workspace: true };
   const args = { root: data.root, workItemId: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: "dev",
     operation: localOperation(), runner };
   await assert.rejects(() => authorizeOperation(args), /docker no acredita: isolates_credentials/);
 });
 
-test("con el carril de host declarado, la aceptación corre en el host y registra integridad no verificada", async (t) => {
+test("en el host, la aceptación corre sin runner y registra integridad no verificada", async (t) => {
   const data = await fixture("host"); t.after(data.cleanup);
   // Las dos units comparten write_set: la del fixture suelta su claim.
   await releaseClaim({ project: data.root, id: "UNIT-LOCAL", claimId: data.claim.claim_id, owner: data.claim.owner });
-  await addHostLaneUnit({ project: data.root, id: "UNIT-HOST", command: "node --version" });
+  await addCodeUnit({ project: data.root, id: "UNIT-HOST", command: "node --version" });
   const claim = await claimWorkItem({ project: data.root, id: "UNIT-HOST", owner: "dev-host", role: "developer", ttlSeconds: 300 });
   const run = await runUnitLocalOperation({ project: data.root, workItemId: "UNIT-HOST",
     command: "node --version", claimId: claim.claim_id, owner: claim.owner });
   assert.equal(run.authorization.mode, "unit-local-host");
-  assert.match(run.authorization.host_reason, /binario real del host/);
+  assert.equal(run.authorization.host_reason, "el proyecto prueba en el host (execution.isolation: host)");
   assert.equal(run.authorization.human_authenticated, false);
   assert.equal(run.result.exit_code, 0);
   assert.equal(run.result.enforcement.status, "UNVERIFIED");
 });
 
-// El diagnóstico no puede prometer lo que el gate no concede.
-test("execution:doctor declara que sin runner verificable no hay carril degradado", async (t) => {
-  const data = await fixture("doctor"); t.after(data.cleanup);
-  const report = await executionDoctor(data.root);
-  assert.equal(report.isolation_verified, false);
-  assert.equal(report.runner, null);
-  const warnings = report.warnings.join("\n");
-  assert.match(warnings, /RUNNER-PROVISION-REQUIRED/);
-  assert.match(warnings, /nilo tools:ensure runner --apply/);
-  assert.match(warnings, /no existe carril degradado/);
-  assert.doesNotMatch(warnings, /se ejecuta localmente/);
+// El diagnóstico dice el modo y lo que da: en el host, red y entorno sin
+// verificar; con Docker caído, cómo reconstruirlo o volver al host.
+test("execution:doctor dice el modo del proyecto y lo que verifica", async (t) => {
+  const host = await fixture("doctor"); t.after(host.cleanup);
+  const report = await executionDoctor(host.root);
+  assert.deepEqual([report.isolation, report.isolation_verified, report.runner], ["host", false, null]);
+  assert.match(report.warnings.join("\n"), /las pruebas corren en el host .*no verificados.*nilo isolation docker --apply/);
+  assert.doesNotMatch(report.warnings.join("\n"), /RUNNER-PROVISION-REQUIRED|tools:ensure/);
+
+  const docker = await fixture("doctor-docker", { isolation: "docker" }); t.after(docker.cleanup);
+  const caido = await executionDoctor(docker.root);
+  assert.deepEqual([caido.isolation, caido.isolation_verified], ["docker", false]);
+  assert.match(caido.warnings.join("\n"), /ISOLATION-RUNNER-UNAVAILABLE.*nilo tools:ensure runner --apply.*nilo isolation host --apply/);
 });
 
 // El runner que el proyecto declara se resuelve dentro de la ejecución y no en
@@ -101,7 +108,7 @@ test("una ejecución resuelve sola el runner que el proyecto habilitó", async (
   const digest = "b".repeat(64);
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.runners.docker.enabled = true;
+  config.execution.isolation = "docker";
   config.execution.runners.docker.image = `nilo-test@sha256:${digest}`;
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
 
@@ -131,13 +138,13 @@ test("un runner explícito manda sobre el que el proyecto declara", async (t) =>
   const data = await fixture("runner-explicito"); t.after(data.cleanup);
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.runners.docker.enabled = true;
+  config.execution.isolation = "docker";
   config.execution.runners.docker.image = `nilo-test@sha256:${"c".repeat(64)}`;
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
 
   await assert.rejects(
     () => runUnitLocalOperation({ project: data.root, workItemId: "UNIT-LOCAL", command: "node --version",
       claimId: data.claim.claim_id, owner: "dev", runner: null }),
-    /RUNNER-PROVISION-REQUIRED/,
+    /ISOLATION-RUNNER-UNAVAILABLE/,
   );
 });

@@ -9,9 +9,14 @@ import { ownerHome } from "#governance/owner-profile";
 import { requiresAudit } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
 import { addQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
+import { ISOLATION_MODES, assertDockerIsolation, projectIsolation } from "#execution/isolation";
 
 /**
  * Provisión autónoma de lo que el arnés necesita (T1, 8.0.0).
+ *
+ * Desde 9.0.0 (H1) sólo se aprovisiona con `execution.isolation: docker`: las
+ * pruebas corren en el host por defecto, y Docker es el perfil que el
+ * propietario activa con `nilo isolation docker --apply`.
  *
  * Hasta 7.1.2, sin Docker Nilo no tenía runner y lo convertía en una decisión
  * del propietario: configurar una imagen que él había construido o firmar cada
@@ -252,6 +257,7 @@ export async function ensureTools({ project = ".", tools = ["docker"], apply = f
   const root = await resolveProject(project);
   const unknown = tools.filter((tool) => !["docker", "runner"].includes(tool));
   if (unknown.length) throw new Error(`TOOLS-UNKNOWN: Nilo no sabe aprovisionar ${unknown.join(", ")}; conoce docker y runner`);
+  assertDockerIsolation(await (deps.readConfig ?? readHarnessConfig)(root), `tools:ensure ${tools.join(" ")}`);
   const result = {};
   if (!apply) {
     result.docker = { status: "preview", state: await dockerState({ run: deps.run }), provisioning: await readProvisioning("docker") };
@@ -269,6 +275,29 @@ export async function ensureTools({ project = ".", tools = ["docker"], apply = f
         readConfig: deps.readConfig ?? readHarnessConfig, writeConfig: deps.writeConfig ?? ((target, value) => writeManagedJson(harnessPaths(target).config, value)) });
   }
   return { status: Object.values(result).every((entry) => ["READY", "preview"].includes(entry.status)) ? (apply ? "ready" : "preview") : "pending", tools: result };
+}
+
+/**
+ * `nilo isolation [host|docker] [--apply]`: dónde corren las pruebas del
+ * proyecto, la decisión del propietario (H1, 9.0.0). Sin modo, dice el actual.
+ * `docker` escribe el modo y después aprovisiona: lo que el sistema reserve al
+ * propietario va al Human-Gate. `host` conserva la configuración del runner
+ * para volver a ella.
+ */
+export async function setIsolation({ project = ".", mode, apply = false, deps = {} } = {}) {
+  const root = await resolveProject(project);
+  const readConfig = deps.readConfig ?? readHarnessConfig;
+  const writeConfig = deps.writeConfig ?? ((target, value) => writeManagedJson(harnessPaths(target).config, value));
+  const config = await readConfig(root);
+  const current = projectIsolation(config);
+  const runner = { image: config?.execution?.runners?.docker?.image ?? null };
+  if (mode === undefined) return { status: "current", isolation: current, runner };
+  if (!ISOLATION_MODES.includes(mode)) throw new Error(`ISOLATION-MODE-UNKNOWN: ${mode}; los modos son ${ISOLATION_MODES.join(" y ")}`);
+  if (!apply) return { status: "preview", isolation: current, target: mode, runner };
+  if (current !== mode) await writeConfig(root, { ...config, execution: { ...config.execution, isolation: mode } });
+  if (mode === "host") return { status: "applied", isolation: "host", runner };
+  const provisioning = await (deps.ensureTools ?? ensureTools)({ project: root, tools: ["runner"], apply: true, deps });
+  return { status: "applied", isolation: "docker", provisioning };
 }
 
 /** `nilo tools:status`: qué hay en esta máquina y qué registró la última provisión. */
@@ -354,7 +383,7 @@ export async function ensureRunner(root, { run = runCommand, invoke = run, confi
   const config = await readConfig(root);
   const current = config?.execution?.runners?.docker;
   const imagePresent = current?.image ? (await run("docker", ["image", "inspect", "--format", "{{.Id}}", current.image], { timeoutMs: 30_000 })).exit_code === 0 : false;
-  if (current?.enabled && current.provisioned?.fingerprint === fingerprint && imagePresent) {
+  if (current?.provisioned?.fingerprint === fingerprint && imagePresent) {
     return { status: "READY", image: current.image, fingerprint, rebuilt: false, toolchain, ...await restoreScoped(root, current, { invoke, repair }) };
   }
   const directory = join(root, ".Nilo", "runtime", "runner");

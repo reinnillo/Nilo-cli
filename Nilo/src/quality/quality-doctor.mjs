@@ -3,32 +3,30 @@ import { resolveProject } from "#core/paths";
 import { buildValidationDag } from "#quality/quality-executor";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { configuredQualityRunner } from "#execution/execution";
+import { projectIsolation } from "#execution/isolation";
 import { listWorkItems } from "#work/work-items";
 import { requiresAudit } from "#work/unit-states";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 
 /**
- * El bloqueo que anuncia el doctor debe ser el que va a aparecer al cerrar.
- *
- * Antes sólo miraba las validaciones V2, así que una unit con validaciones
- * configuradas salía `ok` y moría después en `code:run:audit` con
- * un gate distinto del que anunciaba: dos gates, un solo diagnóstico.
+ * Con `isolation: docker` y un runner que no acredita aislamiento, la auditoría
+ * fallará al ejecutar (H1, 9.0.0). En el host no hay runner que pedir.
  */
 function runnerDecision(units) {
   return {
-    code: "RUNNER-PROVISION-REQUIRED",
+    code: "ISOLATION-RUNNER-UNAVAILABLE",
     actor: "orchestrator",
-    // El bloqueo es del proyecto, no de una unit: alcanza a todas las auditadas.
+    // El fallo es del proyecto, no de una unit: alcanza a todas las auditadas.
     unit_id: null,
     unit_ids: units.map((item) => item.id),
-    decision: "Aprovisionar el runner aislado antes de que estas unidades lleguen a la auditoría.",
-    impact: "Sin él, `nilo code:run:audit` no puede ejecutar la aceptación y devuelve RUNNER-PROVISION-REQUIRED al auditar.",
-    recommendation: "Ejecutar `nilo tools:ensure runner --apply` (en segundo plano): instala Docker si falta y construye y registra la imagen desde la toolchain del proyecto.",
+    decision: "Reconstruir el runner Docker o volver a probar en el host.",
+    impact: "Con execution.isolation: docker, `nilo code:run:audit` no puede ejecutar la aceptación y devuelve ISOLATION-RUNNER-UNAVAILABLE.",
+    recommendation: "Ejecutar `nilo tools:ensure runner --apply` (en segundo plano): instala Docker si falta y reconstruye la imagen desde la toolchain del proyecto.",
     options: [
-      "Aprovisionar el runner ahora: la auditoría ya lo encuentra listo.",
-      "Corregir el riesgo si fue clasificado por encima de su impacto real: cambia los gates aplicables.",
+      "Reconstruir el runner: la auditoría lo encuentra listo.",
+      "Volver al host (decisión del propietario): nilo isolation host --apply.",
     ],
-    if_undecided: "Las unidades avanzan hasta la auditoría y se aprovisiona ahí, después del trabajo.",
+    if_undecided: "Las unidades avanzan hasta la auditoría y fallan ahí.",
   };
 }
 
@@ -84,14 +82,15 @@ export async function qualityDoctor(project = ".") {
     for (const item of audited) decisions.push(setupDecision(item));
     if (decisions.length) warnings.push(`QUALITY-V2-SETUP-REQUIRED: ${decisions.length} unit(s) que exigen auditoría no tienen validaciones V2`);
   }
+  const isolation = projectIsolation(config);
   const runner = await configuredQualityRunner(root).catch(() => null);
   const isolationVerified = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
-  if (!isolationVerified && audited.length) {
+  if (isolation === "docker" && !isolationVerified && audited.length) {
     decisions.push(runnerDecision(audited));
-    warnings.push(`RUNNER-PROVISION-REQUIRED: ${audited.length} unit(s) que exigen auditoría necesitan el runner aislado; `
-      + (runner ? `el runner ${runner.name} no acredita aislamiento completo` : "no hay runner de aislamiento configurado"));
+    warnings.push(`ISOLATION-RUNNER-UNAVAILABLE: ${audited.length} unit(s) que exigen auditoría corren en el runner Docker; `
+      + (runner ? `el runner ${runner.name} no acredita aislamiento completo` : "no hay runner Docker que ejecute"));
   }
-  return { schema_version: "1.6.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
-    decisions, isolation_verified: isolationVerified, runner: runner?.name ?? null,
+  return { schema_version: "1.7.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
+    decisions, isolation, isolation_verified: isolationVerified, runner: runner?.name ?? null,
     workspace_packages: graph.packages.length, graph_sha256: graph.graph_sha256, scheduler: dag?.capacity ?? capacity, waves: dag?.layers.length ?? null };
 }

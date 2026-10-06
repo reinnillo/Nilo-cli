@@ -1111,7 +1111,7 @@ test("code:run:audit usa el runner que el proyecto declara, no el carril de auto
   const data = await fixture("audit-runner"); t.after(data.cleanup);
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.runners.docker.enabled = true;
+  config.execution.isolation = "docker";
   config.execution.runners.docker.image = `nilo-test@sha256:${"a".repeat(64)}`;
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
 
@@ -1446,9 +1446,9 @@ test("sin deuda encauzada un FAIL de ronda no exige finding", async (t) => {
   assert.equal(auditada.rounds.at(-1).audit.result, "FAIL");
 });
 
-// La auditoría ejecuta la aceptación por el carril de la unit: sin runner ni carril
-// de host, next aprovisiona el runner antes de mandar a auditar.
-test("next lleva al auditor y, sin carril para la aceptación, aprovisiona el runner", async (t) => {
+// La auditoría ejecuta la aceptación por el carril de la unit: en el host por
+// defecto, sin runner que aprovisionar (H1, 9.0.0).
+test("next lleva al auditor y la aceptación corre en el host, sin aprovisionar nada", async (t) => {
   const data = await fixture("ventana-antes-de-auditar"); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
@@ -1468,10 +1468,10 @@ test("next lleva al auditor y, sin carril para la aceptación, aprovisiona el ru
   await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
   await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
 
-  // Sin runner ni carril de host la aceptación no tiene dónde correr: Nilo aprovisiona el runner (T3).
-  const sinCarril = await nextAction({ project: data.root });
-  assert.match(sinCarril.next.do, /Aprovisionar el runner aislado/);
-  assert.equal(sinCarril.next.command, "nilo tools:ensure runner --apply");
+  const enHost = await nextAction({ project: data.root });
+  assert.match(enHost.next.command, /^nilo code:run:audit --id CODE-UNIT-DEMO /);
+  assert.match(enHost.next.do, /la aceptación corre en el host/);
+  assert.doesNotMatch(JSON.stringify(enHost), /tools:ensure/);
 });
 
 // R0 — el brief es el único contexto del developer: orden fijo, sólo lo necesario
@@ -1790,10 +1790,10 @@ test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; el 
   await soltarAuditor(data, inicial.unit_id);
   // La configuracion se anuncia, no se impone: el debugger puede re-auditar despues.
   const paso = (await nextAction({ project: data.root })).next;
-  assert.equal(paso.command, "nilo tools:ensure runner --apply");
-  assert.ok(!paso.owner_decision, "la configuración la aprovisiona Nilo");
-  assert.match(paso.why, /INFRASTRUCTURE \(configuration\)/);
-  assert.match(paso.why, /--role debugger/);
+  // Sin un comando concreto que configurar, next no manda a aprovisionar: sigue el debugger, que diagnostica.
+  assert.doesNotMatch(paso.command, /tools:ensure|execution:doctor/);
+  assert.match(paso.command, /code:run:debug:open|--role debugger/);
+  assert.ok(!paso.owner_decision);
   assert.equal((await openDebuggingTask({ project: data.root, id: inicial.unit_id })).state, "DEBUGGING");
 
   const repetido = await fixture("recuperacion-repetido"); t.after(repetido.cleanup);
@@ -2080,7 +2080,16 @@ test("las metricas de una unit legada de codigo cuentan como control heredado", 
 // candidato; el déficit de mount, en cambio, lo mide el arnés.
 const ENOENT_HERMANO = "Error: ENOENT: no such file or directory, open '/workspace/core-data-service/database/schema.sql'";
 
-async function unitConHermano(data, { mounts } = {}) {
+async function conModo(root, isolation) {
+  const configPath = join(root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.execution.isolation = isolation;
+  await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
+}
+
+// Los mounts sólo existen con un contenedor (H1, 9.0.0): estas pruebas usan el perfil Docker.
+async function unitConHermano(data, { mounts, isolation = "docker" } = {}) {
+  await conModo(data.root, isolation);
   const unit = unidad({ id: "CODE-UNIT-HERMANO" });
   const knowledgePath = join(data.root, ".Nilo", "knowledge", "config.json");
   const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
@@ -2139,9 +2148,22 @@ async function enlazarHermano(data) {
   await writeFile(join(data.root, ".git", "info", "exclude"), "node_modules/\n", "utf8");
 }
 
+// En el host una ruta hermana no necesita mount: el mismo FAIL es del candidato, y next no pide configurar nada.
+test("en el host, la superficie hermana y la dependencia enlazada no piden mount: el FAIL es del candidato", async (t) => {
+  const data = await fixture("hermano-en-host"); t.after(data.cleanup);
+  await enlazarHermano(data);
+  const inicial = await unitConHermano(data, { isolation: "host" });
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
+  const fallo = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
+  assert.equal(fallo.rounds[0].audit.result, "FAIL");
+  assert.equal(fallo.rounds[0].audit.mount_scope_deficits, undefined);
+  assert.doesNotMatch(JSON.stringify(await nextAction({ project: data.root })), /EXTERNAL-MOUNT|extra-mount|quality:runner:configure/);
+});
+
 test("una dependencia enlazada fuera del proyecto y sin mount bloquea la auditoría como infraestructura, sin gastar ronda", async (t) => {
   const data = await fixture("enlace-hermano"); t.after(data.cleanup);
   await enlazarHermano(data);
+  await conModo(data.root, "docker");
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   const bloqueado = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: IMPORT_SIN_RESOLVER }) });
@@ -2156,6 +2178,7 @@ test("una dependencia enlazada fuera del proyecto y sin mount bloquea la auditor
   // Con el mount, el enlace resuelve en el runner: el mismo FAIL vuelve a ser del candidato.
   const montado = await fixture("enlace-hermano-montado"); t.after(montado.cleanup);
   await enlazarHermano(montado);
+  await conModo(montado.root, "docker");
   const configPath = join(montado.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.execution.runners.docker.extra_mounts = [{ host_path: "../page-components-service", read_only: true }];
@@ -2258,7 +2281,7 @@ const DIGEST_FALSO = "d".repeat(64);
 async function habilitarRunnerFalso(root) {
   const configPath = join(root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.execution.runners.docker.enabled = true;
+  config.execution.isolation = "docker";
   config.execution.runners.docker.image = `nilo-test@sha256:${DIGEST_FALSO}`;
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   const calls = [];
@@ -2308,8 +2331,9 @@ test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni 
   assert.equal(ejecucion[ejecucion.indexOf("--network") + 1], "none");
 });
 
-test("sin runner, code:run:audit falla y next aprovisiona el runner", async (t) => {
+test("con Docker activo y sin runner, code:run:audit falla con sus salidas y next no aprovisiona", async (t) => {
   const data = await fixture("audit-sin-runner"); t.after(data.cleanup);
+  await conModo(data.root, "docker");
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
   const actor = await auditorConWriteSet(data.root, documento.unit_id);
@@ -2317,15 +2341,14 @@ test("sin runner, code:run:audit falla y next aprovisiona el runner", async (t) 
 
   const paso = (await nextAction({ project: data.root })).next;
 
-  assert.equal(paso.command, "nilo tools:ensure runner --apply", "Nilo aprovisiona el runner; no se pregunta a nadie");
+  assert.match(paso.command, /^nilo code:run:audit --id CODE-UNIT-DEMO /, "next no manda a aprovisionar");
   assert.ok(!paso.owner_decision);
-  assert.match(paso.why, /segundo plano/);
 
   await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
     checkResults: [aprobado()], runner: null }), (error) => {
-    assert.match(error.message, /^RUNNER-PROVISION-REQUIRED: no hay runner de aislamiento configurado/);
+    assert.match(error.message, /^ISOLATION-RUNNER-UNAVAILABLE: el proyecto aísla las pruebas con Docker y no hay runner Docker que ejecute/);
     assert.match(error.message, /`nilo tools:ensure runner --apply`/);
-    assert.match(error.message, /contrato de CODE-UNIT-DEMO: code_unit\.acceptance\.runner: host con host_reason/);
+    assert.match(error.message, /`nilo isolation host --apply`/);
     return true;
   });
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING", "un rechazo no escribe veredicto");
