@@ -121,7 +121,7 @@ test("upgrade convierte las atestaciones firmadas que verifican y archiva las de
     candidate_head: { commit_sha: "b".repeat(40), tree_sha: "c".repeat(40) }, candidate_sha256: "d".repeat(64),
     not_before: ahora(-60_000), expires_at: ahora(86_400_000) };
   await writeFile(join(waivers, "exencion-1.json"), JSON.stringify(firmar(exencion)), "utf8");
-  // Sin exenciones en 9.0.0, se archivan las dos, verifique su firma o no.
+  // Sin exenciones en 9.0.0, se archivan las dos con las de 8.x en legacy-9, verifique su firma o no.
   const ajena = { ...firmar({ ...exencion, id: "exencion-2" }), signature: Buffer.from("otra").toString("base64") };
   await writeFile(join(waivers, "exencion-2.json"), JSON.stringify(ajena), "utf8");
   const atestacion = { id: "atestacion-1", issuer: "nilo-owner-evidence-attestation", authentication: "passphrase", signed_by: "alex",
@@ -136,7 +136,7 @@ test("upgrade convierte las atestaciones firmadas que verifican y archiva las de
   const archivo = join(root, ".Nilo", "archive", "owner-signature");
   for (const [name, original] of [["exencion-1.json", firmar(exencion)], ["exencion-2.json", ajena]]) {
     assert.equal(await exists(join(waivers, name)), false, `${name} sale del runtime`);
-    const archivada = JSON.parse(await readFile(join(archivo, "quality", "waivers", name), "utf8"));
+    const archivada = JSON.parse(await readFile(join(root, ".Nilo", "runtime", "legacy-9", "runtime", "quality", "waivers", name), "utf8"));
     assert.deepEqual(archivada.grant, original.grant, `${name} se archiva tal cual`);
   }
 

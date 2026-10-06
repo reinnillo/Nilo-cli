@@ -1599,7 +1599,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   if (result === "PASS" && !held) {
     const root = await resolveProject(project);
     const blockers = await passBlockers(root, (await getWorkItem(root, id)).item, verifiedFindings.map((entry) => entry.finding));
-    if (blockers.length) throw new Error(`${blockers.join(" ")} No se escribió nada.`);
+    if (blockers.length) throw new Error(`${blockers.map((entry) => entry.message).join(" ")} No se escribió nada.`);
   }
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditBlock");

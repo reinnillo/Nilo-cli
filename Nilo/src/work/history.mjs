@@ -96,7 +96,8 @@ async function runOwnedTransition(root, run, item, role, outcome, to) {
 }
 
 /**
- * Lo que impide que una unit llegue a DONE, como mensajes con su código. Hasta
+ * Lo que impide que una unit llegue a DONE: cada bloqueo con su código, lo que
+ * lo causa (`findings` o `roles`) y su mensaje. Hasta
  * 8.1.0 lo comprobaba `close`, sólo en su vía; ahora vale para toda vía a DONE
  * porque la comprueba quien escribe la transición:
  *
@@ -111,12 +112,14 @@ export async function finishBlockers(root, item, history, role, { resolving = []
   if (open.length) {
     const how = item.kind === "code" ? "el auditor lo verifica corregido en la auditoría del bloque, con un check {\"unit\", \"finding\"}"
       : `resuélvelo con nilo finding:resolve --id ${item.id} --finding-id ID`;
-    blockers.push(`DONE-OPEN-FINDING: ${item.id} tiene abierto ${open.join(", ")} (DIRECT-CANDIDATE): ${how} antes de cerrar la unit.`);
+    blockers.push({ code: "DONE-OPEN-FINDING", findings: open,
+      message: `DONE-OPEN-FINDING: ${item.id} tiene abierto ${open.join(", ")} (DIRECT-CANDIDATE): ${how} antes de cerrar la unit.` });
   }
   const roles = requiredRoleStatus(item, { ...history, events: [...(history?.events ?? []), { role }] }, await unitCodeRun(root, item.id));
   const missing = roles.filter((entry) => entry.status === "REQUIRED");
   if (missing.length) {
-    blockers.push(`DONE-REQUIRED-ROLE-MISSING: ${item.id} no llega a DONE sin ${missing.map((entry) => `${entry.role} (${entry.reason})`).join(", ")}.`);
+    blockers.push({ code: "DONE-REQUIRED-ROLE-MISSING", roles: missing.map((entry) => entry.role),
+      message: `DONE-REQUIRED-ROLE-MISSING: ${item.id} no llega a DONE sin ${missing.map((entry) => `${entry.role} (${entry.reason})`).join(", ")}.` });
   }
   return blockers;
 }
@@ -193,7 +196,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     if (owned) throw owned;
     if (to === "DONE") {
       const blockers = await finishBlockers(root, item, history, role);
-      if (blockers.length) throw new Error(`${blockers.join(" ")} No se escribió nada.`);
+      if (blockers.length) throw new Error(`${blockers.map((entry) => entry.message).join(" ")} No se escribió nada.`);
     }
     await mkdir(paths.workHistoryEvents, { recursive: true });
     const timing = runtimeTiming(claim.acquired_at);

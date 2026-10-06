@@ -22,8 +22,9 @@ import { appendQuestions, humanGatePath, readHumanGate } from "#work/human-gate"
  * - Las atestaciones firmadas pasan a registros con `migrated_from: owner-signature`
  *   y quien las firmó, si la firma verifica con la clave del perfil y no está
  *   revocada. Si no, se archivan, igual que los grants: ya no autorizan nada.
- * - Las exenciones de categoría firmadas se archivan: desde 9.0.0 una categoría
- *   sin validación no detiene nada y no hay exención que conservar.
+ * - Las exenciones de categoría firmadas no se tocan aquí: desde 9.0.0 no hay
+ *   exenciones, y la migración a 9.0.0 las archiva todas, de 7.x y de 8.x, por
+ *   una sola vía (`legacyArchive`).
  *
  * Todo es puro respecto al disco: devuelve contenido y retiradas para que
  * `upgrade` los escriba con su backup y su rollback. Es idempotente porque lo que
@@ -31,8 +32,6 @@ import { appendQuestions, humanGatePath, readHumanGate } from "#work/human-gate"
  */
 
 export const MIGRATED_FROM = "owner-signature";
-/** La exención firmada por el propietario en 7.x. */
-const LEGACY_WAIVER_ISSUER = "nilo-owner-waiver";
 const VIA = "upgrade-8.0.0";
 const ARCHIVE = ".Nilo/archive/owner-signature";
 const LEGACY_FIELDS = ["human_gate", "awaiting_owner", "owner_decisions"];
@@ -155,8 +154,8 @@ function verification(envelope, authority) {
 }
 
 /**
- * Las exenciones, atestaciones y grants firmados de 7.x: los registros que se
- * convierten, los que se archivan y por qué.
+ * Las atestaciones y grants firmados de 7.x: los registros que se convierten,
+ * los que se archivan y por qué.
  */
 export async function signedRecordTargets(root) {
   const authority = await legacyAuthority(root);
@@ -175,10 +174,6 @@ export async function signedRecordTargets(root) {
     targets.push({ relative_path: rel(path), content: `${JSON.stringify({ [key]: record, [`${key}_sha256`]: sha256(record) }, null, 2)}\n` });
     report.converted.push({ path: rel(path), id: record.id });
   };
-  for (const path of await jsonFiles(join(harnessPaths(root).runtime, "quality", "waivers"))) {
-    const envelope = await readJson(path).catch(() => null);
-    if (envelope?.grant?.issuer === LEGACY_WAIVER_ISSUER) await archive(path, "las exenciones de categoría no existen desde 9.0.0: una categoría sin validación no detiene nada");
-  }
   const findings = harnessPaths(root).findings;
   for (const unit of (await exists(findings)) ? (await readdir(findings, { withFileTypes: true })).filter((entry) => entry.isDirectory()) : []) {
     for (const path of await jsonFiles(join(findings, unit.name, "attestations"))) {

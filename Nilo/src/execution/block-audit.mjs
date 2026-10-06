@@ -239,7 +239,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   if (passed) {
     const blockers = [];
     for (const { unit, judgement } of judged) blockers.push(...await passBlockers(root, runs.get(unit).item, judgement.verifiedFindings.map((entry) => entry.finding)));
-    if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.join(" ")} No se commiteó ni se escribió nada.`);
+    if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.map((entry) => entry.message).join(" ")} No se commiteó ni se escribió nada.`);
     assertCanCommit(root, state.block);
   }
   const commits = passed ? await commitUnits(root, state.block, units, agentId) : new Map();

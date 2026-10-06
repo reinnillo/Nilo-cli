@@ -10,15 +10,20 @@ import { PRODUCT_NAME, VERSION } from "#core/version";
 import { GENERATED_PROFILE_MARKER, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace, snapshotQueue, validateInitiativesWorkspace } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
-import { unitFileName, unitLocations } from "#work/unit-storage";
+import { HUMAN_GATE_FILE } from "#work/human-gate";
+import { generateCurrent } from "#work/handoff";
+import { archivedUnitLocations, unitFileName, unitLocations } from "#work/unit-storage";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { convertUnit, gateTargets, signedRecordTargets } from "#install/owner-model-migration";
+import { RETIRED_INITIATIVES, convertUnitTo9, currentExecution, legacyArchive } from "#install/release-9-migration";
 
 const TARGET_VERSION = "2.1.0";
+/** Directorios que vacían las migraciones anteriores a 9.0.0: el queue legacy, el feedback y los grants. */
+const LEGACY_DIRECTORIES = Object.freeze([".Nilo/queue", ".Nilo/work/initiatives", ".Nilo/runtime/feedback", ".Nilo/runtime/grants"]);
 const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0"]);
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
@@ -45,27 +50,6 @@ async function retiredRoleFiles(root) {
   return retirements;
 }
 
-/**
- * Una unit con `assigned_role` retirado dejaria de validar. Se reasigna al rol
- * que absorbio sus responsabilidades, reescribiendo el fichero donde ya vive.
- * El indice se regenera del arbol despues, asi que aqui no hay espejo que
- * mantener: ese era justo el problema que 2.2.0 elimina.
- */
-async function reassignedUnits(root) {
-  const targets = [];
-  const changes = [];
-  for (const location of (await unitLocations(root)).values()) {
-    const replacement = RETIRED_ROLE_REPLACEMENT[location.item.assigned_role];
-    const repointed = repointQueuePaths(location.item);
-    if (!replacement && repointed === location.item) continue;
-    const next = replacement ? { ...repointed, assigned_role: replacement } : repointed;
-    const content = Buffer.from(`${JSON.stringify(next, null, 2)}
-`);
-    targets.push(target(root, `.Nilo/work/${location.relative_path}`, content, "runtime-state"));
-    changes.push({ id: location.item.id, replacement: replacement ?? location.item.assigned_role, sha256: sha256(content) });
-  }
-  return { targets, changes };
-}
 async function storageConfig(path, scope) {
   const current = (await exists(path)) ? await readJson(path) : {};
   return { ...current, schema_version: TARGET_VERSION, scope,
@@ -119,14 +103,17 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
     paths: { ...config.paths, queue: ".Nilo/work/queue", storage: ".Nilo/storage", connectors: ".Nilo/connectors", roles: ".Nilo/roles" },
     signal_storage: { authority: "harness-only", local_path: ".Nilo/storage", automatic_processing: "scheduled-one-shot",
       automatic_investigation: "preliminary-read-only", executable_work_requires_approval: true },
-    execution: { mode: "approval-required", automatic_actions: "internal-read-only", external_processes: "exact-human-approval",
+    // El modo (`isolation`) y el runner que el proyecto ya tenga se conservan
+    // (`currentExecution`, 9.0.0); el resto de la política es fija.
+    execution: currentExecution({ mode: "approval-required", automatic_actions: "internal-read-only", external_processes: "exact-human-approval",
       shell: "forbidden", inherit_environment: false,
       network: { default: "deny", unenforced: "record-only", unrestricted_requires_explicit_override: true },
       approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
       classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
-      runners: { docker: { enabled: false, executable: "docker", image: null, user: "65534:65534", cpus: 2,
+      isolation: config.execution?.isolation,
+      runners: { docker: { executable: "docker", image: null, user: "65534:65534", cpus: 2,
         memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, extra_mounts: [], rootfs_read_only: true,
-        no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) } } },
+        no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) } } }),
     connectors: { authority: "harness-only", unknown: "blocked", drift: "blocked", approval: "owner-required-expiring" },
   };
 }
@@ -253,75 +240,89 @@ function repointQueuePaths(item) {
 }
 
 /**
- * M1 (8.0.0): convierte cada unit abierta del modelo de 7.x y acumula sus
- * preguntas por initiative. Lo usan los dos caminos que escriben units, el
- * movimiento desde el queue legacy y la migración de las abiertas, para que un
- * proyecto converja en una sola pasada venga de donde venga.
+ * La única conversión de una unit, la escriba quien la escriba (el movimiento
+ * desde el queue legacy o la migración de las que ya están en el árbol), para
+ * que un proyecto converja en una sola pasada venga de donde venga. Compone, en
+ * orden:
+ *
+ *   - el reapuntado de `.Nilo/queue` y el rol retirado (`RETIRED_ROLE_REPLACEMENT`);
+ *   - en una abierta, el schema_version vigente (1.3.0) y el modelo de firmas y
+ *     esperas de 7.x (M1, 8.0.0), cuyas preguntas pasan al Human-Gate de su
+ *     initiative;
+ *   - lo que retira 9.0.0 (`convertUnitTo9`), con el run que cambia con ella.
+ *
+ * Antes eran dos pasos que reescribían el mismo fichero, y el segundo pisaba al
+ * primero: una unit del architect con campos de 7.x perdía la reasignación.
+ * Una archivada (DONE) sólo pierde lo que le impediría leerse.
  */
-async function ownerModelCollector(root) {
+async function unitConverter(root) {
   const ownerId = (await loadOwnerProfile(root).catch(() => null))?.effective.id ?? null;
   const pending = new Map();
   const units = new Map();
+  const runs = [];
+  const states = [];
   return {
-    convert(item, initiativeId) {
-      if (!units.has(initiativeId)) units.set(initiativeId, new Set());
-      units.get(initiativeId).add(item.id);
-      if (item.status === "DONE") return item;
-      const converted = convertUnit(item, { ownerId });
-      if (converted.questions.length) {
-        if (!pending.has(initiativeId)) pending.set(initiativeId, []);
-        pending.get(initiativeId).push(...converted.questions);
+    states,
+    async convert(raw, initiativeId, { archived = false } = {}) {
+      if (!archived) {
+        if (!units.has(initiativeId)) units.set(initiativeId, new Set());
+        units.get(initiativeId).add(raw.id);
       }
-      return converted.item;
+      const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
+      let item = repointQueuePaths(replacement ? { ...raw, assigned_role: replacement } : raw);
+      if (!archived && item.status !== "DONE") {
+        if (item.schema_version !== "1.3.0") {
+          item = { ...item, schema_version: "1.3.0", relations: item.relations ?? [], depends_on: item.depends_on ?? [],
+            security: item.security ?? null, risk_corrections: item.risk_corrections ?? [] };
+        }
+        const converted = convertUnit(item, { ownerId });
+        if (converted.questions.length) {
+          if (!pending.has(initiativeId)) pending.set(initiativeId, []);
+          pending.get(initiativeId).push(...converted.questions);
+        }
+        item = converted.item;
+      }
+      const release = await convertUnitTo9(root, item, { archived });
+      if (release.run) runs.push(release.run);
+      if (release.change) states.push(release.change);
+      return release.item;
     },
-    async gates() {
-      return (await gateTargets(root, pending, units)).map((gate) => target(root, gate.relative_path, gate.content, "runtime-state"));
+    async targets() {
+      return [...(await gateTargets(root, pending, units)).map((gate) => target(root, gate.relative_path, gate.content, "runtime-state")),
+        ...runs.map((run) => target(root, run.relative_path, run.content, "runtime-state"))];
     },
   };
 }
 
 /**
- * Migra las units abiertas: al schema_version vigente (1.3.0), con los campos
- * ausentes que el esquema espera, y sin el modelo de firmas y esperas del
- * propietario de 7.x (M1, 8.0.0), cuyas preguntas pasan al Human-Gate de su
- * initiative. Es el único paso que reescribe una unit abierta: dos que
- * reescribieran el mismo fichero se pisarían. Units en DONE no se tocan.
- * Idempotente.
+ * Reescribe cada unit del árbol, viva o archivada, que la conversión cambia.
+ * Las de una initiative retirada (`RETIRED_INITIATIVES`) no se convierten: se
+ * archivan enteras. Idempotente.
  */
-async function migrateOpenUnits(root) {
-  const locations = await unitLocations(root);
+async function migrateUnits(root) {
+  const converter = await unitConverter(root);
+  const retired = new Set(RETIRED_INITIATIVES);
   const targets = [];
-  const changes = [];
-  const owner = await ownerModelCollector(root);
-
-  for (const location of locations.values()) {
-    const item = location.item;
-    if (item.status === "DONE") { owner.convert(item, location.initiative_id); continue; }
-    const normalized = item.schema_version === "1.3.0" ? item : {
-      ...item,
-      schema_version: "1.3.0",
-      relations: item.relations ?? [],
-      depends_on: item.depends_on ?? [],
-      security: item.security ?? null,
-      risk_corrections: item.risk_corrections ?? [],
-    };
-    const converted = owner.convert(normalized, location.initiative_id);
-    if (converted === item) continue;
-
-    const content = Buffer.from(`${JSON.stringify(converted, null, 2)}\n`);
+  const changes = new Map();
+  const visit = async (location, archived) => {
+    if (retired.has(location.initiative_id)) return;
+    const item = await converter.convert(location.item, location.initiative_id, { archived });
+    if (item === location.item) return;
+    const content = Buffer.from(`${JSON.stringify(item, null, 2)}\n`);
     targets.push(target(root, `.Nilo/work/${location.relative_path}`, content, "runtime-state"));
-    changes.push({ id: location.item.id, sha256: sha256(content), item: converted });
-  }
-  targets.push(...await owner.gates());
-
-  return { targets, changes };
+    if (!archived) changes.set(location.item.id, { sha256: sha256(content), item });
+  };
+  for (const location of (await unitLocations(root)).values()) await visit(location, false);
+  for (const location of (await archivedUnitLocations(root)).values()) await visit(location, true);
+  targets.push(...await converter.targets());
+  return { targets, changes, states: converter.states };
 }
 
 async function unitStorageMigration(root) {
   const legacy = join(root, ".Nilo", "queue");
-  if (!(await exists(legacy))) return { targets: [], retirements: [] };
+  if (!(await exists(legacy))) return { targets: [], retirements: [], states: [] };
   const names = (await readdir(legacy)).filter((name) => name.endsWith(".json")).sort();
-  if (!names.length) return { targets: [], retirements: await filesUnder(root, ".Nilo/work/initiatives") };
+  if (!names.length) return { targets: [], retirements: await filesUnder(root, ".Nilo/work/initiatives"), states: [] };
 
   let previous = {};
   const indexPath = join(root, ".Nilo", "work", "index.json");
@@ -332,14 +333,13 @@ async function unitStorageMigration(root) {
   const taken = new Set();
   const entries = [];
   const targets = [];
-  const owner = await ownerModelCollector(root);
+  const converter = await unitConverter(root);
   for (const name of names) {
     const raw = JSON.parse(await readFile(join(legacy, name), "utf8"));
-    // Un proyecto puede saltar de 2.1.8 a 2.2.0: el rol retirado se reasigna en
-    // el mismo paso, o la unit no validaria en su ubicacion nueva.
-    const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
+    // Un proyecto puede saltar de 2.1.8 a 2.2.0: la unit se convierte en el
+    // mismo paso, o no validaria en su ubicacion nueva.
     const initiative_id = previous[raw.id]?.initiative_id ?? "UNASSIGNED";
-    const item = owner.convert(repointQueuePaths(replacement ? { ...raw, assigned_role: replacement } : raw), initiative_id);
+    const item = await converter.convert(raw, initiative_id);
     const file = unitFileName(item.id, taken);
     taken.add(file.replace(/\.json$/, ""));
     const relative_path = `queue/${initiative_id}/units/${file}`;
@@ -354,13 +354,13 @@ async function unitStorageMigration(root) {
   // disco: durante el preview el arbol nuevo todavia no existe.
   const workspace = await buildInitiativesWorkspace(root, { schema_version: "2.0.0", source: ".Nilo/work/queue", entries });
   for (const file of workspace.files) targets.push(target(root, `.Nilo/work/${file.path}`, file.content, "runtime-state"));
-  targets.push(...await owner.gates());
+  targets.push(...await converter.targets());
 
   const retirements = [
     ...names.map((name) => ({ label: "project", root, relative_path: `.Nilo/queue/${name}`, path: join(legacy, name) })),
     ...await filesUnder(root, ".Nilo/work/initiatives"),
   ];
-  return { targets, retirements };
+  return { targets, retirements, states: converter.states };
 }
 
 
@@ -374,6 +374,8 @@ const LEVELS = Object.freeze([["phase", "phases"], ["block", "blocks"], ["unit",
  *     sesiones se descarta.
  *   - Las fases son las etapas del trabajo (A2): un tipo renombrado pasa al que
  *     lo sustituye (`RENAMED_PHASE_KINDS`, `analisis` → `planeacion`).
+ *   - La auditoría es siempre del bloque (U1, G1): la declaración `audit` de un
+ *     bloque sale.
  *
  * Corre antes de la numeración de 7.0.0, así que un árbol anterior a 7.0.0 se
  * pone al día y se numera en el mismo upgrade, y la numeración sólo conoce la
@@ -384,15 +386,22 @@ function currentTree(tree) {
   const record = (phase) => Boolean(phase) && typeof phase === "object";
   const nested = (phase) => record(phase) && Object.hasOwn(phase, "sessions");
   const renamed = (phase) => record(phase) && Object.hasOwn(RENAMED_PHASE_KINDS, phase.kind ?? "");
-  if (!phases.some((phase) => nested(phase) || renamed(phase)) && !Object.hasOwn(tree?.sequences ?? {}, "session")) return tree;
+  const blocksOf = (phase) => [...(Array.isArray(phase.blocks) ? phase.blocks : []),
+    ...(Array.isArray(phase.sessions) ? phase.sessions : []).flatMap((session) => (Array.isArray(session?.blocks) ? session.blocks : []))];
+  const declared = (phase) => record(phase) && blocksOf(phase).some((block) => record(block) && Object.hasOwn(block, "audit"));
+  if (!phases.some((phase) => nested(phase) || renamed(phase) || declared(phase)) && !Object.hasOwn(tree?.sequences ?? {}, "session")) return tree;
   const { session: _session, ...sequences } = tree.sequences ?? {};
   return { ...tree, ...(tree.sequences ? { sequences } : {}), phases: phases.map((phase) => {
     if (!record(phase)) return phase;
-    const { sessions, ...rest } = phase;
+    const { sessions: _sessions, ...rest } = phase;
     const kind = renamed(phase) ? { kind: RENAMED_PHASE_KINDS[phase.kind] } : {};
-    if (!nested(phase)) return { ...rest, ...kind };
-    return { ...rest, ...kind, blocks: [...(Array.isArray(rest.blocks) ? rest.blocks : []),
-      ...(Array.isArray(sessions) ? sessions : []).flatMap((session) => (Array.isArray(session?.blocks) ? session.blocks : []))] };
+    // La auditoría es siempre del bloque (U1): la declaración `audit` no la lee nadie.
+    const blocks = blocksOf(phase).map((block) => {
+      if (!record(block) || !Object.hasOwn(block, "audit")) return block;
+      const { audit: _audit, ...kept } = block;
+      return kept;
+    });
+    return nested(phase) || Array.isArray(rest.blocks) ? { ...rest, ...kind, blocks } : { ...rest, ...kind };
   }) };
 }
 
@@ -402,7 +411,8 @@ async function treeFiles(root) {
   for (const [scope, base] of [["active", join(work, "queue")], ["archived", join(work, "history")]]) {
     if (!(await exists(base))) continue;
     for (const entry of await readdir(base, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name === "events") continue;
+      // Una initiative retirada se archiva entera, sin ponerla al día.
+      if (!entry.isDirectory() || entry.name === "events" || RETIRED_INITIATIVES.includes(entry.name)) continue;
       const path = join(base, entry.name, "initiative.json");
       if (!(await exists(path))) continue;
       const stored = JSON.parse(await readFile(path, "utf8"));
@@ -561,6 +571,33 @@ async function buildTargets(discovery, config) {
   return targets;
 }
 
+/**
+ * Lo que el archivado de lo terminado (`archiveDoneWork`, que `applyUpgrade`
+ * corre después de escribir) puede tocar, para que el backup lo cubra. Ese paso
+ * mueve las units en DONE de `queue/` a `history/`, reescribe los dos árboles,
+ * el Human-Gate y `work-plan.json`, y si la initiative termina entera la saca
+ * de `queue/`. Sin esto el rollback restauraba la unit en `queue/` y dejaba su
+ * copia archivada: la misma unit dos veces. Desde 9.0.0 la migración cierra
+ * units (G1), así que el caso es el normal y no la excepción.
+ */
+async function archivePreservation(root, entries) {
+  const work = ".Nilo/work";
+  const done = new Map();
+  for (const entry of entries) {
+    if (entry.item.status !== "DONE") continue;
+    if (!done.has(entry.initiative_id)) done.set(entry.initiative_id, []);
+    done.get(entry.initiative_id).push(entry.file.split("/").at(-1));
+  }
+  const paths = new Set(done.size ? [`${work}/work-plan.json`] : []);
+  for (const [initiativeId, names] of done) {
+    for (const scope of ["queue", "history"]) {
+      for (const file of await filesUnder(root, `${work}/${scope}/${initiativeId}`)) paths.add(file.relative_path);
+    }
+    for (const name of ["initiative.json", HUMAN_GATE_FILE, ...names.map((file) => `units/${file}`)]) paths.add(`${work}/history/${initiativeId}/${name}`);
+  }
+  return [...paths].sort().map((path) => ({ label: "project", root, relative_path: path, path: join(root, path) }));
+}
+
 async function currentHash(path) { return (await exists(path)) ? sha256(await readFile(path)) : null; }
 
 async function writeBytesAtomic(path, content) {
@@ -607,6 +644,7 @@ export async function planUpgrade({ project = "." } = {}) {
   const discovery = await discoverKnowledge(root);
   const configPath = join(discovery.project, ".Nilo", "config.json");
   const config = await readJson(configPath);
+  const nextExecution = currentExecution(config.execution);
   const targets = await buildTargets(discovery, config);
   // The queue is captured before any target is planned.  No control work-item is
   // created here: the exact captured set is what gets mirrored.
@@ -616,26 +654,18 @@ export async function planUpgrade({ project = "." } = {}) {
   // sin destruir curacion. Se acabo la rama "workspace curado".
   const storage = await unitStorageMigration(discovery.project);
   const treeRenumbering = [];
+  const unitStates = [...storage.states];
+  const preserved = [];
   targets.push(...storage.targets);
   if (!storage.targets.length) {
-    const reassigned = await reassignedUnits(discovery.project);
-    targets.push(...reassigned.targets);
-    const schemaUpgrade = await migrateOpenUnits(discovery.project);
-    targets.push(...schemaUpgrade.targets);
-    const patched = { ...queueSnapshot, entries: queueSnapshot.entries.map((entry) => {
-      const reassignChange = reassigned.changes.find((candidate) => candidate.id === entry.id);
-      const schemaChange = schemaUpgrade.changes.find((candidate) => candidate.id === entry.id);
-      const changes = { ...entry };
-      if (reassignChange) {
-        changes.sha256 = reassignChange.sha256;
-        changes.item = { ...entry.item, assigned_role: reassignChange.replacement };
-      }
-      if (schemaChange) {
-        changes.sha256 = schemaChange.sha256;
-        changes.item = reassignChange ? { ...schemaChange.item, assigned_role: reassignChange.replacement } : schemaChange.item;
-      }
-      return changes;
-    }) };
+    const units = await migrateUnits(discovery.project);
+    targets.push(...units.targets);
+    unitStates.push(...units.states);
+    // El índice se deriva de las units como quedan, sin las de una initiative retirada.
+    const patched = { ...queueSnapshot, entries: queueSnapshot.entries
+      .filter((entry) => !RETIRED_INITIATIVES.includes(entry.initiative_id))
+      .map((entry) => (units.changes.has(entry.id) ? { ...entry, ...units.changes.get(entry.id) } : entry)) };
+    preserved.push(...await archivePreservation(discovery.project, patched.entries));
     // 7.0.0: los árboles se renumeran y se marcan antes de derivar el índice,
     // que se construye con ellos, no con los de disco.
     const standard = await treeStandardMigration(discovery.project);
@@ -649,8 +679,11 @@ export async function planUpgrade({ project = "." } = {}) {
   // 8.0.0 (M1): las exenciones y atestaciones firmadas pasan a registros; los grants se archivan.
   const signed = await signedRecordTargets(discovery.project);
   for (const entry of signed.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
+  // 9.0.0 (G1): lo que ya no lee nadie se archiva en `.Nilo/runtime/legacy-9/`.
+  const legacy = await legacyArchive(discovery.project);
+  for (const entry of legacy.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
   const retirements = [...await retiredRoleFiles(discovery.project), ...storage.retirements, ...feedback.retirements,
-    ...signed.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
+    ...[...signed.retirements, ...legacy.retirements].map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
   const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".Nilo/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo", "manifest.json"))) {
@@ -672,7 +705,12 @@ export async function planUpgrade({ project = "." } = {}) {
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody, ...(feedback.drafts.length ? { discarded_feedback_drafts: feedback.drafts } : {}),
     ...(signed.report.converted.length || signed.report.archived.length ? { owner_signature_records: signed.report } : {}),
-    ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}), workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements };
+    ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}),
+    ...(unitStates.length ? { unit_states: unitStates } : {}),
+    ...(legacy.archived.length ? { legacy_archive: legacy.archived } : {}),
+    isolation: { mode: nextExecution.isolation, image: nextExecution.runners?.docker?.image ?? null },
+    workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
+    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories] };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -686,7 +724,12 @@ async function createBackup(plan) {
   const backupId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${plan.plan_sha256.slice(0, 12)}`;
   const backupRoot = join(plan.project, ".Nilo", "runtime", "upgrades", TARGET_VERSION, backupId);
   const entries = [];
-  for (const item of [...plan._targets, ...(plan._retirements ?? [])]) {
+  const covered = new Set();
+  for (const item of [...plan._targets, ...(plan._retirements ?? []), ...(plan._preserved ?? [])]) {
+    // Lo que el archivado puede tocar suele ser ya un target: una sola entrada por fichero.
+    const key = `${resolve(item.root)} ${item.relative_path}`.toLowerCase();
+    if (covered.has(key)) continue;
+    covered.add(key);
     const existed = await exists(item.path);
     const backupPath = join(backupRoot, "raw", item.label, item.relative_path);
     let digest = null;
@@ -820,7 +863,8 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     for (const item of plan._retirements ?? []) await rm(item.path, { force: true });
     // Borrar los ficheros deja el directorio vacío en pie, y "eliminar el queue"
     // significa que deje de existir. Sólo se retira si ya no queda nada dentro.
-    for (const legacy of [".Nilo/queue", ".Nilo/work/initiatives", ".Nilo/runtime/feedback", ".Nilo/runtime/grants"]) {
+    // Qué directorios vacía la migración lo dice el plan.
+    for (const legacy of plan._directories) {
       const directory = join(plan.project, legacy);
       if (!(await exists(directory))) continue;
       if ((await filesUnder(plan.project, legacy)).length) continue;
@@ -833,6 +877,9 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     if (plan.workspace_regenerated) await validateInitiativesWorkspace(plan.project);
     await migrateHistoryEvents(plan.project);
     await archiveDoneWork({ project: plan.project });
+    // La migración mueve estados (G1): las vistas derivadas se regeneran con
+    // ellos, como cuando `history` cierra una unit.
+    await generateCurrent(plan.project);
   } catch (error) {
     await restoreBackup(backupRoot);
     throw new Error(`${error.message}; rollback automático verificado`);

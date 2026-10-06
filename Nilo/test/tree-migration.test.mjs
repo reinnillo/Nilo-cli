@@ -100,8 +100,10 @@ test("el upgrade aplana las sesiones, renumera fases y bloques, conserva las uni
   // Evidencia intacta: ni una unit, ni el runtime, ni el finding cambian un byte, y siguen verificando.
   const after = { work: await files(root, ".Nilo/work"), runtime: await files(root, ".Nilo/runtime") };
   for (const [path, content] of Object.entries(evidence)) assert.equal(after.work[path], content, path);
-  // Lo único que el upgrade escribe en runtime es suyo: su backup con el recibo y el registro de la integración.
-  const upgradeOwn = (path) => path.startsWith(".Nilo/runtime/upgrades/") || path === ".Nilo/runtime/agents/integration.json";
+  // Lo único que el upgrade escribe en runtime es suyo: su backup con el recibo, el registro de la integración y la
+  // fuente del relevo, que regenera con los estados migrados (G1).
+  const upgradeOwn = (path) => path.startsWith(".Nilo/runtime/upgrades/")
+    || [".Nilo/runtime/agents/integration.json", ".Nilo/runtime/handoff-source.json"].includes(path);
   const evidenceOf = (snapshot) => Object.fromEntries(Object.entries(snapshot).filter(([path]) => !upgradeOwn(path)));
   assert.deepEqual(evidenceOf(after.runtime), evidenceOf(before.runtime));
   assert.equal((await verifyFindings(root, "UNIT-A")).ok, true);
