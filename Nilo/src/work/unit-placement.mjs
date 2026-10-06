@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
-import { NODE_DECLARATIONS, TREE_LIMITS, assertTreeWritable, declarationErrors, declarationFlag, declarationFlagName,
+import { NODE_DECLARATIONS, assertTreeWritable, declarationErrors, declarationFlag, declarationFlagName,
   isMarkedForRestructure, isPhaseKind, normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
 import { TREE_STATUSES } from "#work/unit-states";
@@ -247,13 +247,16 @@ const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
  *   - la forma: números asignados por Nilo (N2) y únicos en la initiative,
  *     título, estado, hijos, y units que existen y están en un solo bloque;
  *   - el tipo de cada fase y las units que admite (F1);
- *   - lo que declara cada nivel, los topes y el ámbito de cada bloque (F2).
+ *   - lo que declara cada nivel y el ámbito de cada bloque (F2);
+ *   - con `whole`, un árbol que se escribe entero (`work:plan:write`): ningún
+ *     bloque de una sola unit (A3, 9.0.0). `work:add` y `work:place` lo hacen
+ *     crecer de a una unit, y la lectura no rechaza un árbol que está creciendo.
  *
  * `items` es la unit de cada `work_item_id` de este árbol. Un árbol marcado
  * para reestructurar es anterior al estándar: de F1 y F2 sólo se comprueba que
  * una fase con tipo lo tenga válido y admita sus units.
  */
-export function initiativeTreeErrors(tree, items = new Map()) {
+export function initiativeTreeErrors(tree, items = new Map(), { whole = false } = {}) {
   if (!isRecord(tree)) return ["WORK-TREE-SHAPE: el árbol de una initiative es un objeto"];
   const errors = [];
   const marked = isMarkedForRestructure(tree);
@@ -276,9 +279,6 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     if (marked) return;
     for (const { problem } of declarationErrors(level, node)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
   };
-  const limit = (level, node, count, max, what, next) => {
-    if (!marked && count > max) errors.push(`WORK-TREE-LIMIT: ${nodeLabel(level, node)} tiene ${count} ${what} y el máximo es ${max}; ${next}`);
-  };
   for (const phase of listOf(tree.phases)) {
     // Un árbol anterior a 9.0.0 cuelga sus bloques de sesiones: se aplana con el
     // upgrade, y leerlo a medias daría una lista de errores que no dice por qué.
@@ -294,7 +294,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
       shape("block", block, nodeLabel("block", block), "units");
       declarations("block", block);
       const units = listOf(block.units);
-      limit("block", block, units.length, TREE_LIMITS.units_per_block, "units", `abre otro bloque con ${newNodeFlags("block")}`);
+      if (whole && !marked && units.length === 1) errors.push(singleUnitBlockError(tree.id, phase, block, items.get(units[0].work_item_id)));
       let scope = null;
       try { scope = marked ? null : normalizeScope(block.scope); } catch { /* ya es un WORK-TREE-DECLARATION */ }
       for (const unit of units) {
@@ -323,9 +323,32 @@ export function initiativeTreeErrors(tree, items = new Map()) {
   return errors;
 }
 
+/**
+ * Un bloque de una sola unit (A3, 9.0.0): el bloque es la unidad de paralelo y
+ * de auditoría, y con una unit no hay ni lo uno ni lo otro. El rechazo dice
+ * dónde puede ir la unit —los otros bloques de su fase cuyo ámbito cubre lo
+ * que escribe— o qué completar. Lo usan el validador de un árbol escrito entero
+ * y `next`, que no lanza un bloque así.
+ */
+export function singleUnitBlockError(initiativeId, phase, block, item) {
+  const ref = item?.id ?? listOf(block.units)[0]?.work_item_id ?? "su unit";
+  const fits = blocksThatFit(phase, block, item);
+  const move = fits.length
+    ? `súmala a ${fits.join(" o ")}, de su misma fase (nilo work:place --id ${ref} --initiative ${initiativeId} --phase ${phase.id} --block ${fits[0]} --apply), o `
+    : "";
+  return `WORK-TREE-BLOCK-SINGLE: el bloque ${block.id} «${block.title}» de ${phase.id} en ${initiativeId} tiene una sola unit (${ref}) y un bloque `
+    + `se lanza con al menos dos: ${move}añade al bloque otra unit de su entrega (work:add --phase ${phase.id} --block ${block.id}), partiendo ${ref} si son dos`;
+}
+
+/** Los otros bloques de la fase donde cabe la unit: su ámbito cubre lo que escribe. */
+export function blocksThatFit(phase, block, item) {
+  const covers = (candidate) => { try { return scopeFitsWorkSet(normalizeScope(candidate.scope), item?.write_set ?? []); } catch { return false; } };
+  return listOf(phase.blocks).filter((candidate) => candidate.id !== block.id && covers(candidate)).map((candidate) => candidate.id);
+}
+
 /** Lanza `WORK-TREE-INVALID` con todos los incumplimientos del árbol, o nada si cumple. */
-export function assertInitiativeTree(tree, items = new Map()) {
-  return throwTreeErrors(tree, initiativeTreeErrors(tree, items));
+export function assertInitiativeTree(tree, items = new Map(), options = {}) {
+  return throwTreeErrors(tree, initiativeTreeErrors(tree, items, options));
 }
 
 /**

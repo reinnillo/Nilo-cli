@@ -107,14 +107,6 @@ export function phaseKindError(tree, phase, unit, mismatches = phaseKindMismatch
 }
 
 /**
- * Topes del árbol (7.0.0). Son del producto, no configuración del consumidor:
- * impiden amontonar —el módulo entero en un bloque— pero no exigen tamaño. Una
- * unit por bloque de más dice que ese bloque son dos. Los topes de la sesión
- * salieron con ella (9.0.0).
- */
-export const TREE_LIMITS = Object.freeze({ units_per_block: 4 });
-
-/**
  * Lo que declara cada nivel al nacer, con la flag que lo declara. La fase dice
  * qué tipo de trabajo admite, qué produce y cuándo está terminada; el bloque,
  * qué rutas cubre, y toda unit que contiene escribe dentro de ellas.

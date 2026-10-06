@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -14,7 +14,7 @@ import { unitPosition } from "#work/unit-placement";
 import { pathsOverlap } from "#execution/code-unit";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
 
 /**
  * El lote lanzable (L4, 9.0.0): `next` da todas las units que el orchestrator
@@ -37,18 +37,35 @@ async function proyecto(t, name) {
   return root;
 }
 
-/** Una unit de código con su write-set; el fixture la coloca en la fase de desarrollo. */
-function codigo(root, id, writeSet, extra = {}) {
-  return addAuthorizedWorkItem({ project: root, id, goal: `Unit ${id} que trabaja ${writeSet.join(", ")}`, kind: "code", risk: "medium",
+/**
+ * El bloque de desarrollo que comparten las units de código de cada prueba: un
+ * bloque se lanza con al menos dos units (A3, 9.0.0), así que el lote se mide
+ * sobre un bloque, no sobre los de una unit que saldrían de repartir por ámbito.
+ */
+async function desarrollo(root) {
+  const tree = await readFile(join(root, ".Nilo", "work", "queue", "fixture", "initiative.json"), "utf8").then(JSON.parse, () => null);
+  const phase = tree?.phases.find((entry) => entry.kind === "desarrollo");
+  return phase ? { initiativeId: "fixture", phase: phase.id, block: phase.blocks[0].id }
+    : { initiativeId: "fixture", phaseTitle: "Construcción", phaseKind: "desarrollo", blockTitle: "Construcción", blockScope: ["src/**"] };
+}
+
+/** Una unit de código con su write-set, en el bloque de desarrollo de la prueba. */
+async function codigo(root, id, writeSet, extra = {}) {
+  return addAuthorizedWorkItem({ project: root, id, ...(await desarrollo(root)), goal: `Unit ${id} que trabaja ${writeSet.join(", ")}`, kind: "code", risk: "medium",
     readSet: writeSet, writeSet, acceptance: ["La suite termina en verde"], tests: ["node --version"], assignedRole: "developer",
     codeUnit: { ...CODE_UNIT, id, scope: { ...CODE_UNIT.scope, read_paths: writeSet, write_paths: writeSet, max_files_changed: 10 } }, ...extra });
 }
 
-/** Una unit del planner: el fixture la coloca en una fase de análisis, que va antes si se crea primero. */
-function analisis(root, id) {
-  return addAuthorizedWorkItem({ project: root, id, goal: `Unit ${id} que analiza el problema antes de construir`, kind: "general", risk: "low",
+/**
+ * Una unit del planner: el fixture la coloca en una fase de planeación, que va
+ * antes si se crea primero. Su bloque tiene una hermana ya cerrada, para que se lance.
+ */
+async function analisis(root, id) {
+  const created = await addAuthorizedWorkItem({ project: root, id, goal: `Unit ${id} que analiza el problema antes de construir`, kind: "general", risk: "low",
     readSet: [`docs/${id}.md`], writeSet: [`docs/${id}.md`], acceptance: ["El análisis queda escrito"], tests: ["node --version"],
     assignedRole: "planner", deliverable: "report" });
+  await withClosedSibling(root, id);
+  return created;
 }
 
 async function preguntar(root, unit) {

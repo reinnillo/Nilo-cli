@@ -16,7 +16,7 @@ import { developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from 
 import { projectForAgent } from "#cli/agent-output";
 import { readGuide } from "#agents/guides";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-agent-output-${process.pid}`);
 
@@ -50,6 +50,7 @@ async function proyecto(name) {
   await addAuthorizedWorkItem({ project: root, id: UNIT, goal: "Unit que llega a DONE con salida compacta", risk: "medium",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: [CHECK], tests: ["node --version"],
     kind: "code", codeUnit: CODE_UNIT, assignedRole: "developer" });
+  await withClosedSibling(root, UNIT);
   git(root, ["init"]); git(root, ["config", "user.email", "h@e.invalid"]); git(root, ["config", "user.name", "H"]);
   git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };

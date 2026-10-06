@@ -26,11 +26,15 @@ function unit(data, overrides = {}) { return { project: data.root, goal: "Implem
   phaseTitle: "Fase A", phaseKind: "planeacion", phaseDeliverable: "El análisis de la iniciativa A", phaseExitCriteria: "El análisis está entregado",
   blockTitle: "Bloque A", blockScope: ["docs/**", ".Nilo/docs/**"],
   ...identity(data), ...overrides }; }
+/** Una segunda unit en el bloque B-000 de su initiative: un plan escrito entero no tiene bloques de una unit (A3, 9.0.0). */
+const sibling = (data, overrides = {}) => unit(data, { goal: "Implementar la segunda unidad verificable del bloque", phase: "P-000", block: "B-000", phaseTitle: undefined,
+  phaseKind: undefined, phaseDeliverable: undefined, phaseExitCriteria: undefined, blockTitle: undefined, blockScope: undefined, ...overrides });
 
 test("sólo planner delegado con claim activo puede crear unit y plan", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addWorkItem(unit(data));
-  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-a", title: "Iniciativa A", status: "READY", phases: [{ id: "P-000", title: "Fase A", kind: "planeacion", deliverable: "El análisis de la iniciativa A", exit_criteria: "El análisis está entregado", status: "READY", blocks: [{ id: "B-000", title: "Bloque A", scope: ["docs/**"], status: "READY", units: [{ title: "Unit A", status: "READY", work_item_id: "init-a/U-000" }] }] }] }] };
+  await addWorkItem(sibling(data));
+  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-a", title: "Iniciativa A", status: "READY", phases: [{ id: "P-000", title: "Fase A", kind: "planeacion", deliverable: "El análisis de la iniciativa A", exit_criteria: "El análisis está entregado", status: "READY", blocks: [{ id: "B-000", title: "Bloque A", scope: ["docs/**"], status: "READY", units: [{ title: "Unit A", status: "READY", work_item_id: "init-a/U-000" }, { title: "Unit A2", status: "READY", work_item_id: "init-a/U-001" }] }] }] }] };
   await writeWorkPlan({ project: data.root, plan, ...identity(data) });
   assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "work-plan.json"))).initiatives[0], "init-a");
 });
@@ -96,8 +100,10 @@ const bare = ({ $schema, schema_version: version, ...tree }) => tree;
 test("una escritura de planificación sólo toca la initiative que cubre el claim", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const own = await addWorkItem(unit(data));
+  await addWorkItem(sibling(data));
   const b = await otherPlanner(data.root, "init-b", "planner-2");
   const foreign = await addWorkItem(unit(data, { initiativeId: "init-b", ...b, planningContext: undefined }));
+  await addWorkItem(sibling(data, { initiativeId: "init-b", ...b, planningContext: undefined }));
   const a = identity(data, { planningContext: undefined });
   const declaringA = identity(data);
   const mismatch = /PLANNING-AUTHORITY-(CLAIM-)?CONTEXT-MISMATCH/;

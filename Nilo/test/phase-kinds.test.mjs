@@ -169,6 +169,8 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   t.after(() => rm(parent, { recursive: true, force: true }));
 
   const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("informe previo", "planner"), ...newPhase("planeacion") });
+  // Un plan escrito entero no tiene bloques de una unit (A3, 9.0.0).
+  await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("segundo informe previo", "planner"), phase: "P-000", block: "B-000" });
   const path = join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json");
   const typed = await tree(root);
   // Así lo deja el upgrade: la fase legada sin tipo y el árbol marcado.

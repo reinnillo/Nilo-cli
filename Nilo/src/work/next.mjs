@@ -21,7 +21,7 @@ import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/fa
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { NEW_NODE_FLAGS, unitPosition } from "#work/unit-placement";
-import { phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
+import { phaseGate, restructurePending, singleUnitBlocks, workTreeOrder } from "#work/work-plan";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
@@ -548,6 +548,22 @@ async function firstUnitStep(root, claims) {
 }
 
 /**
+ * Un bloque de una unit no se lanza (A3, 9.0.0): el planner suma la unit a otro
+ * bloque de su fase que la admita o completa el suyo con otra unit. Sólo sale
+ * cuando no queda otro trabajo que abrir; el lote lo muestra antes, esperando.
+ */
+async function singleBlockStep(root, claims, unitId, single) {
+  const { prerequisites, identity } = await plannerRoute(root, claims, { context: single.initiative });
+  const place = (block) => `nilo work:place --id ${unitId} --initiative ${single.initiative} --phase ${single.phase} --block ${block} ${identity} --apply`;
+  const add = `nilo work:add --from PATH ${identity}`;
+  return { do: `Completar el bloque ${single.block} de ${single.initiative}: un bloque se lanza con al menos dos units`,
+    command: single.fits.length ? place(single.fits[0]) : add,
+    alternatives: single.fits.length ? [...single.fits.slice(1).map(place), add] : [],
+    prerequisites,
+    why: `${single.error}. Lo decide el planner` };
+}
+
+/**
  * Un árbol anterior al estándar de fases no admite units nuevas: antes de
  * planificar más en él, el planner lo reescribe tipado. Sus units ya creadas se
  * siguen eligiendo; esto sólo sale cuando no queda trabajo elegible.
@@ -861,7 +877,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
   const phases = await phaseGate(root, items);
-  const startable = eligible.filter((item) => !phases.has(item.id));
+  // Y un bloque se lanza con al menos dos units (A3, 9.0.0): el de una sola vuelve al planner.
+  const singles = await singleUnitBlocks(root, items);
+  const startable = eligible.filter((item) => !phases.has(item.id) && !singles.has(item.id));
 
   // El foco es la initiative que trabaja la última sesión del orchestrator (#79):
   // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
@@ -890,6 +908,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     command: "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply",
     detail: deficit.mode === "write" ? "El mount declarado es de sólo lectura para una ruta del write_set." : "La ruta externa no tiene mount declarado." });
 
+  // Lo único que queda por abrir está en un bloque de una unit: el planner lo completa.
+  const pendingSingles = eligible.filter((item) => singles.has(item.id) && !phases.has(item.id));
+  const single = pendingSingles.find(inFocus) ?? pendingSingles[0] ?? null;
   let active = null;
   let step = null;
   let launch = null;
@@ -930,12 +951,14 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       step = unknown.step;
     }
     step = withKnownValues(step, claim, { ...agents, initiative: targetInitiative }, target.id);
-    launch = await launchPayload(root, { initiative: targetInitiative, items, order, initiativeOf, claims, holds, phases, agents });
+    launch = await launchPayload(root, { initiative: targetInitiative, items, order, initiativeOf, claims, holds, phases, singles, agents });
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
       command: `nilo history --id ${dependencies[0]}`,
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
+  } else if (single) {
+    step = await singleBlockStep(root, claims, single.id, singles.get(single.id));
   } else if (restructure.length) {
     // Antes de planificar más: el árbol legado no admite units nuevas.
     step = await restructureStep(root, claims, restructure[0]);

@@ -46,14 +46,16 @@ test("cada dato del prompt del planner tiene una única fuente y sólo cita coma
 });
 
 // 7.0.0: el prompt enseña el contrato del árbol que el código hace cumplir. Las
-// expectativas salen del catálogo y de los topes, no de una copia.
-test("el prompt del planner enseña los tipos de fase, los topes y que Nilo numera: sin ids elegidos por el agente", async () => {
-  const { PHASE_KINDS, TREE_LIMITS } = await import("#work/phase-kinds");
+// expectativas salen del catálogo, no de una copia. Desde 9.0.0 no hay topes y
+// un bloque tiene al menos dos units (A3).
+test("el prompt del planner enseña los tipos de fase, el mínimo del bloque y que Nilo numera: sin ids elegidos por el agente", async () => {
+  const { PHASE_KINDS } = await import("#work/phase-kinds");
   const prompt = await readFile(promptPath, "utf8");
   for (const [kind, { roles }] of Object.entries(PHASE_KINDS)) {
     assert.ok(prompt.includes(`\`${kind}\` (${roles.join(", ")}`), `el prompt no enseña la fase ${kind} con sus roles ${roles.join(", ")}`);
   }
-  assert.match(prompt, new RegExp(`Tope: ${TREE_LIMITS.units_per_block} units por bloque\\.`));
+  assert.match(prompt, /block es coherente.*Tiene al menos dos units/);
+  assert.doesNotMatch(prompt, /Tope|units por bloque/, "sin topes por nivel");
   assert.match(prompt, /Initiative → Phase → Block → Unit/);
   assert.match(prompt, /PHASE-KIND-MISMATCH/);
   for (const declared of ["kind, deliverable, exit_criteria", "goal", "scope[]"]) assert.ok(prompt.includes(declared), `falta lo que declara un nodo nuevo: ${declared}`);

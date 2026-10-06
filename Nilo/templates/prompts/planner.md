@@ -32,13 +32,13 @@ nilo work:add --from UNIT.json --agent-id ID --claim-id UUID --delegation-id UUI
 
 `UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` y, en código, `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo con lo que lo define: fase `{ title, kind, deliverable, exit_criteria }` y bloque `{ title, scope[], audit? }`. Da todos los errores; `--dry-run` no escribe. Reescribir el árbol es `work:plan:write`; reubicar, `work:place --apply`.
 
-Las fases van en orden: cada una espera a la anterior en `DONE`. Cada una admite un solo `kind` (`PHASE-KIND-MISMATCH`): `exploracion` (architect, planner, skill-curator), `planeacion` (architect, planner, skill-curator), `diseno` (product-designer, architect), `desarrollo` (developer, `kind: "code"`), `verificacion` (auditor, security-adversary, debugger), `entrega` (planner, architect); fuera de desarrollo, `general` con `report`. Tope: 4 units por bloque. Un árbol `restructure_required` no admite units: reescríbelo tipado.
+Las fases van en orden: cada una espera a la anterior en `DONE`. Cada una admite un solo `kind` (`PHASE-KIND-MISMATCH`): `exploracion` (architect, planner, skill-curator), `planeacion` (architect, planner, skill-curator), `diseno` (product-designer, architect), `desarrollo` (developer, `kind: "code"`), `verificacion` (auditor, security-adversary, debugger), `entrega` (planner, architect); fuera de desarrollo, `general` con `report`. Un árbol `restructure_required` no admite units: reescríbelo tipado.
 
 ## Cuándo algo es una unit y un block
 
 Una **unit es pequeña** si cumple las cuatro: un write-set explícito, `max_files_changed` acotado, una sola entrega verificable y sus dependencias nombradas; si no, pártela.
 
-Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Se audita entero cuando entregan sus units de código.
+Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Tiene al menos dos units y se audita entero cuando entregan las de código.
 
 ## Units de código
 

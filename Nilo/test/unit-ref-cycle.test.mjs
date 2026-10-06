@@ -8,7 +8,7 @@ import { resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { BASES, CODE_UNIT, PASS_CHECK, ejecutar, gitIn } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
 
 const { id: _legado, ...CONTRATO } = CODE_UNIT;
 const ALFA = "alfa-uno/U-000";
@@ -30,6 +30,7 @@ async function proyecto(parent) {
       readSet: ["src/**"], writeSet: ["src/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"],
       kind: "code", codeUnit: CONTRATO, phaseTitle: "Desarrollo", phaseKind: "desarrollo", blockTitle: "Rutas" });
     assert.equal(created.id, `${initiativeId}/U-000`);
+    await withClosedSibling(root, created.id);
   }
   gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
   gitIn(root, ["add", "."]); gitIn(root, ["commit", "-m", "baseline"]);

@@ -1,7 +1,8 @@
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimPlanningContext } from "#work/claims";
 import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, placeWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
-import { writeWorkPlan } from "#work/work-plan";
+import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
+import { locateUnitInTree } from "#work/unit-placement";
 import { amendWorkContract } from "#work/contract-amendment";
 import { AUTHORIZE, answerQuestions, declareQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
@@ -9,7 +10,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { assertInitiativeAvailable, unitFileName, unitLocations } from "#work/unit-storage";
-import { RESTRUCTURE_MARK, TREE_LIMITS, isMarkedForRestructure, normalizeScope, phaseKindsFor } from "#work/phase-kinds";
+import { RESTRUCTURE_MARK, isMarkedForRestructure, normalizeScope, phaseKindsFor } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
 
 const authorities = new Map();
@@ -54,6 +55,13 @@ export const FIXTURE_PLACEMENT = Object.freeze({
 /** Lo que declara un nodo nuevo del fixture, salvo el ámbito del bloque, que es lo que escribe la unit. */
 const FIXTURE_DECLARATIONS = Object.freeze({ phaseDeliverable: "Lo que entrega la fase de prueba", phaseExitCriteria: "Sus units terminan en DONE" });
 
+/**
+ * Cuántas units pone el fixture en un bloque antes de abrir otro. Desde 9.0.0
+ * el producto no tiene tope (A3); éste es cómo las pruebas arman sus árboles,
+ * el reparto que tenían con el tope de 7.0.0.
+ */
+const FIXTURE_UNITS_PER_BLOCK = 4;
+
 const fixtureScope = (unit) => (unit.write_set?.length ? unit.write_set : ["docs/**"]);
 
 async function fixturePlacement(project, initiativeId, unit) {
@@ -64,7 +72,7 @@ async function fixturePlacement(project, initiativeId, unit) {
   const covers = (block) => { try { return scopeFitsWorkSet(normalizeScope(block.scope), unit.write_set ?? []); } catch { return false; } };
   const phase = (tree?.phases ?? []).find((candidate) => kinds.includes(candidate.kind));
   if (phase) {
-    const block = phase.blocks.find((candidate) => candidate.units.length < TREE_LIMITS.units_per_block && covers(candidate));
+    const block = phase.blocks.find((candidate) => candidate.units.length < FIXTURE_UNITS_PER_BLOCK && covers(candidate));
     return block ? { initiativeId, phase: phase.id, block: block.id } : { initiativeId, phase: phase.id, ...newBlock };
   }
   return { initiativeId, phaseTitle: `Fase ${kinds[0] ?? "sin tipo"}`, phaseKind: kinds[0], phaseDeliverable: FIXTURE_DECLARATIONS.phaseDeliverable,
@@ -202,6 +210,25 @@ export async function addAuthorizedWorkItem(input) {
 }
 
 function withoutId({ id, ...unit }) { return unit; }
+
+/**
+ * Da al bloque de una unit una hermana ya cerrada (A3, 9.0.0). Un bloque se
+ * lanza con al menos dos units, y las pruebas que recorren el ciclo de una sola
+ * unit no tratan del reparto del bloque: la hermana nace en el mismo bloque, con
+ * la misma forma, y queda en DONE y archivada, así que el bloque tiene dos units
+ * y su auditoría sólo juzga la abierta.
+ */
+export async function withClosedSibling(project, unitId) {
+  const { item, initiative_id: initiativeId } = await getWorkItem(project, unitId);
+  const tree = await readTree(project, initiativeId);
+  const { phase, block } = locateUnitInTree(tree, unitId);
+  const sibling = await addAuthorizedWorkItem({ project, initiativeId, phase: phase.id, block: block.id, goal: `Hermana ya cerrada de ${unitId} en su bloque`,
+    kind: item.kind, assignedRole: item.assigned_role, deliverable: item.deliverable ?? null, risk: "low", readSet: item.read_set, writeSet: item.write_set,
+    acceptance: item.acceptance, tests: item.tests, ...(item.code_unit ? { codeUnit: item.code_unit } : {}) });
+  await updateWorkItem(project, sibling.id, { status: "DONE" });
+  await archiveDoneWork({ project });
+  return sibling;
+}
 
 /**
  * Unit de código que ejecuta `command` como aceptación. Corre en el carril por

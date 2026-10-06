@@ -4,7 +4,6 @@ import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
-import { TREE_LIMITS } from "#work/phase-kinds";
 import { amendWorkContract } from "#work/contract-amendment";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
@@ -189,7 +188,7 @@ Uso:
     diseno|desarrollo|verificacion|entrega) y solo admite las units de ese tipo: rol, kind y deliverable (PHASE-KIND-MISMATCH).
     Las fases se trabajan en orden del arbol: una no se abre hasta que la anterior esta en DONE (WORK-PHASE-NOT-OPEN).
     Una fase nueva declara tambien lo que produce y cuando termina; un bloque, las rutas que cubre, y toda unit
-    suya escribe dentro (WORK-TREE-SCOPE). Tope: ${TREE_LIMITS.units_per_block} units por bloque (WORK-TREE-LIMIT). El arbol es
+    suya escribe dentro (WORK-TREE-SCOPE). Sin topes: un bloque se lanza con al menos dos units (WORK-TREE-BLOCK-SINGLE). El arbol es
     initiative, fase, bloque y unit: --session y su declaracion se rechazan (UNIT-PLACEMENT-SESSION-RETIRED).
     Una unit general declara --assigned-role con un rol que su fase admita.
     Todo bloque se audita entero: cuando entregan sus units de código, un auditor las juzga juntas (code:block:audit).

@@ -169,9 +169,12 @@ test("work:plan:write numera los nodos nuevos y rechaza un id que Nilo no asign�
   t.after(() => rm(parent, { recursive: true, force: true }));
   const first = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("primera"), ...NEW_NODES });
   const second = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("segunda"), ...FIRST });
+  const third = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("tercera"), ...FIRST });
+  const fourth = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("cuarta"), ...FIRST });
   const plan = (phases) => ({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0",
     initiatives: [{ id: INITIATIVE, title: "Aislamiento", status: "READY", phases }] } });
-  const units = [{ title: "Primera", work_item_id: first.id }, { title: "Segunda", work_item_id: second.id }];
+  const units = [{ title: "Primera", work_item_id: first.id }, { title: "Segunda", work_item_id: second.id },
+    { title: "Tercera", work_item_id: third.id }, { title: "Cuarta", work_item_id: fourth.id }];
 
   for (const phases of [
     [{ id: "FASE-INVENTADA", title: "Fase", blocks: [{ title: "Bloque", units }] }],
@@ -182,10 +185,10 @@ test("work:plan:write numera los nodos nuevos y rechaza un id que Nilo no asign�
 
   // P-000 y B-000 se conservan, el bloque nuevo se numera y las units conservan su número.
   const written = await writeAuthorizedWorkPlan(plan([{ id: "P-000", title: "Implementación", kind: "planeacion", blocks: [
-    { id: "B-000", title: "CLI", units: [units[0]] }, { title: "Guías", units: [units[1]] }] }]));
+    { id: "B-000", title: "CLI", units: units.slice(0, 2) }, { title: "Guías", units: units.slice(2) }] }]));
   const [phase] = written.initiatives[0].phases;
   assert.deepEqual(phase.blocks.map((block) => block.id), ["B-000", "B-001"]);
-  assert.deepEqual(phase.blocks.map((block) => block.units[0].id), ["U-000", "U-001"]);
+  assert.deepEqual(phase.blocks.map((block) => block.units.map((entry) => entry.id)), [["U-000", "U-001"], ["U-002", "U-003"]]);
 });
 
 test("work:place ubica una unit legada y conserva su número al reubicarla", async (t) => {

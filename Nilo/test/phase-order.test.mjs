@@ -10,6 +10,8 @@ import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { phaseGate } from "#work/work-plan";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { CODE_UNIT } from "./support/code-cycle.mjs";
+import { startCodeRun } from "#execution/code-run";
 
 /**
  * Las fases son etapas y se trabajan en orden (A2, 9.0.0): la fase abierta de
@@ -122,4 +124,27 @@ test("lo ya abierto sigue, y un árbol marcado para reestructurar no tiene orden
   const tree = JSON.parse(await readFile(path, "utf8"));
   await writeFile(path, JSON.stringify({ ...tree, restructure_required: { reason: "anterior al estándar", marked_at: "2026-10-06T00:00:00.000Z" } }, null, 2));
   assert.equal((await phaseGate(root)).size, 0, "un árbol anterior al estándar no ordena sus fases");
+});
+
+// Abrir el ciclo de código también abre la unit, y una de código vuelve a READY
+// sin claim entre rondas: «por abrir» es READY y sin ciclo empezado.
+test("code:run:start no abre una unit de una fase posterior, y una con su ciclo empezado ya no se retiene", async (t) => {
+  const root = await proyecto(t);
+  const general = await addAuthorizedWorkItem({ project: root, ...unit(0, 0), phaseTitle: "Planeación", phaseKind: "planeacion",
+    blockTitle: "Decidir", blockScope: ["docs/**"] });
+  await addAuthorizedWorkItem({ project: root, ...unit(0, 1), phase: "P-000", block: "B-000" });
+  const code = (n, placement) => addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir la parte ${n} del producto`, kind: "code",
+    risk: "medium", readSet: [`src/${n}/**`], writeSet: [`src/${n}/**`], acceptance: CODE_UNIT.acceptance.checks, tests: [CODE_UNIT.acceptance.test_command],
+    assignedRole: "developer", codeUnit: { ...CODE_UNIT, scope: { ...CODE_UNIT.scope, read_paths: [`src/${n}/**`], write_paths: [`src/${n}/**`] } }, ...placement });
+  const [x, y] = [await code("x", { phaseTitle: "Construcción", phaseKind: "desarrollo", blockTitle: "Construir", blockScope: ["src/**"] }),
+    await code("y", { phase: "P-001", block: "B-001" })];
+
+  await assert.rejects(startCodeRun({ project: root, workItemId: x.id }), /^Error: WORK-PHASE-NOT-OPEN: .* es de la fase P-001 .* la fase P-000 sigue abierta/);
+  for (const item of await listWorkItems(root)) if (item.id.endsWith("U-000") || item.id.endsWith("U-001")) await updateWorkItem(root, item.id, { status: "DONE" });
+  assert.equal((await startCodeRun({ project: root, workItemId: x.id })).state, "DEVELOPING");
+  assert.equal((await listWorkItems(root)).find((item) => item.id === x.id).status, "READY", "con su ciclo empezado sigue READY, sin claim");
+  // Con la fase anterior abierta otra vez (su estado reabierto en la consulta), la empezada sigue y la otra espera.
+  const items = (await listWorkItems(root)).map((item) => (item.id === general.id ? { ...item, status: "READY" } : item));
+  const held = await phaseGate(root, items);
+  assert.deepEqual([...held.keys()], [y.id]);
 });

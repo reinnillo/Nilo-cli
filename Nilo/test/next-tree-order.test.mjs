@@ -9,7 +9,7 @@ import { updateWorkItem } from "#work/work-items";
 import { startAgentSession } from "#agents/agents";
 import { claimWorkItem } from "#work/claims";
 import { workTreeOrder } from "#work/work-plan";
-import { addAuthorizedWorkItem, placeAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, placeAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
 import { checkedNextAction } from "./support/next-contract.mjs";
 
 async function fixture() {
@@ -34,6 +34,8 @@ test("next trabaja en orden del árbol: P-000/…/U-001 antes que P-001/…/U-00
   await placeAuthorizedWorkItem({ project: root, id: first.id, initiativeId: "alfa", phaseTitle: "Análisis posterior", phaseKind: "planeacion",
     blockTitle: "Bloque posterior", apply: true });
   await addAuthorizedWorkItem({ project: root, ...unit("beta", "otra initiative"), ...PHASE });
+  // Cada bloque con una hermana ya cerrada: un bloque se lanza con al menos dos units (A3, 9.0.0).
+  for (const id of [second.id, first.id, "beta/U-000"]) await withClosedSibling(root, id);
   assert.deepEqual([...(await workTreeOrder(root)).keys()], ["alfa/U-001", "alfa/U-000", "beta/U-000"]);
   // Sin foco: las sesiones de planificación del fixture fijarían el de beta, la última planificada (#79).
   await new Promise((resolve) => { setTimeout(resolve, 5); });
@@ -84,6 +86,7 @@ test("next prioriza la initiative de la última sesión del orchestrator y sólo
   t.after(() => rm(parent, { recursive: true, force: true }));
   const backlog = await addAuthorizedWorkItem({ project: root, ...unit("backlog", "un follow-up sin relación"), ...PHASE });
   const marco = await addAuthorizedWorkItem({ project: root, ...unit("upg-gastos-marco", "la unit que pidió el propietario"), ...PHASE });
+  for (const id of [backlog.id, marco.id]) await withClosedSibling(root, id);
   assert.deepEqual([...(await workTreeOrder(root)).keys()], [backlog.id, marco.id], "backlog va antes en el árbol");
   // La sesión más reciente decide el foco; dos abiertas en el mismo milisegundo no se pueden ordenar.
   const abrir = async (options) => { await new Promise((resolve) => { setTimeout(resolve, 5); });

@@ -211,7 +211,7 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
     if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
   }
   // Las fases anteriores son una dependencia de toda unit que se abre (A2, 9.0.0).
-  const gate = item.status === "READY" ? (await phaseGate(root)).get(id) : null;
+  const gate = (await phaseGate(root)).get(id);
   if (gate) throw phaseNotOpenError(id, gate);
   // El debugger de un bloque que espera diagnóstico entra en sus units que esperan auditoría.
   const diagnosing = blockDiagnosis && item.status === "AWAITING_AUDIT";

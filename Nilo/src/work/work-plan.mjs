@@ -5,22 +5,23 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, treeBlocks,
-  treeUnits } from "#work/unit-placement";
+import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, singleUnitBlockError,
+  blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { TREE_STATUSES, treeStatus } from "#work/unit-states";
+import { unitFile } from "#work/unit-ref";
 
 const STATUSES = new Set(TREE_STATUSES);
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
 /**
  * Un árbol del plan: lo valida entero el validador del árbol (forma, tipos,
- * declaraciones, topes y ámbitos, todos los errores a la vez) y aquí sólo se
- * deriva el estado de cada nodo del de sus units.
+ * declaraciones y ámbitos, todos los errores a la vez; con `whole`, también los
+ * bloques de una unit) y aquí sólo se deriva el estado de cada nodo del de sus units.
  */
-function validateInitiative(value, items) {
-  const tree = assertInitiativeTree(assertObject(value, "work-plan.initiative"), items);
+function validateInitiative(value, items, options) {
+  const tree = assertInitiativeTree(assertObject(value, "work-plan.initiative"), items, options);
   const level = (node, plural, child) => {
     const children = node[plural].map(child);
     return { ...node, status: derive(children), [plural]: children };
@@ -29,11 +30,11 @@ function validateInitiative(value, items) {
   return level(tree, "phases", (phase) => level(phase, "blocks", (block) => level(block, "units", unit)));
 }
 
-export function validateWorkPlan(value, items = []) {
+export function validateWorkPlan(value, items = [], options = {}) {
   const plan = assertObject(value, "work-plan");
   if (plan.schema_version !== "2.0.0" || plan.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 en .Nilo/work/work-plan.json");
   if (!Array.isArray(plan.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
-  const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateInitiative(x, map));
+  const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateInitiative(x, map, options));
   if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error("work-plan.initiatives contiene ids duplicados");
   const allRows = rows({ initiatives });
   if (new Set(allRows.map((row) => row.unit.work_item_id)).size !== allRows.length) throw new Error("work-plan contiene una unit en más de un block");
@@ -499,21 +500,35 @@ export async function workTreeOrder(project = ".") {
 }
 
 /**
+ * Las units por abrir: `READY` y sin ciclo de código empezado. Una de código
+ * vuelve a `READY` sin claim entre rondas o tras el debugger, y ya está abierta.
+ * Es lo único que retienen el orden de las fases y el bloque de una unit.
+ */
+async function unopened(root, status) {
+  const codeRuns = harnessPaths(root).codeRuns;
+  const ready = [...status].filter(([, value]) => value === "READY").map(([id]) => id);
+  const started = await Promise.all(ready.map((id) => exists(unitFile(codeRuns, id))));
+  return new Set(ready.filter((_, index) => !started[index]));
+}
+
+/**
  * El orden de las fases (A2, 9.0.0): la fase abierta de una initiative es la
  * primera, por número, con una unit sin DONE, y una unit `READY` de una fase
  * posterior no se abre hasta que esa se cierre. Hasta 8.x nada lo decidía: el
  * orden del árbol sólo ordenaba, y en cuanto la fase en curso tenía algo
  * bloqueado o retenido, `next` ofrecía trabajo de la siguiente.
  *
- * Es la única fuente de la regla: `claim` la impone, y `next` y el lote leen la
- * misma respuesta. Lo ya abierto (fuera de `READY`) no se retiene: la regla
- * impide abrir, no deja trabajo a medias. Un árbol marcado para reestructurar
- * es anterior al estándar y queda fuera. Devuelve `unit → { initiative, phase,
- * open, pending }` de cada unit retenida: su fase, la abierta y lo que le falta.
+ * Es la única fuente de la regla: `claim` y `code:run:start`, que abren una
+ * unit, la imponen, y `next` y el lote leen la misma respuesta. Sólo retiene lo
+ * que está por abrir (`unopened`): la regla impide abrir, no deja trabajo a
+ * medias. Un árbol marcado para reestructurar es anterior al estándar y queda
+ * fuera. Devuelve `unit → { initiative, phase, open, pending }` de cada unit
+ * retenida: su fase, la abierta y lo que le falta.
  */
 export async function phaseGate(project = ".", items = null) {
   const root = await resolveProject(project);
   const status = new Map((items ?? await listWorkItems(root)).map((item) => [item.id, item.status]));
+  const startable = await unopened(root, status);
   const held = new Map();
   for (const tree of await activeTrees(harnessPaths(root))) {
     if (isMarkedForRestructure(tree)) continue;
@@ -525,7 +540,33 @@ export async function phaseGate(project = ".", items = null) {
         if (pending.length) open = { phase: phase.id, pending };
         continue;
       }
-      for (const id of units.filter((unit) => status.get(unit) === "READY")) held.set(id, { initiative: tree.id, phase: phase.id, open: open.phase, pending: open.pending });
+      for (const id of units.filter((unit) => startable.has(unit))) held.set(id, { initiative: tree.id, phase: phase.id, open: open.phase, pending: open.pending });
+    }
+  }
+  return held;
+}
+
+/**
+ * Las units que no se lanzan porque su bloque tiene sólo a ellas (A3, 9.0.0):
+ * `unit → { initiative, phase, block, fits, error }`, con `fits` los bloques de su fase donde cabe. El bloque se cuenta con lo ya
+ * archivado, porque una unit hermana que terminó no lo deja en una. Sólo se
+ * retiene lo que está por abrir (`unopened`); un árbol marcado para reestructurar
+ * queda fuera. `claim` no lo mira: es la forma del plan y la corrige el planner.
+ */
+export async function singleUnitBlocks(project = ".", items = null) {
+  const root = await resolveProject(project);
+  const byId = new Map((items ?? await listWorkItems(root)).map((item) => [item.id, item]));
+  const startable = await unopened(root, new Map([...byId].map(([id, item]) => [id, item.status])));
+  const held = new Map();
+  for (const tree of await activeTrees(harnessPaths(root))) {
+    if (isMarkedForRestructure(tree)) continue;
+    const archived = new Map(treeBlocks(await readArchivedTree(root, tree.id)).map(({ block }) => [block.id, block.units ?? []]));
+    for (const { phase, block } of treeBlocks(tree)) {
+      const units = new Set([...(block.units ?? []), ...(archived.get(block.id) ?? [])].map((unit) => unit?.work_item_id).filter(Boolean));
+      const [only] = units;
+      if (units.size !== 1 || !startable.has(only)) continue;
+      held.set(only, { initiative: tree.id, phase: phase.id, block: block.id, fits: blocksThatFit(phase, block, byId.get(only)),
+        error: singleUnitBlockError(tree.id, phase, block, byId.get(only)) });
     }
   }
   return held;
@@ -586,7 +627,8 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
     return [...changed, ...indexed.filter((id) => !kept.has(id))];
   };
   await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: touched });
-  const normalized = validateWorkPlan(numbered, await listWorkItems(root));
+  // El planner escribe el árbol entero: sin bloques de una unit (A3, 9.0.0).
+  const normalized = validateWorkPlan(numbered, await listWorkItems(root), { whole: true });
   const locations = await unitLocations(root);
   for (const row of rows(normalized)) {
     if (locations.get(row.unit.work_item_id)?.initiative_id !== row.initiative.id) {

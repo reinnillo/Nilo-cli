@@ -13,6 +13,7 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseBlockClaim, releaseClaim } from "#work/claims";
+import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { contentFingerprint, finishBlockers, readHistory, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
@@ -407,6 +408,9 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
   if (validated.id !== workItemId) {
     throw new Error(`CODE-RUN-PERSISTED-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${workItemId})`);
   }
+  // Abrir el ciclo de código es abrir la unit: una fase no se abre hasta cerrar la anterior (A2, 9.0.0).
+  const gate = (await phaseGate(root)).get(workItemId);
+  if (gate) throw phaseNotOpenError(workItemId, gate);
   const rounds = normalizeMaxRounds(maxRounds);
   return withLock(paths.locks, "code-run", async () => {
     const path = runPath(paths, validated.id);
