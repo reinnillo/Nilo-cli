@@ -13,6 +13,7 @@ import { CONTRACT_AMEND_EVENT, harnessFaultRounds, readCodeRun } from "#executio
 import { configuredQualityRunner } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { executionLane } from "#execution/isolation";
+import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -332,7 +333,8 @@ async function blockAuditHolds(root, items, initiativeOf) {
     const state = states.get(block.ref);
     blockOfUnit.set(item.id, state);
     const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
-    if (phase === "awaiting" && state.ready !== "audit") holds.set(item.id, state);
+    // Un bloque listo para auditar o para diagnosticar su suite tiene paso; el que espera entregas, no.
+    if (phase === "awaiting" && !state.ready) holds.set(item.id, state);
   }
   return { holds, blockOfUnit };
 }
@@ -345,6 +347,7 @@ async function blockAuditHolds(root, items, initiativeOf) {
 function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null } = {}) {
   const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
   if (phase !== "awaiting") return null;
+  if (state.ready === "debug") return blockDebugStep(item, claim, state, { delegations, sessions, initiative });
   if (state.ready !== "audit") {
     return { do: `Esperar al bloque ${state.block}: se audita entero cuando entreguen las units que faltan`,
       command: `nilo code:block:show --block ${state.block}`,
@@ -374,6 +377,38 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ID `
       + "--objective TEXT --skill-decision none --skill-reason TEXT",
     why: `para auditar el bloque entero (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt` };
+}
+
+/**
+ * La suite del proyecto falló con el bloque entero (H2, 9.0.0): ninguna unit ha
+ * fallado todavía. El debugger toma el bloque y nombra al culpable; el
+ * veredicto lo aplica la siguiente auditoría.
+ */
+function blockDebugStep(item, claim, state, { delegations = [], sessions = [], initiative = null } = {}) {
+  const failures = (state.suite_failures ?? []).map((entry) => `${entry.id} (exit ${entry.exit_code})`).join(", ");
+  const live = claim && !claim.expired;
+  if (live && (claim.role !== "debugger" || claim.block !== state.block)) {
+    return releaseFor(item.id, claim, `el debugger del bloque ${state.block}`, `la suite del bloque falló (${failures}) y el claim vivo de ${claim.role} lo bloquea`);
+  }
+  const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.block === state.block && entry.to_role === "debugger")
+    .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
+  if (live) {
+    return { do: `Diagnosticar la suite del bloque ${state.block} y nombrar al culpable`,
+      command: `nilo code:block:diagnose --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
+        + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --diagnosis PATH --culprit ${state.awaiting.join("|")}|preexisting`,
+      why: `la suite del proyecto falló con el bloque entero (${failures}); ninguna unit gastó ronda: el culpable recibe el FAIL en la `
+        + "siguiente auditoría, y preexisting lo pasa a seguimiento si ya fallaba sin el bloque" };
+  }
+  if (delegation) {
+    return { do: `Reclamar el bloque ${state.block} como su debugger`, command: `nilo claim --block ${state.block} --owner ${delegation.agent_id} --role debugger`,
+      actor: { role: "debugger", agent_id: delegation.agent_id, delegation_id: delegation.delegation_id },
+      why: `para diagnosticar la suite del bloque; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
+  }
+  const session = orchestratorSession(sessions, item.id, initiative);
+  return { do: `Delegar al debugger la suite del bloque ${state.block}`,
+    command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID `
+      + "--objective TEXT --skill-decision none --skill-reason TEXT",
+    why: `la suite del proyecto falló con el bloque entero (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
 }
 
 function unitStep(item, roles, run, claim, mountDeficits = [], expired = null, context = {}) {
@@ -618,6 +653,13 @@ async function blockersFor(root) {
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   if (!(await exists(harnessPaths(root).config))) {
     blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
+  }
+  // Los seguimientos que abrieron las auditorías (H2, 9.0.0): no detienen nada, los encauza el planner.
+  for (const followUp of await openBlockFollowUps(root)) {
+    blockers.push({ code: "BLOCK-FOLLOW-UP", block: followUp.block, follow_up: followUp.id, detail: followUp.detail,
+      command: `nilo delegation:add --session-id SESSION --planning-context ${followUp.block.split("/")[0]} --role planner --agent-id ID `
+        + `--objective "Encauzar ${followUp.id}: registra la validación o crea la unit de seguimiento y enlázala (finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP)" `
+        + "--skill-decision none --skill-reason TEXT" });
   }
   blockers.push(...await ownerProfileBlockers(root));
   blockers.push(...await gitIdentityBlockers(root));

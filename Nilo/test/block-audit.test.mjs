@@ -12,7 +12,9 @@ import { completeUnitDelegations, createDelegation, startAgentSession } from "#a
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { nextAction } from "#work/next";
 import { checkCliCommand } from "#cli/cli";
-import { auditBlock, blockAuditState } from "#execution/block-audit";
+import { auditBlock, blockAuditState, diagnoseBlock } from "#execution/block-audit";
+import { auditCategories, auditValidationPlan } from "#quality/audit-validations";
+import { createFinding } from "#governance/findings";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -43,7 +45,7 @@ function codeUnit(letra) {
 }
 
 /** Un proyecto con un bloque `audit: block` de tres units de código con write-sets disjuntos. */
-async function bloque(t, name, { audit = "block" } = {}) {
+async function bloque(t, name, { audit = "block", risk = "medium" } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-audit-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, name);
@@ -60,7 +62,7 @@ async function bloque(t, name, { audit = "block" } = {}) {
       : { phase: "P-000", session: "S-000", block: "B-000" };
     const unit = codeUnit(letra);
     const item = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir el helper ${letra} de forma verificable`,
-      kind: "code", risk: "medium", readSet: unit.scope.read_paths, writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
+      kind: "code", risk, readSet: unit.scope.read_paths, writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
       tests: [unit.acceptance.test_command], codeUnit: unit, assignedRole: "developer", ...placement });
     units.push(item.id);
     await writeFile(join(root, "src", letra, "base.mjs"), `export const ${letra} = 0;\n`, "utf8");
@@ -214,7 +216,7 @@ test("un FAIL del bloque devuelve sólo la unit culpable, nombrada en sus hallaz
   }
   assert.deepEqual(await listClaims(root), [], "el auditor suelta el bloque: la culpable es del developer");
   const registro = JSON.parse(await readFile(join(root, primera.record), "utf8"));
-  assert.deepEqual(registro.audits.map((audit) => [audit.verdict, audit.culprits]), [["FAIL", [b]]]);
+  assert.deepEqual(registro.entries.map((audit) => [audit.kind, audit.verdict, audit.culprits]), [["audit", "FAIL", [b]]]);
   await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, claimId: "x", delegationId: "y", checkResults: [] }),
     new RegExp(`BLOCK-NOT-READY: .*falta: ${b} \\(DEVELOPING\\)`));
 
@@ -279,7 +281,7 @@ test("con el bloque en PASS, Nilo lo commitea en un commit con lo de sus units y
   assert.match(gitIn(root, ["log", "-1", "--format=%b", commit.sha]), new RegExp(`^Bloque auditado entero por ${AUDITOR}\\.`));
   assert.match(gitIn(root, ["status", "--porcelain"]), /\?\? NOTAS\.md/, "lo ajeno sigue sin commitear");
   const registro = JSON.parse(await readFile(join(root, auditado.record), "utf8"));
-  assert.deepEqual(registro.audits.map((audit) => [audit.verdict, audit.commit]), [["PASS", commit.sha]]);
+  assert.deepEqual(registro.entries.map((audit) => [audit.kind, audit.verdict, audit.commit]), [["audit", "PASS", commit.sha]]);
   for (const unit of units) {
     const run = await readCodeRun(root, unit);
     assert.equal(run.state, "COMPLETED");
@@ -424,3 +426,159 @@ test("con una unit del bloque entregada y otra trabajando, next sigue con la que
   assert.deepEqual(payload.active.block_audit, { block: BLOCK, ready: null, working: [b] });
 });
 
+/** El auditor de una unit que se audita sola (hasta U1): su delegación y su claim. */
+async function auditorDeUnit(root, unit) {
+  const claim = await claimWorkItem({ project: root, id: unit, owner: AUDITOR, role: "auditor", ttlSeconds: 900 });
+  return { claimId: claim.claim_id, delegationId: await delegar(root, AUDITOR, "auditor", unit) };
+}
+
+// --- H2 (9.0.0): las validaciones del proyecto que pide el riesgo corren una vez por bloque ---
+
+const SUITE = 'node -e "process.exit(0)" suite';
+const INTEGRACION = 'node -e "process.exit(0)" integracion';
+
+async function conValidaciones(root, validations) {
+  const configPath = join(root, ".Nilo", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = validations;
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+}
+
+/** Un ejecutor falso: la aceptación pasa; las validaciones fallan si su comando está en `fallan`, y se cuentan. */
+function ejecutorDeSuite(fallan = []) {
+  const corridas = [];
+  const run = async ({ command }) => {
+    if (command.startsWith('node -e "process.exit(0)" ')) corridas.push(command);
+    return ejecuta({ exitCode: fallan.includes(command) ? 1 : 0, stderr: fallan.includes(command) ? "AssertionError: la suite falla" : "" })();
+  };
+  return { run, corridas };
+}
+
+async function auditarConSuite(root, units, ejecutor) {
+  const actor = await auditorDelBloque(root, units);
+  return auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, ...actor, checkResults: await checksDelBloque(root), runCommand: ejecutor.run });
+}
+
+async function debuggerDelBloque(root, units, agent = "dbg-bloque") {
+  const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
+  const delegacion = await createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "debugger", agentId: agent,
+    objective: "Diagnosticar la suite del bloque", skillDecision: { mode: "none", reason: "Sin skills para depurar" } });
+  const claim = await claimBlock({ project: root, block: BLOCK, owner: agent, role: "debugger" });
+  return { agentId: agent, delegationId: delegacion.delegation_id, claimId: claim.claim_id };
+}
+
+test("la matriz por riesgo: unit para todo menos docs, integration desde high", () => {
+  assert.deepEqual(Object.fromEntries(["docs", "low", "medium", "high", "critical", "l5"].map((risk) => [risk, auditCategories(risk)])),
+    { docs: [], low: ["unit"], medium: ["unit"], high: ["unit", "integration"], critical: ["unit", "integration"], l5: ["unit", "integration"] });
+});
+
+test("el plan corre cada validación registrada una vez y nombra cada categoría que falta con las units que la exigen", async (t) => {
+  const { root } = await bloque(t, "plan-suite");
+  await conValidaciones(root, [{ id: "unit-a", category: "unit", scope: ".", command: SUITE }, { id: "unit-b", category: "unit", scope: ".", command: `${SUITE} b` }]);
+  const config = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8"));
+  const plan = await auditValidationPlan(root, config, [{ id: "A", risk: "medium" }, { id: "B", risk: "high" }, { id: "C", risk: "docs" }]);
+  assert.deepEqual(plan.validations.map(({ id, category, units }) => [id, category, units]), [["unit-a", "unit", ["A", "B"]], ["unit-b", "unit", ["A", "B"]]]);
+  assert.deepEqual(plan.missing, [{ category: "integration", units: ["B"] }]);
+});
+
+test("con todo el bloque en PASS la suite corre una sola vez y el bloque llega a DONE", async (t) => {
+  const { root, units } = await bloque(t, "suite-una-vez");
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  for (const unit of units) await entregar(root, unit, units);
+  const ejecutor = ejecutorDeSuite();
+  const resultado = await auditarConSuite(root, units, ejecutor);
+  assert.equal(resultado.verdict, "PASS");
+  assert.deepEqual(ejecutor.corridas, [SUITE], "una vez por bloque, no por unit");
+  assert.deepEqual(resultado.suite.map(({ id, exit_code }) => [id, exit_code]), [["suite", 0]]);
+  for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE");
+});
+
+test("si la suite falla con el bloque entero, queda BLOCKED sin gastar ronda y el debugger nombra al culpable", async (t) => {
+  const { root, units } = await bloque(t, "suite-culpable");
+  const [a, b, c] = units;
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  for (const unit of units) await entregar(root, unit, units);
+  const bloqueado = await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  assert.deepEqual([bloqueado.verdict, bloqueado.culprits], ["BLOCKED", []]);
+  for (const unit of units) {
+    const run = await readCodeRun(root, unit);
+    assert.deepEqual([run.state, run.round, run.rounds[0].audit], ["AUDITING", 1, null], `${unit} no gasta ronda ni recibe veredicto`);
+  }
+  const estado = await blockAuditState(root, BLOCK);
+  assert.equal(estado.ready, "debug");
+  assert.deepEqual(estado.suite_failures, [{ id: "suite", category: "unit", command: SUITE, exit_code: 1 }]);
+  assert.deepEqual(await claimsDelBloque(root), [], "el auditor soltó el bloque");
+  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo delegation:add .*--block ${BLOCK} --role debugger `));
+  await assert.rejects(auditarConSuite(root, units, ejecutorDeSuite([SUITE])), /BLOCK-AWAITS-DIAGNOSIS/);
+
+  const debuggerActor = await debuggerDelBloque(root, units);
+  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo code:block:diagnose --block ${BLOCK} --agent-id dbg-bloque `));
+  await assert.rejects(diagnoseBlock({ project: root, block: BLOCK, ...debuggerActor, diagnosis: DIAGNOSIS, culprit: "otra/U-009" }), /BLOCK-DIAGNOSIS-CULPRIT-INVALID/);
+  const diagnostico = await diagnoseBlock({ project: root, block: BLOCK, ...debuggerActor, diagnosis: DIAGNOSIS, culprit: b });
+  assert.equal(diagnostico.culprit, b);
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "audit");
+
+  const resultado = await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  assert.deepEqual([resultado.verdict, resultado.culprits], ["FAIL", [b]]);
+  const culpable = (await readCodeRun(root, b)).rounds[0].audit;
+  assert.equal(culpable.result, "FAIL");
+  const fallo = culpable.failures.find((failure) => failure.check === "validación suite (unit) del proyecto");
+  assert.match(fallo.recommendation, /diagnóstico del debugger dbg-bloque: exportar normalizar/);
+  for (const unit of [a, c]) assert.equal((await readCodeRun(root, unit)).rounds[0].audit.block.held, true, `${unit} queda retenida`);
+});
+
+test("con preexisting la suite no es del bloque: pasa a seguimiento, el bloque pasa y el finding enlazado lo cierra", async (t) => {
+  const { root, units } = await bloque(t, "suite-preexistente");
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  for (const unit of units) await entregar(root, unit, units);
+  await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  await diagnoseBlock({ project: root, block: BLOCK, ...await debuggerDelBloque(root, units), diagnosis: DIAGNOSIS, culprit: "preexisting" });
+  const resultado = await auditarConSuite(root, units, ejecutorDeSuite([SUITE]));
+  assert.equal(resultado.verdict, "PASS");
+  assert.deepEqual(resultado.follow_ups.map(({ kind, validation }) => [kind, validation]), [["preexisting-failure", "suite"]]);
+  const [seguimiento] = resultado.follow_ups;
+  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
+  assert.deepEqual([aviso.block, aviso.follow_up], [BLOCK, seguimiento.id]);
+  assert.match(aviso.command, new RegExp(`--planning-context ${INITIATIVE} --role planner .*Encauzar ${seguimiento.id}`));
+
+  // El planner crea la unit de seguimiento y la enlaza con un finding con el id del seguimiento.
+  await mkdir(join(root, "src", "d"), { recursive: true });
+  const arreglo = codeUnit("d");
+  // El bloque ya cerró su initiative: el planner pone la unit de seguimiento donde decida.
+  const destino = await addAuthorizedWorkItem({ project: root, goal: "Arreglar la suite del proyecto que ya fallaba",
+    kind: "code", risk: "medium", readSet: arreglo.scope.read_paths, writeSet: arreglo.scope.write_paths, acceptance: arreglo.acceptance.checks,
+    tests: [arreglo.acceptance.test_command], codeUnit: arreglo, assignedRole: "developer" });
+  await createFinding({ project: root, id: units[0], findingId: seguimiento.id, classification: "RELATED-FOLLOW-UP", summary: "La suite ya fallaba sin el bloque",
+    causality: "La validación suite falla en la base, antes del bloque", paths: ["src/a/base.mjs"], evidence: ["src/a/base.mjs"], targetId: destino.id });
+  assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
+});
+
+test("una categoría que el riesgo exige sin validación no detiene el bloque: el planner la encauza y registrarla la cierra", async (t) => {
+  const { root, units } = await bloque(t, "categoria-falta", { risk: "high" });
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  for (const unit of units) await entregar(root, unit, units);
+  const resultado = await auditarConSuite(root, units, ejecutorDeSuite());
+  assert.equal(resultado.verdict, "PASS", "la categoría que falta no detiene el bloque");
+  assert.deepEqual(resultado.follow_ups.map(({ kind, category, units: exigen }) => [kind, category, exigen]), [["missing-validation", "integration", [...units].sort()]]);
+  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
+  assert.match(aviso.detail, /exige una validación integration/);
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }, { id: "integracion", category: "integration", scope: ".", command: INTEGRACION }]);
+  assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
+});
+
+test("auditada sola (hasta U1), la suite que falla es un FAIL de esa unit y la categoría que falta abre seguimiento en su bloque", async (t) => {
+  const { root, units } = await bloque(t, "suite-por-unit", { audit: null, risk: "high" });
+  const [a] = units;
+  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
+  await entregar(root, a, units);
+  const ejecutor = ejecutorDeSuite([SUITE]);
+  const actor = await auditorDeUnit(root, a);
+  const fallo = await auditRound({ project: root, id: a, agentId: AUDITOR, ...actor, checkResults: [PASS_CHECK], runCommand: ejecutor.run });
+  const audit = fallo.rounds[0].audit;
+  assert.equal(audit.result, "FAIL");
+  assert.ok(audit.failures.some((failure) => failure.check === "validación suite (unit) del proyecto"));
+  assert.deepEqual(audit.missing_validations, [{ category: "integration", units: [a] }]);
+  assert.deepEqual(ejecutor.corridas, [SUITE]);
+  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
+  assert.equal(aviso.block, BLOCK);
+});

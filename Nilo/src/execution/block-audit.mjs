@@ -1,9 +1,8 @@
-import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { withLock } from "#core/lock";
+import { harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
+import { readHarnessConfig } from "#install/install";
+import { appendBlockEntry, awaitingDiagnosis, openFollowUps, pendingDiagnosis, readBlockRecord } from "#work/block-record";
+import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollowUp } from "#quality/audit-validations";
 import { readBlock } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
 import { releaseBlockClaim } from "#work/claims";
@@ -12,8 +11,8 @@ import { foreignWork } from "#work/foreign-work";
 import { git } from "#core/git";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
-import { annotatePass, assertCheckCoverage, auditTarget, judgeDelivery,
-  normalizeCheckResults, recordJudgement, requireRoundActor } from "#execution/code-run";
+import { annotatePass, assertCheckCoverage, assertDiagnosis, auditTarget, judgeDelivery,
+  normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
 /**
  * Auditoría por bloque (8.1.0, #84).
@@ -31,9 +30,20 @@ import { annotatePass, assertCheckCoverage, auditTarget, judgeDelivery,
  * Cada unit se juzga y se registra con las mismas reglas que `code:run:audit`
  * (`judgeDelivery`, `recordJudgement`): el bloque sólo decide cuándo se audita,
  * quién y qué se escribe en cada una.
+ *
+ * Las validaciones del proyecto que pide el riesgo corren una vez por bloque,
+ * con todas sus units en PASS (H2, 9.0.0). Si fallan, ninguna unit recibe un FAIL
+ * ni gasta ronda: el bloque queda BLOCKED y el debugger nombra al culpable
+ * (`code:block:diagnose`). La siguiente auditoría aplica ese diagnóstico.
  */
 
-export const BLOCK_AUDIT_SCHEMA_VERSION = "2.0.0";
+export const BLOCK_AUDIT_SCHEMA_VERSION = "2.1.0";
+
+/** Un bloque cuya suite falló espera al debugger: ni se audita ni lo toma un auditor hasta el diagnóstico. */
+export function blockAwaitsDiagnosis(ref) {
+  return new Error(`BLOCK-AWAITS-DIAGNOSIS: la suite del proyecto falló con el bloque ${ref} entero; antes de otra auditoría `
+    + `el debugger nombra al culpable con nilo code:block:diagnose --block ${ref}`);
+}
 
 /**
  * Dónde está cada unit sin cerrar del bloque frente a su auditoría:
@@ -60,9 +70,13 @@ export async function blockAuditState(root, ref) {
   }
   const of = (phase) => units.filter((entry) => entry.phase === phase).map((entry) => entry.unit);
   const working = of("working");
-  const ready = !working.length && of("awaiting").length ? "audit" : null;
+  const record = await readBlockRecord(root, block.ref);
+  // Una suite que falló con el bloque entero espera al debugger antes de otra auditoría (H2, 9.0.0).
+  const blocked = !working.length && of("awaiting").length ? awaitingDiagnosis(record) : null;
+  const ready = !working.length && of("awaiting").length ? (blocked ? "debug" : "audit") : null;
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, audit: block.audit, units,
-    awaiting: of("awaiting"), working, ready };
+    awaiting: of("awaiting"), working, ready,
+    ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}) };
 }
 
 /** Las units de cada check: el fichero es una lista de checks, cada uno con la unit que juzga. */
@@ -81,23 +95,6 @@ function checksByUnit(checkResults, units) {
       + `(${units.join(", ")}); cada check lleva la unit que juzga`);
   }
   return groups;
-}
-
-function blockRecordPath(root, ref) {
-  const [initiative, block] = [ref.slice(0, ref.lastIndexOf("/")), ref.slice(ref.lastIndexOf("/") + 1)];
-  return join(harnessPaths(root).runtime, "block-audits", initiative, `${block}.json`);
-}
-
-/** El registro del bloque: cada auditoría con su veredicto, sus units y sus hallazgos, en orden. */
-async function appendBlockRecord(root, ref, attempt) {
-  const path = blockRecordPath(root, ref);
-  return withLock(harnessPaths(root).locks, "block-audit", async () => {
-    const current = (await exists(path)) ? await readJson(path) : { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: ref, audits: [] };
-    const next = { ...current, audits: [...current.audits, attempt] };
-    await mkdir(dirname(path), { recursive: true });
-    await writeJsonAtomic(path, next);
-    return path.slice(root.length + 1).replaceAll("\\", "/");
-  });
 }
 
 /** Un hallazgo de la auditoría del bloque: lo que reprobó, con la unit culpable. */
@@ -144,6 +141,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   if (state.audit !== "block") {
     throw new Error(`BLOCK-AUDIT-NOT-DECLARED: ${state.block} se audita por unit; cada unit va por nilo code:run:audit --id UNIT`);
   }
+  if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
   if (state.ready !== "audit") {
     const waiting = state.units.filter((entry) => entry.phase === "working").map((entry) => `${entry.unit} (${entry.run_state ?? "sin run"})`);
     throw new Error(`BLOCK-NOT-READY: ${state.block} se audita cuando todas sus units han entregado; `
@@ -175,7 +173,26 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   for (const unit of units) {
     const { item, run } = runs.get(unit);
     judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, item, document: run, agentId, claimId, checkResults: groups.get(unit),
-      runCommand, runner, runnerOptions }) });
+      runCommand, runner, runnerOptions, suite: false }) });
+  }
+  // La suite del proyecto, una vez por bloque y sólo con todas en PASS: una entrega
+  // que ya falla no la gasta, y su culpable no es ambiguo.
+  const record = await readBlockRecord(root, state.block);
+  const diagnosis = pendingDiagnosis(record);
+  const plan = await auditValidationPlan(root, await readHarnessConfig(root), units.map((unit) => runs.get(unit).item));
+  const followUps = plan.missing.map(missingValidationFollowUp);
+  let suite = [];
+  if (judged.every((entry) => entry.judgement.result === "PASS") && plan.validations.length) {
+    suite = await runAuditSuite({ root, unitId: units[0], validations: plan.validations, runCommand, claimId, owner: agentId, runner, runnerOptions });
+    const failed = suite.filter((entry) => entry.exit_code !== 0);
+    if (failed.length && !diagnosis) return blockedBySuite({ root, state, agentId, claimId, model, suite, followUps });
+    if (failed.length && diagnosis.culprit === "preexisting") {
+      followUps.push(...failed.map((entry) => preexistingFailureFollowUp(entry, units, diagnosis)));
+    } else if (failed.length) {
+      const target = judged.find((entry) => entry.unit === diagnosis.culprit);
+      target.judgement = withSuiteFailures(runs.get(target.unit).run, target.judgement, failed,
+        `diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
+    }
   }
   const culprits = judged.filter((entry) => entry.judgement.result !== "PASS").map((entry) => entry.unit);
   const verdict = culprits.length ? "FAIL" : "PASS";
@@ -197,13 +214,70 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
       findings: judgement.failures.map((failure) => findingOf(unit, failure)) });
   }
   const at = new Date().toISOString();
-  const record = await appendBlockRecord(root, state.block, { at, auditor: agentId, model, verdict, culprits,
+  const opened = await openFollowUps(root, state.block, followUps);
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict, culprits,
     units: recorded.map(({ findings, ...entry }) => ({ ...entry, findings: findings.length })),
-    findings: recorded.flatMap((entry) => entry.findings), ...(commit ? { commit: commit.sha } : {}) });
+    findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite),
+    ...(diagnosis ? { diagnosis_applied: diagnosis.at } : {}), ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}),
+    ...(commit ? { commit: commit.sha } : {}) });
   // Las culpables vuelven a sus developers: el claim del auditor no las puede retener.
   // Las retenidas se vuelven a reclamar con el bloque en la siguiente auditoría. Con
   // el PASS cada unit llegó a DONE y `history` ya soltó su claim.
   if (verdict !== "PASS") await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict, culprits, units: recorded,
-    findings: recorded.flatMap((entry) => entry.findings), ...(commit ? { commit } : {}), record, audited_at: at };
+    findings: recorded.flatMap((entry) => entry.findings), suite: suiteSummary(suite), follow_ups: opened,
+    ...(commit ? { commit } : {}), record: recordPath, audited_at: at };
+}
+
+function suiteSummary(suite) {
+  return suite.map(({ id, category, command, exit_code: exitCode }) => ({ id, category, command, exit_code: exitCode }));
+}
+
+/**
+ * La suite del proyecto falla con el bloque entero y nadie la ha diagnosticado:
+ * nada se escribe en las units ni se gasta ronda. El registro guarda la salida,
+ * el auditor suelta el bloque y `next` delega el debugger (H2, 9.0.0).
+ */
+async function blockedBySuite({ root, state, agentId, claimId, model, suite, followUps }) {
+  const at = new Date().toISOString();
+  const opened = await openFollowUps(root, state.block, followUps);
+  const output = suite.map(({ id, category, command, exit_code: exitCode, stdout, stderr }) => ({ id, category, command, exit_code: exitCode,
+    ...(exitCode !== 0 ? { stdout, stderr } : {}) }));
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: agentId, model, verdict: "BLOCKED", culprits: [],
+    units: state.awaiting.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: output,
+    ...(opened.length ? { follow_ups: opened.map((entry) => entry.id) } : {}) });
+  await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", culprits: [],
+    units: state.awaiting.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: suiteSummary(suite), follow_ups: opened,
+    next: `el debugger nombra al culpable: nilo code:block:diagnose --block ${state.block}`, record: recordPath, audited_at: at };
+}
+
+/**
+ * `nilo code:block:diagnose`: el debugger que tomó un bloque BLOCKED por la suite
+ * (`claim --block` con su delegación) registra su diagnóstico y el culpable, una
+ * unit del bloque o `preexisting` si la suite ya fallaba sin él. No escribe
+ * veredictos: los aplica la siguiente auditoría del bloque, que sigue siendo del
+ * auditor. Suelta el bloque al terminar.
+ */
+export async function diagnoseBlock({ project = ".", block: ref, agentId, claimId, delegationId, model = null, diagnosis, culprit } = {}) {
+  const root = await resolveProject(project);
+  const state = await blockAuditState(root, ref);
+  if (state.ready !== "debug") {
+    throw new Error(`BLOCK-NOT-AWAITING-DIAGNOSIS: ${state.block} no espera diagnóstico; sólo se diagnostica un bloque cuya suite falló en su última auditoría`);
+  }
+  if (culprit !== "preexisting" && !state.awaiting.includes(culprit)) {
+    throw new Error(`BLOCK-DIAGNOSIS-CULPRIT-INVALID: --culprit es una unit que espera auditoría en ${state.block} (${state.awaiting.join(", ")}) `
+      + "o preexisting si la suite ya fallaba sin el bloque");
+  }
+  const value = assertDiagnosis(diagnosis);
+  const paths = harnessPaths(root);
+  for (const unit of state.awaiting) {
+    const { item } = await getWorkItem(root, unit);
+    await requireRoundActor(paths, { unitId: unit, agentId, role: "debugger", claimId, delegationId, assignedRole: item.assigned_role, claimRole: "debugger" });
+  }
+  const at = new Date().toISOString();
+  const recordPath = await appendBlockEntry(root, state.block, { kind: "diagnosis", at, agent_id: agentId, model, culprit, diagnosis: value });
+  await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:diagnose" });
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, culprit, diagnosis: value, record: recordPath, diagnosed_at: at,
+    next: `el auditor vuelve a auditar el bloque: nilo code:block:audit --block ${state.block}` };
 }

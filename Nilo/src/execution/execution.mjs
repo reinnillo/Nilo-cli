@@ -1116,10 +1116,10 @@ function spawnChild(operation, root, { runner } = {}) {
  * persistida. Sin carril (Docker activo y el runner caído) la autorización falla
  * antes de ejecutar nada.
  */
-export async function runUnitLocalOperation({ project = ".", workItemId, command, claimId, owner, runner, runnerOptions } = {}) {
+export async function runUnitLocalOperation({ project = ".", workItemId, command, cwd = ".", label = "acceptance", claimId, owner, runner, runnerOptions } = {}) {
   const root = await resolveProject(project);
   const selected = await selectExecutionRunner(root, { workItemId, runner, runnerOptions });
-  const operation = await operationFromCommand(root, "acceptance", command, { cwd: ".", network_policy: "deny" });
+  const operation = await operationFromCommand(root, label, command, { cwd, network_policy: "deny" });
   const candidateBinding = bindingFor(root, await unitScopePaths(root, workItemId));
   const authorization = await authorizeOperation({ root, workItemId, claimId, owner, operation, runner: selected });
   await verifyExecutable(operation, root);

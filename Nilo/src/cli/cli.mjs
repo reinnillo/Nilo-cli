@@ -54,7 +54,7 @@ import { filesystemDoctor } from "#validation/filesystem-doctor";
 import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
-import { auditBlock, blockAuditState } from "#execution/block-audit";
+import { auditBlock, blockAuditState, diagnoseBlock } from "#execution/block-audit";
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, reopenCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
@@ -478,7 +478,7 @@ Uso:
   nilo code:run:log --id ID [--project PATH]
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
     Un bloque que se audita entero: en qué está cada unit sin cerrar (awaiting, working) y si toca
-    auditarlo (ready: audit).
+    auditarlo (ready: audit) o diagnosticar la suite que falló (ready: debug, con suite_failures).
   nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH]
     El auditor del bloque (claim --block y delegation:add --block) lo juzga entero cuando todas sus units han
     entregado: --check-results es una lista de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}).
@@ -486,7 +486,14 @@ Uso:
     devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
     siguiente auditoría del bloque las vuelve a juzgar. Con todas en PASS, Nilo commitea el bloque y sus units
     quedan en DONE; si el commit falla, no se registra nada y se repite. Un code:run:audit sobre una unit del
-    bloque se rechaza.
+    bloque se rechaza. Con todas en PASS corren una vez las validaciones del proyecto que pide el riesgo (unit;
+    integration desde high). Si fallan, nada se escribe en las units: el bloque queda BLOCKED hasta el diagnostico.
+    Una categoria sin validacion registrada no detiene nada: abre un seguimiento del bloque para el planner.
+  nilo code:block:diagnose --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --culprit UNIT|preexisting
+    El debugger de un bloque BLOCKED por la suite (claim --block y delegation:add --block con rol debugger)
+    registra su diagnostico (cause, minimal_reproduction, proposed_change) y el culpable: una unit del bloque o
+    preexisting si la suite ya fallaba sin el. La siguiente auditoria del bloque lo aplica: el FAIL va al
+    culpable; con preexisting, el fallo pasa a seguimiento y el bloque puede pasar.
   nilo uninstall --project PATH [--apply]
 
 Salida para agentes:
@@ -700,6 +707,7 @@ function parseArgs(args) {
     else if (arg === "--ttl") options.ttlSeconds = Number(args[++index]);
     else if (arg === "--role") options.role = args[++index];
     else if (arg === "--outcome") options.outcome = args[++index];
+    else if (arg === "--culprit") options.culprit = args[++index];
     else if (arg === "--agent-id") options.agentId = args[++index];
     else if (arg === "--run-id") options.runId = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
@@ -1795,6 +1803,13 @@ export async function runCli(args) {
     printJson(await auditBlock({ project: options.project, block: options.block, agentId: options.agentId, claimId: options.claimId,
       delegationId: options.delegationId, model: options.model,
       checkResults: options.checkResults ? await readProjectJson(options.project, options.checkResults, "check-results") : undefined }));
+    return;
+  }
+
+  if (command === "code:block:diagnose") {
+    const diagnosis = await readProjectJsonInput(options.project, options.diagnosis, "diagnosis");
+    printJson(await diagnoseBlock({ project: options.project, block: options.block, agentId: options.agentId, claimId: options.claimId,
+      delegationId: options.delegationId, model: options.model, diagnosis: diagnosis.value, culprit: options.culprit }));
     return;
   }
 

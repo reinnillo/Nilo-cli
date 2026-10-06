@@ -1,5 +1,12 @@
 # Guía: depurar un ciclo escalado
 
+- Un bloque cuya suite del proyecto falló con todas sus units en PASS queda `BLOCKED` (`code:block:show` da
+  `ready: debug` y `suite_failures`). Ninguna unit gastó ronda. Toma el bloque con
+  `nilo claim --block BLOQUE --owner TU-ID --role debugger`, reproduce el fallo y registra
+  `nilo code:block:diagnose --block BLOQUE --agent-id TU-ID --claim-id UUID --delegation-id UUID --diagnosis PATH
+  --culprit UNIT|preexisting`. Con una unit, la siguiente auditoría le da el FAIL con tu diagnóstico. Con
+  `preexisting` (la suite ya fallaba sin el bloque), el fallo pasa a seguimiento del planner.
+
 - `ESCALATED` y `DEBUGGING` dejan la unit en `BLOCKED` porque sólo el debugger continúa desde ahí. No es una
   decisión del propietario: reclama con `--role debugger`, abre la tarea con `nilo code:run:debug:open --id UNIT`
   y delega el diagnóstico. `nilo brief --role debugger --id UNIT` trae las rondas fallidas, la clase, las

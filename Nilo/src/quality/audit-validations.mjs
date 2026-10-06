@@ -1,0 +1,68 @@
+import { buildWorkspaceGraph } from "#execution/workspace-graph";
+import { resolveOperationCwd } from "#execution/operation-cwd";
+
+/**
+ * Qué corre en una auditoría además de la aceptación de cada unit (H2, 9.0.0):
+ * las validaciones que el proyecto registró para las categorías que pide el
+ * riesgo, una vez por auditoría.
+ *
+ * - `unit` para todo riesgo salvo `docs`: la suite del proyecto.
+ * - `integration` desde `high`.
+ * - `l5` añade el security-adversary, que no es una categoría sino un rol.
+ *
+ * Una categoría exigida sin validación registrada no detiene nada: es un
+ * seguimiento del bloque que encauza el planner. Nilo no inventa comandos.
+ */
+
+export const AUDIT_CATEGORIES_BY_RISK = Object.freeze({
+  docs: Object.freeze([]),
+  low: Object.freeze(["unit"]),
+  medium: Object.freeze(["unit"]),
+  high: Object.freeze(["unit", "integration"]),
+  critical: Object.freeze(["unit", "integration"]),
+  l5: Object.freeze(["unit", "integration"]),
+});
+
+export function auditCategories(risk) {
+  return AUDIT_CATEGORIES_BY_RISK[risk] ?? AUDIT_CATEGORIES_BY_RISK.medium;
+}
+
+/**
+ * Las validaciones a correr para `items` (las units auditadas juntas) y las
+ * categorías que faltan, cada una con las units que la exigen. Cada validación
+ * registrada corre una vez, en su `cwd` resuelto como en el resto de Nilo.
+ */
+export async function auditValidationPlan(root, config, items) {
+  const required = new Map();
+  for (const item of items) {
+    for (const category of auditCategories(item.risk)) required.set(category, [...(required.get(category) ?? []), item.id]);
+  }
+  const registered = config?.quality?.validations ?? [];
+  const graph = registered.length && required.size ? await buildWorkspaceGraph(root) : null;
+  const validations = [];
+  const missing = [];
+  for (const category of [...required.keys()].sort()) {
+    const units = [...new Set(required.get(category))].sort();
+    const own = registered.filter((entry) => entry.category === category);
+    if (!own.length) { missing.push({ category, units }); continue; }
+    for (const entry of own) {
+      if (validations.some((value) => value.id === entry.id)) continue;
+      const cwd = await resolveOperationCwd(root, graph, { id: `validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command });
+      validations.push({ id: entry.id, category, command: entry.command, cwd, units });
+    }
+  }
+  return { categories: [...required.keys()].sort(), validations, missing };
+}
+
+/** El seguimiento de una categoría que falta: lo encauza el planner. */
+export function missingValidationFollowUp({ category, units }) {
+  return { kind: "missing-validation", category, units,
+    detail: `el riesgo de ${units.join(", ")} exige una validación ${category} y el proyecto no tiene ninguna registrada; `
+      + `el planner la registra (nilo quality:validation:add --category ${category} ...) o crea la unit de seguimiento` };
+}
+
+/** El seguimiento de una validación que ya fallaba sin el bloque, según el diagnóstico del debugger. */
+export function preexistingFailureFollowUp(result, units, diagnosis) {
+  return { kind: "preexisting-failure", category: result.category, validation: result.id, units,
+    detail: `la validación ${result.id} (${result.command}) falla sin el bloque: ${diagnosis.cause}` };
+}

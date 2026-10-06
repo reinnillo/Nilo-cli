@@ -22,6 +22,9 @@ import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockOf } from "#work/blocks";
+import { auditValidationPlan, missingValidationFollowUp } from "#quality/audit-validations";
+import { openFollowUps } from "#work/block-record";
+import { readHarnessConfig } from "#install/install";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
 import { relatedReadPaths } from "#knowledge/project-index";
 
@@ -1184,26 +1187,31 @@ function isInfrastructureOrBindingFailure(failures, commands) {
   return /\b(infraestructura|infrastructure|binding|ECONN(?:REFUSED|RESET|ABORTED)|E(?:ADDRINUSE|AI_AGAIN|HOSTUNREACH|NETUNREACH|NCONNRESET|NOTFOUND|PIPE|TIMEDOUT|NOSPC)|spawn\s+(?:ENOENT|EACCES|EPERM))\b/i.test(evidence);
 }
 
-async function runAcceptanceCommand({ root, workItemId, unit, runCommand, claimId, owner, runner, runnerOptions }) {
-  const parsed = parseCommand(unit.acceptance.test_command);
+/**
+ * Un comando de la unit por su carril (la aceptación o una validación del
+ * proyecto), con su resultado normalizado. Una sola vía para los dos: `runCommand`
+ * sustituye la ejecución en las pruebas.
+ */
+async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, runner, runnerOptions }) {
+  const parsed = parseCommand(command);
   const argv = [parsed.executable, ...parsed.args];
   let result;
   let authorizationMode = null;
   let executionRunId = null;
   if (typeof runCommand === "function") {
-    result = await runCommand({ root, command: unit.acceptance.test_command, argv });
+    result = await runCommand({ root, command, argv, cwd });
   } else {
     // Sin carril (Docker activo y el runner caído), el rechazo de la política ya
     // nombra sus dos salidas: se propaga tal cual.
-    const run = await runUnitLocalOperation({ project: root, workItemId, command: unit.acceptance.test_command,
-      claimId, owner, runner, runnerOptions });
+    const run = await runUnitLocalOperation({ project: root, workItemId, command, cwd, label, claimId, owner, runner, runnerOptions });
     result = run.result;
     authorizationMode = run.authorization.mode;
     executionRunId = run.run_id;
   }
   const startedAt = result?.started_at ?? new Date().toISOString();
   return {
-    command: unit.acceptance.test_command,
+    command,
+    ...(cwd !== "." ? { cwd } : {}),
     argv,
     exit_code: Number.isInteger(result?.exit_code) ? result.exit_code : -1,
     stdout: clip(redactSecrets(result?.stdout ?? "")),
@@ -1213,6 +1221,53 @@ async function runAcceptanceCommand({ root, workItemId, unit, runCommand, claimI
     ...(authorizationMode ? { authorization_mode: authorizationMode } : {}),
     ...(executionRunId ? { execution_run_id: executionRunId } : {}),
   };
+}
+
+function runAcceptanceCommand({ unit, ...options }) {
+  return runUnitCommand({ ...options, command: unit.acceptance.test_command });
+}
+
+/**
+ * Las validaciones del proyecto de una auditoría (H2, 9.0.0), cada una una vez,
+ * por el carril de `unitId`: la unit auditada o, en un bloque, una de las suyas.
+ */
+export async function runAuditSuite({ root, unitId, validations, runCommand, claimId, owner, runner, runnerOptions }) {
+  const results = [];
+  for (const validation of validations) {
+    const result = await runUnitCommand({ root, workItemId: unitId, command: validation.command, cwd: validation.cwd,
+      label: `validation:${validation.id}`, runCommand, claimId, owner, runner, runnerOptions });
+    results.push({ id: validation.id, category: validation.category, units: validation.units, ...result });
+  }
+  return results;
+}
+
+/** El fallo de una validación del proyecto, como lo lee el developer que lo corrige. */
+function suiteFailure(result, recommendation) {
+  return { check: `validación ${result.id} (${result.category}) del proyecto`, expected: `${result.command} termina con exit 0`,
+    observed: `exit ${result.exit_code}: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400)}`,
+    recommendation };
+}
+
+/**
+ * Un veredicto que la suite del proyecto reprueba (H2, 9.0.0): sus fallos se
+ * suman a los de la entrega y la clase y la recuperación se recalculan con las
+ * mismas reglas de `judgeDelivery`. Es la vía de la auditoría por unit y la del
+ * culpable que nombró el debugger en un bloque.
+ */
+export function withSuiteFailures(document, judgement, results, recommendation) {
+  const failed = results.filter((result) => result.exit_code !== 0);
+  if (!failed.length) return judgement;
+  const target = auditTarget(document);
+  const failures = [...judgement.failures, ...failed.map((result) => suiteFailure(result, recommendation))];
+  const commands = [...judgement.commands, ...failed];
+  const blocked = isInfrastructureOrBindingFailure(failures, commands);
+  const result = blocked ? "BLOCKED" : "FAIL";
+  const classification = classifyAudit({ result, blocked, failures, commands, verification: judgement.verification,
+    pendingScopeFailure: false, previousAudits: priorAudits(document, target.entry), declared: null,
+    mountDeficits: judgement.mountDeficits, runnerDeficits: judgement.runnerDeficits });
+  const recovery = recoveryFor(classification, { round: target.kind === "debug" ? document.max_rounds : document.round,
+    maxRounds: document.max_rounds, scopeOk: judgement.verification.ok });
+  return { ...judgement, result, blocked, failures, commands, classification, recovery };
 }
 
 function hypothesesFrom(document) {
@@ -1305,7 +1360,11 @@ export async function auditRound({ project = ".", id, agentId, claimId, delegati
   const judgement = await judgeDelivery({ root, id, item, document: await loadRun(root, id), agentId, claimId, checkResults, runCommand,
     runner, runnerOptions });
   // El PASS lleva la unit a DONE en el mismo registro (`history`, 9.0.0): no hay certificación aparte.
-  return recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement });
+  const document = await recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement });
+  // Una categoría que falta no detiene nada: es un seguimiento del bloque de la unit (H2, 9.0.0).
+  const block = judgement.missingValidations?.length ? await blockOf(root, id) : null;
+  if (block) await openFollowUps(root, block.ref, judgement.missingValidations.map(missingValidationFollowUp));
+  return document;
 }
 
 /**
@@ -1328,7 +1387,7 @@ export async function annotatePass({ project, id, recordedAt, annotation }) {
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
  * escribe si sigue siendo la activa.
  */
-export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, runner, runnerOptions }) {
+export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, runner, runnerOptions, suite = true }) {
   assertState(document, "AUDITING", "auditRound");
   const target = auditTarget(document);
   if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
@@ -1416,8 +1475,16 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
       + "del candidato, regístralo con nilo finding:add --classification DIRECT-CANDIDATE y repite la "
       + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
   }
-  return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
+  const judgement = { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
     mountDeficits, runnerDeficits, attribution: measured.decided ? measured : null };
+  // La suite del proyecto, cuando la unit se audita sola (hasta U1): en un bloque
+  // corre una vez para todas (`auditBlock`). Sólo tras pasar la aceptación: una
+  // entrega que ya falla no gasta la suite, y su culpable no es ambiguo.
+  if (!suite || result !== "PASS") return judgement;
+  const plan = await auditValidationPlan(root, await readHarnessConfig(root), [item]);
+  const validations = await runAuditSuite({ root, unitId: id, validations: plan.validations, runCommand, claimId, owner: agentId, runner, runnerOptions });
+  return { ...withSuiteFailures(document, judgement, validations, "corrige el candidato hasta que la validación del proyecto pase; si ya fallaba sin él, dilo en tu entrega"),
+    validations, missingValidations: plan.missing };
 }
 
 /**
@@ -1443,7 +1510,7 @@ function recordAttribution(entry, delivery, { attribution, verification, failure
  */
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, runnerDeficits } = judgement;
+    mountDeficits, runnerDeficits, validations = null, missingValidations = [] } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && result === "PASS";
@@ -1491,6 +1558,9 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       recovery,
       ...(mountDeficits.length ? { mount_scope_deficits: mountDeficits } : {}),
       ...(runnerDeficits.length ? { runner_diagnostics: runnerDeficits } : {}),
+      // Las validaciones del proyecto que corrieron y las categorías que faltaban (H2, 9.0.0).
+      ...(validations ? { validations: validations.map(({ id: validationId, category, command, exit_code: exitCode }) => ({ id: validationId, category, command, exit_code: exitCode })) } : {}),
+      ...(missingValidations.length ? { missing_validations: missingValidations } : {}),
       // Lo que este PASS juzgó: la huella de lo que la unit entregó y el auditor aprobó.
       // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,
@@ -1567,7 +1637,7 @@ export async function openDebuggingTask({ project = ".", id } = {}) {
   return document;
 }
 
-function assertDiagnosis(diagnosis) {
+export function assertDiagnosis(diagnosis) {
   if (!diagnosis || typeof diagnosis !== "object" || Array.isArray(diagnosis)) {
     throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta el diagnóstico");
   }

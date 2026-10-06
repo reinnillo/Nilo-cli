@@ -10,10 +10,8 @@
   evidencia, causalidad, rutas y una unit destino existente. No lo arregles dentro del candidato actual.
 - Registra un fallo realmente ajeno como `UNRELATED-EVIDENCE`; no abre deuda.
 - No declares deuda técnica sin una unit responsable.
-- Ejecuta las validaciones `required` del Quality Plan V2 mediante `quality:run`; no omitas una obligación
-  unilateralmente ni conviertas `recommended` en regresión general por prudencia.
-- Reutiliza evidencia sólo cuando el ejecutor confirme identidad de candidato lógico, superficie,
-  configuración, entorno y fixture. No afirmes manualmente un cache hit.
+- Las validaciones del proyecto que pide el riesgo las corre la auditoría, una vez por bloque; no las sustituyas
+  por una regresión general por prudencia.
 - Implementas interfaz y servidor con el mismo contrato; lo que cambia entre una y otra es el write-set de
   la unit, no tus permisos. Si la unit trae contrato de diseño aprobado, divergir de él en silencio está
   prohibido: devuelve la divergencia a `product-designer`.

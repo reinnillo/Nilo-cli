@@ -13,6 +13,10 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
 import { pathsOverlap } from "#execution/code-unit";
 import { readBlock } from "#work/blocks";
+import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
+
+/** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
+const BLOCK_ROLES = new Set(["auditor", "debugger"]);
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
 
@@ -136,8 +140,8 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
  */
 export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = 900 }) {
   assertClaimRequest({ owner, role, ttlSeconds });
-  if (role !== "auditor") {
-    throw new Error(`BLOCK-CLAIM-ROLE: sólo el auditor toma un bloque entero; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
+  if (!BLOCK_ROLES.has(role)) {
+    throw new Error(`BLOCK-CLAIM-ROLE: un bloque entero lo toman su auditor o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
   }
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -149,11 +153,18 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     const units = [];
     for (const id of block.units) if ((await getWorkItem(root, id)).item.status !== "DONE") units.push(id);
     if (!units.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units sin cerrar`);
+    // El debugger entra al bloque sólo cuando su suite falló y espera diagnóstico (H2, 9.0.0).
+    const debugging = role === "debugger";
+    const awaitsDiagnosis = (await blockAuditState(root, block.ref)).ready === "debug";
+    if (debugging && !awaitsDiagnosis) {
+      throw new Error(`BLOCK-CLAIM-ROLE: el debugger toma ${block.ref} entero sólo cuando su suite falló y espera diagnóstico`);
+    }
+    if (!debugging && awaitsDiagnosis) throw blockAwaitsDiagnosis(block.ref);
     const active = await activeClaims(paths);
     const admitted = [];
     const refused = [];
     for (const id of units) {
-      try { admitted.push({ id, ...await admitClaim(root, paths, active, { id, owner, role }) }); }
+      try { admitted.push({ id, ...await admitClaim(root, paths, active, { id, owner, role, blockDiagnosis: debugging }) }); }
       catch (error) { refused.push(`${id}: ${error.message}`); }
     }
     if (refused.length) {
@@ -172,7 +183,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
  * claims vivos. Devuelve la unit y lo que llevará el claim; sólo escribe la
  * reconciliación de la fase.
  */
-async function admitClaim(root, paths, active, { id, owner, role, securityAuthorization = null }) {
+async function admitClaim(root, paths, active, { id, owner, role, securityAuthorization = null, blockDiagnosis = false }) {
   const { item: current } = await getWorkItem(root, id);
   const reconciled = await reconcileCodeRunStatus(root, paths, current);
   const item = await reconcileLegacyAuditingRun(root, reconciled, role);
@@ -184,7 +195,9 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
     const prerequisite = (await getWorkItem(root, dependency)).item;
     if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
   }
-  if (!(await allowedRole(root, item, role, owner))) {
+  // El debugger de un bloque que espera diagnóstico entra en sus units que esperan auditoría.
+  const diagnosing = blockDiagnosis && item.status === "AWAITING_AUDIT";
+  if (!diagnosing && !(await allowedRole(root, item, role, owner))) {
     // Por qué un auditor no puede juzgar: el código dice qué condición falló.
     const refusal = role === "auditor" && item.status === "AWAITING_AUDIT"
       ? await auditorIndependence(root, item, owner) : null;

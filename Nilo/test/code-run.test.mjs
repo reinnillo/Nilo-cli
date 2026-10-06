@@ -2407,7 +2407,9 @@ test("con runner aislado, un único code:run:audit lleva el PASS a DONE", async 
   const auditado = await rawAuditRound({ project: data.root, id, agentId: "aud-1", ...actor, checkResults: [aprobado()], runnerOptions });
   assert.equal(auditado.state, "COMPLETED");
   assert.equal("certification" in auditado.rounds.at(-1).audit, false, "el PASS no deja una certificación aparte");
-  assert.equal(calls.filter((args) => args[0] === "run").length, 1, "sólo corrió la aceptación");
+  // H2 (9.0.0): la aceptación y, una vez, la validación que pide su riesgo (unit); integration y build no.
+  assert.equal(calls.filter((args) => args[0] === "run").length, 2, "la aceptación y la suite unit del proyecto");
+  assert.deepEqual(auditado.rounds.at(-1).audit.validations.map((entry) => [entry.id, entry.exit_code]), [["unit", 0]]);
   assert.equal((await getWorkItem(data.root, id)).item.status, "DONE");
   assert.equal((await listClaims(data.root)).some((claim) => claim.work_item_id === id), false, "DONE suelta el claim del auditor");
 });

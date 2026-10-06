@@ -9,6 +9,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
 import { readBlock } from "#work/blocks";
+import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
 import { isOpenStatus } from "#work/unit-states";
 import { delegationCovers } from "#agents/delegation-scope";
 import { readHarnessConfig } from "#install/install";
@@ -343,9 +344,14 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
  * tier que pide su unit más exigente).
  */
 async function blockDelegationTarget(root, ref, role) {
-  if (role !== "auditor") {
-    throw new Error(`DELEGATION-BLOCK-ROLE: un bloque se delega sólo al auditor que lo audita entero; ${role} se delega unit a unit (--id UNIT)`);
+  if (!["auditor", "debugger"].includes(role)) {
+    throw new Error(`DELEGATION-BLOCK-ROLE: un bloque se delega a su auditor o, si la suite falló, a su debugger; ${role} se delega unit a unit (--id UNIT)`);
   }
+  const awaitsDiagnosis = (await blockAuditState(root, ref)).ready === "debug";
+  if (role === "debugger" && !awaitsDiagnosis) {
+    throw new Error(`DELEGATION-BLOCK-ROLE: el debugger se delega sobre ${ref} sólo cuando su suite falló y espera diagnóstico`);
+  }
+  if (role === "auditor" && awaitsDiagnosis) throw blockAwaitsDiagnosis(ref);
   const block = await readBlock(root, ref);
   if (block.audit !== "block") throw new Error(`BLOCK-AUDIT-NOT-DECLARED: ${block.ref} se audita por unit; delega cada unit con --id UNIT`);
   const items = [];
