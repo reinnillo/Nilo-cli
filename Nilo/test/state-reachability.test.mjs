@@ -200,12 +200,16 @@ const COMBINACIONES = [
     await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
       delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "FAILED" });
   }],
-  ["code FAILED por un FAIL tras la corrección del debugger", "DONE", async (root) => {
-    await agotarRondas(root); await reclamar(root, "debugger"); await openDebuggingTask({ project: root, id: UNIT });
-    const claim = await claimVivo(root);
-    await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
-      delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "AUDITING" });
-    assert.equal((await auditar(root, { result: "FAIL" })).state, "FAILED", "un FAIL tras la sesión del debugger no terminó el run");
+  ["code FAILED por un FAIL tras la segunda sesión del debugger", "DONE", async (root) => {
+    await agotarRondas(root);
+    for (const sesion of [1, 2]) {
+      await openDebuggingTask({ project: root, id: UNIT }); await reclamar(root, "debugger");
+      const claim = await claimVivo(root);
+      await recordDebuggerRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
+        delegationId: await delegar(root, claim.owner, "debugger"), diagnosis: DIAGNOSIS, outcome: "AUDITING" });
+      assert.equal((await auditar(root, { result: "FAIL" })).state, sesion === 1 ? "ESCALATED" : "FAILED",
+        `el FAIL tras la sesión ${sesion} del debugger`);
+    }
   }],
   ["general medium sin claim: no exige auditoría", "DONE", async () => {}, { kind: "general", risk: "medium" }],
   ["general high sin claim: exige auditoría", "DONE", async () => {}, { kind: "general", risk: "high" }],

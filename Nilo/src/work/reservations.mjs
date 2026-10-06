@@ -82,9 +82,14 @@ export function claimWrites(claim, item) {
 
 const DELIVERED_STATUSES = new Set(["AWAITING_AUDIT", "AWAITING_SECURITY_RETEST"]);
 
-/** ¿Entregó la unit algo que sigue sin cerrar? Una ronda o una vuelta del debugger en su run, o espera auditoría. */
+/**
+ * ¿Entregó la unit algo que sigue sin cerrar? Una ronda o una vuelta del debugger
+ * en su run, o espera auditoría. Una sesión del debugger abierta también la
+ * sostiene (N2, 9.0.0): quien la pidió soltó su claim y el debugger sigue con su
+ * trabajo, sin que la reserva se apague entre los dos.
+ */
 function delivered(item, run) {
-  return DELIVERED_STATUSES.has(item.status) || (run?.rounds ?? []).some((round) => round.developer)
+  return DELIVERED_STATUSES.has(item.status) || run?.state === "DEBUGGING" || (run?.rounds ?? []).some((round) => round.developer)
     || (run?.debug_rounds ?? []).some((round) => round.diff);
 }
 

@@ -20,6 +20,9 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
      tu claim se suelta solo. Si un hook de git rechaza el commit de una unit, esa vuelve a su developer como un FAIL
      con la salida del hook, y las demás se cierran. Sin identidad de git (`BLOCK-COMMIT-FAILED`) no se registra nada:
      configúrala y repite el comando.
+   - Si no puedes juzgar una unit sin un diagnóstico (un fallo que no sabes atribuir), pide el debugger sobre
+     ella: `nilo code:run:debug:open --id UNIT --claim-id UUID --reason TEXT`. Suelta tu claim del bloque entero
+     y no gasta ronda; el bloque se vuelve a auditar cuando el debugger la devuelve (guía `debugging`).
 
 - La aceptación corre donde diga el proyecto: en el host por defecto, o en el runner Docker con
   `execution.isolation: docker` (guía `provisioning`).

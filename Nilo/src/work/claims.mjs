@@ -320,8 +320,11 @@ export async function releaseBlockClaim({ project = ".", block: ref, claimId, ow
   return { schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, released: true, work_item_ids: released.map((claim) => claim.work_item_id) };
 }
 
-/** Vías que sueltan un claim por su titular al terminar su fase (H1), o al cerrar la unit. */
-const HANDOFF_RELEASES = new Set(["code:run:develop", "done"]);
+/**
+ * Vías que sueltan un claim por su titular al terminar su fase (H1), al pedir el
+ * debugger o al registrar su sesión (N2, 9.0.0), o al cerrar la unit.
+ */
+const HANDOFF_RELEASES = new Set(["code:run:develop", "code:run:debug:open", "code:run:debug", "done"]);
 
 /**
  * Suelta el claim de una unit que acaba de llegar a DONE. Lo llama `history`

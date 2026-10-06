@@ -1897,19 +1897,23 @@ test("tras una vuelta del debugger con presupuesto, un fallo local es un FAIL m�
   assert.equal(otra.debug_rounds.at(-1).audit.recovery.action, "retry");
 });
 
-test("sin presupuesto, un FAIL tras la sesi처n del debugger termina el run y deja al planner hallazgos y diagn처stico (N1)", async (t) => {
+test("sin presupuesto, un FAIL tras la segunda sesi처n del debugger termina el run y deja al planner hallazgos y diagn처sticos (N1, N2)", async (t) => {
   const data = await fixture("recuperacion-planner"); t.after(data.cleanup);
   const { id } = await escalar(data.root);
-  await openDebuggingTask({ project: data.root, id });
-  await writeFile(join(data.root, "src", "feature-debug.mjs"), "export const debug = 1;\n", "utf8");
-  await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis: diagnosticoDebug });
-  const terminado = await audita(data, id);
+  for (const sesion of [1, 2]) {
+    await openDebuggingTask({ project: data.root, id });
+    await writeFile(join(data.root, "src", `feature-debug${sesion}.mjs`), `export const debug = ${sesion};\n`, "utf8");
+    await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis: diagnosticoDebug });
+    const auditado = await audita(data, id);
+    if (sesion === 1) assert.equal(auditado.state, "ESCALATED", "con una sesi처n por gastar, el FAIL vuelve al debugger");
+  }
+  const terminado = await readCodeRun(data.root, id);
   assert.equal(terminado.state, "FAILED", "el debugger no vuelve a entrar: la unit va al planner");
   assert.equal(terminado.transitions.at(-1).event, "audit-fail");
   assert.equal((await getWorkItem(data.root, id)).item.status, "BLOCKED");
-  assert.equal(terminado.escalation.audit_reports.length, 4, "las tres rondas y la vuelta del debugger");
-  assert.equal(terminado.escalation.audit_reports.at(-1).debug, 1);
-  assert.deepEqual(terminado.escalation.diagnoses.map((entry) => entry.diagnosis.cause), [diagnosticoDebug.cause]);
+  assert.equal(terminado.escalation.audit_reports.length, 5, "las tres rondas y las dos vueltas del debugger");
+  assert.deepEqual(terminado.escalation.audit_reports.slice(-2).map((report) => report.debug), [1, 2]);
+  assert.deepEqual(terminado.escalation.diagnoses.map((entry) => entry.diagnosis.cause), [diagnosticoDebug.cause, diagnosticoDebug.cause]);
   assert.match((await nextAction({ project: data.root })).next.command, /^nilo delegation:add .*--role planner /);
 });
 

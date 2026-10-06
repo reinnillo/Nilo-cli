@@ -17,7 +17,9 @@ import { scopedRelativePath } from "#core/paths";
  * es la única que admite `kind=code`, puede tocarlo.
  *
  * Todo rol asignable está en alguna fila: `debugger` diagnostica un fallo, que
- * es verificar; `security-adversary` hace el discovery y el retest L5.
+ * es verificar; `security-adversary` hace el discovery y el retest L5. La fila
+ * sólo restringe el rol asignado de una unit: el debugger a demanda no se asigna
+ * y entra sobre la unit donde esté, en cualquier fase (N2, 9.0.0).
  */
 export const PHASE_KINDS = Object.freeze({
   analisis: phaseKind("entender el problema y el sistema", ["architect", "planner", "skill-curator"], ["general"], ["report"]),

@@ -222,7 +222,8 @@ test("next: tras una decisión de arquitectura sigue la vía del debugger", asyn
   await decidir(root, "architect");
   const step = (await nextAction({ project: root })).next;
   assert.doesNotMatch(step.command, /work:amend/);
-  assert.match(step.command, new RegExp(`^nilo (?:claim|delegation:add) .*--id ${UNIT} .*--role debugger`), "con la decisión registrada sigue el debugger");
+  // N2 (9.0.0): abrir va antes de reclamar.
+  assert.equal(step.command, `nilo code:run:debug:open --id ${UNIT}`, "con la decisión registrada sigue el debugger");
   assert.ok(!step.owner_decision);
 });
 
@@ -284,7 +285,7 @@ test("next: con una limitación aceptada durante el run, una escalación del deb
   const root = await fixture(t, "escalado-aceptado");
   await agotarRondas(root);
   await soltar(root);
-  assert.match((await nextAction({ project: root })).next.command, /--role debugger/, "sin decisión, la vía es la del debugger");
+  assert.equal((await nextAction({ project: root })).next.command, `nilo code:run:debug:open --id ${UNIT}`, "sin decisión, la vía es la del debugger");
   await aceptarLimitacion(root, "ROUTER-SCOPE-01");
   const step = (await nextAction({ project: root })).next;
   assertAmendStep(step);

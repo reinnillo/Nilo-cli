@@ -14,7 +14,7 @@ import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
 import { requiresAudit } from "#work/unit-states";
 import { requiredRoleStatus } from "#agents/role-requirements";
-import { CONTRACT_AMEND_EVENT, readCodeRun } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
@@ -259,26 +259,33 @@ function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], { amen
           + `(${unitDeficits.map((entry) => `${entry.code} ${entry.path}`).join("; ")}); con el mount, `
           + `nilo code:run:debug --id ${unitId} --outcome AUDITING reabre la auditoría` };
     }
-    const motivo = recovery ? `; motivo: ${recovery.class} (${recovery.route}): ${recovery.reason}` : "";
+    // Una sesión pedida a demanda (N2, 9.0.0) dice quién la pidió y por qué; una escalación, su política.
+    const opening = run.state === "DEBUGGING" ? debugOpening(run) : null;
+    const motivo = opening && opening.from !== "ESCALATED" ? `; la pidió ${opening.requested_by ?? opening.actor} desde ${opening.from}: ${opening.reason}`
+      : recovery ? `; motivo: ${recovery.class} (${recovery.route}): ${recovery.reason}` : "";
     // El debugger trabaja con su propio claim: el del auditor no le sirve, y
     // decir "abre la depuración" sin decir eso deja al orquestador delegando
     // una tarea que el siguiente comando va a rechazar por binding.
     if (live && claim.role !== "debugger") {
       return releaseFor(unitId, claim, "el debugger", `code:run está en ${run.state} y sólo el debugger continúa el ciclo${motivo}`);
     }
+    // Abrir va antes de reclamar: deja la unit en BLOCKED, donde el debugger la toma.
+    if (run.state === "ESCALATED") {
+      return { do: "Abrir la tarea de depuración",
+        command: `nilo code:run:debug:open --id ${unitId}`,
+        why: `code:run está en ESCALATED: abrirla pasa la unit al debugger, que la reclama después${motivo}` };
+    }
     if (!live) {
       return { do: "Reclamar la unit como debugger antes de delegar el diagnóstico",
         command: `nilo claim --id ${unitId} --owner OWNER --role debugger`,
-        why: `code:run está en ${run.state} tras agotar las rondas de auditoría: sólo el debugger continúa el ciclo${motivo}` };
+        why: `code:run está en DEBUGGING con la tarea abierta: sólo el debugger continúa el ciclo${motivo}` };
     }
-    if (run.state === "ESCALATED") {
-      return { do: "Abrir la tarea de depuración y delegarla",
-        command: `nilo code:run:debug:open --id ${unitId}`,
-        why: "el dossier de escalación ya existe y el claim de debugger está vivo" };
-    }
+    const outcomes = debugOutcomes(run);
     return { do: "Delegar el diagnóstico y registrarlo",
-      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome AUDITING|FAILED`,
-      why: "code:run está en DEBUGGING con la tarea abierta; lo que corrija vuelve al auditor (AUDITING)" };
+      command: `nilo code:run:debug --id ${unitId} ${identity} --diagnosis PATH --outcome ${outcomes.join("|")}`,
+      why: outcomes[0] === "DEVELOPING"
+        ? "code:run está en DEBUGGING, pedido desde el desarrollo; el diagnóstico vuelve al developer en la misma ronda (DEVELOPING)"
+        : "code:run está en DEBUGGING con la tarea abierta; lo que corrija vuelve al auditor (AUDITING)" };
   }
   return null;
 }

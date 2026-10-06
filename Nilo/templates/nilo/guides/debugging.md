@@ -8,15 +8,23 @@
   `preexisting` (la suite ya fallaba sin el bloque), el fallo pasa a seguimiento del planner.
 
 - `ESCALATED` y `DEBUGGING` dejan la unit en `BLOCKED` porque sólo el debugger continúa desde ahí. No es una
-  decisión del propietario: reclama con `--role debugger`, abre la tarea con `nilo code:run:debug:open --id UNIT`
-  y delega el diagnóstico. `nilo brief --role debugger --id UNIT` trae las rondas fallidas, la clase, las
-  hipótesis y los rangos de línea implicados.
+  decisión del propietario: abre la tarea con `nilo code:run:debug:open --id UNIT`, reclama con
+  `--role debugger` y delega el diagnóstico. `nilo brief --role debugger --id UNIT` trae las rondas fallidas,
+  la clase, las hipótesis y los rangos de línea implicados.
+- A demanda: el developer, el auditor o el orchestrator abren la depuración sobre una unit en desarrollo o
+  esperando auditoría, en cualquier fase, riesgo o bloque, con `nilo code:run:debug:open --id UNIT
+  --claim-id UUID --reason TEXT`. Quien tiene el claim pasa su `--claim-id` y se suelta al abrir (el del
+  bloque entero si es del auditor). No gasta ronda. Cada run tiene 2 sesiones; con ellas gastadas, abrir otra
+  termina el run en `FAILED` y la unit va al planner.
 - `nilo code:run:debug --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --diagnosis PATH
-  --outcome AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto.
-- `--outcome AUDITING` devuelve la unit a auditoría: lo que corrijas lo juzga el auditor independiente. El
-  debugger no cierra el run. `FAILED` cierra el ciclo y la unit va al planner con los hallazgos y los
-  diagnósticos del dossier (`code:run:show`): enmienda el contrato (`work:amend`) o lo mantiene
-  (`decision:record`), y `code:run:start` abre el ciclo nuevo. Un FAIL tras tu corrección también la lleva al
+  --outcome DEVELOPING|AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto.
+  La sesión vuelve a quien la pidió y suelta el claim del debugger.
+- `--outcome DEVELOPING` (sólo si se abrió en desarrollo) devuelve la unit al developer en la misma ronda,
+  con el diagnóstico en su brief. `--outcome AUDITING` (desde auditoría o escalación) la devuelve a
+  auditoría: lo que corrijas lo juzga el auditor independiente. El debugger no cierra el run.
+- `FAILED` cierra el ciclo y la unit va al planner con los hallazgos y los diagnósticos del dossier
+  (`code:run:show`): enmienda el contrato (`work:amend`) o lo mantiene (`decision:record`), y
+  `code:run:start` abre el ciclo nuevo. Un FAIL sin presupuesto tras la segunda sesión también la lleva al
   planner.
 - El debugger sigue sujeto al alcance de la unit salvo una autorización explícita del orquestador
   (`--scope-authorization`).

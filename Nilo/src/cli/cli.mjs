@@ -476,9 +476,15 @@ Uso:
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
     Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.
-  nilo code:run:debug:open --id ID [--project PATH]
-  nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED [--scope-authorization PATH]
-    El debugger no cierra el run: lo que corrige vuelve al auditor (AUDITING); lo que no tiene arreglo, FAILED.
+  nilo code:run:debug:open --id ID [--claim-id UUID] [--reason TEXT] [--project PATH]
+    El debugger a demanda: lo piden developer, auditor u orchestrator sobre una unit en desarrollo, esperando
+    auditoria o escalada, sin gastar ronda. Quien tiene el claim pasa su --claim-id y se suelta al abrir (el
+    del bloque entero si es del auditor); fuera de una escalacion, --reason dice por que. La unit queda
+    BLOCKED para que el debugger la reclame. Con 2 sesiones gastadas en el run, no abre otra: el run termina
+    FAILED y la unit va al planner.
+  nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome DEVELOPING|AUDITING|FAILED [--scope-authorization PATH]
+    El debugger no cierra el run y vuelve a quien lo pidio: al developer en su misma ronda (DEVELOPING, si se
+    abrio en desarrollo) o al auditor (AUDITING); lo que no tiene arreglo, FAILED, va al planner. Suelta su claim.
   nilo code:run:log --id ID [--project PATH]
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
     En qué está cada unit de código sin cerrar del bloque (awaiting, working) y si toca
@@ -1786,7 +1792,7 @@ export async function runCli(args) {
   }
 
   if (command === "code:run:debug:open") {
-    printJson(await openDebuggingTask({ project: options.project, id: options.id }));
+    printJson(await openDebuggingTask({ project: options.project, id: options.id, claimId: options.claimId, reason: options.reason }));
     return;
   }
 

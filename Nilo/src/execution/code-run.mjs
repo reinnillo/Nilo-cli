@@ -12,7 +12,7 @@ import { explainExtensions, reservationCovers, reservedChanges, unitReservation 
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { releaseClaim } from "#work/claims";
+import { releaseBlockClaim, releaseClaim } from "#work/claims";
 import { contentFingerprint, finishBlockers, readHistory, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
@@ -49,9 +49,14 @@ export const CODE_RUN_SCHEMA_VERSION = "1.2.0";
 // adelanta.
 export const DEFAULT_MAX_ROUNDS = 3;
 
-// Sesiones del debugger por run: un FAIL sin presupuesto tras ellas ya no escala,
-// termina el run y la unit va al planner (N1, 9.0.0).
-export const MAX_DEBUG_SESSIONS = 1;
+// Sesiones del debugger por run, a demanda o por escalación (N2, 9.0.0): tras
+// ellas, ni un FAIL sin presupuesto escala ni se abre otra; el run termina y la
+// unit va al planner (N1). Sin tope, el vaivén developer-debugger no acabaría.
+export const MAX_DEBUG_SESSIONS = 2;
+
+// Desde dónde se abre la depuración (N2, 9.0.0): en desarrollo, esperando
+// auditoría o escalado. El debugger vuelve a quien lo pidió.
+const DEBUG_ORIGINS = Object.freeze({ DEVELOPING: ["DEVELOPING", "FAILED"], AUDITING: ["AUDITING", "FAILED"], ESCALATED: ["AUDITING", "FAILED"] });
 
 export const CODE_RUN_STATES = Object.freeze([
   "PENDING", "DEVELOPING", "AUDITING", "COMPLETED", "ESCALATED", "DEBUGGING", "FAILED",
@@ -61,10 +66,10 @@ const TERMINAL_STATES = Object.freeze(["COMPLETED", "FAILED"]);
 
 const LEGAL_TRANSITIONS = Object.freeze({
   PENDING: ["DEVELOPING"],
-  DEVELOPING: ["AUDITING"],
-  AUDITING: ["COMPLETED", "DEVELOPING", "ESCALATED", "FAILED"],
-  ESCALATED: ["DEBUGGING"],
-  DEBUGGING: ["AUDITING", "FAILED", "COMPLETED"],
+  DEVELOPING: ["AUDITING", "DEBUGGING", "FAILED"],
+  AUDITING: ["COMPLETED", "DEVELOPING", "ESCALATED", "DEBUGGING", "FAILED"],
+  ESCALATED: ["DEBUGGING", "FAILED"],
+  DEBUGGING: ["AUDITING", "DEVELOPING", "FAILED", "COMPLETED"],
   COMPLETED: [],
   FAILED: [],
 });
@@ -86,7 +91,11 @@ const EVENT_TARGET = Object.freeze({
   // La clase del fallo no admite otro reintento del developer aunque quede presupuesto.
   "audit-escalate": escalation,
   "open-debug": () => "DEBUGGING",
+  // Una apertura sin sesiones que dar: la unit va al planner (N2, 9.0.0).
+  "debug-exhausted": () => "FAILED",
   "debug-retry": () => "AUDITING",
+  // El diagnóstico vuelve al developer que lo pidió, en la misma ronda.
+  "debug-return": () => "DEVELOPING",
   "debug-fail": () => "FAILED",
 });
 
@@ -240,6 +249,16 @@ async function appendLogEvents(paths, unitId, events) {
 /** Las sesiones del debugger que lleva el run: cada apertura de la depuración es una. */
 export function debugSessions(document) {
   return (document.transitions ?? []).filter((entry) => entry.event === "open-debug").length;
+}
+
+/** La apertura de la sesión de depuración en curso: desde dónde, quién la pidió y por qué. */
+export function debugOpening(document) {
+  return [...(document.transitions ?? [])].reverse().find((entry) => entry.event === "open-debug") ?? null;
+}
+
+/** Los outcomes que admite la sesión en curso: vuelve a quien la pidió, o termina sin arreglo. */
+export function debugOutcomes(document) {
+  return DEBUG_ORIGINS[debugOpening(document)?.from] ?? DEBUG_ORIGINS.ESCALATED;
 }
 
 function applyTransition(document, event, { actor, reason }) {
@@ -589,8 +608,9 @@ function assertBriefComplete(unit) {
 
 /**
  * Orden fijo del brief: tarea y resultado, archivos a modificar, lectura,
- * no-objetivos, contrato, guía, aceptación, salida requerida y, sólo en un
- * retry, la ronda anterior. Sin transcripciones ni estado global.
+ * no-objetivos, contrato, guía, aceptación, salida requerida, sólo en un
+ * retry la ronda anterior y, si el debugger se la devolvió, su diagnóstico.
+ * Sin transcripciones ni estado global.
  */
 function renderPrompt(document, context) {
   const { unit } = document;
@@ -666,6 +686,15 @@ function renderPrompt(document, context) {
         + `restricción ${failure.constraint}; recomendación ${failure.recommendation}`),
     );
   }
+  if (context.diagnosis) {
+    lines.push(
+      "",
+      "## Diagnóstico del debugger",
+      `- Causa: ${context.diagnosis.cause}`,
+      `- Reproducción mínima: ${context.diagnosis.minimal_reproduction}`,
+      `- Cambio propuesto: ${context.diagnosis.proposed_change}`,
+    );
+  }
   return lines.join("\n");
 }
 
@@ -686,13 +715,16 @@ async function buildBrief(root, document) {
   assertBriefComplete(document.unit);
   // Lo que se lee es lo que se fijó al abrir la ronda; un run abierto antes de 9.0.0 no lo guarda.
   const read = document.read_files ?? await briefReads(root, document);
-  const last = document.rounds.at(-1);
   // Requisito de aislamiento de contexto: sólo diff y reporte, nunca la
-  // transcripción ni el prompt de la ronda anterior.
+  // transcripción ni el prompt de la ronda anterior. La última auditoría puede
+  // ser de una vuelta del debugger (N2, 9.0.0), y su entrega es la que reprobó.
+  const last = lastAudited(document);
   const previous = document.round > 1 && last
-    ? { round: last.round, diff: { changed_paths: deliveredPathsOf(last.developer), stat: last.developer.diff.stat },
-      audit_report: auditReportOf(last) }
+    ? { round: last.round, diff: { changed_paths: deliveredPathsOf(last.delivery), stat: last.delivery.diff?.stat ?? "" },
+      audit_report: auditReportOf({ ...last.entry, round: last.round }) }
     : null;
+  // Lo que el debugger pedido en esta ronda le devolvió al developer.
+  const debugged = document.debug_rounds.findLast((entry) => entry.outcome === "DEVELOPING" && entry.round === document.round);
   const block = await blockOf(root, document.unit_id);
   const context = {
     unit: document.unit,
@@ -701,9 +733,22 @@ async function buildBrief(root, document) {
     allowed_read_files_omitted: read.omitted,
     allowed_read_files_truncated: read.truncated,
     previous,
+    ...(debugged ? { diagnosis: debugged.diagnosis } : {}),
     ...(block ? { block: { ref: block.ref } } : {}),
   };
   return { prompt: renderPrompt(document, context), context };
+}
+
+/**
+ * La entrega auditada más reciente: una ronda del developer o una vuelta del
+ * debugger, con la ronda del run en que se auditó. Una vuelta anterior a 9.0.0
+ * no la guarda y es de la ronda en curso, porque entonces no se reabrían rondas.
+ */
+function lastAudited(document) {
+  return [
+    ...document.rounds.map((entry) => ({ entry, delivery: entry.developer, round: entry.round })),
+    ...document.debug_rounds.map((entry) => ({ entry, delivery: entry, round: entry.round ?? document.round })),
+  ].filter(({ entry }) => entry.audit).sort((left, right) => Date.parse(left.entry.audit.recorded_at) - Date.parse(right.entry.audit.recorded_at)).at(-1) ?? null;
 }
 
 export async function developerBrief({ project = ".", id } = {}) {
@@ -1331,7 +1376,7 @@ function buildEscalation(document) {
     unit,
     audit_reports: [
       ...document.rounds.map(auditReportOf),
-      ...document.debug_rounds.map((entry) => (entry.audit ? { ...auditReportOf({ ...entry, round: document.round }), debug: entry.index } : null)),
+      ...document.debug_rounds.map((entry) => (entry.audit ? { ...auditReportOf({ ...entry, round: entry.round ?? document.round }), debug: entry.index } : null)),
     ].filter(Boolean),
     diffs: document.rounds.map((round) => ({ round: round.round, ...round.developer.diff })),
     diagnoses: document.debug_rounds.map(({ index, agent_id: agentId, diagnosis, outcome }) => ({ index, agent_id: agentId, diagnosis, outcome })),
@@ -1605,13 +1650,45 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   return documentAfterAudit;
 }
 
-export async function openDebuggingTask({ project = ".", id } = {}) {
-  const document = await mutateRun(project, id, async ({ root, document: current, log }) => {
-    assertState(current, "ESCALATED", "openDebuggingTask");
+/**
+ * El claim vivo de la unit frente a quien pide la depuración. Lo pide su titular
+ * con su `claimId`, y al abrir se suelta (el del bloque entero si es del auditor
+ * del bloque), porque el debugger reclama la unit después. Un claim del debugger
+ * ya no estorba. Sin claim lo pide el orchestrator.
+ */
+async function debugRequester(paths, unitId, claimId) {
+  const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
+  const live = claim && Date.parse(claim.expires_at) > Date.now() ? claim : null;
+  if (!live || live.role === "debugger") return { role: "orchestrator", handover: null };
+  if (live.claim_id !== claimId) {
+    throw new Error(`CODE-DEBUG-UNIT-CLAIMED: ${unitId} la tiene ${live.owner} (${live.role}); si es quien pide el debugger, `
+      + `pasa su --claim-id y se suelta al abrir; si no, suéltalo antes: nilo release --id ${unitId} --claim-id UUID --owner ${live.owner}`);
+  }
+  return { role: live.role, handover: live };
+}
+
+/**
+ * `nilo code:run:debug:open` (N2, 9.0.0): el debugger a demanda. Lo pide el
+ * developer, el auditor o el orchestrator sobre una unit en desarrollo, esperando
+ * auditoría o escalada, en cualquier fase, riesgo o bloque. La unit pasa a BLOCKED
+ * (run DEBUGGING), donde el debugger la reclama, y no se gasta ronda. Hasta 8.1.0
+ * sólo se abría desde ESCALATED. Con las sesiones gastadas no abre otra: el run
+ * termina y la unit va al planner.
+ */
+export async function openDebuggingTask({ project = ".", id, claimId = null, reason = null } = {}) {
+  let handover = null;
+  const document = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
+    if (!Object.hasOwn(DEBUG_ORIGINS, current.state)) {
+      throw new Error(`CODE-RUN-STATE-INVALID: la depuración se abre desde ${Object.keys(DEBUG_ORIGINS).join("|")}, estado actual ${current.state}`);
+    }
+    const escalated = current.state === "ESCALATED";
+    if (!escalated && !usefulText(reason, 12)) {
+      throw new Error(`CODE-DEBUG-REASON-REQUIRED: el debugger a demanda dice por qué se le pide (--reason); ${current.unit_id} está en ${current.state}`);
+    }
     // Una escalación cuyo bloqueo no es técnico no se le abre al debugger: exige
     // antes la decisión que su clase declara. Los runs anteriores a 5.5.0 no
     // llevan política y siguen el camino de siempre.
-    const recovery = current.escalation?.recovery;
+    const recovery = escalated ? current.escalation?.recovery : null;
     const policy = decisionPolicy(recovery);
     if (policy) {
       const { item } = await getWorkItem(root, current.unit_id);
@@ -1621,13 +1698,27 @@ export async function openDebuggingTask({ project = ".", id } = {}) {
           + `nilo decision:record --id ${current.unit_id} --role ${policy.role} --agent-id ID --delegation-id UUID --decision TEXT`);
       }
     }
-    applyTransition(current, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });
-    log({ event: "open-debug", agent: "debugger", result: "ESCALATED" });
-    return { ...current, dossier: current.escalation };
+    const requester = await debugRequester(paths, current.unit_id, claimId);
+    handover = requester.handover;
+    const why = escalated ? (usefulText(reason, 12) ? reason.trim() : "presupuesto de rondas agotado") : reason.trim();
+    if (debugSessions(current) >= MAX_DEBUG_SESSIONS) {
+      applyTransition(current, "debug-exhausted", { actor: requester.role,
+        reason: `${MAX_DEBUG_SESSIONS} sesiones del debugger gastadas; decide el planner. Pedido: ${why}` });
+      current.escalation = { ...buildEscalation(current), recovery: current.escalation?.recovery ?? null };
+      log({ event: "debug-exhausted", agent: requester.role, result: "FAILED" });
+      return current;
+    }
+    applyTransition(current, "open-debug", { actor: requester.role, reason: why });
+    current.transitions.at(-1).requested_by = requester.role;
+    log({ event: "open-debug", agent: requester.role, result: current.transitions.at(-1).from });
+    return { ...current, dossier: current.escalation ?? buildEscalation(current) };
   });
+  const root = await resolveProject(project);
+  if (handover?.block) await releaseBlockClaim({ project: root, block: handover.block, claimId: handover.claim_id, owner: handover.owner, via: "code:run:debug:open" });
+  else if (handover) await releaseClaim({ project: root, id: document.unit_id, claimId: handover.claim_id, owner: handover.owner, via: "code:run:debug:open" });
   // Abrir la depuración no puede dejar la unit donde el debugger no la puede
   // reclamar: es el paso que la entrega a ese rol.
-  await synchronizeUnitToRun(await resolveProject(project), document);
+  await synchronizeUnitToRun(root, document);
   return document;
 }
 
@@ -1690,16 +1781,19 @@ export async function endRunForAmendment({ project = ".", id, runId, actor, reas
 export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
   scopeAuthorization, cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
-  // El debugger no cierra el run (9.0.0): lo que corrige vuelve al auditor
-  // independiente (AUDITING), y lo que no tiene corrección termina en FAILED.
-  if (!["AUDITING", "FAILED"].includes(outcome)) {
-    throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en AUDITING|FAILED; una corrección vuelve al auditor con --outcome AUDITING`);
-  }
   const value = assertDiagnosis(diagnosis);
   const provided = deliveryExtensions(diagnosis.extensions);
   const authorization = assertScopeAuthorization(scopeAuthorization);
   const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEBUGGING", "recordDebuggerRound");
+    // El debugger no cierra el run (9.0.0) y vuelve a quien lo pidió (N2): al
+    // developer en su ronda (DEVELOPING) o al auditor independiente (AUDITING); lo
+    // que no tiene corrección termina en FAILED y va al planner.
+    const outcomes = debugOutcomes(document);
+    if (!outcomes.includes(outcome)) {
+      throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en ${outcomes.join("|")}; la sesión se abrió desde `
+        + `${debugOpening(document)?.from ?? "ESCALATED"} y vuelve ahí con --outcome ${outcomes[0]}`);
+    }
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId,
       assignedRole: item.assigned_role, claimRole: "debugger" });
@@ -1716,11 +1810,15 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       scope_verification: null,
       scope_used: null,
       audit: null,
+      // La ronda del developer en que entró: el brief de esa ronda lleva su diagnóstico.
+      round: document.round,
       recorded_at: new Date().toISOString(),
     };
-    if (outcome === "AUDITING") {
-      // La autorización amplía el write-set sólo para esta comprobación; queda
-      // en el run porque es la única prueba de que alguien la concedió.
+    if (outcome !== "FAILED") {
+      // Lo que tocó queda medido y explicado: lo juzga el auditor o lo hereda el
+      // developer en su entrega. La autorización amplía el write-set sólo para
+      // esta comprobación; queda en el run porque es la única prueba de que
+      // alguien la concedió.
       const scope = authorization
         ? { ...document.unit.scope, write_paths: [...document.unit.scope.write_paths, ...authorization.paths] }
         : document.unit.scope;
@@ -1741,15 +1839,17 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     if (authorization && document.escalation) document.escalation.scope_authorization = authorization;
     // Sin arreglo, la unit va al planner con los hallazgos y los diagnósticos (N1, 9.0.0).
     if (outcome === "FAILED") document.escalation = { ...buildEscalation(document), recovery: document.escalation?.recovery ?? null };
-    const event = outcome === "AUDITING" ? "debug-retry" : "debug-fail";
+    const event = { AUDITING: "debug-retry", DEVELOPING: "debug-return", FAILED: "debug-fail" }[outcome];
     // Una vuelta del debugger no consume presupuesto: `round` no se toca. El
-    // presupuesto acota los intentos ciegos de developer/auditor, y el debugger
-    // entra precisamente porque ese presupuesto ya se agotó.
+    // presupuesto cuenta los FAIL de auditoría; las sesiones tienen su propio tope.
     applyTransition(document, event, { actor: agentId, reason: value.cause });
     log({ event: "debugger-round", agent: "debugger", agentId, model, result: outcome });
     return document;
   });
   const root = await resolveProject(project);
+  // La sesión terminó: su claim bloquearía a quien sigue, como el del developer al entregar.
+  const holder = await readJson(unitFile(harnessPaths(root).claims, document.unit_id)).catch(() => null);
+  if (holder?.claim_id === claimId) await releaseClaim({ project: root, id: document.unit_id, claimId, owner: holder.owner, via: "code:run:debug" });
   await synchronizeUnitToRun(root, document);
   return document;
 }

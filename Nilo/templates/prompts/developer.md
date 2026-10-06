@@ -32,6 +32,6 @@ Tu entrega es lo que cubre tu reserva (write-set y extensiones) frente a la base
 
 No commitees tu entrega: déjala en el árbol, dentro de tu reserva. Tu unit es de un bloque, que se audita entero, y con el PASS del bloque Nilo hace el commit de tu unit con lo de tu reserva. Si un hook de git lo rechaza, vuelve a ti como un FAIL con su salida. El índice de git es compartido: un `git add` tuyo arrastraría lo que otra unit tiene a medio escribir.
 
-## Traspaso del claim
+## Claim y debugger
 
-El claim de una unit es único. `code:run:develop` lo suelta al registrar tu entrega para que el auditor pueda reclamar; si la ronda no se registra, lo conservas. Un `nilo release` posterior no hace falta.
+`code:run:develop` suelta tu claim al registrar la entrega; sin entrega, lo conservas. Si te trabas, no repitas el fallo: `nilo code:run:debug:open --id UNIT --claim-id TU-CLAIM --reason TEXT` lo suelta, no gasta ronda y el diagnóstico vuelve a tu brief.
