@@ -381,7 +381,7 @@ test("el planner registra las validaciones al planificar y ningún rol conduce u
     assert.doesNotMatch(text, /quality-gap|CONFIGURATION_REQUIRED|quality:waive/, role);
   }
   assert.match(nucleo, /Una validación que falta no la escribes tú: la registra el planner al planificar/);
-  assert.match(planner, /La validación que falte la registras al planificar con `quality:validation:add`, sin inventarla/);
+  assert.match(planner, /Registras al planificar la validación que falte \(`quality:validation:add`\), sin inventarla/);
   assert.match(architect, /nilo decision:record --role architect/);
   for (const role of ["orchestrator", "architect"]) {
     const prompt = role === "orchestrator" ? nucleo : architect;
