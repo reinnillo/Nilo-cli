@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, flashWritable, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
-import { getWorkItem } from "#work/work-items";
+import { getWorkItem, listWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { claimWorkItem } from "#work/claims";
@@ -147,26 +148,26 @@ async function desplegado(t, name) {
   return { ...data, remote };
 }
 
-test("el planner verifica: con problemas vuelve al developer y, con OK, crea la unit de revisión del auditor", async (t) => {
+test("el planner verifica: con problemas vuelve al developer y, con OK, pasa al auditor sin abrir ninguna unit", async (t) => {
   const { root, id } = await desplegado(t, "verifica");
-  const problemas = await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "ISSUES", notes: "Falta Ceuta y Melilla, que tampoco llevan IVA peninsular" });
+  const problemas = await verifyFlash({ project: root, id, agentId: "pla-1", verdict: "ISSUES", notes: "Falta Ceuta y Melilla, que tampoco llevan IVA peninsular" });
   assert.equal(problemas.status, "CODING");
   assert.deepEqual(problemas.rounds.at(-1), { ...problemas.rounds.at(-1), n: 2, return_to: "deploy" });
   await codear(root, "export const precio = (n, region) => n * ([\"CN\", \"CE\", \"ML\"].includes(region) ? 1.07 : 1.21);\n");
   await deliverFlash({ project: root, id, agentId: "dev-1", summary: "Añade Ceuta y Melilla" });
   assert.equal((await deployFlash({ project: root, id, agentId: "orq-1", apply: true })).status, "DEPLOYED", "tras el planner, vuelve al planner");
 
-  const ok = await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien en las tres regiones" });
+  const ok = await verifyFlash({ project: root, id, agentId: "pla-1", verdict: "OK", notes: "Producción cobra bien en las tres regiones" });
   assert.equal(ok.status, "IN_REVIEW");
-  const { item, initiative_id: initiative } = await getWorkItem(root, ok.review_unit);
-  assert.equal(initiative, "revisiones-flash");
-  assert.deepEqual([item.kind, item.assigned_role, item.write_set, item.read_set], ["general", "auditor", [], ["src/precio.mjs"]]);
-  assert.match(item.goal, /FLASH-001/);
+  assert.deepEqual(ok.verifications.map((entry) => [entry.agent_id, entry.verdict]), [["pla-1", "ISSUES"], ["pla-1", "OK"]]);
+  assert.ok(!Object.hasOwn(ok, "review_unit"), "la verificación vive en el registro del flash");
+  assert.deepEqual(await listWorkItems(root), [], "el flash no abre una unit de revisión");
+  assert.match(await readFile(join(root, ".Nilo", "work", "flash", `${id}.md`), "utf8"), /## Verificación del planner[\s\S]*pla-1: OK/);
 });
 
 test("el auditor debe ser independiente; su FAIL vuelve al developer y el redespliegue vuelve directo a él", async (t) => {
   const { root, id } = await desplegado(t, "audita");
-  await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien en Canarias" });
+  await verifyFlash({ project: root, id, agentId: "pla-1", verdict: "OK", notes: "Producción cobra bien en Canarias" });
   await assert.rejects(auditFlash({ project: root, id, agentId: "dev-1", verdict: "PASS", notes: "Lo revisé yo mismo" }), /FLASH-AUDITOR-NOT-INDEPENDENT/);
   const fallo = await auditFlash({ project: root, id, agentId: "aud-1", verdict: "FAIL", notes: "El redondeo deja céntimos sueltos" });
   assert.equal(fallo.status, "CODING");
@@ -179,11 +180,11 @@ test("el auditor debe ser independiente; su FAIL vuelve al developer y el redesp
   assert.equal((await auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto en las regiones y redondeo" })).status, "APPROVED");
 });
 
-test("sólo tras el PASS se commitea y pushea lo del flash, y la unit de revisión se cierra", async (t) => {
+test("sólo tras el PASS se commitea y pushea lo del flash, y el flash se cierra", async (t) => {
   const { root, id, git, remote } = await desplegado(t, "commit");
   await writeFile(join(root, "notas-ajenas.md"), "trabajo de otra unit sin commitear\n", "utf8");
   await assert.rejects(commitFlash({ project: root, id, agentId: "orq-1", apply: true }), /FLASH-STATE/, "sin PASS no hay commit");
-  await verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien en Canarias" });
+  await verifyFlash({ project: root, id, agentId: "pla-1", verdict: "OK", notes: "Producción cobra bien en Canarias" });
   await auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto" });
   await assert.rejects(commitFlash({ project: root, id, agentId: "orq-1" }), /--apply/);
   const hecho = await commitFlash({ project: root, id, agentId: "orq-1", apply: true });
@@ -195,8 +196,59 @@ test("sólo tras el PASS se commitea y pushea lo del flash, y la unit de revisi�
   assert.equal(git(["log", "-1", "--format=%s", hecho.commit.sha]).trim(), "fix(flash): El checkout cobra IVA peninsular en Canarias: urge… (FLASH-001)");
   assert.equal(execFileSync("git", ["--git-dir", remote, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), hecho.commit.sha);
   assert.match(git(["status", "--porcelain"]), /notas-ajenas\.md/, "lo ajeno sigue sin commitear");
-  assert.equal((await getWorkItem(root, hecho.review_unit)).item.status, "DONE");
   assert.deepEqual((await listFlashes({ project: root, open: true })).flashes, []);
+});
+
+// F1 (9.0.0): el estado de un flash vive sólo en su registro. Ningún paso crea,
+// mueve ni cierra units, ni toca los árboles o el manifest del plan.
+async function planSnapshot(root) {
+  const work = join(root, ".Nilo", "work");
+  const files = {};
+  const walk = async (directory) => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) { if (path !== join(work, "flash")) await walk(path); continue; }
+      files[relative(work, path).replaceAll("\\", "/")] = createHash("sha256").update(await readFile(path)).digest("hex");
+    }
+  };
+  await walk(work);
+  return files;
+}
+
+test("ningún paso del flash cambia el plan: ni units, ni árboles, ni el manifest", async (t) => {
+  const { root, git } = await fixture(t, "plan");
+  const remote = join(root, "..", "plan-remoto.git");
+  execFileSync("git", ["init", "--bare", remote], { stdio: "ignore" });
+  git(["remote", "add", "origin", remote]); git(["push", "-u", "origin", "HEAD"]);
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-NORMAL", goal: "Trabajo normal que sigue esperando a la urgencia", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const before = await planSnapshot(root);
+  const units = (await nextAction({ project: root })).open_units;
+  const { id } = await startFlash({ project: root, request: "El checkout cobra IVA peninsular en Canarias: urge corregirlo hoy" });
+  const version = (multiplier, regions) => `export const precio = (n, region) => Math.round(n * (${JSON.stringify(regions)}.includes(region) ? ${multiplier} : 1.21) * 100) / 100;\n`;
+  const entregar = (regions, summary) => async () => { await codear(root, version(1.07, regions)); return deliverFlash({ project: root, id, agentId: "dev-1", summary }); };
+  const desplegar = () => deployFlash({ project: root, id, agentId: "orq-1", apply: true });
+  const pasos = [
+    ["start", async () => {}],
+    ["brief", () => briefFlash({ project: root, id, ...BRIEF })],
+    ["deliver", entregar(["CN"], "Aplica 1.07")],
+    ["deploy", desplegar],
+    ["verify ISSUES", () => verifyFlash({ project: root, id, agentId: "pla-1", verdict: "ISSUES", notes: "Falta Ceuta, que tampoco lleva IVA peninsular" })],
+    ["deliver", entregar(["CN", "CE"], "Añade Ceuta")],
+    ["deploy", desplegar],
+    ["verify OK", () => verifyFlash({ project: root, id, agentId: "pla-1", verdict: "OK", notes: "Producción cobra bien" })],
+    ["audit FAIL", () => auditFlash({ project: root, id, agentId: "aud-1", verdict: "FAIL", notes: "Falta Melilla" })],
+    ["deliver", entregar(["CN", "CE", "ML"], "Añade Melilla")],
+    ["deploy", desplegar],
+    ["audit PASS", () => auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto" })],
+    ["commit", () => commitFlash({ project: root, id, agentId: "orq-1", apply: true })],
+  ];
+  for (const [paso, avanzar] of pasos) {
+    await avanzar();
+    assert.deepEqual(await planSnapshot(root), before, `${paso} no toca el plan`);
+    assert.equal((await nextAction({ project: root })).open_units, units, `${paso}: el flash no suma units abiertas`);
+  }
+  assert.equal((await showFlash({ project: root, id })).status, "DONE");
 });
 
 // X5: un flash abierto va primero en `next`, con el paso exacto de su estado.
@@ -211,7 +263,7 @@ test("next conduce el flash abierto paso a paso antes que el resto, y el relevo 
     [/^nilo flash:brief --id FLASH-001 --agent-id ID --instruction TEXT --path PATH --test COMMAND --deploy COMMAND$/, async () => briefFlash({ project: root, id, ...BRIEF })],
     [/^nilo flash:deliver --id FLASH-001 --agent-id ID --summary TEXT$/, async () => { await codear(root); await deliverFlash({ project: root, id, agentId: "dev-1", summary: "Aplica 1.07" }); }],
     [/^nilo flash:deploy --id FLASH-001 --agent-id ID --apply$/, async () => deployFlash({ project: root, id, agentId: "orq-1", apply: true })],
-    [/^nilo flash:verify --id FLASH-001 --agent-id ID --verdict OK\|ISSUES --notes TEXT$/, async () => verifyFlash({ project: root, id, agentId: "arq-1", verdict: "OK", notes: "Producción cobra bien" })],
+    [/^nilo flash:verify --id FLASH-001 --agent-id ID --verdict OK\|ISSUES --notes TEXT$/, async () => verifyFlash({ project: root, id, agentId: "pla-1", verdict: "OK", notes: "Producción cobra bien" })],
     [/^nilo flash:audit --id FLASH-001 --agent-id ID --verdict PASS\|FAIL --notes TEXT$/, async () => auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto" })],
     [/^nilo flash:commit --id FLASH-001 --agent-id ID --apply$/, null],
   ];

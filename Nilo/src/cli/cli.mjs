@@ -436,13 +436,13 @@ Uso:
     El orchestrator ejecuta el comando de despliegue del brief, sin commit ni push. Si el arbol cambio tras la
     prueba (FLASH-TREE-CHANGED) no despliega y vuelve a codearse.
   nilo flash:verify --id FLASH-NNN --agent-id ID --verdict OK|ISSUES --notes TEXT [--project PATH]
-    El planner verifica lo desplegado. Con OK crea la unit de revision (initiative revisiones-flash, asignada
-    al auditor) y el flash pasa a IN_REVIEW; con ISSUES abre otra ronda de codigo.
+    El planner verifica lo desplegado. Con OK el flash pasa a IN_REVIEW, para el auditor; con ISSUES abre otra
+    ronda de codigo. El flash no abre units: su verificacion y su auditoria viven en su registro.
   nilo flash:audit --id FLASH-NNN --agent-id ID --verdict PASS|FAIL --notes TEXT [--project PATH]
     El auditor, que no codeo ninguna ronda, juzga el cambio. Con FAIL vuelve al developer y, tras redesplegar,
     directamente al auditor.
   nilo flash:commit --id FLASH-NNN --agent-id ID --apply [--project PATH]
-    Con el PASS, commitea solo lo que se probo y desplego, lo pushea y cierra la unit de revision. Sin push
+    Con el PASS, commitea solo lo que se probo y desplego, lo pushea y cierra el flash. Sin push
     sigue APPROVED y repetirlo solo reintenta el push.
   nilo flash:show --id FLASH-NNN [--project PATH]
   nilo flash:list [--open] [--project PATH]

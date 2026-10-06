@@ -5,8 +5,6 @@ import { assertString, describedPattern, readJson, sha256, writeJsonAtomic } fro
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { git, hashWorkingFile, workingTreePaths } from "#core/git";
-import { createWorkItem, updateWorkItem } from "#work/work-items";
-import { readInitiativeTree } from "#work/unit-placement";
 import { pathMatchesPattern } from "#execution/code-unit";
 
 /**
@@ -22,15 +20,16 @@ import { pathMatchesPattern } from "#execution/code-unit";
  *      rutas, con qué prueba específica y cómo se despliega.
  *   3. El developer codea y la prueba específica pasa antes de seguir.
  *   4. El orchestrator despliega sin commit ni push.
- *   5. Después, el planner verifica y abre la unit de revisión, que va directa
- *      al auditor: con PASS se commitea y pushea; si no, vuelve al developer.
+ *   5. Después, el planner verifica y un auditor que no lo codeó lo audita:
+ *      con PASS se commitea y pushea; si no, vuelve al developer.
  *
- * Todo queda en un registro (`.Nilo/work/flash/<ID>.json`) y en su documento
- * legible (`<ID>.md`), que dice qué se pidió, qué se hizo, cómo se probó, cuándo
+ * El flash no abre units ni toca el plan (9.0.0): su estado, la verificación y
+ * la auditoría viven en su registro (`.Nilo/work/flash/<ID>.json`) y en su
+ * documento legible (`<ID>.md`), que dice qué se pidió, qué se hizo, cómo se probó, cuándo
  * se desplegó y qué queda por hacer en el flujo normal.
  */
 
-export const FLASH_SCHEMA_VERSION = "1.0.0";
+export const FLASH_SCHEMA_VERSION = "2.0.0";
 export const FLASH_STATES = Object.freeze(["INVESTIGATING", "CODING", "READY_TO_DEPLOY", "DEPLOYED", "IN_REVIEW", "APPROVED", "DONE"]);
 const FLASH_ID = describedPattern(/^FLASH-\d{3,}$/, "FLASH- seguido de al menos 3 dígitos (FLASH-001)");
 
@@ -87,7 +86,6 @@ export function renderFlashDocument(flash) {
   if (flash.verifications?.length) {
     lines.push("## Verificación del planner", "", ...flash.verifications.map((entry) => `- ${entry.at} ${entry.agent_id}: ${entry.verdict} — ${entry.notes}`), "");
   }
-  if (flash.review_unit) lines.push(`Unit de revisión: \`${flash.review_unit}\` (va directa al auditor).`, "");
   if (flash.audits?.length) {
     lines.push("## Auditoría", "", ...flash.audits.map((entry) => `- ${entry.at} ${entry.agent_id}: ${entry.verdict} — ${entry.notes}`), "");
   }
@@ -97,7 +95,7 @@ export function renderFlashDocument(flash) {
   lines.push("## Pendiente en el flujo normal", "",
     flash.status === "DONE" ? "Nada: el cambio quedó auditado, commiteado y pusheado."
       : "Este cambio está o estará en producción sin commit. Retómalo con este documento: el planner lo verifica, "
-        + "la unit de revisión lo audita y sólo con su PASS se commitea y pushea.", "");
+        + "un auditor que no lo codeó lo audita y sólo con su PASS se commitea y pushea.", "");
   return lines.join("\n");
 }
 
@@ -128,7 +126,7 @@ export async function startFlash({ project = ".", request, requestedBy = "propie
     const flash = await save(root, { schema_version: FLASH_SCHEMA_VERSION, id, status: "INVESTIGATING",
       requested: { text: request.trim(), by: String(requestedBy).trim() || "propietario", at: now() },
       authorization: "La petición urgente del propietario autoriza desplegar este cambio sin el flujo normal; la revisión posterior es obligatoria.",
-      brief: null, baseline: null, rounds: [], deployments: [], verifications: [], review_unit: null, audits: [], commit: null });
+      brief: null, baseline: null, rounds: [], deployments: [], verifications: [], audits: [], commit: null });
     return { ...flash, document: relative(root, documentPath(root, id)).replaceAll("\\", "/") };
   });
 }
@@ -171,7 +169,7 @@ export async function listFlashes({ project = ".", open = false } = {}) {
   for (const id of await flashIds(root)) {
     const flash = await readJson(recordPath(root, id));
     if (open && flash.status === "DONE") continue;
-    flashes.push({ id, status: flash.status, request: flash.requested.text, updated_at: flash.updated_at, review_unit: flash.review_unit });
+    flashes.push({ id, status: flash.status, request: flash.requested.text, updated_at: flash.updated_at });
   }
   return { flashes };
 }
@@ -310,10 +308,10 @@ export function flashStep(flash) {
     }
     case "DEPLOYED":
       return { do: "Delegar al planner la verificación de lo desplegado", command: `nilo flash:verify --id ${id} --agent-id ID --verdict OK|ISSUES --notes TEXT`,
-        why: `flash ${id} está en producción sin commit: el planner comprueba que hace lo pedido; con OK abre la unit de revisión para el auditor` };
+        why: `flash ${id} está en producción sin commit: el planner comprueba que hace lo pedido; con OK pasa al auditor y con ISSUES vuelve al developer` };
     case "IN_REVIEW":
-      return { do: "Delegar al auditor la unit de revisión del flash", command: `nilo flash:audit --id ${id} --agent-id ID --verdict PASS|FAIL --notes TEXT`,
-        why: `flash ${id}, unit ${flash.review_unit}: el auditor no puede ser ${developers.join(", ") || "quien lo codeó"}; con PASS se commitea y pushea, con FAIL vuelve al developer` };
+      return { do: "Delegar al auditor la auditoría del flash", command: `nilo flash:audit --id ${id} --agent-id ID --verdict PASS|FAIL --notes TEXT`,
+        why: `flash ${id}, verificado por el planner: el auditor no puede ser ${developers.join(", ") || "quien lo codeó"}; con PASS se commitea y pushea, con FAIL vuelve al developer` };
     case "APPROVED":
       return { do: "Commitear y pushear el cambio flash aprobado", command: `nilo flash:commit --id ${id} --agent-id ID --apply`,
         why: flash.commit?.push_error ? `flash ${id} ya está commiteado (${flash.commit.sha}) y el push falló: ${flash.commit.push_error}`
@@ -323,38 +321,11 @@ export function flashStep(flash) {
   }
 }
 
-export const REVIEW_INITIATIVE = "revisiones-flash";
-
-/**
- * Dónde va la unit de revisión: un bloque por flash en la initiative de
- * revisiones, en su última fase de verificación, o en una nueva si no la hay.
- */
-async function reviewPlacement(root, flash) {
-  const newPhase = { phaseTitle: "Revisiones flash", phaseKind: "verificacion",
-    phaseDeliverable: "Cada cambio flash revisado, auditado y commiteado", phaseExitCriteria: "Ninguna unit de revisión flash abierta" };
-  const newBlock = { blockTitle: `Revisión de ${flash.id}`, blockScope: flash.brief.paths };
-  const tree = (await readInitiativeTree(root, REVIEW_INITIATIVE))?.tree;
-  const phase = [...(tree?.phases ?? [])].reverse().find((entry) => entry.kind === "verificacion");
-  return phase ? { phase: phase.id, ...newBlock } : { ...newPhase, ...newBlock };
-}
-
-/** La unit de revisión: la traza del flash en el plan, asignada directamente al auditor. */
-async function createReviewUnit(root, flash) {
-  const placement = await reviewPlacement(root, flash);
-  const unit = await createWorkItem(root, { initiativeId: REVIEW_INITIATIVE, kind: "general", assignedRole: "auditor", deliverable: "report",
-    risk: "medium", goal: `Revisar el cambio flash ${flash.id} ya desplegado: ${flash.requested.text}`.slice(0, 240),
-    readSet: flash.brief.paths, writeSet: [], tests: [flash.brief.test],
-    acceptance: [`La prueba específica del flash pasa: ${flash.brief.test}`, "El cambio desplegado hace lo que pidió la urgencia y nada más",
-      `Documento: .Nilo/work/flash/${flash.id}.md`], ...placement });
-  return unit.id;
-}
-
 const newRound = (flash, reason, returnTo) => ({ n: flash.rounds.length + 1, opened_at: now(), reason, return_to: returnTo, deliveries: [] });
 
 /**
- * `nilo flash:verify`: el planner comprueba lo desplegado. Con OK abre la
- * unit de revisión, que va directa al auditor; con problemas, otra ronda de
- * código que vuelve a él tras redesplegar.
+ * `nilo flash:verify`: el planner comprueba lo desplegado. Con OK pasa al
+ * auditor; con problemas, otra ronda de código que vuelve a él tras redesplegar.
  */
 export async function verifyFlash({ project = ".", id, agentId, verdict, notes } = {}) {
   assertString(agentId, "agent-id");
@@ -364,22 +335,17 @@ export async function verifyFlash({ project = ".", id, agentId, verdict, notes }
   const flash = await readFlash(root, id);
   if (flash.status !== "DEPLOYED") throw new Error(`FLASH-STATE: ${id} está en ${flash.status}; el planner verifica lo desplegado`);
   const verification = { agent_id: agentId, verdict, notes: notes.trim(), at: now() };
-  if (verdict === "ISSUES") {
-    return withLock(harnessPaths(root).locks, "control", async () => {
-      const fresh = await readFlash(root, id);
-      return save(root, { ...fresh, status: "CODING", verifications: [...fresh.verifications, verification],
-        rounds: [...fresh.rounds, newRound(fresh, `el planner encontró: ${notes.trim()}`, "deploy")] });
-    });
-  }
-  const reviewUnit = flash.review_unit ?? await createReviewUnit(root, flash);
   return withLock(harnessPaths(root).locks, "control", async () => {
     const fresh = await readFlash(root, id);
-    return save(root, { ...fresh, status: "IN_REVIEW", review_unit: reviewUnit, verifications: [...fresh.verifications, verification] });
+    const verifications = [...fresh.verifications, verification];
+    if (verdict === "OK") return save(root, { ...fresh, status: "IN_REVIEW", verifications });
+    return save(root, { ...fresh, status: "CODING", verifications,
+      rounds: [...fresh.rounds, newRound(fresh, `el planner encontró: ${notes.trim()}`, "deploy")] });
   });
 }
 
 /**
- * `nilo flash:audit`: el auditor de la unit de revisión juzga el cambio. No
+ * `nilo flash:audit`: el auditor juzga el cambio con el registro del flash. No
  * puede haber codeado ninguna ronda del flash. Con FAIL vuelve al developer y,
  * tras redesplegar, directamente al auditor.
  */
@@ -394,7 +360,7 @@ export async function auditFlash({ project = ".", id, agentId, verdict, notes } 
   if (developers.has(agentId)) {
     throw new Error(`FLASH-AUDITOR-NOT-INDEPENDENT: ${agentId} codeó ${id}; lo audita otro agente (developers: ${[...developers].join(", ")})`);
   }
-  const audit = { agent_id: agentId, verdict, notes: notes.trim(), at: now(), unit: flash.review_unit };
+  const audit = { agent_id: agentId, verdict, notes: notes.trim(), at: now() };
   return withLock(harnessPaths(root).locks, "control", async () => {
     const fresh = await readFlash(root, id);
     if (verdict === "PASS") {
@@ -407,7 +373,7 @@ export async function auditFlash({ project = ".", id, agentId, verdict, notes } 
 
 /**
  * `nilo flash:commit --apply`: con el PASS del auditor, commitea sólo lo del
- * flash (sus cambios y su documento), lo pushea y cierra la unit de revisión.
+ * flash (sus cambios y su documento), lo pushea y cierra el flash.
  * Lo ajeno que haya en el árbol no entra.
  */
 export async function commitFlash({ project = ".", id, agentId, apply = false } = {}) {
@@ -440,7 +406,6 @@ async function pushFlash(root, flash, agentId) {
   } else pushError = "el repositorio no tiene remoto";
   return withLock(harnessPaths(root).locks, "control", async () => {
     const fresh = await readFlash(root, flash.id);
-    if (pushed && fresh.review_unit) await updateWorkItem(root, fresh.review_unit, { status: "DONE" });
     return save(root, { ...fresh, status: pushed ? "DONE" : "APPROVED",
       commit: { ...flash.commit, agent_id: agentId, pushed, ...(pushError ? { push_error: pushError } : {}), at: now() } });
   });

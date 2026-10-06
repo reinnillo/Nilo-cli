@@ -256,10 +256,10 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
 
 /**
  * Crea la unit: valida, ubica, numera y escribe. No comprueba autoridad: la
- * comprueba quien la pide —`work:add` con la del planner, el flujo flash con la
- * verificación del planner (X1, 8.0.0)—, y la creación es una sola.
+ * comprueba `addWorkItem` (`work:add`) con la del planner, su único llamador.
+ * Desde 9.0.0 el flash no crea units, así que no hay otra vía de creación.
  */
-export async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
+async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false }) {
   const paths = harnessPaths(root);

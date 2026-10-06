@@ -14,11 +14,12 @@ cualquier otra unit.
    `nilo flash:deliver --id FLASH-NNN --agent-id ID --summary TEXT`: la prueba corre y, en rojo, sigue codeando.
 4. Despliega tú: `nilo flash:deploy --id FLASH-NNN --agent-id ID --apply`. No commitees ni pushees.
 5. Delega al planner la verificación: `nilo flash:verify --id FLASH-NNN --agent-id ID --verdict OK|ISSUES --notes TEXT`.
-   Con OK abre la unit de revisión, que va directa al auditor.
+   Con OK pasa al auditor; con ISSUES vuelve al developer (paso 3) y, tras redesplegar, otra vez al planner.
 6. Delega al auditor, un agente que no codeó el flash:
    `nilo flash:audit --id FLASH-NNN --agent-id ID --verdict PASS|FAIL --notes TEXT`. Con FAIL vuelve al developer
    (paso 3) y, tras redesplegar, otra vez al auditor.
 7. Con el PASS: `nilo flash:commit --id FLASH-NNN --agent-id ID --apply`. Commitea sólo lo probado y desplegado,
-   pushea y cierra la unit de revisión.
+   pushea y cierra el flash.
 
-Todo queda en `.Nilo/work/flash/FLASH-NNN.md`: es el documento para retomar el cambio con el flujo normal.
+El flash no abre units ni toca el plan. Todo queda en su registro y en `.Nilo/work/flash/FLASH-NNN.md`: la
+verificación, la auditoría y el documento para retomar el cambio con el flujo normal.
