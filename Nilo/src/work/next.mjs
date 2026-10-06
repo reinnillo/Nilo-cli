@@ -51,10 +51,6 @@ import { agentIntegrationStatus } from "#agents/hooks";
 
 const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
 
-/** Margen para renovar un claim vivo antes de que venza a mitad de una operación. */
-const CLAIM_RENEWAL_SECONDS = 120;
-
-
 function claimFor(claims, unitId) {
   const claim = claims.find((entry) => entry.work_item_id === unitId);
   if (!claim) return null;
@@ -738,7 +734,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
   [/^nilo delegation:add\b/, "delegation-launch"],
-  [/^nilo (?:claim|release|heartbeat) /, "claim-handoff"],
+  [/^nilo (?:claim|release) /, "claim-handoff"],
   [/^nilo history:record\b/, "closing"],
   [/^nilo harness:feedback\b/, "harness-feedback"],
 ]);
@@ -865,9 +861,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         ready: blocks.blockOfUnit.get(target.id).ready, working: blocks.blockOfUnit.get(target.id).working } } : {}),
       required_roles: roles.filter((entry) => entry.status === "REQUIRED").map((entry) => entry.role),
       code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds, ...routingBrief(run, target) } : null };
-    // Un claim vencido ya no existe para el harness, así que "renovarlo" no es
-    // una opción: se vuelve a reclamar, y `unitStep` termina ahí. El heartbeat
-    // sólo tiene sentido mientras el claim sigue vivo pero se está agotando.
+    // Un claim no se renueva (L3, 9.0.0): vive mientras su subagente, y uno
+    // vencido se vuelve a reclamar, que es donde `unitStep` termina.
     step = holds.has(target.id)
       // Sólo se llega aquí si todo el trabajo elegible está retenido: lo único
       // que queda es preguntar el gate, una vez y en lote.
@@ -875,15 +870,10 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         command: "nilo human-gate:list",
         why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
-      : claim && !claim.expired && claim.expires_in_seconds < CLAIM_RENEWAL_SECONDS
-        ? { do: "Renovar el claim antes de que venza a mitad del trabajo",
-          command: claim.block ? `nilo heartbeat --block ${claim.block} --claim-id ${claim.claim_id} --owner ${claim.owner}`
-            : `nilo heartbeat --id ${target.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`,
-          why: `al claim le quedan ${claim.expires_in_seconds}s y sin él ninguna mutación pasa el gate` }
-        : unitStep(target, roles, run, claim, mountDeficits,
-          claim ? null : await lastExpiredClaim(root, target.id), { lane: executionLane(await readHarnessConfig(root), target),
-            amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
-            block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative });
+      : unitStep(target, roles, run, claim, mountDeficits,
+        claim ? null : await lastExpiredClaim(root, target.id), { lane: executionLane(await readHarnessConfig(root), target),
+          amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
+          block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);

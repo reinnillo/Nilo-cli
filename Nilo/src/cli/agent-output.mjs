@@ -130,7 +130,7 @@ function qualityRun(value) {
 const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
-  claim, heartbeat: claim, "claim:planning": claim,
+  claim, "claim:planning": claim,
   "session:start": session,
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun, "code:run:audit": codeRun,
   "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun,

@@ -4,8 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { auditRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { bindClaim, claimHook, claimWorkItem, releaseClaim } from "#work/claims";
-import { liveReservations, reservationCovers, writeDecision } from "#work/reservations";
+import { bindClaim, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseClaim } from "#work/claims";
+import { getWorkItem } from "#work/work-items";
+import { liveReservations, readExtensions, reservationCovers, writeDecision } from "#work/reservations";
 import { roleBrief } from "#agents/briefs";
 import { candidateChanges, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { readUnitCodeRun } from "#work/candidate";
@@ -171,6 +172,48 @@ test("L1: el hook liga el claim sólo cuando un subagente acaba de correr nilo c
   const suelto = await escribe(root, "docs/d.md", "ag-hermana");
   assert.equal(suelto.decision, "allow");
   assert.equal(suelto.extension, undefined);
+});
+
+// L3 — reservas sin heartbeat: SubagentStop suelta lo que el subagente no entregó.
+
+for (const entrega of [false, true]) {
+  test(`L3: SubagentStop ${entrega ? "tras entregar deja la reserva viva hasta la auditoría" : "sin entregar suelta la reserva y la unit vuelve a READY"}`, async (t) => {
+    const { root, claims } = await enParalelo(t, `subagent-stop-${entrega}`);
+    await ligar(root, claims[UNIT], "ag-unit");
+    await ligar(root, claims[HERMANA], "ag-hermana");
+    assert.equal((await escribe(root, "docs/d.md", "ag-unit")).extension, true);
+    await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n", "docs/d.md": "# nota\n" });
+    if (entrega) await entregar(root, claims, UNIT, [{ path: "docs/d.md", reason: "La vista necesita su nota de diseño" }]);
+
+    const soltado = await releaseAgentClaims({ project: root, agentId: "ag-unit" });
+    assert.deepEqual(soltado.released, entrega ? [] : [UNIT], "lo entregado ya soltó su claim al registrarse");
+    const reserva = (await liveReservations(root)).find((entry) => entry.unit_id === UNIT);
+    const { item } = await getWorkItem(root, UNIT);
+    if (entrega) {
+      assert.equal(item.status, "AWAITING_AUDIT");
+      assert.deepEqual(reserva.patterns, ["src/**", "docs/d.md"], "la reserva, con su extensión, espera a la auditoría");
+      assert.equal((await escribe(root, "docs/d.md")).decision, "deny");
+    } else {
+      assert.equal(item.status, "READY");
+      assert.equal(reserva, undefined);
+      assert.deepEqual(await readExtensions(root, UNIT), [], "sin entrega, sus extensiones no vuelven al reclamarla");
+      assert.equal((await escribe(root, "docs/d.md")).decision, "allow");
+    }
+    // El otro subagente sigue con lo suyo.
+    assert.ok((await liveReservations(root)).some((entry) => entry.unit_id === HERMANA && entry.holder?.agent_id === "ag-hermana"));
+  });
+}
+
+test("L3: un claim vencido sin entrega apaga la reserva y borra sus extensiones; el TTL es sólo la red", async (t) => {
+  const { root, claims } = await enParalelo(t, "vencido");
+  await ligar(root, claims[UNIT], "ag-unit");
+  assert.equal((await escribe(root, "docs/d.md", "ag-unit")).extension, true);
+  const file = join(root, ".Nilo", "runtime", "claims", `${UNIT}.json`);
+  await writeFile(file, JSON.stringify({ ...claims[UNIT], agent_id: "ag-unit", expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
+  await listClaims(root);
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "READY");
+  assert.deepEqual(await readExtensions(root, UNIT), []);
+  assert.equal((await liveReservations(root)).some((entry) => entry.unit_id === UNIT), false);
 });
 
 // L2 — lo que cambió una unit es lo que cubre su reserva.

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { sha256 } from "#core/json";
-import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
+import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { readHistory, recordHistory } from "#work/history";
 import {
@@ -1445,10 +1445,8 @@ test("next lleva al auditor y la aceptación corre en el host, sin aprovisionar 
   assert.match((await nextAction({ project: data.root })).next.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id CODE-UNIT-DEMO --role auditor /);
 
   // Un claim de developer que sigue vivo —de una versión anterior— se anuncia
-  // como traspaso. El claim del fixture nace corto y `next` prioriza renovarlo;
-  // aquí lo que se mide es el paso del ciclo, no el heartbeat.
+  // como traspaso.
   await actorBinding(data.root, documento.unit_id, "dev-1", "developer");
-  await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1", ttlSeconds: 900 });
   const traspaso = await nextAction({ project: data.root });
   assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\)/);
   assert.match(traspaso.next.command, /^nilo release --id CODE-UNIT-DEMO --claim-id claim-developer --owner dev-1$/);
@@ -2297,7 +2295,6 @@ test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni 
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
   const actor = await auditorConWriteSet(data.root, documento.unit_id);
-  await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: actor.claimId, owner: "aud-1", ttlSeconds: 900 });
 
   // next ya no manda a planificar ni a aprobar: manda auditar.
   const paso = (await nextAction({ project: data.root })).next;
@@ -2324,7 +2321,6 @@ test("con Docker activo y sin runner, code:run:audit falla con sus salidas y nex
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
   const actor = await auditorConWriteSet(data.root, documento.unit_id);
-  await heartbeatClaim({ project: data.root, id: documento.unit_id, claimId: actor.claimId, owner: "aud-1", ttlSeconds: 900 });
 
   const paso = (await nextAction({ project: data.root })).next;
 

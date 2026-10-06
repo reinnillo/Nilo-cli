@@ -11,7 +11,7 @@ import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
-import { claimWrites, liveReservations, reservationOverlaps } from "#work/reservations";
+import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
 import { readBlock } from "#work/blocks";
 import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
 
@@ -19,6 +19,14 @@ import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
 const BLOCK_ROLES = new Set(["auditor", "debugger"]);
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
+
+/**
+ * La vida por defecto de un claim (L3, 9.0.0). Es una red, no un latido: el
+ * claim vive mientras el subagente que lo tomó (SubagentStop lo suelta) o hasta
+ * que su fase lo entrega. Con 15 min, un developer que trabajaba más perdía la
+ * reserva si no la renovaba, y `next` le pedía renovarla a mitad del trabajo.
+ */
+export const DEFAULT_CLAIM_TTL_SECONDS = 4 * 60 * 60;
 
 async function activeClaims(paths, at = Date.now()) {
   if (!(await exists(paths.claims))) return [];
@@ -34,6 +42,7 @@ async function activeClaims(paths, at = Date.now()) {
         if (item.status === "IN_PROGRESS") {
           await updateWorkItem(paths.root, claim.work_item_id, { status: claim.previous_status ?? "READY" });
         }
+        await settleReservation(paths.root, item);
       }
     } else {
       claims.push(claim);
@@ -99,9 +108,7 @@ function claimDocument({ claimId, id, owner, role, security, item, writeSet, ttl
     write_set: writeSet,
     ...(block ? { block } : {}),
     acquired_at: acquired.toISOString(),
-    heartbeat_at: acquired.toISOString(),
     expires_at: new Date(acquired.getTime() + ttlSeconds * 1000).toISOString(),
-    generation: 1,
   };
 }
 
@@ -114,7 +121,7 @@ async function writeClaim(root, paths, claim, item) {
   if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" });
 }
 
-export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = 900, securityAuthorization = null }) {
+export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS, securityAuthorization = null }) {
   assertClaimRequest({ owner, role, ttlSeconds });
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -134,7 +141,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
  * unit con su propia credencial dejaría que dos auditores se repartieran el
  * bloque, y el comando del bloque tendría que llevar una por unit.
  */
-export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = 900 }) {
+export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
   assertClaimRequest({ owner, role, ttlSeconds });
   if (!BLOCK_ROLES.has(role)) {
     throw new Error(`BLOCK-CLAIM-ROLE: un bloque entero lo toman su auditor o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
@@ -240,14 +247,14 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
 
 /** Claim explícito para planificar un contexto aún sin units. Sólo es útil con
  * una delegación planner comprobada posteriormente por planning-authority. */
-export async function claimPlanningContext({ project = ".", planningContext, owner, ttlSeconds = 900 }) {
+export async function claimPlanningContext({ project = ".", planningContext, owner, ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
   assertString(planningContext, "planning-context"); assertString(owner, "owner");
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
   const root = await resolveProject(project); const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const claim = { schema_version: "1.2.0", claim_id: randomUUID(), work_item_id: null, planning_context: planningContext,
-      owner, role: "planner", write_set: [], acquired_at: new Date().toISOString(), heartbeat_at: new Date().toISOString(),
-      expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString(), generation: 1 };
+      owner, role: "planner", write_set: [], acquired_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString() };
     await mkdir(paths.claims, { recursive: true });
     await writeJsonAtomic(join(paths.claims, `planning-${claim.claim_id}.json`), claim);
     return claim;
@@ -293,16 +300,6 @@ async function blockClaims(root, ref, claimId) {
   return { block, claims };
 }
 
-/** Renueva a la vez el claim de cada unit del bloque: un claim de bloque vence entero o no vence. */
-export async function heartbeatBlockClaim({ project = ".", block: ref, claimId, owner, ttlSeconds = 900 }) {
-  const root = await resolveProject(project);
-  const { block, claims } = await blockClaims(root, ref, claimId);
-  const renewed = [];
-  for (const claim of claims) renewed.push(await heartbeatClaim({ project: root, id: claim.work_item_id, claimId, owner, ttlSeconds }));
-  return { schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, work_item_ids: renewed.map((claim) => claim.work_item_id),
-    expires_at: renewed.at(-1).expires_at };
-}
-
 /** Suelta el claim de cada unit del bloque. */
 export async function releaseBlockClaim({ project = ".", block: ref, claimId, owner, via = null }) {
   const root = await resolveProject(project);
@@ -310,15 +307,6 @@ export async function releaseBlockClaim({ project = ".", block: ref, claimId, ow
   const released = [];
   for (const claim of claims) released.push(await releaseClaim({ project: root, id: claim.work_item_id, claimId, owner, via }));
   return { schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, released: true, work_item_ids: released.map((claim) => claim.work_item_id) };
-}
-
-export async function heartbeatClaim({ project = ".", id, claimId, owner, ttlSeconds = 900 }) {
-  return mutateOwnedClaim({ project, id, claimId, owner }, async ({ claimPath, claim }) => {
-    const at = new Date();
-    const next = { ...claim, heartbeat_at: at.toISOString(), expires_at: new Date(at.getTime() + ttlSeconds * 1000).toISOString(), generation: claim.generation + 1 };
-    await writeJsonAtomic(claimPath, next);
-    return next;
-  });
 }
 
 /** Vías que sueltan un claim por su titular al terminar su fase (H1), o al cerrar la unit. */
@@ -369,6 +357,7 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
       await rename(claimPath, releasedPath);
       if (via) await writeJsonAtomic(releasedPath, released);
       if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
+      if (item) await settleReservation(paths.root, item);
       return { ...released, released: true, released_path: releasedPath };
     });
   } catch (error) {
@@ -376,6 +365,33 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
     if (handedOff) return { ...handedOff, released: true, already: true };
     throw error;
   }
+}
+
+/**
+ * SubagentStop (L3, 9.0.0): suelta los claims ligados al subagente que termina.
+ * Lo que entregó ya los soltó al registrarse (`code:run:develop`, el veredicto
+ * del auditor): lo que queda es de quien termina sin entregar, y su unit vuelve
+ * a su estado anterior. La reserva sigue la regla de siempre: viva si la unit
+ * entregó, apagada si no. Hasta 8.1.0 un subagente que moría dejaba su claim
+ * vivo hasta que vencía.
+ */
+export async function releaseAgentClaims({ project = ".", agentId } = {}) {
+  if (!agentId) return { agent_id: null, released: [] };
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  const bound = (await exists(paths.claims))
+    ? (await Promise.all((await readdir(paths.claims)).filter((name) => name.endsWith(".json"))
+      .map((name) => readJson(join(paths.claims, name)).catch(() => null))))
+      // Uno vencido ya no es suyo: lo recupera activeClaims como a cualquier otro.
+      .filter((claim) => claim?.agent_id === agentId && Date.parse(claim.expires_at) > Date.now())
+    : [];
+  const released = [];
+  for (const claim of bound) {
+    const id = claim.work_item_id ?? claim.planning_context;
+    await releaseClaim({ project: root, id, claimId: claim.claim_id, owner: claim.owner, via: "subagent-stop" });
+    released.push(id);
+  }
+  return { agent_id: agentId, released };
 }
 
 /**

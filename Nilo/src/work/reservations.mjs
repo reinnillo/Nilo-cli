@@ -88,6 +88,19 @@ function delivered(item, run) {
     || (run?.debug_rounds ?? []).some((round) => round.diff);
 }
 
+const readRun = (root, id) => readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
+
+/**
+ * Cuando una reserva puede apagarse (se soltó o venció el claim de quien la
+ * trabajaba), sus extensiones se borran si la unit no entregó nada (L3, 9.0.0):
+ * sin entrega la reserva deja de estar viva, y no pueden volver a ser suyas al
+ * reclamarla otra vez. Con entrega sigue viva hasta que la unit se cierra.
+ */
+export async function settleReservation(root, item) {
+  if (item.status === "DONE" || delivered(item, item.kind === "code" ? await readRun(root, item.id) : null)) return false;
+  return dropReservation(root, item.id);
+}
+
 /**
  * Las reservas vivas (L1, 9.0.0): las de las units que no están en `DONE` y
  * tienen un claim de escritura vivo o ya entregaron. Una reserva no acaba al
@@ -103,7 +116,7 @@ export async function liveReservations(root) {
   for (const item of await listWorkItems(root)) {
     if (item.status === "DONE") continue;
     const writer = claims.find((claim) => claim.work_item_id === item.id && claimWrites(claim, item)) ?? null;
-    const run = item.kind === "code" ? await readJson(unitFile(harnessPaths(root).codeRuns, item.id)).catch(() => null) : null;
+    const run = item.kind === "code" ? await readRun(root, item.id) : null;
     if (!writer && !delivered(item, run)) continue;
     const reservation = await unitReservation(root, item.id, run ? candidateWritePaths(run) : item.write_set ?? []);
     if (!reservation.patterns.length) continue;

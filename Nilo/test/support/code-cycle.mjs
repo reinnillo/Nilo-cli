@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
+import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { recordRoleOutcome } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./planning.mjs";
@@ -143,7 +143,6 @@ export async function ejecutar(root, command) {
     assert.equal(claim?.owner, flags.owner, "next manda soltar un claim que no es el vivo");
     return releaseClaim({ project: root, id: flags.id, claimId: claim.claim_id, owner: claim.owner });
   }
-  if (name === "heartbeat") return heartbeatClaim({ project: root, id: flags.id, claimId: claim.claim_id, owner: claim.owner, ttlSeconds: 900 });
   if (name === "code:run:start") return startCodeRun({ project: root, workItemId: flags.id });
   if (name === "code:run:develop") {
     const path = await escribir(root, "entrega");
@@ -190,7 +189,7 @@ export async function claimHeredado(root, role) {
   const at = new Date();
   await writeFile(join(harnessPaths(root).claims, `${UNIT}.json`), JSON.stringify({ schema_version: "1.2.0", claim_id: `heredado-${role}`,
     work_item_id: UNIT, owner: ACTORS[role], role, write_set: ["src/**"], previous_status: "READY", acquired_at: at.toISOString(),
-    heartbeat_at: at.toISOString(), expires_at: new Date(at.getTime() + 900_000).toISOString(), generation: 1 }), "utf8");
+    expires_at: new Date(at.getTime() + 900_000).toISOString() }), "utf8");
 }
 
 export async function reclamar(root, role, owner = ACTORS[role]) {

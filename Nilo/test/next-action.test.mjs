@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { bindClaim, claimWorkItem } from "#work/claims";
+import { DEFAULT_CLAIM_TTL_SECONDS, bindClaim, claimWorkItem } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -122,15 +122,23 @@ test("un claim vencido manda reclamar de nuevo, no renovar", async (t) => {
   assert.doesNotMatch(report.next.command, /heartbeat/);
 });
 
-// El heartbeat sí es el paso correcto mientras el claim vive pero se agota.
-test("un claim por vencer manda renovarlo con su identidad real", async (t) => {
+// L3 (9.0.0): un claim no se renueva. Vive mientras su subagente, y su TTL de
+// 4 h es una red: next no interrumpe el trabajo para renovarlo, y heartbeat
+// ya no existe.
+test("un claim por vencer no manda renovarlo: next sigue con el paso de la unit", async (t) => {
   const data = await fixture("por-vencer"); t.after(data.cleanup);
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 60 });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer" });
+  assert.equal(Date.parse(claim.expires_at) - Date.parse(claim.acquired_at), DEFAULT_CLAIM_TTL_SECONDS * 1000);
+  assert.equal(DEFAULT_CLAIM_TTL_SECONDS, 4 * 60 * 60, "el TTL por defecto es la red de 4 h");
+  assert.equal(claim.heartbeat_at, undefined);
+  // A un minuto de vencer, next sigue con la unit: no hay renovación que proponer.
+  const path = join(data.root, ".Nilo", "runtime", "claims", "UNIT-NEXT.json");
+  await writeFile(path, JSON.stringify({ ...claim, expires_at: new Date(Date.now() + 60_000).toISOString() }), "utf8");
   const report = await nextAction({ project: data.root });
-  assert.match(report.next.command, /^nilo heartbeat /);
-  // El comando llega listo para ejecutar, no con marcadores que el agente
-  // tendría que resolver desde un contexto que quizá ya perdió.
-  assert.match(report.next.command, new RegExp(`--claim-id ${claim.claim_id} --owner dev`));
+  assert.equal(report.active.claim.claim_id, claim.claim_id);
+  assert.doesNotMatch(report.next.command, /heartbeat/);
+  await assert.rejects(() => runCli(["heartbeat", "--id", "UNIT-NEXT", "--claim-id", claim.claim_id, "--owner", "dev"]),
+    /heartbeat se retiró en 9\.0\.0: un claim no se renueva/);
 });
 
 // El gate de escritura (L1, 9.0.0) decide con el agente que escribe: el suyo

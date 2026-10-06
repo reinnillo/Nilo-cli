@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, updateWorkItem } from "#work/work-items";
-import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
+import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { generateCurrent } from "#work/handoff";
 import { recordHistory } from "#work/history";
 import { validateProject } from "#validation/validate";
@@ -137,17 +137,15 @@ test("claims rechazan write-sets solapados y permiten conjuntos disjuntos", asyn
   assert.ok(third.claim_id);
 });
 
-test("heartbeat y release exigen ownership exacto", async (t) => {
+test("release exige ownership exacto", async (t) => {
   const { root, cleanup } = await fixture("ownership");
   t.after(cleanup);
   await add(root, "WORK-001", ["src/**"]);
   const claim = await claimWorkItem({ project: root, id: "WORK-001", owner: "developer", role: "developer", ttlSeconds: 60 });
   await assert.rejects(
-    heartbeatClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "intruder", ttlSeconds: 60 }),
+    releaseClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "intruder" }),
     /no pertenece/,
   );
-  const next = await heartbeatClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "developer", ttlSeconds: 60 });
-  assert.equal(next.generation, 2);
   await releaseClaim({ project: root, id: "WORK-001", claimId: claim.claim_id, owner: "developer" });
   assert.equal((await getWorkItem(root, "WORK-001")).item.status, "READY");
 });

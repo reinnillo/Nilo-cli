@@ -27,7 +27,7 @@ import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
 import { startDashboard } from "#ui/dashboard";
-import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, heartbeatBlockClaim, heartbeatClaim, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
+import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
@@ -248,8 +248,6 @@ Uso:
     Toma entero un bloque que se audita por bloque: un claim de auditor con el mismo claim_id en cada unit sin
     cerrar, o ninguno (BLOCK-CLAIM-REFUSED nombra la unit y el motivo). Quien entregó parte de una no lo toma.
   nilo claim:planning --planning-context CONTEXT --owner PLANNER [--ttl SECONDS] [--project PATH]
-  nilo heartbeat --id ID --claim-id UUID --owner OWNER [--ttl SECONDS]
-  nilo heartbeat --block INITIATIVE/B-000 --claim-id UUID --owner OWNER [--ttl SECONDS]
   nilo release --id ID --claim-id UUID --owner OWNER
   nilo release --block INITIATIVE/B-000 --claim-id UUID --owner OWNER
     ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
@@ -391,7 +389,7 @@ Uso:
     Uso interno del hook PostToolUse de Bash: liga a su agent_id el claim que un subagente acaba de tomar con nilo claim.
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
-    registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas.
+    registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
   nilo usage:import --source ABSOLUTE --provider claude|codex|generic --source-id ID [--work-item-id ID] [--session-id ID] [--agent-id ID] [--delegation-id ID] [--model ID]
   nilo usage:report [--id ID] [--project PATH]
   nilo logs:discover [--project PATH]
@@ -503,7 +501,7 @@ Uso:
 
 Salida para agentes:
   Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
-  delegation:add, claim, heartbeat, session:start, code:run:* y quality:plan|run
+  delegation:add, claim, session:start, code:run:* y quality:plan|run
   devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.
   launch_contract lleva un codigo estable (LAUNCH-*) en vez del texto de instruccion. --full devuelve la salida de siempre.
 
@@ -578,6 +576,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "candidate:list": "sin certificación no hay árboles aislados de candidatos",
   "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
   "quality:waive": CATEGORY_GAP,
+  heartbeat: "un claim no se renueva: vive mientras el subagente que lo tomo (SubagentStop lo suelta) o hasta que su fase lo entrega, y su TTL de 4 h es solo una red; uno vencido se vuelve a reclamar con nilo claim",
   "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
 } });
 
@@ -1166,10 +1165,12 @@ export async function runCli(args) {
     // El registro de vivos y las métricas son independientes: uno que falla no
     // se lleva al otro, y el fallo queda en el log del hook (código distinto de 0).
     const results = await Promise.allSettled([trackSubagent({ project: options.project, input }),
-      input.hook_event_name === "SubagentStop" ? recordSubagentMetrics({ project: options.project, input }) : null]);
+      input.hook_event_name === "SubagentStop" ? recordSubagentMetrics({ project: options.project, input }) : null,
+      // El subagente que termina suelta lo que no entregó (L3, 9.0.0).
+      input.hook_event_name === "SubagentStop" ? releaseAgentClaims({ project: input.cwd || options.project, agentId: input.agent_id }) : null]);
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
-    // Sólo registra y mide: la respuesta del hook nunca bloquea.
+    // Sólo registra, mide y suelta: la respuesta del hook nunca bloquea.
     process.stdout.write("{}");
     return;
   }
@@ -1401,11 +1402,6 @@ export async function runCli(args) {
   }
 
   if (command === "claim:planning") { printJson(await claimPlanningContext(options)); return; }
-
-  if (command === "heartbeat") {
-    printJson(options.block ? await heartbeatBlockClaim(options) : await heartbeatClaim(options));
-    return;
-  }
 
   if (command === "release") {
     const result = options.block ? await releaseBlockClaim(options) : await releaseClaim(options);

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
-import { claimBlock, claimWorkItem, heartbeatBlockClaim, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
+import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { completeUnitDelegations, createDelegation, startAgentSession } from "#agents/agents";
 import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -95,7 +95,7 @@ async function entregar(root, unit, units, { developer = `dev-${letraDe(unit, un
 
 const claimsDelBloque = async (root) => (await listClaims(root)).filter((claim) => claim.block === BLOCK);
 
-test("claim --block da un solo claim_id de auditor a todas las units del bloque, y se renueva y se suelta entero", async (t) => {
+test("claim --block da un solo claim_id de auditor a todas las units del bloque, y se suelta entero", async (t) => {
   const { root, units } = await bloque(t, "claim-bloque");
   for (const unit of units) await entregar(root, unit, units);
   const tomado = await claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" });
@@ -103,8 +103,6 @@ test("claim --block da un solo claim_id de auditor a todas las units del bloque,
   const claims = await claimsDelBloque(root);
   assert.deepEqual(claims.map((claim) => claim.work_item_id).sort(), [...units].sort());
   assert.ok(claims.every((claim) => claim.claim_id === tomado.claim_id && claim.owner === AUDITOR && claim.role === "auditor"));
-  const renovado = await heartbeatBlockClaim({ project: root, block: BLOCK, claimId: tomado.claim_id, owner: AUDITOR, ttlSeconds: 1200 });
-  assert.deepEqual(renovado.work_item_ids.sort(), [...units].sort());
   await releaseBlockClaim({ project: root, block: BLOCK, claimId: tomado.claim_id, owner: AUDITOR });
   assert.deepEqual(await claimsDelBloque(root), []);
 });

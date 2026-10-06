@@ -186,6 +186,13 @@ test("el hook de claim liga el claim al subagente y el gate extiende su reserva 
   const orchestrator = await edita("src/app.mjs", null);
   assert.equal(orchestrator.permissionDecision, "deny");
   assert.match(orchestrator.permissionDecisionReason, /^Nilo: src\/app\.mjs está en la reserva de UNIT-GATE/);
+
+  // L3: el subagente termina sin entregar. SubagentStop suelta su claim, la unit
+  // vuelve a su estado y la reserva se apaga con sus extensiones.
+  assert.equal((await hook("claude-subagent-hook.mjs", { hook_event_name: "SubagentStop", agent_id: "ag-gate", agent_type: "nilo-developer" })).error, null);
+  assert.equal((await getWorkItem(data.root, "UNIT-GATE")).item.status, "READY");
+  await assert.rejects(readFile(join(data.root, ".Nilo", "runtime", "claims", "UNIT-GATE.json"), "utf8"), /ENOENT/);
+  assert.equal((await edita("src/app.mjs", null)).permissionDecision, "allow");
 });
 
 test("un transcript ilegible no rompe el hook: sigue reanclando sin medición", async (t) => {
