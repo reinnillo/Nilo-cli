@@ -4,10 +4,11 @@ import { basename, dirname, join } from "node:path";
 import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
-import { candidate, changedPaths, dirtyPaths, git, hashWorkingFile, workingTreePaths } from "#core/git";
+import { candidate, git } from "#core/git";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
-import { candidateScopePaths, deliveryScope, inheritedCandidate } from "#quality/candidate-plan";
-import { foreignWork, ownChangedPaths } from "#work/foreign-work";
+import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
+import { candidateBase } from "#work/candidate-base";
+import { reservationCovers, reservedChanges, unitReservation } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
@@ -417,8 +418,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     const events = [logEvent(document, { event: "create" })];
     document.round = 1;
     applyTransition(document, "start", { actor: "harness", reason: "primera ronda del implementador" });
-    document.baseline = dirtyBaseline(root);
-    await freezeReadPriority(root, document, validated);
+    await freezeBriefReads(root, document);
     // Desde dónde se mide el candidato al certificarlo: el plan de calidad mide
     // base..HEAD y una entrega sobre el árbol no recuerda de qué commit partió.
     document.base_commit = git(root, ["rev-parse", "--verify", "HEAD"], { optional: true });
@@ -640,10 +640,6 @@ function renderPrompt(document, context) {
       "",
       `## Ronda anterior (${context.previous.round})`,
       `- Rutas modificadas: ${context.previous.diff.changed_paths.join(", ") || "(ninguna)"}`,
-      ...(context.previous.diff.foreign?.length
-        ? [`- En el árbol, de otros (no son de esta unit: no las toques ni las reviertas): ${context.previous.diff.foreign
-          .map((entry) => `${entry.path} (${entry.owner})`).join(", ")}`]
-        : []),
       `- Resumen del diff: ${context.previous.diff.stat || "(sin stat)"}`,
       ...(context.previous.audit_report?.classification
         ? [`- Clase del fallo: ${context.previous.audit_report.classification.class} (${context.previous.audit_report.classification.origin})`]
@@ -672,23 +668,14 @@ function auditReportOf(round) {
 
 async function buildBrief(root, document) {
   assertBriefComplete(document.unit);
-  const scanned = await allowedReadFiles(root, document.unit.scope.read_paths);
-  // Lo que el developer crea tras abrir la ronda no es contexto que se le
-  // entregó: dejarlo en la lista cambiaría el brief entre que se lee y que se
-  // registra, y `prompt_sha256` dejaría de representar lo que recibió.
-  const baselined = new Set((document.baseline?.entries ?? []).map((entry) => entry.path));
-  const created = new Set((git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
-    .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/")).filter((path) => !baselined.has(path)));
-  const read = prioritizeReadFiles(scanned.files.filter((file) => !created.has(file)), document.unit, MAX_BRIEF_READ_FILES,
-    document.read_priority ?? []);
+  // Lo que se lee es lo que se fijó al abrir la ronda; un run abierto antes de 9.0.0 no lo guarda.
+  const read = document.read_files ?? await briefReads(root, document);
   const last = document.rounds.at(-1);
   // Requisito de aislamiento de contexto: sólo diff y reporte, nunca la
   // transcripción ni el prompt de la ronda anterior.
-  // Lo que la ronda atribuyó a otro no se le presenta como suyo: el fallo le
-  // pediría revertirlo, y eso borra el trabajo en curso de la hermana (#84).
   const previous = document.round > 1 && last
-    ? { round: last.round, diff: { changed_paths: ownChangedPaths(last.developer), foreign: last.developer.scope_foreign ?? [],
-      stat: last.developer.diff.stat }, audit_report: auditReportOf(last) }
+    ? { round: last.round, diff: { changed_paths: deliveredPathsOf(last.developer), stat: last.developer.diff.stat },
+      audit_report: auditReportOf(last) }
     : null;
   const block = await blockOf(root, document.unit_id);
   const context = {
@@ -696,7 +683,7 @@ async function buildBrief(root, document) {
     allowed_read_files: read.files,
     allowed_read_files_total: read.total,
     allowed_read_files_omitted: read.omitted,
-    allowed_read_files_truncated: scanned.truncated,
+    allowed_read_files_truncated: read.truncated,
     previous,
     ...(block?.audit === "block" ? { block: { ref: block.ref } } : {}),
   };
@@ -726,120 +713,62 @@ function cliInputPaths(paths = []) {
   return [...new Set(paths.map((path) => safeRelativePath(path, "cliInputPaths")))].sort();
 }
 
-function candidateStat(root, base, head, excluded) {
-  const args = ["diff", "--stat"];
-  if (base) args.push(base, head);
-  if (excluded.length) args.push("--", ".", ...excluded.map((path) => `:(exclude)${path}`));
-  return git(root, args, { optional: true }) ?? "";
+/** El `--stat` del candidato: lo trackeado frente a su base y lo nuevo sin trackear. */
+function candidateStat(root, base, paths) {
+  if (!paths.length) return "";
+  const tracked = git(root, ["diff", "--stat", ...(base ? [base] : []), "--", ...paths], { optional: true }) ?? "";
+  const created = (git(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true }) ?? "")
+    .split(/\r?\n/).filter(Boolean).map((path) => ` ${path.replaceAll("\\", "/")} | nuevo`);
+  return [tracked, ...created].filter(Boolean).join("\n");
+}
+
+/** Los ficheros que el brief da a leer: los de `read_paths`, priorizados y acotados. */
+async function briefReads(root, document) {
+  const scanned = await allowedReadFiles(root, document.unit.scope.read_paths);
+  return { ...prioritizeReadFiles(scanned.files, document.unit, MAX_BRIEF_READ_FILES, document.read_priority ?? []),
+    truncated: scanned.truncated };
 }
 
 /**
- * Foto del arbol sucio en el momento de abrir una ronda.
- *
- * El diff de una ronda sin rango de commits se mide sobre el arbol de trabajo
- * entero, asi que cualquier fichero ajeno que ya estuviera sin commitear
- * -notas del propietario, salida de otra herramienta, trabajo en paralelo- se
- * le imputaba a la unit y la reprobaba por alcance sin que nadie de la unit lo
- * hubiera tocado. Guardar ruta y hash al abrir la ronda permite responder la
- * unica pregunta que importa: lo produjo esta ronda o ya estaba ahi.
- *
- * Se guarda el hash, no solo la ruta: si el implementador vuelve a tocar un
- * fichero que ya estaba sucio, el hash cambia y cuenta entero.
- */
-/**
- * El orden de lectura que da el índice se fija al abrir la ronda, igual que la
- * foto del árbol: si se recalculara al registrar la entrega, un import que el
- * developer añade cambiaría el brief, y `prompt_sha256` dejaría de ser el del
- * brief que recibió. Sin índice construido no se escribe nada y la lectura se
+ * Lo que el brief da a leer se fija al abrir la ronda, con el orden que da el
+ * índice: si se recalculara al registrar la entrega, un fichero que el
+ * developer crea o un import que añade cambiarían el brief, y `prompt_sha256`
+ * dejaría de ser el del brief que recibió. Sin índice construido la lectura se
  * prioriza como siempre.
  */
-async function freezeReadPriority(root, document, unit) {
-  const related = await relatedReadPaths({ project: root, writePatterns: unit.scope.write_paths }).catch(() => null);
+async function freezeBriefReads(root, document) {
+  const related = await relatedReadPaths({ project: root, writePatterns: document.unit.scope.write_paths }).catch(() => null);
   if (related) document.read_priority = related;
   else delete document.read_priority;
-}
-
-export function dirtyBaseline(root) {
-  const entries = workingTreePaths(root)
-    .map((path) => ({ path, sha256: hashWorkingFile(root, path) }))
-    .filter((entry) => entry.sha256);
-  // El HEAD con que se abre la ronda es desde dónde se mide lo que entrega, aunque
-  // lo commitee antes de registrarlo, como le pide su prompt (#64).
-  return { taken_at: new Date().toISOString(), head: git(root, ["rev-parse", "--verify", "HEAD"], { optional: true }), entries };
+  document.read_files = await briefReads(root, document);
 }
 
 /**
- * Desde qué commit se mide la ronda abierta. Una baseline anterior a 5.20.2 no
- * guarda `head`; en la primera ronda es el mismo punto que `base_commit`.
+ * Lo que una entrega deja en el candidato (L2, 9.0.0): lo que cubre la reserva
+ * de la unit (su write-set `scope.write_paths` y sus extensiones) y difiere de
+ * la base del candidato, lo haya commiteado o no. Lo de fuera de la reserva no
+ * es de la unit: las reservas vivas son disjuntas, así que no hay que deducir
+ * de quién es. Hasta 8.1.0 se deducía con una foto del árbol por ronda y con los
+ * escritores en curso, y cada deducción reprobaba a una unit por lo de otra.
+ *
+ * El alcance se verifica contra la reserva: con la medida restringida a ella,
+ * sólo falla por `forbidden_paths` o por `max_files_changed`.
  */
-function roundOpeningHead(document) {
-  return document.baseline?.head ?? (document.round === 1 ? document.base_commit ?? null : null);
-}
-
-/** Rutas que siguen exactamente como estaban cuando se abrio la ronda. */
-function untouchedSince(root, baseline) {
-  const untouched = new Set();
-  for (const entry of baseline?.entries ?? []) {
-    if (hashWorkingFile(root, entry.path) === entry.sha256) untouched.add(entry.path);
-  }
-  return untouched;
-}
-
-function collectDiff(root, base, head, inputPaths = [], baseline = null, opening = null) {
-  const excludedPaths = cliInputPaths(inputPaths);
-  const excluded = new Set(excludedPaths);
-  const isolate = (paths) => {
-    const changed = [...new Set(paths)];
-    const excludedCliInputs = changed.filter((path) => excluded.has(path));
-    return {
-      changed_paths: changed.filter((path) => !excluded.has(path)),
-      excluded_cli_input_paths: excludedCliInputs,
-    };
+async function measureDelivery(root, document, scope, inputPaths = []) {
+  const excluded = cliInputPaths(inputPaths);
+  const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
+  const changes = reservedChanges(root, reservation, candidateBase(document), { excluded });
+  // Todo commiteado: la entrega es un rango y su identidad, la del commit.
+  const committed = changes.paths.length > 0 && !changes.uncommitted.length && changes.head !== changes.base;
+  const diff = {
+    mode: committed ? "commit-range" : "working-tree",
+    base: changes.base,
+    head: committed ? changes.head : null,
+    changed_paths: changes.paths,
+    excluded_cli_input_paths: excluded.filter((path) => reservationCovers(reservation, path)),
+    stat: candidateStat(root, changes.base, changes.paths),
   };
-  if (base) {
-    const target = head ?? "HEAD";
-    const paths = isolate(changedPaths(root, base, target).map((entry) => entry.path));
-    return {
-      mode: "commit-range",
-      base,
-      head: target,
-      ...paths,
-      pre_existing_dirty: [],
-      stat: candidateStat(root, base, target, excludedPaths),
-    };
-  }
-  const untracked = (git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }) ?? "")
-    .split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
-  const stat = candidateStat(root, null, null, excludedPaths);
-  // `git status --porcelain` colapsa un directorio nuevo entero en su prefijo
-  // (`docs/`), y un prefijo no se puede contrastar contra el write-set ni
-  // revertir: la violación quedaría sin ruta. Las altas se toman de
-  // `ls-files --others`, que las enumera fichero a fichero.
-  const tracked = dirtyPaths(root).filter((path) => !path.endsWith("/"));
-  // Lo que ya estaba sucio al abrir la ronda y sigue igual no lo entregó esta
-  // ronda. Se declara aparte en vez de descartarse: el auditor tiene que poder
-  // ver qué se descontó y por qué.
-  const untouched = untouchedSince(root, baseline);
-  const observed = [...new Set([...tracked, ...untracked])];
-  const preExisting = observed.filter((path) => untouched.has(path));
-  const dirty = observed.filter((path) => !untouched.has(path));
-  // Lo commiteado desde que se abrió la ronda también es su entrega (#64).
-  const current = git(root, ["rev-parse", "--verify", "HEAD"], { optional: true });
-  const committed = opening && current && opening !== current ? changedPaths(root, opening, current).map((entry) => entry.path) : [];
-  if (committed.length && !isolate(dirty).changed_paths.length) {
-    return { mode: "commit-range", base: opening, head: current, ...isolate(committed), pre_existing_dirty: preExisting,
-      stat: candidateStat(root, opening, current, excludedPaths) };
-  }
-  const paths = isolate([...committed, ...dirty]);
-  return {
-    mode: "working-tree",
-    base: committed.length ? opening : null,
-    head: null,
-    ...paths,
-    pre_existing_dirty: preExisting,
-    stat: [committed.length ? candidateStat(root, opening, current, excludedPaths) : "", stat,
-      ...untracked.filter((path) => !excluded.has(path) && !untouched.has(path)).map((path) => ` ${path} | nuevo`)].filter(Boolean).join("\n"),
-  };
+  return { diff, verification: verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }) };
 }
 
 function scopeConstraint(scope) {
@@ -935,7 +864,7 @@ async function developerCandidate(root, diff) {
   return { mode: "working-tree", base, files, tree_sha256: sha256(body) };
 }
 
-export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response, base, head,
+export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response,
   cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta agent_id");
   const normalized = assertDeveloperResponse(response);
@@ -947,10 +876,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
-    const diff = collectDiff(root, base, head, inputPaths, document.baseline, roundOpeningHead(document));
+    const { diff, verification } = await measureDelivery(root, document, document.unit.scope, inputPaths);
     const deliveryCandidate = await developerCandidate(root, diff);
-    const changes = candidateScopePaths(root, document, diff, await foreignWork(root, document.unit_id));
-    const verification = verifyDiffScope(changes.paths, document.unit.scope);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
     const round = {
       round: document.round,
@@ -965,10 +892,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         diff,
         candidate: deliveryCandidate,
         // El alcance se aplica al candidato, no a la ronda (#65): lo que se midió y desde dónde.
-        scope_base: changes.base,
-        scope_paths: changes.paths,
-        // Lo que el diff traía y es de otro, con su dueño (#71, #84): no es de esta entrega.
-        scope_foreign: changes.foreign,
+        scope_base: diff.base,
+        scope_paths: diff.changed_paths,
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
         ...runtimeTiming(response.started_at ?? openedAt, response.finished_at ?? new Date().toISOString()),
@@ -976,7 +901,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
       audit: null,
     };
     if (!verification.ok) {
-      round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, changes, document.unit.scope) };
+      round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, { base: diff.base, paths: diff.changed_paths }, document.unit.scope) };
     }
     document.rounds.push(round);
     applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
@@ -1415,13 +1340,12 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
   const { unit } = document;
   const scope = target.entry.scope_used ?? unit.scope;
   const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
-  // Lo que es de la entrega: lo registrado o, si se registró antes de 8.0.1 sin
-  // atribuir lo ajeno, lo que decide ahora la regla con quien escribía entonces (#84).
-  const measured = await deliveryScope(root, document, delivery, { writePaths: scope.write_paths });
-  const changes = { base: measured.base, paths: measured.paths };
-  // Defensa en profundidad: el alcance se vuelve a medir contra esa entrega, no
-  // contra lo que declare el auditor.
-  const verification = verifyDiffScope(changes.paths, scope);
+  // Lo que es de la entrega es lo que registró, medido sobre la reserva de la unit (L2, 9.0.0).
+  const changes = { base: delivery.scope_base ?? delivery.diff?.base ?? null, paths: deliveredPathsOf(delivery) };
+  // Defensa en profundidad: el alcance se vuelve a medir contra esa entrega y
+  // contra la reserva de ahora, no contra lo que declare el auditor.
+  const reservation = await unitReservation(root, id, scope.write_paths);
+  const verification = verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns });
 
   let checks = [];
   let failures = [];
@@ -1496,7 +1420,7 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
       + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
   }
   const judgement = { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, dependencyDrift, runnerDeficits, attribution: measured.decided ? measured : null };
+    mountDeficits, dependencyDrift, runnerDeficits };
   // La suite del proyecto, cuando la unit se audita sola (hasta U1): en un bloque
   // corre una vez para todas (`auditBlock`). Sólo tras pasar la aceptación: una
   // entrega que ya falla no gasta la suite, y su culpable no es ambiguo.
@@ -1505,23 +1429,6 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
   const validations = await runAuditSuite({ root, unitId: id, validations: plan.validations, runCommand, claimId, owner: agentId, runner, runnerOptions });
   return { ...withSuiteFailures(document, judgement, validations, "corrige el candidato hasta que la validación del proyecto pase; si ya fallaba sin él, dilo en tu entrega"),
     validations, missingValidations: plan.missing };
-}
-
-/**
- * Una entrega registrada antes de 8.0.1 guarda la atribución que la auditoría
- * acaba de decidir, y lo que había medido entonces en `scope_legacy`: la
- * certificación, la huella del PASS, el brief y la herencia leen lo propio de
- * `scope_foreign`, y la ronda no vuelve a cargar con lo de la hermana.
- */
-function recordAttribution(entry, delivery, { attribution, verification, failures }, by = "code:run:audit") {
-  delivery.scope_legacy = { scope_paths: delivery.scope_paths ?? null, scope_verification: delivery.scope_verification ?? null,
-    pending_scope_failure: entry.pending_scope_failure ?? null };
-  delivery.scope_paths = attribution.paths;
-  delivery.scope_foreign = attribution.foreign;
-  delivery.scope_verification = verification;
-  delivery.scope_attribution = { decided_at: new Date().toISOString(), writers_at: attribution.at, by, nilo_version: VERSION };
-  if (verification.ok) delete entry.pending_scope_failure;
-  else if (entry.pending_scope_failure) entry.pending_scope_failure = { reason: "scope", failures };
 }
 
 /**
@@ -1559,7 +1466,6 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     const actor = await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
       assignedRole: item.assigned_role, claimRole: "auditor" });
     const entry = now.entry;
-    if (judgement.attribution) recordAttribution(entry, now.kind === "debug" ? entry : entry.developer, judgement);
     // Un PASS retenido que se vuelve a juzgar no se pierde: queda junto a la entrega.
     if (entry.audit?.block?.held) entry.held_audits = [...(entry.held_audits ?? []), entry.audit];
     entry.audit = {
@@ -1585,7 +1491,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       // Lo que este PASS juzgó: la huella de lo que la unit entregó y el auditor aprobó.
       // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,
-        ownChangedPaths(now.kind === "debug" ? entry : entry.developer)) } } : {}),
+        deliveredPathsOf(now.kind === "debug" ? entry : entry.developer)) } } : {}),
       // La auditoría del bloque que la juzgó, su veredicto y sus culpables.
       ...(block ? { block: { ref: block.ref, verdict: block.verdict, culprits: block.culprits, ...(held ? { held: true } : {}) } } : {}),
       recorded_at: new Date().toISOString(),
@@ -1611,10 +1517,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       });
       if (to === "DEVELOPING") {
         current.round = previousRound + 1;
-        // Ronda nueva, foto nueva: lo que el implementador dejó sin commitear
-        // en la ronda anterior ya es estado de partida de la siguiente.
-        current.baseline = dirtyBaseline(root);
-        await freezeReadPriority(root, current, current.unit);
+        await freezeBriefReads(root, current);
       }
       if (to === "ESCALATED") current.escalation = { ...buildEscalation(current), recovery };
     }
@@ -1648,7 +1551,6 @@ export async function openDebuggingTask({ project = ".", id } = {}) {
       }
     }
     applyTransition(current, "open-debug", { actor: "harness", reason: "presupuesto de rondas agotado" });
-    current.baseline = dirtyBaseline(root);
     log({ event: "open-debug", agent: "debugger", result: "ESCALATED" });
     return { ...current, dossier: current.escalation };
   });
@@ -1688,176 +1590,12 @@ function assertScopeAuthorization(authorization) {
   };
 }
 
-/**
- * `code:run:reopen` devuelve al developer una ronda que gastó un falso positivo
- * del arnés (#84). Hasta 8.1.0 también reabría hacia DEBUGGING un run cerrado
- * sin ruta a la certificación (#41); 9.0.0 retira la certificación y el cierre
- * del debugger, así que ese caso ya no existe.
- */
-export async function reopenCodeRun({ project = ".", id, agentId, reason, round, evidence } = {}) {
-  return returnRound({ project, id, agentId, reason, round, evidence });
-}
-
-/**
- * Causas de un FAIL atribuible al arnés que `code:run:reopen --round` sabe
- * comprobar. Sólo entra una causa que el arnés puede volver a medir: devolver
- * una ronda por la palabra de alguien debilitaría el presupuesto que acota los
- * intentos del developer.
- *
- *   - `HARNESS-SCOPE-FALSE-POSITIVE`: la ronda reprobó sólo por alcance, y la
- *     regla de atribución (`deliveryScope`) la deja dentro. Es la ronda que 8.0.0
- *     gastó cargándole a una unit lo que su hermana escribía en curso (#84).
- */
-export const HARNESS_FAULTS = Object.freeze(["HARNESS-SCOPE-FALSE-POSITIVE"]);
-
-/** Evento de la devolución de una ronda: fuera de LEGAL_TRANSITIONS a propósito. */
-const RETURN_ROUND_EVENT = "return-round";
-
-/** Estados en que el developer todavía tiene el ciclo y una ronda devuelta le sirve. */
-const RETURNABLE_STATES = new Set(["DEVELOPING", "AUDITING", "ESCALATED"]);
-
 /** Las auditorías anteriores a `entry` que cuentan: una ronda devuelta no juzgó el candidato. */
 function priorAudits(document, entry) {
   return [
     ...document.rounds.map((round) => ({ label: `round-${round.round}`, audit: round.audit, entry: round, voided: round.voided })),
     ...document.debug_rounds.map((round) => ({ label: `debug-${round.index}`, audit: round.audit, entry: round })),
   ].filter((previous) => previous.audit && previous.entry !== entry && !previous.voided);
-}
-
-/**
- * ¿Gastó la ronda un falso positivo de alcance? Lo es si su FAIL fue sólo de
- * alcance —ningún check reprobado ni la aceptación en rojo— y la medida de la
- * regla la deja dentro: la registrada si la entrega la guarda, o la que se decide
- * con quien escribía al registrarla si es anterior a 8.0.1.
- */
-async function scopeFalsePositive(root, document, entry) {
-  const audit = entry.audit;
-  if (audit?.result !== "FAIL") return { ok: false, detail: `la ronda ${entry.round} no terminó en FAIL (${audit?.result ?? "sin auditar"})` };
-  const reproved = [...(audit.checks ?? []).filter((check) => check.status !== "PASS").map((check) => check.check),
-    ...(audit.commands ?? []).filter((command) => command.exit_code !== 0).map((command) => `${command.command}: exit ${command.exit_code}`)];
-  if (audit.scope_verification?.ok !== false || reproved.length) {
-    return { ok: false, detail: `la ronda ${entry.round} no la gastó sólo el alcance: `
-      + (reproved.length ? `reprobó la aceptación (${reproved.join("; ")})` : "su FAIL no es de alcance") };
-  }
-  const scope = entry.scope_used ?? document.unit.scope;
-  const measured = await deliveryScope(root, document, entry.developer, { writePaths: scope.write_paths });
-  const verification = verifyDiffScope(measured.paths, scope);
-  if (!verification.ok) {
-    return { ok: false, detail: `la regla de atribución sostiene el FAIL de alcance de la ronda ${entry.round}: `
-      + verification.violations.map((violation) => violation.path ?? `${violation.kind} (${violation.observed})`).join(", ") };
-  }
-  return { ok: true, measured, remeasured: { paths: measured.paths, foreign: measured.foreign, verification,
-    attribution: measured.decided ? { decided_at: new Date().toISOString(), writers_at: measured.at } : "registrada" } };
-}
-
-/**
- * Las rondas que `code:run:reopen --round` devolvería ahora, con lo que la regla
- * atribuye a otro: `next` las propone antes del siguiente paso del ciclo.
- */
-export async function harnessFaultRounds(root, run) {
-  if (!RETURNABLE_STATES.has(run?.state)) return [];
-  const returnable = [];
-  for (const entry of run.rounds ?? []) {
-    if (entry.audit?.result !== "FAIL" || entry.voided) continue;
-    const verdict = await scopeFalsePositive(root, run, entry);
-    if (verdict.ok) returnable.push({ round: entry.round, reason: "HARNESS-SCOPE-FALSE-POSITIVE", foreign: verdict.remeasured.foreign });
-  }
-  return returnable;
-}
-
-/**
- * ¿Vuelve el ciclo al developer al devolver la ronda? Si la escalación la causó
- * la ronda devuelta, sí: sin ella el developer conserva presupuesto. Si la causó
- * otra, se vuelve a decidir su recuperación con el presupuesto devuelto y sin la
- * ronda devuelta en la historia: reintenta sólo si esa auditoría habría
- * reintentado. Con vueltas del debugger, el ciclo ya no es del developer.
- */
-function returnReopensDevelopment(document, returned) {
-  if (document.debug_rounds.length) return { reopen: false };
-  const escalating = [...document.rounds].reverse().find((round) => round.audit);
-  if (!escalating || escalating === returned) return { reopen: true };
-  const audit = escalating.audit;
-  const classification = classifyAudit({ result: audit.result, blocked: audit.result === "BLOCKED", failures: audit.failures ?? [],
-    commands: audit.commands ?? [], verification: audit.scope_verification, pendingScopeFailure: audit.scope_verification?.ok === false,
-    previousAudits: priorAudits(document, escalating).filter((previous) => previous.entry.round < escalating.round),
-    declared: audit.classification?.declared ?? null, mountDeficits: audit.mount_scope_deficits ?? [], dependencyDrift: audit.dependency_drift ?? [],
-    runnerDeficits: audit.runner_diagnostics ?? [] });
-  const recovery = recoveryFor(classification, { round: document.round, maxRounds: document.max_rounds,
-    scopeOk: audit.scope_verification?.ok !== false });
-  return { reopen: recovery?.action === "retry", reclassified: { round: escalating.round, class: classification?.class ?? null,
-    recovery: recovery?.route ?? null } };
-}
-
-/**
- * Devuelve una ronda que gastó un FAIL atribuible al arnés (#84): la ronda queda
- * anulada (`voided`) con su número, el presupuesto (`max_rounds`) la recupera y,
- * si el run escaló por ella, el developer recibe una ronda nueva. No marca la
- * unit superseded ni abre otro run.
- *
- * La autoridad es la comprobación del arnés, no un claim: en DEVELOPING la unit
- * es del developer y nadie más puede reclamarla. Queda registrado quién la pidió,
- * la auditoría que gastó la ronda, la medida que lo prueba y la evidencia del
- * auditor si se adjunta.
- */
-async function returnRound({ project, id, agentId, reason, round, evidence }) {
-  if (!usefulText(agentId, 1)) throw new Error("CODE-RUN-REOPEN-AGENT-REQUIRED: --agent-id de quien pide devolver la ronda");
-  if (!HARNESS_FAULTS.includes(reason)) {
-    throw new Error(`CODE-RUN-REOPEN-CAUSE-UNKNOWN: ${reason ?? "(sin causa)"} no es una causa del arnés que Nilo sepa comprobar; causas: ${HARNESS_FAULTS.join(", ")}`);
-  }
-  if (!Number.isInteger(round) || round < 1) {
-    throw new Error(`CODE-RUN-REOPEN-ROUND-REQUIRED: --round N con la ronda del developer que gastó ${reason}`);
-  }
-  const root = await resolveProject(project);
-  const attached = evidence ? safeRelativePath(evidence, "evidence") : null;
-  const evidenceEntry = attached ? { path: attached, sha256: sha256(await readFile(underRoot(root, attached))) } : null;
-  const document = await mutateRun(project, id, async ({ root: current, document: run, log }) => {
-    const notApplicable = (detail) => new Error(`CODE-RUN-REOPEN-NOT-APPLICABLE: ${detail}; no se escribió nada`);
-    if (!RETURNABLE_STATES.has(run.state)) {
-      throw notApplicable(`el run de ${run.unit_id} está en ${run.state}: una ronda se devuelve mientras el ciclo es del developer `
-        + `(${[...RETURNABLE_STATES].join(", ")})`);
-    }
-    const entry = run.rounds.find((candidateRound) => candidateRound.round === round);
-    if (!entry) throw notApplicable(`${run.unit_id} no tiene ronda ${round} del developer`);
-    if (entry.voided) throw notApplicable(`la ronda ${round} ya se devolvió (${entry.voided.at})`);
-    const verdict = await scopeFalsePositive(current, run, entry);
-    if (!verdict.ok) throw notApplicable(verdict.detail);
-    const at = new Date().toISOString();
-    const from = run.state;
-    // La atribución decidida queda en la entrega, como al auditarla: lo de la hermana no vuelve a heredarse.
-    if (verdict.measured.decided) {
-      recordAttribution(entry, entry.developer, { attribution: verdict.measured, verification: verdict.remeasured.verification, failures: [] },
-        "code:run:reopen");
-    }
-    entry.voided = { reason, at, agent_id: agentId };
-    const budget = { from: run.max_rounds, to: run.max_rounds + 1 };
-    run.max_rounds = budget.to;
-    const record = { round, reason, agent_id: agentId, at, nilo_version: VERSION,
-      audit: { agent_id: entry.audit.agent_id, recorded_at: entry.audit.recorded_at, failures: (entry.audit.failures ?? []).map((failure) => failure.check) },
-      remeasured: verdict.remeasured, evidence: evidenceEntry, budget };
-    let to = from;
-    if (from === "ESCALATED") {
-      const decision = returnReopensDevelopment(run, entry);
-      if (decision.reclassified) record.reclassified = decision.reclassified;
-      if (decision.reopen) {
-        to = "DEVELOPING";
-        record.escalation = run.escalation;
-        run.escalation = null;
-        run.round += 1;
-        // Ronda nueva, foto nueva, como al reintentar tras un FAIL.
-        run.baseline = dirtyBaseline(current);
-        await freezeReadPriority(current, run, run.unit);
-      }
-    }
-    record.state = { from, to };
-    run.round_returns = [...(run.round_returns ?? []), record];
-    run.transitions.push({ from, to, event: RETURN_ROUND_EVENT, actor: agentId, reason: `${reason}: ronda ${round} devuelta`, nilo_version: VERSION, at });
-    run.state = to;
-    run.updated_at = at;
-    log({ event: RETURN_ROUND_EVENT, agent: "harness", agentId, result: to });
-    return run;
-  });
-  await synchronizeUnitToRun(root, document);
-  return document;
 }
 
 /**
@@ -1887,7 +1625,7 @@ export async function endRunForAmendment({ project = ".", id, runId, actor, reas
 }
 
 export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
-  scopeAuthorization, base, head, cliInputPaths: inputPaths = [] } = {}) {
+  scopeAuthorization, cliInputPaths: inputPaths = [] } = {}) {
   if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
   // El debugger no cierra el run (9.0.0): lo que corrige vuelve al auditor
   // independiente (AUDITING), y lo que no tiene corrección termina en FAILED.
@@ -1917,22 +1655,19 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       recorded_at: new Date().toISOString(),
     };
     if (outcome === "AUDITING") {
-      const diff = collectDiff(root, base, head, inputPaths, document.baseline, roundOpeningHead(document));
       // La autorización amplía el write-set sólo para esta comprobación; queda
       // en el run porque es la única prueba de que alguien la concedió.
       const scope = authorization
         ? { ...document.unit.scope, write_paths: [...document.unit.scope.write_paths, ...authorization.paths] }
         : document.unit.scope;
-      const changes = candidateScopePaths(root, document, diff, await foreignWork(root, document.unit_id), { writePaths: scope.write_paths });
-      const verification = verifyDiffScope(changes.paths, scope);
+      const { diff, verification } = await measureDelivery(root, document, scope, inputPaths);
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];
         throw new Error(`CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: ${violation.path ?? violation.observed}`);
       }
       entry.diff = diff;
-      entry.scope_base = changes.base;
-      entry.scope_paths = changes.paths;
-      entry.scope_foreign = changes.foreign;
+      entry.scope_base = diff.base;
+      entry.scope_paths = diff.changed_paths;
       entry.scope_verification = verification;
       entry.scope_used = scope;
     }

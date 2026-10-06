@@ -150,7 +150,7 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
     basis: declared
       ? "el auditor declara LOCAL_IMPLEMENTATION: la corrección cabe en el write-set"
       : (scopeBreach
-        ? "el diff incumple el write-set: se corrige revirtiendo o acotando el cambio dentro del alcance"
+        ? "el candidato incumple el alcance de la unit (rutas prohibidas o límite de ficheros): se corrige revirtiendo o acotando el cambio"
         : "fallo funcional sin clase semántica declarada; corregible dentro del write-set"),
     evidence_refs: scopeBreach ? ["audit.scope_verification"] : failures.map((_, index) => `audit.failures[${index}]`) };
 }

@@ -8,7 +8,6 @@ import { readBlock } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
 import { releaseBlockClaim } from "#work/claims";
 import { finishBlockers, readHistory } from "#work/history";
-import { foreignWork } from "#work/foreign-work";
 import { git } from "#core/git";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
@@ -122,14 +121,14 @@ function findingOf(unit, failure) {
 }
 
 /**
- * El commit del bloque: lo que sus units entregaron y sigue sin commitear, sin
- * nada de otro dueño. Los developers de un bloque que se audita entero no
+ * El commit del bloque: lo que cubren las reservas de sus units y sigue sin
+ * commitear (L2, 9.0.0). Los developers de un bloque que se audita entero no
  * commitean; si alguno lo hizo, lo suyo ya está en HEAD y no hace falta. Si el
  * commit falla, lanza: nada se ha registrado todavía y la auditoría se repite.
  */
 async function commitBlock(root, block, units, agentId) {
   const paths = [];
-  for (const unit of units) paths.push(...uncommittedCandidatePaths(root, await readUnitCodeRun(root, unit), await foreignWork(root, unit)));
+  for (const unit of units) paths.push(...await uncommittedCandidatePaths(root, unit, await readUnitCodeRun(root, unit)));
   const pending = [...new Set(paths)].sort();
   if (!pending.length) return { sha: null, paths: [] };
   const goals = [];

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { blobAt, changedPaths, git, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
-import { candidateScopePaths } from "#quality/candidate-plan";
+import { reservedChanges } from "#work/reservations";
 
 // Invariante de 6.0.2 (#74): un proyecto Nilo es la raiz de su repositorio.
 // Desde un subdirectorio, la capa git falla cerrado en vez de medir el
@@ -55,7 +55,7 @@ test("un proyecto en un subdirectorio del repositorio falla cerrado en toda oper
   const parent = await mkdtemp(join(tmpdir(), "nilo-repository-root-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const { project, base } = await layout(parent, { ownRepository: false });
-  const diff = { mode: "working-tree", base, changed_paths: ["apps/x/index.css"] };
+  const reservation = { patterns: ["apps/**"] };
   const operations = {
     git: () => git(project, ["status", "--porcelain"]),
     optional: () => git(project, ["status", "--porcelain"], { optional: true }),
@@ -64,7 +64,7 @@ test("un proyecto en un subdirectorio del repositorio falla cerrado en toda oper
     hashWorkingFile: () => hashWorkingFile(project, "apps/x/index.css"),
     blobAt: () => blobAt(project, base, "apps/x/index.css"),
     isAncestor: () => isAncestor(project, base, "HEAD"),
-    candidateScopePaths: () => candidateScopePaths(project, null, diff),
+    reservedChanges: () => reservedChanges(project, reservation, base),
   };
   for (const [name, operation] of Object.entries(operations)) assert.throws(operation, NESTED, name);
 });
@@ -77,8 +77,8 @@ test("el mismo proyecto como raíz de su repositorio mide sólo lo suyo", async 
   assert.deepEqual(changedPaths(project, base, "HEAD"), []);
   assert.equal(blobAt(project, base, "apps/x/index.css").toString(), "body {}\n");
   assert.equal(isAncestor(project, base, "HEAD"), true);
-  const diff = { mode: "working-tree", base, changed_paths: ["apps/x/index.css"] };
-  assert.deepEqual(candidateScopePaths(project, null, diff).paths, ["apps/x/index.css"]);
+  const reservation = { patterns: ["apps/**"] };
+  assert.deepEqual(reservedChanges(project, reservation, base).paths, ["apps/x/index.css"]);
 });
 
 test("un worktree vinculado es la raíz de su propio árbol y sigue operando", async (t) => {

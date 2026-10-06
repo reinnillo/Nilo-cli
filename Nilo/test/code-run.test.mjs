@@ -348,17 +348,17 @@ test("los JSON de entrada de la CLI no contaminan el candidato, pero ningún otr
   const data = await fixture("cli-input-isolation"); t.after(data.cleanup);
   const initial = await startPersistedCodeRun({ project: data.root });
   await writeFile(join(data.root, "src", "feature.mjs"), "export const feature = true;\n", "utf8");
-  await writeFile(join(data.root, "response.json"), JSON.stringify(respuesta(["src/feature.mjs"])), "utf8");
-  await writeFile(join(data.root, "unexpected.json"), '{"this":"is a real change"}\n', "utf8");
+  // El documento de entrada cae dentro de la reserva: es lo único que lo haría pasar por candidato.
+  await writeFile(join(data.root, "src", "response.json"), JSON.stringify(respuesta(["src/feature.mjs"])), "utf8");
+  await writeFile(join(data.root, "src", "unexpected.json"), '{"this":"is a real change"}\n', "utf8");
 
   const recorded = await recordDeveloperRound({ project: data.root, id: initial.unit_id, agentId: "dev-1",
-    response: respuesta(["src/feature.mjs"]), cliInputPaths: ["response.json"] });
+    response: respuesta(["src/feature.mjs"]), cliInputPaths: ["src/response.json"] });
   const diff = recorded.rounds[0].developer.diff;
-  assert.deepEqual(diff.excluded_cli_input_paths, ["response.json"]);
-  assert.deepEqual(diff.changed_paths.sort(), ["src/feature.mjs", "unexpected.json"]);
+  assert.deepEqual(diff.excluded_cli_input_paths, ["src/response.json"]);
+  assert.deepEqual(diff.changed_paths, ["src/feature.mjs", "src/unexpected.json"], "src/unexpected.json sigue siendo parte del candidato");
   assert.doesNotMatch(diff.stat, /response\.json/);
-  assert.equal(recorded.rounds[0].developer.candidate.files.some((entry) => entry.path === "response.json"), false);
-  assert.equal(recorded.rounds[0].developer.scope_verification.ok, false, "unexpected.json sigue siendo parte del candidato");
+  assert.equal(recorded.rounds[0].developer.candidate.files.some((entry) => entry.path === "src/response.json"), false);
 });
 
 test("una ronda que pasa la auditoria cierra el run y deja toda la evidencia", async (t) => {
@@ -483,8 +483,7 @@ test("un FAIL devuelve la ronda al implementador con diff y reporte, sin la tran
 test("una violacion de alcance falla sin llegar a ejecutar el comando de aceptacion", async (t) => {
   const data = await fixture("alcance"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
-  await mkdir(join(data.root, "docs"), { recursive: true });
-  const tras = await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "docs/NOTAS.md"]);
+  const tras = await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "src/prohibido.mjs"]);
   assert.equal(tras.state, "AUDITING", "una infraccion va igualmente a auditoria, como fallo");
   assert.equal(tras.rounds[0].developer.scope_verification.ok, false);
 
@@ -494,11 +493,11 @@ test("una violacion de alcance falla sin llegar a ejecutar el comando de aceptac
   const auditoria = fallado.rounds[0].audit;
   assert.equal(auditoria.result, "FAIL");
   assert.deepEqual(auditoria.commands, []);
-  const violacion = auditoria.failures.find((entry) => entry.observed === "docs/NOTAS.md");
-  assert.equal(violacion.expected, "sólo rutas dentro de write_paths: src/**");
-  assert.match(violacion.recommendation, /revierte docs\/NOTAS\.md/);
-  assert.match(violacion.constraint, /write_paths: src\/\*\*/);
-  assert.match(violacion.evidence, /docs\/NOTAS\.md/);
+  const violacion = auditoria.failures.find((entry) => entry.observed === "src/prohibido.mjs");
+  assert.equal(violacion.expected, "ninguna ruta dentro de forbidden_paths: src/prohibido.mjs");
+  assert.match(violacion.recommendation, /revierte src\/prohibido\.mjs/);
+  assert.match(violacion.constraint, /forbidden_paths: src\/prohibido\.mjs/);
+  assert.match(violacion.evidence, /src\/prohibido\.mjs/);
 });
 
 test("agotar el presupuesto escala con dossier y abre la tarea de depuracion", async (t) => {
@@ -536,6 +535,7 @@ test("el debugger sigue sujeto al alcance salvo autorizacion explicita", async (
   await openDebuggingTask({ project: data.root, id });
   await mkdir(join(data.root, "docs"), { recursive: true });
   await writeFile(join(data.root, "docs", "NOTAS.md"), "# notas\n", "utf8");
+  await writeFile(join(data.root, "src", "prohibido.mjs"), "export const x = 1;\n", "utf8");
   const diagnosis = {
     cause: "El helper falla porque la ruta vacia no se normaliza antes de comparar",
     minimal_reproduction: "node -e importar el helper y llamar normalizar('')",
@@ -543,8 +543,9 @@ test("el debugger sigue sujeto al alcance salvo autorizacion explicita", async (
   };
 
   await assert.rejects(() => recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis }),
-    /CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: docs\/NOTAS\.md/);
+    /CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: src\/prohibido\.mjs/);
   assert.equal((await readCodeRun(data.root, id)).state, "DEBUGGING", "un rechazo no mueve el estado");
+  await rm(join(data.root, "src", "prohibido.mjs"));
 
   const autorizado = await recordDebuggerRound({ project: data.root, id, agentId: "dbg-1", outcome: "AUDITING", diagnosis,
     scopeAuthorization: { authorized_by: "orchestrator", reason: "La causa esta documentada fuera del write-set", paths: ["docs/**"] } });
@@ -552,6 +553,7 @@ test("el debugger sigue sujeto al alcance salvo autorizacion explicita", async (
   const ronda = autorizado.debug_rounds.at(-1);
   assert.equal(ronda.scope_authorization.authorized_by, "orchestrator");
   assert.deepEqual(ronda.scope_authorization.paths, ["docs/**"]);
+  assert.ok(ronda.scope_paths.includes("docs/NOTAS.md"), "la autorización suma docs/** a la reserva con que se mide");
   assert.equal(autorizado.escalation.scope_authorization.authorized_by, "orchestrator");
   // La vuelta del debugger no consume presupuesto de rondas.
   assert.equal(autorizado.round, 2);
@@ -853,10 +855,10 @@ test("code:run:debug expone en la CLI la autorizacion de alcance del orquestador
   await writeFile(join(data.root, "autorizacion.json"), JSON.stringify({
     authorized_by: "orchestrator",
     reason: "La causa esta documentada fuera del write-set declarado",
-    // Los propios ficheros de entrada de la CLI entran en el diff del arbol de
-    // trabajo, asi que van tambien en la autorizacion.
-    paths: ["docs/**", "diagnostico.json", "autorizacion.json"],
+    paths: ["docs/**"],
   }), "utf8");
+  // Una ruta prohibida es lo que el debugger no puede entregar sin que lo autoricen.
+  await writeFile(join(data.root, "src", "prohibido.mjs"), "export const x = 1;\n", "utf8");
 
   const cli = (args) => spawnSync(process.execPath, [BINARIO, ...args], { cwd: data.root, encoding: "utf8" });
   const binding = await actorBinding(data.root, id, "dbg-1", "debugger");
@@ -871,6 +873,7 @@ test("code:run:debug expone en la CLI la autorizacion de alcance del orquestador
   assert.notEqual(sin.status, 0, "sin autorizacion el debugger sigue sujeto al alcance");
   assert.match(`${sin.stdout}${sin.stderr}`, /CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED/);
   assert.equal((await readCodeRun(data.root, id)).state, "DEBUGGING", "un rechazo no mueve el estado");
+  await rm(join(data.root, "src", "prohibido.mjs"));
 
   const con = cli(["code:run:debug", "--project", data.root, "--id", id, "--agent-id", "dbg-1",
     "--claim-id", binding.claimId, "--delegation-id", binding.delegationId,
@@ -883,7 +886,7 @@ test("code:run:debug expone en la CLI la autorizacion de alcance del orquestador
   const ronda = documento.debug_rounds.at(-1);
   assert.equal(ronda.outcome, "AUDITING");
   assert.equal(ronda.scope_authorization.authorized_by, "orchestrator");
-  assert.deepEqual(ronda.scope_authorization.paths, ["docs/**", "diagnostico.json", "autorizacion.json"]);
+  assert.deepEqual(ronda.scope_authorization.paths, ["docs/**"]);
   assert.ok(Date.parse(ronda.scope_authorization.granted_at) > 0);
   assert.ok(ronda.diff.changed_paths.includes("docs/NOTAS.md"), "toco una ruta fuera del write-set");
   assert.ok(ronda.scope_used.write_paths.includes("docs/**"));
@@ -1263,60 +1266,45 @@ test("una unit heredada en contradicción con su run se reconcilia al reclamarla
   assert.equal(debuggerClaim.previous_status, "BLOCKED", "el run manda sobre el estado heredado de la unit");
 });
 
-// Un fichero ajeno que ya estaba sin commitear antes de abrir la ronda no lo
-// entregó la unit. Contarlo como suyo la reprobaba por alcance sin que nadie de
-// la unit lo hubiera tocado, y la frecuencia de eso crece con el proyecto.
-test("lo que ya estaba sucio al abrir la ronda no se le imputa a la unit", async (t) => {
+// Lo que una unit cambió es lo que cubre su reserva (L2, 9.0.0). Un fichero
+// ajeno sin commitear no es suyo, lo tocara antes de abrir la ronda o durante
+// ella: hasta 8.1.0 se descontaba con una foto del árbol, y volver a tocarlo lo
+// cargaba a la unit aunque fuera de otro.
+test("lo que queda fuera de la reserva no es de la unit, esté sucio desde antes o lo toque alguien durante la ronda", async (t) => {
   const data = await fixture("arbol-sucio-previo"); t.after(data.cleanup);
-  // La nota del propietario existe ANTES de abrir el ciclo.
   await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio\n", "utf8");
   await mkdir(join(data.root, "scripts"), { recursive: true });
   await writeFile(join(data.root, "scripts", "deploy.sh"), "#!/bin/sh\n", "utf8");
 
   const documento = await startPersistedCodeRun({ project: data.root });
+  await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio editado durante la ronda\n", "utf8");
+  await writeFile(join(data.root, "otro.mjs"), "export const otro = 1;\n", "utf8");
   const tras = await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
   const ronda = tras.rounds.at(-1);
 
   assert.deepEqual(ronda.developer.diff.changed_paths, ["src/feature.mjs"]);
-  assert.deepEqual(ronda.developer.diff.pre_existing_dirty.sort(),
-    ["notas-del-propietario.md", "scripts/deploy.sh"]);
+  assert.equal(ronda.developer.diff.pre_existing_dirty, undefined, "no hay foto que descontar");
   assert.equal(ronda.developer.scope_verification.ok, true);
   assert.equal(ronda.pending_scope_failure, undefined);
-  // El descuento se declara, no se esconde: el auditor tiene que poder verlo.
-  assert.ok(ronda.developer.diff.pre_existing_dirty.length);
+  assert.equal(tras.baseline, undefined);
 });
 
-// El descuento no es un permiso: si la ronda vuelve a tocar ese fichero, el
-// hash cambia y cuenta entero.
-test("volver a tocar un fichero preexistente lo devuelve al alcance de la unit", async (t) => {
-  const data = await fixture("arbol-sucio-tocado"); t.after(data.cleanup);
-  await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio\n", "utf8");
-  const documento = await startPersistedCodeRun({ project: data.root });
-  await writeFile(join(data.root, "notas-del-propietario.md"), "recordatorio editado por la ronda\n", "utf8");
-
-  const tras = await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
-  const ronda = tras.rounds.at(-1);
-  assert.ok(ronda.developer.diff.changed_paths.includes("notas-del-propietario.md"));
-  assert.deepEqual(ronda.developer.diff.pre_existing_dirty, []);
-  assert.equal(ronda.developer.scope_verification.ok, false);
-  assert.equal(ronda.pending_scope_failure.reason, "scope");
-});
-
-// Cada ronda parte de su propio estado: lo que el implementador dejó sin
-// commitear en la ronda anterior es estado de partida de la siguiente, no una
-// entrega nueva que el auditor tenga que volver a juzgar.
-test("la foto del árbol se renueva al abrir cada ronda", async (t) => {
+// El candidato es todo lo que la unit cambió frente a su base, no la última
+// ronda: lo que dejó la anterior sigue en él y el auditor lo vuelve a juzgar.
+test("cada ronda entrega el candidato entero frente a su base", async (t) => {
   const data = await fixture("arbol-sucio-por-ronda"); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, documento.unit_id, ["src/feature1.mjs"]);
   const tras = await auditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", model: "modelo-y",
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
   assert.equal(tras.state, "DEVELOPING");
-  assert.ok(tras.baseline.entries.some((entry) => entry.path === "src/feature1.mjs"),
-    "la entrega de la ronda anterior ya es estado de partida");
 
   const segunda = await entregar(data.root, documento.unit_id, ["src/feature2.mjs"]);
-  assert.deepEqual(segunda.rounds.at(-1).developer.diff.changed_paths, ["src/feature2.mjs"]);
+  const ronda = segunda.rounds.at(-1).developer;
+  assert.deepEqual(ronda.diff.changed_paths, ["src/feature1.mjs", "src/feature2.mjs"]);
+  assert.equal(ronda.diff.base, documento.base_commit);
+  // Lo que entregó la ronda anterior es contexto de la siguiente.
+  assert.ok(segunda.read_files.files.includes("src/feature1.mjs"));
 });
 
 // El arnés pedía cinco campos para reprobar y ninguno para aprobar. Pedir rigor
@@ -1596,14 +1584,13 @@ test("la infraestructura se deriva de la salida del comando; una prueba que solo
 test("una violacion de alcance se clasifica por derivacion sobre el diff, sin depender del auditor", async (t) => {
   const data = await fixture("taxonomia-alcance"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
-  await mkdir(join(data.root, "docs"), { recursive: true });
-  await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "docs/NOTAS.md"]);
+  await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "src/prohibido.mjs"]);
   const tras = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutorFalso() });
   const clase = tras.rounds[0].audit.classification;
   assert.equal(clase.class, "LOCAL_IMPLEMENTATION");
   assert.equal(clase.origin, "derived");
   assert.deepEqual(clase.evidence_refs, ["audit.scope_verification"]);
-  assert.match(clase.basis, /write-set/);
+  assert.match(clase.basis, /alcance/);
 });
 
 test("el auditor declara una clase semantica que el arnes no puede deducir, y el resultado sigue siendo FAIL", async (t) => {
@@ -2417,7 +2404,7 @@ test("con runner aislado, un único code:run:audit lleva el PASS a DONE", async 
 // #64: el prompt del developer le pide commitear antes de entregar, y la ronda
 // medía sólo el árbol sucio: con la entrega commiteada salía vacía y el alcance
 // pasaba sin medir nada. La ronda se mide desde el HEAD con que se abrió.
-test("una entrega commiteada antes de code:run:develop se mide desde la apertura de la ronda (#64)", async (t) => {
+test("una entrega commiteada antes de code:run:develop se mide desde la base del candidato (#64)", async (t) => {
   const data = await fixture("entrega-commiteada"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   const id = inicial.unit_id;
@@ -2429,16 +2416,18 @@ test("una entrega commiteada antes de code:run:develop se mide desde la apertura
   const primera = await recordDeveloperRound({ project: data.root, id, agentId: "dev-1", response: respuesta(["src/uno.mjs", "src/dos.mjs"]) });
   const ronda1 = primera.rounds.at(-1).developer;
   assert.deepEqual([...ronda1.diff.changed_paths].sort(), ["src/dos.mjs", "src/uno.mjs"]);
-  assert.equal(ronda1.diff.base, inicial.base_commit, "desde el HEAD con que se abrió la ronda");
+  assert.equal(ronda1.diff.base, inicial.base_commit, "desde la base del candidato: el HEAD con que se abrió el run");
   assert.equal(ronda1.scope_verification.ok, true);
   assert.equal(ronda1.scope_verification.changed_count, 2, "el alcance midió lo commiteado");
 
-  // Un FAIL reabre la ronda: la segunda sólo cuenta lo que se commiteó después, y el alcance lo mide.
+  // Un FAIL reabre la ronda: la segunda entrega el candidato entero desde la misma base, y el alcance lo mide.
   await auditRound({ project: data.root, id, agentId: "aud-1", checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1 }) });
   assert.equal((await readCodeRun(data.root, id)).state, "DEVELOPING");
   await commitear(["src/prohibido.mjs"], "ronda 2");
   const segunda = await recordDeveloperRound({ project: data.root, id, agentId: "dev-1", response: respuesta(["src/prohibido.mjs"]) });
   const ronda2 = segunda.rounds.at(-1).developer;
-  assert.deepEqual(ronda2.diff.changed_paths, ["src/prohibido.mjs"]);
+  assert.deepEqual(ronda2.diff.changed_paths, ["src/dos.mjs", "src/prohibido.mjs", "src/uno.mjs"]);
+  assert.equal(ronda2.diff.base, inicial.base_commit);
+  assert.equal(ronda2.diff.mode, "commit-range", "todo commiteado: la entrega es el rango");
   assert.equal(ronda2.scope_verification.ok, false, "una ruta prohibida commiteada no pasa en vacío");
 });

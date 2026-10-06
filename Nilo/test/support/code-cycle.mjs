@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { claimWorkItem, heartbeatClaim, listClaims, releaseClaim } from "#work/claims";
-import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, reopenCodeRun, startCodeRun } from "#execution/code-run";
+import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { recordRoleOutcome } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./planning.mjs";
 
@@ -162,9 +162,6 @@ export async function ejecutar(root, command) {
     await escribir(root, "arreglo");
     return recordDebuggerRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
       delegationId: await delegar(root, claim.owner, "debugger", unit), diagnosis: DIAGNOSIS, outcome: flags.outcome.split("|")[0] });
-  }
-  if (name === "code:run:reopen") {
-    return reopenCodeRun({ project: root, id: flags.id, agentId: flags["agent-id"], claimId: claim.claim_id, reason: "reapertura que indica next" });
   }
   if (name === "history:record") {
     // El auditor juzga y el security-adversary prueba sin write_set: ninguno entrega contenido.

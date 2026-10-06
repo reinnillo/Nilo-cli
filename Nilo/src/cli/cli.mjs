@@ -55,7 +55,7 @@ import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditBlock, blockAuditState, diagnoseBlock } from "#execution/block-audit";
-import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, reopenCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
+import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
@@ -462,9 +462,8 @@ Uso:
   nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
     Corre acceptance.test_command en el runner de la auditoria, con el claim del developer y en su ronda
     abierta: exit code, cola de la salida y diagnosticos del runner. No registra la ronda ni certifica.
-  nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH [--base SHA] [--head SHA]
+  nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
-  nilo code:run:reopen --id ID --agent-id ID --round N --reason HARNESS-SCOPE-FALSE-POSITIVE [--evidence PATH] [--project PATH]
     Devuelve la ronda N si la gastó un FAIL sólo de alcance que la regla de atribución no sostiene (una ronda
     de 8.0.0 que cargó lo que otra unit escribía en curso): Nilo la vuelve a medir, la anula, sube el
     presupuesto y, si el run escaló por ella, abre otra ronda del developer. Sin superseded ni run nuevo;
@@ -574,6 +573,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
   "quality:waive": CATEGORY_GAP,
 } });
+  "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
   .flatMap(([version, entries]) => Object.entries(entries).map(([name, use]) => [name, { version, use }])));
@@ -669,7 +669,6 @@ function parseArgs(args) {
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
     else if (arg === "--max-file-bytes") options.maxFileBytes = Number(args[++index]);
     else if (arg === "--max-rounds") options.maxRounds = Number(args[++index]);
-    else if (arg === "--round") options.round = Number(args[++index]);
     else if (arg === "--response") options.response = args[++index];
     else if (arg === "--check-results") options.checkResults = args[++index];
     else if (arg === "--diagnosis") options.diagnosis = args[++index];
@@ -1753,20 +1752,13 @@ export async function runCli(args) {
     const response = await readProjectJsonInput(options.project, options.response, "response");
     printJson(await recordDeveloperRound({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId,
-      model: options.model, response: response.value, cliInputPaths: [response.relativePath],
-      base: options.base, head: options.head }));
+      model: options.model, response: response.value, cliInputPaths: [response.relativePath] }));
     return;
   }
 
   if (command === "code:run:recover") {
     printJson(await recoverCodeRun({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId, reason: options.reason }));
-    return;
-  }
-
-  if (command === "code:run:reopen") {
-    printJson(await reopenCodeRun({ project: options.project, id: options.id, agentId: options.agentId,
-      claimId: options.claimId, reason: options.reason, round: options.round, evidence: options.evidence.at(-1) }));
     return;
   }
 
@@ -1790,7 +1782,7 @@ export async function runCli(args) {
       scopeAuthorization: options.scopeAuthorization
         ? await readProjectJson(options.project, options.scopeAuthorization, "scope-authorization")
         : null,
-      outcome: options.outcome, base: options.base, head: options.head }));
+      outcome: options.outcome }));
     return;
   }
 

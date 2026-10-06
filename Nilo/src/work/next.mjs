@@ -9,7 +9,7 @@ import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
 import { requiresAudit } from "#work/unit-states";
 import { requiredRoleStatus } from "#agents/role-requirements";
-import { CONTRACT_AMEND_EVENT, harnessFaultRounds, readCodeRun } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { executionLane } from "#execution/isolation";
@@ -302,20 +302,6 @@ function noPathToDone(item, run, claim) {
 }
 
 /**
- * Una ronda que gastó un falso positivo del arnés se devuelve antes de seguir
- * (#84): el developer recupera el presupuesto que no gastó en su candidato, y si
- * el run escaló por ella, vuelve a tener el ciclo.
- */
-function returnRoundStep(unitId, returnable) {
-  const [first] = returnable;
-  const owners = [...new Set(first.foreign.map((entry) => entry.owner))].join(", ");
-  return { do: `Devolver la ronda ${first.round}: la gastó un falso positivo de alcance del arnés`,
-    command: `nilo code:run:reopen --id ${unitId} --agent-id ID --round ${first.round} --reason ${first.reason}`,
-    why: `la ronda ${first.round} reprobó sólo por alcance, y con la regla de atribución lo que la reprobó es de ${owners || "otro dueño"}, `
-      + "que lo escribía en curso: Nilo la vuelve a medir, la anula y sube el presupuesto, sin superseded ni run nuevo" };
-}
-
-/**
  * Units de un bloque que se audita entero (8.1.0, #84) que no tienen nada que
  * hacer hasta que el bloque esté completo: entregadas mientras otra sigue
  * trabajando, o aprobadas con el bloque mientras otra (una añadida después)
@@ -420,7 +406,6 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
 }
 
 function unitStep(item, roles, run, claim, mountDeficits = [], expired = null, context = {}) {
-  if (run && context.returnable?.length) return returnRoundStep(item.id, context.returnable);
   if (context.block) {
     const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative });
     if (step) return step;
@@ -819,7 +804,7 @@ async function humanGateHolds(root, items, initiativeOf) {
  */
 const BLOCKER_GUIDES = Object.freeze({ "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
-  [/^nilo (?:code:run:debug|code:run:reopen)\b/, "debugging"],
+  [/^nilo code:run:debug\b/, "debugging"],
   [/^nilo (?:code:run:audit|code:block:audit|code:block:show|quality:plan|quality:run)\b/, "certification"],
   [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
@@ -970,7 +955,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         : unitStep(target, roles, run, claim, mountDeficits,
           claim ? null : await lastExpiredClaim(root, target.id), { lane: executionLane(await readHarnessConfig(root), target),
             amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
-            returnable: run ? await harnessFaultRounds(root, run) : [],
             block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);

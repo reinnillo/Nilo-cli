@@ -18,9 +18,5 @@
   enmienda antes si la causa es del contrato.
 - El debugger sigue sujeto al alcance de la unit salvo una autorización explícita del orquestador
   (`--scope-authorization`).
-- Una ronda que gastó un fallo del arnés se devuelve, sin superseded ni run nuevo:
-  `nilo code:run:reopen --id UNIT --agent-id AGENT_ID --round N --reason HARNESS-SCOPE-FALSE-POSITIVE`
-  (`--evidence PATH` adjunta la del auditor). Vale para una ronda que reprobó sólo por alcance y que la regla de
-  atribución deja dentro: típicamente una de 8.0.0 a la que se cargó lo que otra unit escribía en curso. Nilo la
-  vuelve a medir y, si la regla sostiene el FAIL, la rechaza. La ronda queda anulada y el presupuesto sube en una.
-  Si el run escaló por ella, el developer recibe otra ronda. `next` la propone cuando la hay.
+- Lo que cambió la unit es lo que cubre su reserva (su write-set y sus extensiones), frente a la base de su
+  candidato: lo que otra unit escribe en el mismo árbol no entra en su entrega.

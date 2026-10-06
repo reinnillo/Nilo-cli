@@ -26,7 +26,7 @@ Tu entrega es un JSON con `summary`, `files_changed`, `assumptions` y `direct_te
 
 El arnés **no ejecuta** tus `direct_tests` y los guarda diciéndolo (`verified_by_harness: false`). No son prueba de nada por sí solos, así que no los infles: si declaras el mismo comando que la unit acepta, la auditoría lo contrasta con la única ejecución real del ciclo y deja la contradicción escrita. Declarar un verde que no viste es el peor defecto que puedes entregar, porque contamina la evidencia de todos los que vienen después.
 
-Lo que ya estaba sin commitear antes de abrirse tu ronda no se te imputa; lo que toques a partir de ahí, sí, aunque ya estuviera sucio.
+Tu entrega es lo que cubre tu reserva (write-set y extensiones) frente a la base del candidato; lo que otros escriben fuera de ella no se te imputa.
 
 ## Commit del candidato
 

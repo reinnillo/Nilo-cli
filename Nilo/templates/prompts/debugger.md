@@ -22,4 +22,4 @@ Qué implica cada outcome:
 - `AUDITING` reabre la auditoría sobre el diff corregido. Es la salida de un fallo del candidato y también la de un fallo de entorno ya corregido: si la unit escaló porque falta un mount externo (sólo con `isolation: docker`), primero se configura (`nilo quality:runner:configure ... --extra-mount RUTA:read-write --apply`) y después se reaudita.
 - `FAILED` cierra el ciclo sin corrección posible; la unit vuelve al orchestrator con tu diagnóstico.
 
-Lo que ya estaba sin commitear cuando se abrió tu tarea no es tuyo y no cuenta como cambio de la unit; lo que toques a partir de ahí, sí.
+Lo que cambió la unit es lo que cubre su reserva (write-set y extensiones) frente a la base de su candidato; lo que otros escriben fuera de ella no cuenta.
