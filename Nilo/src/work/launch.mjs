@@ -1,0 +1,56 @@
+import { readJson } from "#core/json";
+import { harnessPaths } from "#core/paths";
+import { unitFile } from "#work/unit-ref";
+import { unitPosition } from "#work/unit-placement";
+import { liveReservations, reservationOverlaps } from "#work/reservations";
+
+/**
+ * El lote lanzable (L4, 9.0.0): las units que el orchestrator puede delegar a
+ * la vez ahora mismo, y las que esperan con su motivo.
+ *
+ * `next` elegía una unit y daba un paso, así que con varios developers el
+ * orchestrator lanzaba de una en una o adivinaba qué podía ir en paralelo. El
+ * lote es de una initiative (la del foco de `next`) y de su fase abierta: la
+ * primera, en orden del árbol, con units sin cerrar. De ella entran las units
+ * `READY` sin claim cuyas dependencias están en `DONE`, que el Human-Gate no
+ * retiene y cuyo write-set no pisa ninguna reserva viva ni la de otra unit ya
+ * elegida. La elección es voraz en orden del árbol: dos units que se pisan
+ * nunca salen juntas, y la segunda espera a que la primera se cierre.
+ *
+ * `items` son las units del proyecto, `order` su rango en el árbol
+ * (`workTreeOrder`), `initiativeOf` su initiative, `claims` los claims vivos y
+ * `holds` las units que retiene el Human-Gate (`id → preguntas`).
+ */
+export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map() }) {
+  if (!initiative) return null;
+  const rank = (item) => order.get(item.id) ?? Infinity;
+  const own = items.filter((item) => initiativeOf.get(item.id) === initiative && item.status !== "DONE" && order.has(item.id))
+    .sort((left, right) => rank(left) - rank(right));
+  if (!own.length) return null;
+  const placements = new Map();
+  for (const item of own) placements.set(item.id, (await unitPosition(root, initiative, item.id)).placement);
+  const phase = placements.get(own[0].id)?.phase ?? null;
+  if (!phase) return null;
+
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const claimed = new Set(claims.filter((claim) => !claim.expired).map((claim) => claim.work_item_id));
+  const reservations = await liveReservations(root);
+  const units = [];
+  const waiting = [];
+  for (const item of own.filter((entry) => placements.get(entry.id)?.phase === phase && entry.status === "READY" && !claimed.has(entry.id))) {
+    const run = item.kind === "code" ? await readJson(unitFile(harnessPaths(root).codeRuns, item.id)).catch(() => null) : null;
+    // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
+    if (run && run.state !== "DEVELOPING") continue;
+    const open = (item.depends_on ?? []).filter((dependency) => byId.get(dependency)?.status !== "DONE");
+    if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open }); continue; }
+    if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }
+    const writeSet = item.write_set ?? [];
+    const reserved = reservations.find((entry) => entry.unit_id !== item.id && reservationOverlaps(entry, writeSet));
+    if (reserved) { waiting.push({ unit: item.id, reason: "reservation", with: reserved.unit_id }); continue; }
+    const sibling = units.find((entry) => reservationOverlaps({ patterns: entry.write_set }, writeSet));
+    if (sibling) { waiting.push({ unit: item.id, reason: "reservation", with: sibling.unit }); continue; }
+    units.push({ unit: item.id, role: item.assigned_role ?? null, block: placements.get(item.id).block, write_set: writeSet,
+      ...(item.kind === "code" && !run ? { prepare: `nilo code:run:start --id ${item.id}` } : {}) });
+  }
+  return { initiative, phase, units, waiting };
+}

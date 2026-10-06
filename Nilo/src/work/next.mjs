@@ -6,6 +6,7 @@ import { getWorkItem, listWorkItems } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { flashStep, openFlashes } from "#work/flash";
 import { writeDecision } from "#work/reservations";
+import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
 import { requiresAudit } from "#work/unit-states";
@@ -612,6 +613,22 @@ function delegatedClaim(step, { delegations, sessions, initiative = null }, unit
 }
 
 /**
+ * El lote lanzable con el comando de cada unit (L4, 9.0.0): el mismo que daría
+ * su paso (`delegation:add`, o el claim del subagente ya delegado), para que el
+ * orchestrator las delegue a la vez. Lo que espera va con su motivo.
+ */
+async function launchPayload(root, { agents, ...context }) {
+  const batch = await launchBatch(root, context);
+  if (!batch || (!batch.units.length && !batch.waiting.length)) return null;
+  const units = batch.units.map(({ write_set: _writeSet, ...entry }) => {
+    const step = delegatedClaim({ do: `Lanzar ${entry.unit}`, command: `nilo claim --id ${entry.unit} --owner OWNER --role ${entry.role ?? "ROLE"}`,
+      why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit);
+    return { ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}) };
+  });
+  return { initiative: batch.initiative, phase: batch.phase, units, ...(batch.waiting.length ? { waiting: batch.waiting } : {}) };
+}
+
+/**
  * Sustituye los marcadores por lo que el estado ya sabe: el claim vivo cuando
  * el comando actúa con él, y la delegación DISPATCHED del rol que lo ejecuta.
  * El `--owner` de un claim es quien va a reclamar: el de un rol delegado lo
@@ -843,6 +860,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
 
   let active = null;
   let step = null;
+  let launch = null;
   if (target) {
     const run = await readCodeRun(root, target.id).catch(() => null);
     const history = await readHistory(root, target.id);
@@ -880,6 +898,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       step = unknown.step;
     }
     step = withKnownValues(step, claim, { ...agents, initiative: targetInitiative }, target.id);
+    launch = await launchPayload(root, { initiative: targetInitiative, items, order, initiativeOf, claims, holds, agents });
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
@@ -911,6 +930,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
+    ...(launch ? { launch } : {}),
     session: contextVerdict(context),
     // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
     ...(writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId }) } }) };
