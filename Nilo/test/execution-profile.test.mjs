@@ -8,7 +8,7 @@ import { createDelegation, startAgentSession } from "#agents/agents";
 import { effectiveReasoningTier, providerRoleProfile } from "#agents/roles";
 import { getWorkItem } from "#work/work-items";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
-import { writeVerdict } from "#work/next";
+import { writeDecision } from "#work/reservations";
 import { buildRunTrace, routingAggregates } from "#execution/routing-trace";
 import { addAuthorizedWorkItem, declareAuthorizedExecutionProfile, FIXTURE_EXECUTION_PROFILE, updateAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -260,11 +260,11 @@ test("el arnes rechaza una unit sin ubicacion, con dependencia ausente o sin per
   for (const id of ["REJECT-PLACE", "REJECT-DEP", "REJECT-PROFILE"]) await assert.rejects(() => getWorkItem(data.root, id), /inexistente/);
   // (d) una escritura directa de una vista derivada no se autoriza: se deniega con la vía que cambia el plan.
   for (const path of [".Nilo/work/index.json", ".Nilo/work/snapshot.json"]) {
-    const verdict = writeVerdict(null, path);
+    const verdict = await writeDecision(data.root, path);
     assert.equal(verdict.decision, "deny", path);
     assert.match(verdict.reason, /vista derivada.*nilo work:add/);
   }
-  assert.equal(writeVerdict(null, ".Nilo/work/queue/fixture/initiative.json").decision, "allow");
+  assert.equal((await writeDecision(data.root, ".Nilo/work/queue/fixture/initiative.json")).decision, "allow");
 });
 
 test("los schemas instalados describen el perfil y el routing", async () => {

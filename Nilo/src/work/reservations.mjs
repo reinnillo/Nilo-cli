@@ -1,8 +1,14 @@
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { git } from "#core/git";
-import { readJson } from "#core/json";
-import { harnessPaths } from "#core/paths";
-import { pathMatchesPattern } from "#execution/code-unit";
+import { readJson, writeJsonAtomic } from "#core/json";
+import { exists, harnessPaths, isDerivedView } from "#core/paths";
+import { withLock } from "#core/lock";
+import { pathMatchesPattern, pathsOverlap } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
+import { listWorkItems } from "#work/work-items";
+import { flashWritable, openFlashes } from "#work/flash";
+import { isOwnerAuthorityPath } from "#governance/owner-profile";
 
 /**
  * La reserva de una unit (9.0.0): las rutas que son suyas mientras trabaja.
@@ -37,6 +43,201 @@ export async function unitReservation(root, unitId, writePaths = []) {
 
 export function reservationCovers(reservation, path) {
   return (reservation?.patterns ?? []).some((pattern) => pathMatchesPattern(path, pattern));
+}
+
+/** ¿Pisa el write-set `writeSet` alguna ruta de la reserva? */
+export function reservationOverlaps(reservation, writeSet = []) {
+  return writeSet.some((pattern) => (reservation?.patterns ?? []).some((reserved) => pathsOverlap(pattern, reserved)));
+}
+
+/**
+ * El write-set con que se mide el candidato de un run: el de su contrato y las
+ * rutas que una autorización de alcance concedió al debugger.
+ */
+export function candidateWritePaths(run) {
+  return [...new Set([...(run?.unit?.scope?.write_paths ?? []),
+    ...(run?.debug_rounds ?? []).flatMap((round) => round.scope_authorization?.paths ?? [])])];
+}
+
+async function jsonFiles(folder) {
+  if (!(await exists(folder))) return [];
+  const names = (await readdir(folder)).filter((name) => name.endsWith(".json"));
+  return (await Promise.all(names.map((name) => readJson(join(folder, name)).catch(() => null)))).filter(Boolean);
+}
+
+/** Los claims vivos de units, sin moverlos a recovery: eso es de `claims`, que lo hace bajo su lock. */
+async function liveUnitClaims(root, now = Date.now()) {
+  return (await jsonFiles(harnessPaths(root).claims)).filter((claim) => claim.work_item_id && Date.parse(claim.expires_at) > now);
+}
+
+/**
+ * Un claim escribe en la unit si es del debugger, o trae write-set y es de su
+ * rol asignado (de cualquiera salvo el auditor, si la unit no lo asigna).
+ */
+export function claimWrites(claim, item) {
+  if (claim.role === "debugger") return true;
+  if (!claim.write_set?.length) return false;
+  return item.assigned_role ? claim.role === item.assigned_role : claim.role !== "auditor";
+}
+
+const DELIVERED_STATUSES = new Set(["AWAITING_AUDIT", "AWAITING_SECURITY_RETEST"]);
+
+/** ¿Entregó la unit algo que sigue sin cerrar? Una ronda o una vuelta del debugger en su run, o espera auditoría. */
+function delivered(item, run) {
+  return DELIVERED_STATUSES.has(item.status) || (run?.rounds ?? []).some((round) => round.developer)
+    || (run?.debug_rounds ?? []).some((round) => round.diff);
+}
+
+/**
+ * Las reservas vivas (L1, 9.0.0): las de las units que no están en `DONE` y
+ * tienen un claim de escritura vivo o ya entregaron. Una reserva no acaba al
+ * soltar el claim: lo que la unit entregó sigue en el árbol hasta que se cierra,
+ * y otra unit no puede escribir encima mientras espera auditoría.
+ *
+ * Cada una lleva su titular: el claim de escritura vivo, con el `agent_id` del
+ * subagente si se ligó (`claim:bind`), o `null` si nadie la trabaja ahora.
+ */
+export async function liveReservations(root) {
+  const claims = await liveUnitClaims(root);
+  const reservations = [];
+  for (const item of await listWorkItems(root)) {
+    if (item.status === "DONE") continue;
+    const writer = claims.find((claim) => claim.work_item_id === item.id && claimWrites(claim, item)) ?? null;
+    const run = item.kind === "code" ? await readJson(unitFile(harnessPaths(root).codeRuns, item.id)).catch(() => null) : null;
+    if (!writer && !delivered(item, run)) continue;
+    const reservation = await unitReservation(root, item.id, run ? candidateWritePaths(run) : item.write_set ?? []);
+    if (!reservation.patterns.length) continue;
+    reservations.push({ ...reservation, status: item.status, forbidden_paths: run?.unit?.scope?.forbidden_paths ?? [],
+      holder: writer ? { owner: writer.owner, role: writer.role, claim_id: writer.claim_id, agent_id: writer.agent_id ?? null } : null });
+  }
+  return reservations;
+}
+
+/** Las units que el subagente `agentId` trabaja con un claim de escritura ligado a él. */
+async function agentUnits(root, agentId) {
+  if (!agentId) return [];
+  const bound = (await liveUnitClaims(root)).filter((claim) => claim.agent_id === agentId);
+  if (!bound.length) return [];
+  const items = new Map((await listWorkItems(root)).map((item) => [item.id, item]));
+  return [...new Set(bound.filter((claim) => items.has(claim.work_item_id) && claimWrites(claim, items.get(claim.work_item_id)))
+    .map((claim) => claim.work_item_id))];
+}
+
+const holderOf = (reservation) => (reservation.holder
+  ? `${reservation.holder.owner}${reservation.holder.agent_id ? ` (agente ${reservation.holder.agent_id})` : ""}, ${reservation.holder.role}`
+  : `nadie ahora: está ${reservation.status} con su entrega en el árbol`);
+
+/** Suma `path` a las extensiones de la unit, con quién y cuándo. Idempotente por ruta. */
+async function extendReservation(root, unitId, path, { agentId, claimId = null, owner = null }) {
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "reservations", async () => {
+    const file = reservationFile(root, unitId);
+    const document = await readJson(file).catch(() => null) ?? { schema_version: "1.0.0", unit_id: unitId, extensions: [] };
+    if (!document.extensions.some((entry) => entry.path === path)) {
+      document.extensions.push({ path, at: new Date().toISOString(), agent_id: agentId, owner, claim_id: claimId });
+      await mkdir(paths.reservations, { recursive: true });
+      await writeJsonAtomic(file, document);
+    }
+    return document;
+  });
+}
+
+/**
+ * El motivo de cada extensión que entra en el candidato, de la entrega que la
+ * lleva (`provided`: `[{ path, reason }]`). La entrega dice por qué tocó cada
+ * ruta fuera de su write-set y el auditor lo juzga; una extensión del candidato
+ * sin motivo rechaza la entrega sin escribir nada. Una que ya lo tiene lo
+ * conserva, y una que la entrega no lleva (devuelta a su contenido en la base)
+ * no lo necesita.
+ */
+export async function explainExtensions(root, unitId, candidatePaths, provided = [], { agentId = null } = {}) {
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "reservations", async () => {
+    const file = reservationFile(root, unitId);
+    const document = await readJson(file).catch(() => null);
+    const pending = (document?.extensions ?? []).filter((entry) => candidatePaths.includes(entry.path) && !entry.reason);
+    if (!pending.length) return document?.extensions ?? [];
+    const reasons = new Map(provided.map((entry) => [entry.path, entry.reason]));
+    const missing = pending.filter((entry) => !reasons.has(entry.path)).map((entry) => entry.path);
+    if (missing.length) {
+      throw new Error(`CODE-DELIVERY-EXTENSION-REASON-REQUIRED: la entrega toca fuera del write-set de ${unitId} sin decir por qué: `
+        + `${missing.join(", ")}; añade a la entrega extensions: [{ "path": "...", "reason": "..." }] con cada una`);
+    }
+    const at = new Date().toISOString();
+    for (const entry of pending) Object.assign(entry, { reason: reasons.get(entry.path), reason_at: at, reason_by: agentId });
+    await writeJsonAtomic(file, document);
+    return document.extensions;
+  });
+}
+
+/** Suelta la reserva de una unit: sus extensiones dejan de ser suyas. Lo usan el cierre y el abandono sin entrega (L3). */
+export async function dropReservation(root, unitId) {
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "reservations", async () => {
+    const file = reservationFile(root, unitId);
+    if (!(await exists(file))) return false;
+    await rm(file, { force: true });
+    return true;
+  });
+}
+
+/**
+ * El veredicto del gate de escritura sobre `relativePath` para el agente
+ * `agentId` (el `agent_id` del hook, que sólo existe dentro de un subagente), y,
+ * con `record`, su registro: la extensión de la reserva.
+ *
+ * El write-set es una reserva, no una jaula (L1, 9.0.0). Quien trabaja una unit
+ * escribe en su reserva y, fuera de toda reserva viva, también: la ruta se suma
+ * a la suya y el auditor la juzga con la entrega. Lo que otro tiene reservado se
+ * deniega con su dueño, y sin unit propia (el orchestrator) se escribe sólo
+ * fuera de las reservas vivas. Hasta 8.1.0 el gate no sabía quién escribía:
+ * dejaba escribir si algún claim cubría la ruta y denegaba todo lo demás, y el
+ * developer que descubría un fichero necesario quedaba parado hasta una enmienda.
+ */
+export async function writeDecision(root, relativePath, { agentId = null, record = false } = {}) {
+  if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
+  const path = String(relativePath).replaceAll("\\", "/");
+  // El perfil del propietario es su identidad: un archivo que el agente puede
+  // editar no sería autoridad, así que sólo `owner:set` lo cambia.
+  if (isOwnerAuthorityPath(path, root)) {
+    return { decision: "deny", reason: `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` };
+  }
+  // Las vistas derivadas se regeneran desde el árbol y las units: editarlas a mano no cambia el plan y sí lo desincroniza.
+  if (isDerivedView(path)) {
+    return { decision: "deny",
+      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:place o nilo work:plan:write.` };
+  }
+  // El propio estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
+  if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
+  // Un flash que se está codeando abre sus rutas: la urgencia no espera a un claim (X3, 8.0.0).
+  const flash = (await openFlashes(root)).find((entry) => flashWritable(entry, path));
+  if (flash) return { decision: "allow", reason: `dentro de las rutas del flash ${flash.id}, que se está codeando` };
+
+  const reservations = await liveReservations(root);
+  const mine = await agentUnits(root, agentId);
+  const own = mine.length === 1 ? reservations.find((entry) => entry.unit_id === mine[0]) ?? null : null;
+  if (own && reservationCovers(own, path)) {
+    if (own.forbidden_paths.some((pattern) => pathMatchesPattern(path, pattern))) {
+      return { decision: "deny", unit: own.unit_id, reason: `${path} está en forbidden_paths de ${own.unit_id}: su contrato lo prohíbe` };
+    }
+    return { decision: "allow", unit: own.unit_id, reason: `dentro de la reserva de ${own.unit_id}` };
+  }
+  const other = reservations.find((entry) => entry.unit_id !== own?.unit_id && reservationCovers(entry, path));
+  if (other) {
+    return { decision: "deny", unit: other.unit_id,
+      reason: `${path} está en la reserva de ${other.unit_id} (${holderOf(other)}): espera a que se cierre o coordina con el planner` };
+  }
+  if (!own) {
+    return { decision: "allow", reason: mine.length > 1
+      ? `${path} no está en ninguna reserva viva; ${agentId} trabaja varias units (${mine.join(", ")}) y no se extiende ninguna`
+      : `${path} no está en ninguna reserva viva: la escritura queda sin unit` };
+  }
+  if (own.forbidden_paths.some((pattern) => pathMatchesPattern(path, pattern))) {
+    return { decision: "deny", unit: own.unit_id, reason: `${path} está en forbidden_paths de ${own.unit_id}: su contrato lo prohíbe` };
+  }
+  if (record) await extendReservation(root, own.unit_id, path, { agentId, claimId: own.holder?.claim_id, owner: own.holder?.owner });
+  return { decision: "allow", unit: own.unit_id, extension: true,
+    reason: `${path} no está en ninguna reserva viva: se suma a la reserva de ${own.unit_id}; di en tu entrega por qué lo tocaste` };
 }
 
 const lines = (output) => (output ?? "").split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));

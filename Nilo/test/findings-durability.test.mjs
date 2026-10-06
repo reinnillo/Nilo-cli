@@ -249,8 +249,9 @@ test("la cardinalidad y un DIRECT-CANDIDATE ajeno dejan de bloquear al candidato
   const first = await readJson(join(root, ".Nilo", "runtime", "claims", "WORK-001.json"));
   await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-1", agentId: "dev", evidence: [] });
   await releaseClaim({ project: root, id: "WORK-001", claimId: first.claim_id, owner: "dev" });
+  // Disjunta de la primera: WORK-001 entregó y su reserva sigue viva hasta cerrarse (L1, 9.0.0).
   await addAuthorizedWorkItem({ placed: true, project: root, id: "WORK-002", goal: "Segunda unit activa en paralelo a la primera", risk: "medium",
-    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["El comportamiento queda cubierto"], tests: ["npm test"] });
+    readSet: ["lib/**"], writeSet: ["lib/**"], acceptance: ["El comportamiento queda cubierto"], tests: ["npm test"] });
   await claimWorkItem({ project: root, id: "WORK-002", owner: "dev2", role: "developer", ttlSeconds: 60 });
   await generateCurrent(root);
   git(root, ["add", "."]);

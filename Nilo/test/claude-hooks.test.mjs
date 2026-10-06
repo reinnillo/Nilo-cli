@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { NILO_RULE, syncAgentIntegration } from "#agents/hooks";
+import { claimWorkItem } from "#work/claims";
+import { getWorkItem } from "#work/work-items";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-hooks-"));
@@ -149,6 +152,40 @@ test("el gate de escritura nunca pregunta, permite lo que no es del flujo y el e
   const vacio = await run({});
   assert.equal(vacio.error, null);
   assert.equal(vacio.stdout, "");
+});
+
+// L1 (9.0.0): los dos hooks como los ejecuta Claude dentro de un subagente. El
+// PostToolUse de Bash liga a su agent_id el claim que acaba de tomar, y con eso
+// el gate le deja escribir fuera de su write-set extendiendo su reserva, y le
+// niega al orchestrator lo reservado.
+test("el hook de claim liga el claim al subagente y el gate extiende su reserva con su agent_id", async (t) => {
+  const data = await fixture("gate-reserva"); t.after(data.cleanup);
+  await syncAgentIntegration({ project: data.root, apply: true });
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-GATE", goal: "Unit cuyo developer escribe fuera de su write-set",
+    risk: "medium", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const { item } = await getWorkItem(data.root, "UNIT-GATE");
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-GATE", owner: "dev-gate", role: item.assigned_role ?? "developer", ttlSeconds: 300 });
+  const hook = (file, input) => new Promise((resolve) => {
+    const child = execFile(process.execPath, [join(data.root, ".Nilo", "hooks", file)], { cwd: data.root }, (error, stdout) => resolve({ error, stdout }));
+    child.stdin.end(JSON.stringify({ cwd: data.root, session_id: "S", ...input }));
+  });
+  const bash = { hook_event_name: "PostToolUse", tool_name: "Bash", agent_id: "ag-gate",
+    tool_input: { command: "nilo claim --id UNIT-GATE --owner dev-gate --role developer" }, tool_response: { stdout: JSON.stringify(claim), stderr: "" } };
+  assert.equal((await hook("claude-claim-hook.mjs", { ...bash, tool_input: { command: "git status" } })).error, null, "otro Bash sale sin arrancar Nilo");
+  assert.equal((await hook("claude-claim-hook.mjs", bash)).error, null);
+  assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "claims", "UNIT-GATE.json"), "utf8")).agent_id, "ag-gate");
+
+  const edita = async (path, agentId) => JSON.parse((await hook("claude-write-gate.mjs", { hook_event_name: "PreToolUse", tool_name: "Edit",
+    ...(agentId ? { agent_id: agentId } : {}), tool_input: { file_path: join(data.root, path) } })).stdout).hookSpecificOutput;
+  assert.equal((await edita("docs/guia.md", "ag-gate")).permissionDecision, "allow");
+  const extension = await edita("src/app.mjs", "ag-gate");
+  assert.equal(extension.permissionDecision, "allow");
+  assert.match(extension.permissionDecisionReason, /se suma a la reserva de UNIT-GATE/);
+  const reserva = JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "reservations", "UNIT-GATE.json"), "utf8"));
+  assert.deepEqual(reserva.extensions.map((entry) => [entry.path, entry.agent_id]), [["src/app.mjs", "ag-gate"]]);
+  const orchestrator = await edita("src/app.mjs", null);
+  assert.equal(orchestrator.permissionDecision, "deny");
+  assert.match(orchestrator.permissionDecisionReason, /^Nilo: src\/app\.mjs está en la reserva de UNIT-GATE/);
 });
 
 test("un transcript ilegible no rompe el hook: sigue reanclando sin medición", async (t) => {

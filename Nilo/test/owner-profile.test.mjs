@@ -9,7 +9,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { loadOwnerProfile, parseOwnerProfile, setOwnerProfile, showOwnerProfile } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
-import { writeVerdict } from "#work/next";
+import { writeDecision } from "#work/reservations";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -136,11 +136,10 @@ test("editar el frontmatter a mano deja OWNER-PROFILE-DRIFT y lo apaga hasta rec
 
 test("el veredicto de escritura deniega el perfil del propietario y su confirmación", async (t) => {
   const data = await fixture("veredicto"); t.after(data.cleanup);
-  const active = { unit_id: "U", claim: { claim_id: "c" }, write_set: ["**"] };
   for (const path of [".Nilo/OWNER.md", ".Nilo/runtime/owner-profile.json", join(data.home, "OWNER.md"), join(data.home, "keys", "owner.pem")]) {
-    assert.equal(writeVerdict(active, path, data.root).decision, "deny", path);
+    assert.equal((await writeDecision(data.root, path)).decision, "deny", path);
   }
-  assert.equal(writeVerdict(active, ".Nilo/runtime/claims/U.json", data.root).decision, "allow");
+  assert.equal((await writeDecision(data.root, ".Nilo/runtime/claims/U.json")).decision, "allow");
 });
 
 test("el write-gate de Claude deniega Write y Edit sobre los dos OWNER.md", async (t) => {

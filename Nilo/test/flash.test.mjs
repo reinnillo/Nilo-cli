@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
+import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, flashWritable, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
 import { getWorkItem } from "#work/work-items";
-import { nextAction, writeVerdict } from "#work/next";
+import { nextAction } from "#work/next";
+import { writeDecision } from "#work/reservations";
+import { claimWorkItem } from "#work/claims";
 import { executableStep } from "#agents/relay";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -119,11 +121,15 @@ test("el despliegue corre el comando del proyecto sin commit ni push, y no despl
 
 test("mientras se codea, el write-gate abre las rutas del flash aunque haya otro trabajo reclamado", async (t) => {
   const { root, id } = await enCodigo(t, "gate");
-  const flashes = [await showFlash({ project: root, id })];
-  const claims = [{ work_item_id: "OTRA", write_set: ["docs/**"], owner: "dev-2" }];
-  assert.equal(writeVerdict(null, "src/precio.mjs", root, { claims, flashes }).decision, "allow");
-  assert.equal(writeVerdict(null, "src/otro.mjs", root, { claims, flashes }).decision, "deny");
-  assert.equal(writeVerdict(null, "src/precio.mjs", root, { claims, flashes: [{ ...flashes[0], status: "DEPLOYED" }] }).decision, "deny",
+  await addAuthorizedWorkItem({ project: root, id: "OTRA", goal: "Trabajo normal que reserva la documentación", risk: "low",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
+  const { item } = await getWorkItem(root, "OTRA");
+  await claimWorkItem({ project: root, id: "OTRA", owner: "dev-2", role: item.assigned_role ?? "developer", ttlSeconds: 300 });
+  const flash = await writeDecision(root, "src/precio.mjs");
+  assert.equal(flash.decision, "allow");
+  assert.match(flash.reason, /flash/);
+  assert.equal((await writeDecision(root, "docs/otro.md")).decision, "deny", "lo reservado por otra unit no lo abre el flash");
+  assert.equal(flashWritable({ ...await showFlash({ project: root, id }), status: "DEPLOYED" }, "src/precio.mjs"), false,
     "desplegado, el flash ya no abre sus rutas");
 });
 

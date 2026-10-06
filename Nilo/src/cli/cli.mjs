@@ -3,6 +3,7 @@ import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { nextAction } from "#work/next";
+import { writeDecision } from "#work/reservations";
 import { TREE_LIMITS } from "#work/phase-kinds";
 import { amendWorkContract } from "#work/contract-amendment";
 import { agentMode, projectForAgent } from "#cli/agent-output";
@@ -26,7 +27,7 @@ import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
 import { startDashboard } from "#ui/dashboard";
-import { claimBlock, claimPlanningContext, claimWorkItem, heartbeatBlockClaim, heartbeatClaim, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
+import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, heartbeatBlockClaim, heartbeatClaim, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { readHistory, recordHistory } from "#work/history";
 import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-gate";
@@ -143,12 +144,12 @@ Uso:
     identidad. Solo lo aplica con --apply y el arbol limpio. Los ya publicados se informan y no se tocan.
   nilo git:identity:guard --hook pre-commit|pre-push|claude [--command TEXT] [--project PATH]
     La comprobacion que ejecutan esos hooks y el de Claude; no la invoca el agente.
-  nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH] [--compact] [--full]
+  nilo next [--project PATH] [--session-id ID] [--transcript PATH] [--context-tokens N --context-limit N] [--write-path PATH [--agent-id ID]] [--compact] [--full]
     Responde "que toca ahora": unit activa, claim, bloqueos y el comando exacto
     siguiente, calculado del estado persistido. Es la fuente de verdad del agente
     y reemplaza inferir el paso desde la documentacion. Una unit retenida por una
     pregunta del Human-Gate no se elige mientras haya otro trabajo.
-    --write-path anade el veredicto del write_set para esa ruta (allow|deny).
+    --write-path anade el veredicto del gate de escritura para esa ruta (allow|deny), sin registrar nada; sin --agent-id, el del orchestrator.
     --compact (o NILO_AGENT=1) da el estado en JSON de una linea, sin ruta absoluta
     ni textos fijos (precedencia y politica de sesion). --full devuelve el payload completo.
   nilo index [--project PATH] [--rebuild] [--max-files N] [--max-file-bytes N] [--path PATH]
@@ -383,6 +384,11 @@ Uso:
   nilo metrics:subagents [--since ISO] [--role ROLE] [--project PATH]
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
     Nilo y por tipo, desde .Nilo/runtime/metrics/subagents.jsonl. Las registra el hook SubagentStop; no limitan nada.
+  nilo write:gate --path PATH [--agent-id ID] [--project PATH]
+    Uso interno del hook PreToolUse de escritura: el veredicto sobre la ruta para el agente del hook. Quien trabaja una
+    unit escribe en su reserva y, fuera de toda reserva viva, la extiende; la reserva de otra unit se deniega con su dueno.
+  nilo claim:hook [--project PATH]
+    Uso interno del hook PostToolUse de Bash: liga a su agent_id el claim que un subagente acaba de tomar con nilo claim.
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas.
@@ -1137,6 +1143,20 @@ export async function runCli(args) {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
     process.stdout.write(JSON.stringify(await relayHook({ project: options.project, input: JSON.parse(raw || "{}") })));
+    return;
+  }
+  if (command === "write:gate") {
+    const root = await resolveProject(options.project);
+    const path = options.paths.at(-1);
+    printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, record: true }) });
+    return;
+  }
+  if (command === "claim:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    await claimHook({ project: options.project, input: JSON.parse(raw || "{}") });
+    // Sólo liga: la respuesta del hook nunca bloquea.
+    process.stdout.write("{}");
     return;
   }
   if (command === "metrics:subagent:hook") {

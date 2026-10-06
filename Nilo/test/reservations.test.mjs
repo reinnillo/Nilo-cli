@@ -4,24 +4,32 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { auditRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { claimWorkItem, releaseClaim } from "#work/claims";
-import { harnessPaths } from "#core/paths";
-import { unitFile } from "#work/unit-ref";
+import { bindClaim, claimHook, claimWorkItem, releaseClaim } from "#work/claims";
+import { liveReservations, reservationCovers, writeDecision } from "#work/reservations";
+import { roleBrief } from "#agents/briefs";
 import { candidateChanges, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { readUnitCodeRun } from "#work/candidate";
 import { CODE_UNIT, FAIL_CHECK, PASS_CHECK, UNIT, delegar, ejecuta, gitIn, proyecto } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
- * Reservas (9.0.0). L2: lo que cambió una unit es lo que cubre su reserva —su
- * write-set y sus extensiones— frente a la base de su candidato. Lo de fuera es
- * de otro, sin medirlo: ni la foto del árbol por ronda, ni los escritores en
- * curso, ni las entregas ajenas por contenido (#64, #65, #71, #84).
+ * Reservas (9.0.0).
+ *
+ * L1: el write-set es una reserva, no una jaula. Quien trabaja una unit escribe
+ * en su reserva y, fuera de toda reserva viva, la extiende; lo reservado por
+ * otra unit se deniega con su dueño. El gate sabe quién escribe por el
+ * `agent_id` del hook, ligado al claim que el subagente tomó.
+ *
+ * L2: lo que cambió una unit es lo que cubre su reserva —su write-set y sus
+ * extensiones— frente a la base de su candidato. Lo de fuera es de otro, sin
+ * medirlo: ni la foto del árbol por ronda, ni los escritores en curso, ni las
+ * entregas ajenas por contenido (#64, #65, #71, #84).
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-reservations-${process.pid}`);
 
 const HERMANA = "UNIT-HERMANA";
+const LIBRE = "UNIT-LIBRE";
 
 async function escribirRutas(root, files) {
   for (const [path, content] of Object.entries(files)) {
@@ -30,16 +38,25 @@ async function escribirRutas(root, files) {
   }
 }
 
-/** Proyecto con la unit (`src/**`) y una hermana de código (`web/**`), las dos con su run abierto y su developer. */
+function unidad(id, area, extra = {}) {
+  return { project: null, id, goal: `Unit ${id} que trabaja ${area}`, kind: "code", readSet: [`${area}/**`], writeSet: [`${area}/**`],
+    acceptance: [PASS_CHECK.check], tests: ["node --version"], assignedRole: "developer",
+    codeUnit: { ...CODE_UNIT, id, scope: { ...CODE_UNIT.scope, read_paths: [`${area}/**`], write_paths: [`${area}/**`], max_files_changed: 10, ...extra } } };
+}
+
+/**
+ * Proyecto con la unit (`src/**`) y una hermana de código (`web/**`, con
+ * `web/secreto.jsx` prohibido), las dos con su run abierto y su developer, y
+ * una tercera (`lib/**`) lista y sin reclamar.
+ */
 async function enParalelo(t, name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-reservations-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const root = await proyecto(parent, name);
-  await addAuthorizedWorkItem({ project: root, id: HERMANA, goal: "Unit hermana que entrega la web", kind: "code",
-    readSet: ["web/**"], writeSet: ["web/**"], acceptance: [PASS_CHECK.check], tests: ["node --version"], assignedRole: "developer",
-    codeUnit: { ...CODE_UNIT, id: HERMANA, scope: { ...CODE_UNIT.scope, read_paths: ["web/**"], write_paths: ["web/**"], max_files_changed: 10 } } });
+  await addAuthorizedWorkItem({ ...unidad(HERMANA, "web", { forbidden_paths: ["web/secreto.jsx"] }), project: root });
+  await addAuthorizedWorkItem({ ...unidad(LIBRE, "lib"), project: root });
   await escribirRutas(root, { "docs/existente.md": "# en la base\n" });
-  gitIn(root, ["add", "-A"]); gitIn(root, ["commit", "-m", "hermana planificada"]);
+  gitIn(root, ["add", "-A"]); gitIn(root, ["commit", "-m", "hermanas planificadas"]);
   const base = gitIn(root, ["rev-parse", "HEAD"]);
   const claims = {};
   for (const [id, owner] of [[UNIT, "dev-unit"], [HERMANA, "dev-hermana"]]) {
@@ -49,23 +66,114 @@ async function enParalelo(t, name) {
   return { root, base, claims };
 }
 
-async function entregar(root, claims, id) {
+async function entregar(root, claims, id, extensions = undefined) {
   const claim = claims[id];
   const run = await recordDeveloperRound({ project: root, id, agentId: claim.owner, claimId: claim.claim_id,
     delegationId: await delegar(root, claim.owner, "developer", id),
     response: { summary: `Entrega de ${id} con su parte del cambio`, files_changed: [], assumptions: [],
-      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+      direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }], ...(extensions ? { extensions } : {}) } });
   return run.rounds.at(-1).developer;
 }
 
-/** Extiende la reserva de `id` con `path`, como lo deja el gate de escritura (L1). */
-async function extender(root, id, path) {
-  const file = unitFile(harnessPaths(root).reservations, id);
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify({ unit_id: id, extensions: [{ path, at: new Date().toISOString(), agent_id: "agente" }] }), "utf8");
+/** Lo que hace el hook PostToolUse de Bash cuando el subagente `agentId` acaba de correr `nilo claim`. */
+function ligar(root, claim, agentId, command = `nilo claim --id ${claim.work_item_id} --owner ${claim.owner} --role developer`) {
+  return claimHook({ project: root, input: { hook_event_name: "PostToolUse", agent_id: agentId, cwd: root, tool_input: { command },
+    tool_response: { stdout: JSON.stringify({ claim_id: claim.claim_id, work_item_id: claim.work_item_id }), stderr: "" } } });
 }
 
+/** Lo que hace el hook PreToolUse de escritura: el veredicto y, si extiende, su registro. */
+const escribe = (root, path, agentId = null) => writeDecision(root, path, { agentId, record: true });
+
 const commitear = (root, paths, message) => { gitIn(root, ["add", "--", ...paths]); gitIn(root, ["commit", "-m", message]); };
+
+// L1 — la invariante de las reservas, sobre secuencias de escrituras generadas.
+
+const AGENTES = { "ag-unit": UNIT, "ag-hermana": HERMANA, "ag-suelto": null, orchestrator: null };
+const RUTAS = ["src/a.mjs", "web/b.jsx", "web/secreto.jsx", "lib/c.mjs", "docs/d.md", "docs/e.md", "README.md", "src/f.mjs"];
+
+/** Todas las parejas (agente, ruta) en un orden pseudoaleatorio fijado por `seed`. */
+function secuencia(seed) {
+  let state = seed;
+  const random = () => { state = (state * 1103515245 + 12345) % 2147483648; return state / 2147483648; };
+  const pairs = Object.keys(AGENTES).flatMap((agent) => RUTAS.map((path) => [agent, path]));
+  for (let index = pairs.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    [pairs[index], pairs[other]] = [pairs[other], pairs[index]];
+  }
+  return pairs;
+}
+
+for (const seed of [7, 2026]) {
+  test(`L1: en cualquier orden de escrituras (semilla ${seed}), ninguna ruta es escribible por dos units vivas`, async (t) => {
+    const { root, claims } = await enParalelo(t, `invariante-${seed}`);
+    await ligar(root, claims[UNIT], "ag-unit");
+    await ligar(root, claims[HERMANA], "ag-hermana");
+    const dueñoDe = async (path) => (await liveReservations(root)).filter((entry) => reservationCovers(entry, path)).map((entry) => entry.unit_id);
+    for (const [agent, path] of secuencia(seed)) {
+      const antes = await dueñoDe(path);
+      const unidadPropia = AGENTES[agent];
+      const veredicto = await escribe(root, path, agent === "orchestrator" ? null : agent);
+      const contexto = `${agent} escribe ${path} con ${antes.join(", ") || "nadie"} como dueño`;
+      if (path === "web/secreto.jsx" && unidadPropia === HERMANA) {
+        assert.equal(veredicto.decision, "deny", `${contexto}: forbidden_paths de su contrato`);
+      } else if (antes.length && antes[0] !== unidadPropia) {
+        assert.equal(veredicto.decision, "deny", contexto);
+        assert.match(veredicto.reason, new RegExp(`reserva de ${antes[0]}`), `${contexto}: el motivo nombra al dueño`);
+      } else {
+        assert.equal(veredicto.decision, "allow", contexto);
+        assert.equal(Boolean(veredicto.extension), !antes.length && Boolean(unidadPropia), `${contexto}: sólo quien trabaja una unit extiende`);
+      }
+      const despues = await dueñoDe(path);
+      assert.ok(despues.length <= 1, `${contexto}: la ruta quedó en dos reservas (${despues.join(", ")})`);
+      if (veredicto.extension) assert.deepEqual(despues, [unidadPropia], `${contexto}: la ruta pasa a su reserva`);
+    }
+    // La unit sin reclamar no reserva nada: su write-set no es de nadie todavía.
+    assert.equal((await liveReservations(root)).some((entry) => entry.unit_id === LIBRE), false);
+  });
+}
+
+test("L1: una unit entregada conserva su reserva sin claim, y ni el gate ni un claim nuevo la pisan", async (t) => {
+  const { root, claims } = await enParalelo(t, "entregada");
+  await ligar(root, claims[HERMANA], "ag-hermana");
+  assert.equal((await escribe(root, "docs/d.md", "ag-hermana")).extension, true);
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n" });
+  await entregar(root, claims, UNIT);
+  const reservas = await liveReservations(root);
+  const entregada = reservas.find((entry) => entry.unit_id === UNIT);
+  assert.equal(entregada.holder, null, "code:run:develop soltó el claim del developer");
+  assert.equal(entregada.status, "AWAITING_AUDIT");
+  const pisada = await escribe(root, "src/vista.mjs");
+  assert.equal(pisada.decision, "deny");
+  assert.match(pisada.reason, /reserva de UNIT-DONE \(nadie ahora: está AWAITING_AUDIT/);
+  // Una unit cuyo write-set pisa la reserva viva, o una extensión de otra, espera.
+  await addAuthorizedWorkItem({ ...unidad("UNIT-SOLAPA", "src"), project: root });
+  await assert.rejects(() => claimWorkItem({ project: root, id: "UNIT-SOLAPA", owner: "dev-solapa", role: "developer", ttlSeconds: 900 }),
+    /RESERVATION-CONFLICT: el write-set de UNIT-SOLAPA pisa la reserva viva de UNIT-DONE/);
+  await addAuthorizedWorkItem({ ...unidad("UNIT-DOCS", "docs"), project: root });
+  await assert.rejects(() => claimWorkItem({ project: root, id: "UNIT-DOCS", owner: "dev-docs", role: "developer", ttlSeconds: 900 }),
+    /RESERVATION-CONFLICT: el write-set de UNIT-DOCS pisa la reserva viva de UNIT-HERMANA/);
+  // El auditor no escribe: toma la unit entregada sin chocar con nada.
+  await claimWorkItem({ project: root, id: UNIT, owner: "aud-unit", role: "auditor", ttlSeconds: 900 });
+});
+
+test("L1: el hook liga el claim sólo cuando un subagente acaba de correr nilo claim, y no lo reata a otro", async (t) => {
+  const { root, claims } = await enParalelo(t, "ligue");
+  const sinLigar = { bound: [] };
+  assert.deepEqual(await ligar(root, claims[UNIT], "ag-unit", "git status"), sinLigar);
+  assert.deepEqual(await ligar(root, claims[UNIT], "ag-unit", "nilo claim:planning --planning-context X --owner p"), sinLigar);
+  assert.deepEqual(await claimHook({ project: root, input: { hook_event_name: "PostToolUse", cwd: root,
+    tool_input: { command: `nilo claim --id ${UNIT} --owner dev-unit --role developer` },
+    tool_response: { stdout: JSON.stringify({ claim_id: claims[UNIT].claim_id }) } } }), sinLigar, "sin agent_id es el orchestrator");
+  assert.deepEqual((await ligar(root, claims[UNIT], "ag-unit", `node C:/x/bin/nilo.mjs claim --id ${UNIT} --owner dev-unit --role developer`)).bound, [UNIT]);
+  assert.deepEqual((await bindClaim({ project: root, claimId: claims[UNIT].claim_id, agentId: "ag-otro" })).bound, []);
+  assert.equal((await liveReservations(root)).find((entry) => entry.unit_id === UNIT).holder.agent_id, "ag-unit");
+  // Sin ligue, el subagente escribe como el orchestrator: fuera de las reservas vivas y sin extender.
+  const suelto = await escribe(root, "docs/d.md", "ag-hermana");
+  assert.equal(suelto.decision, "allow");
+  assert.equal(suelto.extension, undefined);
+});
+
+// L2 — lo que cambió una unit es lo que cubre su reserva.
 
 // La invariante: para cada forma en que la hermana y un tercero dejan sus rutas
 // (sin commitear, commiteadas o entregadas) y cada forma en que la unit deja las
@@ -112,16 +220,22 @@ test("L2: devolver una ruta a su contenido en la base la saca del candidato, com
   assert.deepEqual((await entregar(root, claims, UNIT)).diff.changed_paths, ["src/vista.mjs"]);
 });
 
-test("L2: una extensión registrada es de la unit, y el alcance se verifica contra la reserva entera", async (t) => {
+test("L1/L2: una extensión es de la unit, el alcance se verifica contra la reserva entera y la entrega dice por qué", async (t) => {
   const { root, claims } = await enParalelo(t, "extension");
-  await extender(root, UNIT, "docs/existente.md");
+  await ligar(root, claims[UNIT], "ag-unit");
+  assert.equal((await escribe(root, "docs/existente.md", "ag-unit")).extension, true);
   await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n", "docs/existente.md": "# la unit lo necesitaba\n",
     "docs/otra.md": "# sin reservar\n" });
-  const entrega = await entregar(root, claims, UNIT);
+  await assert.rejects(() => entregar(root, claims, UNIT), /CODE-DELIVERY-EXTENSION-REASON-REQUIRED: .*docs\/existente\.md/);
+  const motivo = "La vista se documenta en la guía existente del módulo";
+  const entrega = await entregar(root, claims, UNIT, [{ path: "docs/existente.md", reason: motivo }]);
   assert.deepEqual(entrega.diff.changed_paths, ["docs/existente.md", "src/vista.mjs"]);
   assert.equal(entrega.scope_verification.ok, true, "una extensión no es una ruta fuera de alcance");
+  assert.deepEqual(entrega.extensions, [{ path: "docs/existente.md", reason: motivo }]);
+  const brief = await roleBrief({ project: root, role: "auditor", id: UNIT });
+  assert.deepEqual(brief.extensions, [{ path: "docs/existente.md", reason: motivo }], "el auditor juzga cada extensión con su motivo");
   const changes = await candidateChanges(root, UNIT);
-  assert.deepEqual(changes.extensions, ["docs/existente.md"]);
+  assert.deepEqual(changes.extensions, [{ path: "docs/existente.md", reason: motivo }]);
   assert.deepEqual(changes.candidate, [{ path: "docs/existente.md", in_scope: false }, { path: "src/vista.mjs", in_scope: true }]);
   assert.ok(changes.undelivered.some((entry) => entry.path === "docs/otra.md" && !entry.in_scope));
 });

@@ -5,10 +5,11 @@
 // escribir. Aquí se consulta en el momento del edit, que es cuando la respuesta
 // todavía evita el trabajo perdido.
 //
-// Nunca pregunta (8.0.0): `next` responde `allow` o un `deny` con el comando que
-// lo resuelve (reclamar la unit, ampliar su contrato con el planner, planificar
-// otro trabajo). Lo que no es de ninguna unit abierta, sin nadie trabajando en
-// el flujo, se permite: el propietario sigue pudiendo tocar su repositorio.
+// El write-set es una reserva, no una jaula (9.0.0): `nilo write:gate` decide con
+// el `agent_id` del subagente que escribe. Quien trabaja una unit escribe en su
+// reserva y, fuera de toda reserva viva, la extiende; lo reservado por otra unit
+// se deniega con su dueño. Sin `agent_id` escribe el orchestrator, fuera de las
+// reservas vivas. Nunca pregunta (8.0.0): `allow` o `deny` con el motivo.
 //
 // El perfil del propietario (OWNER.md y su confirmación) se deniega siempre: un
 // archivo que el agente puede editar no sería autoridad. Sólo cambia con
@@ -56,7 +57,8 @@ if (!target) { process.stdout.write(""); process.exit(0); }
 const relative = String(target).replaceAll("\\", "/")
   .replace(`${String(cwd).replaceAll("\\", "/").replace(/\/+$/, "")}/`, "");
 
-const output = await runNilo([String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--write-path", relative], cwd);
+const agent = typeof input.agent_id === "string" && input.agent_id ? ["--agent-id", input.agent_id] : [];
+const output = await runNilo([String.raw`{{NILO_CLI}}`, "write:gate", "--project", cwd, "--path", relative, ...agent], cwd);
 if (!output) {
   // Nilo no pudo responder. Callar es lo correcto: un gate roto no debe
   // convertirse en un bloqueo silencioso de todo el trabajo.
@@ -65,8 +67,8 @@ if (!output) {
 }
 
 let verdict;
-try { verdict = JSON.parse(output).write; } catch { verdict = null; }
-if (!verdict) { process.stdout.write(""); process.exit(0); }
+try { verdict = JSON.parse(output); } catch { verdict = null; }
+if (!verdict?.decision) { process.stdout.write(""); process.exit(0); }
 if (verdict.decision === "allow") { process.stdout.write(allow(verdict.reason)); process.exit(0); }
 
 // Nunca se pregunta (8.0.0): lo que no se permite se deniega con el comando que

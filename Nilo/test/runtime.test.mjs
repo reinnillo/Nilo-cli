@@ -130,7 +130,7 @@ test("claims rechazan write-sets solapados y permiten conjuntos disjuntos", asyn
   const first = await claimWorkItem({ project: root, id: "WORK-001", owner: "developer-a", role: "developer", ttlSeconds: 60 });
   await assert.rejects(
     claimWorkItem({ project: root, id: "WORK-002", owner: "developer-b", role: "developer", ttlSeconds: 60 }),
-    /Conflicto/,
+    /RESERVATION-CONFLICT: el write-set de WORK-002 pisa la reserva viva de WORK-001 \(developer-a, developer\)/,
   );
   const third = await claimWorkItem({ project: root, id: "WORK-003", owner: "developer-c", role: "developer", ttlSeconds: 60 });
   assert.ok(first.claim_id);

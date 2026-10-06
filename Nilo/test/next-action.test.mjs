@@ -5,11 +5,12 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { claimWorkItem } from "#work/claims";
+import { bindClaim, claimWorkItem } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { contextVerdict, writeVerdict } from "#work/next";
+import { contextVerdict } from "#work/next";
+import { writeDecision } from "#work/reservations";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { checkCliCommand, runCli } from "#cli/cli";
 import { qualityDoctor } from "#quality/quality-doctor";
@@ -132,45 +133,46 @@ test("un claim por vencer manda renovarlo con su identidad real", async (t) => {
   assert.match(report.next.command, new RegExp(`--claim-id ${claim.claim_id} --owner dev`));
 });
 
-// El write_set se verificaba al ejecutar y al cerrar, o sea después de escribir.
-// Consultarlo en el momento del edit es lo que evita el trabajo perdido.
-test("next responde el veredicto de write_set para una ruta concreta", async (t) => {
+// El gate de escritura (L1, 9.0.0) decide con el agente que escribe: el suyo
+// escribe en su reserva y la extiende fuera de toda reserva viva; el resto,
+// también el orchestrator, no pisa lo reservado. `next --write-path` da el mismo
+// veredicto sin registrar nada.
+test("next responde el veredicto del gate para una ruta y un agente, sin registrar la extensión", async (t) => {
   const data = await fixture("write-set"); t.after(data.cleanup);
-  await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 300 });
+  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev", role: "developer", ttlSeconds: 300 });
+  await bindClaim({ project: data.root, claimId: claim.claim_id, agentId: "ag-dev" });
 
-  const dentro = await nextAction({ project: data.root, writePath: "src/app.mjs" });
+  const dentro = await nextAction({ project: data.root, writePath: "src/app.mjs", agentId: "ag-dev" });
   assert.equal(dentro.write.decision, "allow");
   assert.equal(dentro.write.path, "src/app.mjs");
 
-  const fuera = await nextAction({ project: data.root, writePath: "otro/app.mjs" });
-  assert.equal(fuera.write.decision, "deny");
-  assert.match(fuera.write.reason, /fuera del write_set de UNIT-NEXT/);
-  assert.match(fuera.write.reason, /nilo work:amend --id UNIT-NEXT /);
+  const fuera = await nextAction({ project: data.root, writePath: "otro/app.mjs", agentId: "ag-dev" });
+  assert.equal(fuera.write.decision, "allow");
+  assert.equal(fuera.write.extension, true);
+  assert.match(fuera.write.reason, /se suma a la reserva de UNIT-NEXT/);
+  assert.equal((await nextAction({ project: data.root, writePath: "otro/app.mjs" })).write.extension, undefined,
+    "next no registra: la ruta sigue sin reservar");
+
+  const ajena = await nextAction({ project: data.root, writePath: "src/app.mjs" });
+  assert.equal(ajena.write.decision, "deny", "el orchestrator no escribe en la reserva de una unit");
+  assert.match(ajena.write.reason, /reserva de UNIT-NEXT \(dev \(agente ag-dev\), developer\)/);
 
   // Sin --write-path el payload no crece: se reinyecta en cada turno.
   assert.equal((await nextAction({ project: data.root })).write, undefined);
 });
 
 // P3 (8.0.0): cada `ask` llegaba al propietario por algo que sólo el flujo
-// puede arreglar. El gate permite o deniega, y cada denegación lleva el
-// comando con el que el agente sigue sin esperar a nadie.
-test("el veredicto de escritura nunca pregunta: permite o deniega con el comando que lo resuelve", () => {
-  const active = { unit_id: "U", claim: { claim_id: "c" }, write_set: ["src/**"] };
-  const items = [{ id: "U", status: "IN_PROGRESS", write_set: ["src/**"], assigned_role: "developer" }];
-  // Gobernar .Nilo con el write_set de una unit dejaría al propietario sin poder
-  // registrar nada del propio flujo.
-  assert.equal(writeVerdict(active, ".Nilo/runtime/claims/U.json").decision, "allow");
-  assert.equal(writeVerdict(active, ".claude/settings.json").decision, "allow");
-  assert.equal(writeVerdict(active, "src/a.mjs").decision, "allow");
-  // Sin trabajo reclamado y sin unit abierta que la cubra, la escritura no es del flujo.
-  assert.equal(writeVerdict(null, "notas/idea.md", null, { claims: [], items }).decision, "allow");
-
+// puede arreglar. El gate permite o deniega, y cada denegación dice por qué.
+test("el veredicto de escritura nunca pregunta: permite o deniega con el motivo", async (t) => {
+  const data = await fixture("write-nunca-pregunta"); t.after(data.cleanup);
+  // El estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
+  assert.equal((await writeDecision(data.root, ".Nilo/runtime/claims/U.json")).decision, "allow");
+  assert.equal((await writeDecision(data.root, ".claude/settings.json")).decision, "allow");
+  // Sin reservas vivas, la escritura no es de ninguna unit.
+  assert.equal((await writeDecision(data.root, "notas/idea.md")).decision, "allow");
   const casos = {
-    "fuera del write_set": [writeVerdict(active, "docs/otro.md"), /nilo work:amend --id U /],
-    "unit sin claim": [writeVerdict({ unit_id: "U", claim: null, write_set: ["src/**"] }, "src/app.mjs", null, { items }), /nilo claim --id U --owner AGENT_ID --role developer/],
-    "unit sin write_set": [writeVerdict({ unit_id: "U", claim: { claim_id: "c" }, write_set: [] }, "src/app.mjs"), /nilo work:amend --id U /],
-    "sin ruta": [writeVerdict(active, null), /ruta/],
-    "vista derivada": [writeVerdict(active, ".Nilo/work/index.json"), /nilo work:(add|place|plan:write)/],
+    "sin ruta": [await writeDecision(data.root, null), /ruta/],
+    "vista derivada": [await writeDecision(data.root, ".Nilo/work/index.json"), /nilo work:(add|place|plan:write)/],
   };
   for (const [caso, [verdict, remedy]] of Object.entries(casos)) {
     assert.equal(verdict.decision, "deny", caso);
@@ -367,32 +369,27 @@ test("la comprobación de parseo rechaza lo que la CLI no acepta, sin ejecutar n
     "un valor entre comillas no se confunde con flags");
 });
 
-// #80: el write-gate juzgaba sólo contra la unit que elegía next, y una edición
-// sin claim preguntaba al propietario aunque sólo el agente pudiera arreglarla.
-test("el write-gate autoriza lo que cubre cualquier claim vivo y pide el claim al agente delegado que no lo tomó", async (t) => {
+// #80: el write-gate juzgaba sólo contra la unit que elegía next. Ahora juzga
+// contra todas las reservas vivas, y una unit delegada que nadie reclamó no
+// reserva nada todavía (L1, 9.0.0).
+test("el write-gate juzga contra todas las reservas vivas, no sólo contra la unit que elige next", async (t) => {
   const data = await fixture("gate-paralelo"); t.after(data.cleanup);
   for (const [id, path] of [["UNIT-B", "lib/**"], ["UNIT-C", "web/**"]]) {
     await addAuthorizedWorkItem({ project: data.root, id, goal: `Trabajar ${id} en paralelo`, risk: "medium",
       readSet: [path], writeSet: [path], acceptance: ["ok"], tests: ["node --version"] });
   }
-  await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev-1", role: "developer", ttlSeconds: 300 });
-  await claimWorkItem({ project: data.root, id: "UNIT-B", owner: "dev-2", role: "developer", ttlSeconds: 300 });
-  // UNIT-C está delegada y su subagente escribe sin haberla reclamado.
-  const delegations = join(harnessPaths(data.root).runtime, "agents", "delegations");
-  await mkdir(delegations, { recursive: true });
-  await writeFile(join(delegations, "delegacion-c.json"), JSON.stringify({ delegation_id: "delegacion-c", work_item_id: "UNIT-C",
-    agent_id: "dev-3", to_role: "developer", status: "DISPATCHED" }), "utf8");
+  const primera = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev-1", role: "developer", ttlSeconds: 300 });
+  const segunda = await claimWorkItem({ project: data.root, id: "UNIT-B", owner: "dev-2", role: "developer", ttlSeconds: 300 });
+  await bindClaim({ project: data.root, claimId: primera.claim_id, agentId: "ag-1" });
+  await bindClaim({ project: data.root, claimId: segunda.claim_id, agentId: "ag-2" });
 
-  const gate = async (path) => (await nextAction({ project: data.root, writePath: path })).write;
-  assert.equal((await gate("src/a.mjs")).decision, "allow");
-  const segunda = await gate("lib/b.mjs");
-  assert.equal(segunda.decision, "allow", "el claim vivo de la segunda unit la autoriza aunque next elija la primera");
-  assert.match(segunda.reason, /UNIT-B.*dev-2/);
-  const sinClaim = await gate("web/c.mjs");
-  assert.equal(sinClaim.decision, "deny", "lo arregla el agente, no el propietario");
-  assert.match(sinClaim.reason, /nilo claim --id UNIT-C --owner dev-3 --role developer/);
-  assert.ok(checkCliCommand(sinClaim.reason.slice(sinClaim.reason.indexOf("nilo claim"))).ok);
-  const fuera = await gate("otro/d.mjs");
-  assert.equal(fuera.decision, "deny", "fuera de todo write-set lo resuelve el planner, no el propietario");
-  assert.match(fuera.reason, /nilo work:amend --id UNIT-NEXT .*nilo work:add/);
+  const gate = async (path, agentId = null) => (await nextAction({ project: data.root, writePath: path, agentId })).write;
+  assert.equal((await gate("src/a.mjs", "ag-1")).decision, "allow");
+  const propia = await gate("lib/b.mjs", "ag-2");
+  assert.equal(propia.decision, "allow", "la reserva viva de la segunda unit la autoriza aunque next elija la primera");
+  assert.match(propia.reason, /reserva de UNIT-B/);
+  const cruzada = await gate("lib/b.mjs", "ag-1");
+  assert.equal(cruzada.decision, "deny");
+  assert.match(cruzada.reason, /reserva de UNIT-B \(dev-2 \(agente ag-2\), developer\)/);
+  assert.equal((await gate("web/c.mjs")).decision, "allow", "UNIT-C no está reclamada: su write-set no es de nadie todavía");
 });

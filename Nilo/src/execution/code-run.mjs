@@ -8,7 +8,7 @@ import { candidate, git } from "#core/git";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase } from "#work/candidate-base";
-import { reservationCovers, reservedChanges, unitReservation } from "#work/reservations";
+import { explainExtensions, reservationCovers, reservedChanges, unitReservation } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
@@ -713,6 +713,12 @@ function cliInputPaths(paths = []) {
   return [...new Set(paths.map((path) => safeRelativePath(path, "cliInputPaths")))].sort();
 }
 
+/** Las extensiones del candidato con su motivo, que la entrega tiene que dar (L1, 9.0.0). */
+async function explainedExtensions(root, unitId, diff, provided, agentId) {
+  const extensions = await explainExtensions(root, unitId, diff.changed_paths, provided, { agentId });
+  return extensions.filter((entry) => diff.changed_paths.includes(entry.path)).map(({ path, reason }) => ({ path, reason }));
+}
+
 /** El `--stat` del candidato: lo trackeado frente a su base y lo nuevo sin trackear. */
 function candidateStat(root, base, paths) {
   if (!paths.length) return "";
@@ -846,7 +852,24 @@ function assertDeveloperResponse(response) {
     // `summary`: se redacta igual.
     assumptions: response.assumptions.map((entry) => redactSecrets(entry.trim())),
     direct_tests: directTests,
+    extensions: deliveryExtensions(response.extensions),
   };
+}
+
+/**
+ * Por qué la entrega tocó cada ruta fuera del write-set (L1, 9.0.0):
+ * `[{ path, reason }]`, opcional. Las exige `explainExtensions` para las
+ * extensiones que entran en el candidato.
+ */
+function deliveryExtensions(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error("CODE-DELIVERY-EXTENSIONS-INVALID: extensions debe ser una lista de { path, reason }");
+  return value.map((entry, index) => {
+    if (!entry || typeof entry !== "object" || !usefulText(entry.path, 1) || !usefulText(entry.reason, 12)) {
+      throw new Error(`CODE-DELIVERY-EXTENSIONS-INVALID: extensions[${index}] requiere path y reason (por qué la unit necesitaba esa ruta)`);
+    }
+    return { path: safeRelativePath(entry.path.trim().replaceAll("\\", "/"), `extensions[${index}].path`), reason: redactSecrets(entry.reason.trim()) };
+  });
 }
 
 /**
@@ -877,6 +900,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
     const { diff, verification } = await measureDelivery(root, document, document.unit.scope, inputPaths);
+    const extensions = await explainedExtensions(root, document.unit_id, diff, normalized.extensions, agentId);
     const deliveryCandidate = await developerCandidate(root, diff);
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
     const round = {
@@ -894,6 +918,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         // El alcance se aplica al candidato, no a la ronda (#65): lo que se midió y desde dónde.
         scope_base: diff.base,
         scope_paths: diff.changed_paths,
+        ...(extensions.length ? { extensions } : {}),
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
         ...runtimeTiming(response.started_at ?? openedAt, response.finished_at ?? new Date().toISOString()),
@@ -1633,6 +1658,7 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en AUDITING|FAILED; una corrección vuelve al auditor con --outcome AUDITING`);
   }
   const value = assertDiagnosis(diagnosis);
+  const provided = deliveryExtensions(diagnosis.extensions);
   const authorization = assertScopeAuthorization(scopeAuthorization);
   const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEBUGGING", "recordDebuggerRound");
@@ -1665,6 +1691,8 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];
         throw new Error(`CODE-DEBUG-SCOPE-AUTHORIZATION-REQUIRED: ${violation.path ?? violation.observed}`);
       }
+      const extensions = await explainedExtensions(root, document.unit_id, diff, provided, agentId);
+      if (extensions.length) entry.extensions = extensions;
       entry.diff = diff;
       entry.scope_base = diff.base;
       entry.scope_paths = diff.changed_paths;

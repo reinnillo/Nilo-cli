@@ -88,6 +88,9 @@ async function auditorSections(root, item, run, index, scope) {
   const sections = {
     round: run.round,
     candidate: { changed_paths: changed, stat: round?.developer?.diff?.stat ?? null },
+    // Lo que la unit escribió fuera de su write-set y por qué (L1, 9.0.0): se juzga con la entrega.
+    extensions: [...new Map([...(run.rounds ?? []).map((entry) => entry.developer), ...(run.debug_rounds ?? [])]
+      .flatMap((delivery) => delivery?.extensions ?? []).map((entry) => [entry.path, entry])).values()],
     checks: run.unit.acceptance.checks,
     acceptance_command: run.unit.acceptance.test_command,
     // Los escribió el implementador y el arnés no los ejecutó: son una

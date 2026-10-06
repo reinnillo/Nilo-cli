@@ -2,7 +2,7 @@ import { isAncestor, workingTreePaths } from "#core/git";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/candidate";
 import { candidateBase } from "#work/candidate-base";
-import { reservedChanges, unitReservation } from "#work/reservations";
+import { candidateWritePaths, reservedChanges, unitReservation } from "#work/reservations";
 import { pathMatchesPattern } from "#execution/code-unit";
 
 /**
@@ -23,15 +23,6 @@ export function deliveredPathsOf(delivery) {
 export function deliveredPaths(run) {
   return [...new Set([...(run?.inherited?.delivered_paths ?? []),
     ...[...(run?.rounds ?? []).map((round) => round.developer), ...(run?.debug_rounds ?? [])].flatMap(deliveredPathsOf)])].sort();
-}
-
-/**
- * El write-set con que se mide el candidato de un run: el de su contrato y las
- * rutas que una autorización de alcance concedió al debugger.
- */
-export function candidateWritePaths(run) {
-  return [...new Set([...(run?.unit?.scope?.write_paths ?? []),
-    ...(run?.debug_rounds ?? []).flatMap((round) => round.scope_authorization?.paths ?? [])])];
 }
 
 /**
@@ -80,7 +71,7 @@ export async function candidateChanges(root, id) {
   const paths = measured.paths.filter((path) => delivered.has(path));
   const candidate = new Set(paths);
   return { unit: id, status: item.status, run_state: run?.state ?? null, base, write_set: writeSet,
-    extensions: reservation.extensions.map((entry) => entry.path),
+    extensions: reservation.extensions.map((entry) => ({ path: entry.path, reason: entry.reason ?? null })),
     candidate: paths.map((path) => ({ path, in_scope: inScope(path) })),
     undelivered: workingTreePaths(root).filter((path) => !candidate.has(path) && !path.startsWith(".Nilo/"))
       .map((path) => ({ path, in_scope: inScope(path) })) };

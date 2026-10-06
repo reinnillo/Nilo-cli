@@ -11,7 +11,7 @@ import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
-import { pathsOverlap } from "#execution/code-unit";
+import { claimWrites, liveReservations, reservationOverlaps } from "#work/reservations";
 import { readBlock } from "#work/blocks";
 import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
 
@@ -19,10 +19,6 @@ import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
 const BLOCK_ROLES = new Set(["auditor", "debugger"]);
 
 const KNOWN_ROLES = new Set(ROLE_IDS);
-
-function writeSetsOverlap(left, right) {
-  return left.some((a) => right.some((b) => pathsOverlap(a, b)));
-}
 
 async function activeClaims(paths, at = Date.now()) {
   if (!(await exists(paths.claims))) return [];
@@ -222,11 +218,22 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
     }
   }
   const effectiveWriteSet = role === "security-adversary" || role === "skill-curator" ? [] : item.write_set;
-  const conflict = active.find((claim) => claim.work_item_id === id || writeSetsOverlap(effectiveWriteSet, claim.write_set));
+  const conflict = active.find((claim) => claim.work_item_id === id);
   // Sin el claim_id: es la credencial del titular y este mensaje lo lee quien choca con él.
   if (conflict) {
     throw new Error(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner} (${conflict.role}); `
       + `su titular debe soltarlo antes: nilo release --id ${conflict.work_item_id ?? conflict.planning_context} --claim-id UUID --owner ${conflict.owner}`);
+  }
+  // Quien va a escribir no puede pisar la reserva viva de otra unit (L1, 9.0.0):
+  // su write-set y sus extensiones, también la de una unit que ya entregó y
+  // espera auditoría sin claim. El debugger de un bloque sólo diagnostica su suite.
+  if (!blockDiagnosis && claimWrites({ role, write_set: effectiveWriteSet }, item)) {
+    const reserved = (await liveReservations(root)).find((entry) => entry.unit_id !== id && reservationOverlaps(entry, effectiveWriteSet));
+    if (reserved) {
+      throw new Error(`RESERVATION-CONFLICT: el write-set de ${id} pisa la reserva viva de ${reserved.unit_id} `
+        + `(${reserved.holder ? `${reserved.holder.owner}, ${reserved.holder.role}` : `${reserved.status}, con su entrega en el árbol`}); `
+        + `${id} espera a que ${reserved.unit_id} se cierre`);
+    }
   }
   return { item, security, writeSet: effectiveWriteSet };
 }
@@ -369,6 +376,48 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
     if (handedOff) return { ...handedOff, released: true, already: true };
     throw error;
   }
+}
+
+/**
+ * Liga los claims `claimId` (uno, o los de un bloque) al subagente `agentId`
+ * que los tomó (L1, 9.0.0). El `owner` de un claim es el nombre que le dio el
+ * orchestrator; el `agent_id` es el que Claude Code pone en los hooks de ese
+ * subagente, y es lo único que el gate de escritura recibe para saber quién
+ * escribe. Un claim ya ligado a otro agente no se reata.
+ */
+export async function bindClaim({ project = ".", claimId, agentId }) {
+  assertString(claimId, "claim-id"); assertString(agentId, "agent-id");
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+    const bound = [];
+    for (const name of (await exists(paths.claims)) ? (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json")) : []) {
+      const path = join(paths.claims, name);
+      const claim = await readJson(path).catch(() => null);
+      if (claim?.claim_id !== claimId || (claim.agent_id && claim.agent_id !== agentId)) continue;
+      if (!claim.agent_id) await writeJsonAtomic(path, { ...claim, agent_id: agentId, bound_at: new Date().toISOString() });
+      bound.push(claim.work_item_id ?? claim.planning_context);
+    }
+    return { claim_id: claimId, agent_id: agentId, bound };
+  });
+}
+
+/** `nilo claim` en una línea de Bash: el binario, la ruta a `nilo.mjs` o el comando del paquete, seguido de `claim`. */
+const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?:\s|$)/;
+
+/**
+ * El hook PostToolUse de Bash (L1, 9.0.0): cuando un subagente acaba de tomar un
+ * claim con `nilo claim`, lo liga a su `agent_id`. Lo demás pasa sin tocar nada:
+ * el orchestrator no trae `agent_id`, y un claim que falló no dejó `claim_id`.
+ */
+export async function claimHook({ project = ".", input = {} } = {}) {
+  const command = String(input.tool_input?.command ?? "");
+  if (input.hook_event_name !== "PostToolUse" || !input.agent_id || !CLAIM_COMMAND.test(command)) return { bound: [] };
+  const response = input.tool_response;
+  const output = typeof response === "string" ? response : `${response?.stdout ?? ""}`;
+  const claimId = output.match(/"claim_id"\s*:\s*"([^"]+)"/)?.[1];
+  if (!claimId) return { bound: [] };
+  return bindClaim({ project: input.cwd || project, claimId, agentId: input.agent_id });
 }
 
 export async function listClaims(project = ".") {

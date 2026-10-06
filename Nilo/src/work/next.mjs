@@ -1,17 +1,17 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson } from "#core/json";
-import { exists, harnessPaths, isDerivedView, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
-import { flashStep, flashWritable, openFlashes } from "#work/flash";
+import { flashStep, openFlashes } from "#work/flash";
+import { writeDecision } from "#work/reservations";
 import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
 import { requiresAudit } from "#work/unit-states";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
-import { pathMatchesPattern } from "#execution/code-unit";
 import { executionLane } from "#execution/isolation";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
@@ -29,7 +29,7 @@ import { blockContaining } from "#work/blocks";
 import { blockAuditState } from "#execution/block-audit";
 import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
-import { isOwnerAuthorityPath, ownerProfileBlockers } from "#governance/owner-profile";
+import { ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { readHarnessConfig } from "#install/install";
 import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
@@ -698,78 +698,6 @@ export function contextVerdict({ contextTokens, contextLimit, source = "explicit
 }
 
 /**
- * ¿Esta escritura cae dentro de lo que la unit activa autoriza?
- *
- * El write_set ya se verificaba al ejecutar y al cerrar, es decir después de
- * haber escrito. Exponerlo aquí permite que el gate del proveedor lo consulte en
- * el momento del edit, que es cuando la respuesta todavía sirve.
- *
- * Se juzga contra todos los claims vivos, no sólo contra la unit que eligió
- * `next` (#80). Y nunca se pregunta (P3, 8.0.0): cada `ask` llegaba al
- * propietario por algo que sólo el flujo puede arreglar —reclamar la unit,
- * ampliar su contrato con el planner o planificar otro trabajo—, así que el
- * veredicto es `allow` o un `deny` con el comando que lo resuelve. Lo que no es
- * de ninguna unit abierta, sin nadie trabajando en el flujo, queda fuera de él y
- * se permite.
- */
-export function writeVerdict(active, relativePath, root = null, { claims = [], delegations = [], items = [], flashes = [] } = {}) {
-  if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
-  const path = String(relativePath).replaceAll("\\", "/");
-  // El perfil del propietario es su identidad: un archivo que el agente puede
-  // editar no sería autoridad, así que sólo `owner:set` lo cambia.
-  if (isOwnerAuthorityPath(path, root)) {
-    return { decision: "deny", reason: `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` };
-  }
-  // El propio estado del harness no es producto: gobernarlo con el write_set de
-  // una unit dejaría al flujo sin poder registrar nada.
-  // Salvo las vistas derivadas: se regeneran desde el árbol y las units, así que
-  // editarlas a mano no cambia el plan y sí lo desincroniza.
-  if (isDerivedView(path)) {
-    return { decision: "deny",
-      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:place o nilo work:plan:write.` };
-  }
-  if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };
-  // Un flash que se está codeando abre sus rutas: la urgencia no espera a un claim (X3, 8.0.0).
-  const flash = flashes.find((entry) => flashWritable(entry, path));
-  if (flash) return { decision: "allow", reason: `dentro de las rutas del flash ${flash.id}, que se está codeando` };
-  const writeSetOf = (id) => items.find((item) => item.id === id)?.write_set ?? [];
-  const covers = (writeSet) => (writeSet ?? []).some((pattern) => pathMatchesPattern(path, pattern));
-  const claimed = claims.filter((claim) => claim.work_item_id && !claim.expired);
-  const owner = claimed.find((claim) => covers(claim.write_set?.length ? claim.write_set : writeSetOf(claim.work_item_id)));
-  if (owner) return { decision: "allow", reason: `dentro del write_set de ${owner.work_item_id}, reclamada por ${owner.owner}` };
-  const unclaimed = delegations.find((delegation) => delegation.status === "DISPATCHED" && delegation.work_item_id
-    && !claimed.some((claim) => claim.work_item_id === delegation.work_item_id) && covers(writeSetOf(delegation.work_item_id)));
-  if (unclaimed) {
-    return { decision: "deny", reason: `${path} es de ${unclaimed.work_item_id}, delegada a ${unclaimed.agent_id} (${unclaimed.to_role}), y nadie la ha reclamado: `
-      + `reclámala antes de escribir: nilo claim --id ${unclaimed.work_item_id} --owner ${unclaimed.agent_id} --role ${unclaimed.to_role}` };
-  }
-  const amend = (id) => `nilo work:amend --id ${id} --from PATH --reason TEXT`;
-  const outside = (id) => `Si la unit la necesita, el planner amplía su contrato con ${amend(id)}; si es otro trabajo, se planifica con nilo work:add.`;
-  if (active?.claim) {
-    const writeSet = active.write_set ?? [];
-    if (!writeSet.length) {
-      return { decision: "deny", reason: `la unit ${active.unit_id} no declara write_set, así que no autoriza ${path}: el planner lo declara con ${amend(active.unit_id)}.` };
-    }
-    if (covers(writeSet)) return { decision: "allow", reason: `dentro del write_set de ${active.unit_id}` };
-    return { decision: "deny", reason: `${path} queda fuera del write_set de ${active.unit_id} (${writeSet.join(", ")}). ${outside(active.unit_id)}` };
-  }
-  if (claimed.length) {
-    return { decision: "deny", reason: `${path} queda fuera del write_set de las units reclamadas (${claimed.map((claim) => claim.work_item_id).join(", ")}). `
-      + outside(claimed[0].work_item_id) };
-  }
-  // Nadie trabaja: una ruta de una unit abierta espera a que alguien la reclame.
-  const open = [...(active?.unit_id ? [{ id: active.unit_id, write_set: active.write_set }] : []), ...items.filter((item) => item.status !== "DONE")];
-  const pending = open.find((unit) => covers(unit.write_set?.length ? unit.write_set : writeSetOf(unit.id)));
-  if (pending) {
-    const role = items.find((item) => item.id === pending.id)?.assigned_role ?? "ROLE";
-    return { decision: "deny", reason: `${path} es de ${pending.id}, que nadie ha reclamado: reclámala antes de escribir: `
-      + `nilo claim --id ${pending.id} --owner AGENT_ID --role ${role}` };
-  }
-  return { decision: "allow", reason: `${path} no es de ninguna unit abierta y nadie trabaja en el flujo: la edición queda fuera de él` };
-}
-
-
-/**
  * Units retenidas por el Human-Gate: `id → ids de las preguntas que las
  * retienen`. Una unit lo está si una pregunta pendiente de su initiative la
  * afecta en su fase, o si depende de otra retenida: su prerequisito no avanza
@@ -865,7 +793,7 @@ export function compactNext(payload) {
   return pruneEmpty({ ...state, session: verdict });
 }
 
-export async function nextAction({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath } = {}) {
+export async function nextAction({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null } = {}) {
   const root = await resolveProject(project);
   // Quien pasa tokens explícitos los mide él; si no, la medida sale de los datos
   // reales de la sesión del proveedor (statusline o transcript).
@@ -994,5 +922,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
     session: contextVerdict(context),
-    ...(writePath === undefined ? {} : { write: { path: writePath, ...writeVerdict(active, writePath, root, { claims, delegations: agents.delegations, items, flashes }) } }) };
+    // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
+    ...(writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId }) } }) };
 }
