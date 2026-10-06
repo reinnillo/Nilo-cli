@@ -38,7 +38,7 @@ Cada fase admite un solo `kind` (`PHASE-KIND-MISMATCH`): `analisis` (architect, 
 
 Una **unit es pequeña** si cumple las cuatro: un write-set explícito, `max_files_changed` acotado, una sola entrega verificable y sus dependencias nombradas; si no, pártela.
 
-Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Con `audit: "block"` (sólo código) se audita y commitea entero.
+Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Se audita entero cuando entregan sus units de código.
 
 ## Units de código
 

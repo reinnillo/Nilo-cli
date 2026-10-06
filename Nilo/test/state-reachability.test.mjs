@@ -216,7 +216,7 @@ const COMBINACIONES = [
   ["code AWAITING_AUDIT: el PASS del auditor por history:record se rechaza", "DONE", async (root) => {
     await entregar(root); await reclamar(root, "auditor");
     await assert.rejects(ejecutar(root, `nilo history:record --id ${UNIT} --role auditor --outcome PASS --agent-id ${ACTORS.auditor}`),
-      /^Error: HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: .*nilo code:run:audit/);
+      /^Error: HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: .*nilo code:block:audit --block fixture.B-000/);
     assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT", "el rechazo no escribe nada");
   }],
   // #60: en una unit L5 mitigation-retest el PASS lleva a AWAITING_SECURITY_RETEST,

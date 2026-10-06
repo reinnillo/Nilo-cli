@@ -7,9 +7,11 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
+import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
+import { auditBlock } from "#execution/block-audit";
+import { blockOf } from "#work/blocks";
 import { createDelegation, startAgentSession } from "#agents/agents";
-import { auditRound, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { DEFAULT_BRIEF_BUDGETS, roleBrief } from "#agents/briefs";
 import { buildProjectIndex } from "#knowledge/project-index";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -63,11 +65,15 @@ async function proyecto() {
 
 async function actuar(data, role, owner) {
   const vivo = (await listClaims(data.root)).find((claim) => claim.work_item_id === UNIT);
-  if (vivo) await releaseClaim({ project: data.root, id: UNIT, claimId: vivo.claim_id, owner: vivo.owner });
-  const claim = await claimWorkItem({ project: data.root, id: UNIT, owner, role, ttlSeconds: 900 });
-  const delegation = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role, agentId: owner,
+  if (vivo?.block) await releaseBlockClaim({ project: data.root, block: vivo.block, claimId: vivo.claim_id, owner: vivo.owner });
+  else if (vivo) await releaseClaim({ project: data.root, id: UNIT, claimId: vivo.claim_id, owner: vivo.owner });
+  // El auditor de código toma el bloque de la unit y se le delega el bloque (U1, 9.0.0).
+  const block = role === "auditor" ? (await blockOf(data.root, UNIT)).ref : null;
+  const claim = block ? await claimBlock({ project: data.root, block, owner, role, ttlSeconds: 900 })
+    : await claimWorkItem({ project: data.root, id: UNIT, owner, role, ttlSeconds: 900 });
+  const delegation = await createDelegation({ project: data.root, sessionId: data.session.session_id, ...(block ? { block } : { id: UNIT }), role, agentId: owner,
     objective: `Trabajar la unit como ${role} en la prueba de briefs`, skillDecision: { mode: "none", reason: "Sin capacidades extra." } });
-  return { claimId: claim.claim_id, delegationId: delegation.delegation_id, delegation };
+  return { claimId: claim.claim_id, delegationId: delegation.delegation_id, delegation, block };
 }
 
 async function entregar(data, round) {
@@ -78,8 +84,8 @@ async function entregar(data, round) {
 }
 
 async function reprobar(data) {
-  const actor = await actuar(data, "auditor", "aud-brief");
-  return auditRound({ project: data.root, id: UNIT, agentId: "aud-brief", ...actor, checkResults: [FAIL],
+  const { block, claimId, delegationId } = await actuar(data, "auditor", "aud-brief");
+  return auditBlock({ project: data.root, block, agentId: "aud-brief", claimId, delegationId, checkResults: [{ unit: UNIT, ...FAIL }],
     runCommand: async () => ({ exit_code: 1, stdout: "", stderr: "1 prueba fallida", started_at: new Date().toISOString(),
       finished_at: new Date().toISOString(), enforcement: null }) });
 }

@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { auditRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { bindClaim, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseClaim } from "#work/claims";
+import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, releaseAgentClaims, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
+import { blockOf } from "#work/blocks";
 import { liveReservations, readExtensions, reservationCovers, writeDecision } from "#work/reservations";
 import { roleBrief } from "#agents/briefs";
 import { candidateChanges, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { readUnitCodeRun } from "#work/candidate";
-import { CODE_UNIT, FAIL_CHECK, PASS_CHECK, UNIT, delegar, ejecuta, gitIn, proyecto } from "./support/code-cycle.mjs";
+import { CODE_UNIT, FAIL_CHECK, PASS_CHECK, UNIT, auditarBloque, delegar, ejecuta, gitIn, proyecto } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
@@ -146,6 +147,8 @@ test("L1: una unit entregada conserva su reserva sin claim, y ni el gate ni un c
   const pisada = await escribe(root, "src/vista.mjs");
   assert.equal(pisada.decision, "deny");
   assert.match(pisada.reason, /reserva de UNIT-DONE \(nadie ahora: está AWAITING_AUDIT/);
+  // El auditor no escribe: toma el bloque de la unit entregada sin chocar con nada (U1, 9.0.0).
+  await claimBlock({ project: root, block: (await blockOf(root, UNIT)).ref, owner: "aud-unit", role: "auditor", ttlSeconds: 900 });
   // Una unit cuyo write-set pisa la reserva viva, o una extensión de otra, espera.
   await addAuthorizedWorkItem({ ...unidad("UNIT-SOLAPA", "src"), project: root });
   await assert.rejects(() => claimWorkItem({ project: root, id: "UNIT-SOLAPA", owner: "dev-solapa", role: "developer", ttlSeconds: 900 }),
@@ -153,8 +156,6 @@ test("L1: una unit entregada conserva su reserva sin claim, y ni el gate ni un c
   await addAuthorizedWorkItem({ ...unidad("UNIT-DOCS", "docs"), project: root });
   await assert.rejects(() => claimWorkItem({ project: root, id: "UNIT-DOCS", owner: "dev-docs", role: "developer", ttlSeconds: 900 }),
     /RESERVATION-CONFLICT: el write-set de UNIT-DOCS pisa la reserva viva de UNIT-HERMANA/);
-  // El auditor no escribe: toma la unit entregada sin chocar con nada.
-  await claimWorkItem({ project: root, id: UNIT, owner: "aud-unit", role: "auditor", ttlSeconds: 900 });
 });
 
 test("L1: el hook liga el claim sólo cuando un subagente acaba de correr nilo claim, y no lo reata a otro", async (t) => {
@@ -254,10 +255,8 @@ test("L2: devolver una ruta a su contenido en la base la saca del candidato, com
   await escribirRutas(root, { "src/base.mjs": "export const base = 2;\n", "src/vista.mjs": "export const vista = 1;\n" });
   commitear(root, ["src"], "ronda 1");
   assert.deepEqual((await entregar(root, claims, UNIT)).diff.changed_paths, ["src/base.mjs", "src/vista.mjs"]);
-  const claim = await claimWorkItem({ project: root, id: UNIT, owner: "aud-unit", role: "auditor", ttlSeconds: 900 });
-  await auditRound({ project: root, id: UNIT, agentId: "aud-unit", claimId: claim.claim_id, delegationId: await delegar(root, "aud-unit", "auditor"),
-    checkResults: [FAIL_CHECK], runCommand: ejecuta({ exitCode: 1 }) });
-  await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner: "aud-unit" });
+  // La auditoría del bloque de la unit la reprueba y suelta su claim (U1, 9.0.0).
+  await auditarBloque(root, { owner: "aud-unit", checks: [FAIL_CHECK], runCommand: ejecuta({ exitCode: 1 }) });
   claims[UNIT] = await claimWorkItem({ project: root, id: UNIT, owner: "dev-unit", role: "developer", ttlSeconds: 900 });
   await escribirRutas(root, { "src/base.mjs": "export const base = 1;\n" });
   assert.deepEqual((await entregar(root, claims, UNIT)).diff.changed_paths, ["src/vista.mjs"]);

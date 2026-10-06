@@ -112,44 +112,16 @@ export const NODE_DECLARATIONS = Object.freeze({
   block: Object.freeze({ scope: "--block-scope" }),
 });
 
-/**
- * Lo que un nivel puede declarar al nacer, con su flag y sus valores; sin
- * declararlo vale el primero. El bloque decide cómo se audita (8.1.0, #84):
- * `unit`, cada unit con su auditor, o `block`, el bloque entero con un solo
- * auditor, que lo commitea junto cuando todas sus units pasan.
- */
-export const NODE_OPTIONS = Object.freeze({
-  block: Object.freeze({ audit: Object.freeze({ flag: "--block-audit", values: Object.freeze(["unit", "block"]) }) }),
-});
+const DECLARATION_HINT = Object.freeze({ kind: PHASE_KIND_IDS.join("|"), deliverable: "TEXT", exit_criteria: "TEXT", goal: "TEXT", scope: "PATH" });
 
-/** Cómo se audita un bloque: `block` sólo si lo declara. */
-export function blockAuditMode(block) {
-  return block?.audit === "block" ? "block" : "unit";
-}
-
-const DECLARATION_HINT = Object.freeze({ kind: PHASE_KIND_IDS.join("|"), deliverable: "TEXT", exit_criteria: "TEXT", goal: "TEXT", scope: "PATH",
-  audit: NODE_OPTIONS.block.audit.values.join("|") });
-
-/** La flag de un campo que declara un nivel, obligatorio u opcional. */
+/** La flag de un campo que declara un nivel. */
 export function declarationFlagName(level, field) {
-  return NODE_DECLARATIONS[level]?.[field] ?? NODE_OPTIONS[level]?.[field]?.flag;
+  return NODE_DECLARATIONS[level]?.[field];
 }
 
 /** La flag con su valor de ejemplo: `--phase-kind analisis|diseno|…`. */
 export function declarationFlag(level, field) {
   return `${declarationFlagName(level, field)} ${DECLARATION_HINT[field]}`;
-}
-
-/** Lo que un nodo declara mal de lo opcional: `[{ field, problem }]`. Lo que no declara vale su primer valor. */
-export function optionErrors(level, node) {
-  const errors = [];
-  for (const [field, option] of Object.entries(NODE_OPTIONS[level] ?? {})) {
-    const value = node?.[field];
-    if (value !== undefined && value !== null && !option.values.includes(value)) {
-      errors.push({ field, problem: `${field} ${JSON.stringify(value)} no es un valor admitido (${declarationFlag(level, field)})` });
-    }
-  }
-  return errors;
 }
 
 /** Las rutas de un `scope` normalizadas, o el error que lo impide. */

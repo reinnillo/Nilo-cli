@@ -8,14 +8,16 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { sha256 } from "#core/json";
-import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
+import { claimBlock, claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { readHistory, recordHistory } from "#work/history";
 import {
-  DEFAULT_MAX_ROUNDS, auditRound as rawAuditRound, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
+  DEFAULT_MAX_ROUNDS, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog,
   recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun, tryAcceptance,
 } from "#execution/code-run";
 import { createFinding } from "#governance/findings";
+import { auditBlock } from "#execution/block-audit";
+import { blockOf } from "#work/blocks";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { buildRunTrace } from "#execution/routing-trace";
 import { collectMetrics } from "#runtime/metrics";
@@ -77,8 +79,28 @@ async function recordDeveloperRound(options) {
   return rawRecordDeveloperRound({ ...options, ...await actorBinding(options.project, options.id, options.agentId, "developer") });
 }
 
+/**
+ * La auditoría de la unit es la de su bloque (U1, 9.0.0), con la identidad que
+ * trae la prueba: los checks llevan la unit que juzgan. Devuelve el run de la unit.
+ */
+async function rawAuditRound({ project, id, checkResults, ...options }) {
+  const block = await blockOf(project, id);
+  await auditBlock({ ...options, project, block: block.ref,
+    checkResults: Array.isArray(checkResults) ? checkResults.map((entry) => ({ unit: id, ...entry })) : checkResults });
+  return readCodeRun(project, id);
+}
+
+/** La identidad del auditor de la unit: su claim es el del bloque, que `code:block:audit` suelta con un FAIL. */
+async function auditorBinding(project, id, agentId) {
+  const binding = await actorBinding(project, id, agentId, "auditor");
+  const claimPath = join(harnessPaths(project).claims, `${id}.json`);
+  const claim = JSON.parse(await readFile(claimPath, "utf8"));
+  if (claim.role === "auditor") await writeFile(claimPath, JSON.stringify({ ...claim, block: (await blockOf(project, id)).ref }), "utf8");
+  return binding;
+}
+
 async function auditRound(options) {
-  return rawAuditRound({ ...options, ...await actorBinding(options.project, options.id, options.agentId, "auditor") });
+  return rawAuditRound({ ...options, ...await auditorBinding(options.project, options.id, options.agentId) });
 }
 
 async function recordDebuggerRound(options) {
@@ -145,8 +167,10 @@ test("history:record conserva la ventana de auditoría para code low/medium", as
     runId: "generic-history-delivery", agentId: "developer-1", evidence: ["quality PASS"] });
   assert.equal((await getWorkItem(data.root, unidad().id)).item.status, "AWAITING_AUDIT");
   await releaseClaim({ project: data.root, id: unidad().id, claimId: developer.claim_id, owner: "developer-1" });
-  const auditor = await claimWorkItem({ project: data.root, id: unidad().id, owner: "auditor-1", role: "auditor", ttlSeconds: 60 });
+  // El auditor de código toma el bloque de la unit (U1, 9.0.0).
+  const auditor = await claimBlock({ project: data.root, block: (await blockOf(data.root, unidad().id)).ref, owner: "auditor-1", role: "auditor", ttlSeconds: 60 });
   assert.equal(auditor.role, "auditor");
+  assert.deepEqual(auditor.work_item_ids, [unidad().id]);
 });
 
 async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runId } = {}) {
@@ -157,6 +181,8 @@ async function startPersistedCodeRun({ project, unit = unidad(), maxRounds, runI
     await addAuthorizedWorkItem({
       project,
       id: unit.id,
+      // Su propio bloque: el de la fixture se audita cuando entrega también su unit (U1, 9.0.0).
+      initiativeId: "fixture", phase: "P-000", session: "S-000", blockTitle: `Bloque de ${unit.id}`,
       goal: "Desarrollar la unit de código persistida para el test",
       kind: "code",
       codeUnit: unit,
@@ -432,13 +458,13 @@ test("cada ronda exige claim y delegacion DISPATCHED del actor y rol exactos ant
   const audit = { project: data.root, id: inicial.unit_id, agentId: "aud-bound", checkResults: [aprobado()], runCommand: ejecutorFalso() };
   await assert.rejects(() => rawAuditRound(audit), /CODE-RUN-ACTOR-BINDING-REQUIRED/);
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "AUDITING");
-  const auditBinding = await actorBinding(data.root, inicial.unit_id, "aud-bound", "auditor");
+  const auditBinding = await auditorBinding(data.root, inicial.unit_id, "aud-bound");
   await assert.rejects(() => rawAuditRound({ ...audit, ...auditBinding, claimId: "claim-ajeno" }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
   const developerBinding = await actorBinding(data.root, inicial.unit_id, "dev-bound", "developer");
   await assert.rejects(() => rawAuditRound({ ...audit, ...developerBinding, delegationId: auditBinding.delegationId }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
-  const otherAuditorBinding = await actorBinding(data.root, inicial.unit_id, "aud-other", "auditor");
+  const otherAuditorBinding = await auditorBinding(data.root, inicial.unit_id, "aud-other");
   await assert.rejects(() => rawAuditRound({ ...audit, ...otherAuditorBinding }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
-  const restoredAuditBinding = await actorBinding(data.root, inicial.unit_id, "aud-bound", "auditor");
+  const restoredAuditBinding = await auditorBinding(data.root, inicial.unit_id, "aud-bound");
   await rawAuditRound({ ...audit, ...restoredAuditBinding });
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).state, "COMPLETED");
 
@@ -487,8 +513,9 @@ test("una violacion de alcance falla sin llegar a ejecutar el comando de aceptac
   assert.equal(tras.state, "AUDITING", "una infraccion va igualmente a auditoria, como fallo");
   assert.equal(tras.rounds[0].developer.scope_verification.ok, false);
 
+  // El bloque valida los checks de todas sus units antes de juzgar ninguna (U1, 9.0.0): el auditor los trae aunque el alcance ya repruebe.
   const ejecutor = ejecutorFalso();
-  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutor });
+  const fallado = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: ejecutor });
   assert.equal(ejecutor.calls.length, 0, "gastar la suite sobre un diff fuera de contrato mide otra cosa");
   const auditoria = fallado.rounds[0].audit;
   assert.equal(auditoria.result, "FAIL");
@@ -661,7 +688,6 @@ test("una escritura en el workspace de sólo lectura bloquea por infraestructura
   assert.equal(blocked.round, 1);
   assert.equal(blocked.rounds[0].audit.classification.class, "INFRASTRUCTURE");
   assert.equal(blocked.escalation.recovery.commands[0], `nilo quality:runner:configure --image ${IMAGEN} --scratch node_modules/.vite-temp --apply`);
-  await releaseClaim({ project: data.root, id: initial.unit_id, claimId: "claim-auditor", owner: "aud-1" });
   const paso = (await nextAction({ project: data.root })).next;
   assert.equal(paso.command, blocked.escalation.recovery.commands[0]);
 });
@@ -1035,7 +1061,7 @@ test("auditoría y debugger usan claims independientes de sus roles", async (t) 
   assert.equal(tras_dev.state, "AUDITING");
 
   // Auditoría exige su claim independiente de auditor.
-  const audBinding = await actorBinding(data.root, unitId, "aud-1", "auditor");
+  const audBinding = await auditorBinding(data.root, unitId, "aud-1");
   const tras_audit = await rawAuditRound({
     project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "1 test fallido" }),
@@ -1054,7 +1080,7 @@ test("auditoría y debugger usan claims independientes de sus roles", async (t) 
   assert.equal(tras_dev2.state, "AUDITING");
 
   // Una falla de infraestructura bloquea la unit y escala al debugger.
-  const audBinding2 = await actorBinding(data.root, unitId, "aud-1", "auditor");
+  const audBinding2 = await auditorBinding(data.root, unitId, "aud-1");
   const tras_audit2 = await rawAuditRound({
     project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
     checkResults: [aprobado()], runCommand: ejecutorFalso({ exitCode: 1, stderr: "ECONNREFUSED: runner no disponible" }),
@@ -1068,9 +1094,8 @@ test("auditoría y debugger usan claims independientes de sus roles", async (t) 
   const escalado = await openDebuggingTask({ project: data.root, id: unitId });
   assert.equal(escalado.state, "DEBUGGING");
 
-  // El claim auditor ya no autoriza al debugger. Se libera y se adquiere el
-  // claim debugger por la API pública desde BLOCKED, sin editar runtime.
-  await releaseClaim({ project: data.root, id: unitId, claimId: audBinding2.claimId, owner: "aud-1" });
+  // El claim del auditor lo soltó la auditoría del bloque con el FAIL; el debugger
+  // reclama por la API pública desde BLOCKED, sin editar runtime.
   const debuggerClaim = await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 });
   const debuggerDelegation = await dispatchDelegation(data.root, unitId, "dbg-1", "debugger");
   const tras_debug = await rawRecordDebuggerRound({
@@ -1123,7 +1148,7 @@ test("code:run:audit usa el runner que el proyecto declara, no el carril de auto
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
 
   // El claim del auditor tiene que existir antes de auditar.
-  await actorBinding(data.root, documento.unit_id, "aud-1", "auditor");
+  await auditorBinding(data.root, documento.unit_id, "aud-1");
   // `requireExecutionClaim` compara el write_set del claim contra el de la unit;
   // el claim sintetizado de estas pruebas no lo lleva.
   const claimPath = join(harnessPaths(data.root).claims, `${documento.unit_id}.json`);
@@ -1170,7 +1195,6 @@ test("agotar el presupuesto deja la unit donde el debugger sí puede reclamarla"
 
   // La prueba real no es el estado escrito, sino que el rol que toca pueda
   // reclamar la unit por la API pública, sin editar el estado a mano.
-  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
   const debuggerClaim = await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 });
   assert.equal(debuggerClaim.role, "debugger");
   const abierto = await openDebuggingTask({ project: data.root, id: unitId });
@@ -1191,7 +1215,6 @@ test("con una sola ronda de presupuesto la escalación también entrega la unit"
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
   assert.equal(auditada.state, "ESCALATED");
   assert.equal((await getWorkItem(data.root, unitId)).item.status, "BLOCKED");
-  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
   assert.equal((await claimWorkItem({ project: data.root, id: unitId, owner: "dbg-1", role: "debugger", ttlSeconds: 60 })).role, "debugger");
 });
 
@@ -1211,9 +1234,10 @@ test("el developer de la entrega no puede auditarla aunque el historial perdió 
   await writeFile(historyPath, JSON.stringify({ ...history, events: history.events.filter((event) => event.role !== "developer") }), "utf8");
   assert.equal((await getWorkItem(data.root, id)).item.status, "AWAITING_AUDIT");
   // La independencia se lee del run, no del historial que perdió el evento.
-  await assert.rejects(claimWorkItem({ project: data.root, id, owner: "dev-1", role: "auditor", ttlSeconds: 900 }),
-    /^Error: AUDITOR-NOT-INDEPENDENT: Rol auditor no puede reclamar/);
-  assert.equal((await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 })).role, "auditor");
+  const block = (await blockOf(data.root, id)).ref;
+  await assert.rejects(claimBlock({ project: data.root, block, owner: "dev-1", role: "auditor", ttlSeconds: 900 }),
+    /AUDITOR-NOT-INDEPENDENT: Rol auditor no puede reclamar/);
+  assert.equal((await claimBlock({ project: data.root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 })).role, "auditor");
 });
 
 // El auditor chocaba con "Conflicto con claim activo" hasta que el developer
@@ -1234,7 +1258,7 @@ test("code:run:develop suelta el claim del developer y un release repetido sale 
   await rawRecordDeveloperRound({ project: data.root, id, agentId: "dev-1", claimId: developer.claim_id, delegationId,
     response: respuesta(["src/feature.mjs"]) });
   assert.equal((await listClaims(data.root)).some((claim) => claim.work_item_id === id), false, "no queda claim de developer");
-  const auditor = await claimWorkItem({ project: data.root, id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  const auditor = await claimBlock({ project: data.root, block: (await blockOf(data.root, id)).ref, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
   assert.equal(auditor.role, "auditor", "el auditor entra a la primera");
 
   // El release que piden los prompts anteriores a 5.11.1 sigue en verde, aunque el auditor ya reclamó.
@@ -1258,7 +1282,6 @@ test("una unit heredada en contradicción con su run se reconcilia al reclamarla
   await entregar(data.root, unitId, ["src/feature2.mjs"]);
   await auditRound({ project: data.root, id: unitId, agentId: "aud-1", model: "modelo-y",
     checkResults: [fallo()], runCommand: ejecutorFalso({ exitCode: 1, stdout: "", stderr: "1 test fallido" }) });
-  await releaseClaim({ project: data.root, id: unitId, claimId: "claim-auditor", owner: "aud-1" });
 
   // Estado tal como lo dejaba la versión anterior: run ESCALATED, unit READY.
   await updateWorkItem(data.root, unitId, { status: "READY" });
@@ -1436,27 +1459,27 @@ test("sin deuda encauzada un FAIL de ronda no exige finding", async (t) => {
 
 // La auditoría ejecuta la aceptación por el carril de la unit: en el host por
 // defecto, sin runner que aprovisionar (H1, 9.0.0).
-test("next lleva al auditor y la aceptación corre en el host, sin aprovisionar nada", async (t) => {
+test("next lleva al auditor del bloque, sin aprovisionar nada", async (t) => {
   const data = await fixture("ventana-antes-de-auditar"); t.after(data.cleanup);
   const documento = await startPersistedCodeRun({ project: data.root });
+  const block = (await blockOf(data.root, documento.unit_id)).ref;
   await entregar(data.root, documento.unit_id, ["src/feature.mjs"]);
   assert.equal((await readCodeRun(data.root, documento.unit_id)).state, "AUDITING");
-  // La ronda ya soltó el claim del developer (H1): el paso es delegar al auditor, que reclama (#61).
-  assert.match((await nextAction({ project: data.root })).next.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id CODE-UNIT-DEMO --role auditor /);
+  // La ronda ya soltó el claim del developer (H1): el paso es delegar el bloque a su auditor, que lo reclama (#61; U1, 9.0.0).
+  assert.match((await nextAction({ project: data.root })).next.command,
+    new RegExp(`^nilo delegation:add --session-id (?!SESSION)\\S+ --block ${block} --role auditor `));
 
   // Un claim de developer que sigue vivo —de una versión anterior— se anuncia
   // como traspaso.
   await actorBinding(data.root, documento.unit_id, "dev-1", "developer");
   const traspaso = await nextAction({ project: data.root });
-  assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\)/);
+  assert.match(traspaso.next.do, /Soltar el claim de dev-1 \(developer\) para que el auditor del bloque/);
   assert.match(traspaso.next.command, /^nilo release --id CODE-UNIT-DEMO --claim-id claim-developer --owner dev-1$/);
-  assert.match(traspaso.next.why, /nilo claim --id CODE-UNIT-DEMO --owner OWNER --role auditor/);
   await releaseClaim({ project: data.root, id: documento.unit_id, claimId: "claim-developer", owner: "dev-1" });
-  await claimWorkItem({ project: data.root, id: documento.unit_id, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  await claimBlock({ project: data.root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
 
   const enHost = await nextAction({ project: data.root });
-  assert.match(enHost.next.command, /^nilo code:run:audit --id CODE-UNIT-DEMO /);
-  assert.match(enHost.next.do, /la aceptación corre en el host/);
+  assert.match(enHost.next.command, new RegExp(`^nilo code:block:audit --block ${block} --agent-id aud-1 `));
   assert.doesNotMatch(JSON.stringify(enHost), /tools:ensure/);
 });
 
@@ -1583,7 +1606,7 @@ test("una violacion de alcance se clasifica por derivacion sobre el diff, sin de
   const data = await fixture("taxonomia-alcance"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs", "src/prohibido.mjs"]);
-  const tras = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", runCommand: ejecutorFalso() });
+  const tras = await auditRound({ project: data.root, id: inicial.unit_id, agentId: "aud-1", checkResults: [aprobado()], runCommand: ejecutorFalso() });
   const clase = tras.rounds[0].audit.classification;
   assert.equal(clase.class, "LOCAL_IMPLEMENTATION");
   assert.equal(clase.origin, "derived");
@@ -1727,7 +1750,6 @@ test("la clasificacion sobrevive a la escalacion y a un documento 1.1.0 se le le
 
 // R3 — la clase decide la transicion: retry, escalamiento o decision del propietario.
 // Un FAIL termina la fase del auditor: suelta su claim, como manda su prompt.
-const soltarAuditor = (data, id) => releaseClaim({ project: data.root, id, claimId: "claim-auditor", owner: "aud-1" });
 async function fallaConClase(data, id, failureClass, { round = 1 } = {}) {
   for (let ronda = 1; ronda <= round; ronda += 1) await entregar(data.root, id, [`src/feature${ronda}.mjs`]);
   return audita(data, id, { checkResults: [failureClass ? { ...fallo(), failure_class: failureClass } : fallo()] });
@@ -1772,7 +1794,6 @@ test("la infraestructura bloquea y anuncia configuracion sin consumir ronda; el 
   assert.equal(bloqueado.round, 1);
   assert.deepEqual([bloqueado.escalation.recovery.route, bloqueado.escalation.recovery.gate, bloqueado.escalation.recovery.consumes_round], ["configuration", "configuration", false]);
   assert.equal(bloqueado.transitions.at(-1).event, "audit-block");
-  await soltarAuditor(data, inicial.unit_id);
   // La configuracion se anuncia, no se impone: el debugger puede re-auditar despues.
   const paso = (await nextAction({ project: data.root })).next;
   // Sin un comando concreto que configurar, next no manda a aprovisionar: sigue el debugger, que diagnostica.
@@ -1801,7 +1822,6 @@ test("una escalacion que exige decision no se abre al debugger hasta que el rol 
   assert.equal((await readCodeRun(data.root, id)).state, "ESCALATED", "el rechazo no mueve el run");
 
   // next lo anticipa: se delega al planner, sin claim del orchestrator ni pregunta al propietario.
-  await soltarAuditor(data, id);
   let paso = (await nextAction({ project: data.root })).next;
   assert.match(paso.command, /^nilo delegation:add .*--id \S+ --role planner .*Decidir la escalación AMBIGUOUS_REQUIREMENT/);
   assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
@@ -1868,7 +1888,6 @@ test("tras una vuelta del debugger un fallo local no reabre rondas del developer
   const data = await fixture("recuperacion-debug"); t.after(data.cleanup);
   const inicial = await startPersistedCodeRun({ project: data.root });
   await fallaConClase(data, inicial.unit_id, "AMBIGUOUS_REQUIREMENT");
-  await soltarAuditor(data, inicial.unit_id);
   await decideAsRole(data.root, inicial.unit_id, "planner", "La lectura estricta: se rechazan entradas vacias.");
   await openDebuggingTask({ project: data.root, id: inicial.unit_id });
   const diagnosis = { cause: "La ambiguedad se resolvio: se rechazan entradas vacias", minimal_reproduction: "ejecutar la prueba con ruta vacia", proposed_change: "validar la entrada antes de normalizar" };
@@ -2214,7 +2233,6 @@ test("el debugger no cierra el run: COMPLETED se rechaza sin escribir y AUDITING
     const data = await fixture(`debug-sin-cierre-${clase.toLowerCase()}`); t.after(data.cleanup);
     const id = await escalacion(data);
     assert.equal((await readCodeRun(data.root, id)).escalation.recovery.class, clase);
-    await soltarAuditor(data, id);
     await openDebuggingTask({ project: data.root, id });
     await claimWorkItem({ project: data.root, id, owner: "dbg-1", role: "debugger", ttlSeconds: 900 });
     const paso = (await nextAction({ project: data.root })).next;
@@ -2252,7 +2270,6 @@ test("un REPEATED_FAILURE con un mount externo que falta antepone la configuraci
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.execution.runners.docker.extra_mounts = [];
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
-  await soltarAuditor(data, inicial.unit_id);
   await claimWorkItem({ project: data.root, id: inicial.unit_id, owner: "dbg-1", role: "debugger", ttlSeconds: 900 });
   const paso = (await nextAction({ project: data.root })).next;
   assert.match(paso.command, /^nilo quality:runner:configure .*--extra-mount \.\.\/core-data-service\/database:read-write --apply$/);
@@ -2282,14 +2299,14 @@ async function habilitarRunnerFalso(root) {
 
 /** Claim de auditor como lo deja `claim`: con el write_set de la unit, que el gate de ejecución compara. */
 async function auditorConWriteSet(root, id, agentId = "aud-1") {
-  const actor = await actorBinding(root, id, agentId, "auditor");
+  const actor = await auditorBinding(root, id, agentId);
   const claimPath = join(harnessPaths(root).claims, `${id}.json`);
   const claim = JSON.parse(await readFile(claimPath, "utf8"));
   await writeFile(claimPath, JSON.stringify({ ...claim, write_set: unidad().scope.write_paths }), "utf8");
   return actor;
 }
 
-test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni aprobación (unit-local-isolated)", async (t) => {
+test("con runner aislado, code:block:audit ejecuta la aceptación sin proposal ni aprobación (unit-local-isolated)", async (t) => {
   const data = await fixture("audit-unit-policy"); t.after(data.cleanup);
   const { runnerOptions, calls } = await habilitarRunnerFalso(data.root);
   const documento = await startPersistedCodeRun({ project: data.root });
@@ -2298,7 +2315,7 @@ test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni 
 
   // next ya no manda a planificar ni a aprobar: manda auditar.
   const paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, /^nilo code:run:audit --id CODE-UNIT-DEMO /);
+  assert.match(paso.command, /^nilo code:block:audit --block fixture\/B-000 /);
   assert.doesNotMatch(paso.command, /--proposal|--execution-approval/);
 
   const auditado = await rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
@@ -2315,7 +2332,7 @@ test("con runner aislado, code:run:audit ejecuta la aceptación sin proposal ni 
   assert.equal(ejecucion[ejecucion.indexOf("--network") + 1], "none");
 });
 
-test("con Docker activo y sin runner, code:run:audit falla con sus salidas y next no aprovisiona", async (t) => {
+test("con Docker activo y sin runner, code:block:audit falla con sus salidas y next no aprovisiona", async (t) => {
   const data = await fixture("audit-sin-runner"); t.after(data.cleanup);
   await conModo(data.root, "docker");
   const documento = await startPersistedCodeRun({ project: data.root });
@@ -2324,7 +2341,7 @@ test("con Docker activo y sin runner, code:run:audit falla con sus salidas y nex
 
   const paso = (await nextAction({ project: data.root })).next;
 
-  assert.match(paso.command, /^nilo code:run:audit --id CODE-UNIT-DEMO /, "next no manda a aprovisionar");
+  assert.match(paso.command, /^nilo code:block:audit --block fixture\/B-000 /, "next no manda a aprovisionar");
   assert.ok(!paso.owner_decision);
 
   await assert.rejects(rawAuditRound({ project: data.root, id: documento.unit_id, agentId: "aud-1", ...actor,
@@ -2368,14 +2385,14 @@ test("code:run:try corre la aceptación en el runner de la auditoría sin tocar 
 
   // Sólo el developer de la ronda: ni otro agente ni otro rol.
   await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "intruso", ...actor, runnerOptions }), /CODE-RUN-ACTOR-CLAIM-MISMATCH/);
-  const auditor = await actorBinding(data.root, id, "aud-1", "auditor");
+  const auditor = await auditorBinding(data.root, id, "aud-1");
   await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "aud-1", ...auditor, runnerOptions }), /CODE-RUN-ACTOR-/);
 });
 
 // 9.0.0: el PASS del auditor independiente es el cierre de la unit. Aunque el
-// proyecto declare validaciones de calidad, code:run:audit no lanza otra
+// proyecto declare validaciones de calidad, code:block:audit no lanza otra
 // ejecución detrás de la aceptación ni deja una firma pendiente.
-test("con runner aislado, un único code:run:audit lleva el PASS a DONE", async (t) => {
+test("con runner aislado, un único code:block:audit lleva el PASS a DONE", async (t) => {
   const data = await fixture("pass-a-done-en-el-mismo-comando"); t.after(data.cleanup);
   const { runnerOptions, calls } = await habilitarRunnerFalso(data.root);
   const configPath = join(data.root, ".Nilo", "config.json");
@@ -2387,12 +2404,14 @@ test("con runner aislado, un único code:run:audit lleva el PASS a DONE", async 
   await entregar(data.root, id, ["src/feature1.mjs"]);
   const actor = await auditorConWriteSet(data.root, id);
 
-  const auditado = await rawAuditRound({ project: data.root, id, agentId: "aud-1", ...actor, checkResults: [aprobado()], runnerOptions });
+  const bloque = await auditBlock({ project: data.root, block: (await blockOf(data.root, id)).ref, agentId: "aud-1", ...actor,
+    checkResults: [{ unit: id, ...aprobado() }], runnerOptions });
+  const auditado = await readCodeRun(data.root, id);
   assert.equal(auditado.state, "COMPLETED");
   assert.equal("certification" in auditado.rounds.at(-1).audit, false, "el PASS no deja una certificación aparte");
-  // H2 (9.0.0): la aceptación y, una vez, la validación que pide su riesgo (unit); integration y build no.
+  // H2 (9.0.0): la aceptación y, una vez por bloque, la validación que pide su riesgo (unit); integration y build no.
   assert.equal(calls.filter((args) => args[0] === "run").length, 2, "la aceptación y la suite unit del proyecto");
-  assert.deepEqual(auditado.rounds.at(-1).audit.validations.map((entry) => [entry.id, entry.exit_code]), [["unit", 0]]);
+  assert.deepEqual(bloque.suite.map((entry) => [entry.id, entry.exit_code]), [["unit", 0]]);
   assert.equal((await getWorkItem(data.root, id)).item.status, "DONE");
   assert.equal((await listClaims(data.root)).some((claim) => claim.work_item_id === id), false, "DONE suelta el claim del auditor");
 });

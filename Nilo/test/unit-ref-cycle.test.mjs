@@ -73,7 +73,8 @@ test("dos initiatives con su U-000 completan su ciclo en paralelo sin compartir 
   }
   assert.equal(await terminada(root, ALFA), true, trail.join(" → "));
   assert.equal(await terminada(root, BETA), true, trail.join(" → "));
-  assert.ok(trail.some((command) => command.includes(ALFA)) && trail.some((command) => command.includes(BETA)));
+  // next sirve a las dos: por su unit o por su bloque, que el auditor juzga entero (U1, 9.0.0).
+  assert.ok(trail.some((command) => command.includes("alfa-uno/")) && trail.some((command) => command.includes("beta-dos/")), trail.join(" → "));
 
   const runtime = [...await ficheros(join(root, ".Nilo", "runtime")), ...(await ficheros(join(root, ".Nilo", "sessions"))).map((path) => `sessions/${path}`),
     ...(await ficheros(join(root, ".Nilo", "work", "history", "events"))).map((path) => `history/${path}`)];

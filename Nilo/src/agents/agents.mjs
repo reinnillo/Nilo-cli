@@ -8,7 +8,7 @@ import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
-import { readBlock } from "#work/blocks";
+import { blockOf, readBlock } from "#work/blocks";
 import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
 import { isOpenStatus } from "#work/unit-states";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -273,6 +273,13 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (planningContext !== undefined && role !== "planner") throw new Error("planning-context sólo se delega a planner");
   const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
+  // El auditor de código juzga el bloque entero (U1, 9.0.0): un subagente con la
+  // unit sola no podría reclamarla (CLAIM-AUDIT-BY-BLOCK).
+  if (id !== undefined && role === "auditor" && item.kind === "code") {
+    const own = await blockOf(root, id);
+    throw new Error(`DELEGATION-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque; `
+      + (own ? `delega el bloque: nilo delegation:add --session-id ${sessionId} --block ${own.ref} --role auditor ...` : `ubícala antes con nilo work:place --id ${id}`));
+  }
   // La initiative de la sesión acota qué unit se delega (#79): el propietario
   // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir
   // otra por cada unit. Planificar no es trabajo sobre otra unit: la unit destino
@@ -338,7 +345,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
 }
 
 /**
- * Lo que se delega de un bloque que se audita entero (8.1.0, #84): sus units
+ * Lo que se delega de un bloque (8.1.0, #84): sus units de código
  * sin cerrar, la unión de lo que leen y escriben, y la unit que decide el
  * perfil del auditor (la de ruta `control` si la hay: el bloque se juzga con el
  * tier que pide su unit más exigente).
@@ -347,19 +354,17 @@ async function blockDelegationTarget(root, ref, role) {
   if (!["auditor", "debugger"].includes(role)) {
     throw new Error(`DELEGATION-BLOCK-ROLE: un bloque se delega a su auditor o, si la suite falló, a su debugger; ${role} se delega unit a unit (--id UNIT)`);
   }
-  const awaitsDiagnosis = (await blockAuditState(root, ref)).ready === "debug";
+  const state = await blockAuditState(root, ref);
+  const awaitsDiagnosis = state.ready === "debug";
   if (role === "debugger" && !awaitsDiagnosis) {
     throw new Error(`DELEGATION-BLOCK-ROLE: el debugger se delega sobre ${ref} sólo cuando su suite falló y espera diagnóstico`);
   }
   if (role === "auditor" && awaitsDiagnosis) throw blockAwaitsDiagnosis(ref);
   const block = await readBlock(root, ref);
-  if (block.audit !== "block") throw new Error(`BLOCK-AUDIT-NOT-DECLARED: ${block.ref} se audita por unit; delega cada unit con --id UNIT`);
+  // Lo que se delega es lo que juzga la auditoría del bloque: sus units de código sin cerrar (U1, 9.0.0).
   const items = [];
-  for (const unit of block.units) {
-    const { item } = await getWorkItem(root, unit);
-    if (item.status !== "DONE") items.push(item);
-  }
-  if (!items.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units sin cerrar`);
+  for (const { unit } of state.units) items.push((await getWorkItem(root, unit)).item);
+  if (!items.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units de código sin cerrar`);
   const union = (field) => [...new Set(items.flatMap((item) => item[field] ?? []))].sort();
   return { ...block, units: items.map((item) => item.id), read_set: union("read_set"), write_set: union("write_set"),
     representative: items.find((item) => resolveExecutionRoute(item)?.route === "control") ?? items[0] };

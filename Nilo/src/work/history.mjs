@@ -15,6 +15,7 @@ import { completeUnitDelegations } from "#agents/agents";
 import { generateCurrent } from "#work/handoff";
 import { openDirectFindings } from "#governance/findings";
 import { requiredRoleStatus } from "#agents/role-requirements";
+import { blockOf } from "#work/blocks";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -64,8 +65,10 @@ function destination(item, role, outcome, counters) {
   return outcome === "BLOCKED" ? "BLOCKED" : "AWAITING_AUDIT";
 }
 
-/** Comando del run que registra el resultado de cada rol que el run gobierna. */
-const RUN_COMMAND = Object.freeze({ developer: "code:run:develop", auditor: "code:run:audit", debugger: "code:run:debug" });
+/** Comando que registra el resultado de cada rol que el run gobierna; el auditor juzga el bloque entero (U1, 9.0.0). */
+const RUN_COMMAND = Object.freeze({ developer: (id) => `nilo code:run:develop --id ${id}`,
+  auditor: (id, block) => `nilo code:block:audit --block ${block?.ref ?? "INITIATIVE/B-000"}`,
+  debugger: (id) => `nilo code:run:debug --id ${id}` });
 
 async function unitCodeRun(root, id) {
   const run = await readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
@@ -82,13 +85,14 @@ function counterAfter(counters, role, outcome) {
  * y el claim siguiente la devolvía: el resultado quedaba en el historial y la
  * unit, en la fase anterior.
  */
-function runOwnedTransition(run, item, role, outcome, to) {
+async function runOwnedTransition(root, run, item, role, outcome, to) {
   const dictated = run ? runContradiction(run.state, item.status, to) : null;
   if (!dictated) return null;
   const command = RUN_COMMAND[role];
+  const block = role === "auditor" ? await blockOf(root, item.id) : null;
   return new Error(`RUN-OWNS-UNIT-TRANSITION: ${item.id} tiene abierto el run ${run.run_id} en ${run.state}, y mientras siga `
     + `abierto la fase de la unit la decide él. ${role} ${outcome} la llevaría de ${item.status} a ${to} y el run la devolvería `
-    + `a ${dictated}. No se escribió nada. ${command ? `Registra el resultado con nilo ${command} --id ${item.id}.` : "Consulta nilo next."}`);
+    + `a ${dictated}. No se escribió nada. ${command ? `Registra el resultado con ${command(item.id, block)}.` : "Consulta nilo next."}`);
 }
 
 /**
@@ -183,7 +187,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
       counters.escalations += 1;
     }
     const to = destination(item, role, outcome, counters);
-    const owned = outsideRun ? runOwnedTransition(await unitCodeRun(root, id), item, role, outcome, to) : null;
+    const owned = outsideRun ? await runOwnedTransition(root, await unitCodeRun(root, id), item, role, outcome, to) : null;
     if (owned) throw owned;
     if (to === "DONE") {
       const blockers = await finishBlockers(root, item, history, role);

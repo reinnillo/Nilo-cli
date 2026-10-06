@@ -33,7 +33,7 @@ function hierarchy(tree) {
     sessions: (phase.sessions ?? []).map((session) => ({
       id: session.id, title: session.title,
       blocks: (session.blocks ?? []).map((block) => ({
-        id: block.id, title: block.title, ...(block.audit === "block" ? { audit: "block" } : {}),
+        id: block.id, title: block.title,
         units: (block.units ?? []).map((entry) => entry.work_item_id) })),
     })),
   }));

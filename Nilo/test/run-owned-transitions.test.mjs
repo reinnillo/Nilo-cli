@@ -38,14 +38,14 @@ async function historyRecord(root, role, outcome) {
 const RUN_OWNS = /^RUN-OWNS-UNIT-TRANSITION: /;
 
 const FILAS = [
-  { nombre: "#68 history:record auditor PASS con el run en AUDITING", run: "AUDITING", comando: /code:run:audit/,
+  { nombre: "#68 history:record auditor PASS con el run en AUDITING", run: "AUDITING", comando: /nilo code:block:audit --block fixture.B-000/,
     rechazo: /^HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: /,
     preparar: async (root) => { await entregar(root); await reclamar(root, "auditor"); },
     escribir: async (root) => historyRecord(root, "auditor", "PASS") },
-  { nombre: "history:record auditor FAIL con el run en AUDITING", run: "AUDITING", comando: /code:run:audit/, rechazo: RUN_OWNS,
+  { nombre: "history:record auditor FAIL con el run en AUDITING", run: "AUDITING", comando: /nilo code:block:audit --block fixture.B-000/, rechazo: RUN_OWNS,
     preparar: async (root) => { await entregar(root); await reclamar(root, "auditor"); },
     escribir: async (root) => historyRecord(root, "auditor", "FAIL") },
-  { nombre: "history:record auditor BLOCKED con el run en AUDITING", run: "AUDITING", comando: /code:run:audit/, rechazo: RUN_OWNS,
+  { nombre: "history:record auditor BLOCKED con el run en AUDITING", run: "AUDITING", comando: /nilo code:block:audit --block fixture.B-000/, rechazo: RUN_OWNS,
     preparar: async (root) => { await entregar(root); await reclamar(root, "auditor"); },
     escribir: async (root) => historyRecord(root, "auditor", "BLOCKED") },
   // `code:run:start` pasa de PENDING a DEVELOPING en la misma transacción: es el primer estado abierto alcanzable.

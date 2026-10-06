@@ -9,13 +9,13 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
 // Si nadie le da al auditor el orden exacto, depende de que lo descubra. Desde 5.13.0 el orden vive en la guía
 // `certification`, que `next` nombra al llegar a la auditoría, y el prompt del auditor remite a ella. Desde 9.0.0
-// el PASS de `code:run:audit` lleva la unit a DONE: no hay recibo ni cierre aparte.
+// el PASS de `code:block:audit` lleva las units del bloque a DONE: no hay recibo ni cierre aparte (U1).
 test("la guía de auditoría da el orden completo hasta DONE, y sólo cita comandos que existen", async () => {
   const auditor = await readFile(join(root, "templates", "prompts", "auditor.md"), "utf8");
   assert.match(auditor, /nilo guide certification/, "el núcleo del auditor remite a la guía");
   const prompt = await readFile(join(root, "templates", "nilo", "guides", "certification.md"), "utf8");
-  // El orden es claim, auditoría y, si hay un finding DIRECT-CANDIDATE abierto, su resolución con evidencia nueva.
-  const order = ["claim --id", "code:run:audit", "quality:plan", "quality:run", "finding:resolve"];
+  // El orden es el claim del bloque, su estado, su auditoría y, si hay un finding DIRECT-CANDIDATE abierto, su resolución.
+  const order = ["claim --block", "code:block:show", "code:block:audit", "quality:plan", "quality:run", "finding:resolve"];
   const positions = order.map((fragment) => prompt.indexOf(`nilo ${fragment}`));
   positions.forEach((position, index) => assert.notEqual(position, -1, `falta \`nilo ${order[index]}\``));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "los pasos están fuera de orden");

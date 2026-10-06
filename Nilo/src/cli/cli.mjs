@@ -56,7 +56,7 @@ import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditBlock, blockAuditState, diagnoseBlock } from "#execution/block-audit";
-import { auditRound, developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
+import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
@@ -183,15 +183,14 @@ Uso:
     numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
     write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
     devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
-  nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--session S-000|--session-title TEXT --session-goal TEXT] [--block B-000|--block-title TEXT --block-scope PATH... [--block-audit unit|block]] [--risk LEVEL] [--read PATH] [--write PATH]
+  nilo work:add --goal TEXT --kind general|code --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--session S-000|--session-title TEXT --session-goal TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
     Ubicacion obligatoria del modelo: --initiative y, por nivel, el numero de un nodo existente (--phase P-000)
     o uno nuevo con su titulo (--phase-title TEXT). Una fase nueva declara su tipo (--phase-kind analisis|diseno|
     desarrollo|verificacion|entrega) y solo admite las units de ese tipo: rol, kind y deliverable (PHASE-KIND-MISMATCH).
     Una fase nueva declara tambien lo que produce y cuando termina; una sesion, su objetivo; un bloque, las rutas
     que cubre, y toda unit suya escribe dentro (WORK-TREE-SCOPE). Topes: ${TREE_LIMITS.units_per_block} units por bloque, ${TREE_LIMITS.blocks_per_session} bloques por sesion,
     ${TREE_LIMITS.sessions_per_phase} sesiones por fase (WORK-TREE-LIMIT). Una unit general declara --assigned-role con un rol que su fase admita.
-    Un bloque nuevo con --block-audit block se audita entero: un auditor juzga todas sus units, devuelve al developer
-    sólo la culpable y lo commitea junto (code:block:audit). Sólo agrupa units de código (WORK-TREE-BLOCK-AUDIT).
+    Todo bloque se audita entero: cuando entregan sus units de código, un auditor las juzga juntas (code:block:audit).
     Nilo numera los nodos nuevos y asigna la referencia de la
     unit (<initiative>/U-000); no hay --id. Omitir la ubicacion se rechaza con UNIT-PLACEMENT-REQUIRED. Una
     initiative nueva se nombra con un slug que dice que es (creacion-componente-btnSubmint).
@@ -214,7 +213,7 @@ Uso:
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   nilo work:list [--project PATH]
   nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND ...] [--session S-000|--session-title TEXT --session-goal TEXT]
-    [--block B-000|--block-title TEXT --block-scope PATH... [--block-audit unit|block]] --agent-id ID --claim-id UUID --delegation-id UUID --apply
+    [--block B-000|--block-title TEXT --block-scope PATH...] --agent-id ID --claim-id UUID --delegation-id UUID --apply
     Reubica una unit existente en una fase, sesion y bloque reales; conserva su numero.
   nilo work:placement [--project PATH]
     Lista las units que todavia no viven en una fase, sesion y bloque reales.
@@ -276,10 +275,10 @@ Uso:
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
     [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
     Un PASS del auditor sobre una unit kind=code se rechaza sin escribir con
-    HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: lo da code:run:audit, que ejecuta su aceptacion. Una entrega que
+    HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: lo da code:block:audit, que ejecuta su aceptacion. Una entrega que
     no exige auditoria, o el PASS del auditor, lleva la unit a DONE.
     Con el run de código de la unit abierto, un resultado que el run contradice se rechaza sin escribir
-    con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:run:audit o code:run:debug.
+    con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:block:audit o code:run:debug.
   nilo history --id ID [--project PATH]
   nilo quality:plan --id ID --base SHA [--head SHA] [--diff-project PATH] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
@@ -472,24 +471,22 @@ Uso:
     de 8.0.0 que cargó lo que otra unit escribía en curso): Nilo la vuelve a medir, la anula, sube el
     presupuesto y, si el run escaló por ella, abre otra ronda del developer. Sin superseded ni run nuevo;
     --evidence adjunta la del auditor. Si la regla sostiene el FAIL, CODE-RUN-REOPEN-NOT-APPLICABLE.
-  nilo code:run:audit --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --check-results PATH
-    La aceptacion corre sin aprobacion, por el carril de la unit: el host, o el runner Docker con
-    execution.isolation: docker.
   nilo code:run:debug:open --id ID [--project PATH]
   nilo code:run:debug --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --outcome AUDITING|FAILED [--scope-authorization PATH]
     El debugger no cierra el run: lo que corrige vuelve al auditor (AUDITING); lo que no tiene arreglo, FAILED.
   nilo code:run:log --id ID [--project PATH]
   nilo code:block:show --block INITIATIVE/B-000 [--project PATH]
-    Un bloque que se audita entero: en qué está cada unit sin cerrar (awaiting, working) y si toca
+    En qué está cada unit de código sin cerrar del bloque (awaiting, working) y si toca
     auditarlo (ready: audit) o diagnosticar la suite que falló (ready: debug, con suite_failures).
   nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] [--check-results PATH]
-    El auditor del bloque (claim --block y delegation:add --block) lo juzga entero cuando todas sus units han
-    entregado: --check-results es una lista de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}).
-    Cada unit se juzga como en code:run:audit: alcance con su write-set, sus checks y su aceptación. Un FAIL
+    La única auditoría de código. El auditor del bloque (claim --block y delegation:add --block) lo juzga entero
+    cuando todas sus units de código han entregado; una unit general no lo retiene. --check-results es una lista
+    de checks, cada uno con la unit que juzga ({"unit", "check", "status", ...}). Cada unit se juzga con su
+    write-set, sus checks y su aceptación, que corre por su carril: el host, o el runner Docker con
+    execution.isolation: docker. Un FAIL
     devuelve al developer sólo la unit culpable; las que pasan esperan en AUDITING sin gastar ronda, y la
     siguiente auditoría del bloque las vuelve a juzgar. Con todas en PASS, Nilo commitea el bloque y sus units
-    quedan en DONE; si el commit falla, no se registra nada y se repite. Un code:run:audit sobre una unit del
-    bloque se rechaza. Con todas en PASS corren una vez las validaciones del proyecto que pide el riesgo (unit;
+    quedan en DONE; si el commit falla, no se registra nada y se repite. Con todas en PASS corren una vez las validaciones del proyecto que pide el riesgo (unit;
     integration desde high). Si fallan, nada se escribe en las units: el bloque queda BLOCKED hasta el diagnostico.
     Una categoria sin validacion registrada no detiene nada: abre un seguimiento del bloque para el planner.
   nilo code:block:diagnose --block INITIATIVE/B-000 --agent-id ID --claim-id ID --delegation-id ID [--model ID] --diagnosis PATH --culprit UNIT|preexisting
@@ -561,14 +558,14 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "owner:waive": CATEGORY_GAP,
   "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
 }, "9.0.0": {
-  "execution:plan": `la aceptación (code:run:develop, code:run:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
+  "execution:plan": `la aceptación (code:run:develop, code:block:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
   "execution:approve": `no hay aprobaciones de ejecución: la aceptación y las validaciones ${UNIT_LANE}`,
   "execution:rebind": `no hay aprobaciones de ejecución que reatar: la aceptación y las validaciones ${UNIT_LANE}`,
-  "execution:run": `la aceptación (code:run:develop, code:run:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
+  "execution:run": `la aceptación (code:run:develop, code:block:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
   "quality:approve": `las validaciones del Quality Plan ${UNIT_LANE}: nilo quality:run --quality-plan PATH`,
   "test:postgres:provision": "el servicio de prueba lo levanta la prueba o el proyecto en su propio comando (p. ej. docker compose); con el runner Docker, una validación con service en harness.json lo arranca quality:run",
   "test:postgres:release": "el servicio de prueba lo levanta y lo para la prueba o el proyecto en su propio comando",
-  "audit:create": "no hay recibos: el PASS de code:run:audit (o de code:block:audit) lleva la unit a DONE; en una unit general, nilo history:record --role auditor --outcome PASS",
+  "audit:create": "no hay recibos: el PASS de code:block:audit lleva sus units a DONE; en una unit general, nilo history:record --role auditor --outcome PASS",
   "audit:verify": "no hay recibos que verificar: la trazabilidad es el commit de la unit y el registro de su auditoría (nilo code:run:show --id ID)",
   "close:prepare": "no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría",
   "close": "no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría",
@@ -577,6 +574,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
   "quality:waive": CATEGORY_GAP,
   heartbeat: "un claim no se renueva: vive mientras el subagente que lo tomo (SubagentStop lo suelta) o hasta que su fase lo entrega, y su TTL de 4 h es solo una red; uno vencido se vuelve a reclamar con nilo claim",
+  "code:run:audit": "una unit de código se audita con su bloque: nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH",
+  "--block-audit": "todo bloque se audita entero: no hay nada que declarar al crearlo",
   "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
 } });
 
@@ -627,7 +626,7 @@ function parseArgs(args) {
     else if (arg === "--phase-exit-criteria") options.phaseExitCriteria = args[++index];
     else if (arg === "--session-goal") options.sessionGoal = args[++index];
     else if (arg === "--block-scope") (options.blockScope ??= []).push(args[++index]);
-    else if (arg === "--block-audit") options.blockAudit = args[++index];
+    else if (arg === "--block-audit") throw retired("--block-audit");
     else if (arg === "--session") options.session = args[++index];
     else if (arg === "--session-title") options.sessionTitle = args[++index];
     else if (arg === "--block") options.block = args[++index];
@@ -1775,13 +1774,6 @@ export async function runCli(args) {
   if (command === "code:run:recover") {
     printJson(await recoverCodeRun({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId, reason: options.reason }));
-    return;
-  }
-
-  if (command === "code:run:audit") {
-    printJson(await auditRound({ project: options.project, id: options.id, agentId: options.agentId,
-      claimId: options.claimId, delegationId: options.delegationId,
-      model: options.model, checkResults: await readProjectJson(options.project, options.checkResults, "check-results") }));
     return;
   }
 

@@ -9,9 +9,11 @@ import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { canonicalJson } from "#core/json";
-import { claimWorkItem } from "#work/claims";
+import { claimBlock, claimWorkItem } from "#work/claims";
+import { blockOf } from "#work/blocks";
+import { auditBlock } from "#execution/block-audit";
 import { getWorkItem } from "#work/work-items";
-import { auditRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { authorizeOperation } from "#execution/execution-policy";
 import { operationFromCommand, selectExecutionRunner } from "#execution/execution";
 import { reviewCodeUnit } from "#execution/code-unit";
@@ -80,12 +82,17 @@ async function fixture(name, { risk = "medium", host = false, isolation } = {}) 
     response: { summary: "Implementado normalizar en src/feature.mjs", files_changed: ["src/feature.mjs"], assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: process.version, stderr: "" }] } });
   gitIn(root, ["add", "src/feature.mjs"]); gitIn(root, ["commit", "-m", "candidato"]);
-  const auditor = await claimWorkItem({ project: root, id: ID, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
-  return { root, parent, auditor, cleanup: () => rm(parent, { recursive: true, force: true }) };
+  // El auditor de código toma el bloque de la unit (U1, 9.0.0).
+  const block = (await blockOf(root, ID)).ref;
+  const auditor = await claimBlock({ project: root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  return { root, parent, auditor, block, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
-const auditar = async (data) => auditRound({ project: data.root, id: ID, agentId: "aud-1", claimId: data.auditor.claim_id,
-  delegationId: await delegar(data.root, "aud-1", "auditor"), checkResults: [aprobado] });
+const auditar = async (data) => {
+  await auditBlock({ project: data.root, block: data.block, agentId: "aud-1", claimId: data.auditor.claim_id,
+    delegationId: await delegar(data.root, "aud-1", "auditor"), checkResults: [{ unit: ID, ...aprobado }] });
+  return readCodeRun(data.root, ID);
+};
 
 const conModo = async (root, isolation, image = null) => {
   const configPath = join(root, ".Nilo", "config.json");
@@ -114,7 +121,7 @@ for (const risk of ["low", "medium", "high", "critical"]) {
   test(`sin Docker ni declaración, una unit ${risk} se audita en el host y llega a DONE`, async (t) => {
     const data = await fixture(`host-${risk}`, { risk }); t.after(data.cleanup);
     const payload = await nextAction({ project: data.root });
-    assert.match(payload.next.command, new RegExp(`^nilo code:run:audit --id ${ID} `));
+    assert.match(payload.next.command, new RegExp(`^nilo code:block:audit --block ${data.block} `));
     assert.match(payload.next.why, /la aceptación corre en el host: el proyecto prueba en el host/);
     assert.equal(payload.blockers.some((entry) => /RUNNER|ISOLATION|MOUNT/.test(entry.code ?? "")), false);
     assert.doesNotMatch(JSON.stringify(payload), /tools:ensure|quality:runner:configure/);
@@ -141,7 +148,7 @@ test("en el host la operación corre contenida: deny y loopback sí, red abierta
 test("con isolation: docker y sin runner, la auditoría falla con sus dos salidas y next no manda a aprovisionar", async (t) => {
   const data = await fixture("docker-caido", { isolation: "docker" }); t.after(data.cleanup);
   const payload = await nextAction({ project: data.root });
-  assert.match(payload.next.command, new RegExp(`^nilo code:run:audit --id ${ID} `));
+  assert.match(payload.next.command, new RegExp(`^nilo code:block:audit --block ${data.block} `));
   assert.match(payload.next.why, /el runner aislado ejecuta la aceptación/);
   assert.equal(payload.blockers.some((entry) => entry.code === "RUNNER-PROVISION-REQUIRED"), false);
   await assert.rejects(auditar(data), (error) => {
@@ -218,7 +225,7 @@ test("init deja el proyecto en el host, sin runner habilitado", async (t) => {
 
 test("los comandos de firma del propietario se retiraron y dicen la vía nueva", () => {
   for (const args of [["owner:sign", "--id", ID], ["owner:key:init", "--apply"], ["owner:revoke", "--grant-id", "x", "--apply"],
-    ["code:run:audit", "--id", ID, "--without-runner"]]) {
+    ["code:block:audit", "--block", "x/B-000", "--without-runner"]]) {
     const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /se retiró en 8\.0\.0/, args.join(" "));

@@ -5,7 +5,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { DEFAULT_CLAIM_TTL_SECONDS, bindClaim, claimWorkItem } from "#work/claims";
+import { DEFAULT_CLAIM_TTL_SECONDS, bindClaim, claimBlock, claimWorkItem } from "#work/claims";
+import { blockOf } from "#work/blocks";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -313,12 +314,13 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
     response: { summary: "Helper de rutas implementado en src/helper.mjs", files_changed: ["src/helper.mjs"], assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
 
-  // Sin delegación de auditor, el claim no es del orchestrator: primero se delega (#61).
+  // Sin delegación de auditor, el claim no es del orchestrator: primero se delega el bloque (#61; U1, 9.0.0).
+  const block = (await blockOf(data.root, "UNIT-NEXT")).ref;
   const sinClaim = (await nextAction({ project: data.root })).next;
-  assert.match(sinClaim.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id UNIT-NEXT --role auditor --agent-id ID /);
+  assert.match(sinClaim.command, new RegExp(`^nilo delegation:add --session-id (?!SESSION)\\S+ --block ${block} --role auditor --agent-id ID `));
   assert.doesNotMatch(sinClaim.why, /venci/);
 
-  const claim = await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  const claim = await claimBlock({ project: data.root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
   // Con el runner aislado el paso es auditar directamente (C1, 5.12.0), con el claim vivo escrito.
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -326,12 +328,12 @@ test("en AUDITING, next distingue un claim que nunca existió de uno vencido, y 
   config.execution.runners.docker.image = `nilo-test@sha256:${"e".repeat(64)}`;
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   const vivo = (await nextAction({ project: data.root })).next;
-  assert.match(vivo.command, new RegExp(`^nilo code:run:audit --id UNIT-NEXT --agent-id ID --claim-id ${claim.claim_id} `));
+  assert.match(vivo.command, new RegExp(`^nilo code:block:audit --block ${block} --agent-id aud-1 --claim-id ${claim.claim_id} `));
 
   const claimPath = join(harnessPaths(data.root).claims, "UNIT-NEXT.json");
   await writeFile(claimPath, JSON.stringify({ ...claim, expires_at: new Date(Date.now() - 1000).toISOString() }), "utf8");
   const vencido = (await nextAction({ project: data.root })).next;
-  assert.match(vencido.command, /^nilo delegation:add --session-id (?!SESSION)\S+ --id UNIT-NEXT --role auditor --agent-id aud-1 /);
+  assert.match(vencido.command, new RegExp(`^nilo delegation:add --session-id (?!SESSION)\\S+ --block ${block} --role auditor --agent-id aud-1 `));
   assert.match(vencido.why, /el claim del auditor aud-1 venció/);
 });
 

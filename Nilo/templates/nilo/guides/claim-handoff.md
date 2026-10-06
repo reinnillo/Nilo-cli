@@ -18,6 +18,6 @@ El claim de una unit es único: el rol siguiente no puede reclamar mientras el a
   escritura o una entrega sin cerrar. `RESERVATION-CONFLICT` significa que otra unit la tiene: la tuya espera.
 - `code:run:develop` suelta el claim del developer al registrar la entrega; el auditor suelta el suyo al tener
   su veredicto: con el PASS, Nilo lo suelta solo.
-- Un bloque que se audita entero lo toma su auditor con `nilo claim --block INITIATIVE/B-000`: un mismo
+- El código se audita por bloque: su auditor lo toma con `nilo claim --block INITIATIVE/B-000`: un mismo
   `claim_id` en cada unit, que se suelta entero con `release --block`.
   `code:block:audit` lo suelta si una unit reprueba, para que la culpable vuelva a su developer.

@@ -9,7 +9,7 @@ import { unitFile } from "#work/unit-ref";
 import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { completeUnitDelegations, createDelegation, startAgentSession } from "#agents/agents";
-import { auditRound, developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { nextAction } from "#work/next";
 import { checkCliCommand } from "#cli/cli";
 import { auditBlock, blockAuditState, diagnoseBlock } from "#execution/block-audit";
@@ -19,12 +19,12 @@ import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn }
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
- * Auditoría por bloque (8.1.0, #84).
+ * Auditoría por bloque (8.1.0, #84), la única de código desde 9.0.0 (U1).
  *
- * El planner marca un bloque `audit: "block"`. Sus developers trabajan en
- * paralelo; cuando todas sus units entregan, un solo auditor juzga el bloque
- * entero, un FAIL devuelve al developer sólo la unit culpable, y con todo el
- * bloque en PASS Nilo lo commitea en un commit y sus units llegan a DONE.
+ * Los developers de un bloque trabajan en paralelo; cuando todas sus units de
+ * código entregan, un solo auditor juzga el bloque entero, un FAIL devuelve al
+ * developer sólo la unit culpable, y con todo el bloque en PASS Nilo lo
+ * commitea y sus units llegan a DONE. No hay modo que declarar ni vía por unit.
  */
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-block-audit-${process.pid}`);
@@ -44,8 +44,8 @@ function codeUnit(letra) {
     implementation_guidance: { ...CODE_UNIT.implementation_guidance, references: [`src/${letra}/base.mjs`] } };
 }
 
-/** Un proyecto con un bloque `audit: block` de tres units de código con write-sets disjuntos. */
-async function bloque(t, name, { audit = "block", risk = "medium", archivos = {} } = {}) {
+/** Un proyecto con un bloque de tres units de código con write-sets disjuntos. */
+async function bloque(t, name, { risk = "medium", archivos = {} } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-audit-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, name);
@@ -58,7 +58,7 @@ async function bloque(t, name, { audit = "block", risk = "medium", archivos = {}
   const root = await resolveProject(created);
   const units = [];
   for (const [index, letra] of LETRAS.entries()) {
-    const placement = index === 0 ? { ...DESARROLLO, blockTitle: "Helpers del bloque", blockScope: ["src/**"], ...(audit ? { blockAudit: audit } : {}) }
+    const placement = index === 0 ? { ...DESARROLLO, blockTitle: "Helpers del bloque", blockScope: ["src/**"] }
       : { phase: "P-000", session: "S-000", block: "B-000" };
     const unit = codeUnit(letra);
     const item = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: `Construir el helper ${letra} de forma verificable`,
@@ -121,13 +121,60 @@ test("claim --block es todo o nada: una unit sin entregar o un auditor que entre
   await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: "dev-x", role: "developer" }), /BLOCK-CLAIM-ROLE/);
 });
 
-test("claim --block y delegation:add --block sólo valen en un bloque que se audita entero", async (t) => {
-  const { root, units } = await bloque(t, "claim-por-unit", { audit: null });
+// U1 (9.0.0): una entrega espera a sus hermanas de código, sea cual sea su estado, y nada de una unit general la retiene.
+test("una unit entregada espera a cada hermana de código en cualquier estado, y una unit general del bloque no la retiene", async (t) => {
+  const { root, units } = await bloque(t, "espera-hermanas");
+  const [a, b, c] = units;
+  await entregar(root, a, units);
+  await entregar(root, c, units);
+  const espera = async (estado) => {
+    const state = await blockAuditState(root, BLOCK);
+    assert.equal(state.ready, null, `con ${b} ${estado} el bloque no se audita`);
+    assert.deepEqual(state.working, [b], estado);
+    await assert.rejects(auditBlock({ project: root, block: BLOCK, agentId: AUDITOR, claimId: "x", delegationId: "y", checkResults: [] }),
+      new RegExp(`BLOCK-NOT-READY: .*falta: ${b.replace("/", "\\/")}`), estado);
+  };
+  await espera("sin run");
+  await startCodeRun({ project: root, workItemId: b });
+  await espera("con el run abierto, sin claim");
+  const claim = await claimWorkItem({ project: root, id: b, owner: "dev-b", role: "developer", ttlSeconds: 900 });
+  await espera("en desarrollo");
+  await releaseClaim({ project: root, id: b, claimId: claim.claim_id, owner: "dev-b" });
+  await entregar(root, b, units);
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "audit", "con todas entregadas el bloque se audita");
+
+  // Un árbol anterior al estándar de fases puede tener una unit general en un bloque de código: no es del juicio del bloque.
+  const general = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: "Anotar lo que aprendió el bloque",
+    kind: "general", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Quedan anotadas"], tests: ["node --version"],
+    assignedRole: "planner" });
+  const treePath = join(harnessPaths(root).queue, INITIATIVE, "initiative.json");
+  const tree = JSON.parse(await readFile(treePath, "utf8"));
+  const nodos = tree.phases.flatMap((phase) => phase.sessions.flatMap((session) => session.blocks));
+  const origen = nodos.find((block) => block.units.some((unit) => unit.work_item_id === general.id));
+  const nodo = origen.units.find((unit) => unit.work_item_id === general.id);
+  origen.units = origen.units.filter((unit) => unit !== nodo);
+  nodos.find((block) => block.id === BLOCK.split("/")[1]).units.push(nodo);
+  await writeFile(treePath, JSON.stringify(tree, null, 2), "utf8");
+  const state = await blockAuditState(root, BLOCK);
+  assert.deepEqual([state.ready, state.units.map((entry) => entry.unit).sort()], ["audit", [...units].sort()], "la general no cuenta");
+  const tomado = await claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" });
+  assert.deepEqual([...tomado.work_item_ids].sort(), [...units].sort(), "el auditor toma sólo las de código");
+});
+
+// U1 (9.0.0): no hay vía por unit; el auditor de código toma el bloque.
+test("un auditor no toma una unit de código sola: el error da el comando del bloque", async (t) => {
+  const { root, units } = await bloque(t, "claim-por-unit");
   for (const unit of units) await entregar(root, unit, units);
-  await assert.rejects(claimBlock({ project: root, block: BLOCK, owner: AUDITOR, role: "auditor" }), /BLOCK-AUDIT-NOT-DECLARED/);
+  for (const unit of units) {
+    await assert.rejects(claimWorkItem({ project: root, id: unit, owner: AUDITOR, role: "auditor", ttlSeconds: 900 }),
+      new RegExp(`^Error: CLAIM-AUDIT-BY-BLOCK: ${unit.replace("/", "\\/")} es de código y se audita con su bloque: nilo claim --block ${BLOCK.replace("/", "\\/")} --owner ${AUDITOR} --role auditor$`));
+  }
+  assert.deepEqual(await listClaims(root), []);
+  // Tampoco se delega sola: el subagente no podría reclamarla.
   const session = await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: units[0] });
-  await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, block: BLOCK, role: "auditor", agentId: AUDITOR,
-    objective: "Auditar el bloque entero", skillDecision: { mode: "none", reason: "Sin skills para auditar" } }), /BLOCK-AUDIT-NOT-DECLARED/);
+  await assert.rejects(createDelegation({ project: root, sessionId: session.session_id, id: units[0], role: "auditor", agentId: AUDITOR,
+    objective: "Auditar la unit sola", skillDecision: { mode: "none", reason: "Sin skills para auditar" } }),
+  new RegExp(`DELEGATION-AUDIT-BY-BLOCK: .*nilo delegation:add --session-id ${session.session_id} --block ${BLOCK.replace("/", ".")} --role auditor`));
 });
 
 test("la delegación del bloque cubre sus units, pide reclamar el bloque y se completa al cerrar la última", async (t) => {
@@ -235,16 +282,13 @@ test("un FAIL del bloque devuelve sólo la unit culpable, nombrada en sus hallaz
   assert.equal(retenida.audit.block.verdict, "PASS");
 });
 
-test("una unit de un bloque que se audita entero no se audita sola, ni cuando el debugger la devuelve a auditoría", async (t) => {
+test("una unit de código no se audita sola, ni cuando el debugger la devuelve a auditoría", async (t) => {
   const { root, units } = await bloque(t, "auditoria-sola");
   for (const unit of units) await entregar(root, unit, units);
   const [a, b] = units;
   const auditarSola = async (unit) => {
-    const claim = await claimWorkItem({ project: root, id: unit, owner: "aud-suelto", role: "auditor", ttlSeconds: 900 });
-    await assert.rejects(auditRound({ project: root, id: unit, agentId: "aud-suelto", claimId: claim.claim_id,
-      delegationId: await delegar(root, "aud-suelto", "auditor", unit), checkResults: [PASS_CHECK], runCommand: ejecuta() }),
-    new RegExp(`CODE-RUN-BLOCK-AUDIT: ${unit.replace("/", "\\/")} es del bloque ${BLOCK.replace("/", "\\/")}, que se audita entero`));
-    await releaseClaim({ project: root, id: unit, claimId: claim.claim_id, owner: claim.owner });
+    await assert.rejects(claimWorkItem({ project: root, id: unit, owner: "aud-suelto", role: "auditor", ttlSeconds: 900 }),
+      new RegExp(`CLAIM-AUDIT-BY-BLOCK: ${unit.replace("/", "\\/")} es de código y se audita con su bloque`));
   };
   await auditarSola(a);
   // La culpable agota su presupuesto y escala: el debugger la devuelve a la auditoría del bloque.
@@ -323,11 +367,8 @@ test("el brief del developer de una unit de bloque le dice que no commitee: el c
   const { root, units } = await bloque(t, "brief-bloque");
   await startCodeRun({ project: root, workItemId: units[0] });
   const { prompt } = await developerBrief({ project: root, id: units[0] });
-  assert.match(prompt, new RegExp(`## Bloque\\n- Esta unit es del bloque ${BLOCK}, que se audita y se commitea entero\\.`));
-  assert.match(prompt, /- No commitees tu entrega: deja tus cambios en el árbol/);
-  const porUnit = await bloque(t, "brief-por-unit", { audit: null });
-  await startCodeRun({ project: porUnit.root, workItemId: porUnit.units[0] });
-  assert.doesNotMatch((await developerBrief({ project: porUnit.root, id: porUnit.units[0] })).prompt, /## Bloque/);
+  assert.match(prompt, new RegExp(`## Bloque\\n- Del bloque ${BLOCK}: se audita entero y Nilo commitea tu entrega con su PASS\\.`));
+  assert.match(prompt, /- No commitees: deja tus cambios en el árbol/);
 });
 
 /**
@@ -428,12 +469,6 @@ test("con una unit del bloque entregada y otra trabajando, next sigue con la que
   assert.equal(payload.next.command, `nilo code:run:start --id ${b}`);
   assert.deepEqual(payload.active.block_audit, { block: BLOCK, ready: null, working: [b] });
 });
-
-/** El auditor de una unit que se audita sola (hasta U1): su delegación y su claim. */
-async function auditorDeUnit(root, unit) {
-  const claim = await claimWorkItem({ project: root, id: unit, owner: AUDITOR, role: "auditor", ttlSeconds: 900 });
-  return { claimId: claim.claim_id, delegationId: await delegar(root, AUDITOR, "auditor", unit) };
-}
 
 // --- H2 (9.0.0): las validaciones del proyecto que pide el riesgo corren una vez por bloque ---
 
@@ -569,23 +604,6 @@ test("una categoría que el riesgo exige sin validación no detiene el bloque: e
   assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
 });
 
-test("auditada sola (hasta U1), la suite que falla es un FAIL de esa unit y la categoría que falta abre seguimiento en su bloque", async (t) => {
-  const { root, units } = await bloque(t, "suite-por-unit", { audit: null, risk: "high" });
-  const [a] = units;
-  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
-  await entregar(root, a, units);
-  const ejecutor = ejecutorDeSuite([SUITE]);
-  const actor = await auditorDeUnit(root, a);
-  const fallo = await auditRound({ project: root, id: a, agentId: AUDITOR, ...actor, checkResults: [PASS_CHECK], runCommand: ejecutor.run });
-  const audit = fallo.rounds[0].audit;
-  assert.equal(audit.result, "FAIL");
-  assert.ok(audit.failures.some((failure) => failure.check === "validación suite (unit) del proyecto"));
-  assert.deepEqual(audit.missing_validations, [{ category: "integration", units: [a] }]);
-  assert.deepEqual(ejecutor.corridas, [SUITE]);
-  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
-  assert.equal(aviso.block, BLOCK);
-});
-
 // --- H3 (9.0.0): un comando que falla con lo instalado distinto del lockfile no es del candidato ---
 
 const instalado = (version) => ({ name: "app", lockfileVersion: 3, packages: { "node_modules/left-pad": { version } } });
@@ -648,22 +666,4 @@ test("con deriva y todo en verde el bloque pasa, y la deriva queda dicha en sus 
   assert.equal(resultado.verdict, "PASS");
   const [comando] = (await readCodeRun(root, units[0])).rounds[0].audit.commands;
   assert.deepEqual(comando.dependency_drift.map((entry) => entry.command), ["npm install"]);
-});
-
-test("auditada sola (hasta U1), la aceptación o la suite que fallan con deriva son INFRASTRUCTURE con la instalación como recuperación", async (t) => {
-  const { root, units } = await bloque(t, "deriva-por-unit", { audit: null, archivos: CON_DERIVA });
-  const [a, b] = units;
-  await entregar(root, a, units);
-  const aceptacion = (await auditRound({ project: root, id: a, agentId: AUDITOR, ...await auditorDeUnit(root, a), checkResults: [FAIL_CHECK],
-    runCommand: ejecuta(SIN_LEFT_PAD) })).rounds[0].audit;
-  await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }]);
-  await entregar(root, b, units);
-  const suite = (await auditRound({ project: root, id: b, agentId: AUDITOR, ...await auditorDeUnit(root, b), checkResults: [PASS_CHECK],
-    runCommand: ejecutorDeSuite([SUITE]).run })).rounds[0].audit;
-  for (const audit of [aceptacion, suite]) {
-    assert.deepEqual([audit.result, audit.classification.class, audit.recovery.commands, audit.recovery.consumes_round],
-      ["BLOCKED", "INFRASTRUCTURE", ["npm install"], false]);
-    assert.match(audit.classification.basis, /package-lock\.json \(npm\).*hasta instalar/);
-    assert.equal(audit.dependency_drift[0].command, "npm install");
-  }
 });

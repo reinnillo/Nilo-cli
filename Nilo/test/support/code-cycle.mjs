@@ -4,8 +4,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
-import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
+import { auditBlock } from "#execution/block-audit";
+import { blockOf } from "#work/blocks";
+import { getWorkItem } from "#work/work-items";
+import { openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { recordRoleOutcome } from "#agents/role-requirements";
 import { addAuthorizedWorkItem } from "./planning.mjs";
 
@@ -87,14 +90,28 @@ export async function claimVivo(root, unit = UNIT) {
   return (await listClaims(root)).find((claim) => claim.work_item_id === unit) ?? null;
 }
 
-export async function delegar(root, agentId, role, unit = UNIT) {
+/** Una delegación DISPATCHED de la unit o, con `block`, del bloque entero y sus units. */
+export async function delegar(root, agentId, role, unit = UNIT, { block = null, units = [] } = {}) {
   const delegationId = `delegacion-${role}-${agentId}-${Date.now()}`;
   const directory = join(harnessPaths(root).runtime, "agents", "delegations");
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, `${delegationId}.json`), JSON.stringify({
-    delegation_id: delegationId, work_item_id: unit, agent_id: agentId, to_role: role, status: "DISPATCHED",
-    dispatched_at: new Date().toISOString() }), "utf8");
+    delegation_id: delegationId, ...(block ? { block, work_item_ids: units } : { work_item_id: unit }), agent_id: agentId, to_role: role,
+    status: "DISPATCHED", dispatched_at: new Date().toISOString() }), "utf8");
   return delegationId;
+}
+
+/** El auditor del bloque de la unit lo toma entero, con su delegación, y lo juzga con los mismos checks en cada unit (U1, 9.0.0). */
+export async function auditarBloque(root, { unit = UNIT, owner = ACTORS.auditor, checks = [PASS_CHECK], runCommand = ejecuta() } = {}) {
+  const block = (await blockOf(root, unit)).ref;
+  const live = (await listClaims(root)).find((claim) => claim.block === block);
+  if (live && live.owner !== owner) await releaseBlockClaim({ project: root, block, claimId: live.claim_id, owner: live.owner });
+  const claim = live?.owner === owner ? { claim_id: live.claim_id, work_item_ids: [unit] }
+    : await claimBlock({ project: root, block, owner, role: "auditor", ttlSeconds: 900 });
+  const units = claim.work_item_ids;
+  return auditBlock({ project: root, block, agentId: owner, claimId: claim.claim_id,
+    delegationId: await delegar(root, owner, "auditor", unit, { block, units }),
+    checkResults: units.flatMap((entry) => checks.map((check) => ({ unit: entry, ...check }))), runCommand });
 }
 
 let archivos = 0;
@@ -133,11 +150,18 @@ export async function ejecutar(root, command) {
   const unit = typeof flags.id === "string" ? flags.id : typeof flags["work-item-id"] === "string" ? flags["work-item-id"] : UNIT;
   const claim = await claimVivo(root, unit);
   const owner = (value, role) => (value === "OWNER" || value === "ID" ? ACTORS[role] ?? claim?.owner : value);
+  if (name === "claim" && typeof flags.block === "string") {
+    return claimBlock({ project: root, block: flags.block, owner: owner(flags.owner, flags.role), role: flags.role, ttlSeconds: 900 });
+  }
   if (name === "claim") {
     const role = flags.role === "ROLE" ? "developer" : flags.role;
     return claimWorkItem({ project: root, id: flags.id, owner: owner(flags.owner, role), role, ttlSeconds: 900 });
   }
   // El claim de un rol delegado lo toma su subagente (#61): next delega primero.
+  if (name === "delegation:add" && typeof flags.block === "string") {
+    const units = (await listClaims(root)).filter((entry) => entry.block === flags.block).map((entry) => entry.work_item_id);
+    return delegar(root, owner(flags["agent-id"], flags.role), flags.role, unit, { block: flags.block, units: units.length ? units : [unit] });
+  }
   if (name === "delegation:add") return delegar(root, owner(flags["agent-id"], flags.role), flags.role, unit);
   if (name === "release") {
     assert.equal(claim?.owner, flags.owner, "next manda soltar un claim que no es el vivo");
@@ -151,10 +175,10 @@ export async function ejecutar(root, command) {
       response: { summary: `Implementado el helper en ${path}`, files_changed: [path], assumptions: [],
         direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
   }
-  if (name === "code:run:audit") {
+  if (name === "code:block:audit") {
     // Sin Docker en la prueba: el runner aislado lo pone el conductor, como en el resto de la suite.
-    return auditRound({ project: root, id: flags.id, agentId: claim.owner, claimId: claim.claim_id,
-      delegationId: await delegar(root, claim.owner, "auditor", unit), checkResults: [PASS_CHECK], runCommand: ejecuta() });
+    const blockClaim = (await listClaims(root)).find((entry) => entry.block === flags.block);
+    return auditarBloque(root, { unit: blockClaim.work_item_id, owner: blockClaim.owner });
   }
   if (name === "code:run:debug:open") return openDebuggingTask({ project: root, id: flags.id });
   if (name === "code:run:debug") {
@@ -181,7 +205,8 @@ export async function vencer(root) {
 
 export async function soltar(root) {
   const claim = await claimVivo(root);
-  if (claim) await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner: claim.owner });
+  if (claim?.block) await releaseBlockClaim({ project: root, block: claim.block, claimId: claim.claim_id, owner: claim.owner });
+  else if (claim) await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner: claim.owner });
 }
 
 /** Claim vivo escrito como lo dejaba una versión anterior, cuando `next` ya no lo pediría. */
@@ -192,9 +217,12 @@ export async function claimHeredado(root, role) {
     expires_at: new Date(at.getTime() + 900_000).toISOString() }), "utf8");
 }
 
+/** Reclama la unit con el rol; el auditor de una unit de código toma su bloque (U1, 9.0.0). */
 export async function reclamar(root, role, owner = ACTORS[role]) {
   await soltar(root);
-  return claimWorkItem({ project: root, id: UNIT, owner, role, ttlSeconds: 900 });
+  const block = role === "auditor" && (await getWorkItem(root, UNIT)).item.kind === "code" ? await blockOf(root, UNIT) : null;
+  return block ? claimBlock({ project: root, block: block.ref, owner, role, ttlSeconds: 900 })
+    : claimWorkItem({ project: root, id: UNIT, owner, role, ttlSeconds: 900 });
 }
 
 export async function entregar(root) {
@@ -204,10 +232,10 @@ export async function entregar(root) {
 }
 
 export async function auditar(root, { result = "PASS", stderr = "" } = {}) {
-  if ((await claimVivo(root))?.role !== "auditor") await reclamar(root, "auditor");
-  const claim = await claimVivo(root);
-  return auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id, delegationId: await delegar(root, claim.owner, "auditor"),
-    checkResults: [result === "PASS" ? PASS_CHECK : FAIL_CHECK], runCommand: ejecuta({ exitCode: result === "PASS" && !stderr ? 0 : 1, stderr }) });
+  // Un claim de otro rol sobre la unit se suelta; el del bloque lo resuelve `auditarBloque`.
+  if (!(await claimVivo(root))?.block) await soltar(root);
+  await auditarBloque(root, { checks: [result === "PASS" ? PASS_CHECK : FAIL_CHECK], runCommand: ejecuta({ exitCode: result === "PASS" && !stderr ? 0 : 1, stderr }) });
+  return readCodeRun(root, UNIT);
 }
 
 export async function escalarRepetido(root) {

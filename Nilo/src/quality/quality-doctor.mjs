@@ -20,7 +20,7 @@ function runnerDecision(units) {
     unit_id: null,
     unit_ids: units.map((item) => item.id),
     decision: "Reconstruir el runner Docker o volver a probar en el host.",
-    impact: "Con execution.isolation: docker, `nilo code:run:audit` no puede ejecutar la aceptación y devuelve ISOLATION-RUNNER-UNAVAILABLE.",
+    impact: "Con execution.isolation: docker, `nilo code:block:audit` no puede ejecutar la aceptación y devuelve ISOLATION-RUNNER-UNAVAILABLE.",
     recommendation: "Ejecutar `nilo tools:ensure runner --apply` (en segundo plano): instala Docker si falta y reconstruye la imagen desde la toolchain del proyecto.",
     options: [
       "Reconstruir el runner: la auditoría lo encuentra listo.",

@@ -91,61 +91,34 @@ test("cada nivel declara lo suyo y el validador devuelve todos los incumplimient
   assert.deepEqual(declarationErrors("block", { scope: "docs/**" }), []);
 });
 
-// 8.1.0 (#84): un bloque puede auditarse entero. Sólo agrupa units de código, y su modo es un valor conocido.
-test("un bloque audit: block sólo admite units de código y un modo desconocido se rechaza con su flag", () => {
-  const general = built({ units: 2 });
-  general.tree.phases[0].sessions[0].blocks[0].audit = "block";
-  const errors = initiativeTreeErrors(general.tree, general.items);
-  assert.equal(errors.length, 2, errors.join("\n"));
-  assert.ok(errors.every((entry) => /^WORK-TREE-BLOCK-AUDIT: estandar-arbol\/U-00\d es kind=general y el bloque B-000 «Bloque» se audita entero/.test(entry)), errors.join("\n"));
-  general.tree.phases[0].sessions[0].blocks[0].audit = "entero";
-  assert.deepEqual(initiativeTreeErrors(general.tree, general.items),
-    ['WORK-TREE-DECLARATION: el bloque B-000 «Bloque» audit "entero" no es un valor admitido (--block-audit unit|block)']);
-  const codigo = built({ units: 2 });
-  const phase = codigo.tree.phases[0];
-  phase.kind = "desarrollo";
-  phase.sessions[0].blocks[0].audit = "block";
-  for (const item of codigo.items.values()) Object.assign(item, { kind: "code", assigned_role: "developer", deliverable: "code" });
-  assert.deepEqual(initiativeTreeErrors(codigo.tree, codigo.items), []);
-  phase.sessions[0].blocks[0].audit = "unit";
-  assert.deepEqual(initiativeTreeErrors(codigo.tree, codigo.items), [], "unit es el modo de siempre, declarado o no");
+// U1 (9.0.0): todo bloque se audita entero y no hay modo que declarar. Units de
+// código y generales comparten bloque, y el `audit` que dejó un árbol 8.1.0 no decide nada.
+test("un bloque no declara cómo se audita: mezcla units de código y generales, y el audit de 8.1.0 no cuenta", () => {
+  const mixto = built({ units: 2 });
+  const [codigo] = mixto.items.values();
+  Object.assign(codigo, { kind: "code", assigned_role: "developer", deliverable: "code" });
+  mixto.tree.phases[0].kind = "desarrollo";
+  for (const audit of [undefined, "block", "unit", "entero"]) {
+    mixto.tree.phases[0].sessions[0].blocks[0].audit = audit;
+    assert.deepEqual(initiativeTreeErrors(mixto.tree, mixto.items).filter((entry) => /audit|AUDIT/.test(entry)), [], String(audit));
+  }
 });
 
-test("work:add declara un bloque que se audita entero y no lo admite sobre un bloque existente ni con una unit general", async (t) => {
+test("work:add y work:add --from rechazan declarar cómo se audita un bloque", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
-  const DESARROLLO = { phaseTitle: "Construcción", phaseKind: "desarrollo", phaseDeliverable: "El helper construido", phaseExitCriteria: "Sus units están en DONE" };
-  const codigo = (goal) => ({ project: root, initiativeId: INITIATIVE, goal: `Construir el helper ${goal} de forma verificable`, kind: "code", risk: "medium",
-    readSet: ["src/**"], writeSet: ["src/**"], acceptance: [CODE_UNIT.acceptance.checks[0]], tests: [CODE_UNIT.acceptance.test_command],
-    codeUnit: { ...CODE_UNIT, title: `Construir el helper ${goal}` }, assignedRole: "developer" });
-  const first = await addAuthorizedWorkItem({ ...codigo("a"), ...DESARROLLO, ...SESSION, blockTitle: "Bloque entero", blockScope: ["src/**"], blockAudit: "block" });
-  assert.equal(first.placement_review.placement.block.id, "B-000");
-  await addAuthorizedWorkItem({ ...codigo("b"), phase: "P-000", session: "S-000", block: "B-000" });
-  const stored = (await tree(root)).phases[0].sessions[0].blocks[0];
-  assert.equal(stored.audit, "block");
-  assert.equal(stored.units.length, 2);
-  await assert.rejects(addAuthorizedWorkItem({ ...codigo("c"), phase: "P-000", session: "S-000", block: "B-000", blockAudit: "unit" }),
-    /UNIT-PLACEMENT-AMBIGUOUS: --block B-000 referencia una block existente y --block-audit declara una nueva/);
-  await assert.rejects(addWorkItemAsPlanner({ ...unit("general entera"), project: root, ...PHASE, ...SESSION, ...BLOCK, blockAudit: "block" }),
-    /WORK-TREE-BLOCK-AUDIT: estandar-arbol\/U-002 es kind=general/);
-  const sinModo = await addAuthorizedWorkItem({ ...codigo("d"), phase: "P-000", session: "S-000", blockTitle: "Bloque por unit", blockScope: ["src/**"] });
-  assert.equal((await tree(root)).phases[0].sessions[0].blocks.find((block) => block.id === sinModo.placement_review.placement.block.id).audit,
-    undefined, "sin declararlo no se escribe: vale unit");
-});
-
-test("work:add --from declara el modo del bloque y rechaza un bloque entero de units generales con los demás errores", async (t) => {
-  const { parent, root } = await fixture();
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  const review = await reviewWorkAddSpec({ project: root, spec: { goal: "Analizar una parte del sistema entera", kind: "general", assigned_role: "planner",
+  const spec = (block) => ({ goal: "Analizar una parte del sistema entera", kind: "general", assigned_role: "planner",
     risk: "low", write_set: ["docs/**"], read_set: ["docs/**"], acceptance: ["Queda verificado"], tests: ["node --version"],
     placement: { initiative: INITIATIVE, phase: { title: "Análisis", kind: "analisis", deliverable: "El análisis", exit_criteria: "Revisado" },
-      session: { title: "Sesión", goal: "Analizar" }, block: { title: "Bloque", scope: ["docs/**"], audit: "block" } } } });
-  assert.deepEqual(review.errors.map((entry) => entry.field), ["placement.block.audit"]);
-  assert.match(review.errors[0].problem, /WORK-TREE-BLOCK-AUDIT/);
-  const flat = await reviewWorkAddSpec({ project: root, spec: { goal: "Analizar una parte del sistema entera", kind: "general", assigned_role: "planner",
-    risk: "low", write_set: ["docs/**"], read_set: ["docs/**"], acceptance: ["Queda verificado"], tests: ["node --version"],
-    placement: { initiative: INITIATIVE, phase: "P-000", session: "S-000", block: "B-000", block_audit: "block" } } });
-  assert.ok(flat.errors.some((entry) => entry.field === "placement.block_audit" && /B-000 ya existe/.test(entry.problem)), JSON.stringify(flat.errors));
+      session: { title: "Sesión", goal: "Analizar" }, ...block } });
+  const anidado = await reviewWorkAddSpec({ project: root, spec: spec({ block: { title: "Bloque", scope: ["docs/**"], audit: "block" } }) });
+  assert.deepEqual(anidado.errors.map((entry) => entry.field), ["placement.block.audit"]);
+  assert.match(anidado.errors[0].problem, /no es un campo de una block nueva/);
+  const plano = await reviewWorkAddSpec({ project: root, spec: spec({ block_title: "Bloque", block_scope: ["docs/**"], block_audit: "block" }) });
+  assert.ok(plano.errors.some((entry) => /block_audit/.test(`${entry.field} ${entry.problem}`)), JSON.stringify(plano.errors));
+  // Por la API, un campo que el bloque no declara tampoco se guarda en el árbol.
+  await assert.rejects(addWorkItemAsPlanner({ ...unit("general con modo"), project: root, ...PHASE, ...SESSION,
+    blockTitle: "Bloque", block: { title: "Bloque", scope: ["docs/**"], audit: "block" } }), /audit no es un campo que el bloque declare \(declara scope\)/);
 });
 
 test("un árbol marcado para reestructurar está exento de declaraciones, topes y ámbitos", () => {

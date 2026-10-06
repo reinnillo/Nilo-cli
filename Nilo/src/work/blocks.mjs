@@ -1,14 +1,13 @@
 import { INITIATIVE_ID } from "#core/json";
 import { getWorkItem } from "#work/work-items";
-import { blockAuditMode } from "#work/phase-kinds";
 import { isNodeNumber, readInitiativeTree } from "#work/unit-placement";
 
 /**
- * Un bloque del árbol y cómo se audita (8.1.0, #84).
+ * Un bloque del árbol (8.1.0, #84).
  *
  * El bloque agrupa units que `next`, los claims y el write-gate reparten en
- * paralelo. Desde 8.1.0 también puede auditarse y commitearse
- * entero (`audit: "block"`). Quién está en un bloque y cómo se audita se
+ * paralelo, y es la unidad de auditoría: desde 9.0.0 todo bloque se audita
+ * entero (U1), sin declaración que lo elija. Quién está en un bloque se
  * responde aquí, leyendo el árbol: la regresión del bloque, la auditoría por
  * bloque y `next` preguntan a este módulo, no recorren el árbol cada uno.
  *
@@ -33,7 +32,7 @@ export function parseBlockRef(ref) {
 
 function describe(initiativeId, phase, session, block) {
   return { ref: blockRef(initiativeId, block.id), initiative_id: initiativeId, path: `${phase.id}/${session.id}/${block.id}`,
-    title: block.title, audit: blockAuditMode(block),
+    title: block.title,
     units: (block.units ?? []).map((unit) => unit.work_item_id).filter((unit) => typeof unit === "string") };
 }
 

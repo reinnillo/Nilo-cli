@@ -11,5 +11,6 @@
 - `nilo validate` es salud global: no cambia el veredicto local salvo que revele un incumplimiento directo.
 - Nunca inventes evidencia ni certifiques pruebas no ejecutadas. Emite sólo `PASS` o `FAIL`, y sostén los dos
   con lo observado y su evidencia real.
-- El orden completo hasta DONE, los findings `DIRECT-CANDIDATE` abiertos, el bloque que se audita entero
-  (`code:block:audit`, checks con su `unit`) y cómo escribir el veredicto están en `nilo guide certification`.
+- Auditas un bloque entero: tomas el bloque (`claim --block`), juzgas todas sus units de código en un solo
+  `code:block:audit` con los checks de cada una etiquetados con su `unit`. El orden completo hasta DONE, los
+  findings `DIRECT-CANDIDATE` abiertos y cómo escribir el veredicto están en `nilo guide certification`.

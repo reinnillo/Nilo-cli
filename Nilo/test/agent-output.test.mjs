@@ -10,7 +10,9 @@ import { resolveProject } from "#core/paths";
 import { claimWorkItem, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { createDelegation, startAgentSession } from "#agents/agents";
-import { auditRound, developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { auditBlock } from "#execution/block-audit";
+import { claimBlock } from "#work/claims";
+import { developerBrief, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { projectForAgent } from "#cli/agent-output";
 import { readGuide } from "#agents/guides";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
@@ -131,8 +133,8 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
     supportsSubagents: true, workItemId: UNIT }));
   assert.ok(session.session_id);
   const seen = {};
-  const delegate = async (role, agentId) => {
-    const delegation = compact("delegation:add", await createDelegation({ project: root, sessionId: session.session_id, id: UNIT,
+  const delegate = async (role, agentId, block = undefined) => {
+    const delegation = compact("delegation:add", await createDelegation({ project: root, sessionId: session.session_id, ...(block ? { block } : { id: UNIT }),
       role, agentId, objective: `Trabajar la unit como ${role} en la prueba`, skillDecision: { mode: "none", reason: "Sin capacidades extra." } }));
     return delegation.delegation_id;
   };
@@ -152,7 +154,11 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
     if (name === "delegation:add") {
       // El claim de un rol delegado lo toma su subagente, así que next delega primero (#61).
       assert.equal(flags["session-id"], session.session_id, "next nombra la sesión que ya existe");
-      seen.delegation = await delegate(flags.role, flags["agent-id"] === "ID" ? `${flags.role}-agente` : flags["agent-id"]);
+      seen.delegation = await delegate(flags.role, flags["agent-id"] === "ID" ? `${flags.role}-agente` : flags["agent-id"], flags.block);
+    } else if (name === "claim" && flags.block) {
+      // El auditor de código toma el bloque de la unit (U1, 9.0.0).
+      seen.claim = compact("claim", await claimBlock({ project: root, block: flags.block, owner: flags.owner, role: flags.role, ttlSeconds: 900 }));
+      assert.ok(seen.claim.claim_id && seen.claim.owner);
     } else if (name === "claim") {
       const role = flags.role === "ROLE" ? "developer" : flags.role;
       const owner = flags.owner === "OWNER" ? `${role}-agente` : flags.owner;
@@ -170,10 +176,10 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
         claimId: seen.claim.claim_id, delegationId: seen.delegation, response: { summary: "Implementado el helper en src/feature.mjs",
           files_changed: ["src/feature.mjs"], assumptions: [], direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } }));
       assert.equal(run.state, "AUDITING");
-    } else if (name === "code:run:audit") {
-      const run = compact(name, await auditRound({ project: root, id: flags.id, agentId: seen.claim.owner, claimId: seen.claim.claim_id,
-        delegationId: seen.delegation, checkResults: [PASS], runCommand: ejecuta }));
-      assert.equal(run.last_round.audit.result, "PASS");
+    } else if (name === "code:block:audit") {
+      const audit = compact(name, await auditBlock({ project: root, block: flags.block, agentId: seen.claim.owner, claimId: seen.claim.claim_id,
+        delegationId: seen.delegation, checkResults: [{ unit: UNIT, ...PASS }], runCommand: ejecuta }));
+      assert.equal(audit.verdict, "PASS");
     } else {
       throw new Error(`el conductor no sabe ejecutar ${name} (${trail.join(" → ")})`);
     }
@@ -181,7 +187,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", `no llegó a DONE: ${trail.join(" → ")}`);
   assert.ok((await readCodeRun(root, UNIT)).state === "COMPLETED");
   assert.ok(guides.has("claim-handoff") && guides.has("certification") && guides.has("delegation-launch"), `guías nombradas: ${[...guides].join(", ")}`);
-  for (const paso of ["code:run:develop", "code:run:audit"]) {
+  for (const paso of ["code:run:develop", "code:block:audit"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }
 });

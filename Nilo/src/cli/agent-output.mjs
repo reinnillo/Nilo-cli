@@ -132,7 +132,7 @@ const PROJECTIONS = Object.freeze({
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
   claim, "claim:planning": claim,
   "session:start": session,
-  "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun, "code:run:audit": codeRun,
+  "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
   "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun,
   "code:run:brief": brief, brief,
   "quality:plan": qualityPlan, "quality:run": qualityRun,

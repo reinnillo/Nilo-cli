@@ -12,7 +12,7 @@ import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS } from "#agents/roles";
 import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
-import { readBlock } from "#work/blocks";
+import { blockOf, readBlock } from "#work/blocks";
 import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
 
 /** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
@@ -126,6 +126,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
+    if (role === "auditor") await assertAuditedByBlock(root, id, owner);
     const admitted = await admitClaim(root, paths, await activeClaims(paths), { id, owner, role, securityAuthorization });
     const claim = claimDocument({ claimId: randomUUID(), id, owner, role, ttlSeconds, ...admitted });
     await writeClaim(root, paths, claim, admitted.item);
@@ -134,8 +135,20 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
 }
 
 /**
- * Un auditor toma un bloque que se audita entero (8.1.0, #84): un claim de
- * auditor en cada unit del bloque sin cerrar, con el mismo `claim_id`, o
+ * Una unit de código se audita con su bloque (U1, 9.0.0): su auditor toma el
+ * bloque entero con `claim --block`, no la unit sola.
+ */
+async function assertAuditedByBlock(root, id, owner) {
+  if ((await getWorkItem(root, id)).item.kind !== "code") return;
+  const block = await blockOf(root, id);
+  throw new Error(`CLAIM-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque${block
+    ? `: nilo claim --block ${block.ref} --owner ${owner} --role auditor`
+    : `, y no está en ninguno: ubícala con nilo work:place --id ${id}`}`);
+}
+
+/**
+ * Un auditor toma un bloque entero (8.1.0, #84): un claim de auditor en cada
+ * unit de código del bloque sin cerrar, con el mismo `claim_id`, o
  * ninguno. Cada unit pasa la misma admisión que `claim --id`, incluida la
  * independencia: quien entregó parte de una no audita el bloque. Un claim por
  * unit con su propia credencial dejaría que dos auditores se repartieran el
@@ -150,15 +163,13 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const block = await readBlock(root, ref);
-    if (block.audit !== "block") {
-      throw new Error(`BLOCK-AUDIT-NOT-DECLARED: ${block.ref} se audita por unit; cada unit se reclama con nilo claim --id UNIT --owner ${owner} --role auditor`);
-    }
-    const units = [];
-    for (const id of block.units) if ((await getWorkItem(root, id)).item.status !== "DONE") units.push(id);
-    if (!units.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units sin cerrar`);
+    // Las units que juzga la auditoría del bloque: las de código sin cerrar (U1, 9.0.0).
+    const state = await blockAuditState(root, block.ref);
+    const units = state.units.map((entry) => entry.unit);
+    if (!units.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene units de código sin cerrar`);
     // El debugger entra al bloque sólo cuando su suite falló y espera diagnóstico (H2, 9.0.0).
     const debugging = role === "debugger";
-    const awaitsDiagnosis = (await blockAuditState(root, block.ref)).ready === "debug";
+    const awaitsDiagnosis = state.ready === "debug";
     if (debugging && !awaitsDiagnosis) {
       throw new Error(`BLOCK-CLAIM-ROLE: el debugger toma ${block.ref} entero sólo cuando su suite falló y espera diagnóstico`);
     }

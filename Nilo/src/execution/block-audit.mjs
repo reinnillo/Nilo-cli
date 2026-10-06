@@ -7,18 +7,17 @@ import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollo
 import { readBlock } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
 import { releaseBlockClaim } from "#work/claims";
-import { finishBlockers, readHistory } from "#work/history";
 import { git } from "#core/git";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
-import { annotatePass, assertCheckCoverage, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
+import { annotatePass, assertCheckCoverage, passBlockers, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
 /**
- * Auditoría por bloque (8.1.0, #84).
+ * Auditoría por bloque (8.1.0, #84), la única auditoría de código desde 9.0.0 (U1).
  *
- * Un bloque `audit: "block"` agrupa units de código que sus developers trabajan
- * en paralelo. Cuando todas entregan, un solo auditor lo juzga entero: los
+ * Un bloque agrupa units de código que sus developers trabajan en paralelo.
+ * Cuando todas entregan, un solo auditor lo juzga entero: los
  * checks de cada unit, su alcance (cada una con su write-set, sin cargar lo de
  * sus hermanas) y la aceptación de cada una, sobre el árbol que tiene el trabajo
  * de todas. El veredicto es por unit y el del bloque es PASS sólo si todas
@@ -27,9 +26,8 @@ import { annotatePass, assertCheckCoverage, assertDiagnosis, auditTarget, failed
  * ronda, a que la siguiente auditoría del bloque las vuelva a juzgar junto a la
  * culpable corregida: una corrección puede romper la aceptación de otra.
  *
- * Cada unit se juzga y se registra con las mismas reglas que `code:run:audit`
- * (`judgeDelivery`, `recordJudgement`): el bloque sólo decide cuándo se audita,
- * quién y qué se escribe en cada una.
+ * Cada unit se juzga y se registra con `judgeDelivery` y `recordJudgement`: el
+ * bloque decide cuándo se audita, quién y qué se escribe en cada una.
  *
  * Las validaciones del proyecto que pide el riesgo corren una vez por bloque,
  * con todas sus units en PASS (H2, 9.0.0). Si fallan, ninguna unit recibe un FAIL
@@ -46,14 +44,16 @@ export function blockAwaitsDiagnosis(ref) {
 }
 
 /**
- * Dónde está cada unit sin cerrar del bloque frente a su auditoría:
+ * Dónde está cada unit de código sin cerrar del bloque frente a su auditoría:
  *
  *   - `awaiting`: su run espera auditoría (una entrega sin juzgar o un PASS
  *     retenido por el bloque).
  *   - `working`: sin run, o con su run en otro estado (desarrollo, escalado,
  *     depuración o terminado sin PASS).
  *
- * Con el PASS del bloque cada unit llega a DONE y deja de contarse.
+ * Con el PASS del bloque cada unit llega a DONE y deja de contarse. Una unit
+ * general no entrega un candidato que juzgar: sigue su vía y no retiene la
+ * auditoría de sus hermanas de código.
  */
 function phaseOf(run) {
   return run?.state === "AUDITING" ? "awaiting" : "working";
@@ -64,7 +64,7 @@ export async function blockAuditState(root, ref) {
   const units = [];
   for (const id of block.units) {
     const { item } = await getWorkItem(root, id);
-    if (item.status === "DONE") continue;
+    if (item.kind !== "code" || item.status === "DONE") continue;
     const run = await readUnitCodeRun(root, id);
     units.push({ unit: id, status: item.status, run_state: run?.state ?? null, phase: phaseOf(run) });
   }
@@ -78,7 +78,7 @@ export async function blockAuditState(root, ref) {
   // vuelve a medir, así que instalar basta para auditar de nuevo (H3, 9.0.0).
   const drift = complete && !blocked ? await remainingDrift(root, awaitingInstall(record)) : [];
   const ready = complete ? (blocked ? "debug" : (drift.length ? "install" : "audit")) : null;
-  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, audit: block.audit, units,
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title, units,
     awaiting: of("awaiting"), working, ready,
     ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}),
     ...(drift.length ? { dependency_drift: drift } : {}) };
@@ -122,9 +122,9 @@ function findingOf(unit, failure) {
 
 /**
  * El commit del bloque: lo que cubren las reservas de sus units y sigue sin
- * commitear (L2, 9.0.0). Los developers de un bloque que se audita entero no
- * commitean; si alguno lo hizo, lo suyo ya está en HEAD y no hace falta. Si el
- * commit falla, lanza: nada se ha registrado todavía y la auditoría se repite.
+ * commitear (L2, 9.0.0). Los developers no commitean (U1, 9.0.0); si alguno lo
+ * hizo, lo suyo ya está en HEAD y no hace falta. Si el commit falla, lanza:
+ * nada se ha registrado todavía y la auditoría se repite.
  */
 async function commitBlock(root, block, units, agentId) {
   const paths = [];
@@ -156,9 +156,6 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   if (typeof agentId !== "string" || !agentId.trim()) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
   const root = await resolveProject(project);
   const state = await blockAuditState(root, ref);
-  if (state.audit !== "block") {
-    throw new Error(`BLOCK-AUDIT-NOT-DECLARED: ${state.block} se audita por unit; cada unit va por nilo code:run:audit --id UNIT`);
-  }
   if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
   if (state.ready === "install") throw blockAwaitsInstall(state.block, state.dependency_drift);
   if (state.ready !== "audit") {
@@ -192,7 +189,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   for (const unit of units) {
     const { item, run } = runs.get(unit);
     judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, item, document: run, agentId, claimId, checkResults: groups.get(unit),
-      runCommand, runner, runnerOptions, suite: false }) });
+      runCommand, runner, runnerOptions }) });
   }
   // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
   // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
@@ -224,7 +221,7 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
   // Lo que impida cerrar una unit se sabe antes de commitear: el bloque se cierra entero o no se escribe nada.
   if (verdict === "PASS") {
     const blockers = [];
-    for (const unit of units) blockers.push(...await finishBlockers(root, runs.get(unit).item, await readHistory(root, unit), "auditor"));
+    for (const unit of units) blockers.push(...await passBlockers(root, runs.get(unit).item));
     if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.join(" ")} No se commiteó ni se escribió nada.`);
   }
   const commit = verdict === "PASS" ? await commitBlock(root, state, units, agentId) : null;

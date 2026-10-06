@@ -24,9 +24,6 @@ import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockOf } from "#work/blocks";
-import { auditValidationPlan, missingValidationFollowUp } from "#quality/audit-validations";
-import { openFollowUps } from "#work/block-record";
-import { readHarnessConfig } from "#install/install";
 import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
 import { relatedReadPaths } from "#knowledge/project-index";
 
@@ -282,7 +279,7 @@ export async function requireRoundActor(paths, { unitId, agentId, role, claimId,
   }
   const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
   if (!delegation || delegation.status !== "DISPATCHED") throw new Error("CODE-RUN-ACTOR-DELEGATION-INACTIVE");
-  // La delegación de un bloque que se audita entero cubre cada unit que nombra (8.1.0).
+  // La delegación de un bloque cubre cada unit que nombra (8.1.0).
   if (delegation.delegation_id !== delegationId || !delegationCovers(delegation, unitId)
     || delegation.agent_id !== agentId || delegation.to_role !== role) {
     throw new Error("CODE-RUN-ACTOR-DELEGATION-MISMATCH");
@@ -623,10 +620,10 @@ function renderPrompt(document, context) {
     `- Comando de aceptación: ${unit.acceptance.test_command}`,
     // #78: el host no es el runner (otra versión de Node, otra imagen): verde en local no dice verde en la auditoría.
     `- Antes de entregar, córrelo donde se audita: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
-    // Un bloque que se audita entero se commitea junto cuando pasa (8.1.0, #84).
+    // El bloque se audita entero y se commitea cuando pasa (8.1.0, #84; U1, 9.0.0).
     ...(context.block ? ["", "## Bloque",
-      `- Esta unit es del bloque ${context.block.ref}, que se audita y se commitea entero.`,
-      "- No commitees tu entrega: deja tus cambios en el árbol, dentro de write_paths. Nilo hace el commit del bloque cuando todas sus units pasan."] : []),
+      `- Del bloque ${context.block.ref}: se audita entero y Nilo commitea tu entrega con su PASS.`,
+      "- No commitees: deja tus cambios en el árbol, dentro de write_paths."] : []),
     "",
     "## Salida requerida",
     "Devuelve un JSON con estos campos, que `code:run:develop` valida uno por uno:",
@@ -685,7 +682,7 @@ async function buildBrief(root, document) {
     allowed_read_files_omitted: read.omitted,
     allowed_read_files_truncated: read.truncated,
     previous,
-    ...(block?.audit === "block" ? { block: { ref: block.ref } } : {}),
+    ...(block ? { block: { ref: block.ref } } : {}),
   };
   return { prompt: renderPrompt(document, context), context };
 }
@@ -959,7 +956,7 @@ export function auditTarget(document) {
 /**
  * Identidad de la entrega que se está auditando.
  *
- * `auditRound` lee el documento, resuelve el objetivo y ejecuta el comando de
+ * `auditBlock` lee el documento, resuelve el objetivo y ejecuta el comando de
  * aceptación FUERA del lock —una suite puede tardar minutos y serializarla
  * dentro del lock bloquearía toda operación sobre la unit—, así que entre la
  * lectura y la escritura el run puede haber avanzado de ronda. `AUDITING` no
@@ -1212,8 +1209,8 @@ function suiteFailure(result, recommendation) {
 /**
  * Un veredicto que la suite del proyecto reprueba (H2, 9.0.0): sus fallos se
  * suman a los de la entrega y la clase y la recuperación se recalculan con las
- * mismas reglas de `judgeDelivery`. Es la vía de la auditoría por unit y la del
- * culpable que nombró el debugger en un bloque.
+ * mismas reglas de `judgeDelivery`. Es la vía del culpable que nombró el
+ * debugger en un bloque.
  */
 export function withSuiteFailures(document, judgement, results, recommendation) {
   const failed = results.filter((result) => result.exit_code !== 0);
@@ -1305,37 +1302,6 @@ function buildEscalation(document) {
 }
 
 /**
- * Una unit de un bloque que se audita entero (8.1.0, #84) no se audita sola:
- * su veredicto y su commit son los del bloque.
- */
-async function assertAuditedByUnit(root, id) {
-  const block = await blockOf(root, id);
-  if (block?.audit !== "block") return;
-  throw new Error(`CODE-RUN-BLOCK-AUDIT: ${id} es del bloque ${block.ref}, que se audita entero: un auditor juzga todas sus units con `
-    + `nilo code:block:audit --block ${block.ref} --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH`);
-}
-
-export async function auditRound({ project = ".", id, agentId, claimId, delegationId, model = null, checkResults, runCommand,
-  runner, runnerOptions } = {}) {
-  if (!usefulText(agentId, 1)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
-  const root = await resolveProject(project);
-  await assertAuditedByUnit(root, id);
-  // Se comprueba antes de ejecutar la aceptación: un actor ajeno no puede
-  // gastar comandos ni producir evidencia para una ronda que no le pertenece.
-  const { item } = await getWorkItem(root, id);
-  await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: "auditor", claimId, delegationId,
-    assignedRole: item.assigned_role, claimRole: "auditor" });
-  const judgement = await judgeDelivery({ root, id, item, document: await loadRun(root, id), agentId, claimId, checkResults, runCommand,
-    runner, runnerOptions });
-  // El PASS lleva la unit a DONE en el mismo registro (`history`, 9.0.0): no hay certificación aparte.
-  const document = await recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement });
-  // Una categoría que falta no detiene nada: es un seguimiento del bloque de la unit (H2, 9.0.0).
-  const block = judgement.missingValidations?.length ? await blockOf(root, id) : null;
-  if (block) await openFollowUps(root, block.ref, judgement.missingValidations.map(missingValidationFollowUp));
-  return document;
-}
-
-/**
  * Anota sobre la entrega que juzgó el PASS lo que pasó después: en un bloque,
  * su commit. Sólo si el PASS sigue siendo ése.
  */
@@ -1355,8 +1321,8 @@ export async function annotatePass({ project, id, recordedAt, annotation }) {
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
  * escribe si sigue siendo la activa.
  */
-export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, runner, runnerOptions, suite = true }) {
-  assertState(document, "AUDITING", "auditRound");
+export async function judgeDelivery({ root, id, item, document, agentId, claimId, checkResults, runCommand, runner, runnerOptions }) {
+  assertState(document, "AUDITING", "auditBlock");
   const target = auditTarget(document);
   if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
   // Se captura antes de ejecutar nada: es la entrega sobre la que va a valer el
@@ -1444,16 +1410,19 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
       + "del candidato, regístralo con nilo finding:add --classification DIRECT-CANDIDATE y repite la "
       + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
   }
-  const judgement = { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
+  // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
+  return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
     mountDeficits, dependencyDrift, runnerDeficits };
-  // La suite del proyecto, cuando la unit se audita sola (hasta U1): en un bloque
-  // corre una vez para todas (`auditBlock`). Sólo tras pasar la aceptación: una
-  // entrega que ya falla no gasta la suite, y su culpable no es ambiguo.
-  if (!suite || result !== "PASS") return judgement;
-  const plan = await auditValidationPlan(root, await readHarnessConfig(root), [item]);
-  const validations = await runAuditSuite({ root, unitId: id, validations: plan.validations, runCommand, claimId, owner: agentId, runner, runnerOptions });
-  return { ...withSuiteFailures(document, judgement, validations, "corrige el candidato hasta que la validación del proyecto pase; si ya fallaba sin él, dilo en tu entrega"),
-    validations, missingValidations: plan.missing };
+}
+
+/**
+ * Lo que impide que el PASS del auditor lleve la unit a DONE. Una L5
+ * mitigation-retest no llega a DONE con él: espera su retest, y lo que exija
+ * su cierre lo comprueba quien la cierre.
+ */
+export async function passBlockers(root, item) {
+  if (item.risk === "l5" && item.security?.phase === "mitigation-retest") return [];
+  return finishBlockers(root, item, await readHistory(root, item.id), "auditor");
 }
 
 /**
@@ -1462,7 +1431,7 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
  */
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    mountDeficits, dependencyDrift = [], runnerDeficits, validations = null, missingValidations = [] } = judgement;
+    mountDeficits, dependencyDrift = [], runnerDeficits } = judgement;
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && result === "PASS";
@@ -1470,13 +1439,11 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   // run: un PASS que no puede llevarla a DONE no se escribe a medias.
   if (result === "PASS" && !held) {
     const root = await resolveProject(project);
-    const { item } = await getWorkItem(root, id);
-    const retest = item.risk === "l5" && item.security?.phase === "mitigation-retest";
-    const blockers = retest ? [] : await finishBlockers(root, item, await readHistory(root, id), "auditor");
+    const blockers = await passBlockers(root, (await getWorkItem(root, id)).item);
     if (blockers.length) throw new Error(`${blockers.join(" ")} No se escribió nada.`);
   }
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
-    assertState(current, "AUDITING", "auditRound");
+    assertState(current, "AUDITING", "auditBlock");
     const now = auditTarget(current);
     // El veredicto pertenece a la entrega sobre la que se calculó. Si el run
     // avanzó mientras corría el comando, se aborta antes de tocar el documento:
@@ -1510,9 +1477,6 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       ...(mountDeficits.length ? { mount_scope_deficits: mountDeficits } : {}),
       ...(dependencyDrift.length ? { dependency_drift: dependencyDrift } : {}),
       ...(runnerDeficits.length ? { runner_diagnostics: runnerDeficits } : {}),
-      // Las validaciones del proyecto que corrieron y las categorías que faltaban (H2, 9.0.0).
-      ...(validations ? { validations: validations.map(({ id: validationId, category, command, exit_code: exitCode }) => ({ id: validationId, category, command, exit_code: exitCode })) } : {}),
-      ...(missingValidations.length ? { missing_validations: missingValidations } : {}),
       // Lo que este PASS juzgó: la huella de lo que la unit entregó y el auditor aprobó.
       // Sólo lo propio: que otro siga escribiendo lo suyo no cambia este candidato (#84).
       ...(result === "PASS" ? { candidate: { files: await contentFingerprint(root,

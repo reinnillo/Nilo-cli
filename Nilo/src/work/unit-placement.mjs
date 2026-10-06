@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
-import { NODE_DECLARATIONS, NODE_OPTIONS, TREE_LIMITS, assertTreeWritable, blockAuditMode, declarationErrors, declarationFlag, declarationFlagName,
-  isMarkedForRestructure, isPhaseKind, normalizeScope, optionErrors, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
+import { NODE_DECLARATIONS, TREE_LIMITS, assertTreeWritable, declarationErrors, declarationFlag, declarationFlagName,
+  isMarkedForRestructure, isPhaseKind, normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
 import { TREE_STATUSES } from "#work/unit-states";
 
@@ -109,10 +109,10 @@ const FLAG_NAMES = Object.freeze({ phase: "--phase", session: "--session", block
  * disco, impide una unit persistida con media ubicación.
  */
 export function normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal,
-  block, blockTitle, blockScope, blockAudit } = {}) {
+  block, blockTitle, blockScope } = {}) {
   const raw = { phase: [phase, phaseTitle], session: [session, sessionTitle], block: [block, blockTitle] };
   const extra = { phase: { kind: phaseKind, deliverable: phaseDeliverable, exit_criteria: phaseExitCriteria }, session: { goal: sessionGoal },
-    block: { scope: blockScope, audit: blockAudit } };
+    block: { scope: blockScope } };
   const given = (kind) => [...raw[kind], ...Object.values(extra[kind])].some((value) => value !== undefined && value !== null);
   const declared = KINDS.filter(given);
   if (!declared.length) return null;
@@ -161,13 +161,16 @@ function declaredNode(kind, fields) {
   if (title.length < 3) {
     throw new Error(`UNIT-PLACEMENT-INVALID-TITLE: una ${kind} nueva declara su título (${FLAG_NAMES[kind]}-title TEXT, al menos 3 caracteres)`);
   }
-  const { id, ...rest } = fields;
+  const { id, title: _title, ...rest } = fields;
   if (id !== undefined && id !== null) {
     throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: una ${kind} nueva no trae id; Nilo le asigna el número`);
   }
   // Cada nivel nace con lo que lo define (7.0.0): la fase, su tipo, lo que
   // produce y cuándo termina; la sesión, su objetivo; el bloque, su ámbito.
-  const missing = [...declarationErrors(kind, rest), ...optionErrors(kind, rest)];
+  // Y sólo con eso: un campo que su nivel no declara no se guarda en el árbol como si decidiera algo.
+  const unknown = Object.keys(rest).filter((field) => !Object.hasOwn(NODE_DECLARATIONS[kind], field))
+    .map((field) => ({ field, problem: `${field} no es un campo que ${LEVEL_NAMES[kind]} declare (declara ${Object.keys(NODE_DECLARATIONS[kind]).join(", ")})` }));
+  const missing = [...declarationErrors(kind, rest), ...unknown];
   if (missing.length) {
     throw new Error(`UNIT-PLACEMENT-DECLARATION: ${LEVEL_NAMES[kind]} ${kind === "block" ? "nuevo" : "nueva"} «${title}» ${missing.map((entry) => entry.problem).join("; ")}`);
   }
@@ -175,8 +178,6 @@ function declaredNode(kind, fields) {
     if (field === "scope") rest.scope = normalizeScope(rest.scope);
     else if (typeof rest[field] === "string") rest[field] = rest[field].trim();
   }
-  // Lo opcional que no se declara no se escribe: vale su primer valor.
-  for (const field of Object.keys(NODE_OPTIONS[kind] ?? {})) if (rest[field] === undefined || rest[field] === null) delete rest[field];
   return { ...rest, id: null, title };
 }
 
@@ -268,7 +269,7 @@ export function initiativeTreeErrors(tree, items = new Map()) {
   shape("initiative", tree, `la initiative ${tree.id}`, "phases");
   const declarations = (level, node) => {
     if (marked) return;
-    for (const { problem } of [...declarationErrors(level, node), ...optionErrors(level, node)]) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
+    for (const { problem } of declarationErrors(level, node)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
   };
   const limit = (level, node, count, max, what, next) => {
     if (!marked && count > max) errors.push(`WORK-TREE-LIMIT: ${nodeLabel(level, node)} tiene ${count} ${what} y el máximo es ${max}; ${next}`);
@@ -305,11 +306,6 @@ export function initiativeTreeErrors(tree, items = new Map()) {
           if (outside.length) {
             errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
               + `va en un bloque cuyo ámbito lo cubra o abre uno con ${newNodeFlags("block")}`);
-          }
-          // Un bloque que se audita entero se commitea junto: sólo agrupa código (#84).
-          if (blockAuditMode(block) === "block" && item.kind !== "code") {
-            errors.push(`WORK-TREE-BLOCK-AUDIT: ${unit.work_item_id} es kind=${item.kind ?? "sin kind"} y el bloque ${block.id} «${block.title}» `
-              + "se audita entero (audit: block), que sólo agrupa units de código; va en otro bloque o el bloque se audita por unit");
           }
         }
       }

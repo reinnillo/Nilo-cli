@@ -2,6 +2,9 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { executionLane } from "#execution/isolation";
+import { readHarnessConfig } from "#install/install";
+import { unitKey } from "#work/unit-ref";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { flashStep, openFlashes } from "#work/flash";
@@ -13,12 +16,10 @@ import { requiresAudit } from "#work/unit-states";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
-import { executionLane } from "#execution/isolation";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
-import { unitKey } from "#work/unit-ref";
 import { NEW_NODE_FLAGS, unitPosition } from "#work/unit-placement";
 import { restructurePending, workTreeOrder } from "#work/work-plan";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
@@ -32,7 +33,6 @@ import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { readHarnessConfig } from "#install/install";
 import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
 import { agentIntegrationStatus } from "#agents/hooks";
@@ -194,8 +194,7 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], expired = null,
-  { lane = null, amendment = null, delegations = [] } = {}) {
+function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], { amendment = null, delegations = [] } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim);
   if (handoff) return handoff;
@@ -210,23 +209,12 @@ function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], expire
       command: `nilo code:run:develop --id ${unitId} ${identity} --response PATH`,
       why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
   }
+  // Una entrega se audita con su bloque (`blockStep`, U1, 9.0.0): aquí sólo llega
+  // la de una unit que no está en ningún bloque, y lo que le falta es el bloque.
   if (run.state === "AUDITING") {
-    if (!live) {
-      // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen
-      // lo mismo: el vencido nombra a quien lo tenía.
-      const vencido = expired?.role === "auditor";
-      return { do: "Reclamar la unit como auditor",
-        command: `nilo claim --id ${unitId} --owner ${vencido ? expired.owner : "OWNER"} --role auditor`,
-        why: vencido
-          ? `el claim del auditor ${expired.owner} venció: reclama de nuevo`
-          : "code:run está en AUDITING y no hay claim de auditor; el auditor tiene que ser otro agente que el developer" };
-    }
-    // La aceptación corre por el carril de la unit, sin propuesta ni aprobación
-    // (9.0.0): el host por defecto, o el runner Docker con isolation: docker (H1).
-    const where = lane?.lane === "docker" ? "el runner aislado ejecuta la aceptación" : `la aceptación corre en el host: ${lane?.reason ?? "el carril del proyecto"}`;
-    return { do: `Delegar la auditoría y registrar su veredicto: ${where}`,
-      command: `nilo code:run:audit --id ${unitId} ${identity} --check-results PATH`,
-      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}; ${where}` };
+    return { do: "Ubicar la unit en un bloque: una unit de código se audita con el suyo",
+      command: `nilo work:place --id ${unitId} --initiative SLUG --phase P-000 --session S-000 --block B-000 ${identity} --apply`,
+      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}, y ${unitId} no está en ningún bloque que la audite` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
     const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, delegations) : null;
@@ -299,7 +287,7 @@ function noPathToDone(item, run, claim) {
 }
 
 /**
- * Units de un bloque que se audita entero (8.1.0, #84) que no tienen nada que
+ * Units de código de un bloque (8.1.0, #84; todos desde U1, 9.0.0) que no tienen nada que
  * hacer hasta que el bloque esté completo: entregadas mientras otra sigue
  * trabajando, o aprobadas con el bloque mientras otra (una añadida después)
  * espera. Como las del Human-Gate, no se eligen: `next` sigue con la hermana
@@ -311,7 +299,7 @@ async function blockAuditHolds(root, items, initiativeOf) {
   const holds = new Map();
   for (const item of items.filter((entry) => entry.kind === "code")) {
     const block = await blockContaining(root, initiativeOf.get(item.id), item.id);
-    if (block?.audit !== "block") continue;
+    if (!block) continue;
     if (!states.has(block.ref)) states.set(block.ref, await blockAuditState(root, block.ref));
     const state = states.get(block.ref);
     blockOfUnit.set(item.id, state);
@@ -323,11 +311,11 @@ async function blockAuditHolds(root, items, initiativeOf) {
 }
 
 /**
- * El paso de una unit de un bloque que se audita entero, o `null` si es el de
- * siempre (la unit está trabajando). El bloque se audita con un solo auditor: se
+ * El paso de una unit de código de su bloque, o `null` si es el de siempre (la
+ * unit está trabajando). El bloque se audita con un solo auditor: se
  * le delega el bloque, lo reclama entero y ejecuta `code:block:audit`.
  */
-function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null } = {}) {
+function blockStep(item, claim, state, { delegations = [], sessions = [], initiative = null, expired = null, lane = null } = {}) {
   const phase = state.units.find((entry) => entry.unit === item.id)?.phase;
   if (phase !== "awaiting") return null;
   if (state.ready === "debug") return blockDebugStep(item, claim, state, { delegations, sessions, initiative });
@@ -351,12 +339,16 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   const delegation = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.block === state.block && entry.to_role === "auditor")
     .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0)).at(-1) ?? null;
   const units = state.awaiting.join(", ");
+  // La aceptación corre por el carril de la unit, sin propuesta ni aprobación
+  // (9.0.0): el host por defecto, o el runner Docker con isolation: docker (H1).
+  const where = lane?.lane === "docker" ? "el runner aislado ejecuta la aceptación"
+    : `la aceptación corre en el host: ${lane?.reason ?? "el carril del proyecto"}`;
   if (live) {
-    return { do: `Auditar el bloque ${state.block} entero`,
+    return { do: `Auditar el bloque ${state.block} entero: ${where}`,
       command: `nilo code:block:audit --block ${state.block} --agent-id ${claim.owner} --claim-id ${claim.claim_id} `
         + `--delegation-id ${delegation?.delegation_id ?? "UUID"} --check-results PATH`,
       why: `todas las units del bloque entregaron (${units}): un auditor las juzga juntas, con los checks de cada una etiquetados con su unit; `
-        + "un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo commitea el bloque y sus units quedan en DONE" };
+        + `un FAIL devuelve sólo la culpable y, con todas en PASS, Nilo commitea el bloque y sus units quedan en DONE; ${where}` };
   }
   if (delegation) {
     return { do: `Reclamar el bloque ${state.block} como su auditor`, command: `nilo claim --block ${state.block} --owner ${delegation.agent_id} --role auditor`,
@@ -364,10 +356,15 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       why: `para auditar el bloque entero; lo ejecuta el subagente ${delegation.agent_id}, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt` };
   }
   const session = orchestratorSession(sessions, item.id, initiative);
+  // Un claim vencido y uno que nunca existió piden lo mismo, pero no dicen lo
+  // mismo: el vencido nombra al auditor que lo tenía, y se le vuelve a delegar.
+  const vencido = expired?.role === "auditor" ? expired.owner : null;
   return { do: `Delegar a un auditor el bloque ${state.block} entero`,
-    command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ID `
+    command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role auditor --agent-id ${vencido ?? "ID"} `
       + "--objective TEXT --skill-decision none --skill-reason TEXT",
-    why: `para auditar el bloque entero (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt` };
+    why: vencido
+      ? `el claim del auditor ${vencido} venció: se le vuelve a delegar el bloque entero (${units}) y lo reclama con su launch_prompt`
+      : `para auditar el bloque entero (${units}); un solo auditor, que no entregó ninguna de sus units, lo reclama entero con su launch_prompt` };
 }
 
 /**
@@ -402,12 +399,13 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
     why: `la suite del proyecto falló con el bloque entero (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
 }
 
-function unitStep(item, roles, run, claim, mountDeficits = [], expired = null, context = {}) {
+function unitStep(item, roles, run, claim, mountDeficits = [], context = {}) {
   if (context.block) {
-    const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative });
+    const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative,
+      expired: context.expired, lane: context.lane });
     if (step) return step;
   }
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, expired, context);
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, context);
   const live = claim && !claim.expired;
   if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment);
   if (item.status === "BLOCKED") {
@@ -548,7 +546,7 @@ async function lastExpiredClaim(root, unitId) {
   return readJson(join(recovery, latest)).catch(() => null);
 }
 
-const DELEGATED_ROLE = { "code:run:develop": "developer", "code:run:audit": "auditor", "code:run:debug": "debugger" };
+const DELEGATED_ROLE = { "code:run:develop": "developer", "code:run:debug": "debugger" };
 
 /** La delegación DISPATCHED más reciente del rol en la unit, de ese agente si se nombra. */
 function openDelegation(delegations, unitId, role, agentId = null) {
@@ -746,7 +744,7 @@ async function humanGateHolds(root, items, initiativeOf) {
 const BLOCKER_GUIDES = Object.freeze({ "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:run:debug\b/, "debugging"],
-  [/^nilo (?:code:run:audit|code:block:audit|code:block:show|quality:plan|quality:run)\b/, "certification"],
+  [/^nilo (?:code:block:audit|code:block:show|quality:plan|quality:run)\b/, "certification"],
   [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
@@ -845,7 +843,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // esperando al propietario se elegía primero y su paso era esperar: el relevo
   // paraba la sesión entera aunque hubiera otro trabajo.
   const holds = await humanGateHolds(root, eligible, initiativeOf);
-  // Una unit de un bloque que se audita entero, entregada mientras una hermana trabaja, la espera (8.1.0).
+  // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
   const blocks = await blockAuditHolds(root, eligible, initiativeOf);
   const workable = eligible.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id));
   const choose = (pool) => pool.find((item) => claims.some((claim) => claim.work_item_id === item.id)) ?? pool.find((item) => item.status !== "BLOCKED") ?? null;
@@ -888,8 +886,8 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         command: "nilo human-gate:list",
         why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
           + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
-      : unitStep(target, roles, run, claim, mountDeficits,
-        claim ? null : await lastExpiredClaim(root, target.id), { lane: executionLane(await readHarnessConfig(root), target),
+      : unitStep(target, roles, run, claim, mountDeficits, {
+          expired: claim ? null : await lastExpiredClaim(root, target.id), lane: executionLane(await readHarnessConfig(root), target),
           amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
           block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative });
     if (!step) {

@@ -13,7 +13,7 @@
   - Lo que el sistema operativo reserva a una persona (la ventana de administrador, la contraseña de `sudo`, un
     reinicio) queda PENDING y entra como pregunta en el Human-Gate de las initiatives que auditan. Cuando el
     propietario responda "Instalar ahora", vuelve a lanzar `nilo tools:ensure runner --apply` mientras está presente.
-  - `ISOLATION-RUNNER-UNAVAILABLE` o `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` en `code:run:audit` o `quality:run` no
+  - `ISOLATION-RUNNER-UNAVAILABLE` o `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` en `code:block:audit` o `quality:run` no
     son fallos de la unit: falta el runner o su imagen. `nilo tools:ensure runner --apply` la rehace (o vuelve a
     descargar una imagen por ámbito ya pineada) y se repite el comando.
   - `RUNNER-EXECUTABLE-MISSING` en una unit de otro directorio con otra toolchain (p. ej. Python en un monorepo

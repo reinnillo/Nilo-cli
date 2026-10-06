@@ -30,7 +30,7 @@ Tu entrega es lo que cubre tu reserva (write-set y extensiones) frente a la base
 
 ## Commit del candidato
 
-Antes de entregar, haz commit de tu candidato, sólo con archivos del write-set de la unit. `code:run` acepta un árbol sin commitear, pero el Quality Plan mide `base..HEAD` (sin commit falla con `No hay diff entre … y HEAD`) y `close` exige el write-set commiteado. No mezcles en ese commit nada ajeno a la unit. Si el brief dice que tu unit es de un bloque que se audita entero, no commitees: el commit es del bloque.
+No commitees tu entrega: déjala en el árbol, dentro de tu reserva. Tu unit es de un bloque, que se audita entero, y el commit lo hace Nilo con el PASS del bloque. El índice de git es compartido: un `git add` tuyo arrastraría lo que otra unit tiene a medio escribir.
 
 ## Traspaso del claim
 

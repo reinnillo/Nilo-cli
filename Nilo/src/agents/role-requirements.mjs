@@ -1,5 +1,6 @@
 import { readHistory, recordHistory } from "#work/history";
 import { getWorkItem } from "#work/work-items";
+import { blockOf } from "#work/blocks";
 import { resolveProject } from "#core/paths";
 import { producedCandidate, readUnitCodeRun } from "#work/candidate";
 import { AUDITED_RISKS } from "#work/unit-states";
@@ -27,7 +28,7 @@ import { AUDITED_RISKS } from "#work/unit-states";
  *
  * Un PASS del auditor registrado a mano sobre una unit de código la cerraría sin
  * que nadie ejecutara su aceptación. Se rechaza antes de escribir y se remite a
- * `code:run:audit`, que la ejecuta y registra el mismo PASS. En una unit general
+ * `code:block:audit`, que la ejecuta y registra el mismo PASS. En una unit general
  * de riesgo alto, el PASS del auditor se registra aquí y la cierra.
  */
 export async function recordRoleOutcome(options) {
@@ -35,9 +36,10 @@ export async function recordRoleOutcome(options) {
     const root = await resolveProject(options.project ?? ".");
     const { item } = await getWorkItem(root, options.id);
     if (item.kind === "code") {
-      throw new Error(`HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: ${options.id} es kind=code y su PASS lo da la auditoría que ejecuta `
-        + `su aceptación. No se escribió nada: nilo code:run:audit --id ${options.id} --agent-id ${options.agentId ?? "AGENT_ID"} `
-        + "--claim-id UUID --delegation-id UUID --check-results PATH");
+      const block = await blockOf(root, options.id);
+      throw new Error(`HISTORY-AUDITOR-PASS-REQUIRES-CODE-RUN: ${options.id} es kind=code y su PASS lo da la auditoría de su bloque, que `
+        + `ejecuta su aceptación. No se escribió nada: nilo code:block:audit --block ${block?.ref ?? "INITIATIVE/B-000"} `
+        + `--agent-id ${options.agentId ?? "AGENT_ID"} --claim-id UUID --delegation-id UUID --check-results PATH`);
     }
   }
   return recordHistory(options);

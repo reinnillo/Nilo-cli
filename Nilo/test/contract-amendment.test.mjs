@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { amendWorkContract } from "#work/contract-amendment";
-import { auditRound, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { claimWorkItem } from "#work/claims";
+import { openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { claimBlock, claimWorkItem } from "#work/claims";
+import { blockOf } from "#work/blocks";
 import { acceptFindingLimitation, createFinding, verifyFindings } from "#governance/findings";
 import {
-  ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, claimVivo, delegar, ejecuta, entregar, escalarRepetido,
+  ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, auditarBloque, claimVivo, delegar, ejecuta, entregar, escalarRepetido,
   proyecto, reclamar, soltar, vencer,
 } from "./support/code-cycle.mjs";
 import { amendAuthorizedContract, decideAsRole } from "./support/planning.mjs";
@@ -135,7 +136,8 @@ const RECHAZOS = [
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CERTIFIED/],
   ["con el claim vivo del developer", async (root) => { await startCodeRun({ project: root, workItemId: UNIT }); await reclamar(root, "developer"); },
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*developer/],
-  ["con el claim vivo del auditor", async (root) => { await entregar(root); await reclamar(root, "auditor"); },
+  ["con el claim vivo del auditor", async (root) => { await entregar(root);
+    await claimBlock({ project: root, block: (await blockOf(root, UNIT)).ref, owner: ACTORS.auditor, role: "auditor", ttlSeconds: 900 }); },
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*auditor/],
   ["con el claim vivo del debugger", async (root) => { await escalarRepetido(root); await reclamar(root, "debugger"); },
     (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*debugger/],
@@ -170,11 +172,8 @@ test("work:amend enmienda el contrato de una unit kind=general", async (t) => {
 
 async function escalarPorClase(root, failureClass) {
   await entregar(root);
-  await reclamar(root, "auditor");
-  const claim = await claimVivo(root);
-  const run = await auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
-    delegationId: await delegar(root, claim.owner, "auditor"), checkResults: [{ ...FAIL_CHECK, failure_class: failureClass }],
-    runCommand: ejecuta({ exitCode: 1 }) });
+  await auditarBloque(root, { checks: [{ ...FAIL_CHECK, failure_class: failureClass }], runCommand: ejecuta({ exitCode: 1 }) });
+  const run = await readCodeRun(root, UNIT);
   assert.equal(run.state, "ESCALATED");
   return run;
 }
@@ -277,10 +276,8 @@ test("next: con una limitación aceptada durante el run, una escalación del deb
 });
 
 async function auditarCon(root, checkResults, exitCode) {
-  await reclamar(root, "auditor");
-  const claim = await claimVivo(root);
-  return auditRound({ project: root, id: UNIT, agentId: claim.owner, claimId: claim.claim_id,
-    delegationId: await delegar(root, claim.owner, "auditor"), checkResults, runCommand: ejecuta({ exitCode }) });
+  await auditarBloque(root, { checks: checkResults, runCommand: ejecuta({ exitCode }) });
+  return readCodeRun(root, UNIT);
 }
 
 test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato y el ciclo nuevo audita el contrato enmendado", async (t) => {
@@ -319,11 +316,8 @@ test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato
   const fresh = await startCodeRun({ project: root, workItemId: UNIT });
   assert.deepEqual(fresh.unit.acceptance.checks, AMENDED.acceptance.checks);
   await entregar(root);
-  await reclamar(root, "auditor");
-  const second = await claimVivo(root);
-  const passed = await auditRound({ project: root, id: UNIT, agentId: second.owner, claimId: second.claim_id,
-    delegationId: await delegar(root, second.owner, "auditor"), checkResults: [{ ...PASS_CHECK, check: AMENDED.acceptance.checks[0] }],
-    runCommand: ejecuta() });
+  await auditarBloque(root, { checks: [{ ...PASS_CHECK, check: AMENDED.acceptance.checks[0] }] });
+  const passed = await readCodeRun(root, UNIT);
   assert.equal(passed.state, "COMPLETED", "el ciclo nuevo audita los checks del contrato enmendado");
   const findings = await verifyFindings(root, UNIT);
   assert.equal(findings.ok, true, findings.errors.join("; "));

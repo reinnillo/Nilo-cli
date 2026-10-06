@@ -23,6 +23,7 @@ const NOT_IN_USAGE = Object.freeze({
   "--renew-claim": "retirado en 8.0.0 sin efecto: el hook de contexto de 7.x lo pasa en cada turno hasta que upgrade lo resincroniza",
   "--human-gate": "retirado en 8.0.0: el parser lo rechaza y nombra human-gate:add",
   "--without-runner": "retirado en 8.0.0: el parser lo rechaza y nombra el carril de host del contrato de la unit",
+  "--block-audit": "retirado en 9.0.0: el parser lo rechaza, todo bloque se audita entero",
   "--repo": "no lo usa ningún comando; quitarlo cambia la CLI publicada y lo decide el propietario",
 });
 
@@ -74,9 +75,10 @@ test("la sintaxis de un comando sigue en sus líneas de continuación, y la pros
 test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su reemplazo", () => {
   const cli = new URL("../bin/nilo.mjs", import.meta.url);
   const help = spawnSync(process.execPath, [fileURLToPath(cli), "--help"], { encoding: "utf8" }).stdout;
-  const replacement = { "execution:plan": /code:run:audit.*quality:run/, "execution:approve": /no hay aprobaciones/,
-    "execution:rebind": /no hay aprobaciones/, "execution:run": /code:run:audit.*quality:run/, "quality:approve": /quality:run --quality-plan/,
-    "test:postgres:provision": /en su propio comando/, "test:postgres:release": /en su propio comando/ };
+  const replacement = { "execution:plan": /code:block:audit.*quality:run/, "execution:approve": /no hay aprobaciones/,
+    "execution:rebind": /no hay aprobaciones/, "execution:run": /code:block:audit.*quality:run/, "quality:approve": /quality:run --quality-plan/,
+    "test:postgres:provision": /en su propio comando/, "test:postgres:release": /en su propio comando/,
+    "code:run:audit": /se audita con su bloque: nilo code:block:audit --block/ };
   for (const [command, use] of Object.entries(replacement)) {
     assert.doesNotMatch(help, new RegExp(`nilo ${command}\b`), `${command} sigue en la ayuda`);
     const result = spawnSync(process.execPath, [fileURLToPath(cli), command], { encoding: "utf8" });
