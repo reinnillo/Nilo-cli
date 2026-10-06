@@ -11,17 +11,19 @@ import { liveReservations, reservationOverlaps } from "#work/reservations";
  * `next` elegía una unit y daba un paso, así que con varios developers el
  * orchestrator lanzaba de una en una o adivinaba qué podía ir en paralelo. El
  * lote es de una initiative (la del foco de `next`) y de su fase abierta: la
- * primera, en orden del árbol, con units sin cerrar. De ella entran las units
+ * que dice `phaseGate` (A2), que retiene las units de las fases posteriores. De
+ * ella entran las units
  * `READY` sin claim cuyas dependencias están en `DONE`, que el Human-Gate no
  * retiene y cuyo write-set no pisa ninguna reserva viva ni la de otra unit ya
  * elegida. La elección es voraz en orden del árbol: dos units que se pisan
  * nunca salen juntas, y la segunda espera a que la primera se cierre.
  *
  * `items` son las units del proyecto, `order` su rango en el árbol
- * (`workTreeOrder`), `initiativeOf` su initiative, `claims` los claims vivos y
- * `holds` las units que retiene el Human-Gate (`id → preguntas`).
+ * (`workTreeOrder`), `initiativeOf` su initiative, `claims` los claims vivos,
+ * `holds` las units que retiene el Human-Gate (`id → preguntas`) y `phases` las
+ * que retiene el orden de las fases (`phaseGate`).
  */
-export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map() }) {
+export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), phases }) {
   if (!initiative) return null;
   const rank = (item) => order.get(item.id) ?? Infinity;
   const own = items.filter((item) => initiativeOf.get(item.id) === initiative && item.status !== "DONE" && order.has(item.id))
@@ -37,7 +39,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   const reservations = await liveReservations(root);
   const units = [];
   const waiting = [];
-  for (const item of own.filter((entry) => placements.get(entry.id)?.phase === phase && entry.status === "READY" && !claimed.has(entry.id))) {
+  for (const item of own.filter((entry) => !phases.has(entry.id) && entry.status === "READY" && !claimed.has(entry.id))) {
     const run = item.kind === "code" ? await readJson(unitFile(harnessPaths(root).codeRuns, item.id)).catch(() => null) : null;
     // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
     if (run && run.state !== "DEVELOPING") continue;

@@ -499,6 +499,45 @@ export async function workTreeOrder(project = ".") {
 }
 
 /**
+ * El orden de las fases (A2, 9.0.0): la fase abierta de una initiative es la
+ * primera, por número, con una unit sin DONE, y una unit `READY` de una fase
+ * posterior no se abre hasta que esa se cierre. Hasta 8.x nada lo decidía: el
+ * orden del árbol sólo ordenaba, y en cuanto la fase en curso tenía algo
+ * bloqueado o retenido, `next` ofrecía trabajo de la siguiente.
+ *
+ * Es la única fuente de la regla: `claim` la impone, y `next` y el lote leen la
+ * misma respuesta. Lo ya abierto (fuera de `READY`) no se retiene: la regla
+ * impide abrir, no deja trabajo a medias. Un árbol marcado para reestructurar
+ * es anterior al estándar y queda fuera. Devuelve `unit → { initiative, phase,
+ * open, pending }` de cada unit retenida: su fase, la abierta y lo que le falta.
+ */
+export async function phaseGate(project = ".", items = null) {
+  const root = await resolveProject(project);
+  const status = new Map((items ?? await listWorkItems(root)).map((item) => [item.id, item.status]));
+  const held = new Map();
+  for (const tree of await activeTrees(harnessPaths(root))) {
+    if (isMarkedForRestructure(tree)) continue;
+    let open = null;
+    for (const phase of byNumber(tree.phases)) {
+      const units = byNumber(phase.blocks).flatMap((block) => byNumber(block.units)).map((unit) => unit?.work_item_id).filter((id) => status.has(id));
+      if (!open) {
+        const pending = units.filter((id) => status.get(id) !== "DONE");
+        if (pending.length) open = { phase: phase.id, pending };
+        continue;
+      }
+      for (const id of units.filter((unit) => status.get(unit) === "READY")) held.set(id, { initiative: tree.id, phase: phase.id, open: open.phase, pending: open.pending });
+    }
+  }
+  return held;
+}
+
+/** El rechazo de abrir una unit retenida por `phaseGate`: qué fase está abierta y qué le falta. */
+export function phaseNotOpenError(id, gate) {
+  return new Error(`WORK-PHASE-NOT-OPEN: ${id} es de la fase ${gate.phase} de ${gate.initiative} y la fase ${gate.open} sigue abierta `
+    + `(${gate.pending.join(", ")} sin DONE); las fases se trabajan en orden y ${gate.phase} se abre cuando ${gate.open} se cierre`);
+}
+
+/**
  * Initiatives anteriores al estándar de fases (marcadas por el upgrade) y lo
  * que su árbol incumpliría escrito tal cual sin la marca: lo que el planner
  * tiene que resolver con `work:plan:write` antes de añadirles units.

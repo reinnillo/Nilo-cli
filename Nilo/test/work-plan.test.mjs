@@ -86,7 +86,7 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
     assert.equal(blocked.applied, false);
     for (const id of ["UNIT-ONE", "UNIT-TWO"]) {
       assert.ok(blocked.diagnostics.includes(`WORK-UNIT-ORPHAN: ${id} vive en queue/fixture y no está en ningún bloque de un árbol; ubícala con `
-        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --phase-kind analisis|diseno|desarrollo|verificacion|entrega --phase-deliverable TEXT --phase-exit-criteria TEXT `
+        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --phase-kind exploracion|planeacion|diseno|desarrollo|verificacion|entrega --phase-deliverable TEXT --phase-exit-criteria TEXT `
         + "--block B-000|--block-title TEXT --block-scope PATH --apply"),
         blocked.diagnostics.join("\n"));
     }
@@ -161,7 +161,7 @@ test("dos initiatives con los mismos números de fase y bloque conviven en el í
   const data = await fixture(); t.after(data.cleanup);
   const { roleBrief } = await import("#agents/briefs");
   const base = { project: data.root, kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/notas.md"], acceptance: ["Funciona"], tests: ["node --test"] };
-  const nuevo = { phaseTitle: "Fase compartida", phaseKind: "analisis", blockTitle: "Bloque inicial" };
+  const nuevo = { phaseTitle: "Fase compartida", phaseKind: "planeacion", blockTitle: "Bloque inicial" };
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-A", goal: "Primera unit del bloque de la initiative uno", initiativeId: "init-uno", ...nuevo });
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-B", goal: "Segunda unit del bloque de la initiative uno", initiativeId: "init-uno", phase: "P-000", block: "B-000" });
   await addAuthorizedWorkItem({ ...base, id: "UNIT-UNO-C", goal: "Unit de otro bloque en la initiative uno", initiativeId: "init-uno", phase: "P-000", blockTitle: "Otro bloque" });

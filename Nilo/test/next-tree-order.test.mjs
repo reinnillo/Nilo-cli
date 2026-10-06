@@ -22,7 +22,7 @@ async function fixture() {
 
 const unit = (initiativeId, goal) => ({ initiativeId, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "planner", risk: "low",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'] });
-const PHASE = { phaseTitle: "Análisis", phaseKind: "analisis", blockTitle: "Bloque" };
+const PHASE = { phaseTitle: "Análisis", phaseKind: "planeacion", blockTitle: "Bloque" };
 const treePath = (root, initiative) => join(root, ".Nilo", "work", "queue", initiative, "initiative.json");
 
 test("next trabaja en orden del árbol: P-000/…/U-001 antes que P-001/…/U-000, y una initiative tras otra", async (t) => {
@@ -31,7 +31,7 @@ test("next trabaja en orden del árbol: P-000/…/U-001 antes que P-001/…/U-00
   const first = await addAuthorizedWorkItem({ project: root, ...unit("alfa", "la primera creada"), ...PHASE });
   const second = await addAuthorizedWorkItem({ project: root, ...unit("alfa", "la segunda creada"), phase: "P-000", block: "B-000" });
   // La primera se reubica en una fase posterior y conserva su número: queda P-001/…/U-000.
-  await placeAuthorizedWorkItem({ project: root, id: first.id, initiativeId: "alfa", phaseTitle: "Análisis posterior", phaseKind: "analisis",
+  await placeAuthorizedWorkItem({ project: root, id: first.id, initiativeId: "alfa", phaseTitle: "Análisis posterior", phaseKind: "planeacion",
     blockTitle: "Bloque posterior", apply: true });
   await addAuthorizedWorkItem({ project: root, ...unit("beta", "otra initiative"), ...PHASE });
   assert.deepEqual([...(await workTreeOrder(root)).keys()], ["alfa/U-001", "alfa/U-000", "beta/U-000"]);
@@ -58,7 +58,7 @@ test("una initiative marcada sigue trabajando sus units, lo dice en next y pide 
   const working = await checkedNextAction({ project: root });
   assert.equal(working.active.unit_id, created.id, "sus units en curso siguen elegibles");
   assert.deepEqual(working.restructure, [{ initiative_id: "legada", reason: "fases anteriores al estándar",
-    errors: ["WORK-TREE-DECLARATION: la fase P-000 «Análisis» no declara su tipo (--phase-kind analisis|diseno|desarrollo|verificacion|entrega)"] }]);
+    errors: ["WORK-TREE-DECLARATION: la fase P-000 «Análisis» no declara su tipo (--phase-kind exploracion|planeacion|diseno|desarrollo|verificacion|entrega)"] }]);
   await assert.rejects(addAuthorizedWorkItem({ project: root, ...unit("legada", "trabajo nuevo"), phase: "P-000", block: "B-000" }),
     /WORK-TREE-RESTRUCTURE-REQUIRED: legada/);
 

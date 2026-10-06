@@ -10,9 +10,9 @@ import { normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
 import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 const INITIATIVE = "aislamiento-tenants";
-const NEW_NODES = { phaseTitle: "Implementación", phaseKind: "analisis", blockTitle: "CLI y gates" };
+const NEW_NODES = { phaseTitle: "Implementación", phaseKind: "planeacion", blockTitle: "CLI y gates" };
 const FIRST = { phase: "P-000", block: "B-000" };
-const NEW_PHASE = { phaseTitle: "Nueva", phaseKind: "analisis", phaseDeliverable: "El análisis entregado", phaseExitCriteria: "El análisis está revisado" };
+const NEW_PHASE = { phaseTitle: "Nueva", phaseKind: "planeacion", phaseDeliverable: "El análisis entregado", phaseExitCriteria: "El análisis está revisado" };
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-placement-"));
@@ -62,7 +62,7 @@ test("la primera unit de una initiative nueva queda en P-000/B-000/U-000 con su 
   assert.equal(created.id, `${INITIATIVE}/U-000`);
   assert.equal(created.ref, `${INITIATIVE}/U-000`);
   assert.match(created.path, /^\.Nilo\/work\/queue\/aislamiento-tenants\/units\/.+\.json$/);
-  assert.deepEqual(created.placement_review.placement.phase, { id: "P-000", title: "Implementación", kind: "analisis" });
+  assert.deepEqual(created.placement_review.placement.phase, { id: "P-000", title: "Implementación", kind: "planeacion" });
 
   const initiative = await tree(root, INITIATIVE);
   const [phase] = initiative.phases;
@@ -134,7 +134,7 @@ test("work:add rechaza una unit sin ubicación y dice cómo declararla", async (
   await assert.rejects(addAuthorizedWorkItem({ project: root, placed: false, initiativeId: INITIATIVE, ...unit("sin ubicación") }), (error) => {
     assert.match(error.message, /UNIT-PLACEMENT-REQUIRED/);
     assert.match(error.message, /--phase P-000 --block B-000/);
-    assert.match(error.message, /--phase-title TEXT --phase-kind analisis\|diseno\|desarrollo\|verificacion\|entrega --phase-deliverable TEXT --phase-exit-criteria TEXT --block-title TEXT --block-scope PATH/);
+    assert.match(error.message, /--phase-title TEXT --phase-kind exploracion\|planeacion\|diseno\|desarrollo\|verificacion\|entrega --phase-deliverable TEXT --phase-exit-criteria TEXT --block-title TEXT --block-scope PATH/);
     assert.doesNotMatch(error.message, /session/);
     return true;
   });
@@ -181,7 +181,7 @@ test("work:plan:write numera los nodos nuevos y rechaza un id que Nilo no asign�
   ]) await assert.rejects(writeAuthorizedWorkPlan(plan(phases)), /WORK-PLAN-ID-FOREIGN/);
 
   // P-000 y B-000 se conservan, el bloque nuevo se numera y las units conservan su número.
-  const written = await writeAuthorizedWorkPlan(plan([{ id: "P-000", title: "Implementación", kind: "analisis", blocks: [
+  const written = await writeAuthorizedWorkPlan(plan([{ id: "P-000", title: "Implementación", kind: "planeacion", blocks: [
     { id: "B-000", title: "CLI", units: [units[0]] }, { title: "Guías", units: [units[1]] }] }]));
   const [phase] = written.initiatives[0].phases;
   assert.deepEqual(phase.blocks.map((block) => block.id), ["B-000", "B-001"]);

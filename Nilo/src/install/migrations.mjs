@@ -12,7 +12,7 @@ import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace
 import { migrateHistoryEvents } from "#work/history";
 import { unitFileName, unitLocations } from "#work/unit-storage";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
-import { RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
+import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 import { loadOwnerProfile } from "#governance/owner-profile";
@@ -363,21 +363,31 @@ async function unitStorageMigration(root) {
 const LEVELS = Object.freeze([["phase", "phases"], ["block", "blocks"], ["unit", "units"]]);
 
 /**
- * 9.0.0: la sesión sale del árbol. Los bloques de cada sesión pasan a colgar de
- * su fase, en el mismo orden y con sus números, y la secuencia de sesiones se
- * descarta. Devuelve el mismo árbol si no tenía sesiones. Corre antes de la
- * numeración de 7.0.0, así que un árbol anterior a 7.0.0 se aplana y se numera
- * en el mismo upgrade, y la numeración sólo conoce la forma nueva.
+ * 9.0.0: el árbol en la forma de 9.0.0. Devuelve el mismo árbol si ya la tiene.
+ *
+ *   - La sesión sale del árbol (A1). Los bloques de cada sesión pasan a colgar
+ *     de su fase, en el mismo orden y con sus números, y la secuencia de
+ *     sesiones se descarta.
+ *   - Las fases son las etapas del trabajo (A2): un tipo renombrado pasa al que
+ *     lo sustituye (`RENAMED_PHASE_KINDS`, `analisis` → `planeacion`).
+ *
+ * Corre antes de la numeración de 7.0.0, así que un árbol anterior a 7.0.0 se
+ * pone al día y se numera en el mismo upgrade, y la numeración sólo conoce la
+ * forma nueva.
  */
-function withoutSessions(tree) {
+function currentTree(tree) {
   const phases = Array.isArray(tree?.phases) ? tree.phases : [];
-  const nested = (phase) => Boolean(phase) && typeof phase === "object" && Object.hasOwn(phase, "sessions");
-  if (!phases.some(nested) && !Object.hasOwn(tree?.sequences ?? {}, "session")) return tree;
+  const record = (phase) => Boolean(phase) && typeof phase === "object";
+  const nested = (phase) => record(phase) && Object.hasOwn(phase, "sessions");
+  const renamed = (phase) => record(phase) && Object.hasOwn(RENAMED_PHASE_KINDS, phase.kind ?? "");
+  if (!phases.some((phase) => nested(phase) || renamed(phase)) && !Object.hasOwn(tree?.sequences ?? {}, "session")) return tree;
   const { session: _session, ...sequences } = tree.sequences ?? {};
   return { ...tree, ...(tree.sequences ? { sequences } : {}), phases: phases.map((phase) => {
-    if (!nested(phase)) return phase;
+    if (!record(phase)) return phase;
     const { sessions, ...rest } = phase;
-    return { ...rest, blocks: [...(Array.isArray(rest.blocks) ? rest.blocks : []),
+    const kind = renamed(phase) ? { kind: RENAMED_PHASE_KINDS[phase.kind] } : {};
+    if (!nested(phase)) return { ...rest, ...kind };
+    return { ...rest, ...kind, blocks: [...(Array.isArray(rest.blocks) ? rest.blocks : []),
       ...(Array.isArray(sessions) ? sessions : []).flatMap((session) => (Array.isArray(session?.blocks) ? session.blocks : []))] };
   }) };
 }
@@ -392,9 +402,9 @@ async function treeFiles(root) {
       const path = join(base, entry.name, "initiative.json");
       if (!(await exists(path))) continue;
       const stored = JSON.parse(await readFile(path, "utf8"));
-      const tree = withoutSessions(stored);
+      const tree = currentTree(stored);
       const files = found.get(entry.name) ?? {};
-      files[scope] = { path, relative_path: normalized(relative(root, path)), tree, flattened: tree !== stored };
+      files[scope] = { path, relative_path: normalized(relative(root, path)), tree, updated: tree !== stored };
       found.set(entry.name, files);
     }
   }
@@ -416,7 +426,7 @@ function unnumbered(tree) {
 
 /**
  * 7.0.0: los árboles anteriores al estándar de nombres y de fases; 9.0.0: los
- * que todavía tienen sesiones (`withoutSessions`).
+ * que no están en la forma de 9.0.0 (`currentTree`).
  *
  * Renumera fases y bloques de cada initiative, activa y archivada,
  * en orden del árbol y desde `000`, y numera sus nodos de unit (`U-###`). Una
@@ -434,8 +444,8 @@ async function treeStandardMigration(root) {
     const renumber = Object.values(files).some(({ tree }) => unnumbered(tree));
     const mark = files.active && !isMarkedForRestructure(files.active.tree)
       && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind));
-    const flattened = Object.values(files).some((file) => file.flattened);
-    if (!renumber && !mark && !flattened) continue;
+    const updated = Object.values(files).some((file) => file.updated);
+    if (!renumber && !mark && !updated) continue;
     const next = { phase: 0, block: 0, unit: 0 };
     const mapping = { phase: new Map(), block: new Map(), unit: new Map() };
     const numberOf = (level, node) => {

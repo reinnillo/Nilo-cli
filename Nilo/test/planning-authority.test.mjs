@@ -23,14 +23,14 @@ async function fixture() {
 
 function identity(data, overrides = {}) { return { agentId: "planner-1", claimId: data.claim.claim_id, delegationId: data.delegation.delegation_id, planningContext: "init-a", ...overrides }; }
 function unit(data, overrides = {}) { return { project: data.root, goal: "Implementar una unidad verificable y acotada", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Resultado disponible"], tests: ["node --test"], initiativeId: "init-a",
-  phaseTitle: "Fase A", phaseKind: "analisis", phaseDeliverable: "El análisis de la iniciativa A", phaseExitCriteria: "El análisis está entregado",
+  phaseTitle: "Fase A", phaseKind: "planeacion", phaseDeliverable: "El análisis de la iniciativa A", phaseExitCriteria: "El análisis está entregado",
   blockTitle: "Bloque A", blockScope: ["docs/**", ".Nilo/docs/**"],
   ...identity(data), ...overrides }; }
 
 test("sólo planner delegado con claim activo puede crear unit y plan", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await addWorkItem(unit(data));
-  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-a", title: "Iniciativa A", status: "READY", phases: [{ id: "P-000", title: "Fase A", kind: "analisis", deliverable: "El análisis de la iniciativa A", exit_criteria: "El análisis está entregado", status: "READY", blocks: [{ id: "B-000", title: "Bloque A", scope: ["docs/**"], status: "READY", units: [{ title: "Unit A", status: "READY", work_item_id: "init-a/U-000" }] }] }] }] };
+  const plan = { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-a", title: "Iniciativa A", status: "READY", phases: [{ id: "P-000", title: "Fase A", kind: "planeacion", deliverable: "El análisis de la iniciativa A", exit_criteria: "El análisis está entregado", status: "READY", blocks: [{ id: "B-000", title: "Bloque A", scope: ["docs/**"], status: "READY", units: [{ title: "Unit A", status: "READY", work_item_id: "init-a/U-000" }] }] }] }] };
   await writeWorkPlan({ project: data.root, plan, ...identity(data) });
   assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "work-plan.json"))).initiatives[0], "init-a");
 });

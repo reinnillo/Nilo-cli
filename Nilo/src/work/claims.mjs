@@ -14,6 +14,7 @@ import { ROLE_IDS } from "#agents/roles";
 import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
 import { blockOf, readBlock } from "#work/blocks";
 import { blockAuditState, blockAwaitsDiagnosis } from "#execution/block-audit";
+import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 
 /** Quién toma un bloque entero: su auditor y, cuando la suite falló, su debugger (H2, 9.0.0). */
 const BLOCK_ROLES = new Set(["auditor", "debugger"]);
@@ -209,6 +210,9 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
     const prerequisite = (await getWorkItem(root, dependency)).item;
     if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
   }
+  // Las fases anteriores son una dependencia de toda unit que se abre (A2, 9.0.0).
+  const gate = item.status === "READY" ? (await phaseGate(root)).get(id) : null;
+  if (gate) throw phaseNotOpenError(id, gate);
   // El debugger de un bloque que espera diagnóstico entra en sus units que esperan auditoría.
   const diagnosing = blockDiagnosis && item.status === "AWAITING_AUDIT";
   if (!diagnosing && !(await allowedRole(root, item, role, owner))) {

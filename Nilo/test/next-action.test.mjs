@@ -248,7 +248,7 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
   const root = await resolveProject(created);
   // Lo que escribe quien planifica: la unit en un fichero (W1).
   await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "planner",
-    placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], phase_kind: "analisis", phase_deliverable: "El análisis inicial",
+    placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], phase_kind: "planeacion", phase_deliverable: "El análisis inicial",
       phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],
       block_title: TEXTOS["block-title"] } }), "utf8");
 
@@ -278,7 +278,7 @@ test("con sólo una sesión ligada a una unit, next delega la planificación des
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Ligada" }));
   const root = await resolveProject(created);
   await writeFile(join(root, "primera-unit.json"), JSON.stringify({ goal: TEXTOS.goal, kind: "general", assigned_role: "planner",
-    placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], phase_kind: "analisis", phase_deliverable: "El análisis inicial",
+    placement: { initiative: CONTENIDO.INITIATIVE, phase_title: TEXTOS["phase-title"], phase_kind: "planeacion", phase_deliverable: "El análisis inicial",
       phase_exit_criteria: "El análisis está revisado", block_scope: ["docs/**"],
       block_title: TEXTOS["block-title"] } }), "utf8");
   // La sesión quedó ligada a una unit que ya se cerró.

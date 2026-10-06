@@ -26,7 +26,7 @@ const unit = (goal, writeSet = ["docs/**"]) => ({
   readSet: ["docs/**"], writeSet, acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'],
 });
 
-const PHASE = { phaseTitle: "Análisis", phaseKind: "analisis", phaseDeliverable: "El análisis del sistema", phaseExitCriteria: "El análisis está revisado" };
+const PHASE = { phaseTitle: "Análisis", phaseKind: "planeacion", phaseDeliverable: "El análisis del sistema", phaseExitCriteria: "El análisis está revisado" };
 const BLOCK = { blockTitle: "Bloque", blockScope: ["docs/**"] };
 
 async function tree(root) {
@@ -37,7 +37,7 @@ async function tree(root) {
 function built({ blocks = 1, units = 1 } = {}) {
   let n = 0;
   const items = new Map();
-  const phase = { id: "P-000", title: "Fase", status: "READY", kind: "analisis", deliverable: "El análisis", exit_criteria: "Revisado", blocks: [] };
+  const phase = { id: "P-000", title: "Fase", status: "READY", kind: "planeacion", deliverable: "El análisis", exit_criteria: "Revisado", blocks: [] };
   for (let b = 0; b < blocks; b += 1) {
     const block = { id: `B-${String(b).padStart(3, "0")}`, title: "Bloque", status: "READY", scope: ["docs/**"], units: [] };
     for (let u = 0; u < units; u += 1) {
@@ -107,7 +107,7 @@ test("work:add y work:add --from rechazan declarar cómo se audita un bloque", a
   t.after(() => rm(parent, { recursive: true, force: true }));
   const spec = (block) => ({ goal: "Analizar una parte del sistema entera", kind: "general", assigned_role: "planner",
     risk: "low", write_set: ["docs/**"], read_set: ["docs/**"], acceptance: ["Queda verificado"], tests: ["node --version"],
-    placement: { initiative: INITIATIVE, phase: { title: "Análisis", kind: "analisis", deliverable: "El análisis", exit_criteria: "Revisado" }, ...block } });
+    placement: { initiative: INITIATIVE, phase: { title: "Análisis", kind: "planeacion", deliverable: "El análisis", exit_criteria: "Revisado" }, ...block } });
   const anidado = await reviewWorkAddSpec({ project: root, spec: spec({ block: { title: "Bloque", scope: ["docs/**"], audit: "block" } }) });
   assert.deepEqual(anidado.errors.map((entry) => entry.field), ["placement.block.audit"]);
   assert.match(anidado.errors[0].problem, /no es un campo de una block nueva/);
@@ -130,7 +130,7 @@ test("el quinto work:add en un bloque falla con el tope y el comando para abrir 
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const first = await addAuthorizedWorkItem({ ...unit("primera"), project: root, ...PHASE, ...BLOCK });
-  assert.deepEqual(first.placement_review.placement.phase, { id: "P-000", title: "Análisis", kind: "analisis" });
+  assert.deepEqual(first.placement_review.placement.phase, { id: "P-000", title: "Análisis", kind: "planeacion" });
   const stored = (await tree(root)).phases[0];
   assert.deepEqual([stored.deliverable, stored.exit_criteria, stored.blocks[0].scope],
     ["El análisis del sistema", "El análisis está revisado", ["docs/**"]]);

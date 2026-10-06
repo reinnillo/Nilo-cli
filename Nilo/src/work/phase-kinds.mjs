@@ -20,15 +20,27 @@ import { scopedRelativePath } from "#core/paths";
  * es verificar; `security-adversary` hace el discovery y el retest L5. La fila
  * sólo restringe el rol asignado de una unit: el debugger a demanda no se asigna
  * y entra sobre la unit donde esté, en cualquier fase (N2, 9.0.0).
+ *
+ * Desde 9.0.0 las fases son las etapas del trabajo, y se trabajan en orden: una
+ * no se abre hasta que la anterior del árbol está en DONE (`phaseGate`). El
+ * orden es el del árbol, no el de este catálogo: un plan puede volver a
+ * desarrollo después de una verificación.
  */
 export const PHASE_KINDS = Object.freeze({
-  analisis: phaseKind("entender el problema y el sistema", ["architect", "planner", "skill-curator"], ["general"], ["report"]),
-  diseno: phaseKind("decidir la forma: arquitectura, interfaz y contratos", ["architect", "product-designer"], ["general"], ["report"]),
+  exploracion: phaseKind("entender un proyecto existente: stack, estructura, convenciones, pruebas y despliegue",
+    ["architect", "planner", "skill-curator"], ["general"], ["report"]),
+  planeacion: phaseKind("decidir arquitectura, lenguaje, framework, librerías, datos, integraciones y validaciones, "
+    + "y llevar al Human-Gate lo que es del propietario", ["architect", "planner", "skill-curator"], ["general"], ["report"]),
+  diseno: phaseKind("UI, UX, estilo visual, organización de las partes y recursos (imágenes, video)",
+    ["product-designer", "architect"], ["general"], ["report"]),
   desarrollo: phaseKind("construir el producto", ["developer"], ["code"], ["code"]),
-  verificacion: phaseKind("validar lo integrado: auditoría, seguridad, rendimiento y diagnóstico",
+  verificacion: phaseKind("validar lo integrado: e2e entre bloques, rendimiento y seguridad L5",
     ["auditor", "security-adversary", "debugger"], ["general"], ["report"]),
-  entrega: phaseKind("documentación de usuario, notas de la release y guía de migración", ["planner", "architect"], ["general"], ["report"]),
+  entrega: phaseKind("despliegue, documentación de usuario, notas y migración", ["planner", "architect"], ["general"], ["report"]),
 });
+
+/** Tipos de fase que 9.0.0 renombró, con el que los sustituye: los migra `upgrade`. */
+export const RENAMED_PHASE_KINDS = Object.freeze({ analisis: "planeacion" });
 
 function phaseKind(purpose, roles, kinds, deliverables) {
   return Object.freeze({ purpose, roles: Object.freeze(roles), kinds: Object.freeze(kinds), deliverables: Object.freeze(deliverables) });
@@ -119,7 +131,7 @@ export function declarationFlagName(level, field) {
   return NODE_DECLARATIONS[level]?.[field];
 }
 
-/** La flag con su valor de ejemplo: `--phase-kind analisis|diseno|…`. */
+/** La flag con su valor de ejemplo: `--phase-kind exploracion|planeacion|…`. */
 export function declarationFlag(level, field) {
   return `${declarationFlagName(level, field)} ${DECLARATION_HINT[field]}`;
 }

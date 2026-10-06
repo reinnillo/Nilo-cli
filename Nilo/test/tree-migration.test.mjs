@@ -118,25 +118,30 @@ test("el upgrade aplana las sesiones, renumera fases y bloques, conserva las uni
   for (const [path, content] of Object.entries(before.work)) assert.equal(restored[path], content, `rollback: ${path}`);
 });
 
-/** Un árbol de 8.x: numerado y tipado, con sus bloques repartidos en dos sesiones y la secuencia de sesiones. */
-function withSessions(tree) {
+/**
+ * Un árbol de 8.x: numerado y tipado con el catálogo de 8.x (la fase de
+ * planeación era `analisis`), con sus bloques repartidos en dos sesiones y la
+ * secuencia de sesiones.
+ */
+function as8x(tree) {
   const { sequences, ...rest } = tree;
   return { ...rest, sequences: { ...sequences, session: 2 }, phases: tree.phases.map(({ blocks, ...phase }) => ({ ...phase,
+    kind: phase.kind === "planeacion" ? "analisis" : phase.kind,
     sessions: [{ id: "S-000", title: "Primer tramo", status: "READY", goal: "Construir lo primero", blocks: blocks.slice(0, 1) },
       { id: "S-001", title: "Segundo tramo", status: "READY", goal: "Construir lo segundo", blocks: blocks.slice(1) }] })) };
 }
 
-// A1 (9.0.0): la sesión sale del árbol. El upgrade la aplana en el árbol activo
-// y en el archivado, sin renumerar nada: fase, bloque y unit conservan su número
-// y su orden, y el árbol sigue trabajándose.
-test("el upgrade aplana las sesiones de un árbol 8.x conservando números y orden, es idempotente y el rollback lo deshace", async (t) => {
+// A1 y A2 (9.0.0): la sesión sale del árbol y `analisis` pasa a `planeacion`.
+// El upgrade pone al día el árbol activo y el archivado sin renumerar nada:
+// fase, bloque y unit conservan su número y su orden, y el árbol se sigue trabajando.
+test("el upgrade aplana las sesiones de un árbol 8.x y mapea sus fases, conservando números y orden; es idempotente y el rollback lo deshace", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-tree-sessions-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "project");
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Ocho uno" }));
   const root = await resolveProject(created);
-  const phase = { phaseTitle: "Análisis", phaseKind: "analisis" };
+  const phase = { phaseTitle: "Análisis", phaseKind: "planeacion" };
   const goal = (n) => ({ initiativeId: INITIATIVE, goal: `Analizar la parte ${n} de la emisión de tokens`, kind: "general", assignedRole: "planner", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda entregada"], tests: ['node -e "process.exit(0)"'] });
   const refs = [(await addAuthorizedWorkItem({ project: root, ...goal(0), ...phase, blockTitle: "Primero" })).id];
@@ -149,22 +154,27 @@ test("el upgrade aplana las sesiones de un árbol 8.x conservando números y ord
   const active = join(work, "queue", INITIATIVE, "initiative.json");
   const archived = join(work, "history", INITIATIVE, "initiative.json");
   const flat = { active: JSON.parse(await readFile(active, "utf8")), archived: JSON.parse(await readFile(archived, "utf8")) };
-  await writeFile(active, `${JSON.stringify(withSessions(flat.active), null, 2)}\n`);
-  await writeFile(archived, `${JSON.stringify(withSessions(flat.archived), null, 2)}\n`);
+  await writeFile(active, `${JSON.stringify(as8x(flat.active), null, 2)}\n`);
+  await writeFile(archived, `${JSON.stringify(as8x(flat.archived), null, 2)}\n`);
   const before = await files(root, ".Nilo/work");
   await assert.rejects(readWorkPlan(root), /WORK-TREE-SESSION-RETIRED/, "antes del upgrade, el árbol con sesiones no se lee");
+  // Sólo con el catálogo viejo, tampoco: analisis ya no es un tipo de fase.
+  await writeFile(active, `${JSON.stringify({ ...flat.active, phases: flat.active.phases.map((entry) => ({ ...entry, kind: "analisis" })) }, null, 2)}\n`);
+  await assert.rejects(readWorkPlan(root), /PHASE-KIND-UNKNOWN: "analisis"/);
+  await writeFile(active, before[relative(root, active).replaceAll("\\", "/")]);
 
   const applied = await applyUpgrade({ project: root, apply: true });
   assert.equal(applied.applied, true);
   assert.equal(applied.tree_renumbering, undefined, "aplanar no renumera");
   const tree = JSON.parse(await readFile(active, "utf8"));
-  assert.deepEqual(tree.phases.map((entry) => [entry.id, entry.kind, Object.hasOwn(entry, "sessions")]), [["P-000", "analisis", false]]);
+  assert.deepEqual(tree.phases.map((entry) => [entry.id, entry.kind, Object.hasOwn(entry, "sessions")]), [["P-000", "planeacion", false]]);
   assert.deepEqual(tree.phases[0].blocks.map((block) => [block.id, block.units.map((unit) => unit.id)]), [["B-000", ["U-000"]], ["B-001", ["U-001", "U-002"]]]);
   assert.deepEqual(tree.sequences, { phase: 1, block: 2, unit: 4 });
   assert.equal(tree.restructure_required, undefined, "un árbol tipado no se marca");
   const history = JSON.parse(await readFile(archived, "utf8"));
   assert.deepEqual(history.phases[0].blocks.map((block) => [block.id, block.units.map((unit) => unit.id)]), [["B-000", ["U-003"]]]);
   assert.equal(Object.hasOwn(history.sequences, "session"), false);
+  assert.equal(history.phases[0].kind, "planeacion");
   // Se lee y se trabaja.
   assert.equal((await readWorkPlan(root)).initiatives[0].phases[0].blocks.length, 2);
   assert.equal((await nextAction({ project: root })).active.placement.block, "B-000");

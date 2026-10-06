@@ -22,7 +22,7 @@ async function fixture() {
 const INITIATIVE = "creacion-componente-btnSubmint";
 const unit = (goal) => ({ initiativeId: INITIATIVE, goal: `Objetivo verificable: ${goal}`, kind: "general", assignedRole: "planner", risk: "low",
   readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Queda verificado"], tests: ['node -e "process.exit(0)"'] });
-const PHASE = (title) => ({ phaseTitle: title, phaseKind: "analisis", blockTitle: "Bloque" });
+const PHASE = (title) => ({ phaseTitle: title, phaseKind: "planeacion", blockTitle: "Bloque" });
 
 /** Una initiative de 2 fases, 3 bloques y 4 units. */
 async function tree(root) {

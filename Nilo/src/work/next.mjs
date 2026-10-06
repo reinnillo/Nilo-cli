@@ -21,7 +21,7 @@ import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/fa
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { NEW_NODE_FLAGS, unitPosition } from "#work/unit-placement";
-import { restructurePending, workTreeOrder } from "#work/work-plan";
+import { phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { candidate } from "#core/git";
@@ -858,6 +858,10 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const blockedDependencies = new Map(open.map((item) => [item.id,
     (item.depends_on ?? []).filter((dependency) => byId.get(dependency)?.status === "BLOCKED")]).filter(([, dependencies]) => dependencies.length));
   const eligible = open.filter((item) => !blockedDependencies.has(item.id));
+  // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
+  // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
+  const phases = await phaseGate(root, items);
+  const startable = eligible.filter((item) => !phases.has(item.id));
 
   // El foco es la initiative que trabaja la última sesión del orchestrator (#79):
   // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
@@ -872,13 +876,13 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // que afecta, en su fase, y a las que dependen de ellas. Hasta 7.1.2 una unit
   // esperando al propietario se elegía primero y su paso era esperar: el relevo
   // paraba la sesión entera aunque hubiera otro trabajo.
-  const holds = await humanGateHolds(root, eligible, initiativeOf);
+  const holds = await humanGateHolds(root, startable, initiativeOf);
   // Una unit de código entregada mientras una hermana de su bloque trabaja la espera (8.1.0; U1, 9.0.0).
-  const blocks = await blockAuditHolds(root, eligible, initiativeOf);
-  const workable = eligible.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id));
+  const blocks = await blockAuditHolds(root, startable, initiativeOf);
+  const workable = startable.filter((item) => !holds.has(item.id) && !blocks.holds.has(item.id));
   const choose = (pool) => pool.find((item) => claims.some((claim) => claim.work_item_id === item.id)) ?? pool.find((item) => item.status !== "BLOCKED") ?? null;
   const target = choose(workable.filter(inFocus)) ?? choose(workable) ?? workable[0]
-    ?? eligible.find(inFocus) ?? eligible[0] ?? null;
+    ?? startable.find(inFocus) ?? startable[0] ?? null;
 
   const { blockers, isolation_verified } = await blockersFor(root);
   const mountDeficits = await externalMountDiagnostics(root, audited);
@@ -926,7 +930,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       step = unknown.step;
     }
     step = withKnownValues(step, claim, { ...agents, initiative: targetInitiative }, target.id);
-    launch = await launchPayload(root, { initiative: targetInitiative, items, order, initiativeOf, claims, holds, agents });
+    launch = await launchPayload(root, { initiative: targetInitiative, items, order, initiativeOf, claims, holds, phases, agents });
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
