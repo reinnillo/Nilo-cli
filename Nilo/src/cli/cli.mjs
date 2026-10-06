@@ -572,8 +572,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "candidate:list": "sin certificación no hay árboles aislados de candidatos",
   "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
   "quality:waive": CATEGORY_GAP,
-} });
   "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
+} });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
   .flatMap(([version, entries]) => Object.entries(entries).map(([name, use]) => [name, { version, use }])));
