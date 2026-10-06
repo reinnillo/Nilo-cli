@@ -14,7 +14,7 @@ import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history";
 import { requiresAudit } from "#work/unit-states";
 import { requiredRoleStatus } from "#agents/role-requirements";
-import { CONTRACT_AMEND_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
@@ -160,9 +160,12 @@ function failedRunStep(item, run, amendment, delegations = []) {
     return { do: "Abrir el ciclo nuevo con el contrato enmendado", command: start,
       why: `el run ${run.run_id} ${how}; code:run:start congela el contrato enmendado y hereda la base del run anterior` };
   }
+  const last = run.transitions?.at(-1);
+  // El developer escaló al planner (P2, 9.0.0): su motivo es lo que hay que decidir.
+  const escalated = last?.event === ESCALATE_PLANNER_EVENT ? `el developer ${last.actor} lo escaló al planner: ${last.reason}` : null;
   const cause = run.debug_rounds?.at(-1)?.diagnosis?.cause;
   const because = `el run ${run.run_id} terminó FAILED${recovery ? ` tras escalar por ${recovery.class} (${recovery.route})` : ""}`
-    + (cause ? `; el debugger concluyó: ${cause}` : "");
+    + (escalated ? `; ${escalated}` : cause ? `; el debugger concluyó: ${cause}` : "");
   if (decisionRecorded(item, run.transitions?.at(-1)?.at ?? run.updated_at)) {
     return { do: "Abrir el ciclo nuevo con el contrato que el planner mantuvo", command: start,
       why: `${because}; la decisión del planner, registrada después, mantiene el contrato: ${start} abre otro ciclo con él y hereda la base` };
@@ -173,8 +176,9 @@ function failedRunStep(item, run, amendment, delegations = []) {
     objective: `Decidir ${item.id}: su run terminó sin arreglo`, because,
     openWhy: `Lee los hallazgos y los diagnósticos en nilo code:run:show --id ${item.id}. Si cambia el contrato, lo enmienda con `
       + `nilo work:amend --id ${item.id} --from PATH --reason TEXT; si lo mantiene, registra la decisión y ${start} abre otro ciclo`,
-    delegateWhy: "el developer agotó sus intentos y el debugger no lo resolvió: decide el planner, con los hallazgos y los diagnósticos "
-      + `del dossier (nilo code:run:show --id ${item.id}), si enmienda el contrato (work:amend) o lo mantiene (decision:record)` });
+    delegateWhy: `${escalated ? "el developer no puede seguir sin esa decisión" : "el developer agotó sus intentos y el debugger no lo resolvió"}: `
+      + `decide el planner, con el dossier (nilo code:run:show --id ${item.id}), si enmienda el contrato (work:amend), lo mantiene `
+      + "(decision:record) o, si sólo lo decide el propietario, lo pregunta reteniendo sólo esta unit (human-gate:add)" });
 }
 
 /**
@@ -429,6 +433,29 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
     why: `la suite del proyecto falló con el bloque entero (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
 }
 
+/**
+ * Una unit BLOCKED sin ciclo de código que la gobierne (P2, 9.0.0): quien la
+ * trabajaba no pudo decidir algo y la devolvió. Lo decide el planner, con motivo
+ * o preguntándolo al propietario reteniendo sólo esta unit; con su decisión
+ * registrada después del bloqueo, el rol asignado la retoma. Hasta 8.1.0 el paso
+ * era leer el historial, y el rol podía preguntar él mismo al propietario.
+ */
+function blockedStep(item, { history = null, delegations = [] } = {}) {
+  const blocked = [...(history?.events ?? [])].reverse().find((event) => event.to === "BLOCKED") ?? null;
+  const because = blocked ? `el ${blocked.role} ${blocked.agent_id} devolvió ${item.id} BLOCKED${blocked.reason ? `: ${blocked.reason}` : ""}`
+    : `${item.id} está BLOCKED`;
+  if (blocked && decisionRecorded(item, blocked.recorded_at)) {
+    return { do: "Devolver la unit a su rol con la decisión del planner",
+      command: `nilo claim --id ${item.id} --owner OWNER --role ${item.assigned_role ?? "ROLE"}`,
+      why: `${because}; el planner ya registró su decisión (decisions de la unit), y con ella el rol la retoma` };
+  }
+  return roleDecisionStep(item.id, "planner", delegations, { subject: "el bloqueo", objective: `Decidir el bloqueo de ${item.id}`, because,
+    openWhy: `Decide con motivo o, si sólo lo decide el propietario, pregúntalo con nilo human-gate:add reteniendo sólo ${item.id} (affects); `
+      + "con la decisión registrada, el rol la retoma",
+    delegateWhy: "lo que el rol no pudo decidir lo decide el planner con motivo (decision:record) o lo pregunta al propietario "
+      + "(human-gate:add) reteniendo sólo esta unit" });
+}
+
 function unitStep(item, roles, run, claim, mountDeficits = [], context = {}) {
   if (context.block) {
     const step = blockStep(item, claim, context.block, { delegations: context.delegations, sessions: context.sessions, initiative: context.initiative,
@@ -438,10 +465,7 @@ function unitStep(item, roles, run, claim, mountDeficits = [], context = {}) {
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, context);
   const live = claim && !claim.expired;
   if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment, context.delegations);
-  if (item.status === "BLOCKED") {
-    return { do: "Resolver el bloqueo: leer su historial y delegar al rol que lo resuelve o replanificar con el planner",
-      command: `nilo history --id ${item.id}`, why: "la unit está BLOCKED; lo que sólo decide el propietario va al Human-Gate de su initiative" };
-  }
+  if (item.status === "BLOCKED") return blockedStep(item, context);
   if (item.status === "AWAITING_AUDIT") {
     const pending = roles.find((entry) => entry.status === "REQUIRED");
     if (item.kind === "code") {
@@ -944,7 +968,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       : unitStep(target, roles, run, claim, mountDeficits, {
           expired: claim ? null : await lastExpiredClaim(root, target.id), lane: executionLane(await readHarnessConfig(root), target),
           amendment: await amendmentContext(root, target, run, claims), delegations: agents.delegations,
-          block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative });
+          block: blocks.blockOfUnit.get(target.id) ?? null, sessions: agents.sessions, initiative: targetInitiative, history });
     if (!step) {
       const unknown = noPathToDone(target, run, claim);
       blockers.push(unknown.blocker);

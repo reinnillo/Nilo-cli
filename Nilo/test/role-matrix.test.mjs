@@ -203,7 +203,7 @@ test("cada prompt canónico declara el contrato y las prohibiciones de su rol", 
   for (const role of ROLE_IDS) {
     const prompt = await readFile(join(data.root, ".Nilo", "prompts", `${role}.md`), "utf8");
     assert.ok(prompt.includes(roleContractBlock(role)), `${role} no incluye su bloque de contrato`);
-    assert.ok(prompt.includes(ownerDecisionBlock()), `${role} no incluye el protocolo de decisiones del propietario`);
+    assert.ok(prompt.includes(ownerDecisionBlock(role)), `${role} no incluye el protocolo de decisiones del propietario`);
     // No basta con que el bloque esté: debe llevar literalmente lo que el
     // catálogo prohíbe, que es lo que antes vivía sólo en el JSON.
     assert.ok(prompt.includes(catalog.roles[role].contract), `${role} no declara su contrato`);
@@ -217,7 +217,7 @@ test("roles:doctor bloquea prompts que omiten el protocolo de decisiones", async
   const data = await fixture(); t.after(data.cleanup);
   const path = join(data.root, ".Nilo", "prompts", "planner.md");
   const original = await readFile(path, "utf8");
-  await writeFile(path, original.replace(ownerDecisionBlock(), ""));
+  await writeFile(path, original.replace(ownerDecisionBlock("planner"), ""));
   const doctor = await roleMatrixDoctor(data.root);
   assert.equal(doctor.ok, false);
   assert.ok(doctor.errors.includes("prompt planner: no declara el protocolo de decisiones del propietario"));

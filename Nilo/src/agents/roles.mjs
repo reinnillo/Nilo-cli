@@ -328,23 +328,52 @@ export function subagentGuardLine() {
 }
 
 /**
- * Los gates existen para conservar autoridad humana, no para transferirle al
- * propietario la jerga del Harness. Este bloque se inyecta en cada rol para
- * que la petición sea breve, decidible y conserve sus consecuencias reales.
+ * Cómo escala al planner cada rol que trabaja una unit (P2, 9.0.0): por la vía
+ * que ya usa para su resultado. El Human-Gate es de la planificación, así que
+ * ninguno de ellos escribe preguntas; las escribe el planner, que decide con
+ * motivo o pregunta. Única fuente para el bloque de su prompt y para el
+ * rechazo de `human-gate:add`.
  */
-export function ownerDecisionBlock() {
-  return [
-    "## Decisiones del propietario",
-    "",
-    "Lo que sólo decide el propietario (falta autoridad humana, cambia alcance/riesgo/costo o hay alternativas reales) es una pregunta del Human-Gate de la initiative (`nilo human-gate:add`, guía `human-gate`): se pregunta en lote y por adelantado, y lo que no depende de ella sigue. No pidas permiso para pasos normales.",
-    "",
-    "En lenguaje del proyecto, no en jerga de Nilo:",
-    "",
-    "- **question:** concreta, terminada en «?», con `header` de hasta 12 caracteres.",
-    "- **options:** de 2 a 4, cada una con su consecuencia.",
-    "- **recommended:** la que recomiendas.",
-    "- **affects / needed_before:** qué units retiene y hasta qué fase.",
-    "",
-    "No escondas incertidumbre, costos ni consecuencias irreversibles. Si una opción es segura y reversible, elígela y comunícala.",
-  ].join("\n");
+const BLOCKED_RESULT = "en una unit general, devuelve `BLOCKED` con el motivo (`nilo history:record --outcome BLOCKED --reason TEXT`)";
+export const ROLE_ESCALATION = Object.freeze({
+  developer: `${BLOCKED_RESULT}; en un ciclo de código, \`nilo code:run:escalate --reason TEXT\``,
+  auditor: `en una auditoría de código, el FAIL con su \`failure_class\` (\`AMBIGUOUS_REQUIREMENT\`, \`ARCHITECTURAL_CONFLICT\` o \`CROSS_MODULE_REGRESSION\`); ${BLOCKED_RESULT}`,
+  debugger: "cierra la sesión sin arreglo (`nilo code:run:debug --outcome FAILED`) con el diagnóstico",
+  "product-designer": BLOCKED_RESULT,
+  "security-adversary": BLOCKED_RESULT,
+  "skill-curator": BLOCKED_RESULT,
+});
+
+const QUESTION_FORMAT = [
+  "En lenguaje del proyecto, no en jerga de Nilo:",
+  "",
+  "- **question:** concreta, terminada en «?», con `header` de hasta 12 caracteres.",
+  "- **options:** de 2 a 4, cada una con su consecuencia.",
+  "- **recommended:** la que recomiendas.",
+  "- **affects / needed_before:** qué units retiene y hasta qué fase.",
+  "",
+  "No escondas incertidumbre, costos ni consecuencias irreversibles. Si una opción es segura y reversible, elígela y comunícala.",
+];
+
+/**
+ * Los gates existen para conservar autoridad humana, no para transferirle al
+ * propietario la jerga del Harness. Este bloque se inyecta en el prompt de cada
+ * rol, y desde 9.0.0 (P2) es el de ese rol: el planner escribe las preguntas,
+ * el orchestrator las hace y registra, y los demás escalan al planner.
+ */
+export function ownerDecisionBlock(roleId) {
+  const title = ["## Decisiones del propietario", ""];
+  if (roleId === "planner") {
+    return [...title,
+      "Lo que sólo decide el propietario (falta autoridad humana, cambia alcance/riesgo/costo o hay alternativas reales) es una pregunta del Human-Gate de la initiative, y sólo tú la escribes (`nilo human-gate:add`, guía `human-gate`): al planificar, en lote y por adelantado. Una escalación que te llega la decides con motivo (`nilo decision:record`) o, si es del propietario, la preguntas reteniendo sólo las units que afecta (`affects`); lo demás sigue. No pidas permiso para pasos normales.",
+      "", ...QUESTION_FORMAT].join("\n");
+  }
+  if (roleId === "orchestrator") {
+    return [...title,
+      "Al propietario sólo le haces las preguntas del Human-Gate que escribió el planner (`nilo human-gate:list`, guía `human-gate`), en lote y con la herramienta de opción múltiple, y registras su respuesta (`nilo human-gate:answer`). Tú no escribes preguntas: lo que surja a mitad del trabajo y sólo decida el propietario lo lleva el planner. No pidas permiso para pasos normales."].join("\n");
+  }
+  const route = ROLE_ESCALATION[roleId];
+  if (!route) throw new Error(`Rol desconocido: ${roleId}`);
+  return [...title,
+    `No le preguntas al propietario ni escribes en el Human-Gate: es de la planificación. Lo que no puedes decidir —un requisito ambiguo, el alcance, la arquitectura o algo que sólo decide el propietario— lo escalas al planner: ${route}. El planner decide con motivo o lo pregunta, y sólo tu unit espera. No pidas permiso para pasos normales.`].join("\n");
 }

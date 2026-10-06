@@ -498,7 +498,7 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   for (const role of ROLE_IDS) {
     const content = await readFile(join(promptRoot, `${role}.md`), "utf8").catch(() => "");
     if (!content.includes(roleContractBlock(role))) errors.push(`prompt ${role}: no declara el contrato del catálogo`);
-    if (!content.includes(ownerDecisionBlock())) errors.push(`prompt ${role}: no declara el protocolo de decisiones del propietario`);
+    if (!content.includes(ownerDecisionBlock(role))) errors.push(`prompt ${role}: no declara el protocolo de decisiones del propietario`);
   }
   // El procedimiento salió de los prompts a guías que `next` nombra cuando el
   // estado las pide (X2): una guía que falta es un paso que no llega.

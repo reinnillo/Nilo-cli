@@ -1,12 +1,13 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { INITIATIVE_ID, UNIT_REF, assertString, readJson, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { initiativeDirectory, unitLocations } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { unitFile } from "#work/unit-ref";
 import { requiresAudit } from "#work/unit-states";
+import { ROLE_ESCALATION } from "#agents/roles";
 
 /**
  * El Human-Gate de una initiative (8.0.0): lo único que Nilo pregunta al
@@ -35,7 +36,8 @@ export const AUTHORIZE = "Autorizar";
 export const DENY = "No autorizar";
 const KINDS = new Set(["decision", "authorization"]);
 const PHASES = new Set(["work", "certify", "close"]);
-const SOURCES = new Set(["planner", "role", "nilo"]);
+// `role` (8.x: un rol con claim) sólo se lee en preguntas ya escritas; desde 9.0.0 escriben el planner y Nilo (P2).
+const SOURCES = new Set(["planner", "nilo"]);
 const MAX_HEADER = 12;
 const MAX_LABEL_WORDS = 5;
 
@@ -104,7 +106,7 @@ export function normalizeQuestion(input, { units, id, source, openedBy, now }) {
   // Una clave estable para las preguntas que añade Nilo (p. ej. provision:docker): por ella las reencuentra.
   const key = input?.key ?? null;
   if (key !== null && !(typeof key === "string" && /^[a-z0-9:_.-]{1,80}$/.test(key))) throw invalid(`${label}: key es un identificador corto (a-z, 0-9, : _ . -)`);
-  if (!SOURCES.has(source)) throw invalid(`${label}: source es planner, role o nilo`);
+  if (!SOURCES.has(source)) throw invalid(`${label}: source es planner o nilo`);
   return { id, kind, header, question, options, recommended,
     multi_select: kind === "authorization" ? false : input?.multi_select === true,
     affects: [...new Set(affects)].sort(), needed_before: neededBefore, source, ...(key ? { key } : {}),
@@ -152,48 +154,37 @@ export async function addQuestions(root, initiativeId, questions, { source, open
   });
 }
 
-/** El claim vivo de una unit, de este agente. Sin él, nadie puede retener su trabajo. */
-async function liveClaim(root, id, { claimId, owner }) {
-  const claim = await readJson(unitFile(harnessPaths(root).claims, id)).catch(() => null);
-  if (!claim || !(Date.parse(claim.expires_at) > Date.now())) throw new Error(`HUMAN-GATE-CLAIM-REQUIRED: ${id} no tiene un claim vivo`);
-  if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error(`HUMAN-GATE-CLAIM-MISMATCH: el claim vivo de ${id} es de ${claim.owner}`);
-  return claim;
+/**
+ * El rechazo de quien no es el planner (P2, 9.0.0), con la vía por la que su rol
+ * escala: la del rol de su claim vivo sobre la unit o, sin él, la de cada rol.
+ */
+async function plannerOnlyError(root, { id, owner }) {
+  const claim = await Promise.resolve().then(() => readJson(unitFile(harnessPaths(root).claims, id))).catch(() => null);
+  const role = claim && claim.owner === owner && Date.parse(claim.expires_at) > Date.now() ? claim.role : null;
+  const routes = role && ROLE_ESCALATION[role] ? `el ${role} escala así: ${ROLE_ESCALATION[role]}`
+    : `cada rol escala por la vía de su resultado: ${Object.entries(ROLE_ESCALATION).map(([name, route]) => `${name}, ${route}`).join("; ")}`;
+  return new Error(`HUMAN-GATE-PLANNER-ONLY: las preguntas del Human-Gate las escribe el planner con su autoridad de planificación `
+    + `(--agent-id --claim-id --delegation-id); quien trabaja una unit escala al planner, que decide con motivo o pregunta. No se escribió nada: ${routes}`);
 }
 
 /**
- * Añade preguntas al gate con la autoridad de quien las declara.
+ * Añade preguntas al gate con la autoridad del planner, al planificar la
+ * initiative (`--agent-id --claim-id --delegation-id`): es el momento de reunir
+ * todo lo que el propietario tiene que decidir.
  *
- * El planner lo hace al planificar la initiative, con su autoridad de
- * planificación sobre ella (`--agent-id --claim-id --delegation-id`): es el
- * momento de reunir todo lo que el propietario tiene que decidir. Un rol que
- * descubre a mitad del trabajo algo que sólo decide el propietario, con el claim
- * vivo de su unit (`--id --claim-id --owner`), puede añadir una pregunta que
- * retiene esa unit y ninguna otra: no congela trabajo ajeno.
+ * Hasta 8.1.0 un rol con el claim vivo de su unit también podía añadir una
+ * pregunta a mitad del trabajo, y eso devolvía al propietario al flujo de
+ * desarrollo. Desde 9.0.0 (P2) ese rol escala al planner (`ROLE_ESCALATION`).
+ * Nilo añade las suyas por sus propias vías (provisión, autorización de efecto
+ * externo, migración) con `addQuestions`, sin pasar por aquí.
  */
 export async function declareQuestions({ project = ".", initiative, id, questions, agentId, claimId, delegationId, planningContext, owner } = {}) {
   const root = await resolveProject(project);
-  if (delegationId !== undefined) {
-    assertString(initiative, "initiative", { pattern: INITIATIVE_ID });
-    await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiative] });
-    const gate = await addQuestions(root, initiative, questions, { source: "planner", openedBy: { role: "planner", agent_id: agentId } });
-    return { initiative_id: initiative, added: gate.questions.slice(-questions.length).map((question) => question.id), pending: pendingQuestions(gate).length };
-  }
-  assertString(id, "id", { pattern: UNIT_REF });
-  const claim = await liveClaim(root, id, { claimId, owner });
-  const location = (await unitLocations(root)).get(id);
-  if (!location) throw new Error(`Work-item inexistente: ${id}`);
-  if (initiative !== undefined && initiative !== location.initiative_id) {
-    throw new Error(`HUMAN-GATE-ROLE-SCOPE: ${id} es de la initiative ${location.initiative_id}, no de ${initiative}`);
-  }
-  const scoped = (Array.isArray(questions) ? questions : []).map((question) => {
-    const affects = question?.affects?.length ? question.affects : [id];
-    if (affects.some((unit) => unit !== id)) {
-      throw new Error(`HUMAN-GATE-ROLE-SCOPE: desde el claim de ${id} sólo se retiene ${id}; lo que afecta a otras units lo declara el planner`);
-    }
-    return { ...question, affects };
-  });
-  const gate = await addQuestions(root, location.initiative_id, scoped, { source: "role", openedBy: { role: claim.role, agent_id: owner } });
-  return { initiative_id: location.initiative_id, added: gate.questions.slice(-scoped.length).map((question) => question.id), pending: pendingQuestions(gate).length };
+  if (delegationId === undefined) throw await plannerOnlyError(root, { id, owner });
+  assertString(initiative, "initiative", { pattern: INITIATIVE_ID });
+  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiative] });
+  const gate = await addQuestions(root, initiative, questions, { source: "planner", openedBy: { role: "planner", agent_id: agentId } });
+  return { initiative_id: initiative, added: gate.questions.slice(-questions.length).map((question) => question.id), pending: pendingQuestions(gate).length };
 }
 
 export const pendingQuestions = (gate) => (gate?.questions ?? []).filter((question) => !question.answer);

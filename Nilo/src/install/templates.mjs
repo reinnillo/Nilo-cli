@@ -141,5 +141,5 @@ export async function renderRolePrompt(roleId, context) {
     if (roleId !== "orchestrator" || error?.code !== "ENOENT") throw error;
     body = "Coordina el trabajo dentro del proyecto consumidor y conserva toda evidencia localmente.";
   }
-  return `${body}\n\n${roleContractBlock(roleId)}\n\n${ownerDecisionBlock()}\n`;
+  return `${body}\n\n${roleContractBlock(roleId)}\n\n${ownerDecisionBlock(roleId)}\n`;
 }

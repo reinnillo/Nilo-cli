@@ -98,7 +98,12 @@ const EVENT_TARGET = Object.freeze({
   // El diagnóstico vuelve al developer que lo pidió, en la misma ronda.
   "debug-return": () => "DEVELOPING",
   "debug-fail": () => "FAILED",
+  // El developer no puede seguir sin una decisión que no es suya: va al planner (P2, 9.0.0).
+  "escalate-planner": () => "FAILED",
 });
+
+/** El evento con que el developer escala su ciclo al planner (`code:run:escalate`). */
+export const ESCALATE_PLANNER_EVENT = "escalate-planner";
 
 /**
  * Otra salida fuera de LEGAL_TRANSITIONS, por la misma razón: el run congela el
@@ -530,6 +535,36 @@ export async function recoverCodeRun({ project = ".", id, agentId, claimId, dele
     log({ event: "recover", agent: "developer", agentId, result: "REASSIGNED" });
     return document;
   });
+}
+
+/**
+ * `nilo code:run:escalate`: el developer escala su ciclo al planner (P2, 9.0.0).
+ *
+ * Lo que no puede decidir —un requisito ambiguo, el alcance, algo que sólo
+ * decide el propietario— no lo pregunta él al propietario ni lo resuelve otra
+ * ronda. Hasta 8.1.0 lo hacía con una pregunta del Human-Gate desde su claim, y
+ * el propietario volvía al flujo de desarrollo; `history:record BLOCKED` lo
+ * rechaza el run, que es dueño de la fase de la unit. El run termina FAILED con
+ * el motivo y la unit va al planner por el mismo paso que un run sin arreglo:
+ * enmienda el contrato o lo mantiene con `decision:record` y abre otro ciclo, o
+ * lo pregunta al propietario reteniendo sólo esta unit.
+ */
+export async function escalateCodeRun({ project = ".", id, agentId, claimId, delegationId, reason } = {}) {
+  if (!usefulText(reason, 12)) throw new Error("CODE-RUN-ESCALATE-REASON-REQUIRED: --reason dice qué decisión falta y por qué no es del developer");
+  const document = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
+    assertState(current, "DEVELOPING", "escalateCodeRun");
+    const { item } = await getWorkItem(root, current.unit_id);
+    await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "developer", claimId, delegationId, assignedRole: item.assigned_role });
+    applyTransition(current, ESCALATE_PLANNER_EVENT, { actor: agentId, reason: reason.trim() });
+    current.escalation = { ...buildEscalation(current), recovery: null };
+    log({ event: ESCALATE_PLANNER_EVENT, agent: "developer", agentId, result: "FAILED" });
+    return current;
+  });
+  const root = await resolveProject(project);
+  const holder = await readJson(unitFile(harnessPaths(root).claims, document.unit_id)).catch(() => null);
+  if (holder?.claim_id === claimId) await releaseClaim({ project: root, id: document.unit_id, claimId, owner: holder.owner, via: "code:run:escalate" });
+  await synchronizeUnitToRun(root, document);
+  return document;
 }
 
 /** Ficheros reales que la unit autoriza a leer, sin runtime del arnés ni dependencias. */

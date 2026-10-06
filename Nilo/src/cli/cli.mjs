@@ -55,7 +55,7 @@ import { discoverLogs, buildLogRequest } from "#runtime/logs";
 import { importUsage, usageReport } from "#runtime/usage";
 import { listKnowledgeFacts, publishKnowledgeFact, reconcileKnowledgeFacts } from "#knowledge/knowledge-facts";
 import { auditBlock, blockAuditState, diagnoseBlock } from "#execution/block-audit";
-import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
+import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
@@ -252,13 +252,13 @@ Uso:
   nilo release --block INITIATIVE/B-000 --claim-id UUID --owner OWNER
     ID es work-item id; para claim:planning usa planning_context (visible como release_id en nilo claims).
   nilo claims [--project PATH]
-  nilo human-gate:add --initiative ID --from FILE (--agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] | --id UNIT --claim-id UUID --owner OWNER) [--project PATH]
+  nilo human-gate:add --initiative ID --from FILE --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
     Añade preguntas al Human-Gate de la initiative: lo unico que Nilo pregunta al propietario, en lote y
     por adelantado, con la herramienta de opcion multiple. FILE es {"questions":[...]} con, por pregunta,
     header (<=12), question (termina en ?), options [{label, description}] (2-4), recommended,
     multi_select, kind decision|authorization, affects [UNIT] (vacio = toda la initiative) y
-    needed_before work|close. El planner las declara al planificar con su autoridad; un rol con el claim
-    vivo de una unit sólo añade preguntas que retienen esa unit. Una pregunta pendiente sólo retiene
+    needed_before work|close. Solo el planner las escribe, con su autoridad de planificacion; quien trabaja
+    una unit escala al planner (HUMAN-GATE-PLANNER-ONLY nombra su via). Una pregunta pendiente solo retiene
     lo que afecta: el resto del flujo sigue.
   nilo human-gate:list [--initiative ID] [--project PATH]
     Las preguntas pendientes del Human-Gate, por initiative, en lotes de hasta 4 con la forma exacta del
@@ -477,6 +477,10 @@ Uso:
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT
     Ata la ronda DEVELOPING abierta al claim y la delegación vivos de un developer sustituto.
+  nilo code:run:escalate --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT [--project PATH]
+    El developer escala al planner lo que no puede decidir (requisito ambiguo, alcance, algo del propietario):
+    el run termina FAILED con el motivo, se suelta su claim y la unit va al planner, que decide con motivo
+    (decision:record o work:amend) o lo pregunta reteniendo solo esta unit. No gasta ronda.
   nilo code:run:debug:open --id ID [--claim-id UUID] [--reason TEXT] [--project PATH]
     El debugger a demanda: lo piden developer, auditor u orchestrator sobre una unit en desarrollo, esperando
     auditoria o escalada, sin gastar ronda. Quien tiene el claim pasa su --claim-id y se suelta al abrir (el
@@ -1786,6 +1790,11 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "code:run:escalate") {
+    printJson(await escalateCodeRun({ project: options.project, id: options.id, agentId: options.agentId,
+      claimId: options.claimId, delegationId: options.delegationId, reason: options.reason }));
+    return;
+  }
   if (command === "code:run:recover") {
     printJson(await recoverCodeRun({ project: options.project, id: options.id, agentId: options.agentId,
       claimId: options.claimId, delegationId: options.delegationId, reason: options.reason }));

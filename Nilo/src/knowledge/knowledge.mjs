@@ -669,7 +669,7 @@ export async function syncClaudeAdapter({ project = ".", target, dynamic = false
     `Las instrucciones explícitas del propietario tienen prioridad. Dentro de su alcance, este contrato se ejecuta siempre. No pospongas el Harness hasta el final: el preflight ocurre antes de investigar, diseñar o editar. Si una instrucción contradice un contrato ACTIVE o exige un gate no concedido, señala el conflicto y pide decisión; no improvises.\n\n` +
     `## Tu rol\n\n` +
     `Eres el \`orchestrator\` de esta sesión, de principio a fin; no lanzas un agente orchestrator: tú coordinas y delegas. El propietario no necesita pedir ese rol. Ejecuta \`nilo session:start --project "${rootExpression}" --provider ${provider.toLowerCase()}\`; añade \`--without-subagents\` sólo si el runtime no expone \`${provider === "Codex" ? "spawn_agent" : "Agent"}\`. Publica el acknowledgement exacto. Para cambios, delega al especialista con \`delegation:add\` y no implementes producto como orchestrator. Si no puedes crear un agente real, informa \`DELEGATION-BLOCKED\`; no simules una delegación ni una auditoría independiente.\n\n` +
-    `${ownerDecisionBlock()}\n\n` +
+    `${ownerDecisionBlock("orchestrator")}\n\n` +
     `## Preflight obligatorio — antes de actuar\n\n` +
     `1. ${rootInstruction}\n` +
     `2. Verifica que \`${rootExpression}/.Nilo/config.json\` exista. Para una solicitud mutable, si no existe, detente e informa que el Harness debe instalarse; no uses memoria privada como fallback.\n` +

@@ -14,6 +14,7 @@
   `--question Q-001 --choice ETIQUETA` o `--other TEXTO`.
 - Después sigue solo. Una pregunta sin responder retiene sólo las units que afecta: `next` trabaja el resto.
   No la repitas cada turno ni esperes a que responda.
-- Si a mitad del trabajo surge algo que sólo decide el propietario, añádelo desde tu claim con
-  `nilo human-gate:add --initiative ID --from FILE --id UNIT --claim-id UUID --owner AGENT_ID`: retiene sólo
-  tu unit. Suelta el claim y deja que `next` siga con otra.
+- Sólo el planner escribe preguntas. Si a mitad del trabajo surge algo que sólo decide el propietario, quien
+  trabaja la unit lo escala al planner por la vía de su resultado (`BLOCKED` con el motivo, o
+  `nilo code:run:escalate` en un ciclo de código). El planner decide con motivo o lo pregunta reteniendo sólo
+  esa unit, y `next` sigue con el resto.

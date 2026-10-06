@@ -274,11 +274,13 @@ test("next: un run FAILED tras una escalación de requisito sin enmienda propone
   assert.match(step.why, /FAILED/);
 });
 
-test("next: una unit BLOCKED sin run sigue con el paso genérico", async (t) => {
+// P2 (9.0.0): sin run que la gobierne, lo que la bloqueó lo decide el planner, no un paso genérico.
+test("next: una unit BLOCKED sin run va a la decisión del planner, no a enmendar un contrato", async (t) => {
   const root = await fixture(t, "sin-run", { kind: "general", writeSet: ["docs/**"] });
   await updateWorkItem(root, UNIT, { status: "BLOCKED" });
   const step = (await nextAction({ project: root })).next;
-  assert.equal(step.command, `nilo history --id ${UNIT}`);
+  assert.match(step.command, new RegExp(`^nilo delegation:add .*--id ${UNIT} --role planner `));
+  assert.doesNotMatch(step.command, /work:amend/);
 });
 
 test("next: con una limitación aceptada durante el run, una escalación del debugger pasa antes por enmendar el contrato", async (t) => {

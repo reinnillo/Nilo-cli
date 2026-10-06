@@ -133,7 +133,7 @@ const PROJECTIONS = Object.freeze({
   claim, "claim:planning": claim,
   "session:start": session,
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
-  "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun,
+  "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun, "code:run:escalate": codeRun,
   "code:run:brief": brief, brief,
   "quality:plan": qualityPlan, "quality:run": qualityRun,
   next: compactNext,
