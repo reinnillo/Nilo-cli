@@ -1,13 +1,12 @@
-import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray, readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
-import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, unitFileName, unitLocation, unitLocations, unregisteredInitiatives } from "#work/unit-storage";
-import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
+import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeTree, writeUnit } from "#work/unit-storage";
+import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
@@ -305,7 +304,7 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
     const directory = await ensureInitiative(root, initiativeId);
     const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
     const path = join(directory, unitFileName(final.id, taken));
-    await writeJsonAtomic(path, final);
+    await writeUnit(root, path, final, { event: "work-add" });
     // Una ubicacion que el arbol rechaza no puede dejar la unit persistida sin
     // nodo que la contenga: seria una unit huerfana, invisible para el plan y
     // para `work:placement`.
@@ -313,7 +312,7 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
       const registered = await registerInitiativeUnit(root, initiativeId, final, placement);
       if (registered.node?.work_item_id !== final.id) throw new Error(`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node?.work_item_id} y la unit es ${final.id}`);
     } catch (error) {
-      await rm(path, { force: true });
+      await removeUnitFile(root, path, { event: "work-add" });
       throw error;
     }
     // La ubicacion se verifica leyendo el arbol ya escrito, no confiando en lo
@@ -657,16 +656,16 @@ export async function placeWorkItem({ project = ".", id, initiativeId, phase, ph
       const previous = await readInitiativeTree(root, from);
       if (previous) {
         removeUnitFromTree(previous.tree, id);
-        await writeInitiativeTree(previous.path, previous.tree);
+        await writeTree(root, previous.path, previous.tree, { event: "work-place" });
       }
       const directory = await ensureInitiative(root, initiativeId);
       const locations = await unitLocations(root);
       const taken = new Set([...locations.values()].filter((entry) => entry.item.id !== id).map((entry) => entry.file.replace(/\.json$/, "")));
       const destination = join(directory, unitFileName(id, taken));
-      await writeJsonAtomic(destination, current.item);
-      await rm(current.path, { force: true });
+      await writeUnit(root, destination, current.item, { event: "work-place" });
+      await removeUnitFile(root, current.path, { event: "work-place" });
     }
-    await registerInitiativeUnit(root, initiativeId, current.item, placement);
+    await registerInitiativeUnit(root, initiativeId, current.item, placement, { event: "work-place" });
     const review = await reviewUnitPlacement(root, initiativeId, id);
     if (!review.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${review.reason}`);
     return { schema_version: "1.0.0", applied: true, id, from_initiative: from, to_initiative: initiativeId, placement: review.placement };
@@ -730,7 +729,7 @@ export async function updateWorkItem(root, id, patch, authority = null) {
   }
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
   if (TREE_FIELDS.some((field) => field in update)) await assertTreeAdmits(root, initiativeId, next);
-  await writeJsonAtomic(path, next);
+  await writeUnit(root, path, next, { event: "work-update" });
   return next;
 }
 

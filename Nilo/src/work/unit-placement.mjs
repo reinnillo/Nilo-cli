@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern, writeJsonAtomic } from "#core/json";
+import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, describePattern } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { NODE_DECLARATIONS, assertTreeWritable, declarationErrors, declarationFlag, declarationFlagName,
   isMarkedForRestructure, isPhaseKind, normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
@@ -495,11 +495,6 @@ export async function unitPosition(root, initiativeId, workItemId) {
     }
   }
   return { placement, initiative_size: trees.length ? { phases: seen.phase.size, blocks: seen.block.size, units: seen.unit.size } : null };
-}
-
-export async function writeInitiativeTree(path, tree) {
-  const { $schema, schema_version: version, ...rest } = tree;
-  await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...rest });
 }
 
 /**

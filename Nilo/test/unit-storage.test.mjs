@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rename, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
-import { unitFileName } from "#work/unit-storage";
+import { moveUnit, removeUnitFile, storeContent, unitFileName, writeTree, writeUnit } from "#work/unit-storage";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
@@ -57,4 +58,32 @@ test("la unit vive dentro de su iniciativa y el listado recorre el arbol", async
   // Desde 5.0.0 no existe la unit fuera de una iniciativa: el listado recorre
   // el arbol y cada unit cuelga de la suya.
   assert.deepEqual((await listWorkItems(data.root)).map((entry) => entry.id), ["UNIT-OTRA", "UNIT-PANEL"]);
+});
+
+test("el almacén de trabajo sólo se escribe en sus rutas, y con los bytes de storeContent", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "harness-store-writer-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const work = join(root, ".Nilo", "work");
+  const item = { id: "demo/U-001", status: "READY" };
+  const tree = { $schema: "otro", schema_version: "0.9.0", id: "demo", phases: [] };
+  for (const scope of ["queue", "history"]) {
+    const unit = join(work, scope, "demo", "units", "demo-u-001.json");
+    await writeUnit(root, unit, item);
+    assert.equal(await readFile(unit, "utf8"), storeContent(item));
+    const treePath = join(work, scope, "demo", "initiative.json");
+    await writeTree(root, treePath, tree);
+    assert.deepEqual(JSON.parse(await readFile(treePath, "utf8")),
+      { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", id: "demo", phases: [] });
+  }
+  await moveUnit(root, join(work, "queue", "demo", "units", "demo-u-001.json"), join(work, "history", "demo", "units", "other.json"));
+  await removeUnitFile(root, join(work, "history", "demo", "units", "other.json"));
+  // Fuera del almacén, cada escritor se niega y no escribe nada.
+  const outside = [join(work, "queue", "demo", "human-gate.json"), join(work, "index.json"), join(work, "queue", "demo", "units", "nested", "x.json"),
+    join(root, ".Nilo", "runtime", "x.json"), join(work, "history", "events", "x.json")];
+  for (const path of outside) {
+    await assert.rejects(writeUnit(root, path, item), /^Error: WORK-STORE-PATH: /);
+    await assert.rejects(writeTree(root, path, tree), /^Error: WORK-STORE-PATH: /);
+    await assert.rejects(removeUnitFile(root, path), /^Error: WORK-STORE-PATH: /);
+    assert.equal(existsSync(path), false, path);
+  }
 });

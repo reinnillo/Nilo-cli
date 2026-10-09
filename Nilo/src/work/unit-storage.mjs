@@ -1,6 +1,6 @@
-import { mkdir, readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
-import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeJsonAtomic } from "#core/json";
+import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
+import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
 import { assertInitiativeTree, emptySequences, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 import { isClosed } from "#work/unit-states";
@@ -24,6 +24,68 @@ import { isClosed } from "#work/unit-states";
  * pierde la unit, y el indice vuelve a ser una vista derivada que no puede
  * desincronizarse de la fuente porque ya no hay dos fuentes.
  */
+
+/**
+ * Único escritor del almacén de trabajo: el fichero de cada unit y el árbol de
+ * cada initiative, en `queue/` y en `history/`. Hasta 10.0.0 seis módulos los
+ * escribían con `writeJsonAtomic`, así que nada sabía cuándo cambiaban; quien
+ * escriba aquí lo hace por estas funciones, y `event` dice qué comando lo hizo.
+ * La migración escribe con su propio paso transaccional, pero los bytes salen de
+ * `storeContent`.
+ */
+const STORE_FILE = /^(?:queue|history)\/[^/]+\/(?:initiative\.json|units\/[^/]+\.json)$/;
+const STORE_DIRECTORY = /^queue\/[^/]+$/;
+
+function storePath(root, path, pattern = STORE_FILE) {
+  const relativePath = relative(harnessPaths(root).work, path).replaceAll("\\", "/");
+  if (!pattern.test(relativePath)) throw new Error(`WORK-STORE-PATH: ${relativePath} no es un fichero del almacén de trabajo`);
+  return relativePath;
+}
+
+/** Los bytes de un documento del almacén. */
+export const storeContent = (document) => `${JSON.stringify(document, null, 2)}\n`;
+
+/** El árbol de una initiative con la cabecera de su schema. */
+export function treeDocument(tree) {
+  const { $schema, schema_version: version, ...rest } = tree;
+  return { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...rest };
+}
+
+/** Escribe el fichero de una unit, viva (`queue/`) o archivada (`history/`). */
+export async function writeUnit(root, path, item, { event } = {}) {
+  storePath(root, path);
+  await writeTextAtomic(path, storeContent(item));
+}
+
+/** Escribe el árbol de una initiative, vivo o archivado. */
+export async function writeTree(root, path, tree, { event } = {}) {
+  storePath(root, path);
+  await writeTextAtomic(path, storeContent(treeDocument(tree)));
+}
+
+/** Mueve el fichero de una unit tal cual, sin reescribirlo (el archivado). */
+export async function moveUnit(root, from, to, { event } = {}) {
+  storePath(root, from); storePath(root, to);
+  await mkdir(dirname(to), { recursive: true });
+  await rename(from, to);
+}
+
+/** Quita el fichero de una unit. */
+export async function removeUnitFile(root, path, { event } = {}) {
+  storePath(root, path);
+  await rm(path, { force: true });
+}
+
+/**
+ * Quita un directorio de `queue/` (una initiative archivada entera, o uno vacío
+ * que reconciliar descarta aunque su nombre no sea un id); con `mustExist`,
+ * falla si no está.
+ */
+export async function removeQueueInitiative(root, initiativeId, { event, mustExist = false } = {}) {
+  const path = initiativeDirectory(root, initiativeId);
+  storePath(root, path, STORE_DIRECTORY);
+  await rm(path, { recursive: true, force: !mustExist });
+}
 
 const MAX_SLUG = 40;
 
@@ -99,7 +161,7 @@ export function initiativeDirectory(root, initiativeId) {
  * bloque declarados: los nodos existentes se referencian por su número y los
  * nuevos se crean y se numeran. No hay ubicación por defecto.
  */
-export async function registerInitiativeUnit(root, initiativeId, item, placement) {
+export async function registerInitiativeUnit(root, initiativeId, item, placement, { event = "work-add" } = {}) {
   const id = assertInitiativeId(initiativeId); const paths = harnessPaths(root);
   if (!placement) throw new Error(requiredPlacementError(id));
   let manifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] };
@@ -120,7 +182,7 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
     manifest = { ...manifest, initiatives: [...manifest.initiatives, id].sort() };
   }
   const node = await placeValidated(root, initiative, item, placement, archived);
-  await writeJsonAtomic(path, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative });
+  await writeTree(root, path, initiative, { event });
   // `work-plan.json` esta en `managed` y crece en cada `work:add`: la via comun
   // lo reestampa para que `validate` no avise deriva de lo que Nilo escribio.
   await writeManagedJson(paths.workPlan, manifest);

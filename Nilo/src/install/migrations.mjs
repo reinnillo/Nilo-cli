@@ -12,7 +12,7 @@ import { archiveDoneWork, buildInitiativesWorkspace, inspectInitiativesWorkspace
 import { migrateHistoryEvents } from "#work/history";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
-import { archivedUnitLocations, unitFileName, unitLocations } from "#work/unit-storage";
+import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
@@ -309,7 +309,7 @@ async function migrateUnits(root) {
     if (retired.has(location.initiative_id)) return;
     const item = await converter.convert(location.item, location.initiative_id, { archived });
     if (item === location.item) return;
-    const content = Buffer.from(`${JSON.stringify(item, null, 2)}\n`);
+    const content = Buffer.from(storeContent(item));
     targets.push(target(root, `.Nilo/work/${location.relative_path}`, content, "runtime-state"));
     if (!archived) changes.set(location.item.id, { sha256: sha256(content), item });
   };
@@ -344,8 +344,7 @@ async function unitStorageMigration(root) {
     const file = unitFileName(item.id, taken);
     taken.add(file.replace(/\.json$/, ""));
     const relative_path = `queue/${initiative_id}/units/${file}`;
-    const content = Buffer.from(`${JSON.stringify(item, null, 2)}
-`);
+    const content = Buffer.from(storeContent(item));
     targets.push(target(root, `.Nilo/work/${relative_path}`, content, "runtime-state"));
     entries.push({ id: item.id, file: relative_path, sha256: sha256(content), initiative_id, item });
   }
@@ -494,7 +493,7 @@ async function treeStandardMigration(root) {
     // Las secuencias siguen donde acabó la numeración, en los dos árboles.
     for (const scope of Object.keys(rewritten)) {
       const tree = renumber ? { ...rewritten[scope], sequences: { ...next } } : rewritten[scope];
-      targets.push(target(root, files[scope].relative_path, `${JSON.stringify(tree, null, 2)}\n`, "runtime-state"));
+      targets.push(target(root, files[scope].relative_path, storeContent(tree), "runtime-state"));
       if (scope === "active") trees.set(initiativeId, tree);
     }
   }

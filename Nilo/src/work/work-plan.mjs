@@ -1,9 +1,9 @@
-import { mkdir, readFile, writeFile, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
-import { assertInitiativeAvailable, unitFiles, unitLocations } from "#work/unit-storage";
+import { assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, singleUnitBlockError,
   blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
@@ -316,8 +316,8 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   try { await validateInitiativesWorkspace(root); }
   catch (error) { actions.push({ action: "rebuild-index", reason: error.message }); }
   if (!apply) return { ok: true, applied: false, diagnostics: [], actions };
-  for (const id of empty) await rm(join(paths.queue, id), { recursive: true, force: true });
-  for (const id of curated) await writeJsonAtomic(join(paths.queue, id, "initiative.json"), { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...trees.get(id) });
+  for (const id of empty) await removeQueueInitiative(root, id, { event: "work-reconcile" });
+  for (const id of curated) await writeTree(root, join(paths.queue, id, "initiative.json"), trees.get(id), { event: "work-reconcile" });
   await writeManagedJson(paths.workPlan, expectedManifest);
   const index = await generateWorkIndex(root);
   const archive = await archiveDoneWork({ project: root });
@@ -409,21 +409,21 @@ export async function archiveDoneWork({ project = "." } = {}) {
       await mkdir(archiveUnits, { recursive: true });
       const archivePath = join(archiveRoot, "initiative.json");
       const existing = (await exists(archivePath)) ? JSON.parse(await readFile(archivePath, "utf8")) : null;
-      await writeJsonAtomic(archivePath, mergeArchivedTree(existing, filteredTree(tree, doneIds)));
+      await writeTree(root, archivePath, mergeArchivedTree(existing, filteredTree(tree, doneIds)), { event: "work-archive" });
       for (const entry of done) {
         const destination = join(archiveUnits, entry.file);
         if (await exists(destination)) {
           if (sha256(await readFile(destination)) !== sha256(await readFile(entry.path))) throw new Error(`WORK-ARCHIVE-COLLISION: ${entry.item.id}`);
-          await rm(entry.path, { force: true });
-        } else await rename(entry.path, destination);
+          await removeUnitFile(root, entry.path, { event: "work-archive" });
+        } else await moveUnit(root, entry.path, destination, { event: "work-archive" });
       }
       const activeIds = new Set(local.filter((entry) => isOpenStatus(entry.item.status)).map((entry) => entry.item.id));
-      if (activeIds.size) await writeJsonAtomic(treePath, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...normalizeTreeStatus(filteredTree(tree, activeIds), new Map(local.filter((entry) => activeIds.has(entry.item.id)).map((entry) => [entry.item.id, entry.item]))) });
+      if (activeIds.size) await writeTree(root, treePath, normalizeTreeStatus(filteredTree(tree, activeIds), new Map(local.filter((entry) => activeIds.has(entry.item.id)).map((entry) => [entry.item.id, entry.item]))), { event: "work-archive" });
       else {
         // El Human-Gate es la prueba de lo que decidió el propietario: sale de
         // queue/ con la initiative y se conserva en el historial.
         await archiveHumanGate(source, archiveRoot);
-        await rm(source, { recursive: true, force: false });
+        await removeQueueInitiative(root, initiativeId, { event: "work-archive", mustExist: true });
       }
       actions.push({ initiative_id: initiativeId, archived: [...doneIds].sort(), queue_removed: activeIds.size === 0 });
     } catch (error) { pending.push({ initiative_id: initiativeId, error: error.message }); }
@@ -646,8 +646,7 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
   }
   for (const initiative of normalized.initiatives) {
     const path = join(paths.work, "queue", initiative.id, "initiative.json");
-    await mkdir(join(path, ".."), { recursive: true });
-    await writeFile(path, `${JSON.stringify({ $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...initiative }, null, 2)}\n`);
+    await writeTree(root, path, initiative, { event: "work-plan-write" });
   }
   await writeManagedJson(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0",
     initiatives: normalized.initiatives.map((initiative) => initiative.id) });
