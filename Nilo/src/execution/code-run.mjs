@@ -478,6 +478,13 @@ export async function readCodeRun(project = ".", id) {
   return loadRun(await resolveProject(project), id);
 }
 
+/** El run vigente de la unit, o `null` si no tiene: un run ilegible sigue siendo un error. */
+export async function findCodeRun(project = ".", id) {
+  const root = await resolveProject(project);
+  const path = runPath(harnessPaths(root), id);
+  return (await exists(path)) ? readJson(path) : null;
+}
+
 export async function readCodeRunLog(project = ".", id) {
   const root = await resolveProject(project);
   const path = logPath(harnessPaths(root), id);

@@ -2,6 +2,7 @@ import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
 import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { showWorkItem } from "#work/work-show";
 import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { amendWorkContract } from "#work/contract-amendment";
@@ -216,6 +217,9 @@ Uso:
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   nilo work:list [--project PATH]
+  nilo work:show --id ID [--project PATH]
+    Una unit entera, viva o archivada, sin escribir nada: contrato, created_by y constancias, ubicación,
+    dependencias con su estado, dependientes, run, claim y reserva vivos.
   nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND ...]
     [--block B-000|--block-title TEXT --block-scope PATH...] --agent-id ID --claim-id UUID --delegation-id UUID --apply
     Reubica una unit existente en una fase y un bloque reales; conserva su numero.
@@ -1289,6 +1293,11 @@ export async function runCli(args) {
     const item = await addWorkItem({ ...options, executionProfile: options.profile });
     await generateCurrent(options.project);
     printJson(item);
+    return;
+  }
+
+  if (command === "work:show") {
+    printJson(await showWorkItem(options));
     return;
   }
 

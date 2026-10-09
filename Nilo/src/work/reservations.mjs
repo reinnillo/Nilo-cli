@@ -67,7 +67,7 @@ async function jsonFiles(folder) {
 }
 
 /** Los claims vivos de units, sin moverlos a recovery: eso es de `claims`, que lo hace bajo su lock. */
-async function liveUnitClaims(root, now = Date.now()) {
+export async function liveUnitClaims(root, now = Date.now()) {
   return (await jsonFiles(harnessPaths(root).claims)).filter((claim) => claim.work_item_id && Date.parse(claim.expires_at) > now);
 }
 
@@ -118,16 +118,22 @@ export async function liveReservations(root) {
   const claims = await liveUnitClaims(root);
   const reservations = [];
   for (const item of await listWorkItems(root)) {
-    if (isClosed(item.status)) continue;
-    const writer = claims.find((claim) => claim.work_item_id === item.id && claimWrites(claim, item)) ?? null;
-    const run = item.kind === "code" ? await readRun(root, item.id) : null;
-    if (!writer && !delivered(item, run)) continue;
-    const reservation = await unitReservation(root, item.id, run ? candidateWritePaths(run) : item.write_set ?? []);
-    if (!reservation.patterns.length) continue;
-    reservations.push({ ...reservation, status: item.status, forbidden_paths: run?.unit?.scope?.forbidden_paths ?? [],
-      holder: writer ? { owner: writer.owner, role: writer.role, claim_id: writer.claim_id, agent_id: writer.agent_id ?? null } : null });
+    const reservation = await liveReservation(root, item, claims);
+    if (reservation) reservations.push(reservation);
   }
   return reservations;
+}
+
+/** La reserva viva de una unit, con la regla de `liveReservations`, o `null`. `claims`: los vivos, si ya se leyeron. */
+export async function liveReservation(root, item, claims = null) {
+  if (isClosed(item.status)) return null;
+  const writer = (claims ?? await liveUnitClaims(root)).find((claim) => claim.work_item_id === item.id && claimWrites(claim, item)) ?? null;
+  const run = item.kind === "code" ? await readRun(root, item.id) : null;
+  if (!writer && !delivered(item, run)) return null;
+  const reservation = await unitReservation(root, item.id, run ? candidateWritePaths(run) : item.write_set ?? []);
+  if (!reservation.patterns.length) return null;
+  return { ...reservation, status: item.status, forbidden_paths: run?.unit?.scope?.forbidden_paths ?? [],
+    holder: writer ? { owner: writer.owner, role: writer.role, claim_id: writer.claim_id, agent_id: writer.agent_id ?? null } : null };
 }
 
 /** Las units que el subagente `agentId` trabaja con un claim de escritura ligado a él. */

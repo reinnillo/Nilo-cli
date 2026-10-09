@@ -713,7 +713,7 @@ export async function getWorkItem(root, id) {
   // pierde la unit.
   const location = await unitLocation(root, id, { archived: true });
   if (!location) throw new Error(`Work-item inexistente: ${id}`);
-  return { path: location.path, initiative_id: location.initiative_id,
+  return { path: location.path, initiative_id: location.initiative_id, archived: location.archived === true,
     item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
 
