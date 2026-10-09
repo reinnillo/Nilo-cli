@@ -10,6 +10,7 @@ import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNod
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
+import { admitsField, CONTRACT_FIELDS, DERIVED_IN_CODE, needsPlanningAuthority, TREE_FIELDS, writableContract } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
@@ -194,7 +195,7 @@ export function validateWorkItem(value) {
   // Un perfil sólo existe para una unit de código y sólo vale si es lo que el
   // code_unit y la declaración del planner derivan: la ruta no se escribe a mano.
   if (item.execution_profile !== undefined && item.execution_profile !== null) {
-    if (item.kind !== "code") throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: execution_profile sólo se admite con kind=code");
+    if (!admitsField("execution_profile", item.kind)) throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: execution_profile sólo se admite con kind=code");
     assertExecutionProfile(item.execution_profile, codeContract.code_unit);
   }
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
@@ -704,8 +705,6 @@ export async function getWorkItem(root, id) {
     item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
 
-const PLANNING_FIELDS = new Set(["goal", "risk", "read_set", "write_set", "acceptance", "tests", "assigned_role", "depends_on", "security", "kind", "code_unit", "deliverable", "execution_profile"]);
-
 /**
  * Cambiar el contrato de una unit con perfil cambia lo observable (archivos,
  * módulos, comando): el perfil se re-deriva con la misma declaración del
@@ -718,13 +717,10 @@ function withDerivedProfile(item, patch) {
     architecture_dependency: item.execution_profile.architecture_dependency, justification: item.execution_profile.justification }) };
 }
 
-/** Lo que el árbol comprueba de cada unit: su fase la admite (rol, kind, deliverable) y su bloque cubre lo que escribe. */
-const TREE_FIELDS = Object.freeze(["assigned_role", "kind", "deliverable", "write_set"]);
-
 export async function updateWorkItem(root, id, patch, authority = null) {
   const { path, item, initiative_id: initiativeId } = await getWorkItem(root, id);
   const update = withDerivedProfile(item, patch);
-  if (Object.keys(update).some((key) => PLANNING_FIELDS.has(key))) {
+  if (Object.keys(update).some(needsPlanningAuthority)) {
     await requirePlanningAuthority(root, { ...authority, unitId: item.id });
   }
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
@@ -858,18 +854,10 @@ export async function declareExecutionProfile({ project = ".", id, executionProf
   assertString(id, "id", { pattern: UNIT_REF });
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
-  if (item.kind !== "code") throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
+  if (!admitsField("execution_profile", item.kind)) throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
   const profile = deriveExecutionProfile(item.code_unit, executionProfile);
   return updateWorkItem(root, id, { execution_profile: profile }, { agentId, claimId, delegationId, planningContext });
 }
-
-/** Lo que una unit se compromete a entregar: los campos que `work:amend` puede cambiar (#70). */
-const CONTRACT_FIELDS = Object.freeze(["goal", "read_set", "write_set", "acceptance", "tests", "code_unit"]);
-const AMENDABLE = Object.freeze({
-  // En kind=code el alcance, la aceptación y los tests se derivan del code_unit, como en work:add.
-  code: new Set(["goal", "code_unit"]),
-  general: new Set(["goal", "read_set", "write_set", "acceptance", "tests"]),
-});
 
 export function unitContract(item) {
   return Object.fromEntries(CONTRACT_FIELDS.map((field) => [field, item[field] ?? null]));
@@ -909,23 +897,24 @@ export async function amendedWorkItem(root, item, contract) {
   const invalid = (detail) => new Error(`CONTRACT-AMEND-INVALID: ${detail}`);
   if (!isRecord(contract)) throw invalid("el contrato debe ser un objeto JSON");
   const kind = item.kind ?? "general";
-  const allowed = AMENDABLE[kind] ?? AMENDABLE.general;
+  // En kind=code el alcance, la aceptación y los tests se derivan del code_unit, como en work:add.
+  const allowed = writableContract(kind);
   const keys = Object.keys(contract);
-  if (!keys.length) throw invalid(`no trae ningún campo del contrato (${[...allowed].join(", ")})`);
+  if (!keys.length) throw invalid(`no trae ningún campo del contrato (${allowed.join(", ")})`);
   for (const key of keys) {
-    if (allowed.has(key)) continue;
-    const derived = kind === "code" && AMENDABLE.general.has(key) ? "; en kind=code se deriva del code_unit" : "";
+    if (allowed.includes(key)) continue;
+    const derived = kind === "code" && DERIVED_IN_CODE.includes(key) ? "; en kind=code se deriva del code_unit" : "";
     throw invalid(`${key} no se enmienda en una unit kind=${kind}${derived}`);
   }
   const patch = contract.goal === undefined ? {} : { goal: contract.goal };
-  if (kind === "code" && contract.code_unit !== undefined) {
+  if (admitsField("code_unit", kind) && contract.code_unit !== undefined) {
     const review = reviewCodeUnit(contract.code_unit);
     if (!review.ok) throw invalid(`code_unit: ${review.errors.join("; ")}`);
     Object.assign(patch, { code_unit: contract.code_unit, read_set: review.unit.scope.read_paths, write_set: review.unit.scope.write_paths,
       acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command] });
   }
   if (kind !== "code") {
-    for (const field of ["read_set", "write_set", "acceptance", "tests"]) if (contract[field] !== undefined) patch[field] = contract[field];
+    for (const field of DERIVED_IN_CODE) if (contract[field] !== undefined) patch[field] = contract[field];
   }
   let next;
   try {

@@ -1,0 +1,82 @@
+/**
+ * Dueño de qué es cada campo de una unit (10.0.0). Cada propiedad de
+ * `work-item.schema.json` tiene aquí una clase, y la clase dice quién la cambia
+ * y con qué regla. Hasta 10.0.0 eran cuatro listas sueltas en `work-items`
+ * (`PLANNING_FIELDS`, `AMENDABLE`, `CONTRACT_FIELDS`, `TREE_FIELDS`), y ninguna
+ * decía qué campos no tenían vía: por eso `depends_on` quedó sin comando que lo
+ * cambiara. Un campo nuevo del schema no pasa la prueba hasta tener clase.
+ */
+
+/** Las clases de campo, con quién los cambia. */
+export const FIELD_CLASSES = Object.freeze({
+  identity: "fija al crear la unit: nadie la cambia",
+  contract: "del planner: lo que la unit se compromete a entregar; cambiarlo cierra el run abierto",
+  planning: "del planner: cómo se gobierna y se ordena la unit",
+  placement: "del planner: la posición en el árbol, que vive en initiative.json y no en la unit",
+  runtime: "sólo de Nilo: la escriben sus comandos (estado, hallazgos, decisiones, constancias), no el planner",
+  legacy: "heredada de 7.x y de sólo lectura: nadie la escribe desde 8.0.0",
+});
+
+/**
+ * Lo que cada campo añade a su clase:
+ * - `kinds`: los kind de unit que lo admiten (sin él, todos);
+ * - `derivedInCode`: en kind=code se deriva del code_unit y no se escribe aparte;
+ * - `tree`: el árbol lo comprueba (la fase admite rol, kind y entregable; el bloque cubre lo que escribe).
+ */
+const field = (fieldClass, traits = {}) => Object.freeze({ class: fieldClass, ...traits });
+
+export const UNIT_FIELDS = Object.freeze({
+  $schema: field("identity"),
+  schema_version: field("identity"),
+  id: field("identity"),
+  kind: field("identity", { tree: true }),
+  created_at: field("identity"),
+  goal: field("contract"),
+  read_set: field("contract", { derivedInCode: true }),
+  write_set: field("contract", { derivedInCode: true, tree: true }),
+  acceptance: field("contract", { derivedInCode: true }),
+  tests: field("contract", { derivedInCode: true }),
+  code_unit: field("contract", { kinds: ["code"] }),
+  risk: field("planning"),
+  execution_profile: field("planning", { kinds: ["code"] }),
+  depends_on: field("planning"),
+  assigned_role: field("planning", { tree: true }),
+  deliverable: field("planning", { tree: true }),
+  security: field("planning"),
+  status: field("runtime"),
+  updated_at: field("runtime"),
+  relations: field("runtime"),
+  decisions: field("runtime"),
+  risk_corrections: field("runtime"),
+  contract_amendments: field("runtime"),
+  human_gate: field("legacy"),
+  awaiting_owner: field("legacy"),
+  owner_decisions: field("legacy"),
+});
+
+/** La clase de un campo de la unit, o null si no es un campo suyo. */
+export const fieldClass = (name) => (Object.hasOwn(UNIT_FIELDS, name) ? UNIT_FIELDS[name].class : null);
+
+const fieldsWhere = (test) => Object.freeze(Object.keys(UNIT_FIELDS).filter((name) => test(UNIT_FIELDS[name])));
+
+/** Lo que una unit se compromete a entregar: los campos `contract`. */
+export const CONTRACT_FIELDS = fieldsWhere((entry) => entry.class === "contract");
+
+/** Los campos que el árbol comprueba de cada unit. */
+export const TREE_FIELDS = fieldsWhere((entry) => entry.tree === true);
+
+/** Los campos del contrato que en kind=code salen del code_unit. */
+export const DERIVED_IN_CODE = fieldsWhere((entry) => entry.derivedInCode === true);
+
+/** ¿Admite una unit de este kind el campo? */
+export const admitsField = (name, kind) => !UNIT_FIELDS[name]?.kinds || UNIT_FIELDS[name].kinds.includes(kind);
+
+/**
+ * ¿Exige cambiar el campo la autoridad de planificación? Todo lo que no es
+ * `runtime`: lo que escriben los comandos de Nilo no pasa por el planner, y un
+ * campo que no está en el catálogo tampoco se escribe sin ella.
+ */
+export const needsPlanningAuthority = (name) => fieldClass(name) !== "runtime";
+
+/** Los campos del contrato que el planner escribe en una unit de este kind; el resto se deriva. */
+export const writableContract = (kind) => CONTRACT_FIELDS.filter((name) => admitsField(name, kind) && !(kind === "code" && UNIT_FIELDS[name].derivedInCode));
