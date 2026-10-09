@@ -5,7 +5,7 @@ import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { configuredQualityRunner } from "#execution/execution";
 import { projectIsolation } from "#execution/isolation";
 import { listWorkItems } from "#work/work-items";
-import { requiresAudit } from "#work/unit-states";
+import { isOpenStatus, requiresAudit } from "#work/unit-states";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 
 /**
@@ -65,7 +65,7 @@ export async function qualityDoctor(project = ".") {
   }
   if (!(config.quality?.evidence?.environment_allowlist ?? []).length) warnings.push("evidence.environment_allowlist está vacía");
   const units = await listWorkItems(root);
-  const audited = units.filter((item) => item.status !== "DONE" && requiresAudit(item));
+  const audited = units.filter((item) => isOpenStatus(item.status) && requiresAudit(item));
   const mountDeficits = await runnerVisibilityDiagnostics(root, audited);
   for (const deficit of mountDeficits) {
     const write = deficit.mode === "write";

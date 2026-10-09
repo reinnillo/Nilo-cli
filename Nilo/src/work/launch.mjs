@@ -3,6 +3,7 @@ import { harnessPaths } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
 import { unitPosition } from "#work/unit-placement";
 import { liveReservations, reservationOverlaps } from "#work/reservations";
+import { isOpenStatus, satisfiesDependency } from "#work/unit-states";
 
 /**
  * El lote lanzable (L4, 9.0.0): las units que el orchestrator puede delegar a
@@ -27,7 +28,7 @@ import { liveReservations, reservationOverlaps } from "#work/reservations";
 export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), phases, singles }) {
   if (!initiative) return null;
   const rank = (item) => order.get(item.id) ?? Infinity;
-  const own = items.filter((item) => initiativeOf.get(item.id) === initiative && item.status !== "DONE" && order.has(item.id))
+  const own = items.filter((item) => initiativeOf.get(item.id) === initiative && isOpenStatus(item.status) && order.has(item.id))
     .sort((left, right) => rank(left) - rank(right));
   if (!own.length) return null;
   const placements = new Map();
@@ -44,7 +45,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     const run = item.kind === "code" ? await readJson(unitFile(harnessPaths(root).codeRuns, item.id)).catch(() => null) : null;
     // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
     if (run && run.state !== "DEVELOPING") continue;
-    const open = (item.depends_on ?? []).filter((dependency) => byId.get(dependency)?.status !== "DONE");
+    const open = (item.depends_on ?? []).filter((dependency) => !satisfiesDependency(byId.get(dependency)?.status));
     if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open }); continue; }
     if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }
     if (singles.has(item.id)) { waiting.push({ unit: item.id, reason: "block-single", block: singles.get(item.id).block }); continue; }

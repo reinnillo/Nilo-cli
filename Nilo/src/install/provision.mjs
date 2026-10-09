@@ -6,7 +6,7 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { configureDockerQualityRunner, repairDockerQualityRunner } from "#execution/execution";
 import { readHarnessConfig } from "#install/install";
 import { ownerHome } from "#governance/owner-profile";
-import { requiresAudit } from "#work/unit-states";
+import { isClosed, requiresAudit } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
 import { addQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { ISOLATION_MODES, assertDockerIsolation, projectIsolation } from "#execution/isolation";
@@ -212,7 +212,7 @@ function ownerQuestion(record, units) {
 async function certifyingUnits(root) {
   const byInitiative = new Map();
   for (const entry of (await unitLocations(root)).values()) {
-    if (entry.item.status === "DONE" || !requiresAudit(entry.item)) continue;
+    if (isClosed(entry.item.status) || !requiresAudit(entry.item)) continue;
     byInitiative.set(entry.initiative_id, [...(byInitiative.get(entry.initiative_id) ?? []), entry.item.id]);
   }
   return byInitiative;

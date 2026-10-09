@@ -5,6 +5,7 @@ import { requirePlanningAuthority } from "#work/planning-authority";
 import { amendedWorkItem, contractChanges, getWorkItem, unitContract, updateWorkItem } from "#work/work-items";
 import { unitFile } from "#work/unit-ref";
 import { endRunForAmendment, readCodeRun } from "#execution/code-run";
+import { isCompleted } from "#work/unit-states";
 
 /**
  * `work:amend` (#70): el planner cambia el contrato de una unit que ya existe.
@@ -23,7 +24,7 @@ import { endRunForAmendment, readCodeRun } from "#execution/code-run";
  */
 
 /** Tras el PASS del run el contrato vigente ya está aprobado: cambiarlo no lo desaprueba. */
-const APPROVED = new Set(["AWAITING_SECURITY_RETEST", "DONE"]);
+const approved = (status) => isCompleted(status) || status === "AWAITING_SECURITY_RETEST";
 const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
 /** Quienes pueden tener la unit mientras se enmienda: ninguna ronda suya se audita contra el contrato. */
 const MAY_HOLD_CLAIM = new Set(["orchestrator", "planner"]);
@@ -49,7 +50,7 @@ export async function amendWorkContract({ project = ".", id, contract, reason, a
   assertString(reason, "reason", { min: 12 });
   const { item } = await getWorkItem(root, id);
   const run = item.kind === "code" ? await runOf(root, id) : null;
-  if (APPROVED.has(item.status) || run?.state === "COMPLETED") {
+  if (approved(item.status) || run?.state === "COMPLETED") {
     throw new Error(`CONTRACT-AMEND-CERTIFIED: ${id} está en ${item.status}${run ? ` con el run en ${run.state}` : ""}; `
       + "el contrato vigente ya pasó su auditoría y enmendarlo no cambia lo que se aprobó. Lo que falte va en otra unit");
   }

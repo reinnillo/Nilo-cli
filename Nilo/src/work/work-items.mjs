@@ -10,7 +10,7 @@ import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, reg
 import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement, writeInitiativeTree } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
-import { UNIT_STATUSES } from "#work/unit-states";
+import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
@@ -348,7 +348,7 @@ export function testsWithoutChange(item, initiativeId, locations) {
   if (item.kind !== "code" || !writes.length || !writes.every(isTestPath)) return null;
   const subjects = [...new Set([...(item.read_set ?? []), ...(item.code_unit?.scope?.read_paths ?? [])])].filter((path) => !isTestPath(path));
   if (!subjects.length) return null;
-  const changing = locations.filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id && entry.item.status !== "DONE")
+  const changing = locations.filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id && isOpenStatus(entry.item.status))
     .flatMap((entry) => (entry.item.write_set ?? []).filter((path) => !isTestPath(path)));
   if (subjects.some((subject) => changing.some((write) => pathsOverlap(subject, write)))) return null;
   return `sólo escribe pruebas, y ninguna otra unit abierta de ${initiativeId} escribe lo que prueban (${subjects.join(", ")}): `
@@ -760,7 +760,7 @@ export async function reviewWorkItems(project = ".") {
   for (const item of items) {
     const review = addOversizeSignals(reviewUnitDefinition(item), item);
     const initiative = locations.get(item.id)?.initiative_id;
-    const baseline = item.status === "DONE" ? null : testsWithoutChange(item, initiative, [...locations.values()]);
+    const baseline = isClosed(item.status) ? null : testsWithoutChange(item, initiative, [...locations.values()]);
     if (baseline) review.advisory.push(baseline);
     const missing = initiativeReport.unregistered.includes(initiative);
     // La ubicacion viaja en cada fila y en un contador propio, pero NO se
@@ -794,8 +794,7 @@ export async function reviewWorkItems(project = ".") {
 export async function reportWorkDefinition(project = ".") {
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
-  // Filtrar solo units abiertas (no DONE)
-  const openItems = items.filter((item) => item.status !== "DONE");
+  const openItems = items.filter((item) => isOpenStatus(item.status));
   const reviewed = openItems.map((item) => ({ id: item.id, status: item.status, ...addOversizeSignals(reviewUnitDefinition(item), item) }));
   return {
     schema_version: "1.0.0",

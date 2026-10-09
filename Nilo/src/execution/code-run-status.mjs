@@ -1,3 +1,5 @@
+import { isClosed } from "#work/unit-states";
+
 /**
  * Traducción única entre el estado del run de código y el estado de la unit.
  *
@@ -33,10 +35,10 @@ const UNIT_STATUS_FOR_RUN_STATE = Object.freeze({
  * manda a `AWAITING_SECURITY_RETEST`, que el run no distingue de su COMPLETED.
  */
 /** Fases que el run no gobierna: la unit ya salió del ciclo de código. */
-const BEYOND_THE_RUN = new Set(["DONE", "AWAITING_SECURITY_RETEST"]);
+const beyondTheRun = (status) => isClosed(status) || status === "AWAITING_SECURITY_RETEST";
 
 export function unitStatusForRunState(state, current = null) {
-  if (BEYOND_THE_RUN.has(current)) return null;
+  if (beyondTheRun(current)) return null;
   const target = UNIT_STATUS_FOR_RUN_STATE[state] ?? null;
   if (target === "READY" && current === "IN_PROGRESS") return null;
   if (target === "BLOCKED" && state === "DEBUGGING" && current === "IN_PROGRESS") return null;
@@ -59,7 +61,7 @@ const OPEN_RUN_STATES = new Set(["PENDING", "DEVELOPING", "AUDITING", "ESCALATED
  * AWAITING_SECURITY_RETEST volvería a AWAITING_AUDIT tras el retest.
  */
 export function runContradiction(state, current, to) {
-  if (!OPEN_RUN_STATES.has(state) || BEYOND_THE_RUN.has(current)) return null;
+  if (!OPEN_RUN_STATES.has(state) || beyondTheRun(current)) return null;
   const target = UNIT_STATUS_FOR_RUN_STATE[state];
   if (to === target || (target === "READY" && to === "IN_PROGRESS")) return null;
   return target ?? "la fase que le dé el run";

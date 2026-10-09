@@ -1,6 +1,6 @@
 import { readHistory } from "#work/history-store";
 import { producedCandidate, readUnitCodeRun } from "#work/candidate";
-import { AUDITED_RISKS } from "#work/unit-states";
+import { AUDITED_RISKS, isClosed } from "#work/unit-states";
 
 /**
  * Roles que una unit obliga a hacer participar, derivados de lo que la unit ya
@@ -58,7 +58,7 @@ export const CANDIDATE_CONDITION =
   "solo si la unit produce un candidato auditable: un evento de developer o product-designer en el historial, o una entrega en su code-run";
 
 /** Esta unit ya no puede producir un candidato nuevo. */
-const TERMINAL = new Set(["DONE", "BLOCKED"]);
+const isTerminal = (status) => isClosed(status) || status === "BLOCKED";
 
 /**
  * Un rol derivado se satisface cuando participo de verdad: dejo un evento en el
@@ -89,7 +89,7 @@ const TERMINAL = new Set(["DONE", "BLOCKED"]);
 export function requiredRoleStatus(item, history, run = null) {
   const participated = new Set((history?.events ?? []).map((event) => event.role));
   const candidate = producedCandidate(history, run);
-  const terminal = TERMINAL.has(item?.status);
+  const terminal = isTerminal(item?.status);
   return requiredRolesFor(item).map((entry) => {
     if (entry.role !== "auditor") {
       return { ...entry, status: participated.has(entry.role) ? "SATISFIED" : "REQUIRED" };

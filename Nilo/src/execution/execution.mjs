@@ -22,6 +22,7 @@ import { parseCommand } from "#execution/command-line";
 
 export { parseCommand };
 import { plannedCwd } from "#execution/operation-cwd";
+import { isClosed, isOpenStatus } from "#work/unit-states";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
 const MINIMUM_ENVIRONMENT = new Set(["PATH", "PATHEXT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "ComSpec"]);
@@ -864,7 +865,7 @@ async function imageExecutables(root, docker, invoke) {
   // proyecto (#54). La clave une imagen y executable sin ambigüedad.
   const units = new Map();
   for (const item of await listWorkItems(root)) {
-    if (item.status === "DONE") continue;
+    if (isClosed(item.status)) continue;
     const command = item.code_unit?.acceptance?.test_command;
     if (!command) continue;
     let executable;
@@ -1137,7 +1138,7 @@ export async function executionDoctor(project = ".") {
   const root = await resolveProject(project);
   const warnings = [];
   const items = await listWorkItems(root);
-  const mountDeficits = await runnerVisibilityDiagnostics(root, items.filter((item) => item.status !== "DONE"));
+  const mountDeficits = await runnerVisibilityDiagnostics(root, items.filter((item) => isOpenStatus(item.status)));
   const runner = await configuredQualityRunner(root).catch(() => null);
   const isolated = Boolean(runner?.enforces_network && runner?.isolates_credentials && runner?.confines_workspace);
   const isolation = projectIsolation(await readHarnessConfig(root));

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { readWorkPlan } from "#work/work-plan";
 import { listWorkItems } from "#work/work-items";
 import { archivedUnitLocations } from "#work/unit-storage";
-import { CURRENT_PRIORITY, TREE_STATUSES, UNIT_STATUSES } from "#work/unit-states";
+import { CURRENT_PRIORITY, isCompleted, TREE_STATUSES, UNIT_STATUSES } from "#work/unit-states";
 
 const CONSUMER_STATUS_SCHEMA_VERSION = "2.0.0";
 
@@ -106,7 +106,7 @@ function validateConsumerStatus(value) {
   if (![value.summary.units_total, value.summary.units_done, value.summary.units_remaining, value.summary.completion.numerator, value.summary.completion.denominator, value.summary.blocked_units, ...Object.values(value.summary.by_status)].every((entry) => Number.isInteger(entry) && entry >= 0)) bad();
   if (!Array.isArray(value.initiatives) || !Array.isArray(value.dependencies) || !sortedIds(value.initiatives)) bad(); value.initiatives.forEach(initiative);
   const units = value.initiatives.flatMap((entry) => entry.phases.flatMap((phaseEntry) => phaseEntry.units));
-  if (new Set(units.map((entry) => entry.id)).size !== units.length || value.summary.units_total !== units.length || value.summary.units_done !== units.filter((entry) => entry.status === "DONE").length || value.summary.units_remaining !== units.length - value.summary.units_done || value.summary.completion.numerator !== value.summary.units_done || value.summary.completion.denominator !== units.length || value.summary.blocked_units !== units.filter((entry) => entry.status === "BLOCKED").length || UNIT_STATUSES.some((status) => value.summary.by_status[status] !== units.filter((entry) => entry.status === status).length)) bad();
+  if (new Set(units.map((entry) => entry.id)).size !== units.length || value.summary.units_total !== units.length || value.summary.units_done !== units.filter((entry) => isCompleted(entry.status)).length || value.summary.units_remaining !== units.length - value.summary.units_done || value.summary.completion.numerator !== value.summary.units_done || value.summary.completion.denominator !== units.length || value.summary.blocked_units !== units.filter((entry) => entry.status === "BLOCKED").length || UNIT_STATUSES.some((status) => value.summary.by_status[status] !== units.filter((entry) => entry.status === status).length)) bad();
   const unitIds = new Set(units.map((entry) => entry.id));
   if (units.some((entry) => entry.depends_on.some((dependency) => !unitIds.has(dependency)))) bad();
   const expectedCurrent = ordered(units.filter((entry) => CURRENT_PRIORITY.includes(entry.status)), (left, right) => CURRENT_PRIORITY.indexOf(left.status) - CURRENT_PRIORITY.indexOf(right.status) || left.id.localeCompare(right.id))[0] ?? null;

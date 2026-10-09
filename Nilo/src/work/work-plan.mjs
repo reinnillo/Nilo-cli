@@ -9,7 +9,7 @@ import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, merged
   blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
-import { TREE_STATUSES, treeStatus } from "#work/unit-states";
+import { isClosed, isOpenStatus, satisfiesDependency, TREE_STATUSES, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
 
 const STATUSES = new Set(TREE_STATUSES);
@@ -95,7 +95,7 @@ async function archivedTerminalIds(paths) {
     for (const name of (await readdir(units)).filter((entry) => entry.endsWith(".json"))) {
       try {
         const item = JSON.parse(await readFile(join(units, name), "utf8"));
-        if (UNIT_REF.test(item?.id ?? "") && item.status === "DONE") ids.add(item.id);
+        if (UNIT_REF.test(item?.id ?? "") && satisfiesDependency(item.status)) ids.add(item.id);
       } catch { /* un archivo histórico ilegible no concede una dependencia */ }
     }
   }
@@ -400,7 +400,7 @@ export async function archiveDoneWork({ project = "." } = {}) {
     try { tree = JSON.parse(await readFile(treePath, "utf8")); }
     catch (error) { pending.push({ initiative_id: initiativeId, error: `WORK-ARCHIVE-TREE-INVALID: ${error.message}` }); continue; }
     const local = (await readableQueueUnits(root)).entries.filter((entry) => entry.initiative_id === initiativeId);
-    const done = local.filter((entry) => entry.item.status === "DONE");
+    const done = local.filter((entry) => isClosed(entry.item.status));
     if (!done.length) continue;
     try {
       const references = treeReferences(tree); const doneIds = new Set(done.map((entry) => entry.item.id));
@@ -417,7 +417,7 @@ export async function archiveDoneWork({ project = "." } = {}) {
           await rm(entry.path, { force: true });
         } else await rename(entry.path, destination);
       }
-      const activeIds = new Set(local.filter((entry) => entry.item.status !== "DONE").map((entry) => entry.item.id));
+      const activeIds = new Set(local.filter((entry) => isOpenStatus(entry.item.status)).map((entry) => entry.item.id));
       if (activeIds.size) await writeJsonAtomic(treePath, { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...normalizeTreeStatus(filteredTree(tree, activeIds), new Map(local.filter((entry) => activeIds.has(entry.item.id)).map((entry) => [entry.item.id, entry.item]))) });
       else {
         // El Human-Gate es la prueba de lo que decidió el propietario: sale de
@@ -536,7 +536,7 @@ export async function phaseGate(project = ".", items = null) {
     for (const phase of byNumber(tree.phases)) {
       const units = byNumber(phase.blocks).flatMap((block) => byNumber(block.units)).map((unit) => unit?.work_item_id).filter((id) => status.has(id));
       if (!open) {
-        const pending = units.filter((id) => status.get(id) !== "DONE");
+        const pending = units.filter((id) => !isClosed(status.get(id)));
         if (pending.length) open = { phase: phase.id, pending };
         continue;
       }

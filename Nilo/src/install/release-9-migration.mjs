@@ -8,6 +8,7 @@ import { finishBlockers } from "#work/history";
 import { readHistory } from "#work/history-store";
 import { producedCandidate, readUnitCodeRun } from "#work/candidate";
 import { unitFile } from "#work/unit-ref";
+import { isClosed } from "#work/unit-states";
 
 /**
  * Migración a 9.0.0 (G1): lo que un proyecto 8.x guarda del modelo que 9.0.0
@@ -104,7 +105,7 @@ function settledRun(root, run, to, reason) {
  */
 export async function convertUnitTo9(root, item, { archived = false } = {}) {
   const next = currentAcceptance(item);
-  if (archived || next.status === "DONE") return { item: next, run: null, change: null };
+  if (archived || isClosed(next.status)) return { item: next, run: null, change: null };
   const settled = await settledStatus(root, next);
   if (!settled) return { item: next, run: null, change: null };
   return { item: { ...next, status: settled.to }, run: settledRun(root, settled.run, settled.to, settled.reason),

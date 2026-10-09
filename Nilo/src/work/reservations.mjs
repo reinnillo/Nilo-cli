@@ -9,6 +9,7 @@ import { unitFile } from "#work/unit-ref";
 import { listWorkItems } from "#work/work-items";
 import { flashWritable, openFlashes } from "#work/flash";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
+import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 
 /**
  * La reserva de una unit (9.0.0): las rutas que son suyas mientras trabaja.
@@ -80,8 +81,6 @@ export function claimWrites(claim, item) {
   return item.assigned_role ? claim.role === item.assigned_role : claim.role !== "auditor";
 }
 
-const DELIVERED_STATUSES = new Set(["AWAITING_AUDIT", "AWAITING_SECURITY_RETEST"]);
-
 /**
  * ¿Entregó la unit algo que sigue sin cerrar? Una ronda o una vuelta del debugger
  * en su run, o espera auditoría. Una sesión del debugger abierta también la
@@ -89,7 +88,7 @@ const DELIVERED_STATUSES = new Set(["AWAITING_AUDIT", "AWAITING_SECURITY_RETEST"
  * trabajo, sin que la reserva se apague entre los dos.
  */
 function delivered(item, run) {
-  return DELIVERED_STATUSES.has(item.status) || run?.state === "DEBUGGING" || (run?.rounds ?? []).some((round) => round.developer)
+  return (DELIVERED_STATUSES.includes(item.status) && isOpenStatus(item.status)) || run?.state === "DEBUGGING" || (run?.rounds ?? []).some((round) => round.developer)
     || (run?.debug_rounds ?? []).some((round) => round.diff);
 }
 
@@ -102,7 +101,7 @@ const readRun = (root, id) => readJson(unitFile(harnessPaths(root).codeRuns, id)
  * reclamarla otra vez. Con entrega sigue viva hasta que la unit se cierra.
  */
 export async function settleReservation(root, item) {
-  if (item.status === "DONE" || delivered(item, item.kind === "code" ? await readRun(root, item.id) : null)) return false;
+  if (isClosed(item.status) || delivered(item, item.kind === "code" ? await readRun(root, item.id) : null)) return false;
   return dropReservation(root, item.id);
 }
 
@@ -119,7 +118,7 @@ export async function liveReservations(root) {
   const claims = await liveUnitClaims(root);
   const reservations = [];
   for (const item of await listWorkItems(root)) {
-    if (item.status === "DONE") continue;
+    if (isClosed(item.status)) continue;
     const writer = claims.find((claim) => claim.work_item_id === item.id && claimWrites(claim, item)) ?? null;
     const run = item.kind === "code" ? await readRun(root, item.id) : null;
     if (!writer && !delivered(item, run)) continue;

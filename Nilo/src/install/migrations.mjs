@@ -20,6 +20,7 @@ import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { convertUnit, gateTargets, signedRecordTargets } from "#install/owner-model-migration";
 import { RETIRED_INITIATIVES, convertUnitTo9, currentExecution, legacyArchive } from "#install/release-9-migration";
+import { isOpenStatus } from "#work/unit-states";
 
 const TARGET_VERSION = "2.1.0";
 /** Directorios que vacían las migraciones anteriores a 9.0.0: el queue legacy, el feedback y los grants. */
@@ -270,7 +271,7 @@ async function unitConverter(root) {
       }
       const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
       let item = repointQueuePaths(replacement ? { ...raw, assigned_role: replacement } : raw);
-      if (!archived && item.status !== "DONE") {
+      if (!archived && isOpenStatus(item.status)) {
         if (item.schema_version !== "1.3.0") {
           item = { ...item, schema_version: "1.3.0", relations: item.relations ?? [], depends_on: item.depends_on ?? [],
             security: item.security ?? null, risk_corrections: item.risk_corrections ?? [] };
@@ -584,7 +585,7 @@ async function archivePreservation(root, entries) {
   const work = ".Nilo/work";
   const done = new Map();
   for (const entry of entries) {
-    if (entry.item.status !== "DONE") continue;
+    if (isOpenStatus(entry.item.status)) continue;
     if (!done.has(entry.initiative_id)) done.set(entry.initiative_id, []);
     done.get(entry.initiative_id).push(entry.file.split("/").at(-1));
   }

@@ -46,7 +46,21 @@ const PRODUCERS = new Set(["developer", "product-designer"]);
 export const CANDIDATE_ROLES = new Set([...PRODUCERS,
   ...RETIRED_ROLE_IDS.filter((role) => PRODUCERS.has(RETIRED_ROLE_REPLACEMENT[role]))]);
 
-export const isOpenStatus = (status) => status !== "DONE";
+/**
+ * Tres preguntas distintas sobre el final de una unit. Hoy las tres responden
+ * lo mismo; quien decide algo pregunta por lo que significa, no por `"DONE"`.
+ */
+
+/** La unit está cerrada: nadie la reclama ni la cambia, y se archiva. */
+export const isClosed = (status) => status === "DONE";
+
+/** La unit cuenta como cumplida para quien depende de ella. */
+export const satisfiesDependency = (status) => status === "DONE";
+
+/** La unit terminó su trabajo y pasó su cierre (auditoría incluida si la exigía). */
+export const isCompleted = (status) => status === "DONE";
+
+export const isOpenStatus = (status) => !isClosed(status);
 export const isActiveStatus = (status) => ACTIVE_STATUSES.includes(status);
 
 /** Estado del nodo del árbol (fase, bloque, unit) que corresponde al de la unit. */

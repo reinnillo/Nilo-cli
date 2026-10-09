@@ -11,6 +11,7 @@ import { evidenceAttestations, recordEvidenceAttestation } from "#governance/evi
 import { auditorIndependence, independentAuditor } from "#work/candidate";
 import { blockOf } from "#work/blocks";
 import { openFollowUps } from "#work/block-record";
+import { isClosed, isCompleted } from "#work/unit-states";
 
 const FINDING_ID = UPPER_ID;
 const CLASSIFICATIONS = new Set(["DIRECT-CANDIDATE", "RELATED-FOLLOW-UP", "UNRELATED-EVIDENCE"]);
@@ -94,7 +95,7 @@ export async function createFinding({
     if (classification === "RELATED-FOLLOW-UP") {
       if (targetId === id) throw new Error("RELATED-FOLLOW-UP requiere una unit destino diferente");
       target = (await getWorkItem(root, targetId)).item;
-      if (target.status === "DONE") throw new Error(`La unit destino ${target.id} ya esta DONE y no puede asumir deuda nueva`);
+      if (isClosed(target.status)) throw new Error(`La unit destino ${target.id} ya esta ${target.status} y no puede asumir deuda nueva`);
       if (actorRole === "security-adversary" && target.risk !== "l5") {
         throw new Error("security-adversary sólo puede crear o enlazar follow-ups L5");
       }
@@ -545,7 +546,7 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}${NO_COPY}`;
         (body.classification === "UNRELATED-EVIDENCE"
           || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED")
-          || (body.classification === "RELATED-FOLLOW-UP" && relatedRelationIntact && relatedTarget?.status === "DONE")
+          || (body.classification === "RELATED-FOLLOW-UP" && relatedRelationIntact && isCompleted(relatedTarget?.status))
           ? warnings : errors).push(message);
       }
     }

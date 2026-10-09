@@ -9,6 +9,7 @@ import { ownerDecisionBlock, ROLE_IDS, subagentGuardLine } from "#agents/roles";
 // aqui: ese modulo importa este, y el ciclo romperia la carga.
 import { unitLocation } from "#work/unit-storage";
 import { resolveApprover } from "#governance/owner-profile";
+import { isClosed } from "#work/unit-states";
 
 const MODES = new Set(["standalone", "ecosystem"]);
 const FORBIDDEN_BASENAMES = new Set(["/", ".", "..", "home", "alexander", ".claude", "projects"]);
@@ -181,7 +182,7 @@ async function currentWorkItem(project, workItemId) {
   const location = await unitLocation(project, id);
   if (!location) throw new Error(`unit de contexto inexistente: ${id}`);
   const item = location.item;
-  if (item.id !== id || item.status === "DONE") throw new Error("unit de contexto inconsistente o cerrada");
+  if (item.id !== id || isClosed(item.status)) throw new Error("unit de contexto inconsistente o cerrada");
   return item;
 }
 

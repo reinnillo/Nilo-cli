@@ -12,7 +12,7 @@ import { liveReservations, reservationCovers, writeDecision } from "#work/reserv
 import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history-store";
-import { requiresAudit } from "#work/unit-states";
+import { isOpenStatus, requiresAudit } from "#work/unit-states";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
@@ -978,7 +978,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);
   const rank = (item) => order.get(item.id) ?? Infinity;
-  const open = items.filter((item) => item.status !== "DONE").sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
+  const open = items.filter((item) => isOpenStatus(item.status)).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
   const audited = open.filter(requiresAudit);
   const byId = new Map(items.map((item) => [item.id, item]));

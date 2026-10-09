@@ -3,6 +3,7 @@ import { awaitingDiagnosis, awaitingInstall, readBlockRecord } from "#work/block
 import { dependencyDrift } from "#execution/dependency-drift";
 import { readBlock } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
+import { isClosed } from "#work/unit-states";
 
 /**
  * El estado de un bloque frente a su auditoría, sin la auditoría.
@@ -43,7 +44,7 @@ export async function blockAuditState(root, ref) {
   const units = [];
   for (const id of block.units) {
     const { item } = await getWorkItem(root, id);
-    if (item.kind !== "code" || item.status === "DONE") continue;
+    if (item.kind !== "code" || isClosed(item.status)) continue;
     const run = await readUnitCodeRun(root, id);
     units.push({ unit: id, status: item.status, run_state: run?.state ?? null, phase: phaseOf(run) });
   }

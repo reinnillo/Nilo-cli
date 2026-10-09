@@ -9,6 +9,7 @@ import { exploreProject } from "#knowledge/exploration";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { indexPaths, indexStatus, indexedRecords, projectGraph, refreshProjectIndex } from "#knowledge/project-index";
 import { BRIEF_ROLES, retiredRoleError } from "#agents/roles";
+import { isOpenStatus } from "#work/unit-states";
 
 /**
  * Briefs por rol (X4, 5.13.0): lo que cada agente necesita en este momento, y
@@ -150,7 +151,7 @@ function candidatePaths(index, scope) {
 async function plannerSections(root, item, run, index, scope, initiativeId) {
   const found = initiativeId ? await readInitiativeTree(root, initiativeId).catch(() => null) : null;
   const placement = found ? locateUnitInTree(found.tree, item.id) : null;
-  const open = (await listWorkItems(root)).filter((entry) => entry.status !== "DONE" && entry.id !== item.id);
+  const open = (await listWorkItems(root)).filter((entry) => isOpenStatus(entry.status) && entry.id !== item.id);
   const siblings = new Set();
   // Los hermanos son los del bloque que contiene la unit, no los de cualquier
   // bloque que se llame igual: un id de bloque sólo es único bajo su padre.

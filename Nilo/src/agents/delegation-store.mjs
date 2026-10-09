@@ -4,6 +4,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
 import { delegationCovers } from "#agents/delegation-scope";
+import { isOpenStatus } from "#work/unit-states";
 
 /**
  * Los ficheros de sesiones y delegaciones de agente, sin la regla que las crea.
@@ -69,7 +70,7 @@ export async function completeUnitDelegations({ project = ".", id, evidence = []
     // siguiente auditoría del bloque la necesita.
     const others = (delegation.work_item_ids ?? []).filter((unit) => unit !== id);
     let open = false;
-    for (const unit of others) if ((await getWorkItem(root, unit)).item.status !== "DONE") open = true;
+    for (const unit of others) if (isOpenStatus((await getWorkItem(root, unit)).item.status)) open = true;
     if (open) continue;
     completed.push(await completeDelegation({ project: root, delegationId: delegation.delegation_id, outcome: "COMPLETED", evidence }));
   }

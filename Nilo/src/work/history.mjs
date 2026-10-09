@@ -9,7 +9,7 @@ import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
 import { unitDirectory, unitFile } from "#work/unit-ref";
-import { isAssignedGeneralAuditor, recordRule, requiresAudit } from "#work/unit-states";
+import { isAssignedGeneralAuditor, isClosed, isCompleted, recordRule, requiresAudit } from "#work/unit-states";
 import { handOffDoneClaim } from "#work/claim-files";
 import { completeUnitDelegations } from "#agents/delegation-store";
 import { generateCurrent } from "#work/handoff";
@@ -216,7 +216,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     const to = destination(item, role, outcome, counters);
     const owned = outsideRun ? await runOwnedTransition(root, await unitCodeRun(root, id), item, role, outcome, to) : null;
     if (owned) throw owned;
-    if (to === "DONE") {
+    if (isCompleted(to)) {
       const blockers = await finishBlockers(root, item, history, role);
       if (blockers.length) throw new Error(`${blockers.map((entry) => entry.message).join(" ")} No se escribió nada.`);
     }
@@ -249,11 +249,11 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     await updateWorkItem(root, id, { status: to });
     // Llegar a DONE termina el trabajo de la unit por cualquier vía: el claim de
     // quien la cerró deja de tener objeto. Antes lo hacía `close`, aparte.
-    if (to === "DONE") await handOffDoneClaim(paths, id);
-    const archive = to === "DONE" ? await archiveDoneWork({ project: root }) : null;
+    if (isClosed(to)) await handOffDoneClaim(paths, id);
+    const archive = isClosed(to) ? await archiveDoneWork({ project: root }) : null;
     return { duplicate: false, event, history: next, archive };
   });
-  if (recorded.event?.to === "DONE" && !recorded.duplicate) {
+  if (isClosed(recorded.event?.to) && !recorded.duplicate) {
     await completeUnitDelegations({ project: root, id, evidence: [`history ${recorded.event.event_id}`] });
     await generateCurrent(root);
   }

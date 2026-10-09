@@ -5,7 +5,7 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { CLAIM_STARTS, claimRule } from "#work/unit-states";
+import { CLAIM_STARTS, claimRule, isClosed, satisfiesDependency } from "#work/unit-states";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
 import { verifySecurityAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
@@ -202,13 +202,13 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
   const { item: current } = await getWorkItem(root, id);
   const reconciled = await reconcileCodeRunStatus(root, paths, current);
   const item = await reconcileLegacyAuditingRun(root, reconciled, role);
-  if (item.status === "DONE") throw new Error(`${id} no puede reclamarse desde DONE`);
+  if (isClosed(item.status)) throw new Error(`${id} no puede reclamarse desde ${item.status}`);
   if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
     throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
   }
   for (const dependency of item.depends_on ?? []) {
     const prerequisite = (await getWorkItem(root, dependency)).item;
-    if (prerequisite.status !== "DONE") throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
+    if (!satisfiesDependency(prerequisite.status)) throw new Error(`${id} depende de ${dependency} en estado ${prerequisite.status}`);
   }
   // Las fases anteriores son una dependencia de toda unit que se abre (A2, 9.0.0).
   const gate = (await phaseGate(root)).get(id);

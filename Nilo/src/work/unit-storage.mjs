@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
 import { assertInitiativeTree, emptySequences, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
+import { isClosed } from "#work/unit-states";
 
 /**
  * Almacenamiento de units.
@@ -206,7 +207,7 @@ async function locationAt(root, initiativeId, directory, file, id, { archived = 
   if (!(await exists(path))) return null;
   let item;
   try { item = JSON.parse(await readFile(path, "utf8")); } catch { return null; }
-  if (item?.id !== id || (archived && item.status !== "DONE")) return null;
+  if (item?.id !== id || (archived && !isClosed(item.status))) return null;
   return { initiative_id: initiativeId, file, path, item, relative_path: relative(harnessPaths(root).work, path).replaceAll("\\", "/"),
     ...(archived ? { archived: true } : {}) };
 }
@@ -248,7 +249,7 @@ export async function archivedUnitLocations(root) {
       const path = join(units, file);
       let item;
       try { item = JSON.parse(await readFile(path, "utf8")); } catch { continue; }
-      if (typeof item?.id !== "string" || item.status !== "DONE") continue;
+      if (typeof item?.id !== "string" || !isClosed(item.status)) continue;
       if (locations.has(item.id)) throw new Error(`Dos archivos históricos declaran la misma unit: ${item.id}`);
       locations.set(item.id, { initiative_id: initiative.name, file, path, item,
         relative_path: relative(harnessPaths(root).work, path).replaceAll("\\", "/"), archived: true });
