@@ -137,6 +137,15 @@
         "agent_id": { "type": "string" }, "delegation_id": { "type": "string" }, "decision": { "type": "string", "minLength": 12 },
         "migrated_from": { "const": "owner_decisions" },
         "decided_at": { "type": "string", "format": "date-time" } } } },
+    "created_by": {
+      "description": "Quién creó la unit, de la autoridad de planner que work:add comprobó. null: no se sabe (anterior a 10.0.0 o sembrada sin planner). El instante es created_at.",
+      "oneOf": [
+        { "type": "null" },
+        { "type": "object", "additionalProperties": false, "required": ["agent_id", "delegation_id", "planning_context"],
+          "properties": { "agent_id": { "type": "string", "minLength": 1 }, "delegation_id": { "type": "string", "minLength": 1 },
+            "planning_context": { "type": "string", "minLength": 1 } } }
+      ]
+    },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }
   },

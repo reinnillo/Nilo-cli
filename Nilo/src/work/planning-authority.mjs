@@ -66,6 +66,15 @@ export async function requirePlanningAuthority(root, { agentId, claimId, delegat
   return { claim, delegation, initiatives: [...touched].filter(Boolean).sort() };
 }
 
+/**
+ * Quién escribe, según la autoridad que `requirePlanningAuthority` acaba de
+ * comprobar: el agente del claim, su delegación y la initiative que planifica.
+ * Es lo que la unit guarda de quien la creó (`created_by`), sacado de lo
+ * comprobado y no de lo que declara quien llama.
+ */
+export const planningActor = ({ claim, delegation }) => ({ agent_id: claim.owner, delegation_id: delegation.delegation_id,
+  planning_context: claim.planning_context });
+
 /** La initiative de una unit es la de su ubicación: el fichero de la unit no la guarda. */
 async function unitInitiative(root, id) {
   const location = await unitLocation(root, id, { archived: true });

@@ -31,6 +31,7 @@ export const UNIT_FIELDS = Object.freeze({
   id: field("identity"),
   kind: field("identity", { tree: true }),
   created_at: field("identity"),
+  created_by: field("identity"),
   goal: field("contract"),
   read_set: field("contract", { derivedInCode: true }),
   write_set: field("contract", { derivedInCode: true, tree: true }),

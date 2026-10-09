@@ -40,6 +40,15 @@ test("sólo planner delegado con claim activo puede crear unit y plan", async (t
   assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "work-plan.json"))).initiatives[0], "init-a");
 });
 
+test("cada unit nombra al planner, la delegación y la initiative de la autoridad que la creó (C1, 10.0.0)", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  const own = await addWorkItem(unit(data));
+  assert.deepEqual(own.created_by, { agent_id: "planner-1", delegation_id: data.delegation.delegation_id, planning_context: "init-a" });
+  const b = await otherPlanner(data.root, "init-b", "planner-2");
+  const foreign = await addWorkItem(unit(data, { initiativeId: "init-b", ...b, planningContext: undefined }));
+  assert.deepEqual(foreign.created_by, { agent_id: "planner-2", delegation_id: b.delegationId, planning_context: "init-b" });
+});
+
 test("el rechazo es cerrado y no materializa workspace", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   const work = join(data.root, ".Nilo", "work");

@@ -12,7 +12,7 @@ import { reviewUnitDefinition } from "#work/unit-definition";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, CONTRACT_FIELDS, DERIVED_IN_CODE, needsPlanningAuthority, TREE_FIELDS, writableContract } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
-import { requirePlanningAuthority } from "#work/planning-authority";
+import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { requireApprover } from "#governance/owner-profile";
@@ -217,6 +217,14 @@ export function validateWorkItem(value) {
     && Number.isFinite(Date.parse(entry.decided_at))))) {
     throw new Error("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }");
   }
+  // Quién creó la unit (10.0.0): null en las anteriores, que no lo guardaban.
+  if (item.created_by !== undefined && item.created_by !== null) {
+    const creator = assertObject(item.created_by, "work-item.created_by");
+    const keys = ["agent_id", "delegation_id", "planning_context"];
+    for (const key of keys) assertString(creator[key], `work-item.created_by.${key}`);
+    const extra = Object.keys(creator).filter((key) => !keys.includes(key));
+    if (extra.length) throw new Error(`work-item.created_by no admite ${extra.join(", ")}`);
+  }
   if (item.deliverable !== undefined && item.deliverable !== null && !DELIVERABLES.has(item.deliverable)) {
     throw new Error(`work-item.deliverable desconocido: ${item.deliverable}`);
   }
@@ -248,10 +256,11 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
   // La autoridad va primero, siempre. Quien no puede planificar no tiene por
   // que enterarse de si su ubicacion era valida: el rechazo por autoridad es
   // cerrado y no se puede sondear con peticiones bien formadas.
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiativeId] });
+  const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: [initiativeId] });
   return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, securityMode, securityPhase,
     securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, phase, phaseTitle,
-    phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun });
+    phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
+    createdBy: planningActor(authority) });
 }
 
 /**
@@ -261,7 +270,7 @@ export async function addWorkItem({ project = ".", id, goal, risk = "medium", re
  */
 async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [], initiativeId = null,
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [], kind, codeUnit, deliverable = null, executionProfile,
-  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false }) {
+  phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false, createdBy }) {
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
   // elegido por el planner repetiría números y no diría el nivel.
@@ -284,7 +293,7 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
   // comprueba antes de validar nada más, también en --dry-run.
   await assertInitiativeAvailable(root, initiativeId);
   const input = { goal, risk, readSet, writeSet, acceptance, tests, securityMode, securityPhase, securitySurfaces, rollback, safeTest,
-    assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile };
+    assignedRole, dependsOn, kind, codeUnit, deliverable, executionProfile, createdBy };
   // La fase decide qué trabajo admite: se le pasa lo que la unit declara.
   const shape = { goal, kind: kind ?? "general", assigned_role: assignedRole ?? (kind === "code" ? "developer" : null), deliverable,
     write_set: normalizePaths(writeSet, "write_set") };
@@ -358,7 +367,7 @@ export function testsWithoutChange(item, initiativeId, locations) {
 
 export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet = [], writeSet = [], acceptance = [], tests = [],
   securityMode = "passive", securityPhase = "discovery", securitySurfaces = [], rollback = null, safeTest = null, assignedRole = null, dependsOn = [],
-  kind, codeUnit, deliverable = null, executionProfile }, ref) {
+  kind, codeUnit, deliverable = null, executionProfile, createdBy = null }, ref) {
   // Una unit de código nace con su perfil: lo observable se deriva del
   // code_unit y sólo lo semántico lo declara el planner. Una unit que no es de
   // código no tiene perfil que declarar.
@@ -403,6 +412,9 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
         safe_test: safeTest,
         grants_automatic_permission: false,
       } : null,
+      // Quién la creó, de la autoridad que work:add comprobó; null es «no se
+      // sabe» (una unit sembrada sin planner). El instante es `created_at`.
+      created_by: createdBy,
       created_at: now(),
       updated_at: now(),
     });

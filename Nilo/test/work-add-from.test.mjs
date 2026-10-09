@@ -135,6 +135,23 @@ test("--dry-run valida todo y no crea ni la unit ni los nodos de su ubicación",
   await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: conId, dryRun: true, ...data.identity }), /code_unit\.id: es la referencia de la unit/);
 });
 
+test("la unit guarda quién la creó, sacado de la autoridad del planner, y el ensayo lo muestra sin escribir (C1, 10.0.0)", async (t) => {
+  const data = await fixture("creada-por"); t.after(data.cleanup);
+  const expected = { agent_id: "planner-1", delegation_id: data.identity.delegationId, planning_context: CONTEXT };
+  const ensayo = await addWorkItemFromSpec({ project: data.root, spec: specDeCodigo(), dryRun: true, ...data.identity });
+  assert.deepEqual(ensayo.created_by, expected);
+  assert.deepEqual(await listWorkItems(data.root), []);
+  const item = await addWorkItemFromSpec({ project: data.root, spec: specDeCodigo(), ...data.identity });
+  assert.deepEqual(item.created_by, expected);
+  const stored = JSON.parse(await readFile(join(data.root, item.path), "utf8"));
+  assert.deepEqual(stored.created_by, expected);
+  // El instante de creación es el de la unit: created_by no lo repite.
+  assert.equal(typeof stored.created_at, "string");
+  // Es identidad: el fichero --from no la declara.
+  await assert.rejects(addWorkItemFromSpec({ project: data.root, spec: specDeCodigo({ created_by: { agent_id: "otro" } }), dryRun: true, ...data.identity }),
+    (error) => error.code === "WORK-ADD-INVALID" && error.errors.some((entry) => entry.field === "created_by"));
+});
+
 test("la CLI lee la unit y su code_unit de ficheros del proyecto, y el error sale estructurado", async (t) => {
   const data = await fixture("cli"); t.after(data.cleanup);
   await writeFile(join(data.root, "code-unit.json"), JSON.stringify(codeUnit()), "utf8");
