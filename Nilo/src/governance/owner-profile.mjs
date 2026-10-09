@@ -405,7 +405,7 @@ export function projectProfileTemplate() {
  * con quien la tomó, `{ id, source: "flag"|"agent" }`. Lo que es del
  * propietario se le pregunta en el Human-Gate de la initiative.
  *
- * @param {string} [flag] el `--approved-by` (o `--corrected-by`) explícito.
+ * @param {string} [flag] el `--approved-by` explícito.
  * @param {{ actor?: string }} [context] el agente que ejecuta: el del claim o `--agent-id`.
  * @returns {Promise<null | {id: string, source: "flag"|"agent"}>}
  */

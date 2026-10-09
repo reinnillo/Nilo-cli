@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { amendWorkContract } from "#work/contract-amendment";
+import { updateWorkUnit } from "#work/work-update";
 import { openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { claimBlock, claimWorkItem } from "#work/claims";
 import { blockOf } from "#work/blocks";
@@ -14,14 +14,15 @@ import {
   ACTORS, CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditar, auditarBloque, claimVivo, delegar, ejecuta, entregar, agotarRondas,
   proyecto, reclamar, soltar, vencer,
 } from "./support/code-cycle.mjs";
-import { amendAuthorizedContract, decideAsRole } from "./support/planning.mjs";
+import { decideAsRole, updateAuthorizedUnit } from "./support/planning.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
  * El contrato de una unit existente (#70): la decisión que cambia lo que la
- * unit entrega llega a su contrato por `work:amend`, queda constancia y el run
- * que auditaba el contrato anterior se cierra. Lo que la enmienda no admite se
- * rechaza sin tocar la unit, el run ni su log.
+ * unit entrega llega a su contrato por `work:update` (10.0.0; antes
+ * `work:amend`), queda constancia en `changes[]` y el run que auditaba el
+ * contrato anterior se cierra. Lo que el cambio no admite se rechaza sin tocar
+ * la unit, el run ni su log.
  */
 
 const REASON = "El propietario sacó el router de App.jsx del alcance de la unit";
@@ -61,30 +62,29 @@ const DESDE = [
 ];
 
 for (const [label, montar, state] of DESDE) {
-  test(`work:amend desde ${label}: contrato nuevo, constancia y un ciclo que audita el contrato enmendado`, async (t) => {
+  test(`work:update del contrato desde ${label}: contrato nuevo, constancia y un ciclo que audita el contrato enmendado`, async (t) => {
     const root = await fixture(t, "desde");
     await montar(root);
     const before = await getWorkItem(root, UNIT);
     const run = await readCodeRun(root, UNIT).catch(() => null);
     assert.equal(run?.state ?? null, state);
 
-    const result = await amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON });
+    const result = await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON });
 
     const { item } = await getWorkItem(root, UNIT);
     assert.deepEqual(item.code_unit.contract.outputs, AMENDED.contract.outputs);
     assert.deepEqual(item.acceptance, AMENDED.acceptance.checks, "lo derivado del code_unit sigue al contrato");
-    assert.equal(item.contract_amendments.length, 1);
-    const [amendment] = item.contract_amendments;
+    assert.equal(item.changes.length, 1);
+    const [amendment] = item.changes;
     assert.deepEqual(amendment.previous.code_unit, before.item.code_unit, "la constancia conserva el contrato anterior");
-    assert.ok(amendment.changed.includes("code_unit.contract.outputs"), amendment.changed.join(", "));
-    assert.ok(amendment.changed.includes("code_unit.acceptance.checks"), amendment.changed.join(", "));
-    assert.ok(amendment.changed.includes("acceptance"), amendment.changed.join(", "));
+    assert.deepEqual(amendment.fields, ["acceptance", "code_unit"], "cambian el code_unit y lo que se deriva de él");
+    assert.deepEqual(amendment.previous.acceptance, before.item.acceptance);
     assert.notEqual(amendment.from_sha256, amendment.to_sha256);
     assert.equal(amendment.reason, REASON);
-    assert.equal(amendment.amended_by, "test-planner");
-    assert.equal(amendment.status_when_amended, before.item.status);
+    assert.equal(amendment.agent_id, "test-planner");
+    assert.equal(amendment.status_when_changed, before.item.status);
     assert.deepEqual(amendment.run, run ? { run_id: run.run_id, state: run.state, round: run.round } : null);
-    assert.deepEqual(result.amendment, amendment);
+    assert.deepEqual(result.change, amendment);
 
     const after = await readCodeRun(root, UNIT).catch(() => null);
     if (!run) {
@@ -117,34 +117,34 @@ async function snapshot(root) {
 }
 
 const RECHAZOS = [
-  ["sin autoridad de planner", async () => {}, (root) => amendWorkContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }),
+  ["sin autoridad de planner", async () => {}, (root) => updateWorkUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON }),
     /agent-id|PLANNING-AUTHORITY/],
-  ["con una razón corta", async () => {}, (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: "corta" }),
+  ["con una razón corta", async () => {}, (root) => updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: "corta" }),
     /reason/],
-  ["con un code_unit inválido", async () => {}, (root) => amendAuthorizedContract({ project: root, id: UNIT,
-    contract: { code_unit: { ...AMENDED, acceptance: { test_command: "node --version" } } }, reason: REASON }), /acceptance\.checks/],
-  ["con un campo que se deriva del code_unit", async () => {}, (root) => amendAuthorizedContract({ project: root, id: UNIT,
-    contract: { code_unit: AMENDED, write_set: ["src/**"] }, reason: REASON }), /CONTRACT-AMEND-INVALID: write_set/],
-  ["con el contrato vigente", async () => {}, (root) => amendAuthorizedContract({ project: root, id: UNIT,
-    contract: { code_unit: CODE_UNIT }, reason: REASON }), /CONTRACT-AMEND-UNCHANGED/],
-  ["con un alcance por encima del riesgo declarado", async () => {}, (root) => amendAuthorizedContract({ project: root, id: UNIT,
-    contract: { code_unit: { ...AMENDED, scope: { ...AMENDED.scope, read_paths: ["src/auth/**"], write_paths: ["src/auth/**"] } } }, reason: REASON }),
-    /CONTRACT-AMEND-INVALID: .*por debajo/],
+  ["con un code_unit inválido", async () => {}, (root) => updateAuthorizedUnit({ project: root, id: UNIT,
+    spec: { code_unit: { ...AMENDED, acceptance: { test_command: "node --version" } } }, reason: REASON }), /acceptance\.checks/],
+  ["con un campo que se deriva del code_unit", async () => {}, (root) => updateAuthorizedUnit({ project: root, id: UNIT,
+    spec: { code_unit: AMENDED, write_set: ["src/**"] }, reason: REASON }), /WORK-UPDATE-FIELD: .*\n  - write_set: en kind=code se deriva del code_unit/],
+  ["con el contrato vigente", async () => {}, (root) => updateAuthorizedUnit({ project: root, id: UNIT,
+    spec: { code_unit: CODE_UNIT }, reason: REASON }), /WORK-UPDATE-UNCHANGED/],
+  ["con un alcance por encima del riesgo declarado", async () => {}, (root) => updateAuthorizedUnit({ project: root, id: UNIT,
+    spec: { code_unit: { ...AMENDED, scope: { ...AMENDED.scope, read_paths: ["src/auth/**"], write_paths: ["src/auth/**"] } } }, reason: REASON }),
+    /WORK-UPDATE-INVALID: .*por debajo/],
   ["con el PASS del run, que la cierra", async (root) => { await entregar(root); await auditar(root); },
-    (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CERTIFIED/],
+    (root) => updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON }), /WORK-UPDATE-CLOSED/],
   ["con la unit DONE", (root) => updateWorkItem(root, UNIT, { status: "DONE" }),
-    (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CERTIFIED/],
+    (root) => updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON }), /WORK-UPDATE-CLOSED/],
   ["con el claim vivo del developer", async (root) => { await startCodeRun({ project: root, workItemId: UNIT }); await reclamar(root, "developer"); },
-    (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*developer/],
+    (root) => updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON }), /WORK-UPDATE-CLAIM-LIVE: .*developer/],
   ["con el claim vivo del auditor", async (root) => { await entregar(root);
     await claimBlock({ project: root, block: (await blockOf(root, UNIT)).ref, owner: ACTORS.auditor, role: "auditor", ttlSeconds: 900 }); },
-    (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*auditor/],
+    (root) => updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON }), /WORK-UPDATE-CLAIM-LIVE: .*auditor/],
   ["con el claim vivo del debugger", async (root) => { await agotarRondas(root); await reclamar(root, "debugger"); },
-    (root) => amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON }), /CONTRACT-AMEND-CLAIM-LIVE: .*debugger/],
+    (root) => updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON }), /WORK-UPDATE-CLAIM-LIVE: .*debugger/],
 ];
 
 for (const [label, montar, enmendar, error] of RECHAZOS) {
-  test(`work:amend se rechaza ${label} sin tocar la unit, el run ni su log`, async (t) => {
+  test(`work:update del contrato se rechaza ${label} sin tocar la unit, el run ni su log`, async (t) => {
     const root = await fixture(t, "rechazo");
     await montar(root);
     const before = await snapshot(root);
@@ -153,19 +153,19 @@ for (const [label, montar, enmendar, error] of RECHAZOS) {
   });
 }
 
-test("work:amend enmienda el contrato de una unit kind=general", async (t) => {
+test("work:update cambia el contrato de una unit kind=general", async (t) => {
   const root = await fixture(t, "general", { kind: "general", writeSet: ["docs/**"] });
   const before = (await getWorkItem(root, UNIT)).item;
-  await amendAuthorizedContract({ project: root, id: UNIT, reason: REASON,
-    contract: { acceptance: ["La guía nombra el comando work:amend"], write_set: ["docs/guia.md"] } });
+  await updateAuthorizedUnit({ project: root, id: UNIT, reason: REASON,
+    spec: { acceptance: ["La guía nombra el comando work:update"], write_set: ["docs/guia.md"] } });
   const { item } = await getWorkItem(root, UNIT);
-  assert.deepEqual(item.acceptance, ["La guía nombra el comando work:amend"]);
+  assert.deepEqual(item.acceptance, ["La guía nombra el comando work:update"]);
   assert.deepEqual(item.write_set, ["docs/guia.md"]);
-  assert.deepEqual(item.contract_amendments[0].previous.acceptance, before.acceptance);
-  assert.deepEqual(item.contract_amendments[0].changed, ["acceptance", "write_set"]);
-  assert.equal(item.contract_amendments[0].run, null);
-  await assert.rejects(amendAuthorizedContract({ project: root, id: UNIT, reason: REASON, contract: { code_unit: AMENDED } }),
-    /CONTRACT-AMEND-INVALID: code_unit/);
+  assert.deepEqual(item.changes[0].previous.acceptance, before.acceptance);
+  assert.deepEqual(item.changes[0].fields, ["acceptance", "write_set"]);
+  assert.equal(item.changes[0].run, null);
+  await assert.rejects(updateAuthorizedUnit({ project: root, id: UNIT, reason: REASON, spec: { code_unit: AMENDED } }),
+    /WORK-UPDATE-FIELD: .*\n  - code_unit: sólo se admite con kind=code/);
 });
 
 // A2 — `next` lleva la decisión hasta el contrato y el ciclo nuevo.
@@ -192,7 +192,7 @@ async function aceptarLimitacion(root, findingId) {
 }
 
 function assertAmendStep(step) {
-  assert.match(step.command, new RegExp(`^nilo work:amend --id ${UNIT} --from PATH --reason TEXT --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context fixture$`));
+  assert.match(step.command, new RegExp(`^nilo work:update --id ${UNIT} --from PATH --reason TEXT --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context fixture$`));
   const prerequisites = step.prerequisites.map((entry) => entry.command).join("\n");
   assert.match(prerequisites, /nilo claim:planning --planning-context fixture/);
   assert.match(prerequisites, /nilo delegation:add .*--planning-context fixture --role planner/);
@@ -209,7 +209,7 @@ for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-decision
     assert.match(step.why, /--role debugger/, "si la decisión mantiene el contrato, la vía del debugger sigue nombrada");
     assert.ok(!step.owner_decision, "la decisión ya está tomada: aplicarla es trabajo del planner");
 
-    await amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON });
+    await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON });
     const after = (await nextAction({ project: root })).next;
     assert.equal(after.command, `nilo code:run:start --id ${UNIT}`);
     assert.match(after.why, /enmendado/);
@@ -221,7 +221,7 @@ test("next: tras una decisión de arquitectura sigue la vía del debugger", asyn
   await escalarPorClase(root, "ARCHITECTURAL_CONFLICT");
   await decidir(root, "planner");
   const step = (await nextAction({ project: root })).next;
-  assert.doesNotMatch(step.command, /work:amend/);
+  assert.doesNotMatch(step.command, /work:update/);
   // N2 (9.0.0): abrir va antes de reclamar.
   assert.equal(step.command, `nilo code:run:debug:open --id ${UNIT}`, "con la decisión registrada sigue el debugger");
   assert.ok(!step.owner_decision);
@@ -234,7 +234,7 @@ test("next: un run FAILED por el debugger va al planner con la causa, y su decis
   assert.match(payload.next.command, new RegExp(`^nilo delegation:add .*--id ${UNIT} --role planner `));
   assert.match(payload.next.why, /LOCAL_IMPLEMENTATION/);
   assert.ok(payload.next.why.includes(DIAGNOSIS.cause), payload.next.why);
-  assert.match(payload.next.why, /work:amend/);
+  assert.match(payload.next.why, /work:update/);
   assert.match(payload.next.why, new RegExp(`code:run:show --id ${UNIT}`), "el planner decide con el dossier");
   assert.ok(!payload.next.owner_decision, "enmendar o mantener el contrato lo decide el planner, no el propietario");
   // Una decisión anterior al fallo responde a otra pregunta; la de después mantiene el contrato y reabre el ciclo.
@@ -248,7 +248,7 @@ test("next: un run FAILED con la delegación del planner abierta le pide registr
   const delegationId = await delegar(root, ACTORS.planner, "planner");
   const step = (await nextAction({ project: root })).next;
   assert.equal(step.command, `nilo decision:record --id ${UNIT} --role planner --agent-id ${ACTORS.planner} --delegation-id ${delegationId} --decision TEXT`);
-  assert.match(step.why, /work:amend/);
+  assert.match(step.why, /work:update/);
 });
 
 test("next: la limitación aceptada de un run FAILED se nombra", async (t) => {
@@ -280,7 +280,7 @@ test("next: una unit BLOCKED sin run va a la decisión del planner, no a enmenda
   await updateWorkItem(root, UNIT, { status: "BLOCKED" });
   const step = (await nextAction({ project: root })).next;
   assert.match(step.command, new RegExp(`^nilo delegation:add .*--id ${UNIT} --role planner `));
-  assert.doesNotMatch(step.command, /work:amend/);
+  assert.doesNotMatch(step.command, /work:update/);
 });
 
 test("next: con una limitación aceptada durante el run, una escalación del debugger pasa antes por enmendar el contrato", async (t) => {
@@ -332,7 +332,7 @@ test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato
   assertAmendStep(step);
   assert.match(step.why, /VISTAS-ROUTER-SCOPE-01/);
 
-  await amendAuthorizedContract({ project: root, id: UNIT, contract: { code_unit: AMENDED }, reason: REASON });
+  await updateAuthorizedUnit({ project: root, id: UNIT, spec: { code_unit: AMENDED }, reason: REASON });
   assert.equal((await nextAction({ project: root })).next.command, `nilo code:run:start --id ${UNIT}`);
   const fresh = await startCodeRun({ project: root, workItemId: UNIT });
   assert.deepEqual(fresh.unit.acceptance.checks, AMENDED.acceptance.checks);

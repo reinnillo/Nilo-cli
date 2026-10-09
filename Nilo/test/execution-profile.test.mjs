@@ -10,7 +10,7 @@ import { getWorkItem } from "#work/work-items";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
 import { writeDecision } from "#work/reservations";
 import { buildRunTrace, routingAggregates } from "#execution/routing-trace";
-import { addAuthorizedWorkItem, declareAuthorizedExecutionProfile, FIXTURE_EXECUTION_PROFILE, updateAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, FIXTURE_EXECUTION_PROFILE, updateAuthorizedUnit, updateAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "nilo-execution-profile-"));
@@ -195,7 +195,7 @@ test("una unit de codigo anterior al perfil se enruta a control hasta que un pla
   assert.equal(before.model, "sonnet");
   assert.equal(before.launch_contract.routing.source, "legacy-conservative");
 
-  await declareAuthorizedExecutionProfile({ project: data.root, id: "LEGACY-UNIT", executionProfile: FIXTURE_EXECUTION_PROFILE });
+  await updateAuthorizedUnit({ project: data.root, id: "LEGACY-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const after = await delegateDeveloper(data.root, "LEGACY-UNIT", "codex");
   assert.equal(after.model, "gpt-5.6-luna");
   assert.equal(after.launch_contract.routing.source, "declared");
@@ -349,7 +349,7 @@ test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner l
   assert.equal(before.model, "sonnet");
   assert.equal(before.launch_contract.routing.source, "declared");
 
-  await declareAuthorizedExecutionProfile({ project: data.root, id: "V10-UNIT", executionProfile: FIXTURE_EXECUTION_PROFILE });
+  await updateAuthorizedUnit({ project: data.root, id: "V10-UNIT", spec: { execution_profile: FIXTURE_EXECUTION_PROFILE }, reason: "El planner declara el perfil de una unit anterior" });
   const declared = (await getWorkItem(data.root, "V10-UNIT")).item;
   assert.equal(declared.execution_profile.schema_version, "1.1.0");
   assert.equal(declared.execution_profile.route, "execution");

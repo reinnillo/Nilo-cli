@@ -240,7 +240,7 @@ const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
 
 /**
  * Todo lo que el árbol de una initiative incumple, a la vez. Es el único
- * validador del árbol: lo usan `work:add`, `work:place`, `work:amend`,
+ * validador del árbol: lo usan `work:add`, `work:place`, `work:update`,
  * `work:plan:write`, `work:reconcile` y toda lectura del plan, así que el mismo
  * árbol da la misma lista en todos.
  *

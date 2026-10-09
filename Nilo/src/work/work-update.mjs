@@ -1,0 +1,192 @@
+import { UNIT_REF, assertString, readJson, sha256 } from "#core/json";
+import { withLock } from "#core/lock";
+import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { assertTreeAdmits, getWorkItem, normalizePaths, reviewDefinition, updateWorkItem, validatePathScope, validateWorkItem,
+  withDerivedProfile } from "#work/work-items";
+import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
+import { unitFile } from "#work/unit-ref";
+import { endRunForAmendment, readCodeRun } from "#execution/code-run";
+import { reviewCodeUnit } from "#execution/code-unit";
+import { deriveExecutionProfile } from "#work/execution-profile";
+import { isClosed, isCompleted } from "#work/unit-states";
+
+/**
+ * `work:update` (10.0.0): la U del CRUD de units. El planner con autoridad
+ * sobre la initiative cambia cualquier campo suyo de una unit que ya existe.
+ *
+ * Hasta 10.0.0 cada campo ganaba un comando cuando un issue lo pedía
+ * (`work:amend` el contrato, #70; `work:risk` el riesgo; `work:profile` el
+ * perfil), cada uno con su propia constancia, y los demás (`depends_on`, #85)
+ * se cambiaban a mano. Aquí el fichero trae sólo lo que cambia; la clase de
+ * cada campo (`unit-fields`) dice si el planner lo cambia y con qué regla, y
+ * todo cambio deja la misma constancia en `changes[]`: qué campos, sus valores
+ * anteriores, por qué, quién y el run al que afectó. Lo que no se admite se
+ * rechaza sin tocar la unit, el run ni su log.
+ */
+
+/** Tras el PASS del run el contrato vigente ya está aprobado: cambiarlo no lo desaprueba. */
+const approved = (status) => isCompleted(status) || status === "AWAITING_SECURITY_RETEST";
+const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
+/** Quienes pueden tener la unit mientras se cambia: ninguna ronda suya se juzga contra la unit. */
+const MAY_HOLD_CLAIM = new Set(["orchestrator", "planner"]);
+
+/** Por qué el planner no cambia un campo que no es suyo, con la vía que sí lo cambia. */
+const NOT_THE_PLANNERS = Object.freeze({
+  kind: "cambiar el kind cambia el contrato entero y la fase que admite la unit: crea la unit con el kind nuevo (nilo work:add --from FILE)",
+  status: "lo mueven el run, los claims y la historia de la unit, no el planner",
+  relations: "las escriben los hallazgos (nilo finding:*)",
+  decisions: "las registra el rol que decide (nilo decision:record)",
+});
+const CLASS_REASON = Object.freeze({
+  identity: "es identidad de la unit: se fija al crearla y nadie la cambia",
+  runtime: "lo escribe Nilo con sus comandos, no el planner",
+  legacy: "es heredado de 7.x y de sólo lectura",
+});
+
+const invalid = (detail) => new Error(`WORK-UPDATE-INVALID: ${detail}`);
+const differs = (left, right) => sha256(left ?? null) !== sha256(right ?? null);
+
+async function runOf(root, id) {
+  try { return await readCodeRun(root, id); }
+  catch (error) { if (String(error.message).startsWith("CODE-RUN-NOT-FOUND")) return null; throw error; }
+}
+
+async function liveClaimOf(root, id) {
+  const path = unitFile(harnessPaths(root).claims, id);
+  if (!(await exists(path))) return null;
+  const claim = await readJson(path);
+  return Date.parse(claim.expires_at) > Date.now() ? claim : null;
+}
+
+/** Los campos del fichero que el planner no cambia en esta unit, cada uno con su motivo y su vía. */
+function fieldErrors(item, spec) {
+  const kind = item.kind ?? "general";
+  const errors = [];
+  for (const name of Object.keys(spec)) {
+    const fieldClassName = fieldClass(name);
+    if (!fieldClassName) errors.push(`${name}: no es un campo de la unit`);
+    else if (CLASS_REASON[fieldClassName]) errors.push(`${name}: ${NOT_THE_PLANNERS[name] ?? CLASS_REASON[fieldClassName]}`);
+    else if (!admitsField(name, kind)) errors.push(`${name}: sólo se admite con kind=${UNIT_FIELDS[name].kinds.join("|")}`);
+    else if (fieldClassName === "contract" && !writableContract(kind).includes(name)) {
+      errors.push(`${name}: en kind=code se deriva del code_unit; cámbialo en el code_unit`);
+    } else if (name === "assigned_role" && kind === "code") errors.push("assigned_role: kind=code se asigna a developer");
+    else if (!RULES[name]) errors.push(`${name}: todavía no tiene regla de cambio`);
+  }
+  return errors;
+}
+
+/**
+ * La regla de cada campo del planner: lo que el fichero declara pasa a ser el
+ * parche. La validación de la unit entera viene después, con todos juntos.
+ */
+const RULES = Object.freeze({
+  goal: (value) => ({ goal: value }),
+  code_unit: (value) => {
+    const review = reviewCodeUnit(value);
+    if (!review.ok) throw invalid(`code_unit: ${review.errors.join("; ")}`);
+    // Como en work:add, el alcance, la aceptación y los tests salen del code_unit.
+    return { code_unit: value, read_set: review.unit.scope.read_paths, write_set: review.unit.scope.write_paths,
+      acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command] };
+  },
+  ...Object.fromEntries(DERIVED_IN_CODE.map((name) => [name, (value) => ({ [name]: value })])),
+  risk: (value) => ({ risk: value }),
+  // El planner declara lo semántico; lo observable se deriva del code_unit que quede.
+  execution_profile: (value, item, patch) => ({ execution_profile: deriveExecutionProfile(patch.code_unit ?? item.code_unit, value) }),
+  assigned_role: (value) => ({ assigned_role: value }),
+  deliverable: (value) => ({ deliverable: value }),
+  // La forma de work:add --from; null lo quita (un riesgo que deja de ser l5).
+  security: (value) => ({ security: value === null ? null : { level: "L5", mode: value?.mode, phase: value?.phase,
+    surfaces: [...new Set(value?.surfaces ?? [])].sort(), rollback: value?.rollback ?? null, safe_test: value?.safe_test ?? null,
+    grants_automatic_permission: false } }),
+});
+
+/** La unit con el fichero aplicado, validada como la valida work:add. No escribe. */
+async function updatedUnit(root, item, spec) {
+  let patch = {};
+  // En el orden del catálogo: el perfil se deriva del code_unit que trae el mismo fichero.
+  for (const name of Object.keys(UNIT_FIELDS).filter((field) => Object.hasOwn(spec, field))) Object.assign(patch, RULES[name](spec[name], item, patch));
+  patch = withDerivedProfile(item, patch);
+  let next;
+  try {
+    for (const field of ["read_set", "write_set"]) if (patch[field] !== undefined) patch[field] = normalizePaths(patch[field], field);
+    next = await validatePathScope(root, validateWorkItem({ ...item, ...patch }));
+  } catch (error) {
+    if (String(error.message).startsWith("WORK-UPDATE-")) throw error;
+    throw invalid(error.message);
+  }
+  const fields = Object.keys(patch).filter((name) => differs(item[name], next[name])).sort();
+  return { patch, next, fields };
+}
+
+/**
+ * El juicio de cada clase sobre la unit cambiada. El contrato aprobado no se
+ * desaprueba y el cambiado tiene que pasar la definición de work:add; el riesgo
+ * no baja de lo que el alcance exige, porque bajarse el riesgo es como se
+ * esquiva al auditor; y el árbol tiene que admitir lo que comprueba.
+ */
+async function assertClassRules(root, { item, next, fields, run, initiativeId }) {
+  const contract = fields.filter((name) => fieldClass(name) === "contract");
+  if (contract.length && (approved(item.status) || run?.state === "COMPLETED")) {
+    throw new Error(`WORK-UPDATE-CERTIFIED: ${item.id} está en ${item.status}${run ? ` con el run en ${run.state}` : ""}; `
+      + "el contrato vigente ya pasó su auditoría y cambiarlo no cambia lo que se aprobó. Lo que falte va en otra unit");
+  }
+  const { blocking } = reviewDefinition(next);
+  if (fields.includes("risk")) {
+    const below = blocking.find((entry) => entry.includes("por debajo"));
+    if (below) throw new Error(`WORK-UPDATE-RISK-BELOW-SCOPE: ${below}`);
+  }
+  if (contract.length && blocking.length) throw invalid(blocking.join("; "));
+  if (fields.some((name) => TREE_FIELDS.includes(name))) await assertTreeAdmits(root, initiativeId, next);
+}
+
+export async function updateWorkUnit({ project = ".", id, spec, reason, agentId, claimId, delegationId, planningContext } = {}) {
+  const root = await resolveProject(project);
+  // La autoridad va primero, como en work:add: quien no puede planificar no sondea el estado de la unit.
+  const identity = { agentId, claimId, delegationId, planningContext };
+  const authority = await requirePlanningAuthority(root, { ...identity, unitId: id });
+  assertString(id, "id", { pattern: UNIT_REF });
+  assertString(reason, "reason", { min: 12 });
+  if (!spec || typeof spec !== "object" || Array.isArray(spec) || !Object.keys(spec).length) {
+    throw invalid("--from debe ser un objeto JSON con los campos que cambian, p. ej. {\"risk\":\"high\"}");
+  }
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+    const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
+    if (isClosed(item.status)) {
+      throw new Error(`WORK-UPDATE-CLOSED: ${id} está en ${item.status}; una unit cerrada no cambia. Lo que falte va en otra unit (nilo work:add --from FILE)`);
+    }
+    const claim = await liveClaimOf(root, id);
+    if (claim && !MAY_HOLD_CLAIM.has(claim.role)) {
+      throw new Error(`WORK-UPDATE-CLAIM-LIVE: ${claim.owner} tiene el claim vivo de ${claim.role} sobre ${id}; su trabajo se `
+        + `juzgaría contra otra unit. Que lo suelte antes: nilo release --id ${id} --claim-id UUID --owner ${claim.owner}`);
+    }
+    const errors = fieldErrors(item, spec);
+    if (errors.length) {
+      const error = new Error(`WORK-UPDATE-FIELD: ${errors.length} campo(s) que work:update no cambia en ${id}; no se escribió nada:\n`
+        + errors.map((entry) => `  - ${entry}`).join("\n"));
+      error.errors = errors;
+      throw error;
+    }
+    const { patch, next, fields } = await updatedUnit(root, item, spec);
+    if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
+    const run = item.kind === "code" ? await runOf(root, id) : null;
+    await assertClassRules(root, { item, next, fields, run, initiativeId });
+    const previous = Object.fromEntries(fields.map((name) => [name, item[name] ?? null]));
+    const actor = planningActor(authority);
+    const change = {
+      fields, previous, from_sha256: sha256(previous), to_sha256: sha256(Object.fromEntries(fields.map((name) => [name, next[name] ?? null]))),
+      reason: reason.trim(), agent_id: actor.agent_id, delegation_id: actor.delegation_id, changed_at: new Date().toISOString(),
+      status_when_changed: item.status, run: run ? { run_id: run.run_id, state: run.state, round: run.round } : null,
+    };
+    // El run abierto audita el contrato con que se abrió: se cierra antes de escribir el nuevo.
+    const contract = fields.some((name) => fieldClass(name) === "contract");
+    if (contract && run && !TERMINAL_RUN_STATES.has(run.state)) {
+      await endRunForAmendment({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
+        contractSha256: change.to_sha256 });
+    }
+    const written = await updateWorkItem(root, id, { ...patch, changes: [...(item.changes ?? []), change] }, identity);
+    return { status: "updated", work_item_id: id, change, item: written, next: contract && run ? `nilo code:run:start --id ${id}` : null };
+  });
+}
+

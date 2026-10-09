@@ -1,11 +1,11 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, addWorkItemFromSpec, correctWorkItemRisk, declareExecutionProfile, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { showWorkItem } from "#work/work-show";
 import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
-import { amendWorkContract } from "#work/contract-amendment";
+import { updateWorkUnit } from "#work/work-update";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
@@ -120,7 +120,7 @@ Uso:
     Unica via de escritura del perfil: conserva la prosa y registra el hash del frontmatter. VALOR se
     lee como JSON si lo es (null borra el campo) y CLAVE admite puntos (accounts.trabajo). Sin --field
     reconfirma el contenido actual: es la salida de OWNER-PROFILE-DRIFT tras revisar una edicion a mano.
-    El perfil no aporta identidad a quien aprueba: sin --approved-by o --corrected-by, la decision
+    El perfil no aporta identidad a quien aprueba: sin --approved-by, la decision
     queda a nombre del agente del claim o de --agent-id (approver.source: flag|agent).
   nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR [--project PATH]
     El auditor independiente de la unit registra que la evidencia que fijo un finding ya no se puede recuperar
@@ -228,13 +228,14 @@ Uso:
   nilo work:review [--project PATH]
   nilo work:definition-report [--project PATH]
   nilo project:explore [--project PATH] [--record]
-  nilo work:profile --id ID --deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false --profile-justification TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
-    Declara el perfil de ejecucion de una unit de codigo existente (las anteriores a 5.5.0 se enrutan a control hasta entonces).
-  nilo work:risk --id ID --risk LEVEL [--corrected-by OWNER] --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
-  nilo work:amend --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
-    Sustituye el contrato de una unit existente y deja constancia en contract_amendments. FILE trae, en kind=code, {"code_unit": ...}
-    (objeto o ruta; alcance, aceptación y tests se derivan de él) y, en kind=general, read_set, write_set, acceptance o tests; goal en ambos.
-    Si el run de la unit está abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
+  nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
+    Cambia una unit abierta con la autoridad de planner de su initiative. FILE trae sólo los campos que cambian, con la
+    forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él)
+    y execution_profile {deterministic, ambiguity, architecture_dependency, justification}; en kind=general, read_set,
+    write_set, acceptance, tests y assigned_role; risk (bajarlo exige que el alcance lo sostenga), deliverable y security.
+    Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
+    WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si
+    cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
@@ -279,7 +280,7 @@ Uso:
     El planner delegado registra su decision sobre una escalacion: requisito ambiguo, alcance o conflicto de
     arquitectura. Su autoridad es la delegacion abierta del orchestrator sobre esa
     unit. Con ella, code:run:debug:open admite la escalacion; en las de contrato, el planner la aplica antes
-    con work:amend. Sobre un run FAILED, la del planner que mantiene el contrato reabre el ciclo
+    con work:update. Sobre un run FAILED, la del planner que mantiene el contrato reabre el ciclo
     (code:run:start). No se le pregunta al propietario.
   nilo history:record --id ID --role ROLE --outcome OUTCOME --agent-id ID [--run-id ID]
     [--reason TEXT] [--evidence TEXT] [--tokens N] [--cost N]
@@ -487,7 +488,7 @@ Uso:
   nilo code:run:escalate --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT [--project PATH]
     El developer escala al planner lo que no puede decidir (requisito ambiguo, alcance, algo del propietario):
     el run termina FAILED con el motivo, se suelta su claim y la unit va al planner, que decide con motivo
-    (decision:record o work:amend) o lo pregunta reteniendo solo esta unit. No gasta ronda.
+    (decision:record o work:update) o lo pregunta reteniendo solo esta unit. No gasta ronda.
   nilo code:run:debug:open --id ID [--claim-id UUID] [--reason TEXT] [--project PATH]
     El debugger a demanda: lo piden developer, auditor u orchestrator sobre una unit en desarrollo, esperando
     auditoria o escalada, sin gastar ronda. Quien tiene el claim pasa su --claim-id y se suelta al abrir (el
@@ -572,6 +573,7 @@ const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit
 
 const HOST_DEFAULT = "las pruebas corren en el host por defecto, sin firma ni aprobación; el aislamiento con Docker lo activa el propietario con nilo isolation docker --apply";
 const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y el Quality Plan la deja en missing_required_categories con el quality:validation:add con el que la registra el planner";
+const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID";
 
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
@@ -604,6 +606,10 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "code:run:audit": "una unit de código se audita con su bloque: nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH",
   "--block-audit": "todo bloque se audita entero: no hay nada que declarar al crearlo",
   "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
+}, "10.0.0": {
+  "work:amend": `${WORK_UPDATE}; FILE trae el contrato nuevo ({"code_unit": ...} o, en kind=general, goal, read_set, write_set, acceptance o tests)`,
+  "work:risk": `${WORK_UPDATE}; FILE trae {"risk": "LEVEL"} y la constancia queda en changes[]`,
+  "work:profile": `${WORK_UPDATE}; FILE trae {"execution_profile": {"deterministic", "ambiguity", "architecture_dependency", "justification"}}`,
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -741,7 +747,6 @@ function parseArgs(args) {
     else if (arg === "--agent-id") options.agentId = args[++index];
     else if (arg === "--run-id") options.runId = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
-    else if (arg === "--corrected-by") options.correctedBy = args[++index];
     else if (arg === "--file") options.file = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--base") options.base = args[++index];
@@ -1346,25 +1351,12 @@ export async function runCli(args) {
   if (command === "legacy:migrate") { printJson(await migrateLegacyHarness({ project: options.project, apply: options.apply })); return; }
   if (command === "legacy:migrate:rollback") { printJson(await rollbackLegacyHarnessMigration({ project: options.project, backup: options.backup, apply: options.apply })); return; }
 
-  if (command === "work:profile") {
-    printJson(await declareExecutionProfile({ project: options.project, id: options.id, executionProfile: options.profile,
-      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext }));
-    return;
-  }
-
-  if (command === "work:risk") {
-    printJson(await correctWorkItemRisk({ project: options.project, id: options.id, risk: options.risk,
-      correctedBy: options.correctedBy, reason: options.reason, agentId: options.agentId,
-      claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext }));
-    return;
-  }
-
-  if (command === "work:amend") {
-    if (options.from === undefined) throw new Error("CONTRACT-AMEND-INVALID: work:amend exige --from FILE con el contrato nuevo");
-    const contract = await readProjectJson(options.project, options.from, "--from");
+  if (command === "work:update") {
+    if (options.from === undefined) throw new Error("WORK-UPDATE-INVALID: work:update exige --from FILE con los campos que cambian");
+    const spec = await readProjectJson(options.project, options.from, "--from");
     // Como en work:add --from, el code_unit puede venir como ruta a su JSON.
-    if (typeof contract?.code_unit === "string") contract.code_unit = await readProjectJson(options.project, contract.code_unit, "code_unit");
-    const result = await amendWorkContract({ project: options.project, id: options.id, contract, reason: options.reason,
+    if (typeof spec?.code_unit === "string") spec.code_unit = await readProjectJson(options.project, spec.code_unit, "code_unit");
+    const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
     await generateCurrent(options.project);
     printJson(result);

@@ -1,9 +1,9 @@
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimPlanningContext } from "#work/claims";
-import { addWorkItem, correctWorkItemRisk, declareExecutionProfile, getWorkItem, placeWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
+import { addWorkItem, getWorkItem, placeWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
 import { locateUnitInTree } from "#work/unit-placement";
-import { amendWorkContract } from "#work/contract-amendment";
+import { updateWorkUnit } from "#work/work-update";
 import { AUTHORIZE, answerQuestions, declareQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -322,22 +322,13 @@ export async function declareHumanGateAsPlanner(input) {
   return withAuthority(input.project, context, (identity) => declareQuestions({ ...input, ...identity, planningContext: context }));
 }
 
-export async function correctAuthorizedWorkItemRisk(input) {
-  const context = input.planningContext ?? (await getWorkItem(input.project, input.id)).initiative_id;
-  return withAuthority(input.project, context, (identity) => correctWorkItemRisk({ ...input, ...identity, planningContext: context }));
-}
-
 export async function updateAuthorizedWorkItem(project, id, update) {
   const { initiative_id: context } = await getWorkItem(project, id);
   return withAuthority(project, context, (identity) => updateWorkItem(project, id, update, identity));
 }
 
-export async function amendAuthorizedContract(input) {
-  const { initiative_id: context } = await getWorkItem(input.project, input.id);
-  return withAuthority(input.project, context, (identity) => amendWorkContract({ ...input, ...identity, planningContext: context }));
-}
-
-export async function declareAuthorizedExecutionProfile(input) {
-  const { initiative_id: context } = await getWorkItem(input.project, input.id);
-  return withAuthority(input.project, context, (identity) => declareExecutionProfile({ ...input, ...identity, planningContext: context }));
+/** `work:update` con la autoridad de planner de la initiative de la unit. */
+export async function updateAuthorizedUnit(input) {
+  const context = input.planningContext ?? (await getWorkItem(input.project, input.id)).initiative_id;
+  return withAuthority(input.project, context, (identity) => updateWorkUnit({ ...input, ...identity, planningContext: context }));
 }

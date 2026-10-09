@@ -13,6 +13,7 @@ import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history-store";
 import { isOpenStatus, requiresAudit } from "#work/unit-states";
+import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
 import { configuredQualityRunner } from "#execution/execution";
@@ -103,9 +104,9 @@ function handoffStep(run, unitId, claim) {
 
 /**
  * Lo que hace falta para llevar una decisión al contrato de la unit (#70): si
- * ya se enmendó para este run (la enmienda nombra el run que cerró o que
- * encontró terminado), qué limitaciones aceptó el propietario mientras corría y
- * la ruta del planner en la initiative de la unit.
+ * ya se cambió para este run (la entrada de `changes[]` con campos del contrato
+ * nombra el run que cerró o que encontró terminado), qué limitaciones aceptó el
+ * propietario mientras corría y la ruta del planner en la initiative de la unit.
  */
 async function amendmentContext(root, item, run, claims) {
   if (item.kind !== "code" || !["ESCALATED", "FAILED"].includes(run?.state)) return null;
@@ -115,7 +116,8 @@ async function amendmentContext(root, item, run, claims) {
       && Date.parse(finding.lifecycle.acceptance?.accepted_at) >= since)
     .map((finding) => finding.body.finding_id);
   const { initiative_id: context } = await getWorkItem(root, item.id);
-  return { amended: (item.contract_amendments ?? []).some((entry) => entry.run?.run_id === run.run_id), accepted,
+  const amended = (item.changes ?? []).some((entry) => entry.run?.run_id === run.run_id && entry.fields.some((name) => fieldClass(name) === "contract"));
+  return { amended, accepted,
     route: await plannerRoute(root, claims, { context }) };
 }
 
@@ -123,14 +125,14 @@ function debuggerAlternative(unitId) {
   return `Si la decisión mantiene el contrato, sigue la vía del debugger: nilo claim --id ${unitId} --owner OWNER --role debugger`;
 }
 
-/** El planner aplica la decisión al contrato; el run abierto se cierra con la enmienda y el ciclo vuelve a empezar. */
+/** El planner aplica la decisión al contrato; el run abierto se cierra con el cambio y el ciclo vuelve a empezar. */
 function amendStep(unitId, amendment, because, otherwise) {
   const accepted = amendment.accepted.length
     ? `; el propietario aceptó la limitación ${amendment.accepted.join(", ")} durante este run y el contrato la sigue exigiendo` : "";
-  return { do: "Aplicar la decisión al contrato: el planner enmienda la unit",
-    command: `nilo work:amend --id ${unitId} --from PATH --reason TEXT ${amendment.route.identity}`,
+  return { do: "Aplicar la decisión al contrato: el planner cambia la unit",
+    command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${amendment.route.identity}`,
     prerequisites: amendment.route.prerequisites,
-    why: `${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:amend lo sustituye `
+    why: `${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:update lo sustituye `
       + `(PATH trae {"code_unit": ...}) y cierra el run si sigue abierto; después, nilo code:run:start abre el ciclo con el contrato `
       + `enmendado. ${otherwise}` };
 }
@@ -186,9 +188,9 @@ function failedRunStep(item, run, amendment, delegations = []) {
   return roleDecisionStep(item.id, "planner", delegations, { subject: "la unit sin arreglo",
     objective: `Decidir ${item.id}: su run terminó sin arreglo`, because,
     openWhy: `Lee los hallazgos y los diagnósticos en nilo code:run:show --id ${item.id}. Si cambia el contrato, lo enmienda con `
-      + `nilo work:amend --id ${item.id} --from PATH --reason TEXT; si lo mantiene, registra la decisión y ${start} abre otro ciclo`,
+      + `nilo work:update --id ${item.id} --from PATH --reason TEXT; si lo mantiene, registra la decisión y ${start} abre otro ciclo`,
     delegateWhy: `${escalated ? "el developer no puede seguir sin esa decisión" : "el developer agotó sus intentos y el debugger no lo resolvió"}: `
-      + `decide el planner, con el dossier (nilo code:run:show --id ${item.id}), si enmienda el contrato (work:amend), lo mantiene `
+      + `decide el planner, con el dossier (nilo code:run:show --id ${item.id}), si enmienda el contrato (work:update), lo mantiene `
       + "(decision:record) o, si sólo lo decide el propietario, lo pregunta reteniendo sólo esta unit (human-gate:add)" });
 }
 
@@ -214,7 +216,7 @@ function recoveryStep(run, unitId, claim, item, amendment = null, delegations = 
   // La decisión es del rol dueño, no del propietario (F1, 8.0.0): se le delega y
   // él la registra; no hace falta claim de la unit para decidir.
   if (policy && !decided) {
-    const after = decidesContract(recovery) ? "el planner la aplica al contrato con work:amend o, si lo mantiene, " : "";
+    const after = decidesContract(recovery) ? "el planner la aplica al contrato con work:update o, si lo mantiene, " : "";
     return roleDecisionStep(unitId, policy.role, delegations, { subject: "la escalación",
       objective: `Decidir la escalación ${recovery.class} de ${unitId}`, because,
       openWhy: `Con la decisión registrada, ${after}el debugger abre la depuración`,
@@ -718,7 +720,7 @@ async function launchPayload(root, { agents, ...context }) {
  * resuelve `delegatedClaim`.
  */
 /** Comandos del planner: su claim es el de planificación, que `plannerRoute` ya escribe, no el de la unit. */
-const PLANNING_COMMANDS = new Set(["work:add", "work:amend"]);
+const PLANNING_COMMANDS = new Set(["work:add", "work:update"]);
 
 function withKnownValues(step, claim, agents, unitId) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;

@@ -1838,7 +1838,7 @@ test("una escalacion que exige decision no se abre al debugger hasta que el rol 
     decision: "Solo rutas relativas al proyecto; las absolutas se rechazan." });
   paso = (await nextAction({ project: data.root })).next;
   // La decision elige una lectura del requisito: se aplica al contrato (#70), y la via del debugger queda nombrada.
-  assert.match(paso.command, /^nilo work:amend --id /, "con la decision registrada el paso es enmendar el contrato");
+  assert.match(paso.command, /^nilo work:update --id /, "con la decision registrada el paso es enmendar el contrato");
   assert.match(paso.why, /AMBIGUOUS_REQUIREMENT \(planner-decision\)/);
   assert.match(paso.why, /--role debugger/);
   assert.equal((await openDebuggingTask({ project: data.root, id })).state, "DEBUGGING", "el gate ya no bloquea al debugger");

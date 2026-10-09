@@ -137,6 +137,33 @@
         "agent_id": { "type": "string" }, "delegation_id": { "type": "string" }, "decision": { "type": "string", "minLength": 12 },
         "migrated_from": { "const": "owner_decisions" },
         "decided_at": { "type": "string", "format": "date-time" } } } },
+    "changes": {
+      "type": "array",
+      "description": "Constancia de work:update (10.0.0), una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, el planner y el run al que afectó.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fields", "previous", "from_sha256", "to_sha256", "reason", "agent_id", "delegation_id", "changed_at", "status_when_changed", "run"],
+        "properties": {
+          "fields": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "previous": { "type": "object" },
+          "from_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "to_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "reason": { "type": "string", "minLength": 12 },
+          "agent_id": { "type": "string", "minLength": 1 },
+          "delegation_id": { "type": "string", "minLength": 1 },
+          "changed_at": { "type": "string", "format": "date-time" },
+          "status_when_changed": { "type": "string" },
+          "run": {
+            "oneOf": [
+              { "type": "null" },
+              { "type": "object", "additionalProperties": false, "required": ["run_id", "state", "round"],
+                "properties": { "run_id": { "type": "string" }, "state": { "type": "string" }, "round": { "type": "integer" } } }
+            ]
+          }
+        }
+      }
+    },
     "created_by": {
       "description": "Quién creó la unit, de la autoridad de planner que work:add comprobó. null: no se sabe (anterior a 10.0.0 o sembrada sin planner). El instante es created_at.",
       "oneOf": [

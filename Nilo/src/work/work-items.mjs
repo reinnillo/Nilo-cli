@@ -1,6 +1,6 @@
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray, readJson, sha256 } from "#core/json";
+import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -10,12 +10,11 @@ import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNod
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
-import { admitsField, CONTRACT_FIELDS, DERIVED_IN_CODE, needsPlanningAuthority, TREE_FIELDS, writableContract } from "#work/unit-fields";
+import { admitsField, needsPlanningAuthority, TREE_FIELDS } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
-import { requireApprover } from "#governance/owner-profile";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -70,6 +69,9 @@ function addOversizeSignals(baseReview, item) {
     advisory: [...baseReview.advisory, ...signals],
   };
 }
+
+/** La revisión de la definición que exige work:add, con las señales de sobredimensión. */
+export const reviewDefinition = (item) => addOversizeSignals(reviewUnitDefinition(item), item);
 
 const ID = UPPER_ID;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
@@ -137,11 +139,11 @@ function now() {
   return new Date().toISOString();
 }
 
-function normalizePaths(paths, label) {
+export function normalizePaths(paths, label) {
   return [...new Set(assertStringArray(paths ?? [], label).map((path) => scopedRelativePath(path, label)))].sort();
 }
 
-async function validatePathScope(root, item) {
+export async function validatePathScope(root, item) {
   const discovery = await discoverKnowledge(root);
   const scopeRoot = discovery.config.mode === "ecosystem" ? resolve(discovery.config.ecosystem_root) : root;
   for (const [field, values] of [["read_set", item.read_set], ["write_set", item.write_set]]) {
@@ -244,6 +246,8 @@ export function validateWorkItem(value) {
   if (item.contract_amendments !== undefined && !Array.isArray(item.contract_amendments)) {
     throw new Error("work-item.contract_amendments debe ser una lista");
   }
+  // La constancia de work:update (10.0.0): una entrada por cambio, y sólo crece.
+  if (item.changes !== undefined && !Array.isArray(item.changes)) throw new Error("work-item.changes debe ser una lista");
   return { ...item, ...codeContract };
 }
 
@@ -722,7 +726,7 @@ export async function getWorkItem(root, id) {
  * módulos, comando): el perfil se re-deriva con la misma declaración del
  * planner en vez de quedar obsoleto o requerir escribirlo a mano.
  */
-function withDerivedProfile(item, patch) {
+export function withDerivedProfile(item, patch) {
   if (patch.code_unit === undefined || !item.execution_profile || patch.execution_profile !== undefined) return patch;
   return { ...patch, execution_profile: deriveExecutionProfile(validateCodeUnit(patch.code_unit), {
     deterministic: item.execution_profile.acceptance.deterministic, ambiguity: item.execution_profile.ambiguity,
@@ -746,7 +750,7 @@ export async function updateWorkItem(root, id, patch, authority = null) {
  * con la unit cambiada dentro, antes de escribir nada, como en work:add y
  * work:place. Una unit que no está en el árbol activo no tiene árbol que validar.
  */
-async function assertTreeAdmits(root, initiativeId, next) {
+export async function assertTreeAdmits(root, initiativeId, next) {
   const found = await readInitiativeTree(root, initiativeId);
   if (!found || !locateUnitInTree(found.tree, next.id)) return;
   const items = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId).map((entry) => [entry.item.id, entry.item]));
@@ -816,129 +820,6 @@ export async function reportWorkDefinition(project = ".") {
       warnings: entry.advisory.length ? entry.advisory : [],
     })),
   };
-}
-
-/**
- * Corrige el riesgo declarado de una unit **dejando constancia**.
- *
- * Medido en `products/audit`: 30 units cerradas se declararon por debajo de lo
- * que su alcance implicaba, y asi esquivaron al auditor. Reescribir su `risk` a
- * secas haria que el historial afirmara que se gobernaron a ese nivel, cuando no
- * ocurrio: borraria justo la evidencia de que se esquivo el control.
- *
- * Por eso la correccion no sustituye el pasado, lo anota. `risk_corrections`
- * guarda el valor anterior, el nuevo, quien lo corrigio, cuando y por que. El
- * registro pasa a decir "se declaro medium y se corrigio despues", que es
- * verdad, en vez de "siempre fue critical", que no lo es.
- *
- * Subir el riesgo no necesita mas que una razon. Bajarlo exige ademas que el
- * alcance lo sostenga: bajarse el riesgo es como se esquiva al auditor.
- */
-export async function correctWorkItemRisk({ project = ".", id, risk, correctedBy, reason, agentId, claimId, delegationId, planningContext }) {
-  assertString(id, "id", { pattern: UNIT_REF });
-  assertString(risk, "risk");
-  assertString(reason, "reason", { min: 12 });
-  if (!RISKS.has(risk)) throw new Error(`work-item.risk desconocido: ${risk}`);
-  const root = await resolveProject(project);
-  const corrector = await requireApprover(root, correctedBy, "corrected-by debe ser texto no vacío", { actor: agentId });
-  assertString(corrector.id, "corrected-by", { min: 2 });
-  const { item } = await getWorkItem(root, id);
-  if (item.risk === risk) throw new Error(`${id} ya está declarado ${risk}`);
-
-  const review = reviewUnitDefinition({ ...item, risk });
-  const lowering = review.blocking.some((entry) => entry.includes("por debajo"));
-  if (lowering) throw new Error(`RISK-CORRECTION-BELOW-SCOPE: ${review.blocking.find((entry) => entry.includes("por debajo"))}`);
-
-  const correction = { from: item.risk, to: risk, corrected_by: corrector.id, corrector, reason, corrected_at: now(),
-    status_when_corrected: item.status, derived_risk: review.derived_risk };
-  return updateWorkItem(root, id, { risk, risk_corrections: [...(item.risk_corrections ?? []), correction] }, { agentId, claimId, delegationId, planningContext });
-}
-
-/**
- * Declara (o corrige) el perfil de una unit de código ya existente.
- *
- * Es la salida para las units anteriores a 5.5.0: sin perfil se enrutan a
- * control, y esto es lo que un planner usa para dejar una explícita. Reusa la
- * autoridad de planificación de `work:add`; nadie más puede declarar que una
- * unit es rutina.
- */
-export async function declareExecutionProfile({ project = ".", id, executionProfile, agentId, claimId, delegationId, planningContext }) {
-  assertString(id, "id", { pattern: UNIT_REF });
-  const root = await resolveProject(project);
-  const { item } = await getWorkItem(root, id);
-  if (!admitsField("execution_profile", item.kind)) throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
-  const profile = deriveExecutionProfile(item.code_unit, executionProfile);
-  return updateWorkItem(root, id, { execution_profile: profile }, { agentId, claimId, delegationId, planningContext });
-}
-
-export function unitContract(item) {
-  return Object.fromEntries(CONTRACT_FIELDS.map((field) => [field, item[field] ?? null]));
-}
-
-const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-
-/** Los campos del contrato que difieren, con el detalle de sección dentro del code_unit. */
-export function contractChanges(previous, next) {
-  const changed = [];
-  const differ = (left, right) => sha256(left ?? null) !== sha256(right ?? null);
-  for (const field of CONTRACT_FIELDS) {
-    const [left, right] = [previous[field], next[field]];
-    if (field !== "code_unit" || !isRecord(left) || !isRecord(right)) {
-      if (differ(left, right)) changed.push(field);
-      continue;
-    }
-    for (const section of new Set([...Object.keys(left), ...Object.keys(right)])) {
-      if (!isRecord(left[section]) || !isRecord(right[section])) {
-        if (differ(left[section], right[section])) changed.push(`code_unit.${section}`);
-        continue;
-      }
-      for (const key of new Set([...Object.keys(left[section]), ...Object.keys(right[section])])) {
-        if (differ(left[section][key], right[section][key])) changed.push(`code_unit.${section}.${key}`);
-      }
-    }
-  }
-  return changed.sort();
-}
-
-/**
- * La unit con el contrato enmendado, validada como la valida `work:add`: forma,
- * alineación con el code_unit, rutas y los bloqueos de su definición (un
- * alcance por encima del riesgo declarado pide antes `work:risk`). No escribe.
- */
-export async function amendedWorkItem(root, item, contract) {
-  const invalid = (detail) => new Error(`CONTRACT-AMEND-INVALID: ${detail}`);
-  if (!isRecord(contract)) throw invalid("el contrato debe ser un objeto JSON");
-  const kind = item.kind ?? "general";
-  // En kind=code el alcance, la aceptación y los tests se derivan del code_unit, como en work:add.
-  const allowed = writableContract(kind);
-  const keys = Object.keys(contract);
-  if (!keys.length) throw invalid(`no trae ningún campo del contrato (${allowed.join(", ")})`);
-  for (const key of keys) {
-    if (allowed.includes(key)) continue;
-    const derived = kind === "code" && DERIVED_IN_CODE.includes(key) ? "; en kind=code se deriva del code_unit" : "";
-    throw invalid(`${key} no se enmienda en una unit kind=${kind}${derived}`);
-  }
-  const patch = contract.goal === undefined ? {} : { goal: contract.goal };
-  if (admitsField("code_unit", kind) && contract.code_unit !== undefined) {
-    const review = reviewCodeUnit(contract.code_unit);
-    if (!review.ok) throw invalid(`code_unit: ${review.errors.join("; ")}`);
-    Object.assign(patch, { code_unit: contract.code_unit, read_set: review.unit.scope.read_paths, write_set: review.unit.scope.write_paths,
-      acceptance: review.unit.acceptance.checks, tests: [review.unit.acceptance.test_command] });
-  }
-  if (kind !== "code") {
-    for (const field of DERIVED_IN_CODE) if (contract[field] !== undefined) patch[field] = contract[field];
-  }
-  let next;
-  try {
-    for (const field of ["read_set", "write_set"]) if (patch[field] !== undefined) patch[field] = normalizePaths(patch[field], field);
-    next = await validatePathScope(root, validateWorkItem({ ...item, ...withDerivedProfile(item, patch) }));
-  } catch (error) { throw invalid(error.message); }
-  const { blocking } = addOversizeSignals(reviewUnitDefinition(next), next);
-  if (blocking.length) throw invalid(blocking.join("; "));
-  // Antes de que work:amend toque nada (el run abierto incluido): el árbol
-  // tiene que admitir la unit enmendada.
-  if (TREE_FIELDS.some((field) => field in patch)) await assertTreeAdmits(root, (await getWorkItem(root, item.id)).initiative_id, next);
-  return { patch, next };
 }
 
 export const workItemConstants = Object.freeze({ risks: [...RISKS], statuses: [...STATUSES] });

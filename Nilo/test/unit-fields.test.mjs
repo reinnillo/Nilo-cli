@@ -18,7 +18,7 @@ test("cada propiedad de work-item.schema.json tiene una clase del catálogo, y e
   assert.equal(fieldClass("placement"), null);
 });
 
-test("las reglas que leían work:amend, work:risk, work:profile y el árbol salen del catálogo", () => {
+test("las reglas que leen work:update y el árbol salen del catálogo", () => {
   assert.deepEqual(CONTRACT_FIELDS, ["goal", "read_set", "write_set", "acceptance", "tests", "code_unit"]);
   assert.deepEqual([...TREE_FIELDS].sort(), ["assigned_role", "deliverable", "kind", "write_set"]);
   assert.deepEqual(DERIVED_IN_CODE, ["read_set", "write_set", "acceptance", "tests"]);
@@ -34,6 +34,6 @@ test("las reglas que leían work:amend, work:risk, work:profile y el árbol sale
 test("sólo los campos runtime se escriben sin autoridad de planificación; un campo desconocido la exige", () => {
   for (const name of properties) assert.equal(needsPlanningAuthority(name), fieldClass(name) !== "runtime", name);
   assert.deepEqual(properties.filter((name) => !needsPlanningAuthority(name)).sort(),
-    ["contract_amendments", "decisions", "relations", "risk_corrections", "status", "updated_at"]);
+    ["changes", "contract_amendments", "decisions", "relations", "risk_corrections", "status", "updated_at"]);
   assert.equal(needsPlanningAuthority("not_a_field"), true);
 });

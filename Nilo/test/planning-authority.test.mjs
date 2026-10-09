@@ -8,7 +8,7 @@ import { startAgentSession, createDelegation } from "#agents/agents";
 import { completeDelegation } from "#agents/delegation-store";
 import { claimPlanningContext } from "#work/claims";
 import { addWorkItem, placeWorkItem, updateWorkItem } from "#work/work-items";
-import { amendWorkContract } from "#work/contract-amendment";
+import { updateWorkUnit } from "#work/work-update";
 import { writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 
@@ -119,7 +119,7 @@ test("una escritura de planificación sólo toca la initiative que cubre el clai
   const mismatch = /PLANNING-AUTHORITY-(CLAIM-)?CONTEXT-MISMATCH/;
   const writes = {
     "updateWorkItem": (who) => updateWorkItem(data.root, foreign.id, { goal: "Otro objetivo verificable de init-b" }, who),
-    "work:amend": (who) => amendWorkContract({ project: data.root, id: foreign.id, contract: { goal: "Otro objetivo verificable de init-b" },
+    "work:update": (who) => updateWorkUnit({ project: data.root, id: foreign.id, spec: { goal: "Otro objetivo verificable de init-b" },
       reason: "Cambio de objetivo desde otra initiative", ...who }),
     "work:place": (who) => placeWorkItem({ project: data.root, id: foreign.id, initiativeId: "init-b", phase: "P-000", block: "B-000", apply: true, ...who }),
     "work:add": (who) => addWorkItem(unit(data, { initiativeId: "init-b", phase: "P-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined,
@@ -135,7 +135,7 @@ test("una escritura de planificación sólo toca la initiative que cubre el clai
   // El defecto original: sin contexto declarado, updateWorkItem no tenía de dónde sacarlo.
   const updated = await updateWorkItem(data.root, own.id, { goal: "Objetivo verificable de init-a, reescrito" }, a);
   assert.equal(updated.goal, "Objetivo verificable de init-a, reescrito");
-  const amended = await amendWorkContract({ project: data.root, id: own.id, contract: { goal: "Objetivo verificable de init-a, enmendado" },
+  const amended = await updateWorkUnit({ project: data.root, id: own.id, spec: { goal: "Objetivo verificable de init-a, enmendado" },
     reason: "Enmienda dentro de su initiative", ...a });
   assert.equal(amended.item.goal, "Objetivo verificable de init-a, enmendado");
   // Un plan que trae init-b sin cambios no la toca.
@@ -145,7 +145,7 @@ test("una escritura de planificación sólo toca la initiative que cubre el clai
   // La identidad se rechaza antes de leer la unit: no se puede sondear si existe.
   await assert.rejects(updateWorkItem(data.root, own.id, { goal: "Objetivo que nadie autorizó escribir" }, { ...a, agentId: "intruso" }),
     /PLANNING-AUTHORITY-CLAIM-IDENTITY-MISMATCH/);
-  await assert.rejects(amendWorkContract({ project: data.root, id: "init-a/U-999", contract: { goal: "Objetivo de una unit inexistente" },
+  await assert.rejects(updateWorkUnit({ project: data.root, id: "init-a/U-999", spec: { goal: "Objetivo de una unit inexistente" },
     reason: "Sondeo de una unit que no existe", ...a, agentId: "intruso" }), /PLANNING-AUTHORITY-CLAIM-IDENTITY-MISMATCH/);
 });
 

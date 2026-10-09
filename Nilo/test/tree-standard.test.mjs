@@ -9,7 +9,7 @@ import { initiativeTreeErrors } from "#work/unit-placement";
 import { readWorkPlan, reconcileWorkTree } from "#work/work-plan";
 import { getWorkItem, listWorkItems, reviewWorkAddSpec } from "#work/work-items";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem, addWorkItemAsPlanner, amendAuthorizedContract, placeAuthorizedWorkItem, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedWorkItem, updateAuthorizedUnit, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "estandar-arbol";
 
@@ -182,7 +182,7 @@ test("work:plan:write rechaza un bloque de una unit con dónde sumarla, y escrib
 // F3: el árbol tiene un solo validador. Un árbol que incumple el estándar lo
 // rechaza cada camino que lo muta, con la misma lista de errores que da el
 // validador, y ninguno escribe nada.
-test("el mismo árbol inválido lo rechazan work:add, work:place, work:amend, work:plan:write y work:reconcile con la misma lista", async (t) => {
+test("el mismo árbol inválido lo rechazan work:add, work:place, work:update, work:plan:write y work:reconcile con la misma lista", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const a = await addAuthorizedWorkItem({ ...unit("a"), project: root, ...PHASE, ...BLOCK });
@@ -207,7 +207,7 @@ test("el mismo árbol inválido lo rechazan work:add, work:place, work:amend, wo
 
   await assert.rejects(addAuthorizedWorkItem({ ...unit("c"), project: root, phase: "P-000", block: "B-000" }), same);
   await assert.rejects(placeAuthorizedWorkItem({ project: root, id: a.id, initiativeId: INITIATIVE, phase: "P-000", block: "B-001", apply: true }), same);
-  await assert.rejects(amendAuthorizedContract({ project: root, id: a.id, contract: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe la unit a" }), same);
+  await assert.rejects(updateAuthorizedUnit({ project: root, id: a.id, spec: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe la unit a" }), same);
   await assert.rejects(writeWorkPlanAsPlanner({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [invalid] } }), same);
   const reconciled = await reconcileWorkTree({ project: root, apply: true });
   assert.equal(reconciled.applied, false);
@@ -255,14 +255,14 @@ test("la sesión salió del árbol: ningún camino la declara y un árbol con se
   assert.match(reconciled.diagnostics.join("\n"), /WORK-TREE-SESSION-RETIRED: .*nilo upgrade --apply/);
 });
 
-test("work:amend no puede sacar lo que escribe una unit del ámbito de su bloque", async (t) => {
+test("work:update no puede sacar lo que escribe una unit del ámbito de su bloque", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const a = await addAuthorizedWorkItem({ ...unit("a"), project: root, ...PHASE, ...BLOCK });
-  await assert.rejects(amendAuthorizedContract({ project: root, id: a.id, contract: { write_set: [".Nilo/docs/a.md"] }, reason: "Mover lo que escribe fuera del bloque" }),
+  await assert.rejects(updateAuthorizedUnit({ project: root, id: a.id, spec: { write_set: [".Nilo/docs/a.md"] }, reason: "Mover lo que escribe fuera del bloque" }),
     (error) => { assert.deepEqual(error.errors, [`WORK-TREE-SCOPE: ${a.id} escribe .Nilo/docs/a.md fuera del ámbito del bloque B-000 «Bloque» (docs/**); `
       + "va en un bloque cuyo ámbito lo cubra o abre uno con --block-title TEXT --block-scope PATH"]); return true; });
   assert.deepEqual((await getWorkItem(root, a.id)).item.write_set, ["docs/**"]);
-  await amendAuthorizedContract({ project: root, id: a.id, contract: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe dentro del bloque" });
+  await updateAuthorizedUnit({ project: root, id: a.id, spec: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe dentro del bloque" });
   assert.deepEqual((await getWorkItem(root, a.id)).item.write_set, ["docs/a.md"]);
 });

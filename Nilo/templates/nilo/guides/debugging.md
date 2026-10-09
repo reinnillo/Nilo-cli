@@ -23,7 +23,7 @@
   con el diagnóstico en su brief. `--outcome AUDITING` (desde auditoría o escalación) la devuelve a
   auditoría: lo que corrijas lo juzga el auditor independiente. El debugger no cierra el run.
 - `FAILED` cierra el ciclo y la unit va al planner con los hallazgos y los diagnósticos del dossier
-  (`code:run:show`): enmienda el contrato (`work:amend`) o lo mantiene (`decision:record`), y
+  (`code:run:show`): enmienda el contrato (`work:update`) o lo mantiene (`decision:record`), y
   `code:run:start` abre el ciclo nuevo. Un FAIL sin presupuesto tras la segunda sesión también la lleva al
   planner.
 - El debugger sigue sujeto al alcance de la unit salvo una autorización explícita del orquestador

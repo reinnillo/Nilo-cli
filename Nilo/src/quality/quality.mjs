@@ -236,7 +236,7 @@ function remediationFor({ missingCategories, reasons, classified, effectiveRisk,
   const alternatives = [];
   if (declaredRisk !== derivedRisk) {
     alternatives.push(`El riesgo efectivo ${effectiveRisk} sale de max(declarado ${declaredRisk}, derivado ${derivedRisk}). `
-      + "Si el riesgo declarado está por encima del impacto real, corrígelo con work:risk y vuelve a planificar; "
+      + "Si el riesgo declarado está por encima del impacto real, corrígelo con work:update y vuelve a planificar; "
       + "el derivado sale del diff y no se puede bajar a mano.");
   }
   return { missing_categories: categories, alternatives, doctor: "nilo quality:doctor" };

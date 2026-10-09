@@ -222,7 +222,7 @@ test("el sync autoriza todos los comandos de Nilo con una sola regla", async (t)
   const commands = [...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]);
   assert.ok(commands.length > 100, "la ayuda lista los comandos");
   // Lo que antes preguntaba siempre queda cubierto por la misma regla.
-  for (const command of ["init", "upgrade", "quality:approve", "execution:approve", "finding:accept-limitation", "work:risk", ...commands]) {
+  for (const command of ["init", "upgrade", "quality:approve", "execution:approve", "finding:accept-limitation", "work:update", ...commands]) {
     assert.ok(`nilo ${command}`.startsWith(NILO_RULE.slice("Bash(".length, -":*)".length)), `nilo ${command} pediría permiso`);
   }
 });

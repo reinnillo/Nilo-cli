@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { claimWorkItem } from "#work/claims";
 import { requireApprover, resolveApprover, setOwnerProfile } from "#governance/owner-profile";
-import { addAuthorizedWorkItem, correctAuthorizedWorkItemRisk } from "./support/planning.mjs";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-approver-"));
@@ -47,15 +47,4 @@ test("sin flag, la decisión queda atribuida al agente que actúa, nunca al prop
   assert.deepEqual(await requireApprover(data.root, undefined, "requiere --approved-by", { actor: "dev" }), { id: "dev", source: "agent" });
   assert.deepEqual(await requireApprover(data.root, "otra-persona", "requiere --approved-by", { actor: "dev" }),
     { id: "otra-persona", source: "flag" });
-});
-
-test("work:risk sin --corrected-by registra al planner que corrige, no al propietario del perfil", async (t) => {
-  const data = await fixture("riesgo"); t.after(data.cleanup);
-  await declararPropietario(data.root);
-  const item = await correctAuthorizedWorkItemRisk({ project: data.root, id: "UNIT-APPROVER", risk: "high",
-    reason: "el alcance toca autenticación compartida" });
-  const correction = item.risk_corrections.at(-1);
-  assert.notEqual(correction.corrected_by, "alex");
-  assert.equal(correction.corrector.source, "agent");
-  assert.equal(correction.corrected_by, correction.corrector.id);
 });

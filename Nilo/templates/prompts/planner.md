@@ -43,7 +43,7 @@ Un **block es coherente** si sus units comparten etapa, resultado esperado y dep
 
 Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"` (rol `developer`) y persiste el `code_unit` completo, sin `id`: `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. Sets, `tests` y rol se derivan de él. `deliverable: report` es juicio escrito y sube el tier.
 
-Perfil (`execution_profile`): `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`, sin señales para abaratarla. `work:profile` lo completa; `work:amend --id ID --from FILE --reason TEXT` cambia el contrato y cierra su run.
+Perfil (`execution_profile`): `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`, sin señales para abaratarla. `work:update --id ID --from FILE --reason TEXT` cambia una unit; si cambia el contrato, cierra su run.
 
 `test_command` prueba sólo lo que la unit cambia; si con Docker necesita el host, `runner: "host"`.
 
