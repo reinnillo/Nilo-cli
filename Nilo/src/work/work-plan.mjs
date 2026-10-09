@@ -11,6 +11,7 @@ import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { isClosed, isOpenStatus, satisfiesDependency, TREE_STATUSES, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
+import { detectCycles } from "#work/dependency-graph";
 
 const STATUSES = new Set(TREE_STATUSES);
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
@@ -85,7 +86,7 @@ async function hierarchyRows(paths, items, trees = null) {
   return rows(await loadManifestPlan(paths, items, trees));
 }
 
-async function archivedTerminalIds(paths) {
+export async function archivedTerminalIds(paths) {
   const history = join(paths.work, "history"); const ids = new Set();
   if (!(await exists(history))) return ids;
   for (const initiative of await readdir(history, { withFileTypes: true })) {
@@ -100,13 +101,6 @@ async function archivedTerminalIds(paths) {
     }
   }
   return ids;
-}
-
-function detectCycles(entries, terminalIds = new Set()) {
-  const ids = new Set(entries.map((entry) => entry.id)); const byId = new Map(entries.map((entry) => [entry.id, entry])); const visiting = new Set(); const visited = new Set();
-  const known = (id) => ids.has(id) || terminalIds.has(id);
-  const walk = (id) => { if (terminalIds.has(id)) return; if (visiting.has(id)) throw new Error(`ciclo de dependencias: ${id}`); if (visited.has(id)) return; visiting.add(id); const entry = byId.get(id); for (const next of entry.item.depends_on ?? []) { if (!known(next)) throw new Error(`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
-  for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!known(relation.work_item_id)) throw new Error(`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
 }
 
 /**
@@ -477,10 +471,10 @@ async function activeTrees(paths) {
   return trees;
 }
 
-const byNumber = (nodes) => [...(Array.isArray(nodes) ? nodes : [])].sort((left, right) => {
-  const number = (node) => { const value = Number(String(node?.id ?? "").slice(2)); return Number.isInteger(value) ? value : Infinity; };
-  return number(left) - number(right);
-});
+/** El número de un nodo del árbol (`P-001` → 1): el orden en que se trabajan fases, bloques y units. */
+export const nodeNumber = (node) => { const value = Number(String(node?.id ?? "").slice(2)); return Number.isInteger(value) ? value : Infinity; };
+
+const byNumber = (nodes) => [...(Array.isArray(nodes) ? nodes : [])].sort((left, right) => nodeNumber(left) - nodeNumber(right));
 
 /**
  * El orden en que se trabaja el plan (7.0.0): initiative por su id y, dentro,

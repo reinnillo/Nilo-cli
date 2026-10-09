@@ -9,7 +9,11 @@ import { unitFile } from "#work/unit-ref";
 import { endRunForAmendment, readCodeRun } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
-import { isClosed, isCompleted } from "#work/unit-states";
+import { DELIVERED_STATUSES, isClosed, isCompleted, satisfiesDependency } from "#work/unit-states";
+import { unitLocations } from "#work/unit-storage";
+import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
+import { archivedTerminalIds, nodeNumber } from "#work/work-plan";
+import { detectCycles } from "#work/dependency-graph";
 
 /**
  * `work:update` (10.0.0): la U del CRUD de units. El planner con autoridad
@@ -96,6 +100,11 @@ const RULES = Object.freeze({
   assigned_role: (value) => ({ assigned_role: value }),
   deliverable: (value) => ({ deliverable: value }),
   // La forma de work:add --from; null lo quita (un riesgo que deja de ser l5).
+  // La lista nueva sustituye a la vigente; su juicio sobre el grafo es `assertDependencies`.
+  depends_on: (value) => {
+    if (!Array.isArray(value)) throw invalid("depends_on debe ser la lista completa de referencias de las que depende la unit");
+    return { depends_on: [...new Set(value)].sort() };
+  },
   security: (value) => ({ security: value === null ? null : { level: "L5", mode: value?.mode, phase: value?.phase,
     surfaces: [...new Set(value?.surfaces ?? [])].sort(), rollback: value?.rollback ?? null, safe_test: value?.safe_test ?? null,
     grants_automatic_permission: false } }),
@@ -138,6 +147,63 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId })
   }
   if (contract.length && blocking.length) throw invalid(blocking.join("; "));
   if (fields.some((name) => TREE_FIELDS.includes(name))) await assertTreeAdmits(root, initiativeId, next);
+  if (fields.includes("depends_on")) await assertDependencies(root, { item, next, initiativeId });
+}
+
+/** Una unit en curso o entregada ya pasó el control de dependencias al reclamarla. */
+const PAST_THE_CLAIM = new Set(["IN_PROGRESS", ...DELIVERED_STATUSES]);
+
+/**
+ * El juicio de un `depends_on` nuevo (A2, 10.0.0; #85). Quitar dependencias
+ * siempre se admite en una unit abierta; cada una que se añade tiene que
+ * existir y no ser la propia unit, satisfacerse alguna vez (una unit cerrada
+ * sin terminar no lo hace), no vivir en una fase posterior de la misma
+ * initiative —`next` no abre una fase hasta cerrar la anterior, así que la unit
+ * no se lanzaría nunca— y no retener una unit que ya pasó el control de
+ * dependencias de su claim. Con la lista nueva, el grafo no tiene ciclos: el
+ * mismo `detectCycles` que el índice, corrido antes de escribir.
+ */
+async function assertDependencies(root, { item, next, initiativeId }) {
+  const added = next.depends_on.filter((id) => !(item.depends_on ?? []).includes(id));
+  if (!added.length) return;
+  const problems = [];
+  const tree = (await readInitiativeTree(root, initiativeId))?.tree ?? null;
+  const phaseOf = (id) => (tree ? locateUnitInTree(tree, id)?.phase ?? null : null);
+  const own = phaseOf(item.id);
+  for (const id of added) {
+    if (id === item.id) { problems.push(`${id}: una unit no puede depender de sí misma`); continue; }
+    const found = await getWorkItem(root, id).catch(() => null);
+    if (!found) { problems.push(`${id}: no existe la unit`); continue; }
+    const { status } = found.item;
+    if (isClosed(status) && !satisfiesDependency(status)) {
+      problems.push(`${id}: está ${status} y no se va a terminar; una dependencia suya no se satisface nunca`);
+      continue;
+    }
+    const theirs = found.initiative_id === initiativeId && !found.archived ? phaseOf(id) : null;
+    if (own && theirs && nodeNumber(theirs) > nodeNumber(own)) {
+      problems.push(`${id}: vive en la fase ${theirs.id} y ${item.id} en la ${own.id}, anterior; next no abre ${theirs.id} hasta cerrar ${own.id}, `
+        + "así que la unit no se lanzaría nunca. Mueve una de las dos de fase o deja la dependencia fuera");
+      continue;
+    }
+    if (PAST_THE_CLAIM.has(item.status) && !satisfiesDependency(status)) {
+      problems.push(`${id}: está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias, `
+        + "así que la dependencia no la retendría. Espera a que termine o deja la dependencia fuera");
+    }
+  }
+  if (!problems.length) {
+    const entries = [...(await unitLocations(root)).values()].map((entry) => ({ id: entry.item.id, item: entry.item.id === next.id ? next : entry.item }));
+    try { detectCycles(entries, await archivedTerminalIds(harnessPaths(root))); }
+    catch (error) {
+      if (!String(error.message).startsWith("ciclo de dependencias")) throw error;
+      problems.push(`${added.join(", ")}: cierra un ${error.message}`);
+    }
+  }
+  if (problems.length) {
+    const error = new Error(`WORK-UPDATE-DEPENDENCY: ${problems.length} dependencia(s) que ${item.id} no admite; no se escribió nada:\n`
+      + problems.map((entry) => `  - ${entry}`).join("\n"));
+    error.errors = problems;
+    throw error;
+  }
 }
 
 export async function updateWorkUnit({ project = ".", id, spec, reason, agentId, claimId, delegationId, planningContext } = {}) {
