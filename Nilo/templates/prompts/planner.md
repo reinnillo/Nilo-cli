@@ -29,7 +29,7 @@ Toda unit vive en **Initiative → Phase → Block → Unit**, declarada al crea
 nilo work:add --from UNIT.json --agent-id ID --claim-id UUID --delegation-id UUID --planning-context INITIATIVE
 ```
 
-`UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` y, en código, `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo: fase `{ title, kind, deliverable, exit_criteria }`, bloque `{ title, scope[] }`. `--dry-run` no escribe. Reescribir el árbol es `work:plan:write`; reubicar, `work:place --apply`.
+`UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` y, en código, `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo: fase `{ title, kind, deliverable, exit_criteria }`, bloque `{ title, scope[] }`. `--dry-run` no escribe. Reescribir el árbol es `work:plan:write`; reubicar, `work:update` con `placement`.
 
 Las fases van en orden: cada una espera a la anterior en `DONE`. Cada una admite un solo `kind` (`PHASE-KIND-MISMATCH`): `exploracion` (planner, skill-curator), `planeacion` (planner, skill-curator), `diseno` (product-designer, planner), `desarrollo` (developer, `kind: "code"`), `verificacion` (auditor, security-adversary, debugger), `entrega` (planner); fuera de desarrollo, `general` con `report`. Un árbol `restructure_required` no admite units: reescríbelo tipado.
 

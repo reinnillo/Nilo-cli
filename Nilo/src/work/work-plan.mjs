@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems, updateWorkItem } from "#work/work-items";
 import { assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { NODE_FLAGS_BY_LEVEL, assertInitiativeTree, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, singleUnitBlockError,
+import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, singleUnitBlockError,
   blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
@@ -259,7 +259,7 @@ async function readableQueueUnits(root) {
 /** El comando que ubica una unit huérfana: lo que `work:reconcile` le pide al planner. */
 function orphanPlacement(id, directory, hasTree) {
   return `WORK-UNIT-ORPHAN: ${id} vive en queue/${directory} y no está en ningún bloque de un árbol; ubícala con `
-    + `nilo work:place --id ${id} --initiative ${hasTree ? directory : "SLUG"} ${Object.values(NODE_FLAGS_BY_LEVEL).join(" ")} --apply`;
+    + placeCommand(id, { initiative: hasTree ? directory : "SLUG", phase: "P-000", block: "B-000" });
 }
 
 /**

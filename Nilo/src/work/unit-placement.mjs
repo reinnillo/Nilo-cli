@@ -103,7 +103,7 @@ export function mergedSequences(...trees) {
 const FLAG_NAMES = Object.freeze({ phase: "--phase", block: "--block" });
 
 /**
- * Normaliza la ubicación de `work:add`/`work:place` (flags o `--from`), o
+ * Normaliza la ubicación de `work:add` (flags o `--from`) y `work:update` (`placement`), o
  * `null` cuando no se declaró ninguna.
  *
  * Cada nivel referencia un nodo que ya existe por su número (`P-000`) o
@@ -240,7 +240,7 @@ const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
 
 /**
  * Todo lo que el árbol de una initiative incumple, a la vez. Es el único
- * validador del árbol: lo usan `work:add`, `work:place`, `work:update`,
+ * validador del árbol: lo usan `work:add`, `work:update`,
  * `work:plan:write`, `work:reconcile` y toda lectura del plan, así que el mismo
  * árbol da la misma lista en todos.
  *
@@ -249,7 +249,7 @@ const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
  *   - el tipo de cada fase y las units que admite (F1);
  *   - lo que declara cada nivel y el ámbito de cada bloque (F2);
  *   - con `whole`, un árbol que se escribe entero (`work:plan:write`): ningún
- *     bloque de una sola unit (A3, 9.0.0). `work:add` y `work:place` lo hacen
+ *     bloque de una sola unit (A3, 9.0.0). `work:add` y `work:update` lo hacen
  *     crecer de a una unit, y la lectura no rechaza un árbol que está creciendo.
  *
  * `items` es la unit de cada `work_item_id` de este árbol. Un árbol marcado
@@ -334,7 +334,7 @@ export function singleUnitBlockError(initiativeId, phase, block, item) {
   const ref = item?.id ?? listOf(block.units)[0]?.work_item_id ?? "su unit";
   const fits = blocksThatFit(phase, block, item);
   const move = fits.length
-    ? `súmala a ${fits.join(" o ")}, de su misma fase (nilo work:place --id ${ref} --initiative ${initiativeId} --phase ${phase.id} --block ${fits[0]} --apply), o `
+    ? `súmala a ${fits.join(" o ")}, de su misma fase (${placeCommand(ref, { initiative: initiativeId, phase: phase.id, block: fits[0] })}), o `
     : "";
   return `WORK-TREE-BLOCK-SINGLE: el bloque ${block.id} «${block.title}» de ${phase.id} en ${initiativeId} tiene una sola unit (${ref}) y un bloque `
     + `se lanza con al menos dos: ${move}añade al bloque otra unit de su entrega (work:add --phase ${phase.id} --block ${block.id}), partiendo ${ref} si son dos`;
@@ -555,10 +555,20 @@ export const SESSION_RETIRED_ERROR = "UNIT-PLACEMENT-SESSION-RETIRED: la sesión
  */
 export function placementWarning(review) {
   if (review.ok) return null;
-  return `UNIT-PLACEMENT-REQUIRED (${review.code}): ${review.reason}. `
-    + "Ubicala con work:place --id UNIT --initiative INITIATIVE, por nivel el numero de un nodo existente "
-    + `(${EXISTING_NODE_FLAGS}) o uno nuevo con lo que declara (${NEW_NODE_FLAGS}), y --apply. `
+  return `UNIT-PLACEMENT-REQUIRED (${review.code}): ${review.reason}. Ubícala con ${placeCommand("UNIT")}: por nivel, `
+    + 'el número de un nodo existente o uno nuevo con lo que declara ({"title": ..., "kind": ...}), como en work:add --from. '
     + "close rechaza una unit sin ubicar.";
 }
+
+/** Lo que trae el `--from` de `work:update` que reubica una unit (A3, 10.0.0). */
+export const placementFile = (placement) => JSON.stringify({ placement });
+
+/**
+ * El remedio que reubica una unit: `work:update` con `placement`, la forma de
+ * `work:add --from` (A3, 10.0.0; antes `work:place` con flags). Una sola
+ * redacción para cada error y diagnóstico que lo nombra.
+ */
+export const placeCommand = (id, placement = { initiative: "SLUG", phase: "P-000", block: "B-000" }) =>
+  `nilo work:update --id ${id} --from FILE --reason TEXT, con FILE ${placementFile(placement)}`;
 
 export const unitPlacementConstants = Object.freeze({ kinds: [...KINDS] });

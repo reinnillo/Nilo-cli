@@ -9,6 +9,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { buildPlanningProjection } from "#work/planning-projection";
 import { listClaims } from "#work/claims";
 import { blockOf, readBlock } from "#work/blocks";
+import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { isOpenStatus } from "#work/unit-states";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
@@ -261,7 +262,7 @@ export async function createDelegation({ project = ".", sessionId, id, planningC
   if (id !== undefined && role === "auditor" && item.kind === "code") {
     const own = await blockOf(root, id);
     throw new Error(`DELEGATION-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque; `
-      + (own ? `delega el bloque: nilo delegation:add --session-id ${sessionId} --block ${own.ref} --role auditor ...` : `ubícala antes con nilo work:place --id ${id}`));
+      + (own ? `delega el bloque: nilo delegation:add --session-id ${sessionId} --block ${own.ref} --role auditor ...` : `ubícala antes con ${placeCommand(id)}`));
   }
   // La initiative de la sesión acota qué unit se delega (#79): el propietario
   // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir

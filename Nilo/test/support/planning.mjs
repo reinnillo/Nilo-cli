@@ -1,6 +1,6 @@
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimPlanningContext } from "#work/claims";
-import { addWorkItem, getWorkItem, placeWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
+import { addWorkItem, getWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
 import { locateUnitInTree } from "#work/unit-placement";
 import { updateWorkUnit } from "#work/work-update";
@@ -259,9 +259,22 @@ export async function writeWorkPlanAsPlanner(input) {
   return withAuthority(input.project, context, (identity) => writeWorkPlan({ ...input, ...identity, planningContext: context }));
 }
 
-export async function placeAuthorizedWorkItem(input) {
-  const context = input.planningContext ?? input.initiativeId ?? "UNASSIGNED";
-  return withAuthority(input.project, context, (identity) => placeWorkItem({ ...withDeclarations(input), ...identity, planningContext: context }));
+/** Las claves de `placement` en `--from` para cada opción de ubicación de los fixtures. */
+const PLACEMENT_KEYS = Object.freeze({ initiativeId: "initiative", phase: "phase", phaseTitle: "phase_title", phaseKind: "phase_kind",
+  phaseDeliverable: "phase_deliverable", phaseExitCriteria: "phase_exit_criteria", block: "block", blockTitle: "block_title", blockScope: "block_scope",
+  session: "session", sessionTitle: "session_title", sessionGoal: "session_goal" });
+
+/**
+ * Reubica una unit con `work:update` y `placement` (A3, 10.0.0). Los fixtures
+ * declaran la ubicación con las opciones de `work:add` y aquí pasan a la forma
+ * de `--from`, con lo que un nivel nuevo declara y el test no escribe.
+ */
+export async function placeAuthorizedUnit({ project, id, planningContext, ...where }) {
+  const declared = withDeclarations(where);
+  const placement = Object.fromEntries(Object.entries(PLACEMENT_KEYS).filter(([option]) => declared[option] !== undefined)
+    .map(([option, key]) => [key, declared[option]]));
+  return withAuthority(project, planningContext ?? where.initiativeId, (identity) => updateWorkUnit({ project, id, spec: { placement },
+    reason: "El planner reubica la unit en el árbol", ...identity, planningContext: planningContext ?? where.initiativeId }));
 }
 
 /**

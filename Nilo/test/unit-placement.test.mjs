@@ -7,7 +7,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { getWorkItem, reviewUnitPlacements, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork } from "#work/work-plan";
 import { normalizePlacement, reviewUnitPlacement } from "#work/unit-placement";
-import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 const INITIATIVE = "aislamiento-tenants";
 const NEW_NODES = { phaseTitle: "Implementación", phaseKind: "planeacion", blockTitle: "CLI y gates" };
@@ -38,7 +38,7 @@ async function tree(root, initiative) {
  * Una unit nacida antes de 5.0.0: en `UNASSIGNED`, sin arbol y con su id legado.
  *
  * `work:add` ya no puede producirla, asi que el estado se siembra en disco. Es
- * exactamente lo que `work:place` existe para migrar.
+ * exactamente lo que `work:update` con `placement` migra (antes, `work:place`).
  */
 async function seedLegacyUnit(root, id) {
   const created = await addAuthorizedWorkItem({ project: root, id, ...unit(id), ...NEW_NODES, initiativeId: "transitoria" });
@@ -191,16 +191,16 @@ test("work:plan:write numera los nodos nuevos y rechaza un id que Nilo no asign�
   assert.deepEqual(phase.blocks.map((block) => block.units.map((entry) => entry.id)), [["U-000", "U-001"], ["U-002", "U-003"]]);
 });
 
-test("work:place ubica una unit legada y conserva su número al reubicarla", async (t) => {
+test("work:update con placement ubica una unit legada y conserva su número al reubicarla", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   await seedLegacyUnit(root, "WORK-001");
   assert.equal((await getWorkItem(root, "WORK-001")).initiative_id, "UNASSIGNED");
 
-  const dryRun = await placeAuthorizedWorkItem({ project: root, id: "WORK-001", initiativeId: INITIATIVE, ...NEW_NODES });
-  assert.equal(dryRun.applied, false, "sin --apply no se mueve nada");
-  const moved = await placeAuthorizedWorkItem({ project: root, id: "WORK-001", initiativeId: INITIATIVE, ...NEW_NODES, apply: true });
-  assert.equal(moved.to_initiative, INITIATIVE);
+  const moved = await placeAuthorizedUnit({ project: root, id: "WORK-001", initiativeId: INITIATIVE, ...NEW_NODES });
+  assert.deepEqual(moved.change.fields, ["placement"]);
+  assert.deepEqual(moved.change.previous, { placement: null }, "una unit legada no estaba en ningún árbol");
+  assert.deepEqual(moved.placement, { initiative: INITIATIVE, phase: "P-000", block: "B-000" });
   const located = await getWorkItem(root, "WORK-001");
   assert.equal(located.initiative_id, INITIATIVE);
   assert.equal((await reviewUnitPlacement(root, INITIATIVE, "WORK-001")).ok, true);
@@ -208,16 +208,20 @@ test("work:place ubica una unit legada y conserva su número al reubicarla", asy
   assert.equal((await tree(root, INITIATIVE)).phases[0].blocks[0].units[0].id, "U-000");
 
   // Reubicarla dentro de la misma initiative no la deja en dos bloques y conserva U-000.
-  await placeAuthorizedWorkItem({ project: root, id: "WORK-001", initiativeId: INITIATIVE, phase: "P-000", blockTitle: "Auditoría", apply: true });
+  await placeAuthorizedUnit({ project: root, id: "WORK-001", initiativeId: INITIATIVE, phase: "P-000", blockTitle: "Auditoría" });
   const blocks = (await tree(root, INITIATIVE)).phases[0].blocks;
   assert.deepEqual(blocks.map((entry) => entry.id), ["B-001"]);
   assert.deepEqual(blocks[0].units.map((entry) => entry.id), ["U-000"]);
+  const { item } = await getWorkItem(root, "WORK-001");
+  assert.deepEqual(item.changes.map((entry) => entry.previous.placement), [null, { initiative: INITIATIVE, phase: "P-000", block: "B-000" }]);
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: "WORK-001", initiativeId: INITIATIVE, phase: "P-000", block: "B-001" }),
+    /WORK-UPDATE-UNCHANGED/, "donde ya está no hay nada que mover");
 });
 
 test("una referencia <initiative>/U-000 no se mueve a otra initiative", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...unit("propia"), ...NEW_NODES });
-  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: created.id, initiativeId: "otra-iniciativa", ...NEW_NODES, apply: true }),
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: created.id, initiativeId: "otra-iniciativa", ...NEW_NODES }),
     /UNIT-PLACE-CROSS-INITIATIVE/);
 });

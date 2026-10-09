@@ -9,7 +9,7 @@ import { generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, se
 import { validateProject } from "#validation/validate";
 import { migrateHistoryEvents } from "#work/history";
 import { readHistory } from "#work/history-store";
-import { addAuthorizedWorkItem, placeAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, placeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-work-plan-"));
@@ -87,8 +87,7 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
     assert.equal(blocked.applied, false);
     for (const id of ["UNIT-ONE", "UNIT-TWO"]) {
       assert.ok(blocked.diagnostics.includes(`WORK-UNIT-ORPHAN: ${id} vive en queue/fixture y no está en ningún bloque de un árbol; ubícala con `
-        + `nilo work:place --id ${id} --initiative SLUG --phase P-000|--phase-title TEXT --phase-kind exploracion|planeacion|diseno|desarrollo|verificacion|entrega --phase-deliverable TEXT --phase-exit-criteria TEXT `
-        + "--block B-000|--block-title TEXT --block-scope PATH --apply"),
+        + `nilo work:update --id ${id} --from FILE --reason TEXT, con FILE {"placement":{"initiative":"SLUG","phase":"P-000","block":"B-000"}}`),
         blocked.diagnostics.join("\n"));
     }
   }
@@ -97,8 +96,8 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
   assert.deepEqual(JSON.parse(await readFile(join(work, "work-plan.json"), "utf8")).initiatives, ["GHOST"]);
 
   // El planner las ubica y la reconciliación sincroniza el manifiesto y retira un directorio vacío.
-  await placeAuthorizedWorkItem({ project: data.root, id: "UNIT-ONE", initiativeId: "entrega-auth", phaseTitle: "Entrega", phaseKind: "entrega", blockTitle: "Emisión", apply: true });
-  await placeAuthorizedWorkItem({ project: data.root, id: "UNIT-TWO", initiativeId: "entrega-auth", phase: "P-000", block: "B-000", apply: true });
+  await placeAuthorizedUnit({ project: data.root, id: "UNIT-ONE", initiativeId: "entrega-auth", phaseTitle: "Entrega", phaseKind: "entrega", blockTitle: "Emisión" });
+  await placeAuthorizedUnit({ project: data.root, id: "UNIT-TWO", initiativeId: "entrega-auth", phase: "P-000", block: "B-000" });
   await mkdir(join(work, "queue", "vacia"));
   const preview = await reconcileWorkTree({ project: data.root });
   assert.equal(preview.ok, true);

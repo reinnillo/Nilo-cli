@@ -10,6 +10,7 @@ import { requireApprover } from "#governance/owner-profile";
 import { evidenceAttestations, recordEvidenceAttestation } from "#governance/evidence-attestation";
 import { auditorIndependence, independentAuditor } from "#work/candidate";
 import { blockOf } from "#work/blocks";
+import { placeCommand } from "#work/unit-placement";
 import { openFollowUps } from "#work/block-record";
 import { isClosed, isCompleted } from "#work/unit-states";
 
@@ -146,7 +147,7 @@ export async function createFinding({
 
 async function openFindingFollowUp(root, { id, findingId, summary, causality, paths, evidence, actorRole }) {
   const block = await blockOf(root, id);
-  if (!block) throw new Error(`FINDING-FOLLOW-UP-UNPLACED: ${id} no está en ningún bloque que abra su seguimiento; ubícala con nilo work:place --id ${id}`);
+  if (!block) throw new Error(`FINDING-FOLLOW-UP-UNPLACED: ${id} no está en ningún bloque que abra su seguimiento; ubícala con ${placeCommand(id)}`);
   const pinned = [];
   for (const path of evidence) {
     const exact = await pinFile(root, path, "evidencia");

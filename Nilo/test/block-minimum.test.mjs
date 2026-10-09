@@ -9,7 +9,7 @@ import { claimWorkItem } from "#work/claims";
 import { updateWorkItem } from "#work/work-items";
 import { singleUnitBlocks } from "#work/work-plan";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { addAuthorizedWorkItem, placeAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, placeAuthorizedUnit, withClosedSibling } from "./support/planning.mjs";
 
 /**
  * Un bloque se lanza con al menos dos units (A3, 9.0.0): el bloque es la unidad
@@ -65,9 +65,10 @@ test("el lote deja esperando el bloque de una unit, y next la suma al bloque de 
   // Cerrado lo demás, lo que queda es sumarla a B-000, cuyo ámbito la cubre.
   for (const id of [a.id, b.id]) await updateWorkItem(root, id, { status: "DONE" });
   const step = (await nextAction({ project: root })).next;
-  assert.match(step.command, new RegExp(`^nilo work:place --id ${sola.id.replace("/", "\\/")} --initiative ${INITIATIVE} --phase P-000 --block B-000 --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context ${INITIATIVE} --apply$`));
+  assert.match(step.command, new RegExp(`^nilo work:update --id ${sola.id.replace("/", "\\/")} --from PATH --reason TEXT --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context ${INITIATIVE}$`));
   assert.match(step.why, /súmala a B-000, de su misma fase/);
-  await placeAuthorizedWorkItem({ project: root, id: sola.id, initiativeId: INITIATIVE, phase: "P-000", block: "B-000", apply: true });
+  assert.ok(step.why.includes(`PATH trae {"placement":{"initiative":"${INITIATIVE}","phase":"P-000","block":"B-000"}}`), step.why);
+  await placeAuthorizedUnit({ project: root, id: sola.id, initiativeId: INITIATIVE, phase: "P-000", block: "B-000" });
   const placed = await nextAction({ project: root });
   assert.equal(placed.active.unit_id, sola.id);
   assert.deepEqual(placed.launch.units.map((entry) => entry.unit), [sola.id]);

@@ -2,16 +2,18 @@ import { UNIT_REF, assertString, readJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
-import { assertTreeAdmits, getWorkItem, normalizePaths, reviewDefinition, updateWorkItem, validatePathScope, validateWorkItem,
-  withDerivedProfile } from "#work/work-items";
+import { join } from "node:path";
+import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placementWhere, reviewDefinition, reviewPlacementNodes, specErrors,
+  validatePathScope, validateWorkItem, withDerivedProfile, workAddSpecError } from "#work/work-items";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
 import { endRunForAmendment, readCodeRun } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
 import { DELIVERED_STATUSES, isClosed, isCompleted, satisfiesDependency } from "#work/unit-states";
-import { unitLocations } from "#work/unit-storage";
-import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
+import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocations, writeTree,
+  writeUnit } from "#work/unit-storage";
+import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
 import { archivedTerminalIds, nodeNumber } from "#work/work-plan";
 import { detectCycles } from "#work/dependency-graph";
 
@@ -68,14 +70,14 @@ function fieldErrors(item, spec) {
   const kind = item.kind ?? "general";
   const errors = [];
   for (const name of Object.keys(spec)) {
-    const fieldClassName = fieldClass(name);
+    const fieldClassName = name === PLACEMENT ? "placement" : fieldClass(name);
     if (!fieldClassName) errors.push(`${name}: no es un campo de la unit`);
     else if (CLASS_REASON[fieldClassName]) errors.push(`${name}: ${NOT_THE_PLANNERS[name] ?? CLASS_REASON[fieldClassName]}`);
     else if (!admitsField(name, kind)) errors.push(`${name}: sólo se admite con kind=${UNIT_FIELDS[name].kinds.join("|")}`);
     else if (fieldClassName === "contract" && !writableContract(kind).includes(name)) {
       errors.push(`${name}: en kind=code se deriva del code_unit; cámbialo en el code_unit`);
     } else if (name === "assigned_role" && kind === "code") errors.push("assigned_role: kind=code se asigna a developer");
-    else if (!RULES[name]) errors.push(`${name}: todavía no tiene regla de cambio`);
+    else if (fieldClassName !== "placement" && !RULES[name]) errors.push(`${name}: todavía no tiene regla de cambio`);
   }
   return errors;
 }
@@ -99,12 +101,12 @@ const RULES = Object.freeze({
   execution_profile: (value, item, patch) => ({ execution_profile: deriveExecutionProfile(patch.code_unit ?? item.code_unit, value) }),
   assigned_role: (value) => ({ assigned_role: value }),
   deliverable: (value) => ({ deliverable: value }),
-  // La forma de work:add --from; null lo quita (un riesgo que deja de ser l5).
   // La lista nueva sustituye a la vigente; su juicio sobre el grafo es `assertDependencies`.
   depends_on: (value) => {
     if (!Array.isArray(value)) throw invalid("depends_on debe ser la lista completa de referencias de las que depende la unit");
     return { depends_on: [...new Set(value)].sort() };
   },
+  // La forma de work:add --from; null lo quita (un riesgo que deja de ser l5).
   security: (value) => ({ security: value === null ? null : { level: "L5", mode: value?.mode, phase: value?.phase,
     surfaces: [...new Set(value?.surfaces ?? [])].sort(), rollback: value?.rollback ?? null, safe_test: value?.safe_test ?? null,
     grants_automatic_permission: false } }),
@@ -134,7 +136,7 @@ async function updatedUnit(root, item, spec) {
  * no baja de lo que el alcance exige, porque bajarse el riesgo es como se
  * esquiva al auditor; y el árbol tiene que admitir lo que comprueba.
  */
-async function assertClassRules(root, { item, next, fields, run, initiativeId }) {
+async function assertClassRules(root, { item, next, fields, run, initiativeId, placed }) {
   const contract = fields.filter((name) => fieldClass(name) === "contract");
   if (contract.length && (approved(item.status) || run?.state === "COMPLETED")) {
     throw new Error(`WORK-UPDATE-CERTIFIED: ${item.id} está en ${item.status}${run ? ` con el run en ${run.state}` : ""}; `
@@ -146,7 +148,8 @@ async function assertClassRules(root, { item, next, fields, run, initiativeId })
     if (below) throw new Error(`WORK-UPDATE-RISK-BELOW-SCOPE: ${below}`);
   }
   if (contract.length && blocking.length) throw invalid(blocking.join("; "));
-  if (fields.some((name) => TREE_FIELDS.includes(name))) await assertTreeAdmits(root, initiativeId, next);
+  // Con `placement`, el árbol de destino ya se validó con la unit cambiada dentro (`movedUnit`).
+  if (!placed && fields.some((name) => TREE_FIELDS.includes(name))) await assertTreeAdmits(root, initiativeId, next);
   if (fields.includes("depends_on")) await assertDependencies(root, { item, next, initiativeId });
 }
 
@@ -206,11 +209,59 @@ async function assertDependencies(root, { item, next, initiativeId }) {
   }
 }
 
+/** La clave de `work:update` que cambia la ubicación: vive en el árbol, no en la unit. */
+const PLACEMENT = "placement";
+
+/** Dónde está la unit en un árbol, o null. */
+const positionIn = (initiativeId, tree, id) => {
+  const found = tree ? locateUnitInTree(tree, id) : null;
+  return found ? { initiative: initiativeId, phase: found.phase.id, block: found.block.id } : null;
+};
+
+/**
+ * La ubicación nueva (A3, 10.0.0), con la forma de `work:add --from`: por nivel,
+ * el número de un nodo que existe o uno nuevo con lo que declara. Antes de
+ * escribir nada se valida el árbol de destino con la unit cambiada dentro y, si
+ * cambia de initiative, el de origen sin ella: hasta 10.0.0 `work:place`
+ * escribía el de origen sin validarlo. Una referencia `<initiative>/U-000`
+ * lleva su initiative dentro y no se mueve a otra (UNIT-PLACE-CROSS-INITIATIVE).
+ */
+async function movedUnit(root, { item, next, initiativeId, value }) {
+  const { errors, fail } = specErrors();
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail(PLACEMENT, "debe ser un objeto con initiative, phase y block", null);
+  const where = placementWhere(value, fail);
+  reviewPlacementNodes(where, fail);
+  if (errors.length) throw workAddSpecError(errors, PLACEMENT, "WORK-UPDATE-INVALID");
+  const { initiativeId: destination, ...levels } = placementOptions(where);
+  if (destination !== initiativeId && item.id.startsWith(`${initiativeId}/`)) {
+    throw new Error(`UNIT-PLACE-CROSS-INITIATIVE: ${item.id} pertenece a ${initiativeId} por su referencia y no se mueve a ${destination}; `
+      + `crea la unit en ${destination} con work:add`);
+  }
+  const placement = normalizePlacement(levels);
+  const origin = await readInitiativeTree(root, initiativeId);
+  const before = positionIn(initiativeId, origin?.tree, item.id);
+  if (destination !== initiativeId) {
+    await assertInitiativeAvailable(root, destination);
+    if (origin) {
+      const left = structuredClone(origin.tree);
+      removeUnitFromTree(left, item.id);
+      const items = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id)
+        .map((entry) => [entry.item.id, entry.item]));
+      assertInitiativeTree(left, items);
+    }
+  }
+  const preview = await previewInitiativeUnit(root, destination, next, placement);
+  const after = positionIn(destination, preview.tree, item.id);
+  return { destination, placement, origin, before, after, moved: differs(before, after) };
+}
+
 export async function updateWorkUnit({ project = ".", id, spec, reason, agentId, claimId, delegationId, planningContext } = {}) {
   const root = await resolveProject(project);
   // La autoridad va primero, como en work:add: quien no puede planificar no sondea el estado de la unit.
+  // Reubicar toca el árbol de destino; el de origen sólo pierde la unit, como en work:add.
+  const destination = spec?.[PLACEMENT]?.initiative;
   const identity = { agentId, claimId, delegationId, planningContext };
-  const authority = await requirePlanningAuthority(root, { ...identity, unitId: id });
+  const authority = await requirePlanningAuthority(root, { ...identity, unitId: id, touches: typeof destination === "string" ? [destination] : null });
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(reason, "reason", { min: 12 });
   if (!spec || typeof spec !== "object" || Array.isArray(spec) || !Object.keys(spec).length) {
@@ -218,7 +269,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
   }
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
-    const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
+    const { item, path, initiative_id: initiativeId } = await getWorkItem(root, id);
     if (isClosed(item.status)) {
       throw new Error(`WORK-UPDATE-CLOSED: ${id} está en ${item.status}; una unit cerrada no cambia. Lo que falte va en otra unit (nilo work:add --from FILE)`);
     }
@@ -235,13 +286,18 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
       throw error;
     }
     const { patch, next, fields } = await updatedUnit(root, item, spec);
+    const placed = Object.hasOwn(spec, PLACEMENT);
+    const move = placed ? await movedUnit(root, { item, next, initiativeId, value: spec[PLACEMENT] }) : null;
+    if (move?.moved) fields.push(PLACEMENT);
     if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
+    fields.sort();
     const run = item.kind === "code" ? await runOf(root, id) : null;
-    await assertClassRules(root, { item, next, fields, run, initiativeId });
-    const previous = Object.fromEntries(fields.map((name) => [name, item[name] ?? null]));
+    await assertClassRules(root, { item, next, fields, run, initiativeId, placed });
+    const valuesOf = (unit, position) => Object.fromEntries(fields.map((name) => [name, name === PLACEMENT ? position : unit[name] ?? null]));
+    const previous = valuesOf(item, move?.before ?? null);
     const actor = planningActor(authority);
     const change = {
-      fields, previous, from_sha256: sha256(previous), to_sha256: sha256(Object.fromEntries(fields.map((name) => [name, next[name] ?? null]))),
+      fields, previous, from_sha256: sha256(previous), to_sha256: sha256(valuesOf(next, move?.after ?? null)),
       reason: reason.trim(), agent_id: actor.agent_id, delegation_id: actor.delegation_id, changed_at: new Date().toISOString(),
       status_when_changed: item.status, run: run ? { run_id: run.run_id, state: run.state, round: run.round } : null,
     };
@@ -251,8 +307,26 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
       await endRunForAmendment({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
         contractSha256: change.to_sha256 });
     }
-    const written = await updateWorkItem(root, id, { ...patch, changes: [...(item.changes ?? []), change] }, identity);
-    return { status: "updated", work_item_id: id, change, item: written, next: contract && run ? `nilo code:run:start --id ${id}` : null };
+    // Se relee: cerrar el run mueve el estado de la unit.
+    const current = (await getWorkItem(root, id)).item;
+    const written = validateWorkItem({ ...current, ...patch, id, changes: [...(item.changes ?? []), change], updated_at: change.changed_at });
+    if (move && move.destination !== initiativeId) {
+      // Cambiar de initiative mueve el fichero: dos directorios con la misma unit no dirían dónde vive.
+      const directory = await ensureInitiative(root, move.destination);
+      const taken = new Set([...(await unitLocations(root)).values()].filter((entry) => entry.item.id !== id).map((entry) => entry.file.replace(/\.json$/, "")));
+      await writeUnit(root, join(directory, unitFileName(id, taken)), written, { event: "work-update" });
+      await removeUnitFile(root, path, { event: "work-update" });
+      if (move.origin) {
+        removeUnitFromTree(move.origin.tree, id);
+        await writeTree(root, move.origin.path, move.origin.tree, { event: "work-update" });
+      }
+    } else await writeUnit(root, path, written, { event: "work-update" });
+    if (move?.moved) {
+      await registerInitiativeUnit(root, move.destination, written, move.placement, { event: "work-update" });
+      const review = await reviewUnitPlacement(root, move.destination, id);
+      if (!review.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${review.reason}`);
+    }
+    return { status: "updated", work_item_id: id, change, item: written, ...(move?.moved ? { placement: move.after } : {}),
+      next: contract && run ? `nilo code:run:start --id ${id}` : null };
   });
 }
-

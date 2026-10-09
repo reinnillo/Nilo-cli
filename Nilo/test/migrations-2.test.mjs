@@ -262,7 +262,7 @@ test("upgrade no inventa jerarquía para una unit sin árbol: queda huérfana y 
   assert.deepEqual(index.initiatives, {});
   const reconcile = await reconcileWorkTree({ project: data.root });
   assert.equal(reconcile.ok, false);
-  assert.match(reconcile.diagnostics.join("\n"), /WORK-UNIT-ORPHAN: UNIT-LEGACY-HIER vive en queue\/UNASSIGNED .*nilo work:place --id UNIT-LEGACY-HIER --initiative SLUG/);
+  assert.match(reconcile.diagnostics.join("\n"), /WORK-UNIT-ORPHAN: UNIT-LEGACY-HIER vive en queue\/UNASSIGNED .*nilo work:update --id UNIT-LEGACY-HIER --from FILE --reason TEXT, con FILE \{"placement":\{"initiative":"SLUG"/);
 
   // Ya no hay espejo que alterar: lo verificable es que el indice apunte al
   // fichero real y sin modificar.

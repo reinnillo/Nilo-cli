@@ -228,7 +228,7 @@ export async function writeDecision(root, relativePath, { agentId = null, record
   // Las vistas derivadas se regeneran desde el árbol y las units: editarlas a mano no cambia el plan y sí lo desincroniza.
   if (isDerivedView(path)) {
     return { decision: "deny",
-      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:place o nilo work:plan:write.` };
+      reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:update o nilo work:plan:write.` };
   }
   // El propio estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };

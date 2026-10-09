@@ -9,7 +9,7 @@ import { initiativeTreeErrors } from "#work/unit-placement";
 import { readWorkPlan, reconcileWorkTree } from "#work/work-plan";
 import { getWorkItem, listWorkItems, reviewWorkAddSpec } from "#work/work-items";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
-import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedWorkItem, updateAuthorizedUnit, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, updateAuthorizedUnit, writeAuthorizedWorkPlan, writeWorkPlanAsPlanner } from "./support/planning.mjs";
 
 const INITIATIVE = "estandar-arbol";
 
@@ -166,8 +166,9 @@ test("work:plan:write rechaza un bloque de una unit con dónde sumarla, y escrib
   const before = await readFile(path, "utf8");
   await assert.rejects(writeAuthorizedWorkPlan(plan(current)), (error) => {
     assert.deepEqual(error.errors, ["WORK-TREE-BLOCK-SINGLE: el bloque B-001 «Bloque» de P-000 en estandar-arbol tiene una sola unit (estandar-arbol/U-004) "
-      + "y un bloque se lanza con al menos dos: súmala a B-000, de su misma fase (nilo work:place --id estandar-arbol/U-004 --initiative estandar-arbol "
-      + "--phase P-000 --block B-000 --apply), o añade al bloque otra unit de su entrega (work:add --phase P-000 --block B-001), partiendo estandar-arbol/U-004 si son dos"]);
+      + "y un bloque se lanza con al menos dos: súmala a B-000, de su misma fase (nilo work:update --id estandar-arbol/U-004 --from FILE --reason TEXT, "
+      + 'con FILE {"placement":{"initiative":"estandar-arbol","phase":"P-000","block":"B-000"}}), '
+      + "o añade al bloque otra unit de su entrega (work:add --phase P-000 --block B-001), partiendo estandar-arbol/U-004 si son dos"]);
     return true;
   });
   assert.equal(await readFile(path, "utf8"), before, "el rechazo no escribe");
@@ -182,7 +183,7 @@ test("work:plan:write rechaza un bloque de una unit con dónde sumarla, y escrib
 // F3: el árbol tiene un solo validador. Un árbol que incumple el estándar lo
 // rechaza cada camino que lo muta, con la misma lista de errores que da el
 // validador, y ninguno escribe nada.
-test("el mismo árbol inválido lo rechazan work:add, work:place, work:update, work:plan:write y work:reconcile con la misma lista", async (t) => {
+test("el mismo árbol inválido lo rechazan work:add, work:update (contrato y placement), work:plan:write y work:reconcile con la misma lista", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const a = await addAuthorizedWorkItem({ ...unit("a"), project: root, ...PHASE, ...BLOCK });
@@ -206,7 +207,7 @@ test("el mismo árbol inválido lo rechazan work:add, work:place, work:update, w
   const same = (error) => { assert.equal(error.code, "WORK-TREE-INVALID", error.message); assert.deepEqual(error.errors, expected); return true; };
 
   await assert.rejects(addAuthorizedWorkItem({ ...unit("c"), project: root, phase: "P-000", block: "B-000" }), same);
-  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: a.id, initiativeId: INITIATIVE, phase: "P-000", block: "B-001", apply: true }), same);
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: a.id, initiativeId: INITIATIVE, phase: "P-000", block: "B-001" }), same);
   await assert.rejects(updateAuthorizedUnit({ project: root, id: a.id, spec: { write_set: ["docs/a.md"] }, reason: "Acotar lo que escribe la unit a" }), same);
   await assert.rejects(writeWorkPlanAsPlanner({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [invalid] } }), same);
   const reconciled = await reconcileWorkTree({ project: root, apply: true });
@@ -233,7 +234,7 @@ test("la sesión salió del árbol: ningún camino la declara y un árbol con se
   }
   assert.deepEqual(await listWorkItems(root), [], "un rechazo no deja units");
   const a = await addAuthorizedWorkItem({ ...unit("a"), project: root, ...PHASE, ...BLOCK });
-  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: a.id, initiativeId: INITIATIVE, phase: "P-000", session: "S-000", block: "B-000", apply: true }), retired);
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: a.id, initiativeId: INITIATIVE, phase: "P-000", session: "S-000", block: "B-000" }), retired);
 
   // El validador: una fase con sesiones da un solo error que dice la forma nueva y la salida.
   const { tree: flat, items } = built({ blocks: 2, units: 2 });

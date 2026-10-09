@@ -21,7 +21,7 @@ import { openBlockFollowUps } from "#work/block-follow-ups";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
-import { NEW_NODE_FLAGS, unitPosition } from "#work/unit-placement";
+import { NEW_NODE_FLAGS, placementFile, unitPosition } from "#work/unit-placement";
 import { phaseGate, restructurePending, singleUnitBlocks, workTreeOrder } from "#work/work-plan";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
@@ -253,8 +253,9 @@ function codeRunStep(run, unitId, claim, item = null, mountDeficits = [], { amen
   // la de una unit que no está en ningún bloque, y lo que le falta es el bloque.
   if (run.state === "AUDITING") {
     return { do: "Ubicar la unit en un bloque: una unit de código se audita con el suyo",
-      command: `nilo work:place --id ${unitId} --initiative SLUG --phase P-000 --block B-000 ${identity} --apply`,
-      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}, y ${unitId} no está en ningún bloque que la audite` };
+      command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`,
+      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}, y ${unitId} no está en ningún bloque que la audite; `
+        + `PATH trae ${placementFile({ initiative: "SLUG", phase: "P-000", block: "B-000" })}` };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
     const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, delegations) : null;
@@ -591,13 +592,14 @@ async function firstUnitStep(root, claims) {
  */
 async function singleBlockStep(root, claims, unitId, single) {
   const { prerequisites, identity } = await plannerRoute(root, claims, { context: single.initiative });
-  const place = (block) => `nilo work:place --id ${unitId} --initiative ${single.initiative} --phase ${single.phase} --block ${block} ${identity} --apply`;
+  const place = `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`;
   const add = `nilo work:add --from PATH ${identity}`;
+  const into = single.fits.map((block) => placementFile({ initiative: single.initiative, phase: single.phase, block }));
   return { do: `Completar el bloque ${single.block} de ${single.initiative}: un bloque se lanza con al menos dos units`,
-    command: single.fits.length ? place(single.fits[0]) : add,
-    alternatives: single.fits.length ? [...single.fits.slice(1).map(place), add] : [],
+    command: single.fits.length ? place : add,
+    alternatives: single.fits.length ? [add] : [],
     prerequisites,
-    why: `${single.error}. Lo decide el planner` };
+    why: `${single.error}. Lo decide el planner${into.length ? `; para sumarla, PATH trae ${into.join(" o ")}` : ""}` };
 }
 
 /**

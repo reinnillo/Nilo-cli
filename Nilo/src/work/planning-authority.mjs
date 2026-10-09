@@ -11,7 +11,7 @@ import { unitLocation } from "#work/unit-storage";
 // El claim de planificación es el cerrojo de su initiative (7.1.0): cada
 // initiative que la escritura toca tiene que ser la del claim y la de la
 // delegación. Lo tocado lo declara quien escribe fuera de la ubicación de una
-// unit (`touches`: el destino de work:add o work:place, los árboles que cambia
+// unit (`touches`: el destino de work:add o de work:update con placement, los árboles que cambia
 // work:plan:write); si no declara nada, es la initiative donde vive la unit
 // (`unitId`), que se lee aquí de su ubicación. Reubicar una unit legada en otra
 // initiative sólo toca el destino: el árbol de origen únicamente la pierde, y

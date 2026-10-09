@@ -8,7 +8,7 @@ import { NODE_SEQ_ID } from "#core/json";
 import { ASSIGNABLE_ROLE_IDS } from "#agents/roles";
 import { PHASE_KINDS, PHASE_KIND_IDS, phaseKindMismatches, phaseKindsFor } from "#work/phase-kinds";
 import { reviewWorkAddSpec } from "#work/work-items";
-import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, addWorkItemAsPlanner, placeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 import { generateWorkIndex, readWorkPlan } from "#work/work-plan";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 
@@ -136,13 +136,13 @@ test("work:add --from exige el tipo de una fase nueva y que admita la unit, con 
   assert.equal(flat.options.phaseKind, "diseno");
 });
 
-test("work:place y work:plan:write rechazan una unit en una fase que no la admite", async (t) => {
+test("work:update con placement y work:plan:write rechazan una unit en una fase que no la admite", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
 
   const report = await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("informe", "auditor"), ...newPhase("verificacion") });
   await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...code("construir"), ...newPhase("desarrollo") });
-  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: report.id, initiativeId: INITIATIVE, phase: "P-001", block: "B-001", apply: true }),
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: report.id, initiativeId: INITIATIVE, phase: "P-001", block: "B-001" }),
     /PHASE-KIND-MISMATCH: desarrollo no admite kind=general, el rol auditor.*abre una fase verificacion/);
 
   const current = await tree(root);
@@ -184,7 +184,7 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
     /WORK-TREE-RESTRUCTURE-REQUIRED: tipos-de-fase es un árbol anterior al estándar de fases \(fases anteriores al estándar\).*nilo work:plan:write/);
   await assert.rejects(addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, ...general("nueva fase", "planner"), ...newPhase("planeacion") }),
     /WORK-TREE-RESTRUCTURE-REQUIRED/);
-  await assert.rejects(placeAuthorizedWorkItem({ project: root, id: created.id, initiativeId: INITIATIVE, phase: "P-000", blockTitle: "Otro bloque", apply: true }),
+  await assert.rejects(placeAuthorizedUnit({ project: root, id: created.id, initiativeId: INITIATIVE, phase: "P-000", blockTitle: "Otro bloque" }),
     /WORK-TREE-RESTRUCTURE-REQUIRED/);
 
   // La marca no se reescribe: work:plan:write escribe el árbol ya reestructurado.

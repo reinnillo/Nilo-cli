@@ -143,7 +143,7 @@ export function normalizeScope(value) {
 /**
  * Lo que le falta a un nodo de este nivel: `[{ field, problem }]`. Es la única
  * definición de qué declara cada nivel: la usan la entrada (`work:add`,
- * `work:place`, `--from`) y la validación del árbol.
+ * `work:update`, `--from`) y la validación del árbol.
  */
 export function declarationErrors(level, node) {
   const errors = [];

@@ -5,8 +5,8 @@ import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
-import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeTree, writeUnit } from "#work/unit-storage";
-import { NODE_FLAGS_BY_LEVEL, SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, removeUnitFromTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
+import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
+import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
@@ -471,38 +471,31 @@ const sampleRef = (initiative) => `${INITIATIVE_ID.test(initiative ?? "") ? init
 
 const sameSet = (left, right) => JSON.stringify([...new Set(left)].sort()) === JSON.stringify([...new Set(right)].sort());
 
-export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefined } = {}) {
-  const root = await resolveProject(project);
-  const errors = [];
-  const fail = (field, problem, example = EXAMPLES[field.split(".").at(-1)] ?? null) => errors.push({ field, problem, example });
-  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
-    fail("(fichero)", "debe ser un objeto JSON con la unit", '{"goal":"...","kind":"code","placement":{...},...}');
-    return { errors, options: null };
-  }
-  for (const key of Object.keys(spec)) {
-    if (key === "human_gate") {
-      fail(key, "se retiró en 8.0.0: lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative "
-        + "(nilo human-gate:add --initiative ID --from FILE)", null);
-    } else if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
-  }
-  const where = { ...(spec.placement && typeof spec.placement === "object" ? spec.placement : {}) };
-  // Una clave de la ubicación que Nilo no lee no puede pasar por declarada.
+/**
+ * La ubicación de un fichero `--from` (`work:add`, y `work:update` con
+ * `placement`, A3 de 10.0.0): el objeto `placement` y, en `work:add`, sus claves
+ * planas. Una clave que Nilo no lee no puede pasar por declarada.
+ */
+export function placementWhere(placement, fail, flat = {}) {
+  const where = { ...(placement && typeof placement === "object" && !Array.isArray(placement) ? placement : {}) };
   for (const key of Object.keys(where)) if (!PLACEMENT_KEYS.includes(key)) fail(`placement.${key}`, "no es un campo de la ubicación", null);
-  for (const key of PLACEMENT_KEYS) if (spec[key] !== undefined) where[key] ??= spec[key];
-  if (spec.id !== undefined) fail("id", `Nilo asigna la referencia de la unit (${where.initiative ?? "INITIATIVE"}/U-000); quita id del fichero`, null);
-  if (typeof spec.goal !== "string" || spec.goal.trim().length < 12) fail("goal", "necesita al menos 12 caracteres que digan qué se entrega");
-  if (!UNIT_KINDS.has(spec.kind)) fail("kind", `falta o es desconocido: ${JSON.stringify(spec.kind)}`);
-  const risk = spec.risk ?? "medium";
-  if (!RISKS.has(risk)) fail("risk", `desconocido: ${JSON.stringify(risk)} (${[...RISKS].join("|")})`);
-  if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", `desconocido: ${JSON.stringify(spec.deliverable)}`);
-  if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", "una unit kind=code entrega código ejecutable, no un informe", '"code"');
+  for (const key of PLACEMENT_KEYS) if (flat[key] !== undefined) where[key] ??= flat[key];
+  return where;
+}
+
+/**
+ * La initiative y cada nivel de la ubicación: el número de un nodo que existe o
+ * uno nuevo con lo que declara. Devuelve los nodos nuevos; lo que la unit les
+ * exige lo comprueba quien la ubica al leer el árbol.
+ */
+export function reviewPlacementNodes(where, fail) {
+  const newNodes = {};
   if (typeof where.initiative !== "string" || !INITIATIVE_ID.test(where.initiative)) fail("placement.initiative", `falta o tiene formato inválido: ${JSON.stringify(where.initiative)} (${describePattern(INITIATIVE_ID)})`);
   // Cada nivel referencia un nodo que existe por su número o declara uno nuevo;
   // el id de un nodo nuevo lo asigna Nilo.
   // Un nodo nuevo declara lo que lo define (tipo, entregable, objetivo,
   // ámbito); uno existente ya lo tiene. Contra un nodo existente lo que la unit
   // tiene que cumplir lo comprueba work:add al leer el árbol.
-  const newNodes = {};
   const retired = RETIRED_PLACEMENT_KEYS.filter((key) => where[key] !== undefined);
   if (retired.length) fail(`placement.${retired[0]}`, SESSION_RETIRED_ERROR, null);
   for (const node of ["phase", "block"]) {
@@ -531,6 +524,42 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     newNodes[node] = declared;
     for (const { field, problem } of declarationErrors(node, declared)) fail(`placement.${node}.${field}`, problem, DECLARATION_EXAMPLES[field]);
   }
+  return newNodes;
+}
+
+/** La ubicación de `where` con la forma de `normalizePlacement`, y su initiative. */
+export const placementOptions = (where) => ({ initiativeId: where.initiative, phase: where.phase, phaseTitle: where.phase_title,
+  phaseKind: where.phase_kind, phaseDeliverable: where.phase_deliverable, phaseExitCriteria: where.phase_exit_criteria,
+  block: where.block, blockTitle: where.block_title, blockScope: where.block_scope });
+
+/** Los errores de un fichero `--from`, cada uno con su campo y, si lo hay, un ejemplo. */
+export function specErrors() {
+  const errors = [];
+  return { errors, fail: (field, problem, example = EXAMPLES[field.split(".").at(-1)] ?? null) => errors.push({ field, problem, example }) };
+}
+
+export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefined } = {}) {
+  const root = await resolveProject(project);
+  const { errors, fail } = specErrors();
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    fail("(fichero)", "debe ser un objeto JSON con la unit", '{"goal":"...","kind":"code","placement":{...},...}');
+    return { errors, options: null };
+  }
+  for (const key of Object.keys(spec)) {
+    if (key === "human_gate") {
+      fail(key, "se retiró en 8.0.0: lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative "
+        + "(nilo human-gate:add --initiative ID --from FILE)", null);
+    } else if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
+  }
+  const where = placementWhere(spec.placement, fail, spec);
+  if (spec.id !== undefined) fail("id", `Nilo asigna la referencia de la unit (${where.initiative ?? "INITIATIVE"}/U-000); quita id del fichero`, null);
+  if (typeof spec.goal !== "string" || spec.goal.trim().length < 12) fail("goal", "necesita al menos 12 caracteres que digan qué se entrega");
+  if (!UNIT_KINDS.has(spec.kind)) fail("kind", `falta o es desconocido: ${JSON.stringify(spec.kind)}`);
+  const risk = spec.risk ?? "medium";
+  if (!RISKS.has(risk)) fail("risk", `desconocido: ${JSON.stringify(risk)} (${[...RISKS].join("|")})`);
+  if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", `desconocido: ${JSON.stringify(spec.deliverable)}`);
+  if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", "una unit kind=code entrega código ejecutable, no un informe", '"code"');
+  const newNodes = reviewPlacementNodes(where, fail);
   const dependencies = spec.depends_on ?? [];
   if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
   else {
@@ -592,9 +621,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
     if (outside.length) fail("placement.block.scope", `WORK-TREE-SCOPE: la unit escribe ${outside.join(", ")} fuera del ámbito del bloque (${scope.join(", ")})`, JSON.stringify(writeSet));
   }
   const options = { goal: spec.goal, kind: spec.kind, risk, deliverable: spec.deliverable ?? null,
-    initiativeId: where.initiative, phase: where.phase, phaseTitle: where.phase_title, phaseKind: where.phase_kind,
-    phaseDeliverable: where.phase_deliverable, phaseExitCriteria: where.phase_exit_criteria,
-    block: where.block, blockTitle: where.block_title, blockScope: where.block_scope,
+    ...placementOptions(where),
     dependsOn: Array.isArray(dependencies) ? dependencies : [],
     readSet: spec.read_set ?? derived.read_set ?? [], writeSet: spec.write_set ?? derived.write_set ?? [],
     acceptance: spec.acceptance ?? derived.acceptance ?? [], tests: spec.tests ?? derived.tests ?? [],
@@ -620,10 +647,10 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   return { errors, options };
 }
 
-export function workAddSpecError(errors, source) {
+export function workAddSpecError(errors, source, code = "WORK-ADD-INVALID") {
   const lines = errors.map((entry) => `  - ${entry.field}: ${entry.problem}${entry.example ? ` (ejemplo: ${entry.example})` : ""}`);
-  const error = new Error(`WORK-ADD-INVALID: ${errors.length} error(es) en ${source}; no se escribió nada:\n${lines.join("\n")}`);
-  error.code = "WORK-ADD-INVALID";
+  const error = new Error(`${code}: ${errors.length} error(es) en ${source}; no se escribió nada:\n${lines.join("\n")}`);
+  error.code = code;
   error.errors = errors;
   return error;
 }
@@ -632,61 +659,6 @@ export async function addWorkItemFromSpec({ project = ".", spec, source = "--fro
   const { errors, options } = await reviewWorkAddSpec({ project, spec, codeUnit });
   if (errors.length) throw workAddSpecError(errors, source);
   return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId, planningContext });
-}
-
-/**
- * Reubica una unit existente en una fase, sesion y bloque reales.
- *
- * Es la salida para las units huérfanas que `work:reconcile` bloquea: las que
- * no están en ningún bloque, como las de un almacén sin árbol. Mover una unit
- * es planificacion, asi que
- * exige la misma autoridad de planner que crearla; nadie mas puede recolocar
- * el trabajo de un plan.
- *
- * Cuando la unit cambia de initiative, su fichero se mueve de directorio y se
- * retira del arbol anterior: dos arboles que declaran la misma unit dejarian el
- * plan sin una respuesta unica a donde vive.
- */
-export async function placeWorkItem({ project = ".", id, initiativeId, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle,
-  sessionGoal, block, blockTitle, blockScope,
-  apply = false, agentId, claimId, delegationId, planningContext }) {
-  const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  const placement = normalizePlacement({ phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
-  if (!placement) throw new Error(`UNIT-PLACEMENT-REQUIRED: work:place exige, por nivel, el número de un nodo existente o uno nuevo: ${Object.values(NODE_FLAGS_BY_LEVEL).join(" ")}`);
-  if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: work:place exige --initiative");
-  const current = await getWorkItem(root, id);
-  // Reubicar toca el árbol de destino; el de origen sólo pierde la unit.
-  await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, unitId: id, touches: [initiativeId] });
-  const from = current.initiative_id;
-  // Una referencia `<initiative>/U-000` lleva su initiative dentro: moverla a
-  // otra dejaría una clave de runtime que dice una initiative y vive en otra.
-  if (from !== initiativeId && typeof id === "string" && id.startsWith(`${from}/`)) {
-    throw new Error(`UNIT-PLACE-CROSS-INITIATIVE: ${id} pertenece a ${from} por su referencia y no se mueve a ${initiativeId}; crea la unit en ${initiativeId} con work:add`);
-  }
-  if (!apply) {
-    return { schema_version: "1.0.0", applied: false, id, from_initiative: from, to_initiative: initiativeId, placement,
-      note: "work:place requiere --apply" };
-  }
-  return withLock(paths.locks, "control", async () => {
-    if (from !== initiativeId) {
-      const previous = await readInitiativeTree(root, from);
-      if (previous) {
-        removeUnitFromTree(previous.tree, id);
-        await writeTree(root, previous.path, previous.tree, { event: "work-place" });
-      }
-      const directory = await ensureInitiative(root, initiativeId);
-      const locations = await unitLocations(root);
-      const taken = new Set([...locations.values()].filter((entry) => entry.item.id !== id).map((entry) => entry.file.replace(/\.json$/, "")));
-      const destination = join(directory, unitFileName(id, taken));
-      await writeUnit(root, destination, current.item, { event: "work-place" });
-      await removeUnitFile(root, current.path, { event: "work-place" });
-    }
-    await registerInitiativeUnit(root, initiativeId, current.item, placement, { event: "work-place" });
-    const review = await reviewUnitPlacement(root, initiativeId, id);
-    if (!review.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${review.reason}`);
-    return { schema_version: "1.0.0", applied: true, id, from_initiative: from, to_initiative: initiativeId, placement: review.placement };
-  });
 }
 
 /** Units que todavia no viven en una fase, sesion y bloque reales. */
@@ -747,8 +719,8 @@ export async function updateWorkItem(root, id, patch, authority = null) {
 
 /**
  * Cambiar lo que el árbol comprueba de una unit es mutar el árbol: se valida
- * con la unit cambiada dentro, antes de escribir nada, como en work:add y
- * work:place. Una unit que no está en el árbol activo no tiene árbol que validar.
+ * con la unit cambiada dentro, antes de escribir nada, como en work:add y en
+ * work:update con placement. Una unit que no está en el árbol activo no tiene árbol que validar.
  */
 export async function assertTreeAdmits(root, initiativeId, next) {
   const found = await readInitiativeTree(root, initiativeId);

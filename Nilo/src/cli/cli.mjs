@@ -1,7 +1,7 @@
 import { buildInstallPlan, applyInstallPlan, readHarnessConfig } from "#install/install";
 import { doctor } from "#validation/doctor";
 import { validateProject } from "#validation/validate";
-import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, placeWorkItem, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
+import { addWorkItem, addWorkItemFromSpec, getWorkItem, listWorkItems, reportWorkDefinition, reviewUnitPlacements, reviewWorkItems } from "#work/work-items";
 import { showWorkItem } from "#work/work-show";
 import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
@@ -220,9 +220,6 @@ Uso:
   nilo work:show --id ID [--project PATH]
     Una unit entera, viva o archivada, sin escribir nada: contrato, created_by y constancias, ubicación,
     dependencias con su estado, dependientes, run, claim y reserva vivos.
-  nilo work:place --id UNIT --initiative SLUG [--phase P-000|--phase-title TEXT --phase-kind KIND ...]
-    [--block B-000|--block-title TEXT --block-scope PATH...] --agent-id ID --claim-id UUID --delegation-id UUID --apply
-    Reubica una unit existente en una fase y un bloque reales; conserva su numero.
   nilo work:placement [--project PATH]
     Lista las units que todavia no viven en una fase y un bloque reales.
   nilo work:review [--project PATH]
@@ -232,7 +229,10 @@ Uso:
     Cambia una unit abierta con la autoridad de planner de su initiative. FILE trae sólo los campos que cambian, con la
     forma de work:add --from: goal; en kind=code, code_unit (objeto o ruta; alcance, aceptación y tests se derivan de él)
     y execution_profile {deterministic, ambiguity, architecture_dependency, justification}; en kind=general, read_set,
-    write_set, acceptance, tests y assigned_role; risk (bajarlo exige que el alcance lo sostenga), deliverable y security.
+    write_set, acceptance, tests y assigned_role; risk (bajarlo exige que el alcance lo sostenga), deliverable, security,
+    depends_on (la lista completa: cada dependencia nueva existe, no cierra un ciclo, no vive en una fase posterior y no
+    retiene una unit en curso) y placement {initiative, phase, block} (por nivel, un nodo existente o uno nuevo con lo que
+    declara; se validan el árbol de destino y el de origen, y la unit conserva su número).
     Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
     WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si
     cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
@@ -610,6 +610,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:amend": `${WORK_UPDATE}; FILE trae el contrato nuevo ({"code_unit": ...} o, en kind=general, goal, read_set, write_set, acceptance o tests)`,
   "work:risk": `${WORK_UPDATE}; FILE trae {"risk": "LEVEL"} y la constancia queda en changes[]`,
   "work:profile": `${WORK_UPDATE}; FILE trae {"execution_profile": {"deterministic", "ambiguity", "architecture_dependency", "justification"}}`,
+  "work:place": `${WORK_UPDATE}; FILE trae {"placement": {"initiative": "SLUG", "phase": "P-000", "block": "B-000"}}, con la forma de work:add --from`,
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -1359,13 +1360,6 @@ export async function runCli(args) {
     const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
     await generateCurrent(options.project);
-    printJson(result);
-    return;
-  }
-
-  if (command === "work:place") {
-    const result = await placeWorkItem(options);
-    if (result.applied) await generateCurrent(options.project);
     printJson(result);
     return;
   }

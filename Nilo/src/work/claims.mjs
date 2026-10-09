@@ -13,6 +13,7 @@ import { unitStatusForRunState } from "#execution/code-run-status";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { claimWrites, liveReservations, reservationOverlaps, settleReservation } from "#work/reservations";
 import { blockOf, readBlock } from "#work/blocks";
+import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis } from "#work/block-state";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 
@@ -144,7 +145,7 @@ async function assertAuditedByBlock(root, id, owner) {
   const block = await blockOf(root, id);
   throw new Error(`CLAIM-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque${block
     ? `: nilo claim --block ${block.ref} --owner ${owner} --role auditor`
-    : `, y no está en ninguno: ubícala con nilo work:place --id ${id}`}`);
+    : `, y no está en ninguno: ubícala con ${placeCommand(id)}`}`);
 }
 
 /**

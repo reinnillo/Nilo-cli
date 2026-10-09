@@ -9,7 +9,7 @@ import { updateWorkItem } from "#work/work-items";
 import { startAgentSession } from "#agents/agents";
 import { claimWorkItem } from "#work/claims";
 import { workTreeOrder } from "#work/work-plan";
-import { addAuthorizedWorkItem, placeAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, placeAuthorizedUnit, withClosedSibling } from "./support/planning.mjs";
 import { checkedNextAction } from "./support/next-contract.mjs";
 
 async function fixture() {
@@ -31,8 +31,8 @@ test("next trabaja en orden del árbol: P-000/…/U-001 antes que P-001/…/U-00
   const first = await addAuthorizedWorkItem({ project: root, ...unit("alfa", "la primera creada"), ...PHASE });
   const second = await addAuthorizedWorkItem({ project: root, ...unit("alfa", "la segunda creada"), phase: "P-000", block: "B-000" });
   // La primera se reubica en una fase posterior y conserva su número: queda P-001/…/U-000.
-  await placeAuthorizedWorkItem({ project: root, id: first.id, initiativeId: "alfa", phaseTitle: "Análisis posterior", phaseKind: "planeacion",
-    blockTitle: "Bloque posterior", apply: true });
+  await placeAuthorizedUnit({ project: root, id: first.id, initiativeId: "alfa", phaseTitle: "Análisis posterior", phaseKind: "planeacion",
+    blockTitle: "Bloque posterior" });
   await addAuthorizedWorkItem({ project: root, ...unit("beta", "otra initiative"), ...PHASE });
   // Cada bloque con una hermana ya cerrada: un bloque se lanza con al menos dos units (A3, 9.0.0).
   for (const id of [second.id, first.id, "beta/U-000"]) await withClosedSibling(root, id);
