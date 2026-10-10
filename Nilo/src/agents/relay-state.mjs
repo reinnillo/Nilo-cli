@@ -16,6 +16,11 @@ import { safeSessionName } from "#agents/session-context";
 
 /** Prefijo del prompt de una sesión de relevo: su primer mensaje no es del propietario. */
 export const RELAY_MARKER = "[nilo-relevo]";
+/** Prefijo del prompt de una sesión despertada para atender una petición (W3, 10.1.0): tampoco lo escribe el propietario. */
+export const REQUEST_MARKER = "[nilo-peticion]";
+
+/** Si el prompt lo escribió Nilo al abrir una sesión, no el propietario: los dos marcadores se reconocen aquí. */
+export const isNiloPrompt = (prompt) => [RELAY_MARKER, REQUEST_MARKER].some((marker) => String(prompt ?? "").startsWith(marker));
 
 /** Por defecto: autonomía activa, y el propietario está presente si escribió hace menos de 10 minutos. */
 export const AUTONOMY_DEFAULTS = Object.freeze({ enabled: true, presence_minutes: 10 });
@@ -67,7 +72,7 @@ export async function readPresence(root) {
  * El primer mensaje de un relevo lo escribe Nilo, no el propietario.
  */
 export async function recordPresence(root, sessionId, prompt, { now = new Date(), snapshot = null, notifiedRelay = null } = {}) {
-  if (!sessionId || String(prompt ?? "").startsWith(RELAY_MARKER)) return null;
+  if (!sessionId || isNiloPrompt(prompt)) return null;
   const sessions = await readPresence(root);
   // A qué relevo vivo ya se le avisó en esta sesión: el aviso va una vez por relevo.
   const notified = notifiedRelay ?? sessions[sessionId]?.notified_relay ?? null;

@@ -9,7 +9,7 @@ import { listHumanGates } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { cliEntry } from "#agents/hooks";
 import { measureSessionContext } from "#agents/session-context";
-import { RELAY_MARKER, appendChain, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
+import { RELAY_MARKER, appendChain, isNiloPrompt, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
   readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, shortId } from "#agents/relay-state";
 
 /**
@@ -403,7 +403,7 @@ export async function relayHook({ project = ".", input = {}, deps: given } = {})
   if (event === "UserPromptSubmit") {
     // El aviso se calcula antes de registrar el mensaje: el parte va desde la
     // presencia anterior, no desde este mismo mensaje.
-    const notice = String(input.prompt ?? "").startsWith(RELAY_MARKER) ? null : await ownerPromptWithLiveRelay(root, input, deps.cli);
+    const notice = isNiloPrompt(input.prompt) ? null : await ownerPromptWithLiveRelay(root, input, deps.cli);
     await recordPresence(root, input.session_id, input.prompt, { snapshot: await stateSnapshot(root), notifiedRelay: notice?.short });
     return context(notice?.text);
   }

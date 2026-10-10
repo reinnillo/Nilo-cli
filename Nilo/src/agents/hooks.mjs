@@ -27,7 +27,7 @@ import { VERSION } from "#core/version";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -49,6 +49,9 @@ const EVENTS = Object.freeze([
   { event: "PostToolUse", handler: "index", matcher: "Edit|Write|NotebookEdit" },
   // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id.
   { event: "PostToolUse", handler: "claim", matcher: "Bash" },
+  // Peticiones entre servicios (W1, 10.1.0): tras request:send, complete, reject o cancel,
+  // despierta a la otra parte con el modo de permisos de esta sesión.
+  { event: "PostToolUse", handler: "requests", matcher: "Bash" },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
@@ -80,6 +83,8 @@ const HANDLERS = Object.freeze({
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
   index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
+  // Despertar abre una sesión con `claude --bg`: el margen del relevo.
+  requests: { file: "claude-request-hook.mjs", template: "claude-request-hook.mjs", timeout: 120 },
   // Lanzar un relevo abre una sesión con `claude --bg` y regenera el HANDOFF:
   // necesita más margen que un reanclaje.
   relay: { file: "claude-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", timeout: 120 },

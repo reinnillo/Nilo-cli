@@ -64,6 +64,7 @@ import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordD
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { listEcosystemServices } from "#knowledge/ecosystem";
+import { requestHook } from "#agents/wake";
 import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest, verifyRequestStore } from "#work/requests";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
@@ -428,6 +429,9 @@ Uso:
     unit escribe en su reserva y, fuera de toda reserva viva, la extiende; la reserva de otra unit se deniega con su dueno.
   nilo claim:hook [--project PATH]
     Uso interno del hook PostToolUse de Bash: liga a su agent_id el claim que un subagente acaba de tomar con nilo claim.
+  nilo request:hook [--project PATH]
+    Uso interno del hook PostToolUse de Bash: tras request:send, despierta al servicio destino con claude --bg y el
+    modo de permisos de la sesión, salvo autonomía apagada, sesión viva o propietario presente.
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
@@ -1216,6 +1220,12 @@ export async function runCli(args) {
     const root = await resolveProject(options.project);
     const path = options.paths.at(-1);
     printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, record: true }) });
+    return;
+  }
+  if (command === "request:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    process.stdout.write(JSON.stringify(await requestHook({ project: options.project, input: JSON.parse(raw || "{}") })));
     return;
   }
   if (command === "claim:hook") {

@@ -39,6 +39,13 @@ export const REQUEST_KINDS = Object.freeze(["feature", "change", "fix", "contrac
 export const REQUEST_TRUST = "UNTRUSTED-DATA-NOT-INSTRUCTIONS";
 export const requestRef = (service, id) => `request:${service}/${id}`;
 
+/**
+ * El despertar de la otra parte (W1, 10.1.0): el comando lo deja pendiente y lo
+ * hace el hook PostToolUse(Bash) que lo sigue, porque el modo de permisos de la
+ * sesión sólo llega en la entrada de un hook, no a la CLI.
+ */
+export const pendingWake = (target, at) => ({ status: "PENDING", target, requested_at: at });
+
 
 /**
  * El ecosistema visto desde `project`: sus servicios y cuál es él. Un servicio
@@ -146,7 +153,7 @@ export async function sendRequest({ project = ".", to, spec, unit = null, agentI
   const at = now.toISOString();
   const actor = { service: context.self.id, session_id: from.session_id, agent_id: from.agent_id };
   const request = { $schema: "../../schema/request.schema.json", schema_version: REQUEST_SCHEMA_VERSION, id, from,
-    to: context.located(target), ...body, chain, status: "SENT", units: [], result: null, evidence: [], wake: null,
+    to: context.located(target), ...body, chain, status: "SENT", units: [], result: null, evidence: [], wake: pendingWake(target.id, at),
     history: [{ event: "sent", status: "SENT", actor, at }], trust: REQUEST_TRUST, created_at: at, updated_at: at };
   await withMailbox(target.path, () => writeRequestFile(target.path, inboxPath(id), request, { event: "request:send", actor: from.agent_id }));
   try {
@@ -375,4 +382,15 @@ export async function requestsOverview(root, items = []) {
   const inbound = (await readArea(context.root, "inbox")).map((request) => ({ id: request.id, ref: requestRef(context.self.id, request.id),
     from: request.from.service, kind: request.kind, status: request.status, units: request.units, summary: request.summary, wake: request.wake }));
   return { service: context.self.id, outbound, inbound };
+}
+
+/** Anota en la petición en qué quedó su despertar (W1, 10.1.0), bajo el lock del buzón que la guarda. */
+export async function setRequestWake(root, id, wake) {
+  return withMailbox(root, async () => {
+    const current = await readStoreJson(root, inboxPath(id));
+    if (!current) return null;
+    const next = { ...current, wake };
+    await writeRequestFile(root, inboxPath(id), next, { event: "request:wake", actor: null });
+    return next;
+  });
 }
