@@ -5,6 +5,7 @@ import { readWakes } from "#agents/wake-state";
 import { appendChain, configureAutonomy, recordPresence } from "#agents/relay-state";
 import { sendRequest, showRequest } from "#work/requests";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
  * El despertar (W1, 10.1.0): tras request:send, el hook de la sesión emisora
@@ -93,4 +94,61 @@ test("el modo default de la sesión se reproduce como manual, nunca uno más alt
   const response = await requestHook({ project: paths.billing, input: { cwd: paths.billing, session_id: "s-1", permission_mode: "default" }, deps: { cli } });
   assert.deepEqual(launches(cli)[0].args.slice(1, 3), ["--permission-mode", "manual"]);
   assert.match(response.systemMessage, /WOKEN/);
+});
+
+/** W2: una sesión despierta por servicio, un tope por ecosistema y WAKE-FAILED visible. */
+test("una sesión viva del servicio absorbe las peticiones nuevas, y requests.max_awake aplaza el resto hasta que una se cierra", async (t) => {
+  const fixture = await ecosystemFixture([{ dir: "billing", name: "billing" }, { dir: "core", name: "core-data" }, { dir: "ledger", name: "ledger" }]);
+  t.after(fixture.cleanup);
+  const { root, paths } = fixture;
+  const configPath = `${root}/_governance/.Nilo/knowledge/config.json`;
+  const { readFile, writeFile } = await import("node:fs/promises");
+  await writeFile(configPath, `${JSON.stringify({ ...JSON.parse(await readFile(configPath, "utf8")), requests: { max_awake: 1 } }, null, 2)}\n`);
+  const cli = fakeCli();
+  const first = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  assert.equal((await processWakes(paths.billing, { permissionMode: "auto", cli }))[0].status, "WOKEN");
+  // Otra al mismo servicio: la sesión despierta la ve en next.
+  const second = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  const [absorbed] = await processWakes(paths.billing, { permissionMode: "auto", cli });
+  assert.deepEqual([absorbed.request, absorbed.status, absorbed.short_id], [second.id, "ABSORBED", "ab12cd34"]);
+  // A otro servicio, con el tope lleno: se aplaza.
+  const third = await sendRequest({ project: paths.billing, to: "ledger", spec: SPEC });
+  const [deferred] = await processWakes(paths.billing, { permissionMode: "auto", cli });
+  assert.deepEqual([deferred.request, deferred.status], [third.id, "DEFERRED"]);
+  assert.match(deferred.reason, /requests\.max_awake es 1/);
+  assert.equal(launches(cli).length, 1);
+  // La sesión de core-data termina: el siguiente hook la cierra en la cadena y despierta a ledger.
+  cli.sessions.length = 0;
+  const [retried] = await processWakes(paths.billing, { permissionMode: "auto", cli });
+  assert.deepEqual([retried.request, retried.status], [third.id, "WOKEN"]);
+  assert.deepEqual(launches(cli).map((call) => call.cwd), [paths.core, paths.ledger]);
+  const chain = await readWakes(`${root}/_governance`);
+  assert.deepEqual(chain.map((entry) => [entry.event, entry.service]), [["wake", "core-data"], ["closed", "core-data"], ["wake", "ledger"]]);
+  assert.equal((await showRequest({ project: paths.billing, id: first.id })).request.wake.status, "WOKEN");
+});
+
+test("si Claude Code no dice qué sesiones viven, la despertada cuenta como viva: nunca dos en el mismo repo", async (t) => {
+  const { paths } = await eco(t);
+  const cli = fakeCli();
+  await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  await processWakes(paths.billing, { permissionMode: "auto", cli });
+  const blind = { ...cli, run: async (args, options) => (args[0] === "agents" ? { code: 1, stdout: "", stderr: "sin datos" } : cli.run(args, options)) };
+  await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  assert.equal((await processWakes(paths.billing, { permissionMode: "auto", cli: blind }))[0].status, "ABSORBED");
+  assert.equal(launches(cli).length, 1);
+});
+
+test("un despertar que no arranca queda WAKE-FAILED en la petición, en la cadena y en next de los dos lados", async (t) => {
+  const { root, paths } = await eco(t);
+  const sent = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  await processWakes(paths.billing, { permissionMode: "auto", cli: fakeCli({ launch: { code: 1, stdout: "", stderr: "cuota agotada" } }) });
+  assert.deepEqual((await readWakes(`${root}/_governance`)).map((entry) => entry.event), ["failed"]);
+  for (const project of [paths.billing, paths.core]) {
+    const next = await nextAction({ project });
+    const blocker = next.blockers.find((entry) => entry.code === "WAKE-FAILED");
+    assert.ok(blocker, project);
+    assert.equal(blocker.request, sent.ref);
+    assert.match(blocker.detail, /cuota agotada/);
+    assert.equal(blocker.command, `nilo request:show --id ${sent.id}`);
+  }
 });

@@ -1091,6 +1091,12 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const { blockers, isolation_verified } = await blockersFor(root);
   // Las peticiones a otros servicios y las recibidas (E1, 10.1.0); una rechazada que una unit espera la retiene.
   const requests = await requestsOverview(root, items);
+  // Un despertar que no arrancó (W2, 10.1.0) se ve en los dos lados: la petición espera en el buzón a que alguien abra el destino.
+  for (const entry of [...(requests?.outbound ?? []), ...(requests?.inbound ?? [])].filter((request) => request.wake?.status === "WAKE-FAILED")) {
+    blockers.push({ code: "WAKE-FAILED", request: entry.ref,
+      detail: `${entry.wake.reason}. La petición sigue en el buzón de ${entry.wake.target}: la atiende su siguiente sesión, o ábrela con claude en su raíz`,
+      command: `nilo request:show --id ${entry.id}` });
+  }
   for (const [unit, refs] of blockedDependencies) {
     for (const ref of refs.filter((entry) => REQUEST_REF.test(entry))) {
       blockers.push({ code: "REQUEST-REJECTED", unit, request: ref,
