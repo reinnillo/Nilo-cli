@@ -1,5 +1,76 @@
 # Notas de release
 
+## 10.0.0
+
+CRUD de units del planner. Al replanificar, dos planners tuvieron que cambiar el
+`depends_on` de una unit por fuera de la CLI (#85): `work:amend` lo rechazaba y no
+había otra vía. Uno importó la función interna que escribe la unit; el otro editó
+el JSON y reestampó el índice con `work:index:rebuild --apply`. `work:verify` y
+`validate` pasaron. La causa era que cambiar una unit no tenía dueño: cada campo
+ganó un comando cuando un issue lo pidió, los demás y el borrado no tenían
+ninguno, y el almacén aceptaba cualquier escritura sin rastro. Es una major: se
+retiran comandos, cambian el schema de la unit y un estado.
+
+**Crear, leer, cambiar y retirar.** Las escrituras exigen la autoridad de planner
+sobre la initiative de la unit (claim `planner` vivo, delegación y contexto de
+planificación), no la del agente concreto que la creó: el planner que replanifica
+es otro subagente.
+
+- `work:add` guarda quién creó la unit en `created_by`.
+- `nilo work:show --id ID` da la unit entera y lo que la rodea: ubicación,
+  dependencias con su estado, dependientes, run, claim, reserva y su registro de
+  cambios. Es de lectura y para cualquier rol, y lee igual una unit viva,
+  archivada o retirada.
+- `nilo work:update --id ID --from FILE --reason TEXT` cambia los campos que trae
+  el fichero. Cada campo del schema tiene una clase (`unit-fields`): los de
+  identidad y los de Nilo se rechazan (`WORK-UPDATE-FIELD`); el contrato se
+  enmienda con el juicio de antes y cierra el run abierto; riesgo, perfil,
+  `depends_on`, rol, entregable y seguridad son de planificación; `placement`
+  reubica con la forma de `work:add --from` y valida el árbol de origen y el de
+  destino. Una unit cerrada, un claim vivo de otro rol o un cambio idéntico se
+  rechazan sin escribir nada. Todo cambio deja una sola constancia en `changes[]`.
+- **`depends_on` (#85).** La lista nueva sustituye a la vigente. Cada dependencia
+  existe, no es la propia unit ni una retirada, no cierra un ciclo y no vive en
+  una fase posterior. Añadir una que no está en `DONE` a una unit ya en curso se
+  rechaza: su claim ya pasó ese control.
+- `nilo work:remove --id ID --reason TEXT` retira una unit que no entregó: pasa al
+  estado nuevo `REMOVED`, con la constancia `removal`, sale del árbol, su run
+  abierto se cierra `FAILED` y se conserva en el historial con su evidencia.
+  `REMOVED` cierra la unit pero no satisface a quien depende de ella. Lo entregado
+  no se retira (`WORK-REMOVE-DELIVERED`), y una referencia abierta —un dependiente,
+  un hallazgo, una pregunta del Human-Gate, un claim o una delegación— lo impide
+  (`WORK-REMOVE-REFERENCED`), con cada referencia y su remedio.
+
+**El almacén sólo cambia por sus comandos.** Toda escritura de una unit o de un
+árbol pasa por un solo escritor y queda en el diario
+`.Nilo/work/journal/<initiative>.jsonl` con su sha256, el comando y el actor.
+`work:verify`, `validate` y `next` comparan cada fichero con su última entrada:
+una diferencia, un fichero sin entrada o uno que falta es
+`WORK-STORE-OUT-OF-BAND`, un error que `next` da primero con el remedio (restaurar
+con git o repetir el cambio con su comando). `work:index:rebuild` ya no reestampa
+mientras haya diferencias. El write-gate niega Edit y Write sobre
+`.Nilo/work/queue`, `.Nilo/work/history` y `.Nilo/work/journal`; los ficheros
+`--from` se redactan en `.Nilo/runtime/planning/`. El diario no se firma: su
+objetivo es que el atajo no pase inadvertido.
+
+**Comandos retirados.** Cada uno responde con la versión que lo retiró y su
+reemplazo.
+
+| Retirado | Reemplazo |
+|---|---|
+| `work:amend` | `work:update` con el contrato nuevo (`code_unit`, o en `kind=general` `goal`, `read_set`, `write_set`, `acceptance` o `tests`) |
+| `work:risk` | `work:update` con `{"risk": "LEVEL"}` |
+| `work:profile` | `work:update` con `execution_profile` |
+| `work:place` | `work:update` con `placement` |
+| `work:plan:status` | ninguno: el estado de una unit lo mueven su run, sus claims y su historia, y el de un nodo del árbol se deriva de sus units |
+
+**Actualizar.** `nilo upgrade` lleva cada unit, viva o archivada, al schema 1.4.0:
+las constancias de `work:amend` (`contract_amendments`) y de `work:risk`
+(`risk_corrections`) pasan a `changes[]` sin perder contenido, con su registro
+original en `migrated_from`, y `created_by` queda `null` porque no se sabe. El
+diario adopta el almacén tal como está: una edición a mano anterior a `upgrade`
+queda adoptada.
+
 ## 9.0.0
 
 Nilo rápido y en paralelo. Un agente gobernado por Nilo registró su propia imagen
