@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256 } from "#core/json";
-import { exists, harnessPaths } from "#core/paths";
+import { exists } from "#core/paths";
 
 /**
  * Diario del almacén de trabajo (I1, 10.0.0): `.Nilo/work/journal/<initiative>.jsonl`.
@@ -55,7 +55,7 @@ export function isStorePath(projectPath, store = WORK_STORE) {
 }
 export const isWorkStorePath = (projectPath) => isStorePath(projectPath, WORK_STORE);
 
-const storeBase = (root, store) => join(harnessPaths(root).harness, store.directory);
+const storeBase = (root, store) => join(root, ".Nilo", store.directory);
 const journalDirectory = (root, store) => join(storeBase(root, store), "journal");
 const journalFile = (root, store, key) => join(journalDirectory(root, store), `${key}.jsonl`);
 const shown = (store, relativePath) => `.Nilo/${store.directory}/${relativePath}`;
