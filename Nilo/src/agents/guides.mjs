@@ -15,7 +15,7 @@ import { exists, resolveProject } from "#core/paths";
  * `upgrade`), se lee la del paquete para que `next` nunca apunte al vacío.
  */
 
-export const GUIDE_TOPICS = Object.freeze(["certification", "claim-handoff", "closing", "debugging", "delegation-launch",
+export const GUIDE_TOPICS = Object.freeze(["certification", "claim-handoff", "closing", "debugging", "delegation-launch", "ecosystem-requests",
   "flash", "harness-feedback", "human-gate", "knowledge-placement", "provisioning"]);
 
 export function guidePath(root, topic) {

@@ -891,6 +891,7 @@ const COMMAND_GUIDES = Object.freeze([
   [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],
+  [/^nilo request:/, "ecosystem-requests"],
   [/^nilo delegation:add\b/, "delegation-launch"],
   [/^nilo (?:claim|release) /, "claim-handoff"],
   [/^nilo history:record\b/, "closing"],

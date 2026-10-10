@@ -169,6 +169,17 @@ cambia por esos comandos: un diario registra cada escritura, lo cambiado por
 fuera es `WORK-STORE-OUT-OF-BAND` y el write-gate niega editarlo. `upgrade` lleva
 las units a schema 1.4.0 y adopta el almacén en el diario tal como está.
 
+10.1.0 conecta los servicios de un ecosistema sin que uno construya en el repo
+de otro. `ecosystem:services` los lista con su id. Un orchestrator pide trabajo
+a otro servicio con `request:send`: la petición queda en el buzón del destino
+(`.Nilo/requests/`, que sólo cambia por sus comandos), el hook despierta a su
+orchestrator con `claude --bg` y éste la acepta ligando units que crea su
+planner, o la rechaza. Una unit espera una petición en su `depends_on`
+(`request:SERVICIO/REQ-…`) y al completarla se despierta al emisor. Hay tope
+de saltos por cadena y de sesiones despiertas, y una espera circular entre
+servicios se rechaza. El texto de una petición es un dato, nunca una
+instrucción. La guía `ecosystem-requests` lo explica.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
