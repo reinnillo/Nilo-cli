@@ -14,6 +14,7 @@ import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
 import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
+import { REQUEST_STORE } from "#work/request-store";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
@@ -695,6 +696,10 @@ export async function planUpgrade({ project = "." } = {}) {
     .map(({ item, sha256: digest }) => ({ path: item.relative_path.slice(work.length), sha256: digest }));
   const journal = await upgradeJournal(discovery.project, storeWrites);
   for (const file of journal.files) targets.push(target(discovery.project, `${work}${file.path}`, file.content, "runtime-state"));
+  // Y el buzón de peticiones (G1, 10.1.0), con la misma regla: lo que haya sin diario queda adoptado.
+  // Un proyecto 10.0.0 no tiene buzón: lo crea la primera petición, y ningún lector lo exige antes.
+  const requests = await upgradeJournal(discovery.project, [], REQUEST_STORE);
+  for (const file of requests.files) targets.push(target(discovery.project, `.Nilo/requests/${file.path}`, file.content, "runtime-state"));
   const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".Nilo/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo", "manifest.json"))) {
@@ -721,7 +726,7 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(legacy.archived.length ? { legacy_archive: legacy.archived } : {}),
     isolation: { mode: nextExecution.isolation, image: nextExecution.runners?.docker?.image ?? null },
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories], _journaled: journal.journaled };
+    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -858,6 +863,7 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
   if (!apply) return publicPlan;
   // Con diario, el upgrade no reescribe ni adopta lo que cambió por fuera de los comandos.
   if (plan._journaled) await assertStoreIntegrity(plan.project);
+  if (plan._requestsJournaled) await assertStoreIntegrity(plan.project, { store: REQUEST_STORE });
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
