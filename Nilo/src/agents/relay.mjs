@@ -9,6 +9,7 @@ import { listHumanGates } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { cliEntry } from "#agents/hooks";
 import { measureSessionContext } from "#agents/session-context";
+import { wokenStartContext } from "#agents/wake-state";
 import { RELAY_MARKER, appendChain, isNiloPrompt, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
   readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, shortId } from "#agents/relay-state";
 
@@ -408,6 +409,11 @@ export async function relayHook({ project = ".", input = {}, deps: given } = {})
     return context(notice?.text);
   }
   if (event === "SessionStart") {
+    // Una sesión que Nilo despertó para una petición (W3, 10.1.0) empieza en ella, no en el parte del propietario.
+    if (input.source === "startup") {
+      const woken = await wokenStartContext(root, input.session_id);
+      if (woken) return context(woken);
+    }
     const entry = relayEntryFor(await readChain(root), input.session_id);
     if (entry) return context(input.source === "startup" ? await relayStartContext(root, entry) : null);
     return context(["clear", "startup"].includes(input.source) ? await ownerSessionStart(root, input, deps.cli) : null);
