@@ -246,7 +246,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
     };
     const next = { ...history, counters, events: [...history.events, event] };
     await writeJsonAtomic(historyPath, next);
-    await updateWorkItem(root, id, { status: to });
+    await updateWorkItem(root, id, { status: to }, null, { event: "history", actor: agentId });
     // Llegar a DONE termina el trabajo de la unit por cualquier vía: el claim de
     // quien la cerró deja de tener objeto. Antes lo hacía `close`, aparte.
     if (isClosed(to)) await handOffDoneClaim(paths, id);

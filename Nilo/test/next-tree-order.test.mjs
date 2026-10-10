@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -56,6 +57,8 @@ test("una initiative marcada sigue trabajando sus units, lo dice en next y pide 
   const tree = JSON.parse(await readFile(treePath(root, "legada"), "utf8"));
   await writeFile(treePath(root, "legada"), JSON.stringify({ ...tree, restructure_required: { reason: "fases anteriores al estándar", marked_at: "2026-09-27T00:00:00.000Z" },
     phases: tree.phases.map((phase) => ({ ...phase, kind: null })) }, null, 2));
+  // Así lo dejó el upgrade: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(root);
 
   const working = await checkedNextAction({ project: root });
   assert.equal(working.active.unit_id, created.id, "sus units en curso siguen elegibles");

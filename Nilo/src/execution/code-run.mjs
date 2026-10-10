@@ -373,7 +373,7 @@ async function recordCodeRunHistory(root, document, role, outcome, agentId, evid
  */
 async function recordDeveloperHistory(root, document, actor, claimRole, evidence) {
   const { item } = await getWorkItem(root, document.unit_id);
-  if (item.status !== "IN_PROGRESS") await updateWorkItem(root, document.unit_id, { status: "IN_PROGRESS" });
+  if (item.status !== "IN_PROGRESS") await updateWorkItem(root, document.unit_id, { status: "IN_PROGRESS" }, null, { event: "code-run", actor: actor.agent_id });
   return recordVerifiedRoundHistory({ project: root, id: document.unit_id, role: "developer", outcome: "COMPLETED",
     runId: `code-run-${document.run_id}-developer-${document.round}`, agentId: actor.agent_id,
     claimId: actor.claim_id, claimRole, evidence });
@@ -383,7 +383,9 @@ async function recordDeveloperHistory(root, document, actor, claimRole, evidence
 async function synchronizeUnitToRun(root, document) {
   const { item } = await getWorkItem(root, document.unit_id);
   const status = unitStatusForRunState(document.state, item.status);
-  if (status && item.status !== status) await updateWorkItem(root, document.unit_id, { status });
+  if (status && item.status !== status) {
+    await updateWorkItem(root, document.unit_id, { status }, null, { event: "code-run", actor: document.transitions?.at(-1)?.actor ?? null });
+  }
 }
 
 function normalizeMaxRounds(value) {

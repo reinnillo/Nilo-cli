@@ -10,7 +10,7 @@ import { createFinding, verifyFindings } from "#governance/findings";
 import { archiveDoneWork, readWorkPlan } from "#work/work-plan";
 import { updateWorkItem, getWorkItem } from "#work/work-items";
 import { nextAction } from "#work/next";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withoutJournal } from "./support/planning.mjs";
 import { gitIn } from "./support/code-cycle.mjs";
 
 const INITIATIVE = "entrega-auth";
@@ -61,6 +61,7 @@ async function project602(parent) {
   const archived = join(work, "history", INITIATIVE, "initiative.json");
   await writeFile(active, `${JSON.stringify(legacyTree(JSON.parse(await readFile(active, "utf8")), UNITS.slice(0, 4)), null, 2)}\n`);
   await writeFile(archived, `${JSON.stringify(legacyTree(JSON.parse(await readFile(archived, "utf8")), ["UNIT-E"]), null, 2)}\n`);
+  await withoutJournal(root);
   return root;
 }
 
@@ -158,6 +159,7 @@ test("el upgrade aplana las sesiones de un árbol 8.x y mapea sus fases, conserv
   const flat = { active: JSON.parse(await readFile(active, "utf8")), archived: JSON.parse(await readFile(archived, "utf8")) };
   await writeFile(active, `${JSON.stringify(as8x(flat.active), null, 2)}\n`);
   await writeFile(archived, `${JSON.stringify(as8x(flat.archived), null, 2)}\n`);
+  await withoutJournal(root);
   const before = await files(root, ".Nilo/work");
   await assert.rejects(readWorkPlan(root), /WORK-TREE-SESSION-RETIRED/, "antes del upgrade, el árbol con sesiones no se lee");
   // Sólo con el catálogo viejo, tampoco: analisis ya no es un tipo de fase.

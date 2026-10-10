@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -56,6 +57,8 @@ test("mover una unit que deja inválido el árbol de origen se rechaza sin escri
   const origin = JSON.parse(await readFile(treePath(root, "origen"), "utf8"));
   delete origin.phases[0].exit_criteria;
   await writeFile(treePath(root, "origen"), JSON.stringify(origin, null, 2));
+  // Un árbol que escribió una versión anterior: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(root);
   const before = await snapshot(root);
 
   await assert.rejects(placeAuthorizedUnit({ project: root, id: "LEGADA-1", initiativeId: "destino", phase: "P-000", block: "B-000" }), (error) => {

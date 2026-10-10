@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
+import { assertStoreIntegrity } from "#work/store-journal";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
@@ -322,6 +323,8 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
     return { dry_run: true, written: false, ...item, definition_review: definition, placement: locateUnitInTree(preview.tree, item.id) };
   }
   return withLock(paths.locks, "control", async () => {
+    // Crear escribe la unit y el árbol: ninguno de la initiative puede estar cambiado por fuera.
+    await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     const assigned = (await previewInitiativeUnit(root, initiativeId, shape, placement)).node.work_item_id;
     const final = assigned === item.id ? item : build(assigned);
     const locations = await unitLocations(root);
@@ -329,15 +332,16 @@ async function createWorkItem(root, { id, goal, risk = "medium", readSet = [], w
     const directory = await ensureInitiative(root, initiativeId);
     const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
     const path = join(directory, unitFileName(final.id, taken));
-    await writeUnit(root, path, final, { event: "work-add" });
+    const record = { event: "work-add", actor: createdBy?.agent_id ?? null };
+    await writeUnit(root, path, final, record);
     // Una ubicacion que el arbol rechaza no puede dejar la unit persistida sin
     // nodo que la contenga: seria una unit huerfana, invisible para el plan y
     // para `work:placement`.
     try {
-      const registered = await registerInitiativeUnit(root, initiativeId, final, placement);
+      const registered = await registerInitiativeUnit(root, initiativeId, final, placement, record);
       if (registered.node?.work_item_id !== final.id) throw new Error(`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node?.work_item_id} y la unit es ${final.id}`);
     } catch (error) {
-      await removeUnitFile(root, path, { event: "work-add" });
+      await removeUnitFile(root, path, record);
       throw error;
     }
     // La ubicacion se verifica leyendo el arbol ya escrito, no confiando en lo
@@ -716,7 +720,11 @@ export function withDerivedProfile(item, patch) {
     architecture_dependency: item.execution_profile.architecture_dependency, justification: item.execution_profile.justification }) };
 }
 
-export async function updateWorkItem(root, id, patch, authority = null) {
+/**
+ * Cambia campos de una unit. `record` es la constancia de la escritura en el
+ * diario del almacén: el comando que la hace (`event`) y su agente (`actor`).
+ */
+export async function updateWorkItem(root, id, patch, authority = null, { event = "work-update", actor = authority?.agentId ?? null } = {}) {
   const { path, item, initiative_id: initiativeId } = await getWorkItem(root, id);
   const update = withDerivedProfile(item, patch);
   if (Object.keys(update).some(needsPlanningAuthority)) {
@@ -724,7 +732,7 @@ export async function updateWorkItem(root, id, patch, authority = null) {
   }
   const next = validateWorkItem({ ...item, ...update, id: item.id, updated_at: now() });
   if (TREE_FIELDS.some((field) => field in update)) await assertTreeAdmits(root, initiativeId, next);
-  await writeUnit(root, path, next, { event: "work-update" });
+  await writeUnit(root, path, next, { event, actor });
   return next;
 }
 

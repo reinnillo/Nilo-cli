@@ -1,0 +1,219 @@
+import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { sha256 } from "#core/json";
+import { exists, harnessPaths } from "#core/paths";
+
+/**
+ * Diario del almacén de trabajo (I1, 10.0.0): `.Nilo/work/journal/<initiative>.jsonl`.
+ *
+ * Hasta 9.0.0 el único rastro de una escritura era el sha256 del índice, que es
+ * una vista derivada: `work:index:rebuild --apply` lo reescribía desde lo que
+ * hubiera en disco, y después nada distinguía una unit editada a mano de una
+ * que escribió un comando (#85). Cada escritura de `unit-storage` añade aquí
+ * `{ path, sha256, event, actor, at }`, y la última entrada de cada fichero es lo
+ * que el almacén debe tener: lo que difiere, lo que no tiene entrada y lo que
+ * falta se cambió por fuera de los comandos (`WORK-STORE-OUT-OF-BAND`).
+ *
+ * No se firma: el objetivo es que el atajo no pase inadvertido, no resistir a
+ * quien falsifica el diario a propósito. `path` es relativo a `.Nilo/work`, y su
+ * segundo segmento es la initiative que da nombre al diario.
+ */
+export const STORE_FILE = /^(?:queue|history)\/[^/]+\/(?:initiative\.json|units\/[^/]+\.json)$/;
+
+const journalDirectory = (root) => join(harnessPaths(root).work, "journal");
+const journalFile = (root, initiativeId) => join(journalDirectory(root), `${initiativeId}.jsonl`);
+const initiativeOf = (relativePath) => relativePath.split("/")[1];
+const shown = (relativePath) => `.Nilo/work/${relativePath}`;
+const short = (digest) => digest.slice(0, 12);
+
+/** Las entradas de un diario: la última por fichero, y las líneas que no se leen. */
+function parseJournal(name, text, last, unreadable) {
+  text.split("\n").forEach((line, index) => {
+    if (!line.trim()) return;
+    let entry;
+    try { entry = JSON.parse(line); } catch { entry = null; }
+    if (typeof entry?.path !== "string" || !(entry.sha256 === null || typeof entry.sha256 === "string")) {
+      unreadable.push({ path: `journal/${name}`, problem: "unreadable", line: index + 1 });
+      return;
+    }
+    last.set(entry.path, entry);
+  });
+}
+
+/**
+ * La última entrada de cada fichero del almacén, de todos los diarios o, con
+ * `initiativeId`, del suyo: un fichero sólo se registra en el de su initiative.
+ */
+async function journalState(root, initiativeId = null) {
+  const directory = journalDirectory(root); const last = new Map(); const unreadable = [];
+  if (!(await exists(directory))) return { last, unreadable };
+  const names = initiativeId ? [`${initiativeId}.jsonl`] : (await readdir(directory)).filter((entry) => entry.endsWith(".jsonl")).sort();
+  for (const name of names) {
+    const path = join(directory, name);
+    if (await exists(path)) parseJournal(name, await readFile(path, "utf8"), last, unreadable);
+  }
+  return { last, unreadable };
+}
+
+/** El sha256 de un fichero del almacén, o null si no está. */
+async function diskDigest(root, relativePath) {
+  const path = join(harnessPaths(root).work, relativePath);
+  return (await exists(path)) ? sha256(await readFile(path)) : null;
+}
+
+/** Los ficheros del almacén en disco (units y árboles, vivos y archivados), relativos a `.Nilo/work`. */
+async function storeFiles(root, scope) {
+  const work = harnessPaths(root).work; const found = [];
+  for (const area of ["queue", "history"]) {
+    const base = join(work, area);
+    if (!(await exists(base))) continue;
+    for (const initiative of await readdir(base, { withFileTypes: true })) {
+      if (!initiative.isDirectory() || (scope && !scope.has(initiative.name))) continue;
+      const prefix = `${area}/${initiative.name}`;
+      if (await exists(join(base, initiative.name, "initiative.json"))) found.push(`${prefix}/initiative.json`);
+      const units = join(base, initiative.name, "units");
+      if (!(await exists(units))) continue;
+      for (const file of (await readdir(units)).filter((entry) => entry.endsWith(".json"))) found.push(`${prefix}/units/${file}`);
+    }
+  }
+  return found.filter((path) => STORE_FILE.test(path)).sort();
+}
+
+/** Lo que difiere entre un fichero en disco y su última entrada, o null si coinciden. */
+function divergence(path, recorded, actual) {
+  const expected = recorded?.sha256 ?? null;
+  if (expected === actual) return null;
+  if (actual === null) return { path, problem: "missing", recorded: expected, event: recorded.event };
+  if (expected === null) return { path, problem: recorded ? "removed" : "unrecorded", actual };
+  return { path, problem: "changed", recorded: expected, actual, event: recorded.event };
+}
+
+/**
+ * Lo que el almacén tiene distinto de lo que sus comandos escribieron, entero o
+ * de `initiatives`. Sólo se compara la última entrada de cada fichero, para que
+ * `next` no pague el historial entero.
+ */
+export async function storeDrift(root, { initiatives = null } = {}) {
+  const scope = initiatives ? new Set(initiatives) : null;
+  const states = scope ? await Promise.all([...scope].map((id) => journalState(root, id))) : [await journalState(root)];
+  const last = new Map(states.flatMap((state) => [...state.last]));
+  const drift = states.flatMap((state) => state.unreadable);
+  const present = await storeFiles(root, scope);
+  for (const path of present) {
+    const found = divergence(path, last.get(path), await diskDigest(root, path));
+    if (found) drift.push(found);
+  }
+  const onDisk = new Set(present);
+  for (const [path, entry] of last) {
+    if (entry.sha256 !== null && !onDisk.has(path)) drift.push(divergence(path, entry, null));
+  }
+  return drift.sort((left, right) => left.path.localeCompare(right.path));
+}
+
+/** El remedio de una diferencia: restaurar con git lo que escribió un comando, o quitar lo que no escribió ninguno. */
+export function driftRemedy(entry) {
+  const path = shown(entry.path);
+  if (entry.problem === "unreadable") return `${path} tiene la línea ${entry.line} ilegible; restáuralo con git (git checkout -- ${path})`;
+  if (entry.problem === "missing") return `${path} falta y su última escritura fue ${entry.event}; restáuralo con git (git checkout -- ${path})`;
+  if (entry.problem === "changed") {
+    return `${path} no es lo que escribió ${entry.event} (diario ${short(entry.recorded)}, en disco ${short(entry.actual)}); `
+      + `restáuralo con git (git checkout -- ${path}) y repite el cambio con el comando que lo hace (work:add, work:update, work:remove o work:plan:write)`;
+  }
+  return `${path} no lo escribió ningún comando de Nilo (${entry.problem === "removed" ? "el diario lo da por quitado" : "sin entrada en el diario"}); `
+    + "quítalo o restáuralo con git, y crea la unit con work:add o el árbol con work:plan:write";
+}
+
+/** El error de un almacén cambiado por fuera, con cada fichero y su remedio. */
+export function outOfBandError(drift) {
+  const error = new Error(`WORK-STORE-OUT-OF-BAND: el almacén de trabajo cambió fuera de sus comandos: ${drift.map(driftRemedy).join("; ")}`);
+  error.out_of_band = drift;
+  return error;
+}
+
+/**
+ * Falla si el almacén, entero o el de `initiatives`, no es lo que escribieron sus
+ * comandos. Un comando que escribe varios ficheros lo comprueba antes del
+ * primero: si no, se quedaría a medias en el primero que no coincide.
+ */
+export async function assertStoreIntegrity(root, options = {}) {
+  const drift = await storeDrift(root, options);
+  if (drift.length) throw outOfBandError(drift);
+}
+
+/**
+ * Antes de escribir, quitar o mover un fichero: lo que hay en disco es lo que
+ * escribió el último comando. Si no, el comando adoptaría como suya una edición
+ * a mano, y la escritura siguiente la dejaría sin rastro.
+ */
+export async function assertUnchanged(root, relativePath) {
+  const { last } = await journalState(root, initiativeOf(relativePath));
+  const found = divergence(relativePath, last.get(relativePath), await diskDigest(root, relativePath));
+  if (found) throw outOfBandError([found]);
+}
+
+/** La constancia de una escritura: qué comando la hace y por qué agente. Se comprueba antes de escribir nada. */
+export function journalRecord(relativePath, { event, actor = null } = {}) {
+  if (typeof event !== "string" || !event) throw new Error(`WORK-STORE-EVENT: la escritura de ${relativePath} no dice qué comando la hace`);
+  if (actor !== null && typeof actor !== "string") throw new Error(`WORK-STORE-EVENT: el actor de la escritura de ${relativePath} es un agent_id o null`);
+  return { event, actor };
+}
+
+/** Añade la escritura (o la retirada, con `sha256: null`) de un fichero del almacén a su diario. */
+export async function recordStoreWrite(root, relativePath, digest, record) {
+  const { event, actor } = journalRecord(relativePath, record);
+  await mkdir(journalDirectory(root), { recursive: true });
+  const entry = { path: relativePath, sha256: digest, event, actor, at: new Date().toISOString() };
+  await appendFile(journalFile(root, initiativeOf(relativePath)), `${JSON.stringify(entry)}\n`, "utf8");
+}
+
+/** Si el proyecto ya lleva diario: uno anterior a 10.0.0 no lo tiene, y `upgrade` lo adopta. */
+export async function hasJournal(root) {
+  const directory = journalDirectory(root);
+  return (await exists(directory)) && (await readdir(directory)).some((name) => name.endsWith(".jsonl"));
+}
+
+/**
+ * Lo que `upgrade` deja en el diario, como ficheros que escribe con el resto de
+ * su plan (y que su backup cubre): `writes` son los ficheros del almacén que
+ * reescribe o quita, `{ path, sha256 }` con `path` relativo a `.Nilo/work`. Con
+ * diario, cada uno que cambia queda con `event: "upgrade"`. Sin él, el proyecto
+ * es anterior a 10.0.0 y el diario adopta el almacén entero tal como queda
+ * (`event: "adopt"`): lo editado a mano antes de actualizar queda adoptado.
+ */
+export async function upgradeJournal(root, writes) {
+  const journaled = await hasJournal(root);
+  const after = new Map();
+  if (!journaled) for (const path of await storeFiles(root)) after.set(path, await diskDigest(root, path));
+  const changed = [];
+  for (const write of writes.filter((entry) => STORE_FILE.test(entry.path))) {
+    after.set(write.path, write.sha256);
+    if (journaled && write.sha256 !== await diskDigest(root, write.path)) changed.push(write);
+  }
+  const entries = journaled ? changed : [...after].filter(([, digest]) => digest !== null).map(([path, digest]) => ({ path, sha256: digest }));
+  const at = new Date().toISOString(); const lines = new Map();
+  for (const entry of entries.sort((left, right) => left.path.localeCompare(right.path))) {
+    const name = `${initiativeOf(entry.path)}.jsonl`;
+    lines.set(name, `${lines.get(name) ?? ""}${JSON.stringify({ path: entry.path, sha256: entry.sha256, event: journaled ? "upgrade" : "adopt", actor: null, at })}\n`);
+  }
+  const files = [];
+  for (const [name, appended] of lines) {
+    const path = join(journalDirectory(root), name);
+    files.push({ path: `journal/${name}`, content: `${(await exists(path)) ? await readFile(path, "utf8") : ""}${appended}` });
+  }
+  return { journaled, files };
+}
+
+/**
+ * Adopta el almacén tal como está: cada fichero que difiere de su diario queda
+ * registrado con `event`. Es lo que hace `upgrade` con un proyecto sin diario;
+ * no es una vía para un proyecto vivo, porque deja sin rastro lo que adopta.
+ */
+export async function adoptWorkStore(root, { event = "adopt", actor = null } = {}) {
+  const adopted = [];
+  for (const entry of await storeDrift(root)) {
+    if (entry.problem === "unreadable") continue;
+    await recordStoreWrite(root, entry.path, entry.actual ?? null, { event, actor });
+    adopted.push(entry.path);
+  }
+  return adopted;
+}

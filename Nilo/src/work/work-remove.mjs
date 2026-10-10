@@ -9,6 +9,7 @@ import { candidateWritePaths, dropReservation, liveUnitClaims, reservedChanges, 
 import { unitLocation, unitLocations } from "#work/unit-storage";
 import { assertInitiativeTree, readInitiativeTree, removeUnitFromTree } from "#work/unit-placement";
 import { archiveRemovedUnit } from "#work/work-plan";
+import { assertStoreIntegrity } from "#work/store-journal";
 import { listFindings } from "#governance/findings";
 import { openBlockFollowUps } from "#work/block-follow-ups";
 import { pendingQuestions, readHumanGate } from "#work/human-gate";
@@ -111,6 +112,8 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
   assertString(reason, "reason", { min: 12 });
   return withLock(harnessPaths(root).locks, "control", async () => {
     const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
+    // Retirar escribe varios ficheros de la initiative: ninguno puede estar cambiado por fuera.
+    await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     if (DELIVERED_STATUSES.includes(item.status)) {
       throw new Error(`WORK-REMOVE-DELIVERED: ${id} está en ${item.status} y ya entregó su trabajo, que el bloque audita entero; `
         + "no se retira. Lo que sobre va en otra unit (nilo work:add --from FILE)");
@@ -139,7 +142,7 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     // Se relee: cerrar el run mueve el estado de la unit.
     const location = await unitLocation(root, id);
     const removed = validateWorkItem({ ...location.item, status: "REMOVED", removal, updated_at: removal.removed_at });
-    const archive = await archiveRemovedUnit(root, { location, item: removed, tree, left });
+    const archive = await archiveRemovedUnit(root, { location, item: removed, tree, left, actor: actor.agent_id });
     return { status: "removed", work_item_id: id, removal, item: removed, archived: archive.archived, queue_removed: archive.queue_removed,
       ...(changes.length ? { working_tree_changes: changes, next: `${changes.length} ruta(s) de su reserva siguen cambiadas sin commitear; `
         + "Nilo no las revierte: decide quien las ve (git restore o git checkout para descartarlas, o una unit que las asuma)" } : {}) };

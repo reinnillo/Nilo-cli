@@ -9,12 +9,12 @@ import { initializeKnowledge } from "#knowledge/knowledge";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { sha256 } from "#core/json";
 import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
-import { inspectInitiativesWorkspace, reconcileWorkTree, validateInitiativesWorkspace, writeWorkPlan } from "#work/work-plan";
+import { inspectInitiativesWorkspace, reconcileWorkTree, validateInitiativesWorkspace, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { exists, isDerivedView } from "#core/paths";
 import { roleMatrixDoctor } from "#agents/agents";
 import { createFinding, verifyFindings } from "#governance/findings";
-import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withoutJournal, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function installed(prefix, mode = "standalone") {
   const parent = await mkdtemp(join(tmpdir(), prefix));
@@ -264,12 +264,14 @@ test("upgrade no inventa jerarquía para una unit sin árbol: queda huérfana y 
   assert.equal(reconcile.ok, false);
   assert.match(reconcile.diagnostics.join("\n"), /WORK-UNIT-ORPHAN: UNIT-LEGACY-HIER vive en queue\/UNASSIGNED .*nilo work:update --id UNIT-LEGACY-HIER --from FILE --reason TEXT, con FILE \{"placement":\{"initiative":"SLUG"/);
 
-  // Ya no hay espejo que alterar: lo verificable es que el indice apunte al
-  // fichero real y sin modificar.
+  // Ya no hay espejo que alterar: lo verificable es que el fichero sea el que
+  // escribió el último comando, y eso lo dice el diario (I1, 10.0.0), no el índice.
   const unitPath = join(data.root, ".Nilo", "work", index.units["UNIT-LEGACY-HIER"].path);
   const modified = (await readFile(unitPath, "utf8")).replace('"risk": "low"', '"risk": "high"');
   await writeFile(unitPath, modified);
-  await assert.rejects(validateInitiativesWorkspace(data.root), /modificada fuera del índice/);
+  await assert.rejects(verifyWorkTree({ project: data.root }), (error) => error.message.startsWith("WORK-STORE-OUT-OF-BAND")
+    && error.message.includes(`.Nilo/work/${index.units["UNIT-LEGACY-HIER"].path}`));
+  await assert.rejects(validateInitiativesWorkspace(data.root), /índice desactualizado: UNIT-LEGACY-HIER/);
 });
 
 test("migrar un config sin agent_runtime ni skills produce uno que validate acepta", async (t) => {
@@ -327,8 +329,9 @@ test("retirar un rol reasigna sus units alli donde viven", async (t) => {
 `);
   }
 
+  await withoutJournal(root);
   const preview = await applyUpgrade({ project: root });
-  const deletes = preview.actions.filter((entry) => entry.action === "delete").map((entry) => entry.path).sort();
+  const deletes =preview.actions.filter((entry) => entry.action === "delete").map((entry) => entry.path).sort();
   assert.deepEqual(deletes, [
     ".Nilo/prompts/frontend-developer.md", ".Nilo/prompts/plan-maintainer.md",
   ]);

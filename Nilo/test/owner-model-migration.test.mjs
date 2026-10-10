@@ -12,7 +12,7 @@ import { setOwnerProfile } from "#governance/owner-profile";
 import { unitLocations } from "#work/unit-storage";
 import { readHumanGate, unitHolds } from "#work/human-gate";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withoutJournal } from "./support/planning.mjs";
 
 /**
  * M1 (8.0.0): un proyecto 7.1.2 con gates en texto, una espera abierta,
@@ -51,6 +51,8 @@ async function proyecto712(t) {
   await legado("UNIT-ESCALADA", { human_gate: null, owner_decisions: [{ question: "La tabla histórica se renombra o se copia",
     asked_by: "architect", asked_at: "2026-09-03T09:00:00.000Z", decision: "Se renombra y se deja una vista con el nombre viejo",
     decided_at: "2026-09-03T10:00:00.000Z" }] });
+  // Un proyecto 7.x no tiene diario del almacén: `upgrade` lo adopta (I1, 10.0.0).
+  await withoutJournal(root);
   return { parent, root, locations };
 }
 

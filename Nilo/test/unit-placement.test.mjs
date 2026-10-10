@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -51,6 +52,8 @@ async function seedLegacyUnit(root, id) {
   const manifestPath = join(root, ".Nilo", "work", "work-plan.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   await writeFile(manifestPath, JSON.stringify({ ...manifest, initiatives: manifest.initiatives.filter((entry) => entry !== "transitoria") }, null, 2));
+  // La unit sin árbol la dejó una versión anterior: el diario la adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(root);
   return created;
 }
 

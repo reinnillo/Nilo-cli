@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { access, mkdtemp, mkdir, rename, rm, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, se
 import { validateProject } from "#validation/validate";
 import { migrateHistoryEvents } from "#work/history";
 import { readHistory } from "#work/history-store";
-import { addAuthorizedWorkItem, placeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, placeAuthorizedUnit, updateAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-work-plan-"));
@@ -81,6 +82,8 @@ test("una unit huérfana bloquea work:reconcile con el comando que la ubica, sin
   await unlink(join(work, "queue", "fixture", "initiative.json"));
   await writeFile(join(work, "work-plan.json"), `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: ["GHOST"] }, null, 2)}
 `);
+  // Units sin árbol, como las dejó una versión anterior: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(data.root);
   for (const apply of [false, true]) {
     const blocked = await reconcileWorkTree({ project: data.root, apply });
     assert.equal(blocked.ok, false);
@@ -132,10 +135,7 @@ test("history events migrate with legacy read fallback", async (t) => {
 test("active work may depend on a verified DONE unit in history", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await setHierarchicalStatus({ project: data.root, id: "UNIT-ONE", status: "DONE" });
-  const activePath = join(data.root, ".Nilo", "work", "queue", "fixture", "units", "unit-two.json");
-  const active = JSON.parse(await readFile(activePath, "utf8"));
-  active.depends_on = ["UNIT-ONE"];
-  await writeFile(activePath, `${JSON.stringify(active, null, 2)}\n`);
+  await updateAuthorizedUnit({ project: data.root, id: "UNIT-TWO", spec: { depends_on: ["UNIT-ONE"] }, reason: "UNIT-TWO necesita lo que entregó UNIT-ONE" });
   const index = await generateWorkIndex(data.root);
   assert.deepEqual(Object.keys(index.units), ["UNIT-TWO"]);
   assert.deepEqual(index.edges, [{ from: "UNIT-TWO", to: "UNIT-ONE", type: "DEPENDS_ON" }]);
@@ -215,6 +215,8 @@ test("una initiative legada en MAYÚSCULAS se sigue leyendo y admite trabajo", a
   await writeFile(join(work, "queue", "LEGADA", "initiative.json"), JSON.stringify({ ...legacy, id: "LEGADA", phases: [] }));
   const manifest = JSON.parse(await readFile(join(work, "work-plan.json"), "utf8"));
   await writeFile(join(work, "work-plan.json"), JSON.stringify({ ...manifest, initiatives: [...manifest.initiatives, "LEGADA"].sort() }));
+  // Una initiative que creó una versión anterior: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(data.root);
   const added = await addAuthorizedWorkItem({ project: data.root, id: "UNIT-EN-LEGADA", goal: "Seguir trabajando dentro de una initiative legada", kind: "general", assignedRole: "planner", risk: "low",
     readSet: ["docs/**"], writeSet: ["docs/legada.md"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "LEGADA" });
   assert.equal((await getWorkItem(data.root, added.id)).initiative_id, "LEGADA");

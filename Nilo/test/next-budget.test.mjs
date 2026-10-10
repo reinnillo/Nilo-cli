@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -96,6 +97,8 @@ async function proyectoGrande(t) {
   }
   tree.sequences = { ...tree.sequences, block: phase.blocks.length, unit: UNITS };
   await writeFile(treePath, `${JSON.stringify(tree, null, 2)}\n`, "utf8");
+  // El proyecto grande se clona en disco: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(root);
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
   git("init"); git("config", "user.email", "g@e.invalid"); git("config", "user.name", "G"); git("add", "."); git("commit", "-m", "base");
   return root;

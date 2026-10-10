@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -177,6 +178,8 @@ test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite t
   const legacy = { ...typed, restructure_required: { reason: "fases anteriores al estándar", marked_at: "2026-09-27T00:00:00.000Z" },
     phases: typed.phases.map((phase) => ({ ...phase, kind: null })) };
   await writeFile(path, JSON.stringify(legacy, null, 2));
+  // Así lo dejó el upgrade: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(root);
   assert.equal((await readWorkPlan(root)).initiatives[0].phases[0].kind, null);
   assert.equal((await generateWorkIndex(root)).units[created.id].phase_id, "P-000");
 

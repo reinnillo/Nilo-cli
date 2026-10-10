@@ -13,6 +13,7 @@ import { migrateHistoryEvents } from "#work/history";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
+import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
@@ -594,6 +595,8 @@ async function archivePreservation(root, entries) {
       for (const file of await filesUnder(root, `${work}/${scope}/${initiativeId}`)) paths.add(file.relative_path);
     }
     for (const name of ["initiative.json", HUMAN_GATE_FILE, ...names.map((file) => `units/${file}`)]) paths.add(`${work}/history/${initiativeId}/${name}`);
+    // Lo que archiva queda en el diario de la initiative (I1, 10.0.0): el rollback lo devuelve con lo demás.
+    paths.add(`${work}/journal/${initiativeId}.jsonl`);
   }
   return [...paths].sort().map((path) => ({ label: "project", root, relative_path: path, path: join(root, path) }));
 }
@@ -684,6 +687,14 @@ export async function planUpgrade({ project = "." } = {}) {
   for (const entry of legacy.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
   const retirements = [...await retiredRoleFiles(discovery.project), ...storage.retirements, ...feedback.retirements,
     ...[...signed.retirements, ...legacy.retirements].map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
+  // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
+  // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
+  const work = ".Nilo/work/";
+  const storeWrites = [...targets.map((item) => ({ item, sha256: sha256(item.content) })), ...retirements.map((item) => ({ item, sha256: null }))]
+    .filter(({ item }) => samePath(item.root, discovery.project) && item.relative_path.startsWith(work))
+    .map(({ item, sha256: digest }) => ({ path: item.relative_path.slice(work.length), sha256: digest }));
+  const journal = await upgradeJournal(discovery.project, storeWrites);
+  for (const file of journal.files) targets.push(target(discovery.project, `${work}${file.path}`, file.content, "runtime-state"));
   const projectManifest = await buildManifest(discovery.project, targets, retirements);
   targets.push(target(discovery.project, ".Nilo/manifest.json", projectManifest.content));
   if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo", "manifest.json"))) {
@@ -710,7 +721,7 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(legacy.archived.length ? { legacy_archive: legacy.archived } : {}),
     isolation: { mode: nextExecution.isolation, image: nextExecution.runners?.docker?.image ?? null },
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories] };
+    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories], _journaled: journal.journaled };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -845,6 +856,8 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
   publicPlan.agent_integration = integration.status === "current" ? { status: "current", action: "noop" }
     : { status: integration.status, detail: integration.detail, action: "sync" };
   if (!apply) return publicPlan;
+  // Con diario, el upgrade no reescribe ni adopta lo que cambió por fuera de los comandos.
+  if (plan._journaled) await assertStoreIntegrity(plan.project);
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));

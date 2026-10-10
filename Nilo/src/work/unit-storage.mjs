@@ -4,6 +4,7 @@ import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, 
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
 import { assertInitiativeTree, emptySequences, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 import { isClosed } from "#work/unit-states";
+import { STORE_FILE, assertUnchanged, journalRecord, recordStoreWrite } from "#work/store-journal";
 
 /**
  * Almacenamiento de units.
@@ -29,11 +30,13 @@ import { isClosed } from "#work/unit-states";
  * Único escritor del almacén de trabajo: el fichero de cada unit y el árbol de
  * cada initiative, en `queue/` y en `history/`. Hasta 10.0.0 seis módulos los
  * escribían con `writeJsonAtomic`, así que nada sabía cuándo cambiaban; quien
- * escriba aquí lo hace por estas funciones, y `event` dice qué comando lo hizo.
+ * escriba aquí lo hace por estas funciones. Cada escritura queda en el diario
+ * (`store-journal`) con `event`, el comando que la hace, y `actor`, el agente
+ * por el que la hace (null si es de Nilo sin agente: archivar, reconciliar), y
+ * antes comprueba que el fichero es lo que escribió el último comando.
  * La migración escribe con su propio paso transaccional, pero los bytes salen de
  * `storeContent`.
  */
-const STORE_FILE = /^(?:queue|history)\/[^/]+\/(?:initiative\.json|units\/[^/]+\.json)$/;
 const STORE_DIRECTORY = /^queue\/[^/]+$/;
 
 function storePath(root, path, pattern = STORE_FILE) {
@@ -51,40 +54,63 @@ export function treeDocument(tree) {
   return { $schema: "../../../schema/initiative-plan.schema.json", schema_version: "1.0.0", ...rest };
 }
 
+/** Escribe un documento del almacén y lo registra en el diario. */
+async function writeDocument(root, path, document, record) {
+  const relativePath = storePath(root, path);
+  journalRecord(relativePath, record);
+  await assertUnchanged(root, relativePath);
+  const content = storeContent(document);
+  await writeTextAtomic(path, content);
+  await recordStoreWrite(root, relativePath, sha256(content), record);
+}
+
 /** Escribe el fichero de una unit, viva (`queue/`) o archivada (`history/`). */
-export async function writeUnit(root, path, item, { event } = {}) {
-  storePath(root, path);
-  await writeTextAtomic(path, storeContent(item));
+export async function writeUnit(root, path, item, { event, actor = null } = {}) {
+  await writeDocument(root, path, item, { event, actor });
 }
 
 /** Escribe el árbol de una initiative, vivo o archivado. */
-export async function writeTree(root, path, tree, { event } = {}) {
-  storePath(root, path);
-  await writeTextAtomic(path, storeContent(treeDocument(tree)));
+export async function writeTree(root, path, tree, { event, actor = null } = {}) {
+  await writeDocument(root, path, treeDocument(tree), { event, actor });
 }
 
 /** Mueve el fichero de una unit tal cual, sin reescribirlo (el archivado). */
-export async function moveUnit(root, from, to, { event } = {}) {
-  storePath(root, from); storePath(root, to);
+export async function moveUnit(root, from, to, { event, actor = null } = {}) {
+  const source = storePath(root, from); const destination = storePath(root, to);
+  journalRecord(source, { event, actor });
+  await assertUnchanged(root, source); await assertUnchanged(root, destination);
+  const digest = sha256(await readFile(from));
   await mkdir(dirname(to), { recursive: true });
   await rename(from, to);
+  await recordStoreWrite(root, source, null, { event, actor });
+  await recordStoreWrite(root, destination, digest, { event, actor });
 }
 
 /** Quita el fichero de una unit. */
-export async function removeUnitFile(root, path, { event } = {}) {
-  storePath(root, path);
+export async function removeUnitFile(root, path, { event, actor = null } = {}) {
+  const relativePath = storePath(root, path);
+  journalRecord(relativePath, { event, actor });
+  await assertUnchanged(root, relativePath);
   await rm(path, { force: true });
+  await recordStoreWrite(root, relativePath, null, { event, actor });
 }
 
 /**
  * Quita un directorio de `queue/` (una initiative archivada entera, o uno vacío
  * que reconciliar descarta aunque su nombre no sea un id); con `mustExist`,
- * falla si no está.
+ * falla si no está. Lo que había del almacén dentro queda quitado en el diario.
  */
-export async function removeQueueInitiative(root, initiativeId, { event, mustExist = false } = {}) {
+export async function removeQueueInitiative(root, initiativeId, { event, actor = null, mustExist = false } = {}) {
   const path = initiativeDirectory(root, initiativeId);
-  storePath(root, path, STORE_DIRECTORY);
+  const relativePath = storePath(root, path, STORE_DIRECTORY);
+  journalRecord(relativePath, { event, actor });
+  const files = [];
+  if (await exists(join(path, "initiative.json"))) files.push(`${relativePath}/initiative.json`);
+  if (await exists(join(path, "units"))) files.push(...(await readdir(join(path, "units"))).map((file) => `${relativePath}/units/${file}`));
+  const stored = files.filter((file) => STORE_FILE.test(file));
+  for (const file of stored) await assertUnchanged(root, file);
   await rm(path, { recursive: true, force: !mustExist });
+  for (const file of stored) await recordStoreWrite(root, file, null, { event, actor });
 }
 
 const MAX_SLUG = 40;
@@ -161,7 +187,7 @@ export function initiativeDirectory(root, initiativeId) {
  * bloque declarados: los nodos existentes se referencian por su número y los
  * nuevos se crean y se numeran. No hay ubicación por defecto.
  */
-export async function registerInitiativeUnit(root, initiativeId, item, placement, { event = "work-add" } = {}) {
+export async function registerInitiativeUnit(root, initiativeId, item, placement, { event = "work-add", actor = null } = {}) {
   const id = assertInitiativeId(initiativeId); const paths = harnessPaths(root);
   if (!placement) throw new Error(requiredPlacementError(id));
   let manifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] };
@@ -182,7 +208,7 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
     manifest = { ...manifest, initiatives: [...manifest.initiatives, id].sort() };
   }
   const node = await placeValidated(root, initiative, item, placement, archived);
-  await writeTree(root, path, initiative, { event });
+  await writeTree(root, path, initiative, { event, actor });
   // `work-plan.json` esta en `managed` y crece en cada `work:add`: la via comun
   // lo reestampa para que `validate` no avise deriva de lo que Nilo escribio.
   await writeManagedJson(paths.workPlan, manifest);

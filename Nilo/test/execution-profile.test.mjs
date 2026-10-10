@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -185,6 +186,8 @@ test("una unit de codigo anterior al perfil se enruta a control hasta que un pla
   const legacy = { ...item };
   delete legacy.execution_profile;
   await writeFile(path, JSON.stringify(legacy), "utf8");
+  // La unit la escribió una versión anterior: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(data.root);
 
   // Sigue siendo legible, no se migra en silencio y su ruta es la mas conservadora.
   const read = (await getWorkItem(data.root, "LEGACY-UNIT")).item;
@@ -342,6 +345,8 @@ test("una unit con perfil 1.0.0 en disco sigue en control hasta que un planner l
   // Como la dejo 5.5.0: la misma unit con su perfil 1.0.0.
   const legacy = deriveExecutionProfile(item.code_unit, FIXTURE_EXECUTION_PROFILE, { version: "1.0.0" });
   await writeFile(path, JSON.stringify({ ...item, execution_profile: legacy }), "utf8");
+  // La unit la escribió una versión anterior: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(data.root);
   const read = (await getWorkItem(data.root, "V10-UNIT")).item;
   assert.equal(read.execution_profile.schema_version, "1.0.0", "no se migra en silencio");
   assert.equal(resolveExecutionRoute(read).route, "control");

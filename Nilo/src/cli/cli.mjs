@@ -23,7 +23,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
-import { archiveDoneWork, generateWorkIndex, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
@@ -254,10 +254,12 @@ Uso:
     Diagnostica cola, manifiesto, árboles e índice. Sin --apply no escribe;
     con --apply sólo repara jerarquía recuperable y vuelve a intentar archivo.
   nilo work:verify [--project PATH]
-    Verifica igualdad exacta de la representación persistida.
+    Verifica igualdad exacta de la representación persistida, y que cada unit y cada árbol sean lo que escribió
+    su último comando según el diario (.Nilo/work/journal); lo cambiado por fuera es WORK-STORE-OUT-OF-BAND.
   nilo work:archive [--project PATH]
   nilo history:migrate [--project PATH]
   nilo work:index:rebuild [--project PATH]
+    No regenera el índice mientras el almacén tenga algo cambiado por fuera de sus comandos (WORK-STORE-OUT-OF-BAND).
     Nilo hace la sincronización de plan, propagación, archivo y regeneración de vistas automáticamente al terminar una unit; estos comandos sólo diagnostican o recuperan excepciones.
   nilo work:search --query TEXT [--project PATH]
   nilo work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
@@ -1416,7 +1418,7 @@ export async function runCli(args) {
   if (command === "work:verify") { printJson(await verifyWorkTree(options)); return; }
   if (command === "work:archive") { if (!options.apply) throw new Error("work:archive requiere --apply"); printJson(await archiveDoneWork(options)); return; }
   if (command === "history:migrate") { if (!options.apply) throw new Error("history:migrate requiere --apply"); printJson(await migrateHistoryEvents(options.project)); return; }
-  if (command === "work:index:rebuild") { if (!options.apply) throw new Error("work:index:rebuild requiere --apply"); printJson(await generateWorkIndex(options.project)); return; }
+  if (command === "work:index:rebuild") { if (!options.apply) throw new Error("work:index:rebuild requiere --apply"); printJson(await rebuildWorkIndex(options.project)); return; }
 
   if (command === "work:search") {
     printJson(await searchWork(options));

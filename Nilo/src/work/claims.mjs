@@ -42,7 +42,7 @@ async function activeClaims(paths, at = Date.now()) {
       if (claim.work_item_id) {
         const { item } = await getWorkItem(paths.root, claim.work_item_id);
         if (item.status === "IN_PROGRESS") {
-          await updateWorkItem(paths.root, claim.work_item_id, { status: claim.previous_status ?? "READY" });
+          await updateWorkItem(paths.root, claim.work_item_id, { status: claim.previous_status ?? "READY" }, null, { event: "claim-expire" });
         }
         await settleReservation(paths.root, item);
       }
@@ -68,7 +68,7 @@ async function reconcileCodeRunStatus(root, paths, item) {
   if (run?.unit_id !== item.id) return item;
   const status = unitStatusForRunState(run.state, item.status);
   if (!status || status === item.status) return item;
-  await updateWorkItem(root, item.id, { status });
+  await updateWorkItem(root, item.id, { status }, null, { event: "claim-reconcile" });
   return (await getWorkItem(root, item.id)).item;
 }
 
@@ -80,7 +80,7 @@ async function reconcileCodeRunStatus(root, paths, item) {
 async function reconcileLegacyAuditingRun(root, item, role) {
   if (role !== "auditor" || !new Set(["READY", "IN_PROGRESS"]).has(item.status)) return item;
   if (!(await runAwaitsAudit(root, item))) return item;
-  await updateWorkItem(root, item.id, { status: "AWAITING_AUDIT" });
+  await updateWorkItem(root, item.id, { status: "AWAITING_AUDIT" }, null, { event: "claim-reconcile" });
   return (await getWorkItem(root, item.id)).item;
 }
 
@@ -120,7 +120,7 @@ async function writeClaim(root, paths, claim, item) {
   // El retest de seguridad sigue en su estado con el claim vivo, como la
   // auditoría y el cierre: en IN_PROGRESS y con el run COMPLETED, la
   // reconciliación y `next` lo leían como un ciclo de código sin retest.
-  if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" });
+  if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" }, null, { event: "claim", actor: claim.owner });
 }
 
 export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS, securityAuthorization = null }) {
@@ -359,7 +359,7 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
       const released = { ...claim, released_at: new Date().toISOString(), ...(via ? { released_via: via } : {}) };
       await rename(claimPath, releasedPath);
       if (via) await writeJsonAtomic(releasedPath, released);
-      if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" });
+      if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" }, null, { event: "release", actor: claim.owner });
       if (item) await settleReservation(paths.root, item);
       return { ...released, released: true, released_path: releasedPath };
     });

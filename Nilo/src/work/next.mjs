@@ -23,6 +23,7 @@ import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { NEW_NODE_FLAGS, placementFile, unitPosition } from "#work/unit-placement";
 import { phaseGate, restructurePending, singleUnitBlocks, workTreeOrder } from "#work/work-plan";
+import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { git, workingTreePaths } from "#core/git";
@@ -618,6 +619,18 @@ async function restructureStep(root, claims, pending) {
       + "o abre el trabajo nuevo en otra initiative" };
 }
 
+/**
+ * El almacén de trabajo cambió por fuera de sus comandos (I1, 10.0.0): lo que
+ * `next` deduciría de él vendría de una edición a mano, así que va antes que
+ * todo. Lo resuelve el orchestrator, que es quien tiene el árbol de trabajo.
+ */
+function outOfBandStep(drift) {
+  return { do: "Restaurar el almacén de trabajo cambiado por fuera de sus comandos",
+    command: "nilo work:verify",
+    why: `${drift.length} fichero(s) de .Nilo/work no son lo que escribió su último comando según el diario: ${drift.map(driftRemedy).join("; ")}. `
+      + "work:verify los lista con su remedio; una unit o un árbol sólo cambian con work:add, work:update, work:remove o work:plan:write" };
+}
+
 /** El último claim de la unit, si lo último que le pasó fue vencer (y no soltarse). */
 async function lastExpiredClaim(root, unitId) {
   const recovery = harnessPaths(root).recovery;
@@ -976,6 +989,16 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const context = measured
     ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source }
     : { contextTokens, contextLimit };
+  const header = { schema_version: NEXT_SCHEMA_VERSION, generated_at: new Date().toISOString(), project: root, authority: NEXT_AUTHORITY };
+  // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
+  const write = async () => (writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId }) } });
+  // El almacén cambiado por fuera de sus comandos va antes que todo (I1, 10.0.0):
+  // lo demás se deduciría de una edición a mano, o ni se leería.
+  const drift = await storeDrift(root);
+  if (drift.length) {
+    return { ...header, active: null, next: outOfBandStep(drift), blockers: [], work_store: { out_of_band: drift },
+      session: contextVerdict(context), ...await write() };
+  }
   const items = await listWorkItems(root);
   const claims = await listClaims(root);
   // En orden del árbol: fase, bloque y unit por su número (7.0.0). Una
@@ -1115,8 +1138,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // Lo que el propietario tiene que decidir, por adelantado: el orchestrator lo
   // pregunta en lote en cuanto esté presente (H3), sin parar el resto.
   const gates = await listHumanGates({ project: root });
-  return { schema_version: NEXT_SCHEMA_VERSION, generated_at: new Date().toISOString(), project: root,
-    authority: NEXT_AUTHORITY,
+  return { ...header,
     active, next: guided.step, blockers: guided.blockers, isolation_verified,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
@@ -1128,6 +1150,5 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(restructure.length ? { restructure } : {}),
     ...(launch ? { launch } : {}),
     session: contextVerdict(context),
-    // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
-    ...(writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId }) } }) };
+    ...await write() };
 }

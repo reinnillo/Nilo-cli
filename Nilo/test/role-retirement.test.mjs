@@ -16,7 +16,7 @@ import { unitLocations } from "#work/unit-storage";
 import { decisionPolicy, recoveryFor } from "#execution/failure-taxonomy";
 import { PHASE_KINDS } from "#work/phase-kinds";
 import { exists } from "#core/paths";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withoutJournal } from "./support/planning.mjs";
 
 // P1 (9.0.0): el architect se funde en el planner. La invariante es la de todo
 // rol retirado: ninguna entrada que recibe un rol lo acepta para trabajo nuevo,
@@ -83,6 +83,8 @@ test("upgrade reasigna al planner, quita el prompt y el perfil generado del arch
   const generated = join(agents, "nilo-architect.md");
   // El perfil generado por una versión que todavía tenía el rol: misma marca.
   await writeFile(generated, (await readFile(join(agents, "nilo-planner.md"), "utf8")).replaceAll("planner", "architect"));
+  // Un proyecto con el rol architect es anterior a 10.0.0 y no tiene diario del almacén (I1).
+  await withoutJournal(data.root);
 
   await applyUpgrade({ project: data.root, apply: true });
   assert.equal((await getWorkItem(data.root, "UNIT-R")).item.assigned_role, "planner");

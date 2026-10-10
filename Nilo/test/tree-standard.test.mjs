@@ -1,4 +1,5 @@
 import test from "node:test";
+import { adoptWorkStore } from "#work/store-journal";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -198,6 +199,8 @@ test("el mismo árbol inválido lo rechazan work:add, work:update (contrato y pl
   const { scope, ...block } = phase.blocks[1];
   const invalid = { ...valid, phases: [{ ...phase, blocks: [phase.blocks[0], block] }] };
   await writeFile(path, JSON.stringify(invalid, null, 2));
+  // Un árbol que escribió una versión anterior al estándar: el diario lo adopta, como `upgrade` con el almacén que encuentra (I1, 10.0.0).
+  await adoptWorkStore(root);
   const expected = initiativeTreeErrors(invalid, new Map([a, a2, b, b2].map((entry) => [entry.id, entry])));
   assert.deepEqual(expected, [
     "WORK-TREE-DECLARATION: la fase P-000 «Análisis» no declara exit_criteria (--phase-exit-criteria TEXT, al menos 3 caracteres)",

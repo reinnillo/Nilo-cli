@@ -13,6 +13,7 @@ import { deriveExecutionProfile } from "#work/execution-profile";
 import { DELIVERED_STATUSES, isClosed, isCompleted, satisfiesDependency } from "#work/unit-states";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
+import { assertStoreIntegrity } from "#work/store-journal";
 import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
 import { detectCycles } from "#work/dependency-graph";
@@ -271,6 +272,8 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const { item, path, initiative_id: initiativeId } = await getWorkItem(root, id);
+    // Lo que se cambia se juzga sobre lo que escribieron los comandos, no sobre una edición a mano.
+    await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     if (isClosed(item.status)) {
       throw new Error(`WORK-UPDATE-CLOSED: ${id} está en ${item.status}; una unit cerrada no cambia. Lo que falte va en otra unit (nilo work:add --from FILE)`);
     }
@@ -290,6 +293,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     const placed = Object.hasOwn(spec, PLACEMENT);
     const move = placed ? await movedUnit(root, { item, next, initiativeId, value: spec[PLACEMENT] }) : null;
     if (move?.moved) fields.push(PLACEMENT);
+    if (move && move.destination !== initiativeId) await assertStoreIntegrity(root, { initiatives: [move.destination] });
     if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
     fields.sort();
     const run = item.kind === "code" ? await runOf(root, id) : null;
@@ -311,19 +315,20 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     // Se relee: cerrar el run mueve el estado de la unit.
     const current = (await getWorkItem(root, id)).item;
     const written = validateWorkItem({ ...current, ...patch, id, changes: [...(item.changes ?? []), change], updated_at: change.changed_at });
+    const record = { event: "work-update", actor: actor.agent_id };
     if (move && move.destination !== initiativeId) {
       // Cambiar de initiative mueve el fichero: dos directorios con la misma unit no dirían dónde vive.
       const directory = await ensureInitiative(root, move.destination);
       const taken = new Set([...(await unitLocations(root)).values()].filter((entry) => entry.item.id !== id).map((entry) => entry.file.replace(/\.json$/, "")));
-      await writeUnit(root, join(directory, unitFileName(id, taken)), written, { event: "work-update" });
-      await removeUnitFile(root, path, { event: "work-update" });
+      await writeUnit(root, join(directory, unitFileName(id, taken)), written, record);
+      await removeUnitFile(root, path, record);
       if (move.origin) {
         removeUnitFromTree(move.origin.tree, id);
-        await writeTree(root, move.origin.path, move.origin.tree, { event: "work-update" });
+        await writeTree(root, move.origin.path, move.origin.tree, record);
       }
-    } else await writeUnit(root, path, written, { event: "work-update" });
+    } else await writeUnit(root, path, written, record);
     if (move?.moved) {
-      await registerInitiativeUnit(root, move.destination, written, move.placement, { event: "work-update" });
+      await registerInitiativeUnit(root, move.destination, written, move.placement, record);
       const review = await reviewUnitPlacement(root, move.destination, id);
       if (!review.ok) throw new Error(`UNIT-PLACEMENT-FAILED: ${review.reason}`);
     }

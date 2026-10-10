@@ -130,16 +130,17 @@ export async function createFinding({
     await writeJsonAtomic(findingPath, finding);
 
     if (target) {
+      const record = { event: "finding-record", actor: claim?.owner ?? null };
       await updateWorkItem(root, id, {
         relations: addRelation(source, {
           type: "RELATED-FOLLOW-UP", direction: "outbound", work_item_id: target.id, finding_id: findingId,
         }),
-      });
+      }, null, record);
       await updateWorkItem(root, target.id, {
         relations: addRelation(target, {
           type: "RELATED-FOLLOW-UP", direction: "inbound", work_item_id: source.id, finding_id: findingId,
         }),
-      });
+      }, null, record);
     }
     return { path: safeRelativePath(findingPath.slice(root.length + 1)), finding };
   });

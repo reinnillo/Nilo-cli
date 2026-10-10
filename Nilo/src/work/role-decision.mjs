@@ -46,6 +46,6 @@ export async function recordRoleDecision({ project = ".", id, role, agentId, del
     await openDelegation(root, { id, role, agentId, delegationId });
     const { item } = await getWorkItem(root, id);
     const entry = { role, agent_id: agentId, delegation_id: delegationId, decision: decision.trim(), decided_at: new Date().toISOString() };
-    return updateWorkItem(root, id, { decisions: [...(item.decisions ?? []), entry] });
+    return updateWorkItem(root, id, { decisions: [...(item.decisions ?? []), entry] }, null, { event: "decision-record", actor: agentId });
   });
 }

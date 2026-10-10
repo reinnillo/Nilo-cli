@@ -12,6 +12,7 @@ import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { isClosed, isOpenStatus, TREE_STATUSES, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
 import { detectCycles } from "#work/dependency-graph";
+import { assertStoreIntegrity, driftRemedy, storeDrift } from "#work/store-journal";
 
 const STATUSES = new Set(TREE_STATUSES);
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
@@ -210,7 +211,9 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
     // La unit ya no se espeja: el indice apunta al fichero que ES la unit, y lo
     // unico verificable es que apunte al fichero correcto y sin modificar.
     const content = await readFile(join(paths.work, unit.path));
-    if (sha256(content) !== unit.sha256) throw new Error(`unit modificada fuera del índice: ${unit.id}`);
+    // Lo cambiado por fuera de los comandos lo dice el diario (WORK-STORE-OUT-OF-BAND);
+    // aquí sólo se ve que el índice, una vista derivada, se quedó atrás.
+    if (sha256(content) !== unit.sha256) throw new Error(`índice desactualizado: ${unit.id} cambió desde que se generó; regenéralo con work:index:rebuild --apply`);
     if (unit.path !== entry.file) throw new Error(`ruta de unit desactualizada: ${unit.id}`);
     if (JSON.parse(content.toString("utf8")).id !== entry.id) throw new Error(`el fichero no declara la unit ${entry.id}`);
     if (unit.status !== entry.item.status) throw new Error(`estado desactualizado en el índice: ${entry.id}`);
@@ -271,6 +274,9 @@ function orphanPlacement(id, directory, hasTree) {
  */
 export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const diagnostics = [];
+  // Reconciliar no adopta lo que cambió por fuera: el índice y los árboles se
+  // reescribirían sobre ello y la edición quedaría sin rastro (I1, 10.0.0).
+  diagnostics.push(...(await storeDrift(root)).map((entry) => `WORK-STORE-OUT-OF-BAND: ${driftRemedy(entry)}`));
   const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root); diagnostics.push(...scan.diagnostics);
   for (const id of directories) if (!INITIATIVE_ID.test(id)) diagnostics.push(`WORK-QUEUE-INVALID-INITIATIVE-ID: ${id}`);
   const byInitiative = new Map(directories.map((id) => [id, []]));
@@ -322,7 +328,10 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
 
 /** Verificación estricta de la representación persistida, no de objetos en memoria. */
 export async function verifyWorkTree({ project = "." } = {}) {
-  const root = await resolveProject(project); const paths = harnessPaths(root); const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root);
+  const root = await resolveProject(project); const paths = harnessPaths(root);
+  // Lo primero: si el almacén no es lo que escribieron sus comandos, lo demás se juzgaría sobre una edición a mano.
+  await assertStoreIntegrity(root);
+  const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root);
   if (scan.diagnostics.length) throw new Error(scan.diagnostics.sort()[0]);
   const manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
   if (manifest.schema_version !== "3.0.0" || canonicalJson(manifest.initiatives) !== canonicalJson(directories)) throw new Error("WORK-PLAN-QUEUE-MISMATCH");
@@ -398,6 +407,8 @@ export async function archiveDoneWork({ project = "." } = {}) {
     const done = local.filter((entry) => isClosed(entry.item.status));
     if (!done.length) continue;
     try {
+      // Archivar mueve units y reescribe árboles: no sobre una initiative cambiada por fuera.
+      await assertStoreIntegrity(root, { initiatives: [initiativeId] });
       const references = treeReferences(tree); const doneIds = new Set(done.map((entry) => entry.item.id));
       if (done.some((entry) => !references.has(entry.item.id))) throw new Error("WORK-ARCHIVE-UNIT-UNREFERENCED");
       const archiveRoot = join(paths.work, "history", initiativeId); const archiveUnits = join(archiveRoot, "units");
@@ -427,10 +438,10 @@ export async function archiveDoneWork({ project = "." } = {}) {
  * es la prueba de lo que decidió el propietario: sale con ella y se conserva en
  * el historial.
  */
-async function closeQueueInitiative(root, initiativeId, { event }) {
+async function closeQueueInitiative(root, initiativeId, { event, actor = null }) {
   const paths = harnessPaths(root);
   await archiveHumanGate(join(paths.queue, initiativeId), join(paths.work, "history", initiativeId));
-  await removeQueueInitiative(root, initiativeId, { event, mustExist: true });
+  await removeQueueInitiative(root, initiativeId, { event, actor, mustExist: true });
 }
 
 /** El manifiesto lista las initiatives que quedan en `queue/`, y el índice se regenera con lo que se archivó. */
@@ -450,7 +461,7 @@ async function synchronizeQueue(root) {
  * `left` es el árbol vivo sin la unit, ya validado, o null si la unit no estaba
  * en ninguno. Un árbol sin fases es una initiative sin units: sale de `queue/`.
  */
-export async function archiveRemovedUnit(root, { location, item, tree, left }) {
+export async function archiveRemovedUnit(root, { location, item, tree, left, actor = null }) {
   const paths = harnessPaths(root); const initiativeId = location.initiative_id; const event = "work-remove";
   const archiveRoot = join(paths.work, "history", initiativeId); const destination = join(archiveRoot, "units", location.file);
   if (await exists(destination)) throw new Error(`WORK-ARCHIVE-COLLISION: ${item.id} (${destination})`);
@@ -458,14 +469,14 @@ export async function archiveRemovedUnit(root, { location, item, tree, left }) {
   const existing = (await exists(archivePath)) ? JSON.parse(await readFile(archivePath, "utf8")) : null;
   const numbered = tree ?? { id: initiativeId, title: `Iniciativa ${initiativeId}` };
   await mkdir(join(archiveRoot, "units"), { recursive: true });
-  await writeTree(root, archivePath, mergeArchivedTree(existing, { ...numbered, sequences: mergedSequences(numbered), phases: [] }), { event });
-  await writeUnit(root, destination, item, { event });
-  await removeUnitFile(root, location.path, { event });
+  await writeTree(root, archivePath, mergeArchivedTree(existing, { ...numbered, sequences: mergedSequences(numbered), phases: [] }), { event, actor });
+  await writeUnit(root, destination, item, { event, actor });
+  await removeUnitFile(root, location.path, { event, actor });
   const queueRemoved = Boolean(left) && !left.phases.length;
-  if (queueRemoved) await closeQueueInitiative(root, initiativeId, { event });
+  if (queueRemoved) await closeQueueInitiative(root, initiativeId, { event, actor });
   else if (left) {
     const remaining = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId).map((entry) => [entry.item.id, entry.item]));
-    await writeTree(root, join(paths.queue, initiativeId, "initiative.json"), normalizeTreeStatus(left, remaining), { event });
+    await writeTree(root, join(paths.queue, initiativeId, "initiative.json"), normalizeTreeStatus(left, remaining), { event, actor });
   }
   await synchronizeQueue(root);
   return { archived: relative(paths.work, destination).replaceAll("\\", "/"), queue_removed: queueRemoved };
@@ -679,9 +690,10 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
       if (!current || current.id !== initiative.id) throw new Error(`initiative.json en colisión o inválido: ${initiative.id}`);
     } else await assertInitiativeAvailable(root, initiative.id);
   }
+  await assertStoreIntegrity(root, { initiatives: normalized.initiatives.map((initiative) => initiative.id) });
   for (const initiative of normalized.initiatives) {
     const path = join(paths.work, "queue", initiative.id, "initiative.json");
-    await writeTree(root, path, initiative, { event: "work-plan-write" });
+    await writeTree(root, path, initiative, { event: "work-plan-write", actor: agentId });
   }
   await writeManagedJson(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0",
     initiatives: normalized.initiatives.map((initiative) => initiative.id) });
@@ -701,10 +713,21 @@ export async function generateWorkIndex(project = ".") {
   const root = await resolveProject(project); return materializeWorkspace(root, await buildInitiativesWorkspace(root));
 }
 
+/**
+ * `work:index:rebuild`: regenera el índice sólo si el almacén es lo que
+ * escribieron sus comandos. Hasta 10.0.0 reestampaba los sha256 desde lo que
+ * hubiera en disco, y una unit editada a mano pasaba `work:verify` (#85).
+ */
+export async function rebuildWorkIndex(project = ".") {
+  const root = await resolveProject(project);
+  await assertStoreIntegrity(root);
+  return generateWorkIndex(root);
+}
+
 export async function migrateWorkPlan({ project = "." } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const workspace = await buildInitiativesWorkspace(root); await materializeWorkspace(root, workspace);
   return { plan: await readWorkPlan(root), index: workspace.index, legacy_queue_preserved: true, legacy_work_plan_preserved: await exists(paths.legacyWorkPlan) };
 }
 
 export async function searchWork({ project = ".", query }) { assertString(query, "query", { min: 2 }); const root = await resolveProject(project); const path = harnessPaths(root).workIndex; const index = (await exists(path)) ? JSON.parse(await readFile(path, "utf8")) : await generateWorkIndex(root); const units = Array.isArray(index.units) ? index.units : Object.values(index.units ?? {}); const q = query.toLowerCase(); const matches = units.filter((x) => `${x.id} ${x.title}`.toLowerCase().includes(q)); const selected = new Set(matches.map((x) => x.id)); const edges = index.edges.filter((x) => selected.has(x.from) || selected.has(x.to)); return { matches, connected: units.filter((x) => edges.some((e) => e.from === x.id || e.to === x.id)), edges }; }
-export async function setHierarchicalStatus({ project = ".", id, status }) { if (!STATUSES.has(status)) throw new Error(`status jerárquico desconocido: ${status}`); const root = await resolveProject(project); const plan = await readWorkPlan(root); const row = rows(plan).find((x) => x.unit.work_item_id === id); if (!row) throw new Error(`Unit inexistente: ${id}`); await updateWorkItem(root, row.unit.work_item_id, { status: status === "ACTIVE" ? "IN_PROGRESS" : status }); if (status === "DONE") await archiveDoneWork({ project: root }); return readWorkPlan(root); }
+export async function setHierarchicalStatus({ project = ".", id, status }) { if (!STATUSES.has(status)) throw new Error(`status jerárquico desconocido: ${status}`); const root = await resolveProject(project); const plan = await readWorkPlan(root); const row = rows(plan).find((x) => x.unit.work_item_id === id); if (!row) throw new Error(`Unit inexistente: ${id}`); await updateWorkItem(root, row.unit.work_item_id, { status: status === "ACTIVE" ? "IN_PROGRESS" : status }, null, { event: "work-plan-status" }); if (status === "DONE") await archiveDoneWork({ project: root }); return readWorkPlan(root); }

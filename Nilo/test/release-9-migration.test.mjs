@@ -14,7 +14,7 @@ import { archivedUnitLocations, unitLocations } from "#work/unit-storage";
 import { readCodeRun } from "#execution/code-run";
 import { validateProject } from "#validation/validate";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { addAuthorizedWorkItem, withClosedSibling } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, withClosedSibling, withoutJournal } from "./support/planning.mjs";
 import { CODE_UNIT, DISCOVERY_L5, UNIT, entregar, proyecto } from "./support/code-cycle.mjs";
 
 /**
@@ -147,6 +147,7 @@ async function proyecto810(t) {
   const owner = join(root, ".Nilo", "OWNER.md");
   await writeFile(owner, (await readFile(owner, "utf8")).replace(/"git_account": null\n\}/, '"git_account": null,\n  "standing_approvals": []\n}'), "utf8");
 
+  await withoutJournal(root);
   return { root, codeInitiative, ids: { aislada, enHost, archivada, cerrable, sinCandidato, sinSeguridad, sinAuditor } };
 }
 

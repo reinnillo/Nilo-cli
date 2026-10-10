@@ -13,6 +13,7 @@ import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { assertInitiativeAvailable, unitFileName, unitLocations } from "#work/unit-storage";
 import { RESTRUCTURE_MARK, isMarkedForRestructure, normalizeScope, phaseKindsFor } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
+import { adoptWorkStore } from "#work/store-journal";
 
 const authorities = new Map();
 
@@ -118,6 +119,8 @@ async function withLegacyId(project, created, legacyId) {
   }
   await writeFile(treePath, `${JSON.stringify(tree, null, 2)}
 `);
+  // Una unit con id legado la escribió una versión anterior: el diario la adopta, como `upgrade`.
+  await adoptWorkStore(project);
   return { ...created, ...renamed, ref: legacyId, path: created.path.replace(/[^/]+.json$/, unitFileName(legacyId)) };
 }
 
@@ -172,7 +175,18 @@ async function seedLegacyUnit(input, legacyId) {
   await writeFile(treePath, `${JSON.stringify(tree, null, 2)}\n`);
   const manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
   if (!manifest.initiatives.includes(initiativeId)) await writeManagedJson(paths.workPlan, { ...manifest, initiatives: [...manifest.initiatives, initiativeId].sort() });
+  // La unit legada la escribió una versión anterior: el diario la adopta, como `upgrade`.
+  await adoptWorkStore(project);
   return { ...item, ref, path: relative(project, path).replaceAll("\\", "/"), definition_review: definition };
+}
+
+/**
+ * Un proyecto anterior a 10.0.0 no tiene diario del almacén (I1): las pruebas
+ * que arman uno viejo con los comandos actuales se lo quitan, y `upgrade` lo
+ * adopta como haría con el real.
+ */
+export async function withoutJournal(project) {
+  await rm(join(harnessPaths(await resolveProject(project)).work, "journal"), { recursive: true, force: true });
 }
 
 const readTree = (project, initiativeId) => readFile(join(harnessPaths(project).queue, initiativeId, "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
