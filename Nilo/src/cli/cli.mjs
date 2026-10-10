@@ -45,7 +45,7 @@ import { createSecurityAuthorization, verifySecurityAuthorization } from "#gover
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
+import { approveKnowledge, auditProviderMemory, buildKnowledgeContext, discoverKnowledge, importKnowledge, initializeKnowledge, knowledgeDoctor, proposeKnowledge, purgeImportedMemory, shareKnowledge, reconcileKnowledge, searchKnowledge, surveyEcosystem, syncClaudeAdapter } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, startAgentSession, syncClaudeSubagentProfiles } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
@@ -63,6 +63,7 @@ import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
+import { listEcosystemServices } from "#knowledge/ecosystem";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { resolveProject, resolveRepositoryRoot, safeRelativePath, underRoot } from "#core/paths";
@@ -336,6 +337,9 @@ Uso:
   nilo knowledge:survey --project PATH [--max-files N]
   nilo knowledge:reconcile --project PATH
   nilo knowledge:doctor [--project PATH] [--source ABSOLUTE]
+  nilo ecosystem:services [--project PATH]
+    Los servicios del ecosistema: id (project.name en minúsculas), ruta, versión de Nilo y si admiten peticiones
+    (Nilo >= 10.1.0). Dos con el mismo id son ECOSYSTEM-SERVICE-DUPLICATE; en standalone, ECOSYSTEM-REQUIRED.
   nilo context:build [--project PATH]
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
@@ -1545,6 +1549,11 @@ export async function runCli(args) {
 
   if (command === "knowledge:search") {
     printJson(await searchKnowledge(options));
+    return;
+  }
+
+  if (command === "ecosystem:services") {
+    printJson(await listEcosystemServices(await discoverKnowledge(options.project)));
     return;
   }
 
