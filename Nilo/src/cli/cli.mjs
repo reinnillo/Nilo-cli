@@ -64,7 +64,7 @@ import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordD
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { listEcosystemServices } from "#knowledge/ecosystem";
-import { listRequests, sendRequest, showRequest } from "#work/requests";
+import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest } from "#work/requests";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { resolveProject, resolveRepositoryRoot, safeRelativePath, underRoot } from "#core/paths";
@@ -347,6 +347,13 @@ Uso:
     la pone Nilo. --unit es la unit de este servicio que espera el resultado.
   nilo request:show --id REQ [--project PATH]
   nilo request:list [--status SENT|ACCEPTED|REJECTED|COMPLETED|CANCELLED] [--project PATH]
+  nilo request:accept --id REQ --units UNIT[,UNIT...] [--agent-id ID] [--project PATH]
+    En el servicio que la atiende: la liga a units suyas ya creadas por su planner; otra vez sustituye la lista.
+  nilo request:reject --id REQ --reason TEXT [--agent-id ID] [--project PATH]
+  nilo request:complete --id REQ --result TEXT --evidence COMMIT|PATH [--evidence COMMIT|PATH] [--agent-id ID] [--project PATH]
+    Exige sus units en DONE y evidencia que exista en este repositorio (commits, contratos).
+  nilo request:cancel --id REQ --reason TEXT [--agent-id ID] [--project PATH]
+    En el servicio que la envió, mientras no esté completada.
   nilo context:build [--project PATH]
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
@@ -668,6 +675,8 @@ function parseArgs(args) {
     else if (arg === "--field") options.field = args[++index];
     else if (arg === "--from") options.from = args[++index];
     else if (arg === "--to") options.to = args[++index];
+    else if (arg === "--units") options.units = String(args[++index] ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+    else if (arg === "--result") options.result = args[++index];
     else if (arg === "--login") options.login = args[++index];
     else if (arg === "--hook") options.hook = args[++index];
     else if (arg === "--supersedes") options.supersedes = args[++index];
@@ -1579,6 +1588,26 @@ export async function runCli(args) {
 
   if (command === "request:list") {
     printJson(await listRequests({ project: options.project, status: options.status ?? null }));
+    return;
+  }
+
+  if (command === "request:accept") {
+    printJson(await acceptRequest({ project: options.project, id: options.id, units: options.units ?? [], agentId: options.agentId ?? null }));
+    return;
+  }
+
+  if (command === "request:reject") {
+    printJson(await rejectRequest({ project: options.project, id: options.id, reason: options.reason, agentId: options.agentId ?? null }));
+    return;
+  }
+
+  if (command === "request:complete") {
+    printJson(await completeRequest({ project: options.project, id: options.id, result: options.result, evidence: options.evidence, agentId: options.agentId ?? null }));
+    return;
+  }
+
+  if (command === "request:cancel") {
+    printJson(await cancelRequest({ project: options.project, id: options.id, reason: options.reason, agentId: options.agentId ?? null }));
     return;
   }
 

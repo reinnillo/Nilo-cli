@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { listRequests, sendRequest, showRequest } from "#work/requests";
+import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest } from "#work/requests";
+import { updateWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
 
@@ -124,4 +125,69 @@ test("request:send, show y list por la CLI", async (t) => {
   assert.equal(JSON.parse(shown.stdout).request.status, "SENT");
   const listed = run(["request:list", "--status", "SENT"], paths.billing);
   assert.equal(JSON.parse(listed.stdout).outbound.length, 1);
+});
+
+/**
+ * Ciclo de vida (P2): la tabla estado × comando × actor. El destino acepta,
+ * rechaza y completa; el emisor cancela; un tercero no tiene la petición.
+ */
+test("ciclo de vida: cada estado × comando × actor da la transición o el rechazo esperado", async (t) => {
+  const { paths } = await eco(t, [{ dir: "ops", name: "ops" }]);
+  await mkdir(join(paths.core, "docs", "contracts"), { recursive: true });
+  await writeFile(join(paths.core, "docs", "contracts", "balance.md"), "# Contrato de saldo\n");
+  const unit = (goal) => addAuthorizedWorkItem({ project: paths.core, goal, risk: "low", kind: "general",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: [goal], tests: ["node --version"] });
+  const done = await unit("El endpoint de saldo está publicado");
+  await updateWorkItem(paths.core, done.id, { status: "DONE" });
+  const actors = { destino: paths.core, emisor: paths.billing, tercero: paths.ops };
+  const commands = {
+    accept: (project, id) => acceptRequest({ project, id, units: [done.id] }),
+    reject: (project, id) => rejectRequest({ project, id, reason: "No es de este servicio" }),
+    complete: (project, id) => completeRequest({ project, id, result: "Publicado GET /balances/:client", evidence: ["docs/contracts/balance.md"] }),
+    cancel: (project, id) => cancelRequest({ project, id, reason: "Ya no hace falta" }),
+  };
+  const reach = {
+    SENT: async () => (await send(paths.billing, "core-data")).id,
+    ACCEPTED: async () => { const id = await reach.SENT(); await commands.accept(paths.core, id); return id; },
+    REJECTED: async () => { const id = await reach.SENT(); await commands.reject(paths.core, id); return id; },
+    COMPLETED: async () => { const id = await reach.ACCEPTED(); await commands.complete(paths.core, id); return id; },
+    CANCELLED: async () => { const id = await reach.SENT(); await commands.cancel(paths.billing, id); return id; },
+  };
+  const rule = { accept: ["destino", ["SENT", "ACCEPTED"], "ACCEPTED"], reject: ["destino", ["SENT", "ACCEPTED"], "REJECTED"],
+    complete: ["destino", ["ACCEPTED"], "COMPLETED"], cancel: ["emisor", ["SENT", "ACCEPTED"], "CANCELLED"] };
+  for (const state of Object.keys(reach)) {
+    for (const [command, [owner, from, to]] of Object.entries(rule)) {
+      for (const [actor, project] of Object.entries(actors)) {
+        const id = await reach[state]();
+        const label = `${state} × ${command} × ${actor}`;
+        if (actor === "tercero") { await assert.rejects(commands[command](project, id), /REQUEST-NOT-FOUND/, label); continue; }
+        if (actor !== owner) { await assert.rejects(commands[command](project, id), /REQUEST-WRONG-SIDE/, label); continue; }
+        if (!from.includes(state)) { await assert.rejects(commands[command](project, id), /REQUEST-STATE/, label); continue; }
+        const result = await commands[command](project, id);
+        assert.equal(result.status, to, label);
+        const { request } = await showRequest({ project: paths.billing, id });
+        assert.equal(request.status, to, label);
+        assert.deepEqual(request.history.at(-1).actor.service, actor === "destino" ? "core-data" : "billing", label);
+        assert.equal(request.history.at(-1).event, command, label);
+      }
+    }
+  }
+});
+
+test("completar exige sus units en DONE y evidencia que exista; aceptar exige units del destino que se puedan terminar", async (t) => {
+  const { paths } = await eco(t);
+  const open = await addAuthorizedWorkItem({ project: paths.core, goal: "Publicar el endpoint", risk: "low", kind: "general",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Publicado"], tests: ["node --version"] });
+  const { id } = await send(paths.billing, "core-data");
+  await assert.rejects(acceptRequest({ project: paths.core, id, units: [] }), /REQUEST-INVALID: request:accept exige --units/);
+  await assert.rejects(acceptRequest({ project: paths.core, id, units: ["fixture/U-099"] }), /REQUEST-UNITS-INVALID: fixture\/U-099 no existe en core-data/);
+  await acceptRequest({ project: paths.core, id, units: [open.id] });
+  await assert.rejects(completeRequest({ project: paths.core, id, result: "Hecho", evidence: [".Nilo/config.json"] }),
+    (error) => error.message.startsWith("REQUEST-UNITS-OPEN: ") && error.message.includes(`${open.id} (READY)`));
+  await updateWorkItem(paths.core, open.id, { status: "DONE" });
+  await assert.rejects(completeRequest({ project: paths.core, id, result: "Hecho", evidence: [] }), /al menos una --evidence/);
+  await assert.rejects(completeRequest({ project: paths.core, id, result: "Hecho", evidence: ["docs/no-existe.md"] }), /REQUEST-EVIDENCE: docs\/no-existe.md no existe/);
+  await assert.rejects(completeRequest({ project: paths.core, id, result: "Hecho", evidence: ["deadbeef"] }), /REQUEST-EVIDENCE: deadbeef/);
+  const completed = await completeRequest({ project: paths.core, id, result: "Hecho", evidence: [".Nilo/config.json"] });
+  assert.deepEqual(completed.request.evidence, [{ kind: "path", ref: ".Nilo/config.json" }]);
 });

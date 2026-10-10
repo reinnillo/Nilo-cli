@@ -2,7 +2,8 @@ import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import { REQUEST_ID, assertString, readJson, sha256, writeTextAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { git } from "#core/git";
 import { withLock } from "#core/lock";
 import { normalizeUntrustedText } from "#core/untrusted-text";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -12,6 +13,7 @@ import { assertUnchanged, recordStoreWrite } from "#work/store-journal";
 import { listClaims } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { isClosed } from "#work/unit-states";
+import { dependencyResolver } from "#work/dependency-graph";
 
 /**
  * Peticiones entre servicios de un ecosistema (P1, 10.1.0).
@@ -244,3 +246,133 @@ export async function listRequests({ project = ".", status = null } = {}) {
 }
 
 
+
+/**
+ * El ciclo de vida (P2, 10.1.0). Aceptar, rechazar y completar son del servicio
+ * que atiende la petición, su orchestrator; cancelar, de quien la envió. Quién
+ * actúa lo dice dónde se ejecuta el comando: la petición está en el inbox del
+ * destino y en el outbox del emisor, y un tercero no la tiene en ninguno.
+ */
+const TRANSITIONS = Object.freeze({
+  accept: { side: "inbound", from: ["SENT", "ACCEPTED"], to: "ACCEPTED" },
+  reject: { side: "inbound", from: ["SENT", "ACCEPTED"], to: "REJECTED" },
+  complete: { side: "inbound", from: ["ACCEPTED"], to: "COMPLETED" },
+  cancel: { side: "outbound", from: ["SENT", "ACCEPTED"], to: "CANCELLED" },
+});
+
+const sideName = (side) => (side === "inbound" ? "el servicio que la atiende" : "el servicio que la envió");
+
+/**
+ * Aplica una transición a la petición, bajo el lock del buzón que la guarda y
+ * leyéndola otra vez dentro: dos comandos a la vez no se pisan. `change`
+ * valida lo propio del comando y devuelve los campos que cambian y lo que
+ * queda en la historia.
+ */
+async function transition({ project, id, command, agentId = null, now = new Date() }, change) {
+  const context = await requestContext(project);
+  const found = await findRequest(context, id);
+  const rule = TRANSITIONS[command];
+  if (found.side !== rule.side) {
+    throw new Error(`REQUEST-WRONG-SIDE: request:${command} lo hace ${sideName(rule.side)} (${rule.side === "inbound" ? found.request.to.service : found.request.from.service}); `
+      + `${context.self.id} es ${sideName(found.side)}`);
+  }
+  return withMailbox(found.root, async () => {
+    const current = await readStoreJson(found.root, inboxPath(id));
+    if (!rule.from.includes(current.status)) {
+      throw new Error(`REQUEST-STATE: ${id} está ${current.status}; request:${command} sólo se admite desde ${rule.from.join(" o ")}`);
+    }
+    const { fields = {}, detail = {} } = await change(current, context);
+    const at = now.toISOString();
+    const actor = { service: context.self.id, session_id: await latestSessionId(context.root), agent_id: agentId };
+    const next = { ...current, ...fields, status: rule.to, updated_at: at,
+      history: [...current.history, { event: command, status: rule.to, actor, at, ...detail }] };
+    await writeRequestFile(found.root, inboxPath(id), next, { event: `request:${command}`, actor: agentId });
+    return { id, ref: requestRef(next.to.service, id), status: next.status, units: next.units, request: next };
+  });
+}
+
+const reasonText = (reason, command) => {
+  if (typeof reason !== "string" || !reason.trim()) throw new Error(`REQUEST-INVALID: request:${command} exige --reason TEXT`);
+  return normalizeUntrustedText(reason, "--reason", { max: 2048 });
+};
+
+/**
+ * `request:accept --id REQ --units U,…`: el destino liga la petición a units
+ * suyas que su planner ya creó con su autoridad (10.0.0). Aceptar otra vez una
+ * aceptada sustituye la lista, cuando la replanificación añade o quita units.
+ */
+export async function acceptRequest({ project = ".", id, units = [], agentId = null, now } = {}) {
+  return transition({ project, id, command: "accept", agentId, now }, async (current, context) => {
+    const ids = [...new Set(units)];
+    if (!ids.length) throw new Error("REQUEST-INVALID: request:accept exige --units con las units que la atienden; créalas antes con work:add");
+    const resolveDependency = dependencyResolver(context.root);
+    const problems = [];
+    for (const unit of ids) {
+      const { status, never } = await resolveDependency(unit);
+      if (status === null) problems.push(`${unit} no existe en ${context.self.id}`);
+      else if (never) problems.push(`${unit} está ${status} y no se va a terminar`);
+    }
+    if (problems.length) throw new Error(`REQUEST-UNITS-INVALID: ${problems.join("; ")}`);
+    return { fields: { units: ids.sort() }, detail: { units: ids.sort(), previous_units: current.units } };
+  });
+}
+
+/** `request:reject --id REQ --reason TEXT`: el destino no la va a atender, y dice por qué. */
+export async function rejectRequest({ project = ".", id, reason, agentId = null, now } = {}) {
+  return transition({ project, id, command: "reject", agentId, now }, async () => {
+    const text = reasonText(reason, "reject");
+    return { fields: { reason: text }, detail: { reason: text } };
+  });
+}
+
+const COMMIT = /^[0-9a-f]{7,64}$/i;
+
+/** La evidencia de un resultado: commits que existen en el repo del destino o rutas suyas que existen. */
+async function verifiedEvidence(root, refs) {
+  const evidence = []; const problems = [];
+  for (const ref of [...new Set(refs)]) {
+    if (COMMIT.test(ref)) {
+      let found = null;
+      try { found = git(root, ["cat-file", "-e", `${ref}^{commit}`], { optional: true }); } catch (error) { problems.push(`${ref}: ${error.message}`); continue; }
+      if (found === null) problems.push(`${ref} no es un commit de este repositorio`);
+      else evidence.push({ kind: "commit", ref });
+      continue;
+    }
+    let relativePath;
+    try { relativePath = safeRelativePath(ref, "--evidence"); } catch (error) { problems.push(error.message); continue; }
+    if (await exists(underRoot(root, relativePath))) evidence.push({ kind: "path", ref: relativePath });
+    else problems.push(`${ref} no existe en el servicio`);
+  }
+  return { evidence, problems };
+}
+
+/**
+ * `request:complete --id REQ --result TEXT --evidence REF…`: el destino la da
+ * por atendida. Exige sus units en `DONE` —el resultado es lo que entregaron—
+ * y evidencia que el emisor pueda usar: commits y contratos.
+ */
+export async function completeRequest({ project = ".", id, result, evidence = [], agentId = null, now } = {}) {
+  return transition({ project, id, command: "complete", agentId, now }, async (current, context) => {
+    if (typeof result !== "string" || !result.trim()) throw new Error("REQUEST-INVALID: request:complete exige --result TEXT con lo que se entrega");
+    const resolveDependency = dependencyResolver(context.root);
+    const open = [];
+    for (const unit of current.units) {
+      const { status, satisfied } = await resolveDependency(unit);
+      if (!satisfied) open.push(`${unit} (${status ?? "inexistente"})`);
+    }
+    if (open.length) throw new Error(`REQUEST-UNITS-OPEN: ${id} se completa con sus units en DONE; faltan ${open.join(", ")}`);
+    if (!evidence.length) throw new Error("REQUEST-INVALID: request:complete exige al menos una --evidence (un commit o una ruta del servicio, p. ej. un contrato)");
+    const checked = await verifiedEvidence(context.root, evidence);
+    if (checked.problems.length) throw new Error(`REQUEST-EVIDENCE: ${checked.problems.join("; ")}`);
+    const text = normalizeUntrustedText(result, "--result");
+    return { fields: { result: text, evidence: checked.evidence }, detail: { evidence: checked.evidence.length } };
+  });
+}
+
+/** `request:cancel --id REQ --reason TEXT`: el emisor ya no la necesita, mientras no esté completada. */
+export async function cancelRequest({ project = ".", id, reason, agentId = null, now } = {}) {
+  return transition({ project, id, command: "cancel", agentId, now }, async () => {
+    const text = reasonText(reason, "cancel");
+    return { fields: { reason: text }, detail: { reason: text } };
+  });
+}
