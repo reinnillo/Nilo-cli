@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
-import { addWorkItem } from "#work/work-items";
+import { addWorkItem, updateWorkItem } from "#work/work-items";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import * as consumerStatusModule from "#ui/consumer-status";
-import { setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
-import { addAuthorizedWorkItem, writeAuthorizedWorkPlan } from "./support/planning.mjs";
+import { archiveDoneWork, setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
+import { addAuthorizedWorkItem, removeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 const execFile = promisify(execFileCallback);
 
@@ -40,6 +40,25 @@ async function treeBytes(root, relative = ".Nilo/work") {
   }
   return values;
 }
+
+// Una initiative con una unit en el historial y otra viva tiene dos árboles y es
+// una sola: la proyección los unía como dos initiatives con el mismo id y se
+// declaraba inválida. Retirar una unit (10.0.0) lo produce en cada initiative viva.
+test("una initiative con units archivadas y vivas es una sola; la retirada no está en el plan", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  await updateWorkItem(data.root, "UNIT-ALPHA", { status: "DONE" });
+  await archiveDoneWork({ project: data.root });
+  const partial = await buildConsumerStatus(data.root);
+  assert.deepEqual(partial.initiatives.map((entry) => entry.id), ["init-status"]);
+  assert.deepEqual(partial.initiatives[0].phases[0].units.map((unit) => [unit.id, unit.status]), [["UNIT-ALPHA", "DONE"], ["UNIT-BRAVO", "READY"]]);
+  assert.equal(partial.summary.units_done, 1);
+
+  await removeAuthorizedUnit({ project: data.root, id: "UNIT-BRAVO", reason: "La replanificación deja la unit sin sentido" });
+  const removed = await buildConsumerStatus(data.root);
+  assert.deepEqual(removed.initiatives[0].phases[0].units.map((unit) => unit.id), ["UNIT-ALPHA"]);
+  assert.deepEqual(removed.summary.completion, { numerator: 1, denominator: 1 }, "la retirada no cuenta como pendiente");
+  assert.ok(!Object.hasOwn(removed.summary.by_status, "REMOVED"), "el schema publicado del estado no cambia");
+});
 
 test("estado consumidor deriva progreso, fase y dependencias sin texto ni rutas", async (t) => {
   const data = await fixture(); t.after(data.cleanup);

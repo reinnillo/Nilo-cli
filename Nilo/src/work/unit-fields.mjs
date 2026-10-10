@@ -51,6 +51,7 @@ export const UNIT_FIELDS = Object.freeze({
   risk_corrections: field("runtime"),
   contract_amendments: field("runtime"),
   changes: field("runtime"),
+  removal: field("runtime"),
   human_gate: field("legacy"),
   awaiting_owner: field("legacy"),
   owner_decisions: field("legacy"),

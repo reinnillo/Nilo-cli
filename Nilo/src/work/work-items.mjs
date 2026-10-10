@@ -76,6 +76,7 @@ export const reviewDefinition = (item) => addOversizeSignals(reviewUnitDefinitio
 const ID = UPPER_ID;
 const RISKS = new Set(["docs", "low", "medium", "high", "critical", "l5"]);
 const STATUSES = new Set(UNIT_STATUSES);
+const REMOVAL_KEYS = Object.freeze(["reason", "agent_id", "delegation_id", "removed_at", "status_when_removed", "run", "working_tree_changes"]);
 /**
  * Qué entrega la unit: código ejecutable o juicio escrito.
  *
@@ -226,6 +227,16 @@ export function validateWorkItem(value) {
     for (const key of keys) assertString(creator[key], `work-item.created_by.${key}`);
     const extra = Object.keys(creator).filter((key) => !keys.includes(key));
     if (extra.length) throw new Error(`work-item.created_by no admite ${extra.join(", ")}`);
+  }
+  // La constancia de work:remove (10.0.0): la lleva la unit retirada, y sólo ella.
+  if ((item.status === "REMOVED") !== (item.removal !== undefined)) {
+    throw new Error(item.removal === undefined ? "work-item REMOVED requiere removal" : "work-item.removal sólo se admite en una unit REMOVED");
+  }
+  if (item.removal !== undefined) {
+    const removal = assertObject(item.removal, "work-item.removal");
+    for (const key of ["reason", "agent_id", "delegation_id", "removed_at", "status_when_removed"]) assertString(removal[key], `work-item.removal.${key}`);
+    const extra = Object.keys(removal).filter((key) => !REMOVAL_KEYS.includes(key));
+    if (extra.length) throw new Error(`work-item.removal no admite ${extra.join(", ")}`);
   }
   if (item.deliverable !== undefined && item.deliverable !== null && !DELIVERABLES.has(item.deliverable)) {
     throw new Error(`work-item.deliverable desconocido: ${item.deliverable}`);

@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { listWorkItems, updateWorkItem } from "#work/work-items";
-import { assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree } from "#work/unit-storage";
+import { assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree, writeUnit } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, singleUnitBlockError,
   blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
@@ -413,21 +413,61 @@ export async function archiveDoneWork({ project = "." } = {}) {
       }
       const activeIds = new Set(local.filter((entry) => isOpenStatus(entry.item.status)).map((entry) => entry.item.id));
       if (activeIds.size) await writeTree(root, treePath, normalizeTreeStatus(filteredTree(tree, activeIds), new Map(local.filter((entry) => activeIds.has(entry.item.id)).map((entry) => [entry.item.id, entry.item]))), { event: "work-archive" });
-      else {
-        // El Human-Gate es la prueba de lo que decidió el propietario: sale de
-        // queue/ con la initiative y se conserva en el historial.
-        await archiveHumanGate(source, archiveRoot);
-        await removeQueueInitiative(root, initiativeId, { event: "work-archive", mustExist: true });
-      }
+      else await closeQueueInitiative(root, initiativeId, { event: "work-archive" });
       actions.push({ initiative_id: initiativeId, archived: [...doneIds].sort(), queue_removed: activeIds.size === 0 });
     } catch (error) { pending.push({ initiative_id: initiativeId, error: error.message }); }
   }
-  if (actions.length) {
-    const directories = await queueDirectories(paths);
-    await writeManagedJson(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: directories });
-    await generateWorkIndex(root);
-  }
+  if (actions.length) await synchronizeQueue(root);
   return { archived: actions, pending, ok: pending.length === 0 };
+}
+
+/**
+ * Saca de `queue/` una initiative que se queda sin units vivas. El Human-Gate
+ * es la prueba de lo que decidió el propietario: sale con ella y se conserva en
+ * el historial.
+ */
+async function closeQueueInitiative(root, initiativeId, { event }) {
+  const paths = harnessPaths(root);
+  await archiveHumanGate(join(paths.queue, initiativeId), join(paths.work, "history", initiativeId));
+  await removeQueueInitiative(root, initiativeId, { event, mustExist: true });
+}
+
+/** El manifiesto lista las initiatives que quedan en `queue/`, y el índice se regenera con lo que se archivó. */
+async function synchronizeQueue(root) {
+  const paths = harnessPaths(root);
+  await writeManagedJson(paths.workPlan, { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: await queueDirectories(paths) });
+  await generateWorkIndex(root);
+}
+
+/**
+ * Lleva al historial una unit retirada (`work:remove`, 10.0.0) con su estado
+ * `REMOVED` ya escrito en `item`. No pasa por el árbol archivado, que guarda lo
+ * que se hizo: la unit salió del plan. Pero el árbol archivado sí guarda las
+ * secuencias del vivo, porque su número no se reutiliza aunque la initiative
+ * salga de `queue/`, y existe siempre que exista su historial.
+ *
+ * `left` es el árbol vivo sin la unit, ya validado, o null si la unit no estaba
+ * en ninguno. Un árbol sin fases es una initiative sin units: sale de `queue/`.
+ */
+export async function archiveRemovedUnit(root, { location, item, tree, left }) {
+  const paths = harnessPaths(root); const initiativeId = location.initiative_id; const event = "work-remove";
+  const archiveRoot = join(paths.work, "history", initiativeId); const destination = join(archiveRoot, "units", location.file);
+  if (await exists(destination)) throw new Error(`WORK-ARCHIVE-COLLISION: ${item.id} (${destination})`);
+  const archivePath = join(archiveRoot, "initiative.json");
+  const existing = (await exists(archivePath)) ? JSON.parse(await readFile(archivePath, "utf8")) : null;
+  const numbered = tree ?? { id: initiativeId, title: `Iniciativa ${initiativeId}` };
+  await mkdir(join(archiveRoot, "units"), { recursive: true });
+  await writeTree(root, archivePath, mergeArchivedTree(existing, { ...numbered, sequences: mergedSequences(numbered), phases: [] }), { event });
+  await writeUnit(root, destination, item, { event });
+  await removeUnitFile(root, location.path, { event });
+  const queueRemoved = Boolean(left) && !left.phases.length;
+  if (queueRemoved) await closeQueueInitiative(root, initiativeId, { event });
+  else if (left) {
+    const remaining = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId).map((entry) => [entry.item.id, entry.item]));
+    await writeTree(root, join(paths.queue, initiativeId, "initiative.json"), normalizeTreeStatus(left, remaining), { event });
+  }
+  await synchronizeQueue(root);
+  return { archived: relative(paths.work, destination).replaceAll("\\", "/"), queue_removed: queueRemoved };
 }
 
 const MANIFEST_VERSIONS = new Set(["2.0.0", "3.0.0"]);

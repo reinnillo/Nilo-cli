@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { readWorkPlan } from "#work/work-plan";
 import { listWorkItems } from "#work/work-items";
 import { archivedUnitLocations } from "#work/unit-storage";
-import { CURRENT_PRIORITY, isCompleted, TREE_STATUSES, UNIT_STATUSES } from "#work/unit-states";
+import { CURRENT_PRIORITY, isCompleted, isPlanned, PLANNED_STATUSES, TREE_STATUSES } from "#work/unit-states";
 
 const CONSUMER_STATUS_SCHEMA_VERSION = "2.0.0";
 
@@ -20,7 +20,7 @@ const CONSUMER_STATUS_MESSAGES = Object.freeze({
 });
 
 function ordered(values, compare = (left, right) => String(left).localeCompare(String(right))) { return [...values].sort(compare); }
-function statusCounts(items) { return Object.fromEntries(UNIT_STATUSES.map((status) => [status, items.filter((item) => item.status === status).length])); }
+function statusCounts(items) { return Object.fromEntries(PLANNED_STATUSES.map((status) => [status, items.filter((item) => item.status === status).length])); }
 function publicUnit(item) { return { id: item.id, status: item.status, depends_on: ordered(item.depends_on ?? []) }; }
 function invalid() { throw new ConsumerStatusError("STATUS_SOURCE_INVALID"); }
 function inconsistent() { throw new ConsumerStatusError("STATUS_SOURCE_INCONSISTENT"); }
@@ -35,6 +35,25 @@ async function archivedInitiatives(root) {
     catch { invalid(); }
   }
   return result;
+}
+
+/**
+ * Una initiative con units vivas y archivadas (una terminó o se retiró y sus
+ * hermanas siguen) tiene dos árboles, el de `queue/` y el del historial, y es una
+ * sola initiative: sus fases se unen por id, y el estado lo da el árbol vivo.
+ */
+function mergedPlans(live, archived) {
+  const byId = new Map();
+  for (const initiative of [...live, ...archived]) {
+    const known = byId.get(initiative.id);
+    if (!known) { byId.set(initiative.id, { ...initiative, phases: [...initiative.phases] }); continue; }
+    for (const phase of initiative.phases) {
+      const index = known.phases.findIndex((entry) => entry.id === phase.id);
+      if (index < 0) known.phases.push(phase);
+      else known.phases[index] = { ...known.phases[index], blocks: [...known.phases[index].blocks, ...phase.blocks] };
+    }
+  }
+  return [...byId.values()];
 }
 
 function deriveInitiatives(plan, unitById) {
@@ -65,12 +84,13 @@ export async function buildConsumerStatus(project = ".") {
   let config; let plan; let rawItems; let archived; let archivedPlans;
   try { [config, plan, rawItems, archived, archivedPlans] = await Promise.all([readHarnessConfig(root), readWorkPlan(root), listWorkItems(root), archivedUnitLocations(root), archivedInitiatives(root)]); }
   catch (error) { if (error instanceof ConsumerStatusError) throw error; invalid(); }
-  const allItems = [...rawItems, ...[...archived.values()].map((location) => location.item)];
+  // Una unit retirada (work:remove) salió del árbol: no es parte del plan que se proyecta.
+  const allItems = [...rawItems, ...[...archived.values()].map((location) => location.item)].filter((item) => isPlanned(item.status));
   const units = ordered(allItems.map(publicUnit), (left, right) => left.id.localeCompare(right.id));
   if (new Set(units.map((unit) => unit.id)).size !== units.length) inconsistent();
-  if (units.some((unit) => !UNIT_STATUSES.includes(unit.status))) invalid();
+  if (units.some((unit) => !PLANNED_STATUSES.includes(unit.status))) invalid();
   const unitById = new Map(allItems.map((item) => [item.id, item]));
-  const initiatives = deriveInitiatives({ initiatives: [...plan.initiatives, ...archivedPlans] }, unitById);
+  const initiatives = deriveInitiatives({ initiatives: mergedPlans(plan.initiatives, archivedPlans) }, unitById);
   const planned = new Set(initiatives.flatMap((initiative) => initiative.phases.flatMap((phase) => phase.units.map((unit) => unit.id))));
   for (const id of unitById.keys()) if (!planned.has(id)) inconsistent();
   const dependencies = ordered(units.flatMap((unit) => unit.depends_on.map((to) => {
@@ -95,18 +115,18 @@ function validateConsumerStatus(value) {
   const id = (entry) => typeof entry === "string" && UNIT_REF.test(entry);
   const phaseId = (entry) => typeof entry === "string" && NODE_SEQ_ID.test(entry) && entry.startsWith("P-");
   const initiativeId = (entry) => typeof entry === "string" && INITIATIVE_ID.test(entry);
-  const unit = (entry) => { object(entry, ["id", "status", "depends_on"]); if (!id(entry.id) || !UNIT_STATUSES.includes(entry.status) || !Array.isArray(entry.depends_on) || !entry.depends_on.every(id) || !sortedIds(entry.depends_on.map((value) => ({ id: value })))) bad(); };
+  const unit = (entry) => { object(entry, ["id", "status", "depends_on"]); if (!id(entry.id) || !PLANNED_STATUSES.includes(entry.status) || !Array.isArray(entry.depends_on) || !entry.depends_on.every(id) || !sortedIds(entry.depends_on.map((value) => ({ id: value })))) bad(); };
   const phase = (entry) => { object(entry, ["id", "status", "units"]); if (!phaseId(entry.id) || !TREE_STATUSES.includes(entry.status) || !Array.isArray(entry.units) || !sortedIds(entry.units)) bad(); entry.units.forEach(unit); };
   const initiative = (entry) => { object(entry, ["id", "status", "phases"]); if (!initiativeId(entry.id) || !TREE_STATUSES.includes(entry.status) || !Array.isArray(entry.phases) || !sortedIds(entry.phases)) bad(); entry.phases.forEach(phase); };
   object(value, ["$schema", "schema_version", "generated_at", "project", "current", "summary", "initiatives", "dependencies"]);
   if (value.$schema !== "./schema/consumer-status.schema.json" || value.schema_version !== CONSUMER_STATUS_SCHEMA_VERSION || typeof value.generated_at !== "string" || Number.isNaN(Date.parse(value.generated_at))) bad();
   object(value.project, ["name", "adoption_mode"]); if (typeof value.project.name !== "string" || typeof value.project.adoption_mode !== "string") bad();
   object(value.current, ["work_item_id", "status"]); if (!(value.current.work_item_id === null || id(value.current.work_item_id)) || ![...CURRENT_PRIORITY, "IDLE"].includes(value.current.status) || (value.current.status === "IDLE") !== (value.current.work_item_id === null)) bad();
-  object(value.summary, ["units_total", "units_done", "units_remaining", "completion", "by_status", "blocked_units"]); object(value.summary.completion, ["numerator", "denominator"]); object(value.summary.by_status, UNIT_STATUSES);
+  object(value.summary, ["units_total", "units_done", "units_remaining", "completion", "by_status", "blocked_units"]); object(value.summary.completion, ["numerator", "denominator"]); object(value.summary.by_status, PLANNED_STATUSES);
   if (![value.summary.units_total, value.summary.units_done, value.summary.units_remaining, value.summary.completion.numerator, value.summary.completion.denominator, value.summary.blocked_units, ...Object.values(value.summary.by_status)].every((entry) => Number.isInteger(entry) && entry >= 0)) bad();
   if (!Array.isArray(value.initiatives) || !Array.isArray(value.dependencies) || !sortedIds(value.initiatives)) bad(); value.initiatives.forEach(initiative);
   const units = value.initiatives.flatMap((entry) => entry.phases.flatMap((phaseEntry) => phaseEntry.units));
-  if (new Set(units.map((entry) => entry.id)).size !== units.length || value.summary.units_total !== units.length || value.summary.units_done !== units.filter((entry) => isCompleted(entry.status)).length || value.summary.units_remaining !== units.length - value.summary.units_done || value.summary.completion.numerator !== value.summary.units_done || value.summary.completion.denominator !== units.length || value.summary.blocked_units !== units.filter((entry) => entry.status === "BLOCKED").length || UNIT_STATUSES.some((status) => value.summary.by_status[status] !== units.filter((entry) => entry.status === status).length)) bad();
+  if (new Set(units.map((entry) => entry.id)).size !== units.length || value.summary.units_total !== units.length || value.summary.units_done !== units.filter((entry) => isCompleted(entry.status)).length || value.summary.units_remaining !== units.length - value.summary.units_done || value.summary.completion.numerator !== value.summary.units_done || value.summary.completion.denominator !== units.length || value.summary.blocked_units !== units.filter((entry) => entry.status === "BLOCKED").length || PLANNED_STATUSES.some((status) => value.summary.by_status[status] !== units.filter((entry) => entry.status === status).length)) bad();
   const unitIds = new Set(units.map((entry) => entry.id));
   if (units.some((entry) => entry.depends_on.some((dependency) => !unitIds.has(dependency)))) bad();
   const expectedCurrent = ordered(units.filter((entry) => CURRENT_PRIORITY.includes(entry.status)), (left, right) => CURRENT_PRIORITY.indexOf(left.status) - CURRENT_PRIORITY.indexOf(right.status) || left.id.localeCompare(right.id))[0] ?? null;

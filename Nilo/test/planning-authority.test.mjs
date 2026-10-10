@@ -9,6 +9,7 @@ import { completeDelegation } from "#agents/delegation-store";
 import { claimPlanningContext } from "#work/claims";
 import { addWorkItem, updateWorkItem } from "#work/work-items";
 import { updateWorkUnit } from "#work/work-update";
+import { removeWorkUnit } from "#work/work-remove";
 import { writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 
@@ -123,6 +124,7 @@ test("una escritura de planificación sólo toca la initiative que cubre el clai
       reason: "Cambio de objetivo desde otra initiative", ...who }),
     "work:update placement": (who) => updateWorkUnit({ project: data.root, id: foreign.id, spec: { placement: { initiative: "init-b", phase: "P-000", block: "B-000" } },
       reason: "Reubicar la unit desde otra initiative", ...who }),
+    "work:remove": (who) => removeWorkUnit({ project: data.root, id: foreign.id, reason: "Retirar la unit desde otra initiative", ...who }),
     "work:add": (who) => addWorkItem(unit(data, { initiativeId: "init-b", phase: "P-000", block: "B-000", phaseTitle: undefined, phaseKind: undefined,
       phaseDeliverable: undefined, phaseExitCriteria: undefined, blockTitle: undefined, blockScope: undefined, ...who })),
     "work:plan:write (cambia init-b)": async (who) => writeWorkPlan({ project: data.root, ...who, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [bare(await treeOf(data.root, "init-a")),

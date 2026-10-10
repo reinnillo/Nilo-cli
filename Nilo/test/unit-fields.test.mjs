@@ -34,6 +34,6 @@ test("las reglas que leen work:update y el árbol salen del catálogo", () => {
 test("sólo los campos runtime se escriben sin autoridad de planificación; un campo desconocido la exige", () => {
   for (const name of properties) assert.equal(needsPlanningAuthority(name), fieldClass(name) !== "runtime", name);
   assert.deepEqual(properties.filter((name) => !needsPlanningAuthority(name)).sort(),
-    ["changes", "contract_amendments", "decisions", "relations", "risk_corrections", "status", "updated_at"]);
+    ["changes", "contract_amendments", "decisions", "relations", "removal", "risk_corrections", "status", "updated_at"]);
   assert.equal(needsPlanningAuthority("not_a_field"), true);
 });

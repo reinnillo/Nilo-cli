@@ -6,8 +6,12 @@ import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT } from "#agents/roles";
  * cambiar un estado o quién lo toma se hace en un solo sitio.
  */
 
-/** Todos los estados de una unit, en el orden en que se informan. */
-export const UNIT_STATUSES = Object.freeze(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE"]);
+/**
+ * Todos los estados de una unit, en el orden en que se informan. `REMOVED`
+ * (10.0.0) es la unit que el planner retiró sin trabajo entregado
+ * (`work:remove`): cerrada, fuera del árbol y conservada en el histórico.
+ */
+export const UNIT_STATUSES = Object.freeze(["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE", "REMOVED"]);
 
 /** Estados con trabajo en curso: alguien reclamó la unit y aún no se cerró ni se bloqueó. */
 export const ACTIVE_STATUSES = Object.freeze(["IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST"]);
@@ -47,12 +51,13 @@ export const CANDIDATE_ROLES = new Set([...PRODUCERS,
   ...RETIRED_ROLE_IDS.filter((role) => PRODUCERS.has(RETIRED_ROLE_REPLACEMENT[role]))]);
 
 /**
- * Tres preguntas distintas sobre el final de una unit. Hoy las tres responden
- * lo mismo; quien decide algo pregunta por lo que significa, no por `"DONE"`.
+ * Tres preguntas distintas sobre el final de una unit; quien decide algo
+ * pregunta por lo que significa, no por `"DONE"`. Una unit retirada está
+ * cerrada, pero ni satisface a quien depende de ella ni terminó su trabajo.
  */
 
 /** La unit está cerrada: nadie la reclama ni la cambia, y se archiva. */
-export const isClosed = (status) => status === "DONE";
+export const isClosed = (status) => status === "DONE" || status === "REMOVED";
 
 /** La unit cuenta como cumplida para quien depende de ella. */
 export const satisfiesDependency = (status) => status === "DONE";
@@ -61,6 +66,12 @@ export const satisfiesDependency = (status) => status === "DONE";
 export const isCompleted = (status) => status === "DONE";
 
 export const isOpenStatus = (status) => !isClosed(status);
+
+/** La unit sigue en el plan: todas salvo la retirada, que salió del árbol. */
+export const isPlanned = (status) => status !== "REMOVED";
+
+/** Los estados de una unit del plan, los que informa la proyección del plan (`consumer-status`). */
+export const PLANNED_STATUSES = Object.freeze(UNIT_STATUSES.filter(isPlanned));
 export const isActiveStatus = (status) => ACTIVE_STATUSES.includes(status);
 
 /** Estado del nodo del árbol (fase, bloque, unit) que corresponde al de la unit. */

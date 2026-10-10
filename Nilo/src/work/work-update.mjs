@@ -7,7 +7,7 @@ import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placem
   validatePathScope, validateWorkItem, withDerivedProfile, workAddSpecError } from "#work/work-items";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
-import { endRunForAmendment, readCodeRun } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT, endRunByPlanner, readCodeRun } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
 import { DELIVERED_STATUSES, isClosed, isCompleted, satisfiesDependency } from "#work/unit-states";
@@ -40,7 +40,8 @@ const MAY_HOLD_CLAIM = new Set(["orchestrator", "planner"]);
 /** Por qué el planner no cambia un campo que no es suyo, con la vía que sí lo cambia. */
 const NOT_THE_PLANNERS = Object.freeze({
   kind: "cambiar el kind cambia el contrato entero y la fase que admite la unit: crea la unit con el kind nuevo (nilo work:add --from FILE)",
-  status: "lo mueven el run, los claims y la historia de la unit, no el planner",
+  status: "lo mueven el run, los claims y la historia de la unit, no el planner; para retirarla: nilo work:remove --id ID --reason TEXT",
+  removal: "lo escribe nilo work:remove al retirar la unit",
   relations: "las escriben los hallazgos (nilo finding:*)",
   decisions: "las registra el rol que decide (nilo decision:record)",
 });
@@ -304,8 +305,8 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     // El run abierto audita el contrato con que se abrió: se cierra antes de escribir el nuevo.
     const contract = fields.some((name) => fieldClass(name) === "contract");
     if (contract && run && !TERMINAL_RUN_STATES.has(run.state)) {
-      await endRunForAmendment({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
-        contractSha256: change.to_sha256 });
+      await endRunByPlanner({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
+        event: CONTRACT_AMEND_EVENT, contractSha256: change.to_sha256 });
     }
     // Se relee: cerrar el run mueve el estado de la unit.
     const current = (await getWorkItem(root, id)).item;

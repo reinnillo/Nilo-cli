@@ -13,6 +13,7 @@ import { CODE_RUN_STATES, openDebuggingTask, readCodeRun, recordDebuggerRound, s
 import { unitStatusForRunState } from "#execution/code-run-status";
 import { sendFeedback } from "#runtime/harness-feedback";
 import { ROLE_IDS } from "#agents/roles";
+import { isOpenStatus } from "#work/unit-states";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { ACTORS, DIAGNOSIS, DISCOVERY_L5, RETEST_L5, UNIT, auditar, claimHeredado, claimVivo, delegar, ejecutar, entregar,
   agotarRondas, parsear, proyecto, reclamar, soltar, vencer } from "./support/code-cycle.mjs";
@@ -68,7 +69,7 @@ async function roleIsAdmitted(root, id, role) {
 
 test("todo estado de una unit abierta admite al menos un rol que lo continúe", async (t) => {
   const data = await fixture("estados-unit"); t.after(data.cleanup);
-  const abiertos = workItemConstants.statuses.filter((status) => status !== "DONE");
+  const abiertos = workItemConstants.statuses.filter(isOpenStatus);
   assert.ok(abiertos.length >= 5, "la lista de estados salió vacía o incompleta");
 
   for (const status of abiertos) {

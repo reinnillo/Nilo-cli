@@ -4,6 +4,7 @@ import { addWorkItem, getWorkItem, reviewNewWorkItem, updateWorkItem } from "#wo
 import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
 import { locateUnitInTree } from "#work/unit-placement";
 import { updateWorkUnit } from "#work/work-update";
+import { removeWorkUnit } from "#work/work-remove";
 import { AUTHORIZE, answerQuestions, declareQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { recordRoleDecision } from "#work/role-decision";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -344,4 +345,10 @@ export async function updateAuthorizedWorkItem(project, id, update) {
 export async function updateAuthorizedUnit(input) {
   const context = input.planningContext ?? (await getWorkItem(input.project, input.id)).initiative_id;
   return withAuthority(input.project, context, (identity) => updateWorkUnit({ ...input, ...identity, planningContext: context }));
+}
+
+/** `work:remove` con la autoridad de planner de la initiative de la unit. */
+export async function removeAuthorizedUnit(input) {
+  const context = input.planningContext ?? (await getWorkItem(input.project, input.id)).initiative_id;
+  return withAuthority(input.project, context, (identity) => removeWorkUnit({ ...input, ...identity, planningContext: context }));
 }

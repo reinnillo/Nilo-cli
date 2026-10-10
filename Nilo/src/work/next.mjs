@@ -722,7 +722,7 @@ async function launchPayload(root, { agents, ...context }) {
  * resuelve `delegatedClaim`.
  */
 /** Comandos del planner: su claim es el de planificación, que `plannerRoute` ya escribe, no el de la unit. */
-const PLANNING_COMMANDS = new Set(["work:add", "work:update"]);
+const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove"]);
 
 function withKnownValues(step, claim, agents, unitId) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;

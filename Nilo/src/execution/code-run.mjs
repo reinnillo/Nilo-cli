@@ -107,12 +107,15 @@ const EVENT_TARGET = Object.freeze({
 export const ESCALATE_PLANNER_EVENT = "escalate-planner";
 
 /**
- * Otra salida fuera de LEGAL_TRANSITIONS, por la misma razón: el run congela el
- * contrato de la unit al abrirse, y una enmienda (#70) deja ese contrato sin
- * vigencia. Sólo la emite `endRunForAmendment`, y ningún otro evento gana con
- * ella una salida a FAILED desde un estado abierto.
+ * Las otras salidas fuera de LEGAL_TRANSITIONS, por la misma razón: el run
+ * congela el contrato de la unit al abrirse, y el planner lo deja sin vigencia
+ * al enmendarlo (#70) o al retirar la unit (`work:remove`, 10.0.0). Sólo las
+ * emite `endRunByPlanner`, y ningún otro evento gana con ellas una salida a
+ * FAILED desde un estado abierto.
  */
 export const CONTRACT_AMEND_EVENT = "contract-amend";
+export const UNIT_REMOVE_EVENT = "unit-remove";
+const PLANNER_END_EVENTS = new Set([CONTRACT_AMEND_EVENT, UNIT_REMOVE_EVENT]);
 
 const MAX_OUTPUT = 65_536;
 const MAX_READ_FILES = 500;
@@ -1809,16 +1812,18 @@ function assertScopeAuthorization(authorization) {
  * éste (#65). `runId` es el run que vio quien enmienda: si otro lo cambió
  * entretanto, no se cierra uno que no se evaluó.
  */
-export async function endRunForAmendment({ project = ".", id, runId, actor, reason, contractSha256 } = {}) {
+/** El planner termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. */
+export async function endRunByPlanner({ project = ".", id, runId, actor, reason, event, contractSha256 = null } = {}) {
+  if (!PLANNER_END_EVENTS.has(event)) throw new Error(`CODE-RUN-EVENT-INVALID: el planner no termina un run con ${event}`);
   const document = await mutateRun(project, id, async ({ document, log }) => {
     if (document.run_id !== runId) throw new Error(`CODE-RUN-CHANGED: el run de ${id} ya no es ${runId}`);
     if (TERMINAL_STATES.includes(document.state)) throw new Error(`CODE-RUN-STATE-INVALID: el run de ${id} ya terminó en ${document.state}`);
     const at = new Date().toISOString();
-    document.transitions.push({ from: document.state, to: "FAILED", event: CONTRACT_AMEND_EVENT, actor, reason,
-      contract_sha256: contractSha256, nilo_version: VERSION, at });
+    document.transitions.push({ from: document.state, to: "FAILED", event, actor, reason,
+      ...(contractSha256 ? { contract_sha256: contractSha256 } : {}), nilo_version: VERSION, at });
     document.state = "FAILED";
     document.updated_at = at;
-    log({ event: CONTRACT_AMEND_EVENT, agent: "planner", agentId: actor, result: "FAILED" });
+    log({ event, agent: "planner", agentId: actor, result: "FAILED" });
     return document;
   });
   await synchronizeUnitToRun(await resolveProject(project), document);

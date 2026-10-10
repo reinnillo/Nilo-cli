@@ -6,6 +6,7 @@ import { showWorkItem } from "#work/work-show";
 import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { updateWorkUnit } from "#work/work-update";
+import { removeWorkUnit } from "#work/work-remove";
 import { agentMode, projectForAgent } from "#cli/agent-output";
 import { buildRunTrace } from "#execution/routing-trace";
 import { roleBrief } from "#agents/briefs";
@@ -236,6 +237,13 @@ Uso:
     Identidad (id, kind, created_*) y lo que escribe Nilo (status, relations, decisions, changes) se rechazan con
     WORK-UPDATE-FIELD. Cada cambio deja una entrada en changes[]: campos, valores anteriores, razón, agente y run. Si
     cambia el contrato con el run abierto, lo cierra FAILED (contract-amend): audita el contrato anterior. Después: nilo code:run:start.
+  nilo work:remove --id ID --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID [--planning-context CONTEXT] [--project PATH]
+    Retira una unit sin trabajo entregado (READY, BLOCKED o IN_PROGRESS) con la autoridad de planner de su initiative.
+    Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
+    conserva en .Nilo/work/history con su run, hallazgos e historia; su número no se reutiliza. Un run abierto se cierra
+    FAILED (unit-remove) y la reserva se suelta; las rutas de la reserva con cambios sin commitear se listan y no se
+    revierten. Una unit entregada no se retira (WORK-REMOVE-DELIVERED): lo que sobre va en otra unit. Un claim vivo la
+    sostiene (WORK-REMOVE-REFERENCED, con cada referencia y su remedio).
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.
@@ -1358,6 +1366,14 @@ export async function runCli(args) {
     // Como en work:add --from, el code_unit puede venir como ruta a su JSON.
     if (typeof spec?.code_unit === "string") spec.code_unit = await readProjectJson(options.project, spec.code_unit, "code_unit");
     const result = await updateWorkUnit({ project: options.project, id: options.id, spec, reason: options.reason,
+      agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
+    await generateCurrent(options.project);
+    printJson(result);
+    return;
+  }
+
+  if (command === "work:remove") {
+    const result = await removeWorkUnit({ project: options.project, id: options.id, reason: options.reason,
       agentId: options.agentId, claimId: options.claimId, delegationId: options.delegationId, planningContext: options.planningContext });
     await generateCurrent(options.project);
     printJson(result);
