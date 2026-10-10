@@ -10,6 +10,7 @@ import { ownerDecisionBlock, ROLE_IDS, subagentGuardLine } from "#agents/roles";
 import { unitLocation } from "#work/unit-storage";
 import { resolveApprover } from "#governance/owner-profile";
 import { isClosed } from "#work/unit-states";
+import { ecosystemProjectRoots } from "#knowledge/ecosystem";
 
 const MODES = new Set(["standalone", "ecosystem"]);
 const FORBIDDEN_BASENAMES = new Set(["/", ".", "..", "home", "alexander", ".claude", "projects"]);
@@ -724,22 +725,10 @@ export async function auditProviderMemory({ sources = [] } = {}) {
 
 export async function reconcileKnowledge({ project = "." } = {}) {
   const discovery = await discoverKnowledge(project);
-  const roots = [];
-  if (discovery.config.mode === "standalone") roots.push(discovery.project);
-  else {
-    const queue = [resolve(discovery.config.ecosystem_root)];
-    while (queue.length) {
-      const directory = queue.shift();
-      const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-      if (await exists(join(directory, ".Nilo", "config.json"))) roots.push(directory);
-      for (const entry of entries) {
-        if (!entry.isDirectory() || entry.isSymbolicLink() || SURVEY_SKIP_DIRECTORIES.has(entry.name) || entry.name === ".Nilo") continue;
-        queue.push(join(directory, entry.name));
-      }
-    }
-  }
+  const roots = discovery.config.mode === "standalone" ? [discovery.project]
+    : await ecosystemProjectRoots(discovery.config.ecosystem_root, { nested: true });
   const projects = [];
-  for (const root of [...new Set(roots)].sort()) {
+  for (const root of roots) {
     const childDiscovery = await discoverKnowledge(root);
     projects.push(await detectKnowledgeConflicts(childDiscovery));
   }

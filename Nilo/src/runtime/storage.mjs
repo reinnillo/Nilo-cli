@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "#knowledge/knowledge";
+import { ecosystemProjectRoots } from "#knowledge/ecosystem";
 import { sha256, writeJsonAtomic } from "#core/json";
 import { writeManagedJson } from "#core/paths";
 import { applyUpgrade } from "#install/migrations";
@@ -331,26 +332,6 @@ async function processInboxRoot(paths, projectRoot, budget, signalId = null) {
   return result;
 }
 
-async function ecosystemProjects(ecosystemRoot, budget) {
-  const projects = [];
-  const queue = [resolve(ecosystemRoot)];
-  while (queue.length) {
-    if (!budget.take("directories")) break;
-    const directory = queue.shift();
-    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-    if (await exists(join(directory, ".Nilo", "config.json"))) {
-      if (!budget.take("projects")) break;
-      projects.push(directory);
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.isSymbolicLink() || SKIP.has(entry.name)) continue;
-      queue.push(join(directory, entry.name));
-    }
-  }
-  return [...new Set(projects)].sort();
-}
-
 export async function processSignals({ project = ".", limits = {}, signalId = null } = {}) {
   if (signalId !== null && !/^SIG-[A-Za-z0-9-]+$/.test(signalId)) throw new Error("invalid signalId");
   const discovery = await discoverKnowledge(project);
@@ -358,7 +339,7 @@ export async function processSignals({ project = ".", limits = {}, signalId = nu
   const localPaths = storagePaths(discovery.project);
   const budget = runBudget(await readStorageConfig(localPaths), limits);
   const projectRoots = discovery.config.mode === "ecosystem" && !signalId
-    ? await ecosystemProjects(discovery.config.ecosystem_root, budget)
+    ? await ecosystemProjectRoots(discovery.config.ecosystem_root, { budget })
     : (budget.take("projects") ? [discovery.project] : []);
   const projects = [];
   for (const root of projectRoots) {
