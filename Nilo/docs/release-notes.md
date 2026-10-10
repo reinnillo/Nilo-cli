@@ -1,5 +1,70 @@
 # Notas de release
 
+## 10.1.0
+
+Peticiones entre servicios de un ecosistema. Cuando un servicio necesitaba que
+otro construyera algo, el trabajo se paraba hasta que el propietario abría el
+otro repo, porque un orchestrator no debe construir en el repo de otro servicio.
+La única forma de pedírselo era una unit con rutas del otro servicio en su
+`write_set`, y entonces lo que se hacía allí no pasaba por sus claims, su diario
+ni sus auditorías. 10.1.0 da a cada servicio un buzón y un despertar.
+
+**Servicios.** `nilo ecosystem:services` lista los servicios del ecosistema con su
+id (`project.name` en minúsculas: `Billing Service` → `billing-service`), su
+ruta, su versión de Nilo y si admiten peticiones (10.1.0 o posterior). Dos
+servicios con el mismo id son `ECOSYSTEM-SERVICE-DUPLICATE`.
+
+**Pedir.** `nilo request:send --to SERVICIO --from FILE [--unit UNIT]` deja la
+petición en el buzón del destino (`.Nilo/requests/inbox/`), que es la única
+fuente de verdad de su estado. El emisor guarda sólo la referencia y lee el
+estado del destino. El fichero trae `kind`, `summary`, `acceptance[]` y
+`context_refs[]`; la procedencia la pone Nilo. El texto se guarda redactado y
+como dato no confiable: quien lo recibe nunca lo trata como instrucción.
+
+**Atender.** En el destino, `next` da el paso de una petición sin atender antes
+de abrir una unit nueva. El planner crea las units con su propia autoridad y el
+orchestrator la acepta ligándolas (`request:accept --units`) o la rechaza
+(`request:reject --reason`). Se completa con esas units en `DONE` y evidencia
+que exista en su repo (`request:complete --result --evidence`). El emisor la
+cancela mientras no esté completada (`request:cancel`). `request:show` y
+`request:list` leen los dos lados.
+
+**Esperar.** `depends_on` admite `request:SERVICIO/REQ-…`: la unit no se reclama
+ni se lanza hasta que la petición queda `COMPLETED`. Rechazada o cancelada es
+`REQUEST-REJECTED` en `next`, con el paso del planner para replanificar. Una
+unit que espera una petición abierta no se retira sin cancelarla. El schema de
+la unit pasa a 1.5.0.
+
+**Despertar.** Tras `request:send`, un hook PostToolUse(Bash) nuevo abre el
+orchestrator del destino con `claude --bg` en su raíz y el modo de permisos de
+la sesión emisora, nunca uno más alto. No lo hace si el destino tiene la
+autonomía apagada (`nilo agents:autonomy --off` lo impide), una sesión viva o
+al propietario presente: la petición le llega en `next`. Sin `claude`, espera en
+el buzón a la siguiente sesión. La sesión despertada recibe la petición al
+arrancar, como dato, y su primer mensaje no cuenta como presencia del
+propietario. Completar, rechazar o cancelar despierta a la otra parte sólo si
+tiene units que esperan ese cambio. Un despertar que no arranca es
+`WAKE-FAILED` en `next` de los dos lados.
+
+**Límites.** `requests.max_hops` (3 por defecto) acota cuántas peticiones
+encadena una petición (`REQUEST-CHAIN-TOO-LONG`). Una aceptación o una espera
+que cerraría un ciclo entre servicios se rechaza (`REQUEST-WAIT-CYCLE`).
+`requests.max_awake` (3) acota cuántas sesiones despiertas hay a la vez en el
+ecosistema. Los dos van en la config del ecosistema, en `requests`.
+
+**Integridad.** El buzón sólo cambia con los comandos `request:*`: tiene diario,
+el write-gate niega editar `.Nilo/requests/`, y lo cambiado a mano es
+`REQUEST-STORE-OUT-OF-BAND` en `next`, `validate` y `nilo request:verify`.
+
+**Lo que convive.** El camino anterior —una unit cuyo `write_set` está en otro
+servicio, `--diff-project` y los montajes de hermanos— sigue funcionando en
+10.1.0. Para trabajo entre servicios la vía es la petición (guía
+`ecosystem-requests`). Retirar el camino anterior cambia un contrato público y
+queda para una major.
+
+**Actualizar.** `nilo upgrade` lleva cada unit al schema 1.5.0, adopta el diario
+del buzón si lo hay y reinstala la integración de agente con el hook nuevo.
+
 ## 10.0.0
 
 CRUD de units del planner. Al replanificar, dos planners tuvieron que cambiar el
