@@ -3,7 +3,8 @@ import { harnessPaths } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
 import { unitPosition } from "#work/unit-placement";
 import { liveReservations, reservationOverlaps } from "#work/reservations";
-import { isOpenStatus, satisfiesDependency } from "#work/unit-states";
+import { isOpenStatus } from "#work/unit-states";
+import { dependencyResolver } from "#work/dependency-graph";
 
 /**
  * El lote lanzable (L4, 9.0.0): las units que el orchestrator puede delegar a
@@ -36,7 +37,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
   const phase = placements.get(own[0].id)?.phase ?? null;
   if (!phase) return null;
 
-  const byId = new Map(items.map((item) => [item.id, item]));
+  const dependency = dependencyResolver(root, { units: items });
   const claimed = new Set(claims.filter((claim) => !claim.expired).map((claim) => claim.work_item_id));
   const reservations = await liveReservations(root);
   const units = [];
@@ -45,7 +46,8 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     const run = item.kind === "code" ? await readJson(unitFile(harnessPaths(root).codeRuns, item.id)).catch(() => null) : null;
     // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
     if (run && run.state !== "DEVELOPING") continue;
-    const open = (item.depends_on ?? []).filter((dependency) => !satisfiesDependency(byId.get(dependency)?.status));
+    const open = [];
+    for (const ref of item.depends_on ?? []) if (!(await dependency(ref)).satisfied) open.push(ref);
     if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open }); continue; }
     if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }
     if (singles.has(item.id)) { waiting.push({ unit: item.id, reason: "block-single", block: singles.get(item.id).block }); continue; }

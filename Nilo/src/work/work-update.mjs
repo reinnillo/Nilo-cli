@@ -10,13 +10,13 @@ import { unitFile } from "#work/unit-ref";
 import { CONTRACT_AMEND_EVENT, endRunByPlanner, readCodeRun } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
-import { DELIVERED_STATUSES, isClosed, isCompleted, satisfiesDependency } from "#work/unit-states";
+import { DELIVERED_STATUSES, isClosed, isCompleted } from "#work/unit-states";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
 import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
-import { detectCycles } from "#work/dependency-graph";
+import { dependencyResolver, detectCycles } from "#work/dependency-graph";
 
 /**
  * `work:update` (10.0.0): la U del CRUD de units. El planner con autoridad
@@ -175,22 +175,23 @@ async function assertDependencies(root, { item, next, initiativeId }) {
   const tree = (await readInitiativeTree(root, initiativeId))?.tree ?? null;
   const phaseOf = (id) => (tree ? locateUnitInTree(tree, id)?.phase ?? null : null);
   const own = phaseOf(item.id);
+  const dependency = dependencyResolver(root);
   for (const id of added) {
     if (id === item.id) { problems.push(`${id}: una unit no puede depender de sí misma`); continue; }
-    const found = await getWorkItem(root, id).catch(() => null);
-    if (!found) { problems.push(`${id}: no existe la unit`); continue; }
-    const { status } = found.item;
-    if (isClosed(status) && !satisfiesDependency(status)) {
+    const { status, satisfied, never } = await dependency(id);
+    if (status === null) { problems.push(`${id}: no existe la unit`); continue; }
+    if (never) {
       problems.push(`${id}: está ${status} y no se va a terminar; una dependencia suya no se satisface nunca`);
       continue;
     }
+    const found = await getWorkItem(root, id);
     const theirs = found.initiative_id === initiativeId && !found.archived ? phaseOf(id) : null;
     if (own && theirs && nodeNumber(theirs) > nodeNumber(own)) {
       problems.push(`${id}: vive en la fase ${theirs.id} y ${item.id} en la ${own.id}, anterior; next no abre ${theirs.id} hasta cerrar ${own.id}, `
         + "así que la unit no se lanzaría nunca. Mueve una de las dos de fase o deja la dependencia fuera");
       continue;
     }
-    if (PAST_THE_CLAIM.has(item.status) && !satisfiesDependency(status)) {
+    if (PAST_THE_CLAIM.has(item.status) && !satisfied) {
       problems.push(`${id}: está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias, `
         + "así que la dependencia no la retendría. Espera a que termine o deja la dependencia fuera");
     }

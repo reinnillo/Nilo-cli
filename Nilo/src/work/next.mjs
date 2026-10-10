@@ -13,6 +13,7 @@ import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history-store";
 import { isOpenStatus, requiresAudit } from "#work/unit-states";
+import { dependencyResolver } from "#work/dependency-graph";
 import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
 import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT, debugOpening, debugOutcomes, readCodeRun } from "#execution/code-run";
@@ -1008,11 +1009,15 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const open = items.filter((item) => isOpenStatus(item.status)).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
   const audited = open.filter(requiresAudit);
-  const byId = new Map(items.map((item) => [item.id, item]));
+  const dependency = dependencyResolver(root, { units: items });
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
   // rechazar igual, pero `next` debe ahorrar esa ronda y ofrecer trabajo viable.
-  const blockedDependencies = new Map(open.map((item) => [item.id,
-    (item.depends_on ?? []).filter((dependency) => byId.get(dependency)?.status === "BLOCKED")]).filter(([, dependencies]) => dependencies.length));
+  const blockedDependencies = new Map();
+  for (const item of open) {
+    const blocked = [];
+    for (const ref of item.depends_on ?? []) if ((await dependency(ref)).blocking) blocked.push(ref);
+    if (blocked.length) blockedDependencies.set(item.id, blocked);
+  }
   const eligible = open.filter((item) => !blockedDependencies.has(item.id));
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.

@@ -3,7 +3,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { findCodeRun } from "#execution/code-run";
 import { liveReservation, liveUnitClaims } from "#work/reservations";
 import { locateUnitInTree, readArchivedTree, readInitiativeTree } from "#work/unit-placement";
-import { satisfiesDependency } from "#work/unit-states";
+import { dependencyResolver } from "#work/dependency-graph";
 import { archivedUnitLocations, unitLocation, unitLocations } from "#work/unit-storage";
 import { getWorkItem } from "#work/work-items";
 
@@ -42,10 +42,11 @@ export async function showWorkItem({ project = ".", id } = {}) {
 /** Cada dependencia con su estado y si ya la satisface; una que no existe lleva `status: null`. */
 async function dependencies(root, item) {
   const found = [];
-  for (const dependency of item.depends_on ?? []) {
-    const location = await unitLocation(root, dependency, { archived: true });
-    const status = location?.item.status ?? null;
-    found.push({ id: dependency, status, satisfied: status !== null && satisfiesDependency(status), archived: location?.archived === true });
+  const dependency = dependencyResolver(root);
+  for (const ref of item.depends_on ?? []) {
+    const location = await unitLocation(root, ref, { archived: true });
+    const { status, satisfied } = await dependency(ref);
+    found.push({ id: ref, status, satisfied, archived: location?.archived === true });
   }
   return found;
 }
