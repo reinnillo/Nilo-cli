@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest } from "#work/requests";
+import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest, verifyRequestStore } from "#work/requests";
 import { updateWorkItem } from "#work/work-items";
+import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
+import { validateProject } from "#validation/validate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
 
@@ -190,4 +192,55 @@ test("completar exige sus units en DONE y evidencia que exista; aceptar exige un
   await assert.rejects(completeRequest({ project: paths.core, id, result: "Hecho", evidence: ["deadbeef"] }), /REQUEST-EVIDENCE: deadbeef/);
   const completed = await completeRequest({ project: paths.core, id, result: "Hecho", evidence: [".Nilo/config.json"] });
   assert.deepEqual(completed.request.evidence, [{ kind: "path", ref: ".Nilo/config.json" }]);
+});
+
+/** Integridad (P3): el buzón sólo cambia por sus comandos, y lo cambiado a mano lo dicen next, validate y request:verify. */
+const HAND_EDITS = {
+  "la petición del destino": async ({ paths, id }) => {
+    const path = join(paths.core, ".Nilo", "requests", "inbox", `${id}.json`);
+    const request = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, `${JSON.stringify({ ...request, status: "COMPLETED" }, null, 2)}\n`);
+    return { root: paths.core, shown: `.Nilo/requests/inbox/${id}.json` };
+  },
+  "la referencia del emisor": async ({ paths, id }) => {
+    const path = join(paths.billing, ".Nilo", "requests", "outbox", `${id}.json`);
+    await writeFile(path, (await readFile(path, "utf8")).replace("core-data", "otro"));
+    return { root: paths.billing, shown: `.Nilo/requests/outbox/${id}.json` };
+  },
+  "una petición nueva sin comando": async ({ paths }) => {
+    const path = join(paths.core, ".Nilo", "requests", "inbox", "REQ-20261010-ffffffff.json");
+    await writeFile(path, "{}\n");
+    return { root: paths.core, shown: ".Nilo/requests/inbox/REQ-20261010-ffffffff.json" };
+  },
+  "el diario": async ({ paths }) => {
+    const path = join(paths.core, ".Nilo", "requests", "journal", "inbox.jsonl");
+    await writeFile(path, `${await readFile(path, "utf8")}{no es json\n`);
+    return { root: paths.core, shown: ".Nilo/requests/journal/inbox.jsonl" };
+  },
+};
+
+for (const [form, edit] of Object.entries(HAND_EDITS)) {
+  test(`${form} cambiado a mano: next, validate y request:verify dan REQUEST-STORE-OUT-OF-BAND`, async (t) => {
+    const { paths } = await eco(t);
+    const { id } = await send(paths.billing, "core-data");
+    assert.deepEqual(await verifyRequestStore({ project: paths.core }), { ok: true, files: 1 });
+    const { root, shown } = await edit({ paths, id });
+    const named = (error) => error.message.startsWith("REQUEST-STORE-OUT-OF-BAND") && error.message.includes(shown);
+    await assert.rejects(verifyRequestStore({ project: root }), named);
+    const next = await nextAction({ project: root });
+    assert.equal(next.next.command, "nilo request:verify");
+    assert.ok(next.request_store.out_of_band.length >= 1);
+    assert.match(next.next.why, new RegExp(shown.replaceAll(".", "\.")));
+    const report = await validateProject(root);
+    assert.ok(report.errors.some((entry) => entry.includes("REQUEST-STORE-OUT-OF-BAND") && entry.includes(shown)), report.errors.join("\n"));
+  });
+}
+
+test("un comando no adopta una petición editada a mano: se niega a escribir encima", async (t) => {
+  const { paths } = await eco(t);
+  const { id } = await send(paths.billing, "core-data");
+  const path = join(paths.core, ".Nilo", "requests", "inbox", `${id}.json`);
+  await writeFile(path, (await readFile(path, "utf8")).replace("Endpoint de saldo", "Endpoint de saldo y de deuda"));
+  await assert.rejects(rejectRequest({ project: paths.core, id, reason: "No" }), /^Error: REQUEST-STORE-OUT-OF-BAND: .*inbox/);
+  assert.match(await readFile(path, "utf8"), /"status": "SENT"/);
 });

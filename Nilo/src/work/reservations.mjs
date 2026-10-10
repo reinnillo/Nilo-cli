@@ -9,7 +9,8 @@ import { unitFile } from "#work/unit-ref";
 import { listWorkItems } from "#work/work-items";
 import { flashWritable, openFlashes } from "#work/flash";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
-import { WORK_STORE_DRAFTS, isWorkStorePath } from "#work/store-journal";
+import { WORK_STORE_DRAFTS, isStorePath, isWorkStorePath } from "#work/store-journal";
+import { REQUEST_STORE } from "#work/request-store";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 
 /**
@@ -237,6 +238,12 @@ export async function writeDecision(root, relativePath, { agentId = null, record
     return { decision: "deny",
       reason: `${path} es del almacén de trabajo: una unit o un árbol sólo cambian con nilo work:add, nilo work:update, nilo work:remove o nilo work:plan:write, `
         + `y su estado con su run, sus claims y su historia. Redacta el fichero --from en ${WORK_STORE_DRAFTS}.` };
+  }
+  // El buzón de peticiones tampoco (P3, 10.1.0): su estado y su emisor son evidencia mientras sólo los cambien sus comandos.
+  if (isStorePath(path, REQUEST_STORE)) {
+    return { decision: "deny",
+      reason: `${path} es del buzón de peticiones: una petición sólo cambia con sus comandos (nilo ${REQUEST_STORE.commands}). `
+        + `Redacta el fichero --from de request:send en ${WORK_STORE_DRAFTS}.` };
   }
   // El propio estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };

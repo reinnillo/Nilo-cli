@@ -6,6 +6,8 @@ import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } fro
 import { listClaims } from "#work/claims";
 import { listWorkItems, validateWorkItem } from "#work/work-items";
 import { readWorkPlan, reconcileWorkTree, verifyWorkTree } from "#work/work-plan";
+import { driftRemedy, storeDrift } from "#work/store-journal";
+import { REQUEST_STORE } from "#work/request-store";
 import { unregisteredInitiatives } from "#work/unit-storage";
 import { currentHumanGate, renderHandoff } from "#work/handoff";
 import { isActiveStatus, selectCurrent } from "#work/unit-states";
@@ -115,6 +117,10 @@ export async function validateProject(project = ".", { scope = "global-health" }
     else if (reconciliation.actions.length) warnings.push(`work-tree: reparación pendiente (${reconciliation.actions.map((entry) => entry.action).join(", ")})`);
     else await verifyWorkTree({ project: root });
   } catch (error) { errors.push(`work-tree: ${error.message}`); }
+  try {
+    errors.push(...(await storeDrift(root, { store: REQUEST_STORE }))
+      .map((entry) => `requests: ${REQUEST_STORE.errorCode}: ${driftRemedy(entry, { store: REQUEST_STORE })}`));
+  } catch (error) { errors.push(`requests: ${error.message}`); }
   try {
     const initiatives = await unregisteredInitiatives(root);
     errors.push(...initiatives.errors.map((error) => `initiative: ${error}`));

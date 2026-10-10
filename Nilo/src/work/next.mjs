@@ -25,6 +25,7 @@ import { resolveExecutionRoute } from "#work/execution-profile";
 import { NEW_NODE_FLAGS, placementFile, unitPosition } from "#work/unit-placement";
 import { phaseGate, restructurePending, singleUnitBlocks, workTreeOrder } from "#work/work-plan";
 import { driftRemedy, storeDrift } from "#work/store-journal";
+import { REQUEST_STORE } from "#work/request-store";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { git, workingTreePaths } from "#core/git";
@@ -632,6 +633,14 @@ function outOfBandStep(drift) {
       + "work:verify los lista con su remedio; una unit o un árbol sólo cambian con work:add, work:update, work:remove o work:plan:write" };
 }
 
+/** Lo mismo para el buzón de peticiones: lo resuelve el orchestrator con git o repitiendo el comando. */
+function requestOutOfBandStep(drift) {
+  return { do: "Restaurar el buzón de peticiones cambiado por fuera de sus comandos",
+    command: "nilo request:verify",
+    why: `${drift.length} fichero(s) de .Nilo/requests no son lo que escribió su último comando según el diario: `
+      + `${drift.map((entry) => driftRemedy(entry, { store: REQUEST_STORE })).join("; ")}. Una petición sólo cambia con ${REQUEST_STORE.commands}` };
+}
+
 /** El último claim de la unit, si lo último que le pasó fue vencer (y no soltarse). */
 async function lastExpiredClaim(root, unitId) {
   const recovery = harnessPaths(root).recovery;
@@ -998,6 +1007,12 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const drift = await storeDrift(root);
   if (drift.length) {
     return { ...header, active: null, next: outOfBandStep(drift), blockers: [], work_store: { out_of_band: drift },
+      session: contextVerdict(context), ...await write() };
+  }
+  // Y el buzón de peticiones (P3, 10.1.0): una petición editada a mano ya no dice quién la pidió ni en qué quedó.
+  const requestDrift = await storeDrift(root, { store: REQUEST_STORE });
+  if (requestDrift.length) {
+    return { ...header, active: null, next: requestOutOfBandStep(requestDrift), blockers: [], request_store: { out_of_band: requestDrift },
       session: contextVerdict(context), ...await write() };
   }
   const items = await listWorkItems(root);

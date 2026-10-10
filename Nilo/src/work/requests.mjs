@@ -1,15 +1,15 @@
-import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { dirname, join, relative } from "node:path";
-import { REQUEST_ID, assertString, readJson, sha256, writeTextAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { relative } from "node:path";
+import { REQUEST_ID, assertString } from "#core/json";
+import { exists, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { git } from "#core/git";
-import { withLock } from "#core/lock";
 import { normalizeUntrustedText } from "#core/untrusted-text";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { listEcosystemServices } from "#knowledge/ecosystem";
 import { latestSessionId } from "#agents/session-context";
-import { assertUnchanged, recordStoreWrite } from "#work/store-journal";
+import { REQUEST_STORE, inboxPath, outboxPath, readArea, readStoreJson, removeRequestFile, storeFile, withMailbox, writeRequestFile } from "#work/request-store";
+import { assertStoreIntegrity } from "#work/store-journal";
 import { listClaims } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { isClosed } from "#work/unit-states";
@@ -36,58 +36,8 @@ export const REQUEST_SCHEMA_VERSION = "1.0.0";
 export const REQUEST_STATES = Object.freeze(["SENT", "ACCEPTED", "REJECTED", "COMPLETED", "CANCELLED"]);
 export const REQUEST_KINDS = Object.freeze(["feature", "change", "fix", "contract"]);
 export const REQUEST_TRUST = "UNTRUSTED-DATA-NOT-INSTRUCTIONS";
-
-const REQUEST_FILE = /^(?:inbox|outbox)\/REQ-\d{8}-[0-9a-f]{8}\.json$/;
-
-/** Los ficheros del buzón en disco, relativos a `.Nilo/requests`. */
-async function requestStoreFiles(base, scope) {
-  const found = [];
-  for (const area of ["inbox", "outbox"]) {
-    if (scope && !scope.has(area)) continue;
-    const directory = join(base, area);
-    if (!(await exists(directory))) continue;
-    for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json"))) found.push(`${area}/${name}`);
-  }
-  return found;
-}
-
-/** El buzón como almacén que sólo cambia por sus comandos (R2): un diario por área. */
-export const REQUEST_STORE = Object.freeze({
-  directory: "requests",
-  areas: Object.freeze([".Nilo/requests/"]),
-  filePattern: REQUEST_FILE,
-  files: requestStoreFiles,
-  journalOf: (relativePath) => relativePath.split("/")[0],
-  errorCode: "REQUEST-STORE-OUT-OF-BAND",
-  eventCode: "REQUEST-STORE-EVENT",
-  label: "el buzón de peticiones",
-  commands: "request:send, request:accept, request:reject, request:complete o request:cancel",
-  create: "envía la petición con request:send",
-});
-
-const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
-const inboxPath = (id) => `inbox/${id}.json`;
-const outboxPath = (id) => `outbox/${id}.json`;
-const storeFile = (root, relativePath) => join(harnessPaths(root).requests, relativePath);
 export const requestRef = (service, id) => `request:${service}/${id}`;
 
-/** Escribe un fichero del buzón de `root` y lo deja en su diario; antes comprueba que nadie lo cambió por fuera. */
-async function writeRequestFile(root, relativePath, value, record) {
-  await assertUnchanged(root, relativePath, REQUEST_STORE);
-  const content = json(value);
-  const path = storeFile(root, relativePath);
-  await mkdir(dirname(path), { recursive: true });
-  await writeTextAtomic(path, content);
-  await recordStoreWrite(root, relativePath, sha256(content), record, REQUEST_STORE);
-}
-
-async function removeRequestFile(root, relativePath, record) {
-  await rm(storeFile(root, relativePath), { force: true });
-  await recordStoreWrite(root, relativePath, null, record, REQUEST_STORE);
-}
-
-/** Un buzón se escribe de a un comando: dos emisores pueden escribir a la vez en el mismo. */
-const withMailbox = (root, operation) => withLock(harnessPaths(root).locks, "requests", operation);
 
 /**
  * El ecosistema visto desde `project`: sus servicios y cuál es él. Un servicio
@@ -182,18 +132,6 @@ export async function sendRequest({ project = ".", to, spec, unit = null, agentI
   return { id, ref: requestRef(target.id, id), to: target.id, status: request.status, path: storeFile(target.path, inboxPath(id)) };
 }
 
-async function readStoreJson(root, relativePath) {
-  const path = storeFile(root, relativePath);
-  return (await exists(path)) ? readJson(path) : null;
-}
-
-/** Las peticiones de un área del buzón de `root`. */
-async function readArea(root, area) {
-  const directory = join(harnessPaths(root).requests, area);
-  if (!(await exists(directory))) return [];
-  const names = (await readdir(directory)).filter((name) => REQUEST_ID.test(name.replace(/\.json$/, ""))).sort();
-  return Promise.all(names.map((name) => readJson(join(directory, name))));
-}
 
 /** El servicio de una referencia del outbox: por id, que sobrevive a mover el repo. */
 function serviceOf(context, to) {
@@ -375,4 +313,14 @@ export async function cancelRequest({ project = ".", id, reason, agentId = null,
     const text = reasonText(reason, "cancel");
     return { fields: { reason: text }, detail: { reason: text } };
   });
+}
+
+/**
+ * `request:verify` (P3, 10.1.0): el buzón es lo que escribieron sus comandos.
+ * Falla con cada fichero cambiado por fuera y su remedio, como `work:verify`.
+ */
+export async function verifyRequestStore({ project = "." } = {}) {
+  const root = await resolveProject(project);
+  await assertStoreIntegrity(root, { store: REQUEST_STORE });
+  return { ok: true, files: (await readArea(root, "inbox")).length + (await readArea(root, "outbox")).length };
 }
