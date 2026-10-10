@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { processWakes, requestHook } from "#agents/wake";
 import { readWakes } from "#agents/wake-state";
 import { appendChain, configureAutonomy, recordPresence } from "#agents/relay-state";
-import { acceptRequest, sendRequest, showRequest } from "#work/requests";
+import { acceptRequest, cancelRequest, completeRequest, rejectRequest, sendRequest, showRequest } from "#work/requests";
+import { readArea } from "#work/request-store";
+import { updateWorkItem } from "#work/work-items";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { relayHook } from "#agents/relay";
@@ -208,4 +210,60 @@ test("next da el paso de la petición antes de una unit nueva, pero no antes de 
   // Aceptada, deja de pedir atención.
   await acceptRequest({ project: paths.core, id: sent.id, units: [ready.id] });
   assert.ok(!(await nextAction({ project: paths.core })).requests.inbound.some((entry) => entry.status === "SENT"));
+});
+
+/** W4: la respuesta despierta a la otra parte sólo si tiene units abiertas que la esperan. */
+const generalUnit = (project, goal) => addAuthorizedWorkItem({ project, goal, risk: "low", kind: "general",
+  readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: [goal], tests: ["node --version"] });
+
+test("completar o rechazar despierta al emisor sólo si tiene units abiertas que esperan la petición, y nunca crea otra petición", async (t) => {
+  const { paths } = await eco(t);
+  const served = await generalUnit(paths.core, "El endpoint de saldo está publicado");
+  await updateWorkItem(paths.core, served.id, { status: "DONE" });
+  // Sin units que la esperen en el emisor: no se despierta a nadie.
+  const lonely = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  await processWakes(paths.billing, { permissionMode: "auto", cli: fakeCli() });
+  await rejectRequest({ project: paths.core, id: lonely.id, reason: "No es de este servicio" });
+  const quiet = fakeCli();
+  const [skipped] = await processWakes(paths.core, { permissionMode: "auto", cli: quiet });
+  assert.deepEqual([skipped.request, skipped.status], [lonely.id, "SKIPPED"]);
+  assert.match(skipped.reason, /billing no tiene units abiertas que esperen/);
+  assert.equal(launches(quiet).length, 0);
+  // Con una unit que la espera: despierta al emisor en su raíz.
+  const waiter = await generalUnit(paths.billing, "Mostrar el saldo en la factura");
+  await generalUnit(paths.billing, "Hermana de la factura en su bloque");
+  const sent = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC, unit: waiter.id });
+  await processWakes(paths.billing, { permissionMode: "auto", cli: fakeCli() });
+  await acceptRequest({ project: paths.core, id: sent.id, units: [served.id] });
+  await completeRequest({ project: paths.core, id: sent.id, result: "Publicado GET /balances/:client", evidence: [".Nilo/config.json"] });
+  const before = { inbox: await readArea(paths.billing, "inbox"), outbox: await readArea(paths.billing, "outbox") };
+  const cli = fakeCli({ launch: { code: 0, stdout: "backgrounded · cafe0001 · nilo-peticion", stderr: "" } });
+  const [woken] = await processWakes(paths.core, { permissionMode: "auto", cli });
+  assert.deepEqual([woken.request, woken.status, woken.target], [sent.id, "WOKEN", "billing"]);
+  assert.deepEqual(launches(cli).map((call) => call.cwd), [paths.billing]);
+  assert.match(launches(cli)[0].args[5], new RegExp(`${sent.id} a core-data quedó COMPLETED`));
+  assert.equal((await readArea(paths.billing, "inbox")).length, before.inbox.length, "una respuesta no crea peticiones");
+  assert.equal((await readArea(paths.billing, "outbox")).length, before.outbox.length);
+  // La sesión despertada del emisor empieza en la respuesta.
+  const start = await relayHook({ project: paths.billing, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "startup", cwd: paths.billing, session_id: "cafe0001-0000" } });
+  assert.match(start.hookSpecificOutput.additionalContext, new RegExp(`<nilo-peticion id="${sent.id}" lado="emisor">`));
+  assert.match(start.hookSpecificOutput.additionalContext, /quedó COMPLETED/);
+});
+
+test("cancelar despierta al destino sólo si tiene units abiertas que la atendían", async (t) => {
+  const { paths } = await eco(t);
+  const idle = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  await processWakes(paths.billing, { permissionMode: "auto", cli: fakeCli() });
+  await cancelRequest({ project: paths.billing, id: idle.id, reason: "Ya no hace falta" });
+  assert.equal((await processWakes(paths.billing, { permissionMode: "auto", cli: fakeCli() }))[0].status, "SKIPPED");
+  const working = await generalUnit(paths.core, "Construir el endpoint de saldo");
+  const sent = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
+  await processWakes(paths.billing, { permissionMode: "auto", cli: fakeCli() });
+  await acceptRequest({ project: paths.core, id: sent.id, units: [working.id] });
+  await cancelRequest({ project: paths.billing, id: sent.id, reason: "El plan de facturación cambió" });
+  const cli = fakeCli({ launch: { code: 0, stdout: "backgrounded · beef0002 · nilo-peticion", stderr: "" } });
+  const [woken] = await processWakes(paths.billing, { permissionMode: "auto", cli });
+  assert.deepEqual([woken.request, woken.status, woken.target], [sent.id, "WOKEN", "core-data"]);
+  assert.match(launches(cli)[0].args[5], /se canceló: replanifica las units que la atendían/);
 });

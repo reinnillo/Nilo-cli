@@ -227,9 +227,9 @@ export async function listRequests({ project = ".", status = null } = {}) {
  */
 const TRANSITIONS = Object.freeze({
   accept: { side: "inbound", from: ["SENT", "ACCEPTED"], to: "ACCEPTED" },
-  reject: { side: "inbound", from: ["SENT", "ACCEPTED"], to: "REJECTED" },
-  complete: { side: "inbound", from: ["ACCEPTED"], to: "COMPLETED" },
-  cancel: { side: "outbound", from: ["SENT", "ACCEPTED"], to: "CANCELLED" },
+  reject: { side: "inbound", from: ["SENT", "ACCEPTED"], to: "REJECTED", wakes: "from" },
+  complete: { side: "inbound", from: ["ACCEPTED"], to: "COMPLETED", wakes: "from" },
+  cancel: { side: "outbound", from: ["SENT", "ACCEPTED"], to: "CANCELLED", wakes: "to" },
 });
 
 const sideName = (side) => (side === "inbound" ? "el servicio que la atiende" : "el servicio que la envió");
@@ -256,7 +256,8 @@ async function transition({ project, id, command, agentId = null, now = new Date
     const { fields = {}, detail = {} } = await change(current, context);
     const at = now.toISOString();
     const actor = { service: context.self.id, session_id: await latestSessionId(context.root), agent_id: agentId };
-    const next = { ...current, ...fields, status: rule.to, updated_at: at,
+    // Una respuesta despierta a la otra parte (W4): el emisor al completar o rechazar, el destino al cancelar.
+    const next = { ...current, ...fields, ...(rule.wakes ? { wake: pendingWake(current[rule.wakes].service, at) } : {}), status: rule.to, updated_at: at,
       history: [...current.history, { event: command, status: rule.to, actor, at, ...detail }] };
     await writeRequestFile(found.root, inboxPath(id), next, { event: `request:${command}`, actor: agentId });
     return { id, ref: requestRef(next.to.service, id), status: next.status, units: next.units, request: next };

@@ -430,8 +430,9 @@ Uso:
   nilo claim:hook [--project PATH]
     Uso interno del hook PostToolUse de Bash: liga a su agent_id el claim que un subagente acaba de tomar con nilo claim.
   nilo request:hook [--project PATH]
-    Uso interno del hook PostToolUse de Bash: tras request:send, despierta al servicio destino con claude --bg y el
-    modo de permisos de la sesión, salvo autonomía apagada, sesión viva o propietario presente.
+    Uso interno del hook PostToolUse de Bash: tras request:send despierta al destino, y tras complete, reject o cancel
+    a la otra parte si tiene units que esperan, con claude --bg y el modo de permisos de la sesión, salvo autonomía
+    apagada, sesión viva o propietario presente.
   nilo metrics:subagent:hook [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
