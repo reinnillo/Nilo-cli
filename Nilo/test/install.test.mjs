@@ -49,7 +49,9 @@ test("monta harness sin sembrar documentación humana vacía", async (t) => {
   const workItemSchema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "work-item.schema.json"), "utf8"));
   assert.deepEqual(workItemSchema.properties.kind.enum, ["general", "code"]);
   assert.equal(workItemSchema.properties.code_unit.$ref, "./code-unit.schema.json");
-  assert.deepEqual(workItemSchema.allOf[0].then.required, ["code_unit"]);
+  // Una unit kind=code exige su code_unit: la condición se busca por lo que dice, no por su posición en allOf.
+  const codeRule = workItemSchema.allOf.find((rule) => rule.if?.properties?.kind?.const === "code");
+  assert.deepEqual(codeRule.then.required, ["code_unit"]);
   const codeUnitSchema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "code-unit.schema.json"), "utf8"));
   assert.equal(codeUnitSchema.$id, "urn:nilo:schema:code-unit-1.0.0");
   const consumerStatusSchema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "consumer-status.schema.json"), "utf8"));
