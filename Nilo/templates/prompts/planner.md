@@ -37,13 +37,15 @@ Las fases van en orden: cada una espera a la anterior en `DONE`. Cada una admite
 
 Una **unit es pequeña** si cumple las cuatro: un write-set explícito, `max_files_changed` acotado, una sola entrega verificable y sus dependencias nombradas; si no, pártela.
 
-Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Tiene al menos dos units y se audita entero cuando entregan las de código.
+Un **block es coherente** si sus units comparten etapa, resultado esperado y dependencia de coordinación, y escriben dentro de su `scope`. Tiene al menos dos units y se audita entero.
 
 ## Units de código
 
 Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"` (rol `developer`) y persiste el `code_unit` completo, sin `id`: `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. Sets, `tests` y rol se derivan de él. `deliverable: report` es juicio escrito y sube el tier.
 
-Perfil (`execution_profile`): `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`. `work:update --id ID --from FILE --reason TEXT` cambia una unit; si cambia el contrato, cierra su run.
+Perfil (`execution_profile`): `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`.
+
+Unit existente: `work:show --id ID`; `work:update --id ID --from FILE --reason TEXT` (cambiar el contrato cierra su run); `work:remove` si no entregó.
 
 `test_command` prueba sólo lo que la unit cambia; si con Docker necesita el host, `runner: "host"`.
 

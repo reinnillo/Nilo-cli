@@ -185,7 +185,13 @@ operativo vigente. Lo que explica cómo se llegó a él vive aquí.
 - Desde 5.0.0 toda unit nace ubicada en el árbol. `UNASSIGNED` dejó de ser un
   destino de creación y `work:add` rechaza la ubicación omitida con
   `UNIT-PLACEMENT-REQUIRED`. Las units anteriores a 5.0.0 se consultan con
-  `nilo work:placement` y se reubican con `work:place --apply`.
+  `nilo work:placement` y se reubican con `work:update` y `placement` (hasta
+  10.0.0, `work:place --apply`).
+- Desde 10.0.0 el planner tiene un CRUD de units: `work:add` crea (y guarda
+  `created_by`), `work:show` lee, `work:update` cambia cualquier campo suyo con
+  una sola constancia en `changes[]` y `work:remove` retira lo que no entregó
+  (`REMOVED`). El almacén sólo cambia por esos comandos: un diario registra cada
+  escritura y lo que cambió por fuera es `WORK-STORE-OUT-OF-BAND`.
 - Desde 7.0.0 el planner no elige ids: nombra la initiative con un slug y Nilo
   numera fases, bloques y units por initiative desde `000`.
 - Desde 9.0.0 el árbol es Initiative → Fase → Bloque → Unit: la sesión salió y
@@ -251,7 +257,7 @@ ausencia, la lleva a `control` y queda nombrada en `reasons`.
 `deliverable`, y la devuelve en `launch_contract.routing` con su origen
 (`declared` o `legacy-conservative`). Una unit de código anterior a 5.5.0 no
 tiene perfil: se enruta a control hasta que un planner lo declare con
-`nilo work:profile`; no se migra en silencio. Los overrides explícitos (Terra
+`nilo work:update` y `execution_profile`; no se migra en silencio. Los overrides explícitos (Terra
 por categoría de escalación, el modelo de rutina de Codex) siguen siendo
 decisiones separadas en `role_profile`.
 
@@ -262,12 +268,14 @@ vistas derivadas, y el gate de escritura deniega editarlas: se regeneran desde e
 árbol y las units.
 
 El claim de planificación es el cerrojo de su initiative: `work:add`,
-`work:place`, `work:amend`, `work:risk`, `work:profile` y `work:plan:write` sólo
-escriben la initiative que cubren el claim y la delegación del planner. La de una
-unit sale de su ubicación, y en los comandos de una unit `--planning-context` es
-opcional. Si se declara otro, se rechaza con `PLANNING-AUTHORITY-CONTEXT-MISMATCH`.
-`work:place` entre initiatives necesita la de destino: la de origen sólo pierde la
-unit.
+`work:update`, `work:remove` y `work:plan:write` sólo escriben la initiative que
+cubren el claim y la delegación del planner. La de una unit sale de su ubicación,
+y en los comandos de una unit `--planning-context` es opcional. Si se declara
+otro, se rechaza con `PLANNING-AUTHORITY-CONTEXT-MISMATCH`. Reubicar entre
+initiatives con `work:update` y `placement` necesita la de destino: la de origen
+sólo pierde la unit. La autoridad es de la initiative y no del agente que creó la
+unit: el planner que replanifica es otro subagente, y `created_by` queda como
+constancia.
 
 El gate de escritura juzga contra las reservas vivas y sabe quién escribe por el
 `agent_id` del hook. El subagente que trabaja una unit escribe en su reserva y,
@@ -324,8 +332,8 @@ debugger). Una escalación persistida con la ruta del architect, de antes de
 esperaba al propietario; un run de entonces se lee con el rol de su ruta. Una decisión de
 alcance (`scope-decision`) o de requisito (`planner-decision`) cambia lo que
 la unit entrega, y el run audita el contrato con que se abrió: tras registrarla,
-`next` propone que el planner la aplique con `work:amend`, que sustituye el
-contrato, deja constancia en `contract_amendments` y cierra el run abierto
+`next` propone que el planner la aplique con `work:update`, que sustituye el
+contrato, deja constancia en `changes[]` y cierra el run abierto
 (`FAILED`, evento `contract-amend`). Después, `code:run:start` abre el ciclo con
 el contrato enmendado. Una limitación aceptada durante el run
 (`finding:accept-limitation`) cuenta como esa decisión. Si la decisión mantiene el
@@ -337,7 +345,7 @@ desarrollo, en auditoría o escalada. La sesión no gasta ronda y vuelve a quien
 la pidió: al developer en la misma ronda, con el diagnóstico en su brief, o al
 auditor. Cada run tiene 2 sesiones; con ellas gastadas, el run termina `FAILED`
 con un dossier de las auditorías y los diagnósticos, y `next` lo lleva al
-planner: `work:amend` si cambia el contrato, o `decision:record` y
+planner: `work:update` si cambia el contrato, o `decision:record` y
 `code:run:start` si lo mantiene. La política no cambia write-set, riesgo ni
 aceptación: sólo elige el siguiente estado y quién actúa; los runs anteriores a
 5.5.0 no llevan política y siguen el camino de siempre.
@@ -368,4 +376,4 @@ lleva su origen (`derived` o `auditor`).
 
 El perfil lleva `schema_version`. Un perfil `1.0.0` (5.5.0), que contaba todas las
 rutas de escritura como módulos, se sigue leyendo con esa regla y conserva su
-ruta; `work:profile` lo vuelve a declarar como `1.1.0` sin migrar nada en silencio.
+ruta; `work:update` con `execution_profile` lo vuelve a declarar como `1.1.0` sin migrar nada en silencio.

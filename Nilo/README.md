@@ -121,7 +121,7 @@ identidad anterior.
 5.0.0 añade un segundo corte. Toda unit nace en una posición del árbol
 —Initiative → Phase → Session → Block → Unit— y `work:add` rechaza la que no la
 declare. No hay flag de bypass ni modo permisivo. Las units creadas antes
-siguen legibles, pero `close` las bloquea hasta que `work:place` las reubique;
+siguen legibles, pero `close` las bloquea hasta reubicarlas (hoy, `work:update`);
 `work:placement` lista lo que falta.
 
 7.0.0 hace estándar el árbol. Sólo la initiative lleva nombre, un slug que dice
@@ -159,6 +159,15 @@ dos units. El architect se integra en el planner, que es el dueño del
 Human-Gate. Cada comando retirado responde con su reemplazo, y `upgrade` lleva
 un proyecto 8.x al modelo nuevo archivando lo retirado en
 `.Nilo/runtime/legacy-9/` sin borrar evidencia.
+
+10.0.0 da al planner un CRUD de units: `work:add` crea, `work:show` lee la unit
+con lo que la rodea, `work:update` cambia cualquier campo suyo —`depends_on`
+incluido— con una sola constancia en `changes[]`, y `work:remove` retira lo que
+no entregó (`REMOVED`). Se retiran `work:amend`, `work:risk`, `work:profile` y
+`work:place` por `work:update`, y `work:plan:status`. El almacén de trabajo sólo
+cambia por esos comandos: un diario registra cada escritura, lo cambiado por
+fuera es `WORK-STORE-OUT-OF-BAND` y el write-gate niega editarlo. `upgrade` lleva
+las units a schema 1.4.0 y adopta el almacén en el diario tal como está.
 
 ## Distribución privada y actualizaciones
 
