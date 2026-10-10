@@ -267,7 +267,10 @@ test("el arnes rechaza una unit sin ubicacion, con dependencia ausente o sin per
     assert.equal(verdict.decision, "deny", path);
     assert.match(verdict.reason, /vista derivada.*nilo work:add/);
   }
-  assert.equal((await writeDecision(data.root, ".Nilo/work/queue/fixture/initiative.json")).decision, "allow");
+  // El árbol tampoco se edita a mano (I2, 10.0.0): cambia con sus comandos y el gate lo dice.
+  const tree = await writeDecision(data.root, ".Nilo/work/queue/fixture/initiative.json");
+  assert.equal(tree.decision, "deny");
+  assert.match(tree.reason, /almacén de trabajo.*nilo work:add, nilo work:update, nilo work:remove o nilo work:plan:write.*\.Nilo\/runtime\/planning\//);
 });
 
 test("los schemas instalados describen el perfil y el routing", async () => {

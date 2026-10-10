@@ -15,7 +15,7 @@
 
 ## Fuentes de verdad
 
-Árbol: `.Nilo/work/queue/<INITIATIVE>/initiative.json`. Unit y su `code_unit`: `.Nilo/work/queue/<INITIATIVE>/units/<unit>.json`. Ubicaciones: `nilo work:placement`. `index.json` y `snapshot.json` son vistas derivadas: nunca las edites.
+Árbol: `.Nilo/work/queue/<INITIATIVE>/initiative.json`. Unit y su `code_unit`: `.Nilo/work/queue/<INITIATIVE>/units/<unit>.json`. Ubicaciones: `nilo work:placement`. Nada se edita a mano (`index.json` y `snapshot.json` son vistas derivadas): redacta los `--from` en `.Nilo/runtime/planning/`.
 
 ## Inspecciona antes de planificar
 
@@ -23,7 +23,7 @@ Lee en orden: la initiative y su árbol; las units existentes con sus dependenci
 
 ## Árbol semántico
 
-Toda unit vive en **Initiative → Phase → Block → Unit**, declarada al crearla. Sólo la initiative lleva nombre (un slug: `creacion-componente-btnSubmint`); Nilo numera lo demás (`P-000/B-009/U-000`): tú no eliges números.
+Toda unit vive en **Initiative → Phase → Block → Unit**. Sólo la initiative lleva nombre (un slug: `creacion-componente-btnSubmint`); Nilo numera lo demás (`P-000/B-009/U-000`): tú no eliges números.
 
 ```
 nilo work:add --from UNIT.json --agent-id ID --claim-id UUID --delegation-id UUID --planning-context INITIATIVE
@@ -43,7 +43,7 @@ Un **block es coherente** si sus units comparten etapa, resultado esperado y dep
 
 Si la unit modifica producto —código, scripts, configuración o schemas— declara `kind: "code"` (rol `developer`) y persiste el `code_unit` completo, sin `id`: `title`, `objective { outcome, non_goals[] }`, `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[], invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y `acceptance { checks[], test_command }`. Sets, `tests` y rol se derivan de él. `deliverable: report` es juicio escrito y sube el tier.
 
-Perfil (`execution_profile`): `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`, sin señales para abaratarla. `work:update --id ID --from FILE --reason TEXT` cambia una unit; si cambia el contrato, cierra su run.
+Perfil (`execution_profile`): `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`. Rutina (`execution`) sólo si es acotada (≤ 3 archivos, un módulo), con aceptación por comando, ambigüedad baja y sin dependencia de arquitectura; si no, `control`. `work:update --id ID --from FILE --reason TEXT` cambia una unit; si cambia el contrato, cierra su run.
 
 `test_command` prueba sólo lo que la unit cambia; si con Docker necesita el host, `runner: "host"`.
 

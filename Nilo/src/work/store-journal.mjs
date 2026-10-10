@@ -20,6 +20,20 @@ import { exists, harnessPaths } from "#core/paths";
  */
 export const STORE_FILE = /^(?:queue|history)\/[^/]+\/(?:initiative\.json|units\/[^/]+\.json)$/;
 
+/**
+ * Las rutas del almacén vistas desde el proyecto (I2, 10.0.0): lo que el gate de
+ * escritura niega a Edit y Write, porque sólo cambia con sus comandos. Un fichero
+ * que un comando lee (`--from`) se redacta en `WORK_STORE_DRAFTS`.
+ */
+const WORK_STORE_AREAS = Object.freeze([".Nilo/work/queue/", ".Nilo/work/history/", ".Nilo/work/journal/"]);
+export const WORK_STORE_DRAFTS = ".Nilo/runtime/planning/";
+
+/** Si una ruta relativa al proyecto es del almacén de trabajo o de su diario. */
+export function isWorkStorePath(projectPath) {
+  const path = String(projectPath).replaceAll("\\", "/");
+  return WORK_STORE_AREAS.some((area) => path.startsWith(area));
+}
+
 const journalDirectory = (root) => join(harnessPaths(root).work, "journal");
 const journalFile = (root, initiativeId) => join(journalDirectory(root), `${initiativeId}.jsonl`);
 const initiativeOf = (relativePath) => relativePath.split("/")[1];

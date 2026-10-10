@@ -9,6 +9,7 @@ import { unitFile } from "#work/unit-ref";
 import { listWorkItems } from "#work/work-items";
 import { flashWritable, openFlashes } from "#work/flash";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
+import { WORK_STORE_DRAFTS, isWorkStorePath } from "#work/store-journal";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 
 /**
@@ -229,6 +230,13 @@ export async function writeDecision(root, relativePath, { agentId = null, record
   if (isDerivedView(path)) {
     return { decision: "deny",
       reason: `${path} es una vista derivada: se regenera desde .Nilo/work/queue y no es autoridad editable. Cambia el plan con nilo work:add, nilo work:update o nilo work:plan:write.` };
+  }
+  // Units, árboles y su diario sólo cambian con sus comandos (I2, 10.0.0): editarlos a mano es lo que
+  // `WORK-STORE-OUT-OF-BAND` detecta después; aquí no llega a escribirse.
+  if (isWorkStorePath(path)) {
+    return { decision: "deny",
+      reason: `${path} es del almacén de trabajo: una unit o un árbol sólo cambian con nilo work:add, nilo work:update, nilo work:remove o nilo work:plan:write, `
+        + `y su estado con su run, sus claims y su historia. Redacta el fichero --from en ${WORK_STORE_DRAFTS}.` };
   }
   // El propio estado del arnés no es producto: reservarlo dejaría al flujo sin poder registrar nada.
   if (path.startsWith(".Nilo/") || path.startsWith(".claude/")) return { decision: "allow", reason: "estado del harness" };

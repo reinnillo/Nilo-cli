@@ -147,6 +147,22 @@ test("el gate de escritura nunca pregunta, permite lo que no es del flujo y el e
   const harness = await run({ file_path: join(data.root, ".Nilo", "runtime", "nota.json") });
   assert.equal(JSON.parse(harness.stdout).hookSpecificOutput.permissionDecision, "allow");
 
+  // El almacén de trabajo y su diario sólo cambian con sus comandos (I2, 10.0.0): Edit y Write se niegan con la vía.
+  for (const store of [["queue", "fixture", "units", "u.json"], ["queue", "fixture", "initiative.json"], ["queue", "fixture", "human-gate.json"],
+    ["history", "fixture", "units", "u.json"], ["journal", "fixture.jsonl"]]) {
+    for (const tool of ["Edit", "Write"]) {
+      const verdict = await new Promise((resolve) => {
+        const child = execFile(process.execPath, [gate], { cwd: data.root }, (error, stdout) => resolve({ error, stdout }));
+        child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: tool, cwd: data.root, tool_input: { file_path: join(data.root, ".Nilo", "work", ...store) } }));
+      });
+      const decision = JSON.parse(verdict.stdout).hookSpecificOutput;
+      assert.equal(decision.permissionDecision, "deny", `${tool} ${store.join("/")}`);
+      assert.match(decision.permissionDecisionReason, /^Nilo: .*almacén de trabajo.*nilo work:update.*\.Nilo\/runtime\/planning\//);
+    }
+  }
+  const draft = await run({ file_path: join(data.root, ".Nilo", "runtime", "planning", "unit.json") });
+  assert.equal(JSON.parse(draft.stdout).hookSpecificOutput.permissionDecision, "allow", "el --from se redacta fuera del almacén");
+
   // Sin ruta que evaluar no hay nada que decidir: callar es más honesto que
   // inventar un veredicto.
   const vacio = await run({});
