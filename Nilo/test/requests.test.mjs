@@ -10,7 +10,9 @@ import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequ
 import { updateWorkItem } from "#work/work-items";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { validateProject } from "#validation/validate";
-import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addAuthorizedWorkItem, removeAuthorizedUnit, updateAuthorizedUnit } from "./support/planning.mjs";
+import { showWorkItem } from "#work/work-show";
+import { claimWorkItem, releaseClaim } from "#work/claims";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
 
 /**
@@ -230,7 +232,7 @@ for (const [form, edit] of Object.entries(HAND_EDITS)) {
     const next = await nextAction({ project: root });
     assert.equal(next.next.command, "nilo request:verify");
     assert.ok(next.request_store.out_of_band.length >= 1);
-    assert.match(next.next.why, new RegExp(shown.replaceAll(".", "\.")));
+    assert.ok(next.next.why.includes(shown), next.next.why);
     const report = await validateProject(root);
     assert.ok(report.errors.some((entry) => entry.includes("REQUEST-STORE-OUT-OF-BAND") && entry.includes(shown)), report.errors.join("\n"));
   });
@@ -285,4 +287,100 @@ test("A→B→A se rechaza si cierra una espera circular y se admite si no", asy
   assert.equal((await showRequest({ project: paths.a, id: r2.id })).request.status, "SENT");
   // Con una unit que no espera a nadie, A→B→A no tiene espera circular.
   assert.equal((await acceptRequest({ project: paths.a, id: r2.id, units: [a2.id] })).status, "ACCEPTED");
+});
+
+/** Dependencias (E1): una unit espera una petición que envió su servicio hasta que se completa. */
+const relink = (project, id, dependsOn) => updateAuthorizedUnit({ project, id, spec: { depends_on: dependsOn }, reason: "Espera el recurso del otro servicio" });
+
+test("una unit que espera una petición no se reclama ni se lanza hasta COMPLETED; rechazada o cancelada es REQUEST-REJECTED en next", async (t) => {
+  const { paths } = await eco(t);
+  const done = await generalUnit(paths.core, "El endpoint de saldo está publicado");
+  await updateWorkItem(paths.core, done.id, { status: "DONE" });
+  const states = {
+    SENT: async () => send(paths.billing, "core-data"),
+    ACCEPTED: async () => { const sent = await send(paths.billing, "core-data"); await acceptRequest({ project: paths.core, id: sent.id, units: [done.id] }); return sent; },
+    COMPLETED: async () => { const sent = await states.ACCEPTED(); await completeRequest({ project: paths.core, id: sent.id, result: "Publicado", evidence: [".Nilo/config.json"] }); return sent; },
+    REJECTED: async () => { const sent = await send(paths.billing, "core-data"); await rejectRequest({ project: paths.core, id: sent.id, reason: "No" }); return sent; },
+    CANCELLED: async () => { const sent = await send(paths.billing, "core-data"); await cancelRequest({ project: paths.billing, id: sent.id, reason: "Ya no" }); return sent; },
+  };
+  for (const [state, reach] of Object.entries(states)) {
+    const waiter = await generalUnit(paths.billing, `Mostrar el saldo en la factura (${state})`);
+    // Una hermana en su bloque para que el bloque se pueda lanzar.
+    const sent = await states.SENT();
+    await relink(paths.billing, waiter.id, [sent.ref]);
+    const target = await reach();
+    if (state !== "SENT") {
+      // Rechazada o cancelada no se añade: se espera una que todavía se puede completar.
+      if (state === "REJECTED" || state === "CANCELLED") {
+        await assert.rejects(relink(paths.billing, waiter.id, [sent.ref, target.ref]), new RegExp(`${target.id}: está ${state}`), state);
+        // Y la que ya esperaba pasa al mismo estado por el destino.
+        if (state === "REJECTED") await rejectRequest({ project: paths.core, id: sent.id, reason: "No" });
+        else await cancelRequest({ project: paths.billing, id: sent.id, reason: "Ya no" });
+      } else {
+        await relink(paths.billing, waiter.id, [target.ref]);
+      }
+    }
+    const shown = await showWorkItem({ project: paths.billing, id: waiter.id });
+    const dependency = shown.dependencies[0];
+    assert.equal(dependency.kind, "request", state);
+    assert.equal(dependency.satisfied, state === "COMPLETED", state);
+    const next = await nextAction({ project: paths.billing });
+    if (state === "COMPLETED") {
+      const claim = await claimWorkItem({ project: paths.billing, id: waiter.id, owner: "planner-1", role: "planner", ttlSeconds: 60 });
+      assert.ok(claim.claim_id, state);
+      await releaseClaim({ project: paths.billing, id: waiter.id, claimId: claim.claim_id, owner: "planner-1" });
+      await updateWorkItem(paths.billing, waiter.id, { status: "DONE" });
+      continue;
+    }
+    await assert.rejects(claimWorkItem({ project: paths.billing, id: waiter.id, owner: "planner-1", role: "planner", ttlSeconds: 60 }),
+      (error) => error.message.includes(`depende de ${sent.ref} en estado`) || error.message.includes("depende de request:core-data/"), state);
+    assert.ok(!(next.launch?.units ?? []).some((entry) => entry.unit === waiter.id), `${state}: no se lanza`);
+    assert.notEqual(next.active?.unit_id, waiter.id, `${state}: next no la ofrece`);
+    const outbound = next.requests.outbound.find((entry) => entry.waiting.includes(waiter.id));
+    assert.ok(outbound, `${state}: next publica la petición que espera`);
+    if (state === "REJECTED" || state === "CANCELLED") {
+      assert.ok(next.blockers.some((blocker) => blocker.code === "REQUEST-REJECTED" && blocker.unit === waiter.id), state);
+      assert.ok(next.blocked_dependencies[waiter.id], state);
+      // La unit no se va a abrir: se replanifica para seguir.
+      await relink(paths.billing, waiter.id, []);
+    }
+    await updateWorkItem(paths.billing, waiter.id, { status: "DONE" });
+  }
+});
+
+test("work:add y work:update sólo admiten peticiones que envió el servicio, que existen y que no cierran una espera circular", async (t) => {
+  const fixture = await ecosystemFixture([{ dir: "a", name: "svc-a" }, { dir: "b", name: "svc-b" }, { dir: "c", name: "svc-c" }]);
+  t.after(fixture.cleanup);
+  const { paths } = fixture;
+  const foreign = await send(paths.c, "svc-b");
+  const a0 = await generalUnit(paths.a, "A todavía no espera nada de nadie");
+  await assert.rejects(relink(paths.a, a0.id, [foreign.ref]), /la envió svc-c; una unit espera las peticiones que envió su servicio/);
+  await assert.rejects(relink(paths.a, a0.id, ["request:svc-b/REQ-20261010-00000000"]), /no existe la petición/);
+  await assert.rejects(addAuthorizedWorkItem({ project: paths.a, goal: "A espera lo que pidió C", risk: "low", kind: "general",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Espera"], tests: ["node --version"], dependsOn: [foreign.ref] }), /REQUEST-DEPENDENCY: .*la envió svc-c/);
+  // a1 pidió R1 a B, que la atiende con b1; b1 pidió R2 a A, que la atiende con a2. Si a2 esperara R1, nadie lo destrabaría.
+  const a1 = await generalUnit(paths.a, "A necesita el recurso de B");
+  const r1 = await send(paths.a, "svc-b", SPEC, { unit: a1.id });
+  const b1 = await generalUnit(paths.b, "B atiende a A y necesita un dato de A");
+  await acceptRequest({ project: paths.b, id: r1.id, units: [b1.id] });
+  const r2 = await send(paths.b, "svc-a", SPEC, { unit: b1.id });
+  const a2 = await generalUnit(paths.a, "A publica el dato que B necesita");
+  await acceptRequest({ project: paths.a, id: r2.id, units: [a2.id] });
+  await assert.rejects(relink(paths.a, a2.id, [r1.ref]), /REQUEST-WAIT-CYCLE: /);
+  // a1 sí puede esperar R1 de forma explícita: es la espera que ya declaró al pedirla.
+  await relink(paths.a, a1.id, [r1.ref]);
+  assert.deepEqual((await showWorkItem({ project: paths.a, id: a1.id })).unit.depends_on, [r1.ref]);
+});
+
+test("una unit que espera una petición abierta no se retira hasta cancelarla", async (t) => {
+  const { paths } = await eco(t);
+  const waiter = await generalUnit(paths.billing, "Mostrar el saldo en la factura");
+  await generalUnit(paths.billing, "Hermana que sigue en el plan de facturación");
+  const sent = await send(paths.billing, "core-data", SPEC, { unit: waiter.id });
+  await relink(paths.billing, waiter.id, [sent.ref]);
+  const remove = () => removeAuthorizedUnit({ project: paths.billing, id: waiter.id, reason: "El plan cambió" });
+  await assert.rejects(remove(), (error) => error.message.startsWith("WORK-REMOVE-REFERENCED") && error.message.includes(sent.ref)
+    && error.message.includes(`nilo request:cancel --id ${sent.id}`));
+  await cancelRequest({ project: paths.billing, id: sent.id, reason: "El plan cambió" });
+  assert.equal((await remove()).item.status, "REMOVED");
 });

@@ -1,3 +1,4 @@
+import { UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -32,7 +33,7 @@ const base = (id) => ({
   read_set: ["src/**"], write_set: ["src/work-items.mjs"], acceptance: ["El contrato queda validado"],
   tests: ["node --test"], relations: [], assigned_role: "developer", depends_on: [], security: null,
   human_gate: null, created_by: null, changes: [], created_at: "2026-09-13T00:00:00.000Z", updated_at: "2026-09-13T00:00:00.000Z",
-  $schema: "../schema/work-item.schema.json", schema_version: "1.4.0",
+  $schema: "../schema/work-item.schema.json", schema_version: UNIT_SCHEMA_VERSION,
 });
 
 test("kind=code exige, valida y normaliza code_unit antes de persistir", async (t) => {

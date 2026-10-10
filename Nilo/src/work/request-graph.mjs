@@ -1,4 +1,7 @@
+import { realpath } from "node:fs/promises";
 import { REQUEST_REF, UNIT_REF } from "#core/json";
+import { discoverKnowledge } from "#knowledge/knowledge";
+import { ecosystemServices } from "#knowledge/ecosystem";
 import { unitLocations } from "#work/unit-storage";
 import { isClosed } from "#work/unit-states";
 import { inboxPath, readArea, readStoreJson } from "#work/request-store";
@@ -104,4 +107,59 @@ export async function assertNoWaitCycle(services, from, to) {
         + `${[from, ...route].map(shown).join(" → ")}. Ninguna sesión lo destraba; atiéndela con units que no esperen a quien la pidió`);
     }
   }
+}
+
+/** Los servicios del ecosistema de `root` y cuál es él; fuera de un ecosistema, ninguno. */
+export async function requestServices(root) {
+  const discovery = await discoverKnowledge(root);
+  if (discovery.config.mode !== "ecosystem") return { discovery, services: [], self: null };
+  const services = await ecosystemServices(discovery);
+  const own = await realpath(root);
+  return { discovery, services, self: services.find((service) => service.path === own) ?? null };
+}
+
+/** La petición de una referencia `request:<servicio>/REQ-…`, leída en el buzón de su destino, o null. */
+export async function readRequestRef(services, ref) {
+  const match = REQUEST_REF.exec(ref);
+  if (!match) return null;
+  const target = services.find((service) => service.id === match[1]);
+  return target ? readStoreJson(target.path, inboxPath(match[2])) : null;
+}
+
+/**
+ * Por qué una unit de `root` no puede esperar a la petición `ref` (E1, 10.1.0),
+ * o null si puede: la petición existe, la envió este servicio —una unit espera
+ * lo que pidió su servicio, no lo que otro pidió— y se puede completar. Con
+ * `unitId` (una unit que ya existe), la espera nueva no cierra un ciclo.
+ */
+export async function requestDependencyProblem(root, ref, unitId = null) {
+  const { services, self } = await requestServices(root);
+  if (!self?.id) return `${ref}: una unit sólo espera peticiones en un servicio de un ecosistema`;
+  const request = await readRequestRef(services, ref);
+  if (!request) return `${ref}: no existe la petición (nilo request:list da las que envió ${self.id})`;
+  if (request.from.service !== self.id) return `${ref}: la envió ${request.from.service}; una unit espera las peticiones que envió su servicio`;
+  if (!OPEN_REQUEST.has(request.status) && request.status !== "COMPLETED") return `${ref}: está ${request.status} y no se va a completar`;
+  if (unitId) {
+    const match = REQUEST_REF.exec(ref);
+    try { await assertNoWaitCycle(services, unitNode(self.id, unitId), [requestNode(match[1], match[2])]); } catch (error) { return error.message; }
+  }
+  return null;
+}
+
+/**
+ * Las peticiones abiertas que este servicio envió para la unit `unitId`
+ * (`from.unit`) o que la unit espera (`refs`), con su estado en el destino.
+ */
+export async function openRequestsFor(root, unitId, refs = new Set()) {
+  const outbox = await readArea(root, "outbox");
+  const related = outbox.filter((reference) => reference.unit === unitId || refs.has(`request:${reference.to.service}/${reference.id}`));
+  if (!related.length) return [];
+  const { services } = await requestServices(root);
+  const found = [];
+  for (const reference of related) {
+    const ref = `request:${reference.to.service}/${reference.id}`;
+    const request = await readRequestRef(services, ref);
+    if (request && OPEN_REQUEST.has(request.status)) found.push({ id: reference.id, ref, to: reference.to.service, status: request.status });
+  }
+  return found;
 }

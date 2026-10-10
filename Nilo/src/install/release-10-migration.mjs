@@ -2,7 +2,9 @@ import { sha256 } from "#core/json";
 import { UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 
 /**
- * Migración a 10.0.0 (G1): una unit pasa al schema 1.4.0, viva o archivada.
+ * Migración a 10.0.0 (G1): una unit pasa al schema vigente (`UNIT_SCHEMA_VERSION`), viva o
+ * archivada. 10.1.0 (E1) sube a 1.5.0 sin campos nuevos que rellenar: el mismo paso lleva
+ * una unit de 1.4.0 a la vigente.
  *
  * Hasta 10.0.0 cada comando que cambiaba una unit dejaba su propia constancia:
  * `work:amend` en `contract_amendments` y `work:risk` en `risk_corrections`.
@@ -13,9 +15,9 @@ import { UNIT_SCHEMA_VERSION } from "#work/unit-fields";
  * decía. `created_by` es null: la unit no guardaba quién la creó.
  *
  * Una archivada también se convierte. Su contenido no cambia, pero el lector
- * sólo admite 1.4.0, y dejarla en su versión obligaría a leer dos formas.
+ * sólo admite el vigente, y dejarla en su versión obligaría a leer dos formas.
  *
- * Es pura e idempotente: una unit en 1.4.0 sale tal cual.
+ * Es pura e idempotente: una unit en el schema vigente sale tal cual.
  */
 
 /** Una enmienda de `work:amend`: `changed` nombraba secciones del code_unit; `fields` son campos de la unit. */

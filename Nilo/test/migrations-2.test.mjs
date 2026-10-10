@@ -1,3 +1,4 @@
+import { UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -551,7 +552,7 @@ test("upgrade lleva units abiertas y cerradas de schema anterior al vigente y no
   await applyUpgrade({ project: data.root, apply: true });
 
   const migratedOpen = JSON.parse(await readFile(join(unitsDir, "unit-open-v1.json"), "utf8"));
-  assert.equal(migratedOpen.schema_version, "1.4.0");
+  assert.equal(migratedOpen.schema_version, UNIT_SCHEMA_VERSION);
   assert.deepEqual(migratedOpen.relations, []);
   assert.deepEqual(migratedOpen.depends_on, []);
   assert.deepEqual(migratedOpen.changes, []);
@@ -565,9 +566,9 @@ test("upgrade lleva units abiertas y cerradas de schema anterior al vigente y no
   assert.equal(migratedOpen.risk, openUnitV1.risk);
   assert.equal(migratedOpen.status, openUnitV1.status);
 
-  // La unit DONE conserva todo lo suyo: sólo cambia de schema y gana lo que 1.4.0 exige
+  // La unit DONE conserva todo lo suyo: sólo cambia de schema y gana lo que el schema vigente exige
   const migratedDone = JSON.parse(await readFile(join(unitsDir, "unit-done-v1.json"), "utf8"));
-  assert.deepEqual(migratedDone, { ...doneUnitV1, schema_version: "1.4.0", created_by: null, changes: [] });
+  assert.deepEqual(migratedDone, { ...doneUnitV1, schema_version: UNIT_SCHEMA_VERSION, created_by: null, changes: [] });
 
   // Idempotencia: segunda pasada sin cambios
   const secondPass = await applyUpgrade({ project: data.root, apply: true });

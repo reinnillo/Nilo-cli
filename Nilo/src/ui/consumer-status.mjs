@@ -1,4 +1,4 @@
-import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF } from "#core/json";
+import { INITIATIVE_ID, NODE_SEQ_ID, REQUEST_REF, UNIT_REF } from "#core/json";
 import { readHarnessConfig } from "#install/install";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readdir, readFile } from "node:fs/promises";
@@ -21,7 +21,8 @@ const CONSUMER_STATUS_MESSAGES = Object.freeze({
 
 function ordered(values, compare = (left, right) => String(left).localeCompare(String(right))) { return [...values].sort(compare); }
 function statusCounts(items) { return Object.fromEntries(PLANNED_STATUSES.map((status) => [status, items.filter((item) => item.status === status).length])); }
-function publicUnit(item) { return { id: item.id, status: item.status, depends_on: ordered(item.depends_on ?? []) }; }
+// El estado público es el grafo de units del proyecto: esperar una petición de otro servicio (E1, 10.1.0) no es una arista suya.
+function publicUnit(item) { return { id: item.id, status: item.status, depends_on: ordered((item.depends_on ?? []).filter((ref) => !REQUEST_REF.test(ref))) }; }
 function invalid() { throw new ConsumerStatusError("STATUS_SOURCE_INVALID"); }
 function inconsistent() { throw new ConsumerStatusError("STATUS_SOURCE_INCONSISTENT"); }
 

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:nilo:schema:work-item-1.4.0",
+  "$id": "urn:nilo:schema:work-item-1.5.0",
   "title": "Nilo work item",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "relations", "assigned_role", "depends_on", "security", "created_by", "changes", "created_at", "updated_at"],
   "properties": {
     "$schema": { "const": "../schema/work-item.schema.json" },
-    "schema_version": { "const": "1.4.0" },
+    "schema_version": { "const": "1.5.0" },
     "id": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" },
     "goal": { "type": "string", "minLength": 12 },
     "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE", "REMOVED"] },
@@ -33,7 +33,9 @@
       }
     },
     "assigned_role": { "type": ["string", "null"], "enum": [null, "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator"] },
-    "depends_on": { "type": "array", "items": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" }, "uniqueItems": true },
+    "depends_on": { "type": "array", "description": "Units de este servicio o, desde 1.5.0 (10.1.0), peticiones que envió a otro servicio del ecosistema (request:<servicio>/REQ-…): la unit espera a que se completen.", "items": { "type": "string", "anyOf": [
+      { "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" },
+      { "pattern": "^request:[a-z0-9][a-z0-9._-]{2,79}/REQ-\\d{8}-[0-9a-f]{8}$" }] }, "uniqueItems": true },
     "security": {
       "oneOf": [
         { "type": "null" },

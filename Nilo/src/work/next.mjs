@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { readJson } from "#core/json";
+import { REQUEST_REF, readJson } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { executionLane } from "#execution/isolation";
 import { readHarnessConfig } from "#install/install";
@@ -26,6 +26,7 @@ import { NEW_NODE_FLAGS, placementFile, unitPosition } from "#work/unit-placemen
 import { phaseGate, restructurePending, singleUnitBlocks, workTreeOrder } from "#work/work-plan";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { REQUEST_STORE } from "#work/request-store";
+import { requestsOverview } from "#work/requests";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
 import { git, workingTreePaths } from "#core/git";
@@ -589,6 +590,21 @@ async function firstUnitStep(root, claims) {
 }
 
 /**
+ * Una petición que la unit esperaba se rechazó o se canceló (E1, 10.1.0): no se
+ * va a completar y la unit no se abre nunca. Lo decide el planner: quitar la
+ * dependencia y hacer el trabajo de otra forma, pedirlo de nuevo o retirar la unit.
+ */
+async function rejectedRequestStep(root, claims, unitId, refs, initiative) {
+  const { prerequisites, identity } = await plannerRoute(root, claims, { context: initiative ?? null });
+  return { do: `Replanificar ${unitId}: ${refs.join(", ")} no se va a completar`,
+    command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`,
+    alternatives: [`nilo work:remove --id ${unitId} --reason TEXT ${identity}`],
+    prerequisites,
+    why: `REQUEST-REJECTED: ${unitId} espera ${refs.join(", ")}, rechazada o cancelada (nilo request:show --id ${REQUEST_REF.exec(refs[0])[2]} da el motivo). `
+      + "Lo decide el planner: quitar la dependencia (PATH trae depends_on sin ella) y hacer el trabajo de otra forma, pedirlo de nuevo con request:send, o retirar la unit" };
+}
+
+/**
  * Un bloque de una unit no se lanza (A3, 9.0.0): el planner suma la unit a otro
  * bloque de su fase que la admita o completa el suyo con otra unit. Sólo sale
  * cuando no queda otro trabajo que abrir; el lote lo muestra antes, esperando.
@@ -1028,12 +1044,19 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a
   // rechazar igual, pero `next` debe ahorrar esa ronda y ofrecer trabajo viable.
   const blockedDependencies = new Map();
+  // Ni una que espera una petición abierta a otro servicio (E1, 10.1.0): avanza allí, no aquí.
+  const awaitingRequests = new Map();
   for (const item of open) {
-    const blocked = [];
-    for (const ref of item.depends_on ?? []) if ((await dependency(ref)).blocking) blocked.push(ref);
+    const blocked = []; const awaiting = [];
+    for (const ref of item.depends_on ?? []) {
+      const verdict = await dependency(ref);
+      if (verdict.blocking) blocked.push(ref);
+      else if (verdict.kind === "request" && !verdict.satisfied) awaiting.push(ref);
+    }
     if (blocked.length) blockedDependencies.set(item.id, blocked);
+    else if (awaiting.length) awaitingRequests.set(item.id, awaiting);
   }
-  const eligible = open.filter((item) => !blockedDependencies.has(item.id));
+  const eligible = open.filter((item) => !blockedDependencies.has(item.id) && !awaitingRequests.has(item.id));
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
   const phases = await phaseGate(root, items);
@@ -1066,6 +1089,15 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   const candidates = ordered(workable.some(inFocus) ? workable.filter(inFocus) : workable);
 
   const { blockers, isolation_verified } = await blockersFor(root);
+  // Las peticiones a otros servicios y las recibidas (E1, 10.1.0); una rechazada que una unit espera la retiene.
+  const requests = await requestsOverview(root, items);
+  for (const [unit, refs] of blockedDependencies) {
+    for (const ref of refs.filter((entry) => REQUEST_REF.test(entry))) {
+      blockers.push({ code: "REQUEST-REJECTED", unit, request: ref,
+        detail: `${unit} espera ${ref}, que se rechazó o se canceló y no se va a completar; el planner replanifica con work:update`,
+        command: `nilo request:show --id ${REQUEST_REF.exec(ref)[2]}` });
+    }
+  }
   const mountDeficits = await externalMountDiagnostics(root, audited);
   for (const deficit of mountDeficits) blockers.push({ ...deficit,
     command: "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply",
@@ -1137,9 +1169,17 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     step = launchStep(chosen.step, target.id, launch);
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
-    step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
+    const rejected = dependencies.filter((ref) => REQUEST_REF.test(ref));
+    if (rejected.length) step = await rejectedRequestStep(root, claims, dependent, rejected, initiativeOf.get(dependent));
+    else step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
       command: `nilo history --id ${dependencies[0]}`,
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
+  } else if (awaitingRequests.size) {
+    const [unit, refs] = awaitingRequests.entries().next().value;
+    step = { do: `Esperar a que otro servicio complete ${refs.join(", ")}`,
+      command: `nilo request:show --id ${REQUEST_REF.exec(refs[0])[2]}`,
+      why: `${[...awaitingRequests.keys()].join(", ")} esperan peticiones abiertas en otros servicios (${unit}: ${refs.join(", ")}); `
+        + "no queda otra unit elegible aquí. Su servicio las atiende y, al completarlas, despierta a éste" };
   } else if (single) {
     step = await singleBlockStep(root, claims, single.id, singles.get(single.id));
   } else if (restructure.length) {
@@ -1161,6 +1201,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   return { ...header,
     active, next: guided.step, blockers: guided.blockers, isolation_verified,
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
+    ...(awaitingRequests.size ? { awaiting_requests: Object.fromEntries(awaitingRequests) } : {}),
     ...await inFlight(root, open, { claims, agents, initiativeOf, blockStates: blocks.blockOfUnit }),
     ...(await unownedChanges(root) ?? {}),
     ...(flashFirst ? { flash: { id: flashFirst.flash.id, status: flashFirst.flash.status, request: flashFirst.flash.requested.text,
@@ -1168,6 +1209,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
+    ...(requests ? { requests } : {}),
     ...(launch ? { launch } : {}),
     session: contextVerdict(context),
     ...await write() };

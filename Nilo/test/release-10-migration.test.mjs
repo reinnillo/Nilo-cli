@@ -99,9 +99,9 @@ const migratedCorrection = (entry) => ({ fields: ["risk"], previous: { risk: ent
   to_sha256: sha256({ risk: entry.to }), reason: entry.reason, agent_id: "owner-90", delegation_id: null, changed_at: entry.corrected_at,
   status_when_changed: "READY", run: null, migrated_from: { record: "risk_corrections", entry } });
 
-test("upgrade de 9.0.0: cada unit, viva o archivada, pasa a 1.4.0 con sus constancias en changes[] sin perder nada, y el almacén queda adoptado", async (t) => {
+test("upgrade de 9.0.0: cada unit, viva o archivada, pasa al schema vigente con sus constancias en changes[] sin perder nada, y el almacén queda adoptado", async (t) => {
   const { root, legacy, ids } = await proyecto900(t);
-  await assert.rejects(listWorkItems(root), /WORK-ITEM-SCHEMA-OUTDATED: .* 1\.3\.0, anterior a 10\.0\.0; nilo upgrade --apply/,
+  await assert.rejects(listWorkItems(root), /WORK-ITEM-SCHEMA-OUTDATED: .* 1\.3\.0, anterior al vigente; nilo upgrade --apply/,
     "antes del upgrade, una unit de 9.0.0 no se lee y el error dice cómo migrarla");
   const before = await files(root, ".Nilo/work");
 
@@ -152,22 +152,23 @@ test("upgrade de 9.0.0: cada unit, viva o archivada, pasa a 1.4.0 con sus consta
   assert.deepEqual(Object.keys(restored).filter((path) => path.startsWith(".Nilo/work/journal/")), []);
 });
 
-test("la conversión a 1.4.0 vale para todo schema anterior, conserva cada campo y es idempotente", () => {
+test("la conversión al schema vigente vale para todo schema anterior, conserva cada campo y es idempotente", () => {
   const base = { $schema: "../schema/work-item.schema.json", id: "UNIT-LEGADA", goal: "Una unit de un schema anterior", status: "DONE", risk: "low",
     read_set: ["docs/**"], write_set: ["docs/**"], acceptance: ["Queda escrito"], tests: ["node --version"], assigned_role: null,
     human_gate: null, created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-02T00:00:00.000Z" };
-  for (const version of ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]) {
+  // 1.4.0 (10.0.0) también es anterior desde 1.5.0 (10.1.0, E1).
+  for (const version of ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"]) {
     const old = { ...base, schema_version: version };
     assert.throws(() => validateWorkItem(old), new RegExp(`WORK-ITEM-SCHEMA-OUTDATED: UNIT-LEGADA está en el schema ${version.replaceAll(".", "\\.")}`));
     const converted = convertUnitTo10(old);
-    assert.deepEqual(converted, { ...old, schema_version: "1.4.0", relations: [], depends_on: [], security: null, created_by: null, changes: [] }, version);
-    assert.equal(validateWorkItem(converted).schema_version, "1.4.0");
-    assert.equal(convertUnitTo10(converted), converted, `${version}: una unit en 1.4.0 sale tal cual`);
+    assert.deepEqual(converted, { ...old, schema_version: UNIT_SCHEMA_VERSION, relations: [], depends_on: [], security: null, created_by: null, changes: [] }, version);
+    assert.equal(validateWorkItem(converted).schema_version, UNIT_SCHEMA_VERSION);
+    assert.equal(convertUnitTo10(converted), converted, `${version}: una unit en el schema vigente sale tal cual`);
   }
   assert.throws(() => validateWorkItem({ ...base, schema_version: "2.0.0" }), /work-item.schema_version desconocido: 2\.0\.0/);
   const current = convertUnitTo10({ ...base, schema_version: "1.3.0" });
   for (const field of ["created_by", "changes"]) {
     const { [field]: _missing, ...without } = current;
-    assert.throws(() => validateWorkItem(without), new RegExp(`work-item\\.${field}`), `1.4.0 exige ${field}`);
+    assert.throws(() => validateWorkItem(without), new RegExp(`work-item\\.${field}`), `el schema vigente exige ${field}`);
   }
 });

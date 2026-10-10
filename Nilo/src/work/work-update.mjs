@@ -17,6 +17,7 @@ import { assertStoreIntegrity } from "#work/store-journal";
 import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
 import { archivedStatuses, nodeNumber } from "#work/work-plan";
 import { dependencyResolver, detectCycles } from "#work/dependency-graph";
+import { requestDependencyProblem } from "#work/request-graph";
 
 /**
  * `work:update` (10.0.0): la U del CRUD de units. El planner con autoridad
@@ -178,7 +179,16 @@ async function assertDependencies(root, { item, next, initiativeId }) {
   const dependency = dependencyResolver(root);
   for (const id of added) {
     if (id === item.id) { problems.push(`${id}: una unit no puede depender de sí misma`); continue; }
-    const { status, satisfied, never } = await dependency(id);
+    const { kind, status, satisfied, never } = await dependency(id);
+    if (kind === "request") {
+      // Una petición a otro servicio (E1, 10.1.0): la envió este servicio, se puede completar y su espera no cierra un ciclo.
+      const problem = await requestDependencyProblem(root, id, item.id);
+      if (problem) problems.push(problem);
+      else if (PAST_THE_CLAIM.has(item.status) && !satisfied) {
+        problems.push(`${id}: está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias, así que la petición no la retendría`);
+      }
+      continue;
+    }
     if (status === null) { problems.push(`${id}: no existe la unit`); continue; }
     if (never) {
       problems.push(`${id}: está ${status} y no se va a terminar; una dependencia suya no se satisface nunca`);

@@ -10,8 +10,10 @@
 /**
  * La versión del schema de la unit que escribe y lee Nilo. Una anterior la
  * convierte `upgrade` (`release-10-migration`); no hay lectura de dos formas.
+ * 1.4.0 (10.0.0): `created_by`, `changes[]` y `REMOVED`. 1.5.0 (10.1.0, E1):
+ * `depends_on` admite una petición a otro servicio (`request:<servicio>/REQ-…`).
  */
-export const UNIT_SCHEMA_VERSION = "1.4.0";
+export const UNIT_SCHEMA_VERSION = "1.5.0";
 
 /** Las clases de campo, con quién los cambia. */
 export const FIELD_CLASSES = Object.freeze({

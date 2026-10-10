@@ -1,3 +1,4 @@
+import { UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -343,7 +344,7 @@ test("code:run:start solo acepta el code_unit persistido de un work-item kind=co
     /CODE-RUN-WORK-ITEM-KIND-INVALID: GENERAL-DEMO declara kind=general/);
 
   const legacy = {
-    $schema: "../schema/work-item.schema.json", schema_version: "1.4.0", id: "LEGACY-DEMO",
+    $schema: "../schema/work-item.schema.json", schema_version: UNIT_SCHEMA_VERSION, id: "LEGACY-DEMO",
     goal: "Conservar una unit anterior para probar su rechazo", status: "READY", risk: "medium",
     read_set: ["docs/**"], write_set: ["docs/**"], acceptance: [], tests: [], relations: [],
     assigned_role: null, depends_on: [], security: null, human_gate: null, created_by: null, changes: [],

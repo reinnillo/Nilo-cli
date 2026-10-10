@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { relative } from "node:path";
 import { REQUEST_ID, assertString } from "#core/json";
-import { exists, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { git } from "#core/git";
 import { normalizeUntrustedText } from "#core/untrusted-text";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -352,4 +352,27 @@ export async function verifyRequestStore({ project = "." } = {}) {
   const root = await resolveProject(project);
   await assertStoreIntegrity(root, { store: REQUEST_STORE });
   return { ok: true, files: (await readArea(root, "inbox")).length + (await readArea(root, "outbox")).length };
+}
+
+/**
+ * Las peticiones para `next` (E1, 10.1.0): las enviadas con su estado, leído en
+ * el destino, y las units de aquí que las esperan; y las recibidas. Null en un
+ * proyecto sin buzón, que es lo normal fuera de un ecosistema: `next` no paga
+ * el recorrido del ecosistema si no hay nada que leer.
+ */
+export async function requestsOverview(root, items = []) {
+  if (!(await exists(harnessPaths(root).requests))) return null;
+  let context;
+  try { context = await requestContext(root); } catch (error) { return { error: error.message, outbound: [], inbound: [] }; }
+  const waiting = (ref) => items.filter((item) => (item.depends_on ?? []).includes(ref)).map((item) => item.id);
+  const outbound = [];
+  for (const reference of await readArea(context.root, "outbox")) {
+    const sent = await sentRequest(context, reference);
+    const ref = requestRef(reference.to.service, reference.id);
+    outbound.push({ id: reference.id, ref, to: reference.to.service, status: sent.request?.status ?? null, unit: reference.unit,
+      waiting: waiting(ref), wake: sent.request?.wake ?? null, ...(sent.request ? {} : { missing: true }) });
+  }
+  const inbound = (await readArea(context.root, "inbox")).map((request) => ({ id: request.id, ref: requestRef(context.self.id, request.id),
+    from: request.from.service, kind: request.kind, status: request.status, units: request.units, summary: request.summary, wake: request.wake }));
+  return { service: context.self.id, outbound, inbound };
 }

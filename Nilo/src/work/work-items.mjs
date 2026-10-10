@@ -1,12 +1,13 @@
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
+import { INITIATIVE_ID, REQUEST_REF, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
+import { requestDependencyProblem } from "#work/request-graph";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
@@ -190,8 +191,8 @@ export function validateWorkItem(value) {
   const item = assertObject(value, "work-item");
   if (item.schema_version !== UNIT_SCHEMA_VERSION) {
     // Una unit anterior la convierte upgrade, viva o archivada: no se lee de dos formas.
-    throw new Error(/^1\.[0-3]\.0$/.test(item.schema_version)
-      ? `WORK-ITEM-SCHEMA-OUTDATED: ${item.id ?? "work-item"} está en el schema ${item.schema_version}, anterior a 10.0.0; nilo upgrade --apply la lleva a ${UNIT_SCHEMA_VERSION}`
+    throw new Error(/^1\.[0-4]\.0$/.test(item.schema_version)
+      ? `WORK-ITEM-SCHEMA-OUTDATED: ${item.id ?? "work-item"} está en el schema ${item.schema_version}, anterior al vigente; nilo upgrade --apply la lleva a ${UNIT_SCHEMA_VERSION}`
       : `work-item.schema_version desconocido: ${item.schema_version}`);
   }
   assertString(item.id, "work-item.id", { pattern: UNIT_REF });
@@ -213,7 +214,10 @@ export function validateWorkItem(value) {
   if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw retiredRoleError(item.assigned_role) ?? new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
   const dependencies = item.depends_on ?? [];
   if (!Array.isArray(dependencies)) throw new Error("work-item.depends_on debe ser una lista");
-  for (const dependency of dependencies) assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
+  // Una unit de este servicio o una petición que envió a otro (E1, 10.1.0).
+  for (const dependency of dependencies) {
+    if (!REQUEST_REF.test(dependency)) assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
+  }
   const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
   if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
   if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
@@ -447,6 +451,11 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
     if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
+    if (REQUEST_REF.test(dependency)) {
+      const problem = await requestDependencyProblem(root, dependency);
+      if (problem) throw new Error(`REQUEST-DEPENDENCY: ${problem}`);
+      continue;
+    }
     await getWorkItem(root, dependency);
   }
   return { item, definition, build };
@@ -579,6 +588,12 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
   else {
     for (const dependency of dependencies) {
+      if (typeof dependency === "string" && REQUEST_REF.test(dependency)) {
+        // Una unit nueva no tiene quién la espere: su espera no puede cerrar un ciclo.
+        const problem = await requestDependencyProblem(root, dependency);
+        if (problem) fail("depends_on", problem);
+        continue;
+      }
       if (typeof dependency !== "string" || !UNIT_REF.test(dependency)) { fail("depends_on", `id inválido: ${JSON.stringify(dependency)}`); continue; }
       await getWorkItem(root, dependency).catch(() => fail("depends_on", `no existe la unit ${dependency}`));
     }
