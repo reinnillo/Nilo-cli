@@ -7,6 +7,12 @@
  * cambiara. Un campo nuevo del schema no pasa la prueba hasta tener clase.
  */
 
+/**
+ * La versión del schema de la unit que escribe y lee Nilo. Una anterior la
+ * convierte `upgrade` (`release-10-migration`); no hay lectura de dos formas.
+ */
+export const UNIT_SCHEMA_VERSION = "1.4.0";
+
 /** Las clases de campo, con quién los cambia. */
 export const FIELD_CLASSES = Object.freeze({
   identity: "fija al crear la unit: nadie la cambia",
@@ -48,8 +54,6 @@ export const UNIT_FIELDS = Object.freeze({
   updated_at: field("runtime"),
   relations: field("runtime"),
   decisions: field("runtime"),
-  risk_corrections: field("runtime"),
-  contract_amendments: field("runtime"),
   changes: field("runtime"),
   removal: field("runtime"),
   human_gate: field("legacy"),

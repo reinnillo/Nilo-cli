@@ -11,7 +11,7 @@ import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitIn
 import { NODE_DECLARATIONS, declarationErrors, isPhaseKind, normalizeScope, phaseKindMismatches } from "#work/phase-kinds";
 import { reviewUnitDefinition } from "#work/unit-definition";
 import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
-import { admitsField, needsPlanningAuthority, TREE_FIELDS } from "#work/unit-fields";
+import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
@@ -188,7 +188,12 @@ function normalizeSecurityProfile(profile, tests) {
 
 export function validateWorkItem(value) {
   const item = assertObject(value, "work-item");
-  if (!new Set(["1.0.0", "1.1.0", "1.2.0", "1.3.0"]).has(item.schema_version)) throw new Error(`work-item.schema_version desconocido: ${item.schema_version}`);
+  if (item.schema_version !== UNIT_SCHEMA_VERSION) {
+    // Una unit anterior la convierte upgrade, viva o archivada: no se lee de dos formas.
+    throw new Error(/^1\.[0-3]\.0$/.test(item.schema_version)
+      ? `WORK-ITEM-SCHEMA-OUTDATED: ${item.id ?? "work-item"} está en el schema ${item.schema_version}, anterior a 10.0.0; nilo upgrade --apply la lleva a ${UNIT_SCHEMA_VERSION}`
+      : `work-item.schema_version desconocido: ${item.schema_version}`);
+  }
   assertString(item.id, "work-item.id", { pattern: UNIT_REF });
   assertString(item.goal, "work-item.goal", { min: 12 });
   if (!STATUSES.has(item.status)) throw new Error(`work-item.status desconocido: ${item.status}`);
@@ -222,7 +227,8 @@ export function validateWorkItem(value) {
     throw new Error("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }");
   }
   // Quién creó la unit (10.0.0): null en las anteriores, que no lo guardaban.
-  if (item.created_by !== undefined && item.created_by !== null) {
+  if (item.created_by === undefined) throw new Error("work-item.created_by es obligatorio: quién la creó, o null si no se sabe");
+  if (item.created_by !== null) {
     const creator = assertObject(item.created_by, "work-item.created_by");
     const keys = ["agent_id", "delegation_id", "planning_context"];
     for (const key of keys) assertString(creator[key], `work-item.created_by.${key}`);
@@ -250,16 +256,9 @@ export function validateWorkItem(value) {
     throw new Error("CODE-UNIT-DELIVERABLE-MISMATCH: una unit kind=code entrega código ejecutable; "
       + "para un informe usa kind=general con el rol que lo escribe, o parte la unit en las dos entregas");
   }
-  // El historial de correcciones de riesgo es inmutable y sólo crece.
-  if (item.risk_corrections !== undefined && !Array.isArray(item.risk_corrections)) {
-    throw new Error("work-item.risk_corrections debe ser una lista");
-  }
-  // Igual que el de riesgo: la constancia de las enmiendas del contrato sólo crece.
-  if (item.contract_amendments !== undefined && !Array.isArray(item.contract_amendments)) {
-    throw new Error("work-item.contract_amendments debe ser una lista");
-  }
   // La constancia de work:update (10.0.0): una entrada por cambio, y sólo crece.
-  if (item.changes !== undefined && !Array.isArray(item.changes)) throw new Error("work-item.changes debe ser una lista");
+  // Sustituye a `risk_corrections` y `contract_amendments`, que upgrade trae aquí.
+  if (!Array.isArray(item.changes)) throw new Error("work-item.changes debe ser una lista");
   return { ...item, ...codeContract };
 }
 
@@ -404,7 +403,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
       : {};
     return validateWorkItem({
       $schema: "../schema/work-item.schema.json",
-      schema_version: "1.3.0",
+      schema_version: UNIT_SCHEMA_VERSION,
       id: ref,
       goal,
       ...(kind === undefined ? {} : { kind }),
@@ -434,6 +433,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
       // Quién la creó, de la autoridad que work:add comprobó; null es «no se
       // sabe» (una unit sembrada sin planner). El instante es `created_at`.
       created_by: createdBy,
+      changes: [],
       created_at: now(),
       updated_at: now(),
     });
@@ -649,11 +649,11 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (!errors.length) {
     try {
       const ref = sampleRef(options.initiativeId);
-      const item = validateWorkItem({ schema_version: "1.3.0", id: ref, goal: options.goal, kind: options.kind,
+      const item = validateWorkItem({ schema_version: UNIT_SCHEMA_VERSION, id: ref, goal: options.goal, kind: options.kind,
         ...(options.kind === "code" ? { code_unit: { ...options.codeUnit, id: ref } } : {}), status: "READY", risk, deliverable: options.deliverable,
         read_set: normalizePaths(options.readSet, "read_set"), write_set: normalizePaths(options.writeSet, "write_set"),
         acceptance: options.acceptance, tests: options.tests, relations: [], assigned_role: options.assignedRole,
-        depends_on: options.dependsOn, security: null });
+        depends_on: options.dependsOn, security: null, created_by: null, changes: [] });
       for (const problem of addOversizeSignals(reviewUnitDefinition(item), item).blocking) fail("definition", problem, null);
     } catch (error) {
       if (!/security/.test(error.message)) fail("definition", error.message, null);

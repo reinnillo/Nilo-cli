@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:nilo:schema:work-item-1.3.0",
+  "$id": "urn:nilo:schema:work-item-1.4.0",
   "title": "Nilo work item",
   "type": "object",
   "additionalProperties": false,
-  "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "relations", "assigned_role", "depends_on", "security", "created_at", "updated_at"],
+  "required": ["$schema", "schema_version", "id", "goal", "status", "risk", "read_set", "write_set", "acceptance", "tests", "relations", "assigned_role", "depends_on", "security", "created_by", "changes", "created_at", "updated_at"],
   "properties": {
     "$schema": { "const": "../schema/work-item.schema.json" },
-    "schema_version": { "const": "1.3.0" },
+    "schema_version": { "const": "1.4.0" },
     "id": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" },
     "goal": { "type": "string", "minLength": 12 },
     "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE", "REMOVED"] },
@@ -33,51 +33,6 @@
       }
     },
     "assigned_role": { "type": ["string", "null"], "enum": [null, "planner", "product-designer", "developer", "auditor", "debugger", "security-adversary", "skill-curator"] },
-    "risk_corrections": {
-      "type": "array",
-      "description": "Historial inmutable de correcciones del riesgo declarado. Conserva el valor anterior para que el registro no afirme que la unit siempre estuvo a su nivel actual.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["from", "to", "corrected_by", "reason", "corrected_at", "status_when_corrected"],
-        "properties": {
-          "from": { "type": "string" },
-          "to": { "type": "string" },
-          "corrected_by": { "type": "string" },
-          "reason": { "type": "string" },
-          "corrected_at": { "type": "string" },
-          "status_when_corrected": { "type": "string" },
-          "derived_risk": { "type": ["string", "null"] }
-        }
-      }
-    },
-    "contract_amendments": {
-      "type": "array",
-      "description": "Historial inmutable de enmiendas del contrato (work:amend). Conserva el contrato anterior y el run al que afectó, para que el registro siga diciendo contra qué se auditó cada ronda.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["from_sha256", "to_sha256", "changed", "previous", "reason", "amended_by", "amended_at", "status_when_amended", "run"],
-        "properties": {
-          "from_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "to_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "changed": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-          "previous": { "type": "object" },
-          "reason": { "type": "string" },
-          "amended_by": { "type": "string" },
-          "delegation_id": { "type": ["string", "null"] },
-          "amended_at": { "type": "string" },
-          "status_when_amended": { "type": "string" },
-          "run": {
-            "oneOf": [
-              { "type": "null" },
-              { "type": "object", "additionalProperties": false, "required": ["run_id", "state", "round"],
-                "properties": { "run_id": { "type": "string" }, "state": { "type": "string" }, "round": { "type": "integer" } } }
-            ]
-          }
-        }
-      }
-    },
     "depends_on": { "type": "array", "items": { "type": "string", "pattern": "^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" }, "uniqueItems": true },
     "security": {
       "oneOf": [
@@ -139,7 +94,7 @@
         "decided_at": { "type": "string", "format": "date-time" } } } },
     "changes": {
       "type": "array",
-      "description": "Constancia de work:update (10.0.0), una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, el planner y el run al que afectó.",
+      "description": "Constancia de work:update (10.0.0), una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, el planner y el run al que afectó. upgrade trae aquí las de work:amend (contract_amendments) y work:risk (risk_corrections) anteriores a 10.0.0, con su registro original en migrated_from.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -151,9 +106,14 @@
           "to_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "reason": { "type": "string", "minLength": 12 },
           "agent_id": { "type": "string", "minLength": 1 },
-          "delegation_id": { "type": "string", "minLength": 1 },
+          "delegation_id": { "type": ["string", "null"], "minLength": 1, "description": "null sólo en una entrada migrada que no la guardaba (work:risk nunca la guardó)" },
           "changed_at": { "type": "string", "format": "date-time" },
           "status_when_changed": { "type": "string" },
+          "migrated_from": {
+            "description": "Sólo en una entrada que upgrade trajo de 9.x: de qué constancia venía y su registro tal cual. Sus hashes son los de ese registro: los de work:amend cubren el contrato entero, el que guardó el run que cerró.",
+            "type": "object", "additionalProperties": false, "required": ["record", "entry"],
+            "properties": { "record": { "enum": ["contract_amendments", "risk_corrections"] }, "entry": { "type": "object" } }
+          },
           "run": {
             "oneOf": [
               { "type": "null" },

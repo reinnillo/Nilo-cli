@@ -21,6 +21,7 @@ import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { convertUnit, gateTargets, signedRecordTargets } from "#install/owner-model-migration";
 import { RETIRED_INITIATIVES, convertUnitTo9, currentExecution, legacyArchive } from "#install/release-9-migration";
+import { convertUnitTo10 } from "#install/release-10-migration";
 import { isOpenStatus } from "#work/unit-states";
 
 const TARGET_VERSION = "2.1.0";
@@ -248,14 +249,16 @@ function repointQueuePaths(item) {
  * orden:
  *
  *   - el reapuntado de `.Nilo/queue` y el rol retirado (`RETIRED_ROLE_REPLACEMENT`);
- *   - en una abierta, el schema_version vigente (1.3.0) y el modelo de firmas y
- *     esperas de 7.x (M1, 8.0.0), cuyas preguntas pasan al Human-Gate de su
- *     initiative;
- *   - lo que retira 9.0.0 (`convertUnitTo9`), con el run que cambia con ella.
+ *   - en una abierta, el modelo de firmas y esperas de 7.x (M1, 8.0.0), cuyas
+ *     preguntas pasan al Human-Gate de su initiative;
+ *   - lo que retira 9.0.0 (`convertUnitTo9`), con el run que cambia con ella;
+ *   - el schema vigente (1.4.0, `convertUnitTo10`), con las constancias viejas
+ *     en `changes[]` y los campos que faltan.
  *
  * Antes eran dos pasos que reescribían el mismo fichero, y el segundo pisaba al
  * primero: una unit del architect con campos de 7.x perdía la reasignación.
- * Una archivada (DONE) sólo pierde lo que le impediría leerse.
+ * Una archivada (DONE) sólo pierde lo que le impediría leerse, y el schema
+ * anterior a 1.4.0 es una de esas cosas: el lector sólo admite el vigente.
  */
 async function unitConverter(root) {
   const ownerId = (await loadOwnerProfile(root).catch(() => null))?.effective.id ?? null;
@@ -273,10 +276,6 @@ async function unitConverter(root) {
       const replacement = RETIRED_ROLE_REPLACEMENT[raw.assigned_role];
       let item = repointQueuePaths(replacement ? { ...raw, assigned_role: replacement } : raw);
       if (!archived && isOpenStatus(item.status)) {
-        if (item.schema_version !== "1.3.0") {
-          item = { ...item, schema_version: "1.3.0", relations: item.relations ?? [], depends_on: item.depends_on ?? [],
-            security: item.security ?? null, risk_corrections: item.risk_corrections ?? [] };
-        }
         const converted = convertUnit(item, { ownerId });
         if (converted.questions.length) {
           if (!pending.has(initiativeId)) pending.set(initiativeId, []);
@@ -287,7 +286,7 @@ async function unitConverter(root) {
       const release = await convertUnitTo9(root, item, { archived });
       if (release.run) runs.push(release.run);
       if (release.change) states.push(release.change);
-      return release.item;
+      return convertUnitTo10(release.item);
     },
     async targets() {
       return [...(await gateTargets(root, pending, units)).map((gate) => target(root, gate.relative_path, gate.content, "runtime-state")),

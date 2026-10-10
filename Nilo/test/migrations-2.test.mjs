@@ -473,9 +473,9 @@ test("la migracion reapunta .Nilo/queue dentro del alcance de la unit", async (t
   assert.deepEqual(item.write_set, [".Nilo/work/queue"]);
 });
 
-test("upgrade migra units abiertas de schema anterior a 1.3.0 y normaliza campos faltantes", async (t) => {
+test("upgrade lleva units abiertas y cerradas de schema anterior al vigente y normaliza campos faltantes sin tocar los suyos", async (t) => {
   const data = await installed("harness-migration-open-units-"); t.after(data.cleanup);
-  // Crear dos units: una abierta en 1.0.0 y otra en DONE (no debe migrar)
+  // Dos units en 1.0.0, una abierta y otra en DONE: el lector sólo admite el schema vigente.
   const unitsDir = join(data.root, ".Nilo", "work", "queue", "UNASSIGNED", "units");
   await mkdir(unitsDir, { recursive: true });
 
@@ -501,7 +501,7 @@ test("upgrade migra units abiertas de schema anterior a 1.3.0 y normaliza campos
     $schema: "../schema/work-item.schema.json",
     schema_version: "1.0.0",
     id: "UNIT-DONE-V1",
-    goal: "Una unit DONE que no debe migrar",
+    goal: "Una unit DONE que sólo cambia de schema",
     status: "DONE",
     risk: "medium",
     read_set: ["src/**"],
@@ -547,14 +547,15 @@ test("upgrade migra units abiertas de schema anterior a 1.3.0 y normaliza campos
   const previewContent = JSON.parse(await readFile(join(unitsDir, "unit-open-v1.json"), "utf8"));
   assert.equal(previewContent.schema_version, "1.0.0");
 
-  // Apply: migra la unit abierta, normaliza campos, deja la DONE intacta
+  // Apply: migra las dos y normaliza los campos que faltan
   await applyUpgrade({ project: data.root, apply: true });
 
   const migratedOpen = JSON.parse(await readFile(join(unitsDir, "unit-open-v1.json"), "utf8"));
-  assert.equal(migratedOpen.schema_version, "1.3.0");
+  assert.equal(migratedOpen.schema_version, "1.4.0");
   assert.deepEqual(migratedOpen.relations, []);
   assert.deepEqual(migratedOpen.depends_on, []);
-  assert.deepEqual(migratedOpen.risk_corrections, []);
+  assert.deepEqual(migratedOpen.changes, []);
+  assert.equal(migratedOpen.created_by, null);
   // Campos protegidos deben ser idénticos
   assert.equal(migratedOpen.acceptance[0], openUnitV1.acceptance[0]);
   assert.deepEqual(migratedOpen.tests, openUnitV1.tests);
@@ -564,10 +565,9 @@ test("upgrade migra units abiertas de schema anterior a 1.3.0 y normaliza campos
   assert.equal(migratedOpen.risk, openUnitV1.risk);
   assert.equal(migratedOpen.status, openUnitV1.status);
 
-  // La unit DONE no debe cambiar byte a byte
-  const notMigratedDone = JSON.parse(await readFile(join(unitsDir, "unit-done-v1.json"), "utf8"));
-  assert.equal(notMigratedDone.schema_version, "1.0.0");
-  assert.deepEqual(notMigratedDone, doneUnitV1);
+  // La unit DONE conserva todo lo suyo: sólo cambia de schema y gana lo que 1.4.0 exige
+  const migratedDone = JSON.parse(await readFile(join(unitsDir, "unit-done-v1.json"), "utf8"));
+  assert.deepEqual(migratedDone, { ...doneUnitV1, schema_version: "1.4.0", created_by: null, changes: [] });
 
   // Idempotencia: segunda pasada sin cambios
   const secondPass = await applyUpgrade({ project: data.root, apply: true });

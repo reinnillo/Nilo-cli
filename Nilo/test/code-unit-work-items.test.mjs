@@ -31,8 +31,8 @@ const base = (id) => ({
   id, goal: "Persistir una unit de código con contrato completo", status: "READY", risk: "medium",
   read_set: ["src/**"], write_set: ["src/work-items.mjs"], acceptance: ["El contrato queda validado"],
   tests: ["node --test"], relations: [], assigned_role: "developer", depends_on: [], security: null,
-  human_gate: null, created_at: "2026-09-13T00:00:00.000Z", updated_at: "2026-09-13T00:00:00.000Z",
-  $schema: "../schema/work-item.schema.json", schema_version: "1.3.0",
+  human_gate: null, created_by: null, changes: [], created_at: "2026-09-13T00:00:00.000Z", updated_at: "2026-09-13T00:00:00.000Z",
+  $schema: "../schema/work-item.schema.json", schema_version: "1.4.0",
 });
 
 test("kind=code exige, valida y normaliza code_unit antes de persistir", async (t) => {
