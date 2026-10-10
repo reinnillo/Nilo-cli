@@ -14,6 +14,7 @@ import { listClaims } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { isClosed } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
+import { assertNoWaitCycle, requestNode, unitNode } from "#work/request-graph";
 
 /**
  * Peticiones entre servicios de un ecosistema (P1, 10.1.0).
@@ -102,7 +103,27 @@ async function provenance(context, { unit = null, agentId = null } = {}) {
   return { ...context.located(context.self), unit, session_id: await latestSessionId(context.root), agent_id: agentId };
 }
 
-const newRequestId = (now) => `REQ-${now.toISOString().slice(0, 10).replaceAll("-", "")}-${randomBytes(4).toString("hex")}`;
+/** Los límites de las peticiones, en la config del ecosistema (`requests` de la autoridad). */
+export const REQUEST_DEFAULTS = Object.freeze({ max_hops: 3, max_awake: 3 });
+export function requestLimits(discovery) {
+  const declared = discovery.config.requests ?? {};
+  const limit = (key) => (Number.isInteger(declared[key]) && declared[key] >= 1 ? declared[key] : REQUEST_DEFAULTS[key]);
+  return { max_hops: limit("max_hops"), max_awake: limit("max_awake") };
+}
+
+/**
+ * La cadena de origen (P4, 10.1.0): si la unit que pide fue aceptada para otra
+ * petición, la nueva es un salto más de aquélla. Con varias, cuenta la más larga.
+ */
+async function originChain(context, unit) {
+  if (unit === null) return [];
+  const chains = (await readArea(context.root, "inbox"))
+    .filter((request) => ["SENT", "ACCEPTED"].includes(request.status) && request.units.includes(unit))
+    .map((request) => [...request.chain, requestRef(context.self.id, request.id)]);
+  return chains.sort((left, right) => right.length - left.length)[0] ?? [];
+}
+
+const newRequestId = (now) =>`REQ-${now.toISOString().slice(0, 10).replaceAll("-", "")}-${randomBytes(4).toString("hex")}`;
 
 /**
  * `request:send --to SERVICIO --from FILE [--unit ID] [--agent-id ID]`: deja la
@@ -115,11 +136,17 @@ export async function sendRequest({ project = ".", to, spec, unit = null, agentI
   const target = requestTarget(context, to);
   const body = requestSpec(spec);
   const from = await provenance(context, { unit, agentId });
+  const chain = await originChain(context, unit);
+  const { max_hops: maxHops } = requestLimits(context.discovery);
+  if (chain.length + 1 > maxHops) {
+    throw new Error(`REQUEST-CHAIN-TOO-LONG: ${unit} atiende ${chain.at(-1)}, que ya viene de ${chain.length} salto(s) (${chain.join(" → ")}); `
+      + `una petición más pasaría de requests.max_hops (${maxHops}). Atiéndela en ${context.self.id} o pide que el origen replanifique`);
+  }
   const id = newRequestId(now);
   const at = now.toISOString();
   const actor = { service: context.self.id, session_id: from.session_id, agent_id: from.agent_id };
   const request = { $schema: "../../schema/request.schema.json", schema_version: REQUEST_SCHEMA_VERSION, id, from,
-    to: context.located(target), ...body, chain: [], status: "SENT", units: [], result: null, evidence: [], wake: null,
+    to: context.located(target), ...body, chain, status: "SENT", units: [], result: null, evidence: [], wake: null,
     history: [{ event: "sent", status: "SENT", actor, at }], trust: REQUEST_TRUST, created_at: at, updated_at: at };
   await withMailbox(target.path, () => writeRequestFile(target.path, inboxPath(id), request, { event: "request:send", actor: from.agent_id }));
   try {
@@ -251,6 +278,8 @@ export async function acceptRequest({ project = ".", id, units = [], agentId = n
       else if (never) problems.push(`${unit} está ${status} y no se va a terminar`);
     }
     if (problems.length) throw new Error(`REQUEST-UNITS-INVALID: ${problems.join("; ")}`);
+    // La petición pasa a esperar a esas units: si alguna ya espera, por cualquier camino, a la petición, nadie lo destraba (P4).
+    await assertNoWaitCycle(context.listing.services, requestNode(context.self.id, current.id), ids.map((unit) => unitNode(context.self.id, unit)));
     return { fields: { units: ids.sort() }, detail: { units: ids.sort(), previous_units: current.units } };
   });
 }

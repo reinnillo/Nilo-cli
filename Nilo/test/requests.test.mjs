@@ -244,3 +244,45 @@ test("un comando no adopta una petición editada a mano: se niega a escribir enc
   await assert.rejects(rejectRequest({ project: paths.core, id, reason: "No" }), /^Error: REQUEST-STORE-OUT-OF-BAND: .*inbox/);
   assert.match(await readFile(path, "utf8"), /"status": "SENT"/);
 });
+
+/** Límites de la cadena (P4): saltos máximos y esperas circulares entre servicios. */
+const generalUnit = (project, goal) => addAuthorizedWorkItem({ project, goal, risk: "low", kind: "general",
+  readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: [goal], tests: ["node --version"] });
+
+test("una petición que pasaría de requests.max_hops se rechaza con la cadena de origen", async (t) => {
+  const fixture = await ecosystemFixture([{ dir: "a", name: "svc-a" }, { dir: "b", name: "svc-b" }, { dir: "c", name: "svc-c" }]);
+  t.after(fixture.cleanup);
+  const { paths, root } = fixture;
+  const configPath = join(root, "_governance", ".Nilo", "knowledge", "config.json");
+  await writeFile(configPath, `${JSON.stringify({ ...JSON.parse(await readFile(configPath, "utf8")), requests: { max_hops: 2 } }, null, 2)}\n`);
+  const a1 = await generalUnit(paths.a, "A necesita el recurso de B");
+  const r1 = await send(paths.a, "svc-b", SPEC, { unit: a1.id });
+  const b1 = await generalUnit(paths.b, "B atiende a A y necesita a C");
+  await acceptRequest({ project: paths.b, id: r1.id, units: [b1.id] });
+  const r2 = await send(paths.b, "svc-c", SPEC, { unit: b1.id });
+  assert.deepEqual((await showRequest({ project: paths.c, id: r2.id })).request.chain, [r1.ref]);
+  const c1 = await generalUnit(paths.c, "C atiende a B y necesitaría a A");
+  await acceptRequest({ project: paths.c, id: r2.id, units: [c1.id] });
+  await assert.rejects(send(paths.c, "svc-a", SPEC, { unit: c1.id }),
+    (error) => error.message.startsWith("REQUEST-CHAIN-TOO-LONG: ") && error.message.includes(`${r1.ref} → ${r2.ref}`) && error.message.includes("requests.max_hops (2)"));
+  // Sin unit de origen no hay cadena: es una petición nueva.
+  assert.equal((await send(paths.c, "svc-a")).status, "SENT");
+});
+
+test("A→B→A se rechaza si cierra una espera circular y se admite si no", async (t) => {
+  const fixture = await ecosystemFixture([{ dir: "a", name: "svc-a" }, { dir: "b", name: "svc-b" }]);
+  t.after(fixture.cleanup);
+  const { paths } = fixture;
+  const a1 = await generalUnit(paths.a, "A necesita el recurso de B");
+  const a2 = await generalUnit(paths.a, "A publica un dato que B necesita");
+  const r1 = await send(paths.a, "svc-b", SPEC, { unit: a1.id });
+  const b1 = await generalUnit(paths.b, "B atiende a A y necesita un dato de A");
+  await acceptRequest({ project: paths.b, id: r1.id, units: [b1.id] });
+  const r2 = await send(paths.b, "svc-a", SPEC, { unit: b1.id });
+  // a1 espera a r1, que espera a b1, que espera a r2: atender r2 con a1 cierra el ciclo.
+  await assert.rejects(acceptRequest({ project: paths.a, id: r2.id, units: [a1.id] }),
+    (error) => error.message.startsWith("REQUEST-WAIT-CYCLE: ") && error.message.includes(r1.ref) && error.message.includes(r2.ref));
+  assert.equal((await showRequest({ project: paths.a, id: r2.id })).request.status, "SENT");
+  // Con una unit que no espera a nadie, A→B→A no tiene espera circular.
+  assert.equal((await acceptRequest({ project: paths.a, id: r2.id, units: [a2.id] })).status, "ACCEPTED");
+});
