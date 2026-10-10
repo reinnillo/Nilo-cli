@@ -14,8 +14,12 @@ import { collectMetrics } from "#runtime/metrics";
 import { showWorkItem } from "#work/work-show";
 import { readCodeRun, startCodeRun } from "#execution/code-run";
 import { readInitiativeTree, locateUnitInTree, readArchivedTree } from "#work/unit-placement";
-import { addAuthorizedWorkItem, removeAuthorizedUnit, updateAuthorizedUnit } from "./support/planning.mjs";
-import { UNIT, proyecto, reclamar } from "./support/code-cycle.mjs";
+import { createFinding, acceptFindingLimitation } from "#governance/findings";
+import { openFollowUps } from "#work/block-record";
+import { answerQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
+import { completeDelegation } from "#agents/delegation-store";
+import { addAuthorizedWorkItem, declareHumanGateAsPlanner, removeAuthorizedUnit, updateAuthorizedUnit } from "./support/planning.mjs";
+import { UNIT, delegar, proyecto, reclamar, soltar } from "./support/code-cycle.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
@@ -164,15 +168,89 @@ test("con una unit retirada, los lectores no lanzan y un dependiente no la cuent
     /WORK-UPDATE-DEPENDENCY: .*\n.*UNIT-DONE: está REMOVED y no se va a terminar/);
 });
 
-test("un claim vivo la sostiene: el rechazo lo nombra con su remedio y no escribe nada", async (t) => {
-  const { root } = await fixture(t, "claim");
-  await reclamar(root, "developer");
-  const before = await snapshot(root);
-  await assert.rejects(remove(root), (error) => {
-    assert.match(error.message, /^WORK-REMOVE-REFERENCED: 1 referencia/);
-    assert.equal(error.references[0].kind, "claim");
-    assert.match(error.references[0].remedy, /nilo release --id UNIT-DONE --claim-id /);
+/**
+ * B2 (10.0.0): cada referencia abierta a la unit, la guarde el módulo que la
+ * guarde, rechaza la retirada nombrándola con su remedio y sin escribir nada; con
+ * la referencia cerrada, la retirada pasa. `cerrar: null` es una referencia que
+ * sólo se cierra terminando la unit.
+ */
+const pregunta = (affects) => ({ header: "Alcance", question: "¿Sigue haciendo falta esta parte del plan?",
+  options: [{ label: "Sí", description: "La unit sigue en el plan" }, { label: "No", description: "La unit sale del plan" }], recommended: "No", affects });
+const responder = async (root) => answerQuestions(root, "fixture", pendingQuestions(await readHumanGate(root, "fixture"))
+  .map((question) => ({ question_id: question.id, choice: "No" })), { via: "ask" });
+const DIRECTO = { findingId: "DIRECT-R", classification: "DIRECT-CANDIDATE", summary: "La base no valida su entrada vacía",
+  causality: "El candidato usa la entrada sin comprobarla", paths: ["src/base.mjs"], evidence: ["src/base.mjs"] };
+
+const REFERENCIAS = [
+  ["un dependiente abierto", "dependiente", (data) => data.other,
+    (data) => updateAuthorizedUnit({ project: data.root, id: data.other, spec: { depends_on: [UNIT] }, reason: REASON }),
+    (data) => updateAuthorizedUnit({ project: data.root, id: data.other, spec: { depends_on: [] }, reason: REASON }), /nilo work:update --id \S+ --from FILE/],
+  ["un hallazgo directo abierto con origen en ella", "hallazgo", () => "DIRECT-R",
+    (data) => createFinding({ project: data.root, id: UNIT, ...DIRECTO }),
+    (data) => acceptFindingLimitation({ project: data.root, id: UNIT, findingId: "DIRECT-R", approvedBy: "propietario", apply: true,
+      reason: "La validación de la entrada sale del plan con la unit", evidence: ["src/base.mjs"] }), /finding:accept-limitation --id UNIT-DONE/],
+  ["un hallazgo con destino en ella", "hallazgo", () => "RELATED-R",
+    (data) => createFinding({ project: data.root, id: data.other, findingId: "RELATED-R", classification: "RELATED-FOLLOW-UP", targetId: UNIT,
+      summary: "La hermana deja deuda que asume la unit", causality: "La hermana no cubre la ruta vacía de la base", paths: ["src/base.mjs"], evidence: ["src/base.mjs"] }),
+    null, /lleva UNIT-DONE a DONE con ese trabajo/],
+  ["un seguimiento abierto del bloque", "seguimiento", (data) => data.followUp,
+    async (data) => { [{ id: data.followUp }] = await openFollowUps(data.root, (await blockOf(data.root, UNIT)).ref,
+      [{ kind: "finding", finding: "F-SEG", units: [UNIT], detail: "F-SEG de UNIT-DONE: deuda sin unit que la asuma" }]); },
+    (data) => createFinding({ project: data.root, id: UNIT, findingId: data.followUp, classification: "RELATED-FOLLOW-UP", targetId: data.other,
+      summary: "La hermana asume el seguimiento", causality: "La deuda del seguimiento pasa a la hermana", paths: ["src/base.mjs"], evidence: ["src/base.mjs"] }),
+    /nilo finding:add --id UNIT-DONE --finding-id FU-/],
+  ["una pregunta pendiente del Human-Gate que la nombra", "pregunta", () => "Q-001",
+    (data) => declareHumanGateAsPlanner({ project: data.root, initiative: "fixture", questions: [pregunta([UNIT])] }), (data) => responder(data.root),
+    /nilo human-gate:answer --initiative fixture --question Q-001/],
+  ["un claim vivo", "claim", (data) => data.claim,
+    async (data) => { data.claim = (await reclamar(data.root, "developer")).claim_id; }, (data) => soltar(data.root), /nilo release --id UNIT-DONE --claim-id /],
+  ["una delegación DISPATCHED", "delegación", (data) => data.delegation,
+    async (data) => { data.delegation = await delegar(data.root, "dev-delegado", "developer"); },
+    (data) => completeDelegation({ project: data.root, delegationId: data.delegation, outcome: "FAILED" }), /nilo delegation:complete --delegation-id /],
+];
+
+for (const [label, kind, ref, abrir, cerrar, remedio] of REFERENCIAS) {
+  test(`${label} sostiene la unit: WORK-REMOVE-REFERENCED la nombra con su remedio y no escribe; ${cerrar ? "cerrada, la retirada pasa" : "sólo se cierra terminándola"}`, async (t) => {
+    const data = await fixture(t, "referencias");
+    await abrir(data);
+    const before = await snapshot(data.root);
+    await assert.rejects(remove(data.root), (error) => {
+      assert.match(error.message, /^WORK-REMOVE-REFERENCED: 1 referencia\(s\) abiertas a UNIT-DONE; no se retiró nada/);
+      assert.equal(error.references.length, 1, JSON.stringify(error.references));
+      assert.equal(error.references[0].kind, kind);
+      assert.equal(error.references[0].ref, ref(data));
+      assert.match(error.references[0].remedy, remedio);
+      return true;
+    });
+    assert.deepEqual(await snapshot(data.root), before);
+    if (!cerrar) return;
+    await cerrar(data);
+    assert.equal((await remove(data.root)).item.status, "REMOVED");
+  });
+}
+
+test("una pregunta sobre toda la initiative sostiene su última unit, no una que tiene hermanas; todas las referencias salen juntas", async (t) => {
+  const sola = await fixture(t, "ultima-unit", undefined, { sibling: false });
+  await declareHumanGateAsPlanner({ project: sola.root, initiative: "fixture", questions: [pregunta([])] });
+  await assert.rejects(remove(sola.root), (error) => {
+    assert.deepEqual(error.references.map((entry) => [entry.kind, entry.ref]), [["pregunta", "Q-001"]]);
+    assert.match(error.references[0].detail, /sobre toda la initiative, y UNIT-DONE es su última unit viva/);
     return true;
   });
-  assert.deepEqual(await snapshot(root), before);
+
+  const data = await fixture(t, "con-hermana");
+  await declareHumanGateAsPlanner({ project: data.root, initiative: "fixture", questions: [pregunta([])] });
+  await updateAuthorizedUnit({ project: data.root, id: data.other, spec: { depends_on: [UNIT] }, reason: REASON });
+  await createFinding({ project: data.root, id: UNIT, ...DIRECTO });
+  await reclamar(data.root, "developer");
+  await assert.rejects(remove(data.root), (error) => {
+    assert.match(error.message, /^WORK-REMOVE-REFERENCED: 3 referencia/);
+    assert.deepEqual(error.references.map((entry) => entry.kind), ["dependiente", "hallazgo", "claim"]);
+    return true;
+  });
+  await soltar(data.root);
+  await updateAuthorizedUnit({ project: data.root, id: data.other, spec: { depends_on: [] }, reason: REASON });
+  await acceptFindingLimitation({ project: data.root, id: UNIT, findingId: "DIRECT-R", approvedBy: "propietario", apply: true,
+    reason: "La validación de la entrada sale del plan con la unit", evidence: ["src/base.mjs"] });
+  assert.equal((await remove(data.root)).item.status, "REMOVED", "con hermanas, la pregunta de toda la initiative no la sostiene");
 });

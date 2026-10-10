@@ -9,7 +9,7 @@ import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequenc
   blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
-import { isClosed, isOpenStatus, satisfiesDependency, TREE_STATUSES, treeStatus } from "#work/unit-states";
+import { isClosed, isOpenStatus, TREE_STATUSES, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
 import { detectCycles } from "#work/dependency-graph";
 
@@ -86,9 +86,10 @@ async function hierarchyRows(paths, items, trees = null) {
   return rows(await loadManifestPlan(paths, items, trees));
 }
 
-export async function archivedTerminalIds(paths) {
-  const history = join(paths.work, "history"); const ids = new Set();
-  if (!(await exists(history))) return ids;
+/** El estado de cada unit archivada (`DONE` o `REMOVED`), por id: lo que el grafo necesita del historial. */
+export async function archivedStatuses(paths) {
+  const history = join(paths.work, "history"); const statuses = new Map();
+  if (!(await exists(history))) return statuses;
   for (const initiative of await readdir(history, { withFileTypes: true })) {
     if (!initiative.isDirectory() || initiative.name === "events") continue;
     const units = join(history, initiative.name, "units");
@@ -96,11 +97,11 @@ export async function archivedTerminalIds(paths) {
     for (const name of (await readdir(units)).filter((entry) => entry.endsWith(".json"))) {
       try {
         const item = JSON.parse(await readFile(join(units, name), "utf8"));
-        if (UNIT_REF.test(item?.id ?? "") && satisfiesDependency(item.status)) ids.add(item.id);
+        if (UNIT_REF.test(item?.id ?? "") && isClosed(item.status)) statuses.set(item.id, item.status);
       } catch { /* un archivo histórico ilegible no concede una dependencia */ }
     }
   }
-  return ids;
+  return statuses;
 }
 
 /**
@@ -113,7 +114,7 @@ export async function archivedTerminalIds(paths) {
  */
 export async function buildInitiativesWorkspace(project = ".", snapshot = null, { trees = null } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
-  detectCycles(queue.entries, await archivedTerminalIds(paths));
+  detectCycles(queue.entries, await archivedStatuses(paths));
   const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees)).map((row) => [row.unit.work_item_id, row]));
   const files = []; const units = [];
   for (const entry of queue.entries) {
@@ -184,7 +185,7 @@ export async function validateInitiativesWorkspace(project = ".", snapshot = nul
   if (index.schema_version !== INDEX_VERSION) throw new Error(`work index ${index.schema_version ?? "sin versión"} no es ${INDEX_VERSION}; regenéralo con work:index:rebuild --apply`);
   const source = new Set(expected.entries.map((entry) => entry.id)); const actual = new Set(Object.keys(index.units ?? {}));
   if (source.size !== actual.size || [...source].some((id) => !actual.has(id))) throw new Error("work index no tiene igualdad exacta con queue");
-  detectCycles(expected.entries, await archivedTerminalIds(paths));
+  detectCycles(expected.entries, await archivedStatuses(paths));
   const expectedEdges = expected.entries.flatMap(({ item }) => [...(item.depends_on ?? []).map((to) => ({ from: item.id, to, type: "DEPENDS_ON" })), ...(item.relations ?? []).map((relation) => ({ from: item.id, to: relation.work_item_id, type: relation.type, direction: relation.direction, finding_id: relation.finding_id }))]);
   if (canonicalJson(index.edges) !== canonicalJson(expectedEdges)) throw new Error("work index tiene edges distintos a queue");
   const maps = ["initiatives", "phases", "blocks"];

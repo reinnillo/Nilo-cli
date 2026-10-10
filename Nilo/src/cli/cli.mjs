@@ -242,8 +242,10 @@ Uso:
     Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
     conserva en .Nilo/work/history con su run, hallazgos e historia; su número no se reutiliza. Un run abierto se cierra
     FAILED (unit-remove) y la reserva se suelta; las rutas de la reserva con cambios sin commitear se listan y no se
-    revierten. Una unit entregada no se retira (WORK-REMOVE-DELIVERED): lo que sobre va en otra unit. Un claim vivo la
-    sostiene (WORK-REMOVE-REFERENCED, con cada referencia y su remedio).
+    revierten. Una unit entregada no se retira (WORK-REMOVE-DELIVERED): lo que sobre va en otra unit. Tampoco una que algo
+    sostiene: unit abierta que depende de ella, hallazgo o seguimiento abierto que la nombra, pregunta pendiente del
+    Human-Gate que la nombra en affects (o sobre toda la initiative, si es su última unit), claim vivo o delegación
+    DISPATCHED. WORK-REMOVE-REFERENCED lista cada una con su remedio; nada se quita en cascada.
   nilo work:plan [--project PATH]
   nilo work:plan:write --plan FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--project PATH]
     FILE es un manifiesto work-plan 2.0.0 completo, con initiatives[] y el árbol inline; Nilo escribe initiative.json y deja work-plan.json 3.0.0 con IDs.

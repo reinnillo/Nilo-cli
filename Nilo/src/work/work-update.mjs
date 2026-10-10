@@ -14,7 +14,7 @@ import { DELIVERED_STATUSES, isClosed, isCompleted, satisfiesDependency } from "
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
 import { assertInitiativeTree, locateUnitInTree, normalizePlacement, readInitiativeTree, removeUnitFromTree, reviewUnitPlacement } from "#work/unit-placement";
-import { archivedTerminalIds, nodeNumber } from "#work/work-plan";
+import { archivedStatuses, nodeNumber } from "#work/work-plan";
 import { detectCycles } from "#work/dependency-graph";
 
 /**
@@ -196,7 +196,7 @@ async function assertDependencies(root, { item, next, initiativeId }) {
   }
   if (!problems.length) {
     const entries = [...(await unitLocations(root)).values()].map((entry) => ({ id: entry.item.id, item: entry.item.id === next.id ? next : entry.item }));
-    try { detectCycles(entries, await archivedTerminalIds(harnessPaths(root))); }
+    try { detectCycles(entries, await archivedStatuses(harnessPaths(root))); }
     catch (error) {
       if (!String(error.message).startsWith("ciclo de dependencias")) throw error;
       problems.push(`${added.join(", ")}: cierra un ${error.message}`);
