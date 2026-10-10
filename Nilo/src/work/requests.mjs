@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { relative } from "node:path";
-import { REQUEST_ID, assertString } from "#core/json";
+import { LOWER_ID, REQUEST_ID, assertString } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { git } from "#core/git";
 import { normalizeUntrustedText } from "#core/untrusted-text";
@@ -64,7 +64,7 @@ export async function requestContext(project = ".") {
 
 /** El servicio de un id, o el error que dice por qué no se le puede pedir nada. */
 export function requestTarget(context, id) {
-  assertString(id, "--to", { pattern: /^[a-z0-9][a-z0-9._-]{2,79}$/ });
+  assertString(id, "--to", { pattern: LOWER_ID });
   if (id === context.self.id) throw new Error(`REQUEST-TARGET-SELF: ${id} es este mismo servicio; el trabajo propio se planifica con work:add`);
   const service = context.listing.services.find((entry) => entry.id === id);
   if (!service) {
