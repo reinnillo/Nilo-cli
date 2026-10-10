@@ -23,7 +23,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
-import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
@@ -262,7 +262,6 @@ Uso:
     No regenera el índice mientras el almacén tenga algo cambiado por fuera de sus comandos (WORK-STORE-OUT-OF-BAND).
     Nilo hace la sincronización de plan, propagación, archivo y regeneración de vistas automáticamente al terminar una unit; estos comandos sólo diagnostican o recuperan excepciones.
   nilo work:search --query TEXT [--project PATH]
-  nilo work:plan:status --id UNIT-ID --status READY|ACTIVE|BLOCKED|DONE [--project PATH]
   nilo claim --id ID --owner OWNER --role ROLE [--ttl SECONDS] [--security-authorization PATH]
   nilo claim --block INITIATIVE/B-000 --owner OWNER --role auditor [--ttl SECONDS]
     Toma entero un bloque que se audita por bloque: un claim de auditor con el mismo claim_id en cada unit sin
@@ -623,6 +622,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:risk": `${WORK_UPDATE}; FILE trae {"risk": "LEVEL"} y la constancia queda en changes[]`,
   "work:profile": `${WORK_UPDATE}; FILE trae {"execution_profile": {"deterministic", "ambiguity", "architecture_dependency", "justification"}}`,
   "work:place": `${WORK_UPDATE}; FILE trae {"placement": {"initiative": "SLUG", "phase": "P-000", "block": "B-000"}}, con la forma de work:add --from`,
+  "work:plan:status": "el estado de una unit no lo escribe la planificación: lo mueven su run (nilo code:run:*), sus claims (nilo claim, nilo release) "
+    + "y su historia (nilo history:record), y el de una fase, un bloque o una initiative se deriva del de sus units",
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -1422,11 +1423,6 @@ export async function runCli(args) {
 
   if (command === "work:search") {
     printJson(await searchWork(options));
-    return;
-  }
-
-  if (command === "work:plan:status") {
-    printJson(await setHierarchicalStatus(options));
     return;
   }
 

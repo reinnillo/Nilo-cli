@@ -7,7 +7,8 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { readJson, sha256 } from "#core/json";
 import { writeManagedJson } from "#core/paths";
 import { validateProject } from "#validation/validate";
-import { reconcileWorkTree, setHierarchicalStatus } from "#work/work-plan";
+import { archiveDoneWork, reconcileWorkTree } from "#work/work-plan";
+import { updateWorkItem } from "#work/work-items";
 import { addQualityValidation } from "#quality/quality-validations";
 import { configureAutonomy } from "#agents/relay-state";
 import { approveSkill, registerSkill } from "#agents/capabilities";
@@ -66,7 +67,8 @@ const WRITERS = [
   }],
   ["archivar el trabajo DONE", async ({ root }) => {
     await unit(root, "UNIT-ONE");
-    await setHierarchicalStatus({ project: root, id: "UNIT-ONE", status: "DONE" });
+    await updateWorkItem(root, "UNIT-ONE", { status: "DONE" });
+    await archiveDoneWork({ project: root });
     return ".Nilo/work/work-plan.json";
   }],
   ["quality:validation:add", async ({ root }) => {

@@ -2,19 +2,18 @@ import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { INITIATIVE_ID, UNIT_REF, assertObject, assertString, canonicalJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
-import { listWorkItems, updateWorkItem } from "#work/work-items";
+import { listWorkItems } from "#work/work-items";
 import { assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree, writeUnit } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, singleUnitBlockError,
   blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
-import { isClosed, isOpenStatus, TREE_STATUSES, treeStatus } from "#work/unit-states";
+import { isClosed, isOpenStatus, treeStatus } from "#work/unit-states";
 import { unitFile } from "#work/unit-ref";
 import { detectCycles } from "#work/dependency-graph";
 import { assertStoreIntegrity, driftRemedy, storeDrift } from "#work/store-journal";
 
-const STATUSES = new Set(TREE_STATUSES);
 const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLOCKED" : children.some((x) => x.status === "ACTIVE") ? "ACTIVE" : children.some((x) => x.status === "READY") ? "READY" : "DONE";
 
 /**
@@ -730,4 +729,3 @@ export async function migrateWorkPlan({ project = "." } = {}) {
 }
 
 export async function searchWork({ project = ".", query }) { assertString(query, "query", { min: 2 }); const root = await resolveProject(project); const path = harnessPaths(root).workIndex; const index = (await exists(path)) ? JSON.parse(await readFile(path, "utf8")) : await generateWorkIndex(root); const units = Array.isArray(index.units) ? index.units : Object.values(index.units ?? {}); const q = query.toLowerCase(); const matches = units.filter((x) => `${x.id} ${x.title}`.toLowerCase().includes(q)); const selected = new Set(matches.map((x) => x.id)); const edges = index.edges.filter((x) => selected.has(x.from) || selected.has(x.to)); return { matches, connected: units.filter((x) => edges.some((e) => e.from === x.id || e.to === x.id)), edges }; }
-export async function setHierarchicalStatus({ project = ".", id, status }) { if (!STATUSES.has(status)) throw new Error(`status jerárquico desconocido: ${status}`); const root = await resolveProject(project); const plan = await readWorkPlan(root); const row = rows(plan).find((x) => x.unit.work_item_id === id); if (!row) throw new Error(`Unit inexistente: ${id}`); await updateWorkItem(root, row.unit.work_item_id, { status: status === "ACTIVE" ? "IN_PROGRESS" : status }, null, { event: "work-plan-status" }); if (status === "DONE") await archiveDoneWork({ project: root }); return readWorkPlan(root); }

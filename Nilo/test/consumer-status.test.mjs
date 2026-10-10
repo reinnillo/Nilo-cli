@@ -9,7 +9,7 @@ import { buildInstallPlan, applyInstallPlan } from "#install/install";
 import { addWorkItem, updateWorkItem } from "#work/work-items";
 import { buildConsumerStatus } from "#ui/consumer-status";
 import * as consumerStatusModule from "#ui/consumer-status";
-import { archiveDoneWork, setHierarchicalStatus, writeWorkPlan } from "#work/work-plan";
+import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
 import { addAuthorizedWorkItem, removeAuthorizedUnit, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
 const execFile = promisify(execFileCallback);
@@ -82,14 +82,14 @@ test("estado consumidor deriva progreso, fase y dependencias sin texto ni rutas"
 
 test("fase activa, bloqueos y progreso se derivan de las units canónicas", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await setHierarchicalStatus({ project: data.root, id: "UNIT-ALPHA", status: "ACTIVE" });
+  await updateWorkItem(data.root, "UNIT-ALPHA", { status: "IN_PROGRESS" });
   let report = await buildConsumerStatus(data.root);
   assert.equal(report.current.status, "IN_PROGRESS");
-  await setHierarchicalStatus({ project: data.root, id: "UNIT-BRAVO", status: "BLOCKED" });
+  await updateWorkItem(data.root, "UNIT-BRAVO", { status: "BLOCKED" });
   report = await buildConsumerStatus(data.root);
   assert.equal(report.summary.blocked_units, 1);
-  await setHierarchicalStatus({ project: data.root, id: "UNIT-ALPHA", status: "DONE" });
-  await setHierarchicalStatus({ project: data.root, id: "UNIT-BRAVO", status: "DONE" });
+  for (const id of ["UNIT-ALPHA", "UNIT-BRAVO"]) await updateWorkItem(data.root, id, { status: "DONE" });
+  await archiveDoneWork({ project: data.root });
   report = await buildConsumerStatus(data.root);
   assert.deepEqual(report.current, { work_item_id: null, status: "IDLE" });
   assert.deepEqual(report.summary.completion, { numerator: 2, denominator: 2 });

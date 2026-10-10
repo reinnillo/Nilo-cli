@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { access, mkdtemp, mkdir, rename, rm, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
-import { addWorkItem, getWorkItem, reviewWorkItems } from "#work/work-items";
-import { generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, setHierarchicalStatus, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
+import { addWorkItem, getWorkItem, reviewWorkItems, updateWorkItem } from "#work/work-items";
+import { archiveDoneWork, generateWorkIndex, migrateWorkPlan, readWorkPlan, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { validateProject } from "#validation/validate";
 import { migrateHistoryEvents } from "#work/history";
 import { readHistory } from "#work/history-store";
@@ -63,13 +65,14 @@ test("estado del padre se deriva de sus hijos y persiste sólo en la unit", asyn
     { title: "Primera unit", status: "READY", work_item_id: "UNIT-ONE" },
     { title: "Segunda unit", status: "READY", work_item_id: "UNIT-TWO" },
   ] }] }] }] } });
-  let plan = await setHierarchicalStatus({ project: data.root, id: "UNIT-ONE", status: "ACTIVE" });
-  assert.equal(plan.initiatives[0].status, "ACTIVE");
-  plan = await setHierarchicalStatus({ project: data.root, id: "UNIT-TWO", status: "BLOCKED" });
-  assert.equal(plan.initiatives[0].status, "BLOCKED");
-  await setHierarchicalStatus({ project: data.root, id: "UNIT-ONE", status: "DONE" });
-  plan = await setHierarchicalStatus({ project: data.root, id: "UNIT-TWO", status: "DONE" });
-  assert.equal(plan.initiatives.length, 0);
+  // El estado de la unit lo mueven su run, sus claims y su historia (I3, 10.0.0); aquí se fija directo.
+  await updateWorkItem(data.root, "UNIT-ONE", { status: "IN_PROGRESS" });
+  assert.equal((await readWorkPlan(data.root)).initiatives[0].status, "ACTIVE");
+  await updateWorkItem(data.root, "UNIT-TWO", { status: "BLOCKED" });
+  assert.equal((await readWorkPlan(data.root)).initiatives[0].status, "BLOCKED");
+  for (const id of ["UNIT-ONE", "UNIT-TWO"]) await updateWorkItem(data.root, id, { status: "DONE" });
+  await archiveDoneWork({ project: data.root });
+  assert.equal((await readWorkPlan(data.root)).initiatives.length, 0);
   assert.equal(JSON.parse(await readFile(join(data.root, ".Nilo", "work", "history", "fixture", "units", "unit-one.json"), "utf8")).status, "DONE");
   assert.equal((await getWorkItem(data.root, "UNIT-ONE")).item.status, "DONE");
 });
@@ -134,7 +137,8 @@ test("history events migrate with legacy read fallback", async (t) => {
 
 test("active work may depend on a verified DONE unit in history", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await setHierarchicalStatus({ project: data.root, id: "UNIT-ONE", status: "DONE" });
+  await updateWorkItem(data.root, "UNIT-ONE", { status: "DONE" });
+  await archiveDoneWork({ project: data.root });
   await updateAuthorizedUnit({ project: data.root, id: "UNIT-TWO", spec: { depends_on: ["UNIT-ONE"] }, reason: "UNIT-TWO necesita lo que entregó UNIT-ONE" });
   const index = await generateWorkIndex(data.root);
   assert.deepEqual(Object.keys(index.units), ["UNIT-TWO"]);
@@ -221,4 +225,22 @@ test("una initiative legada en MAYÚSCULAS se sigue leyendo y admite trabajo", a
     readSet: ["docs/**"], writeSet: ["docs/legada.md"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "LEGADA" });
   assert.equal((await getWorkItem(data.root, added.id)).initiative_id, "LEGADA");
   assert.ok((await readWorkPlan(data.root)).initiatives.some((entry) => entry.id === "LEGADA"));
+});
+
+// I3 (10.0.0): `work:plan:status` escribía el estado de una unit, DONE incluido,
+// sin autoridad y sin los bloqueos de `history`. Ningún comando de planificación
+// escribe `status`: el de la unit lo mueven su run, sus claims y su historia, y
+// el de los nodos del árbol se deriva.
+test("work:plan:status se retiró en 10.0.0 y dice quién mueve el estado; work:update tampoco lo escribe", async (t) => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(help, /work:plan:status/);
+  const retired = spawnSync(process.execPath, [cli, "work:plan:status", "--id", "UNIT-ONE", "--status", "DONE"], { encoding: "utf8" });
+  assert.notEqual(retired.status, 0);
+  assert.match(retired.stderr, /work:plan:status se retiró en 10\.0\.0: .*nilo code:run:\*.*nilo claim, nilo release.*nilo history:record.*se deriva del de sus units/);
+  const data = await fixture(); t.after(data.cleanup);
+  const before = await readFile((await getWorkItem(data.root, "UNIT-ONE")).path, "utf8");
+  await assert.rejects(updateAuthorizedUnit({ project: data.root, id: "UNIT-ONE", spec: { status: "DONE" }, reason: "Cerrar la unit desde la planificación" }),
+    /WORK-UPDATE-FIELD: .*status/s);
+  assert.equal(await readFile((await getWorkItem(data.root, "UNIT-ONE")).path, "utf8"), before);
 });
