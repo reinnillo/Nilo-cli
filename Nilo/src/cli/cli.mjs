@@ -64,6 +64,7 @@ import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordD
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { listEcosystemServices } from "#knowledge/ecosystem";
+import { listRequests, sendRequest, showRequest } from "#work/requests";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { resolveProject, resolveRepositoryRoot, safeRelativePath, underRoot } from "#core/paths";
@@ -340,6 +341,12 @@ Uso:
   nilo ecosystem:services [--project PATH]
     Los servicios del ecosistema: id (project.name en minúsculas), ruta, versión de Nilo y si admiten peticiones
     (Nilo >= 10.1.0). Dos con el mismo id son ECOSYSTEM-SERVICE-DUPLICATE; en standalone, ECOSYSTEM-REQUIRED.
+  nilo request:send --to SERVICIO --from FILE [--unit ID] [--agent-id ID] [--project PATH]
+    Pide trabajo a otro servicio del ecosistema: deja la petición en su buzón (.Nilo/requests/inbox) y aquí sólo la
+    referencia. FILE trae kind (feature|change|fix|contract), summary, acceptance[] y context_refs[]; la procedencia
+    la pone Nilo. --unit es la unit de este servicio que espera el resultado.
+  nilo request:show --id REQ [--project PATH]
+  nilo request:list [--status SENT|ACCEPTED|REJECTED|COMPLETED|CANCELLED] [--project PATH]
   nilo context:build [--project PATH]
   nilo agents:sync [--project PATH] [--target PATH] [--dynamic]
   nilo agents:profiles:sync [--project PATH] [--target PATH]
@@ -660,6 +667,7 @@ function parseArgs(args) {
     else if (arg === "--value") options.value = args[++index];
     else if (arg === "--field") options.field = args[++index];
     else if (arg === "--from") options.from = args[++index];
+    else if (arg === "--to") options.to = args[++index];
     else if (arg === "--login") options.login = args[++index];
     else if (arg === "--hook") options.hook = args[++index];
     else if (arg === "--supersedes") options.supersedes = args[++index];
@@ -1554,6 +1562,23 @@ export async function runCli(args) {
 
   if (command === "ecosystem:services") {
     printJson(await listEcosystemServices(await discoverKnowledge(options.project)));
+    return;
+  }
+
+  if (command === "request:send") {
+    if (options.from === undefined) throw new Error("REQUEST-INVALID: request:send exige --from FILE con lo que se pide");
+    const spec = await readProjectJson(options.project, options.from, "--from");
+    printJson(await sendRequest({ project: options.project, to: options.to, spec, unit: options.unit ?? null, agentId: options.agentId ?? null }));
+    return;
+  }
+
+  if (command === "request:show") {
+    printJson(await showRequest(options));
+    return;
+  }
+
+  if (command === "request:list") {
+    printJson(await listRequests({ project: options.project, status: options.status ?? null }));
     return;
   }
 

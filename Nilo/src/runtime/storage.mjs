@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { randomUUID } from "node:crypto";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ecosystemProjectRoots } from "#knowledge/ecosystem";
+import { normalizeUntrustedText as normalizeText, redactUntrustedText } from "#core/untrusted-text";
 import { sha256, writeJsonAtomic } from "#core/json";
 import { writeManagedJson } from "#core/paths";
 import { applyUpgrade } from "#install/migrations";
@@ -27,25 +28,9 @@ async function exists(path) {
 function json(value) { return `${JSON.stringify(value, null, 2)}\n`; }
 function safeId(value) { return value.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80); }
 
-export function redactStorageText(value) {
-  return String(value)
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]")
-    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, "$1[REDACTED]")
-    .replace(/\b(api[_-]?key|token|secret|password|passwd|authorization|cookie|set-cookie)\s*["']?\s*[:=]\s*["']?([^\r\n,;]+)/gi, "$1=[REDACTED]")
-    .replace(/\b(?:eyJ[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED_JWT]")
-    // Tokens con formato conocido aunque vayan sueltos, sin "token:" delante: el
-    // feedback se publica tal cual en un tracker público.
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-(?:ant-)?[A-Za-z0-9_-]{20,})\b/g, "[REDACTED_TOKEN]")
-    .replace(/(https?:\/\/|postgres(?:ql)?:\/\/|mysql:\/\/|mongodb(?:\+srv)?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
-}
-const redact = redactStorageText;
-
-function normalizeUntrustedText(value, field = "contenido") {
-  const text = redact(value).normalize("NFC").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
-  if (!text.trim()) throw new Error(`${field} vacío`);
-  if (text.length > MAX_SUMMARY_CHARS) throw new Error(`${field} excede ${MAX_SUMMARY_CHARS} caracteres`);
-  return text;
-}
+export const redactStorageText = redactUntrustedText;
+const redact = redactUntrustedText;
+const normalizeUntrustedText = (value, field = "contenido") => normalizeText(value, field, { max: MAX_SUMMARY_CHARS });
 
 function untrustedProvenance(source = {}) {
   return {

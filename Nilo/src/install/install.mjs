@@ -395,6 +395,7 @@ export async function buildInstallPlan({
       { path: join(root, ".Nilo", "schema", "usage-event.schema.json"), content: await renderTemplate("nilo/usage-event.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("nilo/agent-session.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("nilo/delegation.schema.json", context), kind: "harness" },
+      { path: join(root, ".Nilo", "schema", "request.schema.json"), content: await renderTemplate("nilo/request.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "skill-catalog.schema.json"), content: await renderTemplate("nilo/skill-catalog.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "storage-record.schema.json"), content: await renderTemplate("nilo/storage-record.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "storage-config.schema.json"), content: await renderTemplate("nilo/storage-config.schema.json", context), kind: "harness" },
