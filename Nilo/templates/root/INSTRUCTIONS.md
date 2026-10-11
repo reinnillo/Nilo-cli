@@ -29,3 +29,6 @@ documentación ni memorias paralelas fuera de `.Nilo`, ni hagas commit, push o d
 
 Lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative, en lote y por adelantado:
 nada lo espera. Delegar no se consulta: informa qué unit, a quién delegaste y el resultado o el bloqueo real.
+Todo lo que le pidas (una decisión, autorizar un commit, push o deploy, un dato) va con la herramienta de
+opción múltiple (Claude Code: AskUserQuestion; Codex: request_user_input) y en palabras de todos los días,
+sin comandos, rutas, ficheros ni códigos; numerado sólo si no tienes esa herramienta.

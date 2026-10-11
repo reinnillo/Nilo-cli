@@ -30,11 +30,11 @@ const BUDGETS = Object.freeze({
   adapter: { max: 2_047, reason: "X2: el adaptador raíz queda por debajo de 2 KB; mide 1607" },
   // Adaptador + prompt del rol instalado (núcleo con los bloques de contrato del
   // catálogo; el procedimiento vive en guías bajo demanda desde X2).
-  "role:orchestrator": { max: 6_400, reason: "adaptador + orchestrator.md instalado tras X2: 6086 (21412 al abrir 5.13.0); ~6220 en 5.14.5 con la identidad y la regla de delegar; 6337 en 5.20.0 con los ids de --provider y quién reclama un rol delegado (#61)" },
-  "role:auditor": { max: 4_500, reason: "adaptador + auditor.md instalado tras X2: 4279 (16459 al abrir 5.13.0)" },
-  "role:developer": { max: 6_700, reason: "adaptador + developer.md instalado tras X2: 6423 (13027 al abrir 5.13.0)" },
+  "role:orchestrator": { max: 7_100, reason: "adaptador + orchestrator.md instalado tras X2: 6086 (21412 al abrir 5.13.0); ~6220 en 5.14.5 con la identidad y la regla de delegar; 6337 en 5.20.0 con los ids de --provider y quién reclama un rol delegado (#61); 6940 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3) y la espera con request:wait (E2)" },
+  "role:auditor": { max: 4_800, reason: "adaptador + auditor.md instalado tras X2: 4279 (16459 al abrir 5.13.0); 4644 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3)" },
+  "role:developer": { max: 7_000, reason: "adaptador + developer.md instalado tras X2: 6423 (13027 al abrir 5.13.0); 6766 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3)" },
   "role:debugger": { max: 5_900, reason: "adaptador + debugger.md instalado tras X2: 5679 (12283 al abrir 5.13.0)" },
-  "role:planner": { max: 8_100, reason: "adaptador + planner.md instalado tras X2: 7427 (14031 al abrir 5.13.0); 7815 en 9.0.0 al absorber al architect, cuyo techo de 5300 sale (P1)" },
+  "role:planner": { max: 8_600, reason: "adaptador + planner.md instalado tras X2: 7427 (14031 al abrir 5.13.0); 7815 en 9.0.0 al absorber al architect, cuyo techo de 5300 sale (P1); 8473 en 12.0.0 con la regla del adaptador de preguntar al propietario con opción múltiple y sin tecnicismos (P3) y en QUESTION_FORMAT" },
   "role:security-adversary": { max: 4_800, reason: "adaptador + security-adversary.md instalado tras X2: 4578 (11182 al abrir 5.13.0)" },
   "role:product-designer": { max: 3_900, reason: "adaptador + product-designer.md instalado tras X2: 3705 (10309 al abrir 5.13.0)" },
   "role:skill-curator": { max: 4_200, reason: "adaptador + skill-curator.md instalado tras X2: 4059 (10663 al abrir 5.13.0)" },

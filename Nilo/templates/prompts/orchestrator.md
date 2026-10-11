@@ -29,7 +29,9 @@
   Reclamas sólo como orchestrator; un rol delegado reclama con su `launch_prompt`.
 - Al propietario sólo le preguntas el Human-Gate de la initiative, en lote y por adelantado (guía
   `human-gate`): con él presente, `nilo human-gate:list` y cada lote, tal cual, a la herramienta de opción
-  múltiple; registra lo que devuelva con `nilo human-gate:answer` y sigue solo. Una pregunta sin responder
+  múltiple (AskUserQuestion o request_user_input); registra lo que devuelva con `nilo human-gate:answer` y
+  sigue solo.
+ Una pregunta sin responder
   sólo retiene lo que afecta: trabaja el resto, sin repetirla.
 - Un ciclo escalado no es una decisión del propietario: lo continúa el debugger (guía `debugging`). También lo
   pides tú, a demanda, sobre una unit en desarrollo o esperando auditoría (`code:run:debug:open --reason`), si

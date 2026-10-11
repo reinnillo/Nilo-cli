@@ -337,3 +337,22 @@ test("el orchestrator y la guía de peticiones esperan con request:wait, en segu
   assert.match(guide, /En Claude Code, lánzalo en segundo plano \(`run_in_background`\)/);
   assert.match(guide, /En Codex, en primer plano con un plazo[^.]*; si vuelve `TIMEOUT`, lánzalo otra vez/);
 });
+
+// P3 (12.0.0): todo lo que se necesita del propietario se pregunta con la herramienta de opción múltiple
+// de cada proveedor y sin tecnicismos, no sólo el Human-Gate.
+test("las instrucciones de todos los roles y proveedores dicen que al propietario se le pregunta con opción múltiple y sin tecnicismos", async (t) => {
+  const data = await fixture("preguntas"); t.after(data.cleanup);
+  for (const adapter of ["CLAUDE.md", "AGENTS.md"]) {
+    const text = await readFile(join(data.root, adapter), "utf8");
+    assert.match(text, /autorizar un commit, push o deploy, un dato\) va con la herramienta de\s+opción múltiple \(Claude Code: AskUserQuestion; Codex: request_user_input\) y en palabras de todos los días/, adapter);
+    assert.match(text, /numerado sólo si no tienes esa herramienta/, adapter);
+  }
+  const orchestrator = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
+  assert.match(orchestrator, /herramienta de opción múltiple de tu proveedor \(Claude Code: AskUserQuestion; Codex: request_user_input\)/);
+  assert.match(orchestrator, /autorizar un commit, un push o un deploy, un dato— también se pregunta con esa herramienta y en palabras de todos los días/);
+  const planner = await readFile(join(data.root, ".Nilo", "prompts", "planner.md"), "utf8");
+  assert.match(planner, /En palabras de todos los días, sin comandos, rutas, ficheros, ids ni códigos/);
+  const guide = await readFile(join(data.root, ".Nilo", "guides", "human-gate.md"), "utf8");
+  assert.match(guide, /En Codex,\s+request_user_input con el lote tal cual \(hasta 3, con `id` e `isOther`\)/);
+  assert.match(guide, /Sólo si la herramienta no está,\s+presenta las preguntas numeradas/);
+});

@@ -345,7 +345,7 @@ export const ROLE_ESCALATION = Object.freeze({
 });
 
 const QUESTION_FORMAT = [
-  "En lenguaje del proyecto, no en jerga de Nilo:",
+  "En palabras de todos los días, sin comandos, rutas, ficheros, ids ni códigos (`human-gate:add` rechaza la pregunta técnica: HUMAN-GATE-PLAIN-LANGUAGE):",
   "",
   "- **question:** concreta, terminada en «?», con `header` de hasta 12 caracteres.",
   "- **options:** de 2 a 4, cada una con su consecuencia.",
@@ -370,7 +370,8 @@ export function ownerDecisionBlock(roleId) {
   }
   if (roleId === "orchestrator") {
     return [...title,
-      "Al propietario sólo le haces las preguntas del Human-Gate que escribió el planner (`nilo human-gate:list`, guía `human-gate`), en lote y con la herramienta de opción múltiple, y registras su respuesta (`nilo human-gate:answer`). Tú no escribes preguntas: lo que surja a mitad del trabajo y sólo decida el propietario lo lleva el planner. No pidas permiso para pasos normales."].join("\n");
+      "Al propietario sólo le haces las preguntas del Human-Gate que escribió el planner (`nilo human-gate:list`, guía `human-gate`), en lote y con la herramienta de opción múltiple de tu proveedor (Claude Code: AskUserQuestion; Codex: request_user_input), y registras su respuesta (`nilo human-gate:answer`). Tú no escribes preguntas: lo que surja a mitad del trabajo y sólo decida el propietario lo lleva el planner. Cualquier otra cosa que necesites de él —autorizar un commit, un push o un deploy, un dato— también se pregunta con esa herramienta y en palabras de todos los días, sin comandos, rutas ni códigos; numerada sólo si la herramienta no está. No pidas permiso para pasos normales."].join("\n");
+
   }
   const route = ROLE_ESCALATION[roleId];
   if (!route) throw new Error(`Rol desconocido: ${roleId}`);
