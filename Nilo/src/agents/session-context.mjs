@@ -27,6 +27,33 @@ import { harnessPaths } from "#core/paths";
 // `next` y la statusline los importen sin cargarse el uno al otro.
 export const CONTEXT_BUDGET = Object.freeze({ prepare_handoff_pct: 20, hand_off_pct: 30 });
 
+/**
+ * Presupuesto de contexto de la sesión.
+ *
+ * Nilo no ve el contexto del agente: la medida llega de los datos reales de la
+ * sesión (`measureSessionContext`) o de quien pasa los tokens explícitos. El
+ * veredicto dice de dónde sale (`source`: statusline, transcript o explicit) y
+ * sobre qué ventana; sin medida no inventa un porcentaje. Vive con el umbral y
+ * la medida para que quien sólo necesita el veredicto no cargue `next`.
+ */
+export function contextVerdict({ contextTokens, contextLimit, source = "explicit", windowSource = source } = {}) {
+  if (!Number.isFinite(contextTokens) || !Number.isFinite(contextLimit) || contextLimit <= 0) {
+    return { measured: false, ...CONTEXT_BUDGET,
+      policy: "Sin medida real del contexto: instala la integración de agente (`nilo agents:integration --apply`) o pasa --context-tokens y --context-limit." };
+  }
+  const pct = Math.round((contextTokens / contextLimit) * 100);
+  const action = pct >= CONTEXT_BUDGET.hand_off_pct
+    ? "HAND-OFF-NOW"
+    : pct >= CONTEXT_BUDGET.prepare_handoff_pct ? "PREPARE-HANDOFF" : "CONTINUE";
+  const advice = {
+    "HAND-OFF-NOW": "Releva la sesión: deja el trabajo en un punto recuperable y HANDOFF.md al día; la sesión nueva empieza en 0 con el estado de Nilo. No sigas hasta la compactación.",
+    "PREPARE-HANDOFF": "Delega el trabajo pesado a subagentes y mantén tu propio contexto corto; el relevo se acerca.",
+    CONTINUE: "Sigue; delega lecturas grandes a subagentes para no gastar contexto propio.",
+  };
+  return { measured: true, used_pct: pct, used_tokens: contextTokens, window: contextLimit, source,
+    ...(windowSource === source ? {} : { window_source: windowSource }), action, advice: advice[action], ...CONTEXT_BUDGET };
+}
+
 /** Hasta dónde se lee el final del transcript buscando el último turno. */
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
 const TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024;

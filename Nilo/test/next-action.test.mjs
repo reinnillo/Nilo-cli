@@ -10,7 +10,7 @@ import { blockOf } from "#work/blocks";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { contextVerdict } from "#work/next";
+import { contextVerdict } from "#agents/session-context";
 import { writeDecision } from "#work/reservations";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { checkCliCommand, runCli } from "#cli/cli";

@@ -1,7 +1,8 @@
 import { createInterface } from "node:readline";
 import { resolveProject } from "#core/paths";
 import { VERSION } from "#core/version";
-import { compactNext, contextVerdict, nextAction } from "#work/next";
+import { compactNext, nextAction } from "#work/next";
+import { contextVerdict } from "#agents/session-context";
 import { readSessionUsage, totalTokens } from "#runtime/transcript-usage";
 import { subagentSessionTokens } from "#runtime/subagent-metrics";
 import { roleBrief } from "#agents/briefs";

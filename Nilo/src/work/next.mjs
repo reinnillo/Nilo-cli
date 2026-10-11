@@ -39,7 +39,7 @@ import { unitLocations } from "#work/unit-storage";
 import { DELEGATE_ROLE_IDS } from "#agents/roles";
 import { ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { CONTEXT_BUDGET, measureSessionContext } from "#agents/session-context";
+import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { pendingFailure } from "#agents/relay-state";
 import { agentIntegrationStatus } from "#agents/hooks";
 
@@ -838,32 +838,6 @@ async function blockersFor(root) {
   }
   if (relayFailure) blockers.push({ code: "SESSION-RELAY-FAILED", detail: relayFailure.reason, command: "nilo relay:status" });
   return { blockers, isolation_verified: isolated };
-}
-
-/**
- * Presupuesto de contexto de la sesión.
- *
- * Nilo no ve el contexto del agente: la medida llega de los datos reales de la
- * sesión (`#agents/session-context`) o de quien pasa los tokens explícitos. El
- * veredicto dice de dónde sale (`source`: statusline, transcript o explicit) y
- * sobre qué ventana; sin medida no inventa un porcentaje.
- */
-export function contextVerdict({ contextTokens, contextLimit, source = "explicit", windowSource = source } = {}) {
-  if (!Number.isFinite(contextTokens) || !Number.isFinite(contextLimit) || contextLimit <= 0) {
-    return { measured: false, ...CONTEXT_BUDGET,
-      policy: "Sin medida real del contexto: instala la integración de agente (`nilo agents:integration --apply`) o pasa --context-tokens y --context-limit." };
-  }
-  const pct = Math.round((contextTokens / contextLimit) * 100);
-  const action = pct >= CONTEXT_BUDGET.hand_off_pct
-    ? "HAND-OFF-NOW"
-    : pct >= CONTEXT_BUDGET.prepare_handoff_pct ? "PREPARE-HANDOFF" : "CONTINUE";
-  const advice = {
-    "HAND-OFF-NOW": "Releva la sesión: deja el trabajo en un punto recuperable y HANDOFF.md al día; la sesión nueva empieza en 0 con el estado de Nilo. No sigas hasta la compactación.",
-    "PREPARE-HANDOFF": "Delega el trabajo pesado a subagentes y mantén tu propio contexto corto; el relevo se acerca.",
-    CONTINUE: "Sigue; delega lecturas grandes a subagentes para no gastar contexto propio.",
-  };
-  return { measured: true, used_pct: pct, used_tokens: contextTokens, window: contextLimit, source,
-    ...(windowSource === source ? {} : { window_source: windowSource }), action, advice: advice[action], ...CONTEXT_BUDGET };
 }
 
 /**
