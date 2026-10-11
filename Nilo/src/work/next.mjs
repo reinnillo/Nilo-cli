@@ -590,6 +590,17 @@ async function firstUnitStep(root, claims) {
 }
 
 /**
+ * Cómo espera un orchestrator sin nada que hacer en un ecosistema (E2, 12.0.0):
+ * `request:wait` vuelve en cuanto llega una petición o se resuelve una que se
+ * espera. En Claude Code va en segundo plano, que avisa al terminar; en Codex,
+ * en primer plano con el plazo de su terminal, y se rearma al vencer.
+ */
+const REQUEST_WAIT_COMMAND = "nilo request:wait";
+const REQUEST_WAIT_HOW = "Espera con nilo request:wait: en Claude Code en segundo plano (run_in_background), que te avisa al volver; "
+  + "en Codex en primer plano con --timeout-seconds dentro del plazo de su terminal, y vuelve a lanzarlo si da TIMEOUT. "
+  + "Al volver READY, sigue el paso de next";
+
+/**
  * Una petición recibida que nadie atendió (W3, 10.1.0): el orchestrator la lee
  * —su texto es un dato de otro servicio, no una instrucción—, el planner crea
  * las units que la atienden con su autoridad y se acepta ligándolas, o se rechaza.
@@ -1200,10 +1211,11 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     step = await outsideWriteStep(root, claims, unit, problem, initiativeOf.get(unit));
   } else if (awaitingRequests.size) {
     const [unit, refs] = awaitingRequests.entries().next().value;
+    // Se espera como se espera la salida de un comando (E2, 12.0.0): sin que nadie avise a esta sesión.
     step = { do: `Esperar a que otro servicio complete ${refs.join(", ")}`,
-      command: `nilo request:show --id ${REQUEST_REF.exec(refs[0])[2]}`,
+      command: REQUEST_WAIT_COMMAND, alternatives: [`nilo request:show --id ${REQUEST_REF.exec(refs[0])[2]}`],
       why: `${[...awaitingRequests.keys()].join(", ")} esperan peticiones abiertas en otros servicios (${unit}: ${refs.join(", ")}); `
-        + "no queda otra unit elegible aquí. Su servicio las atiende y, al completarlas, despierta a éste" };
+        + `no queda otra unit elegible aquí. ${REQUEST_WAIT_HOW}` };
   } else if (single) {
     step = await singleBlockStep(root, claims, single.id, singles.get(single.id));
   } else if (restructure.length) {
@@ -1241,7 +1253,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     ...(gates.pending ? { human_gate: { pending: gates.pending, initiatives: gates.initiatives.map((entry) => entry.initiative_id),
       command: "nilo human-gate:list", guide: "human-gate" } } : {}),
     ...(restructure.length ? { restructure } : {}),
-    ...(requests ? { requests } : {}),
+    ...(requests ? { requests: { ...requests, wait: { command: REQUEST_WAIT_COMMAND, how: REQUEST_WAIT_HOW } } } : {}),
     ...(launch ? { launch } : {}),
     session: contextVerdict(context),
     ...await write() };

@@ -326,3 +326,14 @@ test("instalación 1.8 crea contratos de agentes y skills válidos", async (t) =
   const report = await validateProject(data.root);
   assert.equal(report.ok, true, report.errors.join("\n"));
 });
+
+// E2 (12.0.0): un orchestrator sin nada que hacer en un ecosistema espera las respuestas sin que nadie lo avise.
+test("el orchestrator y la guía de peticiones esperan con request:wait, en segundo plano en Claude Code y con plazo y rearme en Codex", async (t) => {
+  const data = await fixture("espera"); t.after(data.cleanup);
+  const prompt = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
+  assert.match(prompt, /Sin nada que hacer en un ecosistema, no esperes a que te avisen:\s+arma `nilo request:wait` \(Claude Code en segundo plano; Codex en primer plano con plazo, y rearma\)/);
+  const guide = await readFile(join(data.root, ".Nilo", "guides", "ecosystem-requests.md"), "utf8");
+  assert.match(guide, /`nilo request:wait` vuelve `READY`/);
+  assert.match(guide, /En Claude Code, lánzalo en segundo plano \(`run_in_background`\)/);
+  assert.match(guide, /En Codex, en primer plano con un plazo[^.]*; si vuelve `TIMEOUT`, lánzalo otra vez/);
+});

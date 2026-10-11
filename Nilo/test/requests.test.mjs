@@ -447,3 +447,18 @@ test("request:wait devuelve al instante lo que ya hay, en cuanto llega algo desd
   assert.equal(timedOut.status, 0, timedOut.stderr);
   assert.equal(JSON.parse(timedOut.stdout).status, "TIMEOUT");
 });
+
+// E2 (12.0.0): el paso «Esperar» de next es la espera, no una lectura puntual.
+test("cuando sólo queda esperar a otro servicio, el paso de next es request:wait y next publica cómo esperar", async (t) => {
+  const { paths } = await eco(t);
+  const unit = await addAuthorizedWorkItem({ project: paths.billing, goal: "Mostrar el saldo en la factura", risk: "low", kind: "general",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["La factura muestra el saldo"], tests: ["node --version"] });
+  const sent = await send(paths.billing, "core-data", SPEC, { unit: unit.id });
+  await relink(paths.billing, unit.id, [sent.ref]);
+  const next = await nextAction({ project: paths.billing });
+  assert.match(next.next.do, /^Esperar a que otro servicio complete/);
+  assert.equal(next.next.command, "nilo request:wait");
+  assert.deepEqual(next.next.alternatives, [`nilo request:show --id ${sent.id}`]);
+  assert.match(next.next.why, /segundo plano.*Codex en primer plano con --timeout-seconds/);
+  assert.equal(next.requests.wait.command, "nilo request:wait");
+});

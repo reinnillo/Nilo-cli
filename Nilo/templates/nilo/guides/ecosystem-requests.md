@@ -15,6 +15,11 @@
 - Esperar: el planner pone esa referencia en el `depends_on` de la unit (`nilo work:update`). La unit no se
   reclama ni se lanza hasta que la petición quede `COMPLETED`. `nilo request:list` y `next`
   (`requests.outbound`) dicen en qué está cada una.
+- Esperar la respuesta, sin que nadie te avise: `nilo request:wait` vuelve `READY` en cuanto hay una petición
+  recibida sin atender o una enviada resuelta que espera una unit sin empezar, o `TIMEOUT` al vencer su plazo
+  (`--timeout-seconds`, 1800 por defecto). En Claude Code, lánzalo en segundo plano (`run_in_background`): te
+  avisa al terminar y el turno no se empuja mientras corre. En Codex, en primer plano con un plazo que quepa en el
+  de su terminal; si vuelve `TIMEOUT`, lánzalo otra vez. Al volver `READY`, sigue el paso de `next`.
 - Despertar: tras `request:send`, el hook despierta al orchestrator del destino con `claude --bg` en su raíz y el
   modo de permisos de esta sesión. No lo hace si el destino tiene la autonomía apagada
   (`nilo agents:autonomy --off`), una sesión viva o al propietario presente: entonces la ve en `next`. Sin
