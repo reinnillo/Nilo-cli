@@ -1,5 +1,6 @@
 import { resolveProject } from "#core/paths";
-import { PERMISSION_MODES, claudeCli, liveRelay, liveSessions } from "#agents/relay";
+import { liveRelay } from "#agents/relay";
+import { hostCli } from "#agents/host-cli";
 import { REQUEST_MARKER, autonomySettings, lastPresence, readPresence } from "#agents/relay-state";
 import { appendWake, openWakes, readWakes, wakeAuthority } from "#agents/wake-state";
 import { inboxPath, readArea, readStoreJson } from "#work/request-store";
@@ -21,7 +22,7 @@ import { isOpenStatus } from "#work/unit-states";
  * viva que ya ve la petición en `next` o al propietario presente. Sin `claude`,
  * o sin un modo reproducible, el despertar es `UNAVAILABLE`: la petición sigue
  * en el buzón y la ve la siguiente sesión del destino. `claude` se invoca sólo
- * por `claudeCli`, que las pruebas sustituyen.
+ * por su adaptador (`#agents/host-cli`), que las pruebas sustituyen.
  *
  * Una respuesta despierta a la otra parte (W4): completar o rechazar, al emisor;
  * cancelar, al destino; con las mismas reglas y sólo si allí hay units abiertas
@@ -36,19 +37,17 @@ const RETRY = new Set(["PENDING", "DEFERRED"]);
  * Claude Code ya no lista se cierra en la cadena; si no se puede saber, cuenta
  * como viva: nunca dos sesiones en el mismo repo.
  */
-async function awakeSessions(authority, cli) {
+async function awakeSessions(authority, host) {
   const open = openWakes(await readWakes(authority));
   if (!open.size) return open;
-  const sessions = await liveSessions(cli, authority);
-  if (!sessions) return open;
+  const status = await host.probe(authority);
   for (const [service, entry] of open) {
-    if (sessions.some((session) => String(session.sessionId ?? "").startsWith(entry.short_id))) continue;
-    await appendWake(authority, { event: "closed", service, short_id: entry.short_id, reason: "Claude Code ya no lista la sesión" });
+    if (status(entry).alive) continue;
+    await appendWake(authority, { event: "closed", service, short_id: entry.short_id, reason: host.gone });
     open.delete(service);
   }
   return open;
 }
-const stripAnsi = (text) => String(text ?? "").replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
 
 /**
  * Los despertares pendientes que dejó este servicio, con dónde vive su petición
@@ -101,7 +100,8 @@ function wakePrompt(request) {
  * en qué quedó: `WOKEN`, `ABSORBED` (una sesión viva ya la ve), `SKIPPED`
  * (autonomía apagada, propietario presente), `UNAVAILABLE` o `WAKE-FAILED`.
  */
-async function wakeOne(context, { request, target }, { permissionMode, cli, now, authority, maxAwake }) {
+async function wakeOne(context, { request, target }, { permissionMode, deps, now, authority, maxAwake }) {
+  const host = hostCli("claude", deps);
   const at = now.toISOString();
   const outcome = (status, reason, extra = {}) => ({ status, target: request.wake.target, reason, at, requested_at: request.wake.requested_at, ...extra });
   if (!target) return outcome("UNAVAILABLE", `${request.wake.target} ya no es un servicio del ecosistema`);
@@ -115,43 +115,42 @@ async function wakeOne(context, { request, target }, { permissionMode, cli, now,
   if (presence && now.getTime() - Date.parse(presence.last_prompt_at) < autonomy.presence_minutes * 60_000) {
     return outcome("SKIPPED", `el propietario está presente en ${target.id}: la petición le llega en next`);
   }
-  const relay = await liveRelay(target.path, cli);
+  const relay = await liveRelay(target.path, deps);
   if (relay) return outcome("ABSORBED", `${target.id} tiene una sesión viva (${relay.name ?? relay.short_id}) que la ve en next`, { short_id: relay.short_id });
   // Una sola sesión despertada por servicio (W2): la que sigue viva absorbe las peticiones nuevas.
-  const awake = await awakeSessions(authority, cli);
+  const awake = await awakeSessions(authority, host);
   const own = awake.get(target.id);
   if (own) return outcome("ABSORBED", `${target.id} ya tiene despierta ${own.name} (${own.short_id}), que la ve en next`, { short_id: own.short_id });
   if (awake.size >= maxAwake) {
     return outcome("DEFERRED", `hay ${awake.size} sesiones despiertas en el ecosistema y requests.max_awake es ${maxAwake}: `
       + "se reintenta en el siguiente comando de peticiones de este servicio");
   }
-  const mode = PERMISSION_MODES[permissionMode];
+  const mode = host.modeFor(permissionMode);
   if (!mode) return outcome("UNAVAILABLE", `el modo de permisos ${permissionMode ?? "(ninguno)"} de esta sesión no se puede reproducir: nunca se despierta con uno más alto`);
   const name = `nilo-peticion-${request.id}`;
-  const launched = await cli.run(["--bg", "--permission-mode", mode, "-n", name, wakePrompt(request)], { cwd: target.path, timeoutMs: 60_000 });
-  const short = stripAnsi(launched.stdout).match(/backgrounded\s*·\s*([0-9a-f]{8})/i)?.[1];
-  if (launched.code === null && /ENOENT/i.test(launched.stderr)) {
-    return outcome("UNAVAILABLE", `no hay claude en este host: la petición espera en el buzón a la siguiente sesión de ${target.id}`);
+  const launched = await host.launch({ cwd: target.path, name, mode, prompt: wakePrompt(request) });
+  if (launched.missing) {
+    return outcome("UNAVAILABLE", `no hay ${host.host} en este host: la petición espera en el buzón a la siguiente sesión de ${target.id}`);
   }
-  if (launched.code !== 0 || !short) {
-    const detail = stripAnsi(launched.stderr || launched.stdout).trim().split("\n").slice(-2).join(" ") || `código ${launched.code}`;
-    const reason = `claude --bg no abrió la sesión en ${target.id} (${detail})`;
+  if (!launched.ok) {
+    const reason = `${host.launcher} no abrió la sesión en ${target.id} (${launched.detail})`;
     await appendWake(authority, { event: "failed", service: target.id, request: request.id, reason, by: context.self.id });
     return outcome("WAKE-FAILED", reason);
   }
+  const short = launched.short;
   await appendWake(authority, { event: "wake", service: target.id, short_id: short, name, request: request.id, mode, by: context.self.id });
   return outcome("WOKEN", `${target.id} despierta en ${name} (${short})`, { short_id: short, name, mode });
 }
 
 /** Intenta cada despertar pendiente de este servicio y anota en cada petición en qué quedó. */
-export async function processWakes(root, { permissionMode = null, cli = claudeCli(), now = new Date() } = {}) {
+export async function processWakes(root, { permissionMode = null, cli, now = new Date() } = {}) {
   const authority = await wakeAuthority(root);
   if (!authority) return [];
   const context = await requestContext(root);
   const { max_awake: maxAwake } = requestLimits(context.discovery);
   const results = [];
   for (const pending of await pendingWakes(context)) {
-    const wake = await wakeOne(context, pending, { permissionMode, cli, now, authority, maxAwake });
+    const wake = await wakeOne(context, pending, { permissionMode, deps: { cli }, now, authority, maxAwake });
     await setRequestWake(pending.home, pending.request.id, wake);
     results.push({ request: pending.request.id, ...wake });
   }
@@ -164,7 +163,8 @@ export async function processWakes(root, { permissionMode = null, cli = claudeCl
  */
 export async function requestHook({ project = ".", input = {}, deps = {} } = {}) {
   const root = await resolveProject(input.cwd || project);
-  const results = await processWakes(root, { permissionMode: input.permission_mode ?? null, cli: deps.cli ?? claudeCli(), now: deps.now?.() ?? new Date() });
+  const results = await processWakes(root, { permissionMode: input.permission_mode ?? null, cli: deps.cli, now: deps.now?.() ?? new Date() });
+
   if (!results.length) return {};
   return { systemMessage: `Nilo: ${results.map((entry) => `${entry.request} → ${entry.status}: ${entry.reason}`).join("; ")}` };
 }
