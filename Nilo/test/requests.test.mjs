@@ -58,6 +58,18 @@ test("una petición a un hermano queda en su buzón con la procedencia de Nilo, 
   assert.deepEqual((await listRequests({ project: paths.core })).inbound.map((entry) => entry.from), ["billing"]);
 });
 
+// #86: con la raíz del ecosistema como proyecto, request:send fallaba con REQUEST-SERVICE-ID.
+test("bajo una raíz que es proyecto, una petición llega entre hijos, a la raíz y a un servicio anidado", async (t) => {
+  const { root, paths, cleanup } = await ecosystemFixture([{ dir: ".", name: "ITResolve" }, { dir: "RRHH", name: "RRHH" },
+    { dir: "core-data-service", name: "core-data-service" }, { dir: "RRHH/nomina", name: "nomina" }]);
+  t.after(cleanup);
+  for (const [from, to, target] of [[paths.RRHH, "core-data-service", paths["core-data-service"]], [paths.RRHH, "itresolve", root],
+    [paths["core-data-service"], "nomina", paths["RRHH/nomina"]], [root, "rrhh", paths.RRHH]]) {
+    const sent = await send(from, to);
+    assert.deepEqual(await files(target, "inbox"), [`${sent.id}.json`], `${from} → ${to}`);
+  }
+});
+
 test("familia de destinos: sólo un hermano con buzón se acepta, y cada rechazo nombra su causa", async (t) => {
   const { root, paths } = await eco(t, [{ dir: "legacy", name: "legacy", version: "10.0.0" }]);
   await assert.rejects(send(paths.billing, "billing"), /^Error: REQUEST-TARGET-SELF: /);

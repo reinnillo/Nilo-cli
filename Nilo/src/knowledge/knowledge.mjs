@@ -726,7 +726,7 @@ export async function auditProviderMemory({ sources = [] } = {}) {
 export async function reconcileKnowledge({ project = "." } = {}) {
   const discovery = await discoverKnowledge(project);
   const roots = discovery.config.mode === "standalone" ? [discovery.project]
-    : await ecosystemProjectRoots(discovery.config.ecosystem_root, { nested: true });
+    : await ecosystemProjectRoots(discovery.config.ecosystem_root);
   const projects = [];
   for (const root of roots) {
     const childDiscovery = await discoverKnowledge(root);

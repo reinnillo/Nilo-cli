@@ -16,12 +16,13 @@ const SKIP = new Set([".git", ".svn", ".Nilo", ".claude", ".codex", ".agents", "
   "coverage", ".next", ".nuxt", ".output", "__pycache__", ".pytest_cache", ".venv", "venv", "storage", "uploads", "volumes"]);
 
 /**
- * Las raíces de los proyectos Nilo bajo `ecosystemRoot`, ordenadas. Con `nested`
- * también busca dentro de un proyecto (la reconciliación de conocimiento revisa
- * los anidados); sin él, un proyecto es una hoja. `budget` (el de `storage`)
- * acota directorios y proyectos.
+ * Las raíces de los proyectos Nilo bajo `ecosystemRoot`, ordenadas: la propia
+ * raíz si es un proyecto, y los que hay dentro de otro. Un proyecto no es una
+ * hoja (#86): hasta 11.0.0 sólo la reconciliación de conocimiento buscaba
+ * dentro, y una raíz que era proyecto escondía a todos los servicios.
+ * `budget` (el de `storage`) acota directorios y proyectos.
  */
-export async function ecosystemProjectRoots(ecosystemRoot, { nested = false, budget = null } = {}) {
+export async function ecosystemProjectRoots(ecosystemRoot, { budget = null } = {}) {
   const roots = [];
   const queue = [resolve(ecosystemRoot)];
   while (queue.length) {
@@ -31,7 +32,6 @@ export async function ecosystemProjectRoots(ecosystemRoot, { nested = false, bud
     if (await exists(join(directory, ".Nilo", "config.json"))) {
       if (budget && !budget.take("projects")) break;
       roots.push(directory);
-      if (!nested) continue;
     }
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink() || SKIP.has(entry.name)) continue;

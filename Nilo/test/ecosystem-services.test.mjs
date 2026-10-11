@@ -36,6 +36,23 @@ test("ecosystem:services lista cada servicio con su id, su ruta, su versión y s
   assert.equal(JSON.parse(run.stdout).self, "core-data");
 });
 
+// #86: la raíz del ecosistema era un proyecto Nilo y escondía a todos los servicios que contiene.
+test("una raíz de ecosistema que es proyecto no esconde a sus servicios, ni un servicio a los que anida", async (t) => {
+  const eco = await ecosystemFixture([
+    { dir: ".", name: "ITResolve" },
+    { dir: "RRHH", name: "RRHH" },
+    { dir: "core-data-service", name: "core-data-service" },
+    { dir: "RRHH/nomina", name: "nomina" },
+  ]);
+  t.after(eco.cleanup);
+  const expected = { itresolve: eco.root, rrhh: eco.paths.RRHH, "core-data-service": eco.paths["core-data-service"], nomina: eco.paths["RRHH/nomina"] };
+  for (const [self, path] of Object.entries(expected)) {
+    const listing = await services(path);
+    assert.deepEqual(Object.fromEntries(listing.services.map((service) => [service.id, service.path])), expected, self);
+    assert.equal(listing.self, self);
+  }
+});
+
 test("dos servicios con el mismo id son ECOSYSTEM-SERVICE-DUPLICATE, también si sólo difieren en mayúsculas", async (t) => {
   const eco = await ecosystemFixture([{ dir: "a", name: "Payments" }, { dir: "b", name: "payments" }, { dir: "c", name: "Other" }]);
   t.after(eco.cleanup);

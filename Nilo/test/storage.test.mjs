@@ -77,6 +77,21 @@ test("un solo watcher ecosystem procesa proyectos hermanos", async (t) => {
   assert.equal((await listStorage({ project: serviceB, includeEcosystem: false })).length, 1);
 });
 
+// #86: un proyecto no es una hoja; la raíz que es proyecto y un servicio anidado no esconden bandejas.
+test("el watcher ecosystem procesa la bandeja de un servicio anidado bajo una raíz que es proyecto", async (t) => {
+  const data = await fixture("harness-storage-nested-"); t.after(data.cleanup);
+  const child = join(data.root, "rrhh"); const grandchild = join(child, "nomina");
+  await mkdir(grandchild, { recursive: true });
+  await initializeKnowledge({ project: data.root, mode: "ecosystem", ecosystemId: "fixture-suite", governanceRoot: "_governance" });
+  for (const [project, name] of [[data.root, "Raiz"], [child, "RRHH"], [grandchild, "Nomina"]]) {
+    await applyInstallPlan(await buildInstallPlan({ project, name, mode: "ecosystem", docsProfile: "minimal" }));
+  }
+  await submitSignal({ project: grandchild, type: "error", summary: "nomina health check timeout" });
+  const run = await processSignals({ project: data.root });
+  assert.equal(run.projects.find((entry) => entry.project === grandchild)?.processed.length, 1);
+  assert.equal((await listStorage({ project: grandchild, includeEcosystem: false })).length, 1);
+});
+
 test("entradas inválidas quedan en quarantine y secretos se enmascaran", async (t) => {
   const data = await fixture("harness-storage-security-"); t.after(data.cleanup);
   await applyInstallPlan(await buildInstallPlan({ project: data.root, name: "Solo", mode: "standalone", docsProfile: "minimal" }));
