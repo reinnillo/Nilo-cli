@@ -1,5 +1,55 @@
 # Notas de release
 
+## 11.0.0
+
+Una unit sólo escribe en su repo. 10.1.0 añadió la petición entre servicios pero
+dejó abierta la vía vieja: una unit de A podía declarar rutas de B en su
+`write_set`, el write-gate dejaba editar la ruta absoluta del hermano (y hasta la
+sumaba a la reserva del developer), el runner lo montaba con escritura y
+`quality:plan --diff-project` certificaba lo que se escribió allí. La causa era
+que ningún módulo era dueño de «¿esta ruta es de este repo?». Es una major: una
+unit que escribe en un hermano deja de poder abrirse y se retira un flag.
+
+**El límite del repo.** `project-boundary` responde esa pregunta una vez, para
+rutas relativas y absolutas. `work:add`, `work:update` (`write_set` y
+`code_unit.scope.write_paths`) y `flash:brief --path` rechazan escribir fuera con
+`WRITE-OUTSIDE-PROJECT`, que nombra el servicio dueño de la ruta y el remedio:
+pedírselo con `nilo request:send`. Leer el ecosistema sigue permitido: un
+`read_set` hacia un hermano es válido.
+
+**El write-gate.** Deniega toda escritura fuera del proyecto antes de cualquier
+regla de reservas, para cualquier agente, y nunca la suma a una reserva. Una
+ruta absoluta del propio repo se decide como su forma relativa.
+
+**El runner.** `quality:runner:configure --extra-mount RUTA:read-write` fuera del
+proyecto se rechaza (`DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT`); dentro ya se
+rechazaba. El runner tampoco monta uno así si viene de una config sin migrar. El
+diagnóstico de mounts sólo pide `read-only`.
+
+**Se retira `quality:plan --diff-project`.** El Quality Plan, su contexto de
+ejecución y su informe miden el diff del proyecto y dejan de llevar
+`diff_project`; el flag responde como retirado en 11.0.0 con su reemplazo. El
+error de un diff inválido es `QUALITY-DIFF-INVALID`.
+
+**Repos anidados y la raíz del ecosistema (#86).** Con la raíz del ecosistema
+siendo ella misma un proyecto Nilo, `ecosystem:services` sólo listaba la raíz y
+`request:send` fallaba con `REQUEST-SERVICE-ID`: la búsqueda de proyectos tomaba
+cada proyecto como una hoja salvo para la reconciliación de conocimiento. Ahora
+hay una sola lista —la raíz si es proyecto y los servicios anidados dentro de
+otro— para los servicios, las peticiones y las bandejas de `storage`. Y como los
+proyectos se anidan, una ruta dentro de un repo anidado bajo el proyecto (un
+servicio Nilo o un repo Git) es de ese repo: escribirla también es
+`WRITE-OUTSIDE-PROJECT`.
+
+**Actualizar.** `nilo upgrade --apply` deja los mounts escribibles del runner en
+sólo lectura (`mounts_to_read_only`) y lista las units abiertas que escribían
+fuera (`units_writing_outside`) sin cambiar lo que entregan. Esas units se leen,
+pero no se reclaman (`UNIT-WRITES-OUTSIDE-PROJECT`) ni entran en el lote
+(`write-outside-project`); `next` las muestra como bloqueo y, sin otro trabajo,
+da el paso del planner: `nilo work:update` con el `write_set` dentro del repo, y
+lo del otro servicio pedido con `request:send`, o `nilo work:remove`. Las units
+cerradas se siguen leyendo: su evidencia es historia.
+
 ## 10.1.0
 
 Peticiones entre servicios de un ecosistema. Cuando un servicio necesitaba que
