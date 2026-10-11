@@ -396,3 +396,54 @@ test("una unit que espera una petición abierta no se retira hasta cancelarla", 
   await cancelRequest({ project: paths.billing, id: sent.id, reason: "El plan cambió" });
   assert.equal((await remove()).item.status, "REMOVED");
 });
+
+/**
+ * La espera entre orchestrators (E1, 12.0.0): `request:wait` bloquea hasta que
+ * hay algo para este servicio —una petición recibida sin atender o una enviada
+ * resuelta que una unit sin empezar espera— o vence su plazo. Mira el estado, no
+ * los cambios: lo que ya estaba al armarla también la despierta.
+ */
+test("request:wait devuelve al instante lo que ya hay, en cuanto llega algo desde otro proceso, y vence sin nada", async (t) => {
+  const { waitForRequests } = await import("#work/requests");
+  const { spawn } = await import("node:child_process");
+  const { paths } = await eco(t);
+  const quick = (project, timeoutSeconds = 0) => waitForRequests({ project, timeoutSeconds, pollSeconds: 0.1 });
+
+  const idle = await quick(paths.core, 0.3);
+  assert.deepEqual({ status: idle.status, inbound: idle.inbound, resolved: idle.resolved }, { status: "TIMEOUT", inbound: [], resolved: [] });
+
+  // Llega desde otro proceso mientras espera.
+  await writeFile(join(paths.billing, "peticion.json"), JSON.stringify(SPEC));
+  const waiting = waitForRequests({ project: paths.core, timeoutSeconds: 30, pollSeconds: 0.1 });
+  const sender = spawn(process.execPath, [cli, "request:send", "--to", "core-data", "--from", "peticion.json", "--project", paths.billing], { stdio: "ignore" });
+  const woke = await waiting;
+  await new Promise((resolve) => { sender.on("close", resolve); if (sender.exitCode !== null) resolve(); });
+  assert.equal(woke.status, "READY");
+  assert.equal(woke.inbound.length, 1);
+  assert.equal(woke.inbound[0].from, "billing");
+  // Ya estaba: devuelve al instante, sin esperar al primer sondeo.
+  const already = await quick(paths.core);
+  assert.equal(already.status, "READY");
+  assert.equal(already.waited_seconds, 0);
+
+  // En el emisor: nada hasta que la petición se resuelve y una unit sin empezar la espera.
+  const id = woke.inbound[0].id;
+  const unit = await addAuthorizedWorkItem({ project: paths.billing, goal: "Mostrar el saldo en la factura", risk: "low", kind: "general",
+    readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["La factura muestra el saldo"], tests: ["node --version"] });
+  await relink(paths.billing, unit.id, [`request:core-data/${id}`]);
+  assert.equal((await quick(paths.billing)).status, "TIMEOUT", "enviada sin resolver: no hay nada que hacer");
+  await rejectRequest({ project: paths.core, id, reason: "No damos saldos por cliente" });
+  const resolved = await quick(paths.billing);
+  assert.equal(resolved.status, "READY");
+  assert.deepEqual(resolved.resolved.map((entry) => [entry.id, entry.status, entry.units]), [[id, "REJECTED", [unit.id]]]);
+  assert.equal((await quick(paths.core)).status, "TIMEOUT", "atendida, el destino ya no tiene nada");
+
+  // Una unit que ya está en marcha no despierta a nadie por su petición.
+  await updateWorkItem(paths.billing, unit.id, { status: "IN_PROGRESS" });
+  assert.equal((await quick(paths.billing)).status, "TIMEOUT");
+
+  // Por la CLI: JSON y código 0 también al vencer.
+  const timedOut = spawnSync(process.execPath, [cli, "request:wait", "--timeout-seconds", "0", "--project", paths.billing], { encoding: "utf8" });
+  assert.equal(timedOut.status, 0, timedOut.stderr);
+  assert.equal(JSON.parse(timedOut.stdout).status, "TIMEOUT");
+});

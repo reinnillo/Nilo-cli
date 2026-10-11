@@ -12,7 +12,8 @@ import { REQUEST_STORE, inboxPath, outboxPath, readArea, readStoreJson, removeRe
 import { assertStoreIntegrity } from "#work/store-journal";
 import { listClaims } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
-import { isClosed } from "#work/unit-states";
+import { isActiveStatus, isClosed, isOpenStatus } from "#work/unit-states";
+import { unitLocations } from "#work/unit-storage";
 import { dependencyResolver } from "#work/dependency-graph";
 import { assertNoWaitCycle, requestNode, unitNode } from "#work/request-graph";
 
@@ -394,4 +395,54 @@ export async function setRequestWake(root, id, wake) {
     await writeRequestFile(root, inboxPath(id), next, { event: "request:wake", actor: null });
     return next;
   });
+}
+
+/**
+ * Lo que este servicio tiene que hacer por peticiones (E1, 12.0.0): las
+ * recibidas que nadie atendió (`SENT`) y las enviadas ya resueltas —completada,
+ * rechazada o cancelada— que una unit abierta y sin empezar espera en su
+ * `depends_on`. Resuelta es lo que dice el grafo de dependencias de `next`
+ * (`dependencyResolver`): satisfecha, o que ya no se va a satisfacer.
+ */
+export async function actionableRequests(root) {
+  const context = await requestContext(root);
+  const inbound = (await readArea(context.root, "inbox")).filter((request) => request.status === "SENT").map(summaryOf);
+  const waiting = [...(await unitLocations(context.root)).values()].map((entry) => entry.item)
+    .filter((item) => isOpenStatus(item.status) && !isActiveStatus(item.status));
+  const resolve = dependencyResolver(context.root);
+  const resolved = [];
+  for (const reference of await readArea(context.root, "outbox")) {
+    const ref = requestRef(reference.to.service, reference.id);
+    const units = waiting.filter((item) => (item.depends_on ?? []).includes(ref)).map((item) => item.id);
+    if (!units.length) continue;
+    const verdict = await resolve(ref);
+    if (verdict.satisfied || verdict.never) resolved.push({ id: reference.id, ref, to: reference.to.service, status: verdict.status, units });
+  }
+  return { inbound, resolved };
+}
+
+/** Cada cuánto mira la espera, y su plazo por defecto. */
+export const REQUEST_WAIT = Object.freeze({ poll_seconds: 3, timeout_seconds: 1800 });
+
+/**
+ * `nilo request:wait`: bloquea hasta que hay algo para este servicio o vence el
+ * plazo, como se espera la salida de un comando (E1, 12.0.0). Hasta 11.x sólo
+ * había `request:show`, una lectura puntual: el orchestrator que esperaba no
+ * tenía qué esperar y sólo el propietario lo reactivaba. Mira el estado, no los
+ * cambios: lo que ya estaba al armar la espera también la despierta. Lee el
+ * buzón cada pocos segundos (`fs.watch` no es fiable en OneDrive ni en Windows).
+ */
+export async function waitForRequests({ project = ".", timeoutSeconds = REQUEST_WAIT.timeout_seconds,
+  pollSeconds = REQUEST_WAIT.poll_seconds, sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }) } = {}) {
+  if (!(Number.isFinite(timeoutSeconds) && timeoutSeconds >= 0)) throw new Error("--timeout-seconds debe ser un número de segundos (0 o más)");
+  const root = await resolveProject(project);
+  const started = Date.now();
+  for (;;) {
+    const found = await actionableRequests(root);
+    const elapsed = Date.now() - started;
+    const waited = Math.round(elapsed / 1000);
+    if (found.inbound.length || found.resolved.length) return { status: "READY", ...found, waited_seconds: waited };
+    if (elapsed >= timeoutSeconds * 1000) return { status: "TIMEOUT", inbound: [], resolved: [], waited_seconds: waited };
+    await sleep(Math.min(pollSeconds * 1000, timeoutSeconds * 1000 - elapsed));
+  }
 }
