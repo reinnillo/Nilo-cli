@@ -10,6 +10,7 @@ import { generateCurrent } from "#work/handoff";
 import { cliEntry } from "#agents/hooks";
 import { measureSessionContext } from "#agents/session-context";
 import { hostCli } from "#agents/host-cli";
+import { contextGate, holdPrompt } from "#agents/context-gate";
 import { wokenStartContext } from "#agents/wake-state";
 import { RELAY_MARKER, appendChain, isNiloPrompt, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
   readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, shortId } from "#agents/relay-state";
@@ -344,6 +345,14 @@ async function ownerPromptWithLiveRelay(root, input, deps) {
     + `escribe /clear (la detiene y te trae el estado); para seguir en ella, \`${live.resume}\`.`) };
 }
 
+/** Lo que lee el propietario cuando su mensaje no llega al modelo por el límite de contexto. */
+function heldReason(verdict) {
+  return [`Esta conversación ya usó el ${verdict.used_pct} % de su memoria y Nilo no la deja pasar del ${verdict.hand_off_pct} %, `
+    + "porque a partir de ahí el trabajo pierde calidad. Tu mensaje no se envió, pero está guardado.",
+  "Para seguir, empieza una conversación nueva escribiendo esto; tendrá todo el estado del proyecto y tu mensaje volverá solo:",
+  "/clear"].join("\n");
+}
+
 /**
  * Respuesta del hook de relevo para cada evento: presencia y aviso en
  * UserPromptSubmit, arranque del relevo o vuelta del propietario en
@@ -355,6 +364,15 @@ export async function relayHook({ project = ".", input = {}, deps: given } = {})
   const deps = hookDeps(given);
   const context = (text) => (text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : {});
   if (event === "UserPromptSubmit") {
+    // El límite de contexto (C1, 12.0.0): pasado el 30 %, el mensaje del propietario
+    // no llega al modelo; se guarda para que no se pierda. El primer mensaje de una
+    // sesión que abrió Nilo nunca se retiene: esa sesión empieza en 0.
+    const gate = isNiloPrompt(input.prompt) ? null : await contextGate({ root, input });
+    if (gate?.over) {
+      await recordPresence(root, input.session_id, input.prompt, { snapshot: await stateSnapshot(root) });
+      await holdPrompt(root, input.session_id, input.prompt);
+      return { decision: "block", reason: heldReason(gate.verdict) };
+    }
     // El aviso se calcula antes de registrar el mensaje: el parte va desde la
     // presencia anterior, no desde este mismo mensaje.
     const notice = isNiloPrompt(input.prompt) ? null : await ownerPromptWithLiveRelay(root, input, deps);

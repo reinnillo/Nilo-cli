@@ -54,6 +54,10 @@ export function contextVerdict({ contextTokens, contextLimit, source = "explicit
     ...(windowSource === source ? {} : { window_source: windowSource }), action, advice: advice[action], ...CONTEXT_BUDGET };
 }
 
+/** El veredicto de una medida de `measureSessionContext`, o el de «sin medida» si es `null`. */
+export const measuredVerdict = (measured) => contextVerdict(measured
+  ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source } : {});
+
 /** Hasta dónde se lee el final del transcript buscando el último turno. */
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
 const TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024;

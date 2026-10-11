@@ -305,13 +305,16 @@ test("un /clear del propietario detiene el relevo vivo, cierra la cadena y le tr
   const cli = fakeCli();
   await stop(data.root, OWNER, { cli });
 
-  // Escribe en el chat viejo sin /clear: aviso con el parte, una vez por relevo.
-  const prompt = (text) => relayHook({ project: data.root, deps: { cli },
-    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: OWNER, prompt: text } });
-  const warned = await prompt("¿qué tal va?");
+  // Escribe en el chat viejo sin /clear: pasó el límite, el mensaje no llega al modelo (C1, 12.0.0).
+  const prompt = (text, session = OWNER) => relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: session, prompt: text } });
+  assert.equal((await prompt("¿qué tal va?")).decision, "block");
+
+  // En otro chat suyo, por debajo del límite: aviso con el parte, una vez por relevo.
+  const other = "33333333-aaaa-bbbb-cccc-000000000003";
+  const warned = await prompt("¿qué tal va?", other);
   assert.match(warned.hookSpecificOutput.additionalContext, /Otra sesión está trabajando: nilo-relevo-1/);
-  assert.match(warned.hookSpecificOutput.additionalContext, /Relevos: nilo-relevo-1/);
-  assert.deepEqual(await prompt("vale"), {}, "el aviso no se repite en cada mensaje");
+  assert.deepEqual(await prompt("vale", other), {}, "el aviso no se repite en cada mensaje");
 
   // /clear abre una sesión nueva con otro id: retoma aquí.
   const cleared = "22222222-aaaa-bbbb-cccc-000000000002";

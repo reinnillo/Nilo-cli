@@ -2,7 +2,6 @@ import { createInterface } from "node:readline";
 import { resolveProject } from "#core/paths";
 import { VERSION } from "#core/version";
 import { compactNext, nextAction } from "#work/next";
-import { contextVerdict } from "#agents/session-context";
 import { readSessionUsage, totalTokens } from "#runtime/transcript-usage";
 import { subagentSessionTokens } from "#runtime/subagent-metrics";
 import { roleBrief } from "#agents/briefs";
@@ -10,7 +9,7 @@ import { readGuide, GUIDE_TOPICS } from "#agents/guides";
 import { BRIEF_ROLES } from "#agents/roles";
 import { READ_LIMITS, createIndexSession, findInProject, outlineFile, readRange, relatedToFile, symbolSource, whereSymbol } from "#knowledge/project-index";
 import { candidateChanges } from "#quality/candidate-plan";
-import { latestSessionId, measureSessionContext } from "#agents/session-context";
+import { latestSessionId, measureSessionContext, measuredVerdict } from "#agents/session-context";
 
 /**
  * Servidor MCP de sólo lectura (M1, 5.13.0).
@@ -192,14 +191,14 @@ export const MCP_TOOLS = Object.freeze([
  */
 async function sessionContext(root, input) {
   if (input.session_id) {
-    return { session_id: input.session_id, session_source: "input", ...contextFor(await measureSessionContext({ root, sessionId: input.session_id })) };
+    return { session_id: input.session_id, session_source: "input", ...measuredVerdict(await measureSessionContext({ root, sessionId: input.session_id })) };
   }
   const own = process.env.CLAUDE_CODE_SESSION_ID;
   const measured = own ? await measureSessionContext({ root, sessionId: own }) : null;
-  if (measured) return { session_id: own, session_source: "env", ...contextFor(measured) };
+  if (measured) return { session_id: own, session_source: "env", ...measuredVerdict(measured) };
   const latest = await latestSessionId(root);
   return { session_id: latest, session_source: latest ? "latest-statusline" : null,
-    ...contextFor(latest ? await measureSessionContext({ root, sessionId: latest }) : null) };
+    ...measuredVerdict(latest ? await measureSessionContext({ root, sessionId: latest }) : null) };
 }
 
 /**
@@ -216,9 +215,6 @@ async function tokenUsage(root, sessionId) {
 /** Lo que `next.active` dice de la posición de la unit: lo mismo que deja el hook de contexto para la statusline. */
 const activePosition = (active) => ({ unit_id: active?.unit_id ?? null, placement: active?.placement ?? null,
   initiative_size: active?.initiative_size ?? null, actor_role: active?.actor_role ?? null });
-
-const contextFor = (measured) => contextVerdict(measured
-  ? { contextTokens: measured.tokens, contextLimit: measured.window, source: measured.source, windowSource: measured.window_source } : {});
 
 /** Comprueba la entrada contra el esquema de la herramienta: tipos, enums, obligatorios y nada más. */
 function validateInput(tool, input) {
