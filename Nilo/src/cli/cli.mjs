@@ -111,8 +111,9 @@ Uso:
   nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
     Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario
     cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.
-  nilo relay:hook [--project PATH]
-    Uso interno del hook de relevo: lee la entrada del hook por stdin y escribe su respuesta.
+  nilo relay:hook [--host claude|codex] [--project PATH]
+    Uso interno del hook de relevo: lee la entrada del hook por stdin y escribe su respuesta. --host dice que
+    proveedor ejecuta la sesion (claude por defecto); el hook de Codex pasa --host codex.
   nilo mcp [--project PATH]
     Servidor MCP por stdio, sin red: herramientas next, brief, guide, find, outline, related y where con
     esquemas tipados. No expone mutaciones, ejecucion ni aprobaciones; el proyecto se fija al arrancar.
@@ -697,6 +698,7 @@ function parseArgs(args) {
     else if (arg === "--end") options.end = args[++index];
     else if (arg === "--grant-id") options.grantId = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
+    else if (arg === "--host") options.host = args[++index];
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--planning-context") options.planningContext = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
@@ -1219,7 +1221,7 @@ export async function runCli(args) {
   if (command === "relay:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
-    process.stdout.write(JSON.stringify(await relayHook({ project: options.project, input: JSON.parse(raw || "{}") })));
+    process.stdout.write(JSON.stringify(await relayHook({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") })));
     return;
   }
   if (command === "write:gate") {

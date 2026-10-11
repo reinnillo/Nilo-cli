@@ -5,6 +5,8 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
+import { CODEX_SETTINGS, hasNiloSettings, withNiloSettings, withoutNiloSettings } from "#agents/codex-config";
+
 
 /**
  * Reanclaje del agente por construcción, en vez de por memoria.
@@ -27,7 +29,7 @@ import { VERSION } from "#core/version";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook)|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook)|codex-relay-hook|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -42,13 +44,15 @@ const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|in
  * instalan, y el escritor de cada proveedor arma su documento desde aquí.
  */
 const CLAUDE = Object.freeze(["claude"]);
+const CODEX = Object.freeze(["codex"]);
+const BOTH = Object.freeze(["claude", "codex"]);
 const HOOKS = Object.freeze([
   { event: "SessionStart", handler: "context", providers: CLAUDE },
   { event: "UserPromptSubmit", handler: "context", providers: CLAUDE },
   { event: "PreCompact", handler: "context", providers: CLAUDE },
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
   // Límite de contexto (C1, 12.0.0): al 30 % la sesión principal no ejecuta más herramientas.
-  { event: "PreToolUse", handler: "gate", providers: CLAUDE },
+  { event: "PreToolUse", handler: "gate", providers: BOTH },
   // Identidad Git (G3): antes de git commit, git push y gh.
   { event: "PreToolUse", handler: "git", matcher: "Bash", providers: CLAUDE },
   // Índice del proyecto (K5): tras cada edición, sólo el fichero tocado.
@@ -67,6 +71,10 @@ const HOOKS = Object.freeze([
   { event: "UserPromptSubmit", handler: "relay", providers: CLAUDE },
   { event: "SessionStart", handler: "relay", providers: CLAUDE },
   { event: "Stop", handler: "relay", providers: CLAUDE },
+  // El relevo de Codex (X2, 12.0.0): el mismo hook, con su proveedor.
+  { event: "UserPromptSubmit", handler: "codexRelay", providers: CODEX },
+  { event: "SessionStart", handler: "codexRelay", providers: CODEX },
+  { event: "Stop", handler: "codexRelay", providers: CODEX },
   // Subagentes (S1, SL1): cada uno se registra vivo al arrancar, deja sus métricas
   // al terminar y sale del registro; al abrir sesión el registro empieza vacío.
   // Nunca bloquea.
@@ -99,6 +107,7 @@ const HANDLERS = Object.freeze({
   // Lanzar un relevo abre una sesión con `claude --bg` y regenera el HANDOFF:
   // necesita más margen que un reanclaje.
   relay: { file: "claude-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", timeout: 120 },
+  codexRelay: { file: "codex-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", args: ["--host", "codex"], timeout: 120 },
   subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30 },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.
@@ -152,7 +161,7 @@ const isNiloStatusline = (statusLine) => typeof statusLine?.command === "string"
  * Claude Code (8 seguidos) cortaría una unit a medias.
  */
 function integrationEnv() {
-  return { NILO_JSON_ERRORS: "1", NILO_AGENT: "1", CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(STOP_HOOK_BLOCK_CAP) };
+  return { NILO_JSON_ERRORS: "1", NILO_AGENT: "1", CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(STOP_HOOK_BLOCK_CAP), NILO_PROVIDER: "claude" };
 }
 
 function hookEntry(handlerPath, matcher, timeout = 15) {
@@ -216,7 +225,28 @@ function integrationPaths(root) {
   const { harness, agents } = harnessPaths(root);
   return { hooks: join(harness, "hooks"), local: join(root, ".claude", "settings.local.json"),
     shared: join(root, ".claude", "settings.json"), mcp: join(root, ".mcp.json"),
+    codexHooks: join(root, ".codex", "hooks.json"), codexConfig: join(root, ".codex", "config.toml"),
     record: join(agents, "integration.json"), previousStatusline: join(agents, "statusline-previous.json") };
+}
+
+/** Los hooks de Codex llevan rutas de esta máquina, como la configuración local de Claude Code. */
+const CODEX_HOOKS_GITIGNORE = "/.codex/hooks.json";
+
+/** Lo que Codex exige antes de cargar los hooks de un proyecto: es una frontera de seguridad del propietario. */
+export const CODEX_TRUST = "Codex sólo carga estos hooks en un proyecto de confianza y después de aprobarlos una vez en /hooks; "
+  + "hasta entonces sigue sin el límite de contexto ni el relevo.";
+
+const readText = async (path) => ((await exists(path)) ? readFile(path, "utf8") : null);
+
+/** Los hooks de un proveedor en la forma de su documento: por evento, con su matcher, sus handlers y su plazo. */
+function hookDocument(base, provider, handlers) {
+  const hooks = { ...(base ?? {}) };
+  const events = hooksFor(provider);
+  for (const event of new Set(events.map((entry) => entry.event))) {
+    hooks[event] = [...(hooks[event] ?? []), ...events.filter((entry) => entry.event === event)
+      .map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout))];
+  }
+  return hooks;
 }
 
 const readOptional = async (path) => ((await exists(path)) ? readJson(path) : null);
@@ -249,6 +279,18 @@ export async function agentIntegrationStatus(project = ".") {
   if (!record || !hooked) {
     return { status: "missing", detail: "la integración de agente (hooks, statusline, MCP) no está instalada en .claude/settings.local.json", command: fix };
   }
+  // Codex (X2, 12.0.0): sus hooks y su configuración son parte de la misma integración.
+  let codexHooks;
+  let codexConfig;
+  try {
+    codexHooks = await readOptional(paths.codexHooks);
+    codexConfig = await readText(paths.codexConfig);
+  } catch (error) {
+    return { status: "stale", detail: `la configuración de Codex no se puede leer: ${error.message}`, command: fix };
+  }
+  if (!Object.values(codexHooks?.hooks ?? {}).some((entries) => (entries ?? []).some(isNiloHook)) || !hasNiloSettings(codexConfig ?? "")) {
+    return { status: "missing", detail: "la integración de Codex (.codex/hooks.json y .codex/config.toml) no está instalada", command: fix };
+  }
   if (record.version !== VERSION) {
     return { status: "stale", detail: `la integración la escribió Nilo ${record.version}; el CLI es ${VERSION}`, command: fix };
   }
@@ -279,7 +321,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(paths.hooks, definition.file),
-      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "")
+      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? []))
         .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)).replaceAll("{{NILO_GATE}}", gateModule()) };
   }
 
@@ -289,12 +331,13 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   // Se conservan los hooks del propietario y se reemplazan sólo los de Nilo,
   // para que un segundo sync no acumule copias. Un evento puede llevar varios
   // de Nilo (PreToolUse: escritura y Git), así que se agrupan por evento.
-  const hooks = { ...(base.hooks ?? {}) };
+  const hooks = hookDocument(base.hooks, "claude", handlers);
   const events = hooksFor("claude");
-  for (const event of new Set(events.map((entry) => entry.event))) {
-    hooks[event] = [...(hooks[event] ?? []), ...events.filter((entry) => entry.event === event)
-      .map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout))];
-  }
+  // Codex (X2, 12.0.0): el mismo modelo en `.codex/hooks.json`, y sus dos claves en `.codex/config.toml`.
+  const codexCurrent = (await readOptional(paths.codexHooks)) ?? {};
+  const codexEvents = hooksFor("codex");
+  const codexHooks = { ...codexCurrent, hooks: hookDocument(withoutNiloHooks(codexCurrent.hooks), "codex", handlers) };
+  const codexConfig = withNiloSettings((await readText(paths.codexConfig)) ?? "");
   const preservedAllow = base.permissions?.allow ?? [];
   const saved = await readOptional(paths.previousStatusline);
   const previous = local.statusLine && !isNiloStatusline(local.statusLine)
@@ -321,6 +364,10 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     permissions: { rule: NILO_RULE },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
+    codex: { hooks: ".codex/hooks.json", config: ".codex/config.toml",
+      events: codexEvents.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
+      preserved_hooks: Object.fromEntries(codexEvents.map(({ event }) => [event, withoutNiloHooks(codexCurrent.hooks)[event]?.length ?? 0])),
+      settings: CODEX_SETTINGS.map(({ table, key, value }) => `[${table}] ${key} = ${value}`), trust: CODEX_TRUST },
     shared_settings: shared ? { path: ".claude/settings.json", nilo_entries_removed: JSON.stringify(cleanedShared) !== JSON.stringify(shared) } : null,
     mcp: registration.summary };
   if (!apply) return result;
@@ -330,6 +377,9 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   for (const entry of Object.values(handlers)) await writeFile(entry.path, entry.content, "utf8");
   await mkdir(dirname(paths.local), { recursive: true });
   await writeJsonAtomic(paths.local, next);
+  await mkdir(dirname(paths.codexHooks), { recursive: true });
+  await writeJsonAtomic(paths.codexHooks, codexHooks);
+  if (codexConfig.changed) await writeFile(paths.codexConfig, codexConfig.text, "utf8");
   if (cleanedShared && result.shared_settings.nilo_entries_removed) {
     if (Object.keys(cleanedShared).length) await writeJsonAtomic(paths.shared, cleanedShared);
     else await rm(paths.shared, { force: true });
@@ -337,7 +387,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   await mkdir(dirname(paths.record), { recursive: true });
   if (previous && previous !== saved) await writeJsonAtomic(paths.previousStatusline, previous);
   // Lleva rutas de esta máquina: nunca va al repositorio.
-  await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE]);
+  await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
   await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), settings: result.settings, written_at: new Date().toISOString() });
   return result;
 }
@@ -352,9 +402,22 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
   const local = await readOptional(paths.local);
   const previous = await readOptional(paths.previousStatusline);
   const mcp = await readOptional(paths.mcp);
+  const codexHooks = await readOptional(paths.codexHooks);
+  const codexConfig = await readText(paths.codexConfig);
   const result = { status: apply ? "removed" : "preview", settings: ".claude/settings.local.json",
-    statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp?.mcpServers?.nilo) };
+    statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp?.mcpServers?.nilo),
+    codex_removed: Boolean(codexHooks) || hasNiloSettings(codexConfig ?? "") };
   if (!apply) return result;
+  if (codexHooks) {
+    const hooks = withoutNiloHooks(codexHooks.hooks);
+    const rest = { ...codexHooks, hooks };
+    if (!Object.keys(hooks).length) delete rest.hooks;
+    if (Object.keys(rest).length) await writeJsonAtomic(paths.codexHooks, rest); else await rm(paths.codexHooks, { force: true });
+  }
+  if (codexConfig !== null) {
+    const cleaned = withoutNiloSettings(codexConfig);
+    if (cleaned) await writeFile(paths.codexConfig, cleaned, "utf8"); else await rm(paths.codexConfig, { force: true });
+  }
   if (local) {
     const cleaned = withoutNiloEntries(local);
     if (previous?.statusLine) cleaned.statusLine = previous.statusLine;

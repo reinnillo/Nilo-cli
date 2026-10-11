@@ -368,7 +368,9 @@ function heldReason(verdict, outcome, input) {
  * UserPromptSubmit, arranque del relevo o vuelta del propietario en
  * SessionStart, y decisión en Stop.
  */
-export async function relayHook({ project = ".", input = {}, deps: given } = {}) {
+export async function relayHook({ project = ".", host, input: received = {}, deps: given } = {}) {
+  // El proveedor que ejecuta la sesión lo dice su hook (X3, 12.0.0); sin él, Claude Code.
+  const input = host ? { ...received, host } : received;
   const root = await resolveProject(input.cwd || project);
   const event = input.hook_event_name;
   const deps = hookDeps(given);

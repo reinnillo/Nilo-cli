@@ -76,3 +76,56 @@ test("una integración de otra versión o con un CLI que ya no existe está desf
   await writeFile(join(data.root, ".claude", "settings.local.json"), "{ roto", "utf8");
   assert.equal((await blocker(data.root)).command, "nilo agents:integration --apply");
 });
+
+/**
+ * Codex (X2, 12.0.0): la misma integración escribe sus hooks (relevo y límite de
+ * contexto) en `.codex/hooks.json` y sus dos claves en `.codex/config.toml`,
+ * conservando lo ajeno, sin duplicar en un segundo sync y quitándolo con --remove.
+ */
+test("agents:integration instala los hooks y la configuración de Codex sin tocar lo ajeno, y dice que Codex pide confiar en ellos", async (t) => {
+  const data = await fixture("codex"); t.after(data.cleanup);
+  const { syncAgentIntegration, removeAgentIntegration } = await import("#agents/hooks");
+  const hooksPath = join(data.root, ".codex", "hooks.json");
+  const configPath = join(data.root, ".codex", "config.toml");
+  const foreignHook = { matcher: "Bash", hooks: [{ type: "command", command: "echo propio", timeout: 5 }] };
+  await writeFile(hooksPath, JSON.stringify({ hooks: { PreToolUse: [foreignHook] }, otro: true }), "utf8");
+  const ownConfig = "model = \"gpt-5.6-sol\"\n\n[features]\nweb_search = true\n\n[mcp_servers.propio]\ncommand = \"propio\"\n";
+  await writeFile(configPath, ownConfig, "utf8");
+
+  const applied = await syncAgentIntegration({ project: data.root, apply: true });
+  assert.match(applied.codex.trust, /proyecto de confianza.*\/hooks/);
+  assert.deepEqual(applied.codex.preserved_hooks.PreToolUse, 1);
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (pass) await syncAgentIntegration({ project: data.root, apply: true });
+    const hooks = JSON.parse(await readFile(hooksPath, "utf8"));
+    assert.equal(hooks.otro, true, "lo ajeno del documento se conserva");
+    assert.deepEqual(hooks.hooks.PreToolUse[0], foreignHook, "el hook del propietario se conserva");
+    assert.equal(hooks.hooks.PreToolUse.length, 2, `el gate de contexto una sola vez (pase ${pass + 1})`);
+    assert.match(hooks.hooks.PreToolUse[1].hooks[0].command, /context-gate\.mjs/);
+    for (const event of ["UserPromptSubmit", "SessionStart", "Stop"]) {
+      assert.equal(hooks.hooks[event].length, 1, `${event} una sola vez`);
+      assert.match(hooks.hooks[event][0].hooks[0].command, /codex-relay-hook\.mjs/);
+    }
+    const config = await readFile(configPath, "utf8");
+    assert.equal((config.match(/^\[features\]$/gm) ?? []).length, 1, "un [features] propio recibe la clave dentro");
+    assert.match(config, /\[features\]\nweb_search = true\ndefault_mode_request_user_input = true\n/);
+    assert.match(config, /\[shell_environment_policy\.set\]\nNILO_PROVIDER = "codex"\n/);
+    assert.match(config, /\[mcp_servers\.propio\]\ncommand = "propio"/);
+    assert.equal((config.match(/NILO_PROVIDER/g) ?? []).length, 1);
+  }
+  const relayHookFile = await readFile(join(data.root, ".Nilo", "hooks", "codex-relay-hook.mjs"), "utf8");
+  assert.match(relayHookFile, /"relay:hook", \.\.\.\["--host","codex"\]/);
+  assert.match(await readFile(join(data.root, ".gitignore"), "utf8"), /^\/\.codex\/hooks\.json$/m, "lleva rutas de esta máquina");
+  const local = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
+  assert.equal(local.env.NILO_PROVIDER, "claude");
+  assert.equal((await agentIntegrationStatus(data.root)).status, "current");
+
+  // Sin lo de Codex, la integración falta.
+  await writeFile(configPath, ownConfig, "utf8");
+  assert.equal((await agentIntegrationStatus(data.root)).status, "missing");
+  await syncAgentIntegration({ project: data.root, apply: true });
+
+  await removeAgentIntegration({ project: data.root, apply: true });
+  assert.deepEqual(JSON.parse(await readFile(hooksPath, "utf8")), { hooks: { PreToolUse: [foreignHook] }, otro: true });
+  assert.equal(await readFile(configPath, "utf8"), ownConfig, "--remove deja la configuración del propietario como estaba");
+});

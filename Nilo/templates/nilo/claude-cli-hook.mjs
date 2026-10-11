@@ -3,8 +3,8 @@
 //
 // Hook cuya decisión es de un comando de Nilo: `nilo {{NILO_COMMAND}}`. Este
 // fichero sólo le pasa la entrada del hook por stdin y devuelve su respuesta.
-// El relevo autónomo (relay:hook) y las métricas de subagentes
-// (metrics:subagent:hook) se generan de esta misma plantilla.
+// El relevo autónomo (relay:hook, también el de Codex con --host codex) y las
+// métricas de subagentes (metrics:subagent:hook) se generan de esta plantilla.
 //
 // Contrato del hook: JSON por stdin, JSON por stdout y SIEMPRE código 0. Un
 // fallo no bloquea la sesión; queda en .Nilo/runtime/hooks/errors.log.
@@ -41,7 +41,7 @@ const cwd = input.cwd || process.cwd();
 
 // Ruta absoluta al CLI que generó este hook, fijada en el sync.
 const result = await new Promise((resolve) => {
-  const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "{{NILO_COMMAND}}", "--project", cwd],
+  const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "{{NILO_COMMAND}}", ...{{NILO_ARGS}}, "--project", cwd],
     { cwd, shell: false, windowsHide: true, env: { ...process.env, NILO_AGENT: "1" } });
   let stdout = "";
   let stderr = "";
