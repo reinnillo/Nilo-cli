@@ -1,6 +1,9 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { git } from "#core/git";
+import { projectRelative, writeOutsideProblem } from "#core/project-boundary";
+import { discoverKnowledge } from "#knowledge/knowledge";
+import { ecosystemServices } from "#knowledge/ecosystem";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, isDerivedView } from "#core/paths";
 import { withLock } from "#core/lock";
@@ -221,7 +224,13 @@ export async function dropReservation(root, unitId) {
  */
 export async function writeDecision(root, relativePath, { agentId = null, record = false } = {}) {
   if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
-  const path = String(relativePath).replaceAll("\\", "/");
+  // Fuera del proyecto no hay reserva que valga (L2, 11.0.0): la ruta de otro
+  // repo llega absoluta o con `..`, y antes caía en «sin reserva viva» y se
+  // permitía, o se sumaba a la reserva del developer. Se decide antes que nada.
+  const outside = await writeOutsideProblem(root, "la escritura", [relativePath],
+    { services: async () => ecosystemServices(await discoverKnowledge(root)) });
+  if (outside) return { decision: "deny", reason: outside };
+  const path = posix.normalize(projectRelative(root, relativePath));
   // El perfil del propietario es su identidad: un archivo que el agente puede
   // editar no sería autoridad, así que sólo `owner:set` lo cambia.
   if (isOwnerAuthorityPath(path, root)) {

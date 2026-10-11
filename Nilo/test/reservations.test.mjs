@@ -134,6 +134,34 @@ for (const seed of [7, 2026]) {
   });
 }
 
+test("L2 (11.0.0): el gate deniega toda escritura fuera del proyecto, a cualquier agente, y no la suma a ninguna reserva", async (t) => {
+  const { root, claims } = await enParalelo(t, "fuera");
+  await ligar(root, claims[UNIT], "ag-unit");
+  const hermano = join(dirname(root), "otro-servicio");
+  await mkdir(hermano, { recursive: true });
+  const formas = ["../otro-servicio/x.mjs", "src/../../otro-servicio/x.mjs", "..", join(hermano, "x.mjs"),
+    join(hermano, "x.mjs").replaceAll("\\", "/"), `${root}-copia/x.mjs`];
+  const reservas = async () => JSON.stringify(await liveReservations(root));
+  const antes = await reservas();
+  for (const agente of ["ag-unit", "ag-suelto", null]) {
+    for (const forma of formas) {
+      const veredicto = await escribe(root, forma, agente);
+      assert.equal(veredicto.decision, "deny", `${agente} escribe ${forma}`);
+      assert.match(veredicto.reason, /^WRITE-OUTSIDE-PROJECT: .*nilo request:send/, `${agente} escribe ${forma}`);
+      assert.equal(veredicto.extension, undefined);
+    }
+  }
+  assert.equal(await reservas(), antes, "ninguna reserva creció");
+  assert.deepEqual(await readExtensions(root, UNIT), []);
+  // La ruta absoluta del propio repo es una ruta del proyecto: decide su reserva, como la relativa.
+  const propia = await escribe(root, join(root, "src", "a.mjs"), "ag-unit");
+  assert.deepEqual([propia.decision, propia.unit, propia.extension], ["allow", UNIT, undefined]);
+  const ajena = await escribe(root, join(root, "web", "b.jsx"), "ag-unit");
+  assert.equal(ajena.decision, "deny");
+  assert.match(ajena.reason, /reserva de UNIT-HERMANA/);
+  assert.equal((await escribe(root, "./src/../src/a.mjs", "ag-unit")).unit, UNIT);
+});
+
 test("L1: una unit entregada conserva su reserva sin claim, y ni el gate ni un claim nuevo la pisan", async (t) => {
   const { root, claims } = await enParalelo(t, "entregada");
   await ligar(root, claims[HERMANA], "ag-hermana");

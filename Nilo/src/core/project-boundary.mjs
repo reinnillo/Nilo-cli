@@ -47,20 +47,28 @@ function owningService(services, target) {
 }
 
 /**
- * Falla con `WRITE-OUTSIDE-PROJECT` si alguna ruta de escritura de `paths` sale
- * de `root`. El error nombra cada ruta y, si cae en un servicio del ecosistema,
- * cuál: `services` es una función que los da (`ecosystemServices`) y sólo se
- * llama cuando hay algo que nombrar, porque recorrer el ecosistema cuesta.
+ * El problema `WRITE-OUTSIDE-PROJECT` de las rutas de escritura de `paths` que
+ * salen de `root`, o null si todas están dentro. Nombra cada ruta y, si cae en
+ * un servicio del ecosistema, cuál: `services` es una función que los da
+ * (`ecosystemServices`) y sólo se llama cuando hay algo que nombrar, porque
+ * recorrer el ecosistema cuesta.
  */
-export async function assertWritesInside(root, label, paths = [], { services = async () => [] } = {}) {
+export async function writeOutsideProblem(root, label, paths = [], { services = async () => [] } = {}) {
   const outside = paths.filter((path) => outsideProject(root, path));
-  if (!outside.length) return;
+  if (!outside.length) return null;
   const known = await services();
   const named = outside.map((path) => {
     const owner = owningService(known, resolve(root, normalized(path)));
     return owner ? `${path} (servicio ${owner})` : path;
   });
-  const error = new Error(`WRITE-OUTSIDE-PROJECT: ${label} sale del proyecto: ${named.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`);
+  return `WRITE-OUTSIDE-PROJECT: ${label} sale del proyecto: ${named.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`;
+}
+
+/** Falla con el problema de `writeOutsideProblem` si lo hay: quien declara una escritura no la guarda. */
+export async function assertWritesInside(root, label, paths = [], options = {}) {
+  const problem = await writeOutsideProblem(root, label, paths, options);
+  if (!problem) return;
+  const error = new Error(problem);
   error.code = "WRITE-OUTSIDE-PROJECT";
   throw error;
 }

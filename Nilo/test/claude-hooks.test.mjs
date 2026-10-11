@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -174,6 +174,19 @@ test("el gate de escritura nunca pregunta, permite lo que no es del flujo y el e
   }
   const draft = await run({ file_path: join(data.root, ".Nilo", "runtime", "planning", "unit.json") });
   assert.equal(JSON.parse(draft.stdout).hookSpecificOutput.permissionDecision, "allow", "el --from se redacta fuera del almacén");
+
+  // Fuera del proyecto no se escribe (L2, 11.0.0): sin units ni claims, que antes era «allow», Edit y Write se niegan.
+  for (const tool of ["Edit", "Write"]) {
+    for (const target of [join(dirname(data.root), "otro-servicio", "src", "x.mjs"), join(data.root, "..", "otro-servicio", "x.mjs")]) {
+      const verdict = await new Promise((resolve) => {
+        const child = execFile(process.execPath, [gate], { cwd: data.root }, (error, stdout) => resolve({ error, stdout }));
+        child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: tool, cwd: data.root, tool_input: { file_path: target } }));
+      });
+      const decision = JSON.parse(verdict.stdout).hookSpecificOutput;
+      assert.equal(decision.permissionDecision, "deny", `${tool} ${target}`);
+      assert.match(decision.permissionDecisionReason, /^Nilo: WRITE-OUTSIDE-PROJECT: .*nilo request:send/);
+    }
+  }
 
   // Sin ruta que evaluar no hay nada que decidir: callar es más honesto que
   // inventar un veredicto.
