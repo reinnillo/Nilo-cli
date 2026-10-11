@@ -7,7 +7,7 @@ import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { hostCli } from "#agents/host-cli";
-import { clearHeld, contextGate, holdPrompt, readHeld } from "#agents/context-gate";
+import { clearHeld, contextGate, holdPrompt, readHeld, takeAllHeld } from "#agents/context-gate";
 import { wokenStartContext } from "#agents/wake-state";
 import { RELAY_MARKER, appendChain, isNiloPrompt, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
   readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, shortId } from "#agents/relay-state";
@@ -273,12 +273,23 @@ function reportText(report, notice) {
     "</nilo-parte-de-ausencia>"].filter(Boolean).join("\n");
 }
 
+/** Los mensajes que el límite retuvo, para la sesión a la que vuelve el propietario (C3, 12.0.0). */
+const heldText = (held) => (held.length ? ["<nilo-mensajes-retenidos>",
+  "El propietario escribió esto en la conversación anterior y no llegó por el límite de contexto; atiéndelo ahora:",
+  ...held.map((prompt) => `<mensaje-del-propietario>\n${prompt.text}\n</mensaje-del-propietario>`), "</nilo-mensajes-retenidos>"].join("\n") : null);
+
 /**
- * El propietario vuelve con `/clear` o con una sesión nueva: retoma aquí. Un
- * relevo vivo que no adoptó se detiene y la cadena se cierra; uno adoptado es
- * su otra sesión y sigue.
+ * El propietario vuelve con `/clear` o con una sesión nueva: retoma aquí, con
+ * sus mensajes retenidos. Un relevo vivo que no adoptó se detiene y la cadena
+ * se cierra; uno adoptado es su otra sesión y sigue.
  */
 async function ownerSessionStart(root, input, deps) {
+  const held = await takeAllHeld(root);
+  const report = await ownerReturnReport(root, input, deps);
+  return { text: [report, heldText(held)].filter(Boolean).join("\n") || null, held };
+}
+
+async function ownerReturnReport(root, input, deps) {
   const chain = await readChain(root);
   const live = await liveRelay(root, deps, chain);
   const since = lastPresence(await readPresence(root));
@@ -391,7 +402,10 @@ export async function relayHook({ project = ".", input = {}, deps: given } = {})
     }
     const entry = relayEntryFor(await readChain(root), input.session_id);
     if (entry) return context(input.source === "startup" ? await relayStartContext(root, entry) : null);
-    return context(["clear", "startup"].includes(input.source) ? await ownerSessionStart(root, input, deps) : null);
+    if (!["clear", "startup"].includes(input.source)) return {};
+    const back = await ownerSessionStart(root, input, deps);
+    return { ...context(back.text),
+      ...(back.held.length ? { systemMessage: `Nilo: ${back.held.length === 1 ? "tu mensaje guardado llegó" : `tus ${back.held.length} mensajes guardados llegaron`} a esta conversación.` } : {}) };
   }
   if (event === "Stop") return evaluateTurnEnd({ root, input, deps: given });
   return {};

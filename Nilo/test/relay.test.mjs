@@ -11,6 +11,7 @@ import { nextAction } from "#work/next";
 import { sessionContextPath } from "#agents/session-context";
 import { absenceReport, executableStep, relayHook, relayStatus, stopRelay } from "#agents/relay";
 import { readHeld } from "#agents/context-gate";
+import { technicalFragments } from "#core/plain-language";
 import { updateWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { addQuestions } from "#work/human-gate";
@@ -385,6 +386,78 @@ test("un relevo adoptado por el propietario no lo detiene un /clear en el chat a
  * paso ejecutable que no es suyo, Stop la hace seguir con ese paso, mientras el
  * trabajo avance.
  */
+/**
+ * Lo que el chat relevado dice al propietario (C3, 12.0.0): en palabras
+ * sencillas, para quien no está delante; los comandos para retomar van aparte,
+ * cada uno solo en su línea, y son lo único técnico.
+ */
+const RESUME_LINE = /^(?:claude attach [0-9a-f]{8}|\/clear)$/;
+const plainLines = (text) => text.split("\n").filter((line) => !RESUME_LINE.test(line)).flatMap(technicalFragments);
+
+test("los avisos del límite al propietario van en palabras sencillas: sólo los comandos para retomar, cada uno en su línea", async (t) => {
+  const messages = [];
+  const data = await fixture("llano"); t.after(data.cleanup);
+  await measure(data.root, OWNER, 40);
+  const cli = fakeCli();
+  const prompt = (text) => relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: OWNER, prompt: text, permission_mode: "default" } });
+  await configureAutonomy({ project: data.root, enabled: false });
+  messages.push((await stop(data.root, OWNER, { cli })).systemMessage, (await prompt("¿sigues?")).reason);
+  await configureAutonomy({ project: data.root, enabled: true });
+  messages.push((await stop(data.root, OWNER, { cli }, { permission_mode: "otro" })).systemMessage);
+  messages.push((await stop(data.root, OWNER, { cli: fakeCli({ launch: { code: 1, stdout: "", stderr: "error: unknown option '--bg'" } }) })).systemMessage);
+  messages.push((await stop(data.root, OWNER, { cli })).systemMessage, (await prompt("y esto también")).reason);
+  const relayed = `${RELAY_SHORT}-0000-0000`;
+  await measure(data.root, relayed, 35);
+  const next = fakeCli({ launch: { code: 0, stdout: "backgrounded · ef567890 · nilo-relevo-2" }, sessions: cli.sessions });
+  messages.push((await stop(data.root, relayed, { cli: next })).systemMessage);
+
+  const idle = await fixture("llano-sin-paso", { unit: false }); t.after(idle.cleanup);
+  await measure(idle.root, OWNER, 40);
+  messages.push((await stop(idle.root, OWNER, { cli: fakeCli() })).systemMessage);
+  messages.push((await relayHook({ project: idle.root, deps: { cli: fakeCli() },
+    input: { hook_event_name: "UserPromptSubmit", cwd: idle.root, session_id: OWNER, prompt: "hazlo", permission_mode: "default" } })).reason);
+
+  assert.equal(messages.length, 9);
+  for (const message of messages) {
+    assert.ok(message, "cada caso dice algo al propietario");
+    assert.deepEqual(plainLines(message), [], message);
+    assert.ok(message.split("\n").some((line) => RESUME_LINE.test(line)), `dice cómo retomar: ${message}`);
+  }
+});
+
+test("con /clear vuelven los mensajes retenidos junto con el parte, una sola vez", async (t) => {
+  const data = await fixture("vuelta"); t.after(data.cleanup);
+  await measure(data.root, OWNER, 40);
+  const cli = fakeCli();
+  await stop(data.root, OWNER, { cli });
+  await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: OWNER, prompt: "añade el endpoint de saldo", permission_mode: "default" } });
+  assert.deepEqual((await readHeld(data.root, OWNER)).map((entry) => entry.text), ["añade el endpoint de saldo"]);
+
+  const cleared = "44444444-aaaa-bbbb-cccc-000000000004";
+  const start = await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "clear", cwd: data.root, session_id: cleared } });
+  const context = start.hookSpecificOutput.additionalContext;
+  assert.match(context, /Retomas aquí: el relevo nilo-relevo-1 \(abcd1234\) se detuvo/);
+  assert.match(context, /<mensaje-del-propietario>\nañade el endpoint de saldo\n<\/mensaje-del-propietario>/);
+  assert.match(start.systemMessage, /tu mensaje guardado llegó a esta conversación/);
+  assert.deepEqual(plainLines(start.systemMessage), []);
+  assert.deepEqual(await readHeld(data.root, OWNER), []);
+
+  // Sin relevo vivo también vuelven; y no se repiten.
+  await measure(data.root, cleared, 45);
+  await configureAutonomy({ project: data.root, enabled: false });
+  await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: cleared, prompt: "otra cosa", permission_mode: "default" } });
+  const again = await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "clear", cwd: data.root, session_id: "55555555-aaaa-bbbb-cccc-000000000005" } });
+  assert.match(again.hookSpecificOutput.additionalContext, /<mensaje-del-propietario>\notra cosa\n/);
+  assert.doesNotMatch(again.hookSpecificOutput.additionalContext, /endpoint de saldo/);
+  assert.deepEqual(await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "clear", cwd: data.root, session_id: "66666666-aaaa-bbbb-cccc-000000000006" } }), {});
+});
+
 test("Stop no manda al orchestrator el paso de un subagente: lo nombra para relanzarlo si no está en marcha (S1, 9.0.0)", async (t) => {
   const data = await fixture("paso-ajeno"); t.after(data.cleanup);
   await measure(data.root, OWNER, 12);

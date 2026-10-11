@@ -1,4 +1,5 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { writeJsonAtomic } from "#core/json";
 import { measureSessionContext, measuredVerdict } from "#agents/session-context";
 import { relayPaths } from "#agents/relay-state";
@@ -53,4 +54,20 @@ export async function readHeld(root, sessionId) {
 
 export async function clearHeld(root, sessionId) {
   await rm(relayPaths(root).held(sessionId), { force: true });
+}
+
+/**
+ * Los mensajes retenidos de todas las sesiones, en orden, y fuera del disco:
+ * el propietario vuelve con `/clear`, que abre otra sesión, y sus mensajes
+ * vuelven con él una sola vez.
+ */
+export async function takeAllHeld(root) {
+  const { directory } = relayPaths(root);
+  const names = await readdir(directory).catch(() => []);
+  const held = [];
+  for (const name of names.filter((entry) => /^held-.+\.json$/.test(entry))) {
+    held.push(...((await readHeldFile(join(directory, name)))?.prompts ?? []));
+    await rm(join(directory, name), { force: true });
+  }
+  return held.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
 }
