@@ -224,18 +224,20 @@ export async function dropReservation(root, unitId) {
  */
 export async function writeDecision(root, relativePath, { agentId = null, record = false } = {}) {
   if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
+  // El perfil del propietario es su identidad: un archivo que el agente puede
+  // editar no sería autoridad, así que sólo `owner:set` lo cambia. El global vive
+  // fuera del proyecto: se decide antes que el límite del repo, cuyo remedio no es el suyo.
+  const given = String(relativePath).replaceAll("\\", "/");
+  if (isOwnerAuthorityPath(given, root)) {
+    return { decision: "deny", reason: `${given} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` };
+  }
   // Fuera del proyecto no hay reserva que valga (L2, 11.0.0): la ruta de otro
   // repo llega absoluta o con `..`, y antes caía en «sin reserva viva» y se
-  // permitía, o se sumaba a la reserva del developer. Se decide antes que nada.
+  // permitía, o se sumaba a la reserva del developer. Se decide antes que las reservas.
   const outside = await writeOutsideProblem(root, "la escritura", [relativePath],
     { services: async () => ecosystemServices(await discoverKnowledge(root)) });
   if (outside) return { decision: "deny", reason: outside };
   const path = posix.normalize(projectRelative(root, relativePath));
-  // El perfil del propietario es su identidad: un archivo que el agente puede
-  // editar no sería autoridad, así que sólo `owner:set` lo cambia.
-  if (isOwnerAuthorityPath(path, root)) {
-    return { decision: "deny", reason: `${path} es el perfil del propietario (o su confirmación): sólo cambia con \`nilo owner:set\`.` };
-  }
   // Las vistas derivadas se regeneran desde el árbol y las units: editarlas a mano no cambia el plan y sí lo desincroniza.
   if (isDerivedView(path)) {
     return { decision: "deny",
