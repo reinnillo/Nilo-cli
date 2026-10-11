@@ -37,37 +37,44 @@ const MARKER = /[\\/]hooks[\\/]claude-(?:context-hook|write-gate|git-guard|index
  * herramientas de escritura consulta el write_set en el momento del edit, no
  * después. El matcher de PreCompact acepta "manual"/"auto": sin matcher aplica a
  * los dos, que es lo que se quiere.
+ *
+ * Es el único modelo de los hooks de Nilo: cada entrada dice qué proveedores la
+ * instalan, y el escritor de cada proveedor arma su documento desde aquí.
  */
-const EVENTS = Object.freeze([
-  { event: "SessionStart", handler: "context" },
-  { event: "UserPromptSubmit", handler: "context" },
-  { event: "PreCompact", handler: "context" },
-  { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit" },
+const CLAUDE = Object.freeze(["claude"]);
+const HOOKS = Object.freeze([
+  { event: "SessionStart", handler: "context", providers: CLAUDE },
+  { event: "UserPromptSubmit", handler: "context", providers: CLAUDE },
+  { event: "PreCompact", handler: "context", providers: CLAUDE },
+  { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
-  { event: "PreToolUse", handler: "git", matcher: "Bash" },
+  { event: "PreToolUse", handler: "git", matcher: "Bash", providers: CLAUDE },
   // Índice del proyecto (K5): tras cada edición, sólo el fichero tocado.
-  { event: "PostToolUse", handler: "index", matcher: "Edit|Write|NotebookEdit" },
+  { event: "PostToolUse", handler: "index", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
   // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id.
-  { event: "PostToolUse", handler: "claim", matcher: "Bash" },
+  { event: "PostToolUse", handler: "claim", matcher: "Bash", providers: CLAUDE },
   // Peticiones entre servicios (W1, 10.1.0): tras request:send, complete, reject o cancel,
   // despierta a la otra parte con el modo de permisos de esta sesión.
-  { event: "PostToolUse", handler: "requests", matcher: "Bash" },
+  { event: "PostToolUse", handler: "requests", matcher: "Bash", providers: CLAUDE },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
-  { event: "PostToolUse", handler: "context", matcher: "Agent|Task" },
+  { event: "PostToolUse", handler: "context", matcher: "Agent|Task", providers: CLAUDE },
   // Relevo autónomo (A1): presencia del propietario, arranque de un relevo y la
   // decisión al terminar cada turno.
-  { event: "UserPromptSubmit", handler: "relay" },
-  { event: "SessionStart", handler: "relay" },
-  { event: "Stop", handler: "relay" },
+  { event: "UserPromptSubmit", handler: "relay", providers: CLAUDE },
+  { event: "SessionStart", handler: "relay", providers: CLAUDE },
+  { event: "Stop", handler: "relay", providers: CLAUDE },
   // Subagentes (S1, SL1): cada uno se registra vivo al arrancar, deja sus métricas
   // al terminar y sale del registro; al abrir sesión el registro empieza vacío.
   // Nunca bloquea.
-  { event: "SubagentStart", handler: "subagent" },
-  { event: "SubagentStop", handler: "subagent" },
-  { event: "SessionStart", handler: "subagent" },
+  { event: "SubagentStart", handler: "subagent", providers: CLAUDE },
+  { event: "SubagentStop", handler: "subagent", providers: CLAUDE },
+  { event: "SessionStart", handler: "subagent", providers: CLAUDE },
 ]);
+
+/** Los hooks que instala un proveedor, en el orden del modelo. */
+export const hooksFor = (provider) => HOOKS.filter((entry) => entry.providers.includes(provider));
 
 /**
  * Lo que el hook de contexto espera a `next` (S2, 9.0.0). Pasado el plazo lo
@@ -276,8 +283,9 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   // para que un segundo sync no acumule copias. Un evento puede llevar varios
   // de Nilo (PreToolUse: escritura y Git), así que se agrupan por evento.
   const hooks = { ...(base.hooks ?? {}) };
-  for (const event of new Set(EVENTS.map((entry) => entry.event))) {
-    hooks[event] = [...(hooks[event] ?? []), ...EVENTS.filter((entry) => entry.event === event)
+  const events = hooksFor("claude");
+  for (const event of new Set(events.map((entry) => entry.event))) {
+    hooks[event] = [...(hooks[event] ?? []), ...events.filter((entry) => entry.event === event)
       .map(({ handler, matcher }) => hookEntry(handlers[handler].path, matcher, HANDLERS[handler].timeout))];
   }
   const preservedAllow = base.permissions?.allow ?? [];
@@ -295,7 +303,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const registration = await mcpRegistration(root);
 
   const result = { status: apply ? "configured" : "preview", provider: "claude", version: VERSION,
-    events: EVENTS.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
+    events: events.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
     handlers: Object.fromEntries(Object.entries(handlers).map(([name, entry]) => [name, relative(root, entry.path).replaceAll("\\", "/")])),
     settings: ".claude/settings.local.json",
     cli: cliEntry(), policy: "default-on", json_errors: true, agent_output: "compact",
@@ -304,7 +312,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     write_gate: "allow|deny-with-remedy; deny-owner-profile",
     // Ningún comando de Nilo pide permiso; lo que es del propietario va al Human-Gate.
     permissions: { rule: NILO_RULE },
-    preserved_hooks: Object.fromEntries(EVENTS.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
+    preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
     shared_settings: shared ? { path: ".claude/settings.json", nilo_entries_removed: JSON.stringify(cleanedShared) !== JSON.stringify(shared) } : null,
     mcp: registration.summary };
