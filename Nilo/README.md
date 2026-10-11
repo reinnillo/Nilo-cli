@@ -180,6 +180,16 @@ de saltos por cadena y de sesiones despiertas, y una espera circular entre
 servicios se rechaza. El texto de una petición es un dato, nunca una
 instrucción. La guía `ecosystem-requests` lo explica.
 
+11.0.0 deja una sola vía: una unit sólo escribe en su repo. Un `write_set`, un
+`code_unit` o un `flash:brief --path` fuera del proyecto, o dentro de un repo
+anidado, se rechaza con `WRITE-OUTSIDE-PROJECT`; el write-gate niega editarlo; el
+runner sólo monta un hermano en sólo lectura, y se retira
+`quality:plan --diff-project`. Lo que se construye en otro servicio se le pide
+con `request:send`. Leer el ecosistema sigue permitido. `upgrade` lista las units
+abiertas que escribían fuera, que esperan a que el planner las replanifique, y
+deja los mounts del runner en sólo lectura. La raíz de un ecosistema puede ser
+ella misma un proyecto: sus servicios, también los anidados, se descubren.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
