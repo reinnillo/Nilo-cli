@@ -46,7 +46,7 @@ export async function createSecurityAuthorization({
   // Una prueba activa actúa sobre un entorno: la autoriza el propietario por
   // adelantado en el Human-Gate de la initiative (H5, 8.0.0), no en el momento.
   const humanGate = await requireAuthorization(root, id, { header: "Seguridad",
-    question: `¿Autorizas las pruebas de seguridad activas de ${id} contra ${environment}?` });
+    question: `¿Autorizas que Nilo haga pruebas de ataque reales contra «${environment}» para comprobar la seguridad de este trabajo?` });
   return withLock(paths.locks, "control", async () => {
     const body = {
       schema_version: "1.2.0",

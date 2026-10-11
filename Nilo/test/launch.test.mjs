@@ -70,7 +70,7 @@ async function analisis(root, id) {
 
 async function preguntar(root, unit) {
   const { initiative_id: initiative } = await getWorkItem(root, unit);
-  await addQuestions(root, initiative, [{ header: "Proveedor", question: `¿Qué proveedor usa ${unit}?`,
+  await addQuestions(root, initiative, [{ header: "Proveedor", question: `¿Qué proveedor usa la parte ${unit.toLowerCase().replace(/^unit-/, "")}?`,
     options: [{ label: "Uno", description: "El primero" }, { label: "Otro", description: "El segundo" }], recommended: "Uno", affects: [unit] }],
   { source: "planner" });
 }

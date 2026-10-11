@@ -39,11 +39,11 @@ const LEGACY_FIELDS = ["human_gate", "awaiting_owner", "owner_decisions"];
 const keyFor = (kind, unitId) => `migrated:${kind}:${unitId.toLowerCase().replace(/[^a-z0-9:_.-]/g, "-")}`.slice(0, 80);
 
 /** Una pregunta del gate termina en "?": el texto libre de 7.x se envuelve si no lo hace. */
-function asQuestion(text, unitId) {
+function asQuestion(text) {
   const value = String(text).trim();
   if (value.endsWith("?") && value.length >= 8) return value;
   const bare = value.replace(/^[¿¡\s]+|[.!?\s]+$/g, "");
-  return bare.length >= 6 ? `¿${bare}?` : `¿Autorizas lo que pide ${unitId}: ${bare}?`;
+  return bare.length >= 6 ? `¿${bare}?` : `¿Autorizas lo que pide esta parte del trabajo: ${bare}?`;
 }
 
 /** ¿Tiene la unit algo del modelo de 7.x? */
@@ -63,7 +63,7 @@ export function convertUnit(item, { ownerId = null } = {}) {
   const ownerDecisions = Array.isArray(item.owner_decisions) ? item.owner_decisions : [];
   const gateDecision = gate ? ownerDecisions.find((entry) => entry?.human_gate === item.human_gate) : null;
   if (gate) {
-    questions.push({ input: { kind: "authorization", header: "Autorizar", question: asQuestion(gate, item.id), affects: [item.id],
+    questions.push({ input: { kind: "authorization", header: "Autorizar", question: asQuestion(gate), affects: [item.id],
       needed_before: "close", key: keyFor("human-gate", item.id) },
     answer: gateDecision ? { choice: { other: String(gateDecision.decision) }, note: "decidido en 7.x con await:owner:resolve",
       answered_at: gateDecision.decided_at ?? null, via: VIA } : null });
@@ -71,7 +71,7 @@ export function convertUnit(item, { ownerId = null } = {}) {
   const waiting = item.awaiting_owner && typeof item.awaiting_owner === "object" ? item.awaiting_owner : null;
   // Una espera que planteaba el gate ya está en su pregunta de autorización.
   if (waiting && !(gate && waiting.human_gate === item.human_gate)) {
-    questions.push({ input: { kind: "decision", header: "Decidir", question: asQuestion(waiting.question, item.id),
+    questions.push({ input: { kind: "decision", header: "Decidir", question: asQuestion(waiting.question),
       options: [{ label: "Sí", description: "La unit sigue como plantea la pregunta" },
         { label: "No", description: "La unit no sigue así: el planner la replantea con la respuesta" }],
       affects: [item.id], needed_before: "work", key: keyFor("awaiting-owner", item.id) }, answer: null });

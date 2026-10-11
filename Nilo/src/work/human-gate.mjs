@@ -8,6 +8,7 @@ import { requirePlanningAuthority } from "#work/planning-authority";
 import { unitFile } from "#work/unit-ref";
 import { requiresAudit } from "#work/unit-states";
 import { ROLE_ESCALATION } from "#agents/roles";
+import { describeFragments, technicalFragments } from "#core/plain-language";
 
 /**
  * El Human-Gate de una initiative (8.0.0): lo único que Nilo pregunta al
@@ -144,9 +145,24 @@ export function appendQuestions(gate, inputs, { units, source, openedBy = null, 
   return { gate: { ...gate, questions: [...gate.questions, ...added] }, added };
 }
 
+/**
+ * Lo que el propietario lee de una pregunta va en palabras de todos los días
+ * (P2, 12.0.0): la cabecera, el texto y cada opción. Se comprueba al escribirla;
+ * las ya escritas (y las que trae la migración de 8.0.0) se leen tal cual.
+ */
+function assertPlainLanguage(input, label) {
+  const read = [input?.header, input?.question, ...(Array.isArray(input?.options) ? input.options : []).flatMap((option) => [option?.label, option?.description])];
+  const fragments = read.filter((value) => typeof value === "string").flatMap(technicalFragments);
+  if (fragments.length) {
+    throw new Error(`HUMAN-GATE-PLAIN-LANGUAGE: ${label} lleva términos técnicos que el propietario no tiene por qué conocer: `
+      + `${describeFragments(fragments)}. Reescríbela con palabras de todos los días: qué cambia para él o para el proyecto, no cómo se hace por dentro.`);
+  }
+}
+
 /** Añade preguntas al gate de la initiative y lo escribe. */
 export async function addQuestions(root, initiativeId, questions, { source, openedBy = null } = {}) {
   if (!Array.isArray(questions) || !questions.length) throw invalid("no hay preguntas que añadir");
+  questions.forEach((input, index) => assertPlainLanguage(input, `la pregunta ${index + 1}`));
   return withLock(harnessPaths(root).locks, "control", async () => {
     const { gate } = appendQuestions(await readHumanGate(root, initiativeId), questions,
       { units: await initiativeUnits(root, initiativeId), source, openedBy });
