@@ -6,7 +6,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { buildDockerInvocation, configureDockerQualityRunner, configuredQualityRunner, createDockerQualityRunner, dockerInvocationCapabilities, externalMountDestination, gitBinding, repairDockerQualityRunner, runnerConfigForUnit } from "#execution/execution";
-import { dependencyLinkDeficits, mountScopeDeficits } from "#execution/mount-scope";
+import { dependencyLinkDeficits, mountFlagFor, mountScopeDeficits } from "#execution/mount-scope";
 import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { describeCliError } from "#cli/cli";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -50,12 +50,17 @@ test("el entrypoint de la imagen no reinterpreta el executable declarado (#44)",
     { enforces_network: true, isolates_credentials: true, confines_workspace: true });
 });
 
-test("Docker runner monta un hermano declarado sin abrir el workspace", () => {
+test("Docker runner monta un hermano declarado, sólo para leerlo, sin abrir el workspace", () => {
   const withSibling = structuredClone(config);
-  withSibling.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service", read_only: false }];
+  withSibling.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service", read_only: true }];
   const external = { ...operation, cwd: "../core-data-service/tests" };
   const invocation = buildDockerInvocation(withSibling, external, "C:/workspace/project");
-  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/c/workspace/core-data-service"));
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service,dst=/c/workspace/core-data-service,readonly"));
+  // Una config que nadie migró no abre el repo hermano a la escritura (L3, 11.0.0).
+  const writable = structuredClone(config);
+  writable.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service", read_only: false }];
+  assert.throws(() => buildDockerInvocation(writable, external, "C:/workspace/project"),
+    /DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT: \.\.\/core-data-service.*request:send/);
   assert.equal(invocation.args[invocation.args.indexOf("--workdir") + 1], "/c/workspace/core-data-service/tests");
   assert.throws(() => buildDockerInvocation(config, external, "C:/workspace/project"), /DOCKER-EXTRA-MOUNT-REQUIRED/);
 });
@@ -76,12 +81,12 @@ test("un mount hermano se ve en el contenedor en su ruta del host, salvo donde e
 
 test("Docker resuelve mounts desde gobierno y mantiene el worktree aislado como workspace", () => {
   const withSibling = structuredClone(config);
-  withSibling.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service/app/routers", read_only: false }];
+  withSibling.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service/app/routers", read_only: true }];
   const governanceRoot = "C:/workspace/governance";
   const isolatedRoot = "C:/workspace/governance/.git/nilo-candidates/candidate";
   const invocation = buildDockerInvocation(withSibling, operation, isolatedRoot, governanceRoot);
   assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\governance\\.git\\nilo-candidates\\candidate,dst=/workspace,readonly"));
-  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service\\app\\routers,dst=/c/workspace/core-data-service/app/routers"));
+  assert.ok(invocation.args.includes("type=bind,src=C:\\workspace\\core-data-service\\app\\routers,dst=/c/workspace/core-data-service/app/routers,readonly"));
   assert.equal(invocation.cwd, "C:\\workspace\\governance\\.git\\nilo-candidates\\candidate");
 });
 
@@ -117,21 +122,19 @@ test("un enlace de node_modules que sale del proyecto sin mount es un déficit, 
   }
 });
 
-test("el diagnóstico exige el mount y el modo mínimo para scopes externos", () => {
+test("el diagnóstico exige el mount read-only de lo externo que se lee, y nunca uno escribible", () => {
   const root = "C:/workspace/project";
+  // Una unit anterior a 11.0.0 que escribía en el hermano: escribir fuera no es un mount que falte (L3, 11.0.0).
   const item = { id: "SIBLING", read_set: ["../core-data-service/src/**"], write_set: ["../core-data-service/src/result.mjs"] };
-  assert.deepEqual(mountScopeDeficits(root, config, [item]).map(({ code, mode, path }) => ({ code, mode, path })), [
+  const deficits = mountScopeDeficits(root, config, [item]);
+  assert.deepEqual(deficits.map(({ code, mode, path }) => ({ code, mode, path })), [
     { code: "EXTERNAL-MOUNT-REQUIRED", mode: "read", path: "../core-data-service/src/**" },
-    { code: "EXTERNAL-MOUNT-REQUIRED", mode: "write", path: "../core-data-service/src/result.mjs" },
   ]);
+  assert.equal(mountFlagFor(deficits[0]), "--extra-mount ../core-data-service/src:read-only");
+  assert.equal(mountFlagFor({ path: "../core-data-service/src/result.mjs", mode: "write" }), "--extra-mount ../core-data-service/src/result.mjs:read-only");
   const readOnly = structuredClone(config);
   readOnly.execution.runners.docker.extra_mounts = [{ host_path: "../core-data-service", read_only: true }];
-  assert.deepEqual(mountScopeDeficits(root, readOnly, [item]).map(({ code, mode }) => ({ code, mode })), [
-    { code: "EXTERNAL-MOUNT-WRITE-REQUIRED", mode: "write" },
-  ]);
-  const writable = structuredClone(readOnly);
-  writable.execution.runners.docker.extra_mounts[0].read_only = false;
-  assert.deepEqual(mountScopeDeficits(root, writable, [item]), []);
+  assert.deepEqual(mountScopeDeficits(root, readOnly, [item]), []);
 });
 
 test("Docker runner conecta PostgreSQL sólo por la red interna del lease", () => {
@@ -571,11 +574,15 @@ test("configurar suma --scratch y --extra-mount a lo que ya había", async (t) =
   t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(sibling, { recursive: true, force: true })]));
   await installWithDocker(root, "Docker merge");
   const siblingPath = relative(root, sibling).replaceAll("\\", "/");
+  // Un hermano escribible se rechaza (L3, 11.0.0) sin escribir la config; de sólo lectura se suma.
+  await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
+    extraMounts: [{ host_path: siblingPath, read_only: false }], apply: true, invoke: dockerInspect() }),
+  /DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT: .*read-only.*request:send/);
   await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
-    extraMounts: [{ host_path: siblingPath, read_only: false }], apply: true, invoke: dockerInspect() });
+    extraMounts: [{ host_path: siblingPath, read_only: true }], apply: true, invoke: dockerInspect() });
   const next = await configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     scratchPaths: ["node_modules/.vite-temp", ".turbo"], extraMounts: [], apply: true, invoke: dockerInspect() });
-  assert.deepEqual(next.runner.extra_mounts, [{ host_path: siblingPath, read_only: false }]);
+  assert.deepEqual(next.runner.extra_mounts, [{ host_path: siblingPath, read_only: true }]);
   assert.deepEqual(next.runner.scratch_paths, [".turbo", "node_modules/.vite-temp"]);
   await assert.rejects(() => configureDockerQualityRunner({ project: root, image: `harness-test@sha256:${digest}`,
     scratchPaths: ["../fuera"], invoke: dockerInspect() }), /DOCKER-SCRATCH-PATH-INVALID/);

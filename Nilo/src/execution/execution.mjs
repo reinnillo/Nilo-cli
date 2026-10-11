@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
 import { candidate, git } from "#core/git";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { WRITE_OUTSIDE_REMEDY } from "#core/project-boundary";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath, writeManagedJson } from "#core/paths";
 import { requireExecutionClaim } from "#work/claims";
 import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries } from "#execution/candidate-binding";
@@ -277,6 +278,8 @@ function configuredExtraMounts(runner, root, workspace = root) {
       if (!inner) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID");
       return { host_path: hostPath, host: resolve(workspace, inner), read_only: entry.read_only, destination: `/workspace/${inner}`, inner: true };
     }
+    // Una config anterior a 11.0.0 que nadie migró no abre el repo de otro a la escritura.
+    if (entry.read_only === false) throw writeOutsideMountError(hostPath);
     return { host_path: hostPath, host: governanceHost, read_only: entry.read_only, destination: externalMountDestination(governanceHost) };
   }).filter(Boolean);
 }
@@ -816,6 +819,16 @@ async function normalizeEphemeral(project, value, canonical) {
   return { host_path: relative(project, target).replaceAll("\\", "/") || ".", read_only: false, mode: "ephemeral" };
 }
 
+/**
+ * Un mount escribible de otro repo deja a las pruebas escribir en él (L3,
+ * 11.0.0): una unit sólo escribe en su repo, también desde el runner. Leerlo
+ * (`read-only`) sigue.
+ */
+function writeOutsideMountError(hostPath) {
+  return new Error(`DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT: ${hostPath} está fuera del proyecto y un mount read-write dejaría `
+    + `a las pruebas escribir en ese repo; móntalo para leerlo con --extra-mount ${hostPath}:read-only. ${WRITE_OUTSIDE_REMEDY}`);
+}
+
 async function normalizeExtraMounts(root, entries = []) {
   if (!Array.isArray(entries)) throw new Error("DOCKER-EXTRA-MOUNTS-INVALID");
   const normalized = [];
@@ -839,6 +852,7 @@ async function normalizeExtraMounts(root, entries = []) {
         + "si la herramienta escribe junto a su configuración, usa --extra-mount RUTA:ephemeral (copia escribible que se descarta).");
     }
     if (target === project) throw new Error("DOCKER-EXTRA-MOUNT-PATH-INVALID: el proyecto ya es /workspace");
+    if (!insidePath(target, project) && entry.read_only === false) throw writeOutsideMountError(host_path);
     if (!insidePath(target, project)) externalMountDestination(requested);
     const key = process.platform === "win32" ? target.toLowerCase() : target;
     if (canonical.has(key)) throw new Error("DOCKER-EXTRA-MOUNT-DUPLICATE");

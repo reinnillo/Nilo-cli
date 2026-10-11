@@ -33,8 +33,8 @@ function scopePaths(item) {
 
 /**
  * Clasifica la superficie declarada sin configurar nada ni abrir Docker. Un
- * patrón interno no aparece; uno externo exige exactamente el mount y modo que
- * lo cubrirían. Las rutas ambiguas se tratan como déficit, nunca como permiso.
+ * patrón interno no aparece; uno externo que se lee exige el mount read-only que
+ * lo cubriría. Las rutas ambiguas se tratan como déficit, nunca como permiso.
  */
 export function mountScopeDeficits(root, config, items) {
   const mounts = configuredMounts(root, config);
@@ -46,22 +46,22 @@ export function mountScopeDeficits(root, config, items) {
       if (!base) continue;
       const target = resolve(root, base);
       if (contains(root, target)) continue;
-      const mount = mounts.find((candidate) => contains(candidate.absolute, target));
-      const code = !mount ? "EXTERNAL-MOUNT-REQUIRED"
-        : entry.mode === "write" && mount.read_only ? "EXTERNAL-MOUNT-WRITE-REQUIRED" : null;
-      if (!code) continue;
-      const key = `${item.id}|${entry.mode}|${entry.path}|${code}`;
-      if (!seen.has(key)) deficits.push({ unit_id: item.id, path: entry.path, mode: entry.mode, code,
-        mount: mount ? { host_path: mount.host_path, read_only: mount.read_only } : null });
+      // Escribir fuera del proyecto no es un mount que falte: no se admite (L3,
+      // 11.0.0), y una unit así la retiene su claim, no el runner.
+      if (entry.mode === "write") continue;
+      if (mounts.some((candidate) => contains(candidate.absolute, target))) continue;
+      const code = "EXTERNAL-MOUNT-REQUIRED";
+      const key = `${item.id}|${entry.path}|${code}`;
+      if (!seen.has(key)) deficits.push({ unit_id: item.id, path: entry.path, mode: entry.mode, code, mount: null });
       seen.add(key);
     }
   }
   return deficits;
 }
 
-/** `--extra-mount` que cubriría el déficit; la ruta es la parte estática del patrón. */
+/** `--extra-mount` que cubriría el déficit: la ruta es la parte estática del patrón, y un hermano sólo se monta para leerlo. */
 export function mountFlagFor(deficit) {
-  return `--extra-mount ${staticPath(deficit.path)}:${deficit.mode === "write" ? "read-write" : "read-only"}`;
+  return `--extra-mount ${staticPath(deficit.path)}:read-only`;
 }
 
 export async function externalMountDiagnostics(root, items) {

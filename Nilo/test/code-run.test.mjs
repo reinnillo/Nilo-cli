@@ -2119,9 +2119,13 @@ async function unitConHermano(data, { mounts, isolation = "docker" } = {}) {
   knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
   await writeFile(knowledgePath, `${JSON.stringify(knowledge)}
 `, "utf8");
+  // La superficie hermana se lee: escribir en otro repo no se admite (11.0.0). Su
+  // bloque es propio, como lo era cuando su write_set salía del de la demo.
+  const demo = await blockOf(data.root, unidad().id);
   await addAuthorizedWorkItem({ project: data.root, id: unit.id, goal: "Desarrollar la unit con superficie en el repo hermano",
-    kind: "code", codeUnit: unit, risk: "medium", readSet: unit.scope.read_paths,
-    writeSet: [...unit.scope.write_paths, "../core-data-service/database/**"], acceptance: unit.acceptance.checks,
+    initiativeId: demo.initiative_id, phase: demo.path.split("/")[0], blockTitle: "Bloque de la superficie hermana",
+    kind: "code", codeUnit: unit, risk: "medium", readSet: [...unit.scope.read_paths, "../core-data-service/database/**"],
+    writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
     tests: [unit.acceptance.test_command], assignedRole: "developer" });
   if (mounts) {
     const configPath = join(data.root, ".Nilo", "config.json");
@@ -2144,17 +2148,10 @@ test("un FAIL con la superficie externa sin montar se deriva INFRASTRUCTURE con 
   assert.equal(bloqueado.round, 1, "no consume ronda");
   assert.deepEqual([audit.classification.class, audit.classification.origin], ["INFRASTRUCTURE", "derived"]);
   assert.deepEqual(audit.mount_scope_deficits.map((entry) => [entry.code, entry.mode, entry.path]),
-    [["EXTERNAL-MOUNT-REQUIRED", "write", "../core-data-service/database/**"]]);
+    [["EXTERNAL-MOUNT-REQUIRED", "read", "../core-data-service/database/**"]]);
   assert.deepEqual(audit.classification.evidence_refs, ["audit.mount_scope_deficits[0]"]);
-  assert.match(audit.classification.basis, /no está montado.*EXTERNAL-MOUNT-REQUIRED write \.\.\/core-data-service\/database/);
+  assert.match(audit.classification.basis, /no está montado.*EXTERNAL-MOUNT-REQUIRED read \.\.\/core-data-service\/database/);
   assert.deepEqual([bloqueado.escalation.recovery.route, bloqueado.escalation.recovery.gate], ["configuration", "configuration"]);
-
-  // Un mount de sólo lectura no cubre una ruta de escritura.
-  const lectura = await fixture("mount-solo-lectura"); t.after(lectura.cleanup);
-  const corrida = await unitConHermano(lectura, { mounts: [{ host_path: "../core-data-service", read_only: true }] });
-  await entregar(lectura.root, corrida.unit_id, ["src/feature.mjs"]);
-  const soloLectura = await audita(lectura, corrida.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
-  assert.equal(soloLectura.rounds[0].audit.mount_scope_deficits[0].code, "EXTERNAL-MOUNT-WRITE-REQUIRED");
 });
 
 // #76/#77: `file:/home/USER/page-components-service` enlaza en node_modules un
@@ -2215,7 +2212,7 @@ test("una dependencia enlazada fuera del proyecto y sin mount bloquea la auditor
 
 test("con el mount completo el mismo FAIL sigue local en cada ronda, y un PASS con déficit sigue PASS", async (t) => {
   const data = await fixture("mount-completo"); t.after(data.cleanup);
-  const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: false }] });
+  const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: true }] });
   await entregar(data.root, inicial.unit_id, ["src/feature.mjs"]);
   const primera = await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
   assert.equal(primera.rounds[0].audit.classification.class, "LOCAL_IMPLEMENTATION");
@@ -2277,7 +2274,7 @@ test("el debugger no cierra el run: COMPLETED se rechaza sin escribir y AUDITING
 
 test("un fallo escalado con un mount externo que falta antepone la configuración en next", async (t) => {
   const data = await fixture("repetido-sin-mount"); t.after(data.cleanup);
-  const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: false }] });
+  const inicial = await unitConHermano(data, { mounts: [{ host_path: "../core-data-service", read_only: true }] });
   for (const ronda of [1, 2, 3]) {
     await entregar(data.root, inicial.unit_id, [`src/feature${ronda}.mjs`]);
     await audita(data, inicial.unit_id, { runCommand: ejecutorFalso({ exitCode: 1, stderr: ENOENT_HERMANO }) });
@@ -2291,7 +2288,7 @@ test("un fallo escalado con un mount externo que falta antepone la configuració
   await writeFile(configPath, JSON.stringify(config, null, 2), "utf8");
   await claimWorkItem({ project: data.root, id: inicial.unit_id, owner: "dbg-1", role: "debugger", ttlSeconds: 900 });
   const paso = (await nextAction({ project: data.root })).next;
-  assert.match(paso.command, /^nilo quality:runner:configure .*--extra-mount \.\.\/core-data-service\/database:read-write --apply$/);
+  assert.match(paso.command, /^nilo quality:runner:configure .*--extra-mount \.\.\/core-data-service\/database:read-only --apply$/);
   assert.match(paso.why, /LOCAL_IMPLEMENTATION.*EXTERNAL-MOUNT-REQUIRED \.\.\/core-data-service\/database\/\*\*.*--outcome AUDITING/);
   assert.equal((await readCodeRun(data.root, inicial.unit_id)).escalation.recovery.class, "LOCAL_IMPLEMENTATION", "no se reclasifica");
 });

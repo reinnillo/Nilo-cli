@@ -308,13 +308,14 @@ Uso:
   nilo quality:run --quality-plan PATH --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
     Las validaciones corren sin aprobación, por el carril de la unit (el host, o el runner Docker con
     execution.isolation: docker), con --claim-id/--owner del claim vivo.
-  nilo quality:runner:configure --image REFERENCIA [--path RUTA] [--extra-mount RUTA:read-only|read-write|ephemeral] [--scratch RUTA] [--project PATH] --apply
+  nilo quality:runner:configure --image REFERENCIA [--path RUTA] [--extra-mount RUTA:read-only|ephemeral] [--scratch RUTA] [--project PATH] --apply
     (solo con execution.isolation: docker; acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
      La imagen debe existir ya en esta maquina: Nilo no construye ni descarga.
      Un --extra-mount hermano (../repo) se monta en su misma ruta del host (/c/... en Windows); uno dentro del
-     proyecto, en su ruta bajo /workspace y sólo read-only: read-write dentro del
-     proyecto se rechaza porque abriría el candidato del host al contenedor.
+     proyecto, en su ruta bajo /workspace. Los dos sólo read-only: RUTA:read-write se rechaza, dentro del
+     proyecto porque abriría el candidato del host al contenedor y fuera porque una unit sólo escribe en su
+     repo (DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT; lo de otro servicio se le pide con request:send).
      --scratch RUTA monta un tmpfs vacío y descartable en /workspace/RUTA para la
      caché de una herramienta; las de node_modules (.vite-temp, .vite, .vitest,
      .cache) van siempre. RUTA:ephemeral (o .:ephemeral para todo el proyecto)
