@@ -46,6 +46,14 @@ const SOURCES = {
       timestamp: new Date().toISOString(), message: { model: "claude-opus-5-5", usage: { input_tokens: pct * WINDOW / 100, output_tokens: 10 } } })}\n`, "utf8");
     return { input: { session_id: SESSION, transcript_path: transcript }, env: { NILO_CONTEXT_LIMIT: String(WINDOW) } };
   },
+  // Codex trae la ventana del modelo en el propio turno (X1): no necesita NILO_CONTEXT_LIMIT.
+  async "transcript de Codex"(root, pct) {
+    const transcript = join(root, "rollout.jsonl");
+    await writeFile(transcript, `${JSON.stringify({ type: "turn_context", payload: { model: "gpt-5.6-sol" } })}\n${JSON.stringify({
+      timestamp: new Date().toISOString(), type: "event_msg", payload: { type: "token_count", info: {
+        last_token_usage: { input_tokens: pct * WINDOW / 100, cached_input_tokens: 0, output_tokens: 10 }, model_context_window: WINDOW } } })}\n`, "utf8");
+    return { input: { session_id: SESSION, transcript_path: transcript }, env: {} };
+  },
 };
 
 function runGateHook(root, input, env = {}) {

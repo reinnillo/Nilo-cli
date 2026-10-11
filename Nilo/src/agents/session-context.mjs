@@ -15,7 +15,8 @@ import { harnessPaths } from "#core/paths";
  *    por Claude Code) y los deja en `.Nilo/runtime/context/session-<id>.json`;
  * 2. si la statusline no escribió o se quedó atrás, el `usage` del último turno
  *    principal del transcript, con la ventana conocida de la sesión o
- *    `NILO_CONTEXT_LIMIT`.
+ *    `NILO_CONTEXT_LIMIT`; el rollout de Codex trae además la ventana del
+ *    modelo en cada turno (X1, 12.0.0).
  *
  * Sin ninguna de las dos, la sesión queda «no medida»: nunca un número inventado.
  */
@@ -92,9 +93,33 @@ async function readRecord(path) {
 }
 
 /**
- * Último turno principal con `usage` del transcript. Una compactación posterior
- * lo deja obsoleto (el contexto ya no es ese), así que entonces no hay medida.
- * Los subagentes (`isSidechain`) tienen su propia ventana y no cuentan.
+ * Lo que ocupa el último turno según una línea del transcript, o `null` si la
+ * línea no es un turno medido. Claude Code: un `assistant` principal con su
+ * `usage` (los subagentes, `isSidechain`, tienen su propia ventana). Codex
+ * (X1, 12.0.0): un `token_count` con el uso del último turno y la ventana del
+ * modelo, que el rollout trae en el propio evento.
+ */
+function turnUsage(entry) {
+  if (entry?.isSidechain) return null;
+  if (entry?.type === "assistant") {
+    const tokens = occupiedTokens(entry.message?.usage);
+    return tokens ? { tokens, model: entry.message?.model ?? null, at: entry.timestamp ?? null } : null;
+  }
+  if (entry?.type === "event_msg" && entry.payload?.type === "token_count") {
+    // En la API de Codex la entrada ya incluye la parte servida de caché.
+    const tokens = positive(entry.payload.info?.last_token_usage?.input_tokens);
+    return tokens ? { tokens, window: positive(entry.payload.info?.model_context_window), model: null, at: entry.timestamp ?? null } : null;
+  }
+  return null;
+}
+
+/** Una compactación: el contexto medido antes ya no es el de la sesión. */
+const isCompaction = (entry) => (entry?.type === "system" && entry.subtype === "compact_boundary") || entry?.type === "compacted";
+
+/**
+ * Último turno principal medido del transcript. Una compactación posterior lo
+ * deja obsoleto (el contexto ya no es ese), así que entonces no hay medida. En
+ * Codex el modelo sale del `turn_context` anterior al turno.
  */
 export async function lastTranscriptUsage(transcriptPath) {
   if (!transcriptPath) return null;
@@ -108,15 +133,19 @@ export async function lastTranscriptUsage(transcriptPath) {
       const lines = buffer.toString("utf8").split("\n");
       // Si no se leyó desde el principio, la primera línea puede estar cortada.
       if (span < size) lines.shift();
+      let turn = null;
       for (let index = lines.length - 1; index >= 0; index -= 1) {
         let entry;
         try { entry = JSON.parse(lines[index]); } catch { continue; }
-        if (entry?.isSidechain) continue;
-        if (entry?.type === "system" && entry.subtype === "compact_boundary") return null;
-        if (entry?.type !== "assistant") continue;
-        const tokens = occupiedTokens(entry.message?.usage);
-        if (tokens) return { tokens, model: entry.message?.model ?? null, at: entry.timestamp ?? null };
+        if (turn) {
+          if (entry?.type === "turn_context" && entry.payload?.model) return { ...turn, model: entry.payload.model };
+          continue;
+        }
+        if (isCompaction(entry)) return null;
+        turn = turnUsage(entry);
+        if (turn?.model || (turn && !turn.window)) return turn;
       }
+      if (turn) return turn;
       if (span >= size || span >= TRANSCRIPT_MAX_BYTES) return null;
     }
     return null;
@@ -152,7 +181,9 @@ export async function measureSessionContext({ root, sessionId, transcriptPath, e
     return { tokens: record.tokens, window: record.window, source: "statusline", window_source: "statusline", model: record.model ?? null };
   }
   if (!turn) return null;
-  const window = positive(record?.window) ?? positive(Number(env.NILO_CONTEXT_LIMIT));
+  // La ventana del propio turno (Codex) manda; si no, la de la sesión o la del entorno.
+  const window = positive(turn.window) ?? positive(record?.window) ?? positive(Number(env.NILO_CONTEXT_LIMIT));
   if (!window) return null;
-  return { tokens: turn.tokens, window, source: "transcript", window_source: record ? "statusline" : "env", model: turn.model };
+  const windowSource = turn.window ? "transcript" : record ? "statusline" : "env";
+  return { tokens: turn.tokens, window, source: "transcript", window_source: windowSource, model: turn.model };
 }

@@ -138,3 +138,34 @@ test("un transcript ilegible, compactado tras el último turno o de una ruta rar
   assert.ok(sessionContextPath(data.root, "../../fuera").startsWith(join(data.root, ".Nilo", "runtime", "context")));
   assert.equal(sessionContextPath(data.root, ".."), null);
 });
+
+/**
+ * Codex (X1, 12.0.0): el rollout trae en cada `token_count` el uso del último
+ * turno y la ventana del modelo, y en `turn_context` el modelo. La fixture es un
+ * rollout real recortado: tres turnos, una compactación y dos turnos después.
+ */
+test("el contexto de una sesión de Codex se mide con el uso del último turno y la ventana de su rollout", async (t) => {
+  const data = await fixture("codex"); t.after(data.cleanup);
+  const rollout = new URL("./support/codex-rollout.jsonl", import.meta.url);
+  const lines = (await readFile(rollout, "utf8")).trim().split("\n");
+  const full = join(data.parent, "rollout.jsonl");
+  await writeFile(full, `${lines.join("\n")}\n`, "utf8");
+  const measured = await measureSessionContext({ root: data.root, sessionId: "codex-1", transcriptPath: full, env: {} });
+  assert.deepEqual(measured, { tokens: 32_493, window: 258_400, source: "transcript", window_source: "transcript", model: "gpt-5.6-sol" },
+    "la ventana sale del propio turno: sin statusline ni NILO_CONTEXT_LIMIT");
+
+  // Antes de compactar, el último turno ocupaba 221512 de 258400: el 86 %.
+  const before = join(data.parent, "antes.jsonl");
+  await writeFile(before, `${lines.slice(0, lines.findIndex((entry) => JSON.parse(entry).type === "compacted")).join("\n")}\n`, "utf8");
+  assert.equal((await measureSessionContext({ root: data.root, sessionId: "codex-1", transcriptPath: before, env: {} })).tokens, 221_512);
+
+  // Un `compacted` posterior anula la medida, como compact_boundary en Claude; el
+  // token_count a 0 que Codex escribe justo después tampoco es una medida.
+  for (const cut of ["compacted", "token_count"]) {
+    const at = lines.findIndex((entry) => { const parsed = JSON.parse(entry); return parsed.type === "compacted" || (cut === "token_count" && parsed.payload?.info?.last_token_usage?.input_tokens === 0); });
+    const end = cut === "compacted" ? at + 1 : lines.findIndex((entry) => JSON.parse(entry).payload?.info?.last_token_usage?.input_tokens === 0) + 1;
+    const compacted = join(data.parent, `compactado-${cut}.jsonl`);
+    await writeFile(compacted, `${lines.slice(0, Math.max(at + 1, end)).join("\n")}\n`, "utf8");
+    assert.equal(await measureSessionContext({ root: data.root, sessionId: "codex-1", transcriptPath: compacted, env: { NILO_CONTEXT_LIMIT: "258400" } }), null, cut);
+  }
+});
