@@ -18,7 +18,7 @@ import { planningActor, requirePlanningAuthority } from "#work/planning-authorit
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { ecosystemServices } from "#knowledge/ecosystem";
-import { assertWritesInside } from "#core/project-boundary";
+import { writeOutsideProblem } from "#core/project-boundary";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -154,6 +154,24 @@ export function unitWritePaths(item) {
 }
 
 /**
+ * Si la unit escribe fuera de su repo (11.0.0): el problema `WRITE-OUTSIDE-PROJECT`
+ * o null. Lo preguntan quien la crea o la cambia (que no la guarda), `claim` y
+ * `next` (una unit anterior a 11.0.0 que escribe en un hermano no se abre: se
+ * lleva al planner).
+ */
+export async function unitWriteOutsideProblem(root, item, { discovery = null } = {}) {
+  return writeOutsideProblem(root, "work-item.write_set / code_unit.scope.write_paths", unitWritePaths(item),
+    { services: async () => ecosystemServices(discovery ?? await discoverKnowledge(root)) });
+}
+
+/** Por qué una unit abierta que escribe fuera no se abre, y lo que hace el planner (G1, 11.0.0). */
+export function outsideWriteRetention(id, problem) {
+  return `UNIT-WRITES-OUTSIDE-PROJECT: ${id} no se abre hasta que el planner la replanifique. ${problem}. `
+    + `Con nilo work:update --id ${id} --from FILE su write_set (y su code_unit) vuelve al repo, y lo del otro servicio se le pide `
+    + `con nilo request:send; o nilo work:remove --id ${id} si ya no hace falta`;
+}
+
+/**
  * El alcance de una unit. Leer llega al ecosistema; escribir, desde 11.0.0,
  * sólo al proyecto (`WRITE-OUTSIDE-PROJECT`). `writing` lo pide quien crea o
  * cambia la unit: una unit cerrada que escribió en un hermano antes de 11.0.0
@@ -162,8 +180,8 @@ export function unitWritePaths(item) {
 export async function validatePathScope(root, item, { writing = false } = {}) {
   const discovery = await discoverKnowledge(root);
   if (writing) {
-    await assertWritesInside(root, "work-item.write_set / code_unit.scope.write_paths", unitWritePaths(item),
-      { services: () => ecosystemServices(discovery) });
+    const problem = await unitWriteOutsideProblem(root, item, { discovery });
+    if (problem) throw Object.assign(new Error(problem), { code: "WRITE-OUTSIDE-PROJECT" });
   }
   const scopeRoot = discovery.config.mode === "ecosystem" ? resolve(discovery.config.ecosystem_root) : root;
   for (const [field, values] of [["read_set", item.read_set], ["write_set", item.write_set]]) {

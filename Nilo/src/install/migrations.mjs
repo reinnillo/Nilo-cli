@@ -23,6 +23,7 @@ import { loadOwnerProfile } from "#governance/owner-profile";
 import { convertUnit, gateTargets, signedRecordTargets } from "#install/owner-model-migration";
 import { RETIRED_INITIATIVES, convertUnitTo9, currentExecution, legacyArchive } from "#install/release-9-migration";
 import { convertUnitTo10 } from "#install/release-10-migration";
+import { openUnitsWritingOutside, readOnlyExtraMounts } from "#install/release-11-migration";
 import { isOpenStatus } from "#work/unit-states";
 
 const TARGET_VERSION = "2.1.0";
@@ -115,9 +116,10 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
       approval: { single_use: true, default_ttl_seconds: 900, binds_candidate_and_worktree: true },
       classes: { release: { candidate_binding: "exact", publication: "owner-approval-required", operations: ["git-tag", "git-push-tag", "github-release"] } },
       isolation: config.execution?.isolation,
-      runners: { docker: { executable: "docker", image: null, user: "65534:65534", cpus: 2,
+      // Un mount escribible pasa a sólo lectura (G1, 11.0.0): una unit sólo escribe en su repo.
+      runners: { docker: readOnlyExtraMounts({ executable: "docker", image: null, user: "65534:65534", cpus: 2,
         memory_mb: 2048, pids: 256, tmpfs_mb: 64, workspace_read_only: true, extra_mounts: [], rootfs_read_only: true,
-        no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) } } }),
+        no_new_privileges: true, cap_drop_all: true, ...(config.execution?.runners?.docker ?? {}) }).docker } }),
     connectors: { authority: "harness-only", unknown: "blocked", drift: "blocked", approval: "owner-required-expiring" },
   };
 }
@@ -717,6 +719,9 @@ export async function planUpgrade({ project = "." } = {}) {
     actions.push({ label: item.label, root: item.root, path: item.relative_path, action: "delete",
       before_sha256: await currentHash(item.path), after_sha256: null, kind: "harness" });
   }
+  // 11.0.0 (G1): los mounts que pasan a sólo lectura y las units abiertas que escriben fuera, que esperan al planner.
+  const readOnlyMounts = readOnlyExtraMounts(config.execution?.runners?.docker).converted;
+  const writingOutside = await openUnitsWritingOutside(discovery.project, queueSnapshot.entries);
   const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
     mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody, ...(feedback.drafts.length ? { discarded_feedback_drafts: feedback.drafts } : {}),
@@ -724,6 +729,9 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}),
     ...(unitStates.length ? { unit_states: unitStates } : {}),
     ...(legacy.archived.length ? { legacy_archive: legacy.archived } : {}),
+    ...(readOnlyMounts.length ? { mounts_to_read_only: readOnlyMounts } : {}),
+    ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
+      next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro del repo) y pide lo del otro servicio con nilo request:send" } } : {}),
     isolation: { mode: nextExecution.isolation, image: nextExecution.runners?.docker?.image ?? null },
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
     _directories: [...LEGACY_DIRECTORIES, ...legacy.directories], _journaled: journal.journaled, _requestsJournaled: requests.journaled };

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
-import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { getWorkItem, outsideWriteRetention, unitWriteOutsideProblem, updateWorkItem } from "#work/work-items";
 import { CLAIM_STARTS, claimRule, isClosed } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
 import { unitFile, unitKey } from "#work/unit-ref";
@@ -205,6 +205,9 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
   const reconciled = await reconcileCodeRunStatus(root, paths, current);
   const item = await reconcileLegacyAuditingRun(root, reconciled, role);
   if (isClosed(item.status)) throw new Error(`${id} no puede reclamarse desde ${item.status}`);
+  // Una unit anterior a 11.0.0 que escribe en otro repo no se abre (G1): se lee, y la replanifica el planner.
+  const outside = await unitWriteOutsideProblem(root, item);
+  if (outside) throw new Error(outsideWriteRetention(id, outside));
   if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
     throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}`);
   }

@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { executionLane } from "#execution/isolation";
 import { readHarnessConfig } from "#install/install";
 import { unitKey } from "#work/unit-ref";
-import { getWorkItem, listWorkItems } from "#work/work-items";
+import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProblem } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
 import { flashStep, openFlashes } from "#work/flash";
 import { liveReservations, reservationCovers, writeDecision } from "#work/reservations";
@@ -620,6 +620,21 @@ async function rejectedRequestStep(root, claims, unitId, refs, initiative) {
 }
 
 /**
+ * Una unit anterior a 11.0.0 que escribe en otro repo no se abre (G1): el
+ * planner la replanifica dentro del repo y pide lo del otro servicio, o la
+ * retira. Sale cuando no queda otro trabajo que abrir; antes es un bloqueo.
+ */
+async function outsideWriteStep(root, claims, unitId, problem, initiative) {
+  const { prerequisites, identity } = await plannerRoute(root, claims, { context: initiative ?? null });
+  return { do: `Replanificar ${unitId}: escribe fuera de su repo`,
+    command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`,
+    alternatives: [`nilo request:send --to SERVICIO --from PATH`, `nilo work:remove --id ${unitId} --reason TEXT ${identity}`],
+    prerequisites,
+    why: `${outsideWriteRetention(unitId, problem)}. PATH trae el write_set (y el code_unit) dentro del repo; `
+      + "si lo que escribía fuera es de otro servicio, se le pide y la unit lo espera con depends_on: request:SERVICIO/REQ-…" };
+}
+
+/**
  * Un bloque de una unit no se lanza (A3, 9.0.0): el planner suma la unit a otro
  * bloque de su fase que la admita o completa el suyo con otra unit. Sólo sale
  * cuando no queda otro trabajo que abrir; el lote lo muestra antes, esperando.
@@ -1072,7 +1087,13 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     if (blocked.length) blockedDependencies.set(item.id, blocked);
     else if (awaiting.length) awaitingRequests.set(item.id, awaiting);
   }
-  const eligible = open.filter((item) => !blockedDependencies.has(item.id) && !awaitingRequests.has(item.id));
+  // Ni una anterior a 11.0.0 que escribe en otro repo (G1): no se abre, la replanifica el planner.
+  const outsideWrites = new Map();
+  for (const item of open) {
+    const problem = await unitWriteOutsideProblem(root, item);
+    if (problem) outsideWrites.set(item.id, problem);
+  }
+  const eligible = open.filter((item) => !blockedDependencies.has(item.id) && !awaitingRequests.has(item.id) && !outsideWrites.has(item.id));
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
   const phases = await phaseGate(root, items);
@@ -1120,10 +1141,14 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
         command: `nilo request:show --id ${REQUEST_REF.exec(ref)[2]}` });
     }
   }
+  for (const [unit, problem] of outsideWrites) {
+    blockers.push({ code: "UNIT-WRITES-OUTSIDE-PROJECT", unit, detail: outsideWriteRetention(unit, problem),
+      command: `nilo work:show --id ${unit}` });
+  }
   const mountDeficits = await externalMountDiagnostics(root, audited);
   for (const deficit of mountDeficits) blockers.push({ ...deficit,
     command: "nilo quality:runner:configure --image REPO@sha256:DIGEST --apply",
-    detail: deficit.mode === "write" ? "El mount declarado es de sólo lectura para una ruta del write_set." : "La ruta externa no tiene mount declarado." });
+    detail: "La ruta externa no tiene mount declarado." });
 
   // Lo único que queda por abrir está en un bloque de una unit: el planner lo completa.
   const pendingSingles = eligible.filter((item) => singles.has(item.id) && !phases.has(item.id));
@@ -1157,7 +1182,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
-    items, order, initiativeOf, claims, holds, phases, singles, agents }) : null;
+    items, order, initiativeOf, claims, holds, phases, singles, outside: outsideWrites, agents }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
@@ -1196,6 +1221,9 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
     else step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
       command: `nilo history --id ${dependencies[0]}`,
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
+  } else if (outsideWrites.size) {
+    const [unit, problem] = outsideWrites.entries().next().value;
+    step = await outsideWriteStep(root, claims, unit, problem, initiativeOf.get(unit));
   } else if (awaitingRequests.size) {
     const [unit, refs] = awaitingRequests.entries().next().value;
     step = { do: `Esperar a que otro servicio complete ${refs.join(", ")}`,

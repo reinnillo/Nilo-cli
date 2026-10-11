@@ -24,9 +24,10 @@ import { dependencyResolver } from "#work/dependency-graph";
  * (`workTreeOrder`), `initiativeOf` su initiative, `claims` los claims vivos,
  * `holds` las units que retiene el Human-Gate (`id → preguntas`), `phases` las
  * que retiene el orden de las fases (`phaseGate`) y `singles` las de un bloque
- * de una sola unit (`singleUnitBlocks`), que esperan al planner.
+ * de una sola unit (`singleUnitBlocks`), que esperan al planner, y `outside` las
+ * que escriben fuera de su repo (`id → problema`, G1 11.0.0), que también.
  */
-export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), phases, singles }) {
+export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), phases, singles, outside = new Map() }) {
   if (!initiative) return null;
   const rank = (item) => order.get(item.id) ?? Infinity;
   const own = items.filter((item) => initiativeOf.get(item.id) === initiative && isOpenStatus(item.status) && order.has(item.id))
@@ -49,6 +50,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     const open = [];
     for (const ref of item.depends_on ?? []) if (!(await dependency(ref)).satisfied) open.push(ref);
     if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open }); continue; }
+    if (outside.has(item.id)) { waiting.push({ unit: item.id, reason: "write-outside-project", detail: outside.get(item.id) }); continue; }
     if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }
     if (singles.has(item.id)) { waiting.push({ unit: item.id, reason: "block-single", block: singles.get(item.id).block }); continue; }
     const writeSet = item.write_set ?? [];
