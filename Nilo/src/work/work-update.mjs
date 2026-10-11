@@ -124,7 +124,7 @@ async function updatedUnit(root, item, spec) {
   let next;
   try {
     for (const field of ["read_set", "write_set"]) if (patch[field] !== undefined) patch[field] = normalizePaths(patch[field], field);
-    next = await validatePathScope(root, validateWorkItem({ ...item, ...patch }));
+    next = await validatePathScope(root, validateWorkItem({ ...item, ...patch }), { writing: true });
   } catch (error) {
     if (String(error.message).startsWith("WORK-UPDATE-")) throw error;
     throw invalid(error.message);

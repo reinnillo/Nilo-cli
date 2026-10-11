@@ -49,7 +49,7 @@ test("el brief fija rutas, prueba y despliegue, abre la primera ronda y crece el
   const { id } = await startFlash({ project: root, request: "El checkout cobra IVA peninsular en Canarias: urge corregirlo hoy" });
   for (const [falta, input] of [["rutas", { ...BRIEF, paths: [] }], ["prueba", { ...BRIEF, test: "" }], ["despliegue", { ...BRIEF, deploy: undefined }],
     ["ruta fuera", { ...BRIEF, paths: ["../otro/precio.mjs"] }]]) {
-    await assert.rejects(briefFlash({ project: root, id, ...input }), /FLASH-PATHS|test|deploy/, falta);
+    await assert.rejects(briefFlash({ project: root, id, ...input }), /FLASH-PATHS|WRITE-OUTSIDE-PROJECT|test|deploy/, falta);
   }
   const flash = await briefFlash({ project: root, id, ...BRIEF });
   assert.equal(flash.status, "CODING");

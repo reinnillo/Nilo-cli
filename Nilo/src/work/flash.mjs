@@ -1,11 +1,14 @@
 import { spawn } from "node:child_process";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { assertString, describedPattern, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { git, hashWorkingFile, workingTreePaths } from "#core/git";
 import { pathMatchesPattern } from "#execution/code-unit";
+import { assertWritesInside, projectRelative } from "#core/project-boundary";
+import { discoverKnowledge } from "#knowledge/knowledge";
+import { ecosystemServices } from "#knowledge/ecosystem";
 
 /**
  * Modo flash (8.0.0): un desarrollo, una corrección o un parche que surge a
@@ -141,12 +144,13 @@ export async function briefFlash({ project = ".", id, agentId, instruction, path
   assertString(instruction, "instruction", { min: 12 });
   assertString(test, "test", { min: 3 });
   assertString(deploy, "deploy", { min: 3 });
-  const declared = [...new Set((paths ?? []).map((path) => String(path).trim().replaceAll("\\", "/")).filter(Boolean))];
-  if (!declared.length) throw new Error("FLASH-PATHS-REQUIRED: el brief dice qué rutas puede tocar el developer (--path, repetible)");
-  if (declared.some((path) => path.startsWith("/") || /^[A-Za-z]:/.test(path) || path.split("/").includes(".."))) {
-    throw new Error("FLASH-PATHS-INVALID: las rutas son relativas al proyecto y no salen de él");
-  }
+  const given = [...new Set((paths ?? []).map((path) => String(path).trim().replaceAll("\\", "/")).filter(Boolean))];
+  if (!given.length) throw new Error("FLASH-PATHS-REQUIRED: el brief dice qué rutas puede tocar el developer (--path, repetible)");
   const root = await resolveProject(project);
+  // El límite lo decide project-boundary, como para una unit; dentro se guarda
+  // relativa y normalizada, la forma de las rutas que da git al entregar.
+  await assertWritesInside(root, "flash:brief --path", given, { services: async () => ecosystemServices(await discoverKnowledge(root)) });
+  const declared = [...new Set(given.map((path) => posix.normalize(projectRelative(root, path))))];
   return withLock(harnessPaths(root).locks, "control", async () => {
     const flash = await readFlash(root, id);
     if (flash.status !== "INVESTIGATING") throw new Error(`FLASH-STATE: ${id} está en ${flash.status}; el brief se da al investigar`);

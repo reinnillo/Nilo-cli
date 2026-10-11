@@ -96,7 +96,7 @@ test("work-item actualiza current y handoff de forma determinista", async (t) =>
   assert.equal(report.ok, true, report.errors.join("\n"));
 });
 
-test("ecosystem permite sets entre proyectos pero nunca salir del ecosistema", async (t) => {
+test("ecosystem permite leer entre proyectos, escribir sólo en el propio y nunca salir del ecosistema", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-ecosystem-scope-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const project = join(parent, "service-a");
@@ -110,10 +110,17 @@ test("ecosystem permite sets entre proyectos pero nunca salir del ecosistema", a
     goal: "Agregar un permiso central sin duplicar autoridad local",
     risk: "high",
     readSet: ["../auth-service/routes/permissions.py"],
-    writeSet: ["../auth-service/db/migrations/099_service_permission.sql"],
+    writeSet: ["src/permissions.py"],
     acceptance: ["El permiso usa auth-service"],
     tests: ["npm test"],
   });
+  await assert.rejects(() => addAuthorizedWorkItem({ placed: true,
+    project,
+    id: "SERVICE-A-WRITES-SIBLING",
+    goal: "Escribir la migración en el repo del servicio hermano",
+    readSet: ["../auth-service/routes/permissions.py"],
+    writeSet: ["../auth-service/db/migrations/099_service_permission.sql"],
+  }), /WRITE-OUTSIDE-PROJECT/);
   await assert.rejects(() => addAuthorizedWorkItem({ placed: true,
     project,
     id: "SERVICE-A-ESCAPE",

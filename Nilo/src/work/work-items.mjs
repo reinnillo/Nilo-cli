@@ -17,6 +17,8 @@ import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
+import { ecosystemServices } from "#knowledge/ecosystem";
+import { assertWritesInside } from "#core/project-boundary";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -146,8 +148,23 @@ export function normalizePaths(paths, label) {
   return [...new Set(assertStringArray(paths ?? [], label).map((path) => scopedRelativePath(path, label)))].sort();
 }
 
-export async function validatePathScope(root, item) {
+/** Las rutas que la unit declara que escribe: su `write_set` y el alcance de su `code_unit`. */
+export function unitWritePaths(item) {
+  return [...new Set([...(item.write_set ?? []), ...(item.code_unit?.scope?.write_paths ?? [])])];
+}
+
+/**
+ * El alcance de una unit. Leer llega al ecosistema; escribir, desde 11.0.0,
+ * sólo al proyecto (`WRITE-OUTSIDE-PROJECT`). `writing` lo pide quien crea o
+ * cambia la unit: una unit cerrada que escribió en un hermano antes de 11.0.0
+ * se sigue leyendo, porque su evidencia es historia.
+ */
+export async function validatePathScope(root, item, { writing = false } = {}) {
   const discovery = await discoverKnowledge(root);
+  if (writing) {
+    await assertWritesInside(root, "work-item.write_set / code_unit.scope.write_paths", unitWritePaths(item),
+      { services: () => ecosystemServices(discovery) });
+  }
   const scopeRoot = discovery.config.mode === "ecosystem" ? resolve(discovery.config.ecosystem_root) : root;
   for (const [field, values] of [["read_set", item.read_set], ["write_set", item.write_set]]) {
     for (const value of values) {
@@ -444,7 +461,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
   };
   const item = build(ref);
   await validateExternalContractsForUnit({ project: root, unit: item.code_unit });
-  await validatePathScope(root, item);
+  await validatePathScope(root, item, { writing: true });
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
   // Quality Plan lee su aceptacion y el gate de auditoria lee su riesgo.
   const definition = addOversizeSignals(reviewUnitDefinition(item), item);
