@@ -30,7 +30,8 @@ export function relayPaths(root) {
   return { directory, presence: join(directory, "presence.json"), chain: join(directory, "chain.jsonl"),
     failure: join(directory, "failure.json"),
     progress: (sessionId) => join(directory, `progress-${safeSessionName(sessionId) ?? "sin-sesion"}.json`),
-    watch: (sessionId) => join(directory, `watch-${safeSessionName(sessionId) ?? "sin-sesion"}.json`) };
+    // El mensaje del propietario que el límite de contexto retuvo (C1, 12.0.0).
+    held: (sessionId) => join(directory, `held-${safeSessionName(sessionId) ?? "sin-sesion"}.json`) };
 }
 
 /** El id corto de Claude Code: los 8 primeros caracteres del sessionId. */

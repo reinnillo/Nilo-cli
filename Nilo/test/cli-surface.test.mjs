@@ -102,6 +102,16 @@ test("quality:plan --diff-project se retiró en 11.0.0 y remite a request:send",
   assert.match(result.stderr, /--diff-project se retiró en 11\.0\.0: .*diff del proyecto.*nilo request:send --to SERVICIO/);
 });
 
+// C2 (12.0.0): al 30 % el relevo es inmediato, esté o no el propietario: no queda presencia que vigilar.
+test("relay:watch se retiró en 12.0.0 y remite a relay:status", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(help, /relay:watch/);
+  const result = spawnSync(process.execPath, [cli, "relay:watch", "--session-id", "s-1"], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /relay:watch se retiró en 12\.0\.0: .*relevo es inmediato.*nilo relay:status/);
+});
+
 // E3 (9.0.0): una categoría sin validación no detiene nada, así que no hay
 // excepción que pedir; owner:waive (8.0.0) tampoco apunta ya a ella.
 test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", () => {

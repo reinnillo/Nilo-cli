@@ -102,6 +102,8 @@ function claudeHost(runner) {
     /** Detiene la sesión que ejecuta el hook: el proceso tiene que sobrevivirle. */
     stopDetached(cwd, entry) { runner.detached(["stop", entry.short_id], { cwd }); },
     resumeHint: (entry) => `claude attach ${entry.short_id}`,
+    /** Cómo empieza el propietario una conversación nueva, que es como retoma el trabajo aquí. */
+    freshChat: "/clear",
   };
 }
 

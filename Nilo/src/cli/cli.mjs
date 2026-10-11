@@ -13,7 +13,7 @@ import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
-import { absenceReport, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
+import { absenceReport, relayHook, relayStatus, stopRelay } from "#agents/relay";
 import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -100,8 +100,9 @@ Uso:
     Alias de agents:integration.
   nilo relay:status [--project PATH]
     Relevo autonomo de la sesion: la cadena de relevos, el relevo vivo, su estado segun Claude Code y el ultimo
-    fallo. Al 30 % de la ventana real sin el propietario, la sesion se releva sola a una nueva en segundo
-    plano (claude --bg) con contexto 0; con el propietario presente, se le pide /clear.
+    fallo. Al 30 % de la ventana real la sesion no sigue: un mensaje del propietario se retiene, la sesion
+    principal no ejecuta mas herramientas y el trabajo pasa en el acto, este o no el propietario, a una sesion
+    nueva en segundo plano (claude --bg) con contexto 0, que recibe el mensaje retenido; /clear la detiene.
   nilo relay:stop [--project PATH]
     Detiene el relevo vivo (claude stop) y cierra la cadena.
   nilo relay:report [--project PATH]
@@ -112,8 +113,6 @@ Uso:
     cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.
   nilo relay:hook [--project PATH]
     Uso interno del hook de relevo: lee la entrada del hook por stdin y escribe su respuesta.
-  nilo relay:watch --session-id ID [--project PATH]
-    Uso interno: vuelve a evaluar la sesion cuando vence la presencia del propietario.
   nilo mcp [--project PATH]
     Servidor MCP por stdio, sin red: herramientas next, brief, guide, find, outline, related y where con
     esquemas tipados. No expone mutaciones, ejecucion ni aprobaciones; el proyecto se fija al arrancar.
@@ -654,6 +653,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
 }, "11.0.0": {
   "--diff-project": "una unit sólo escribe en su repo, así que no hay candidato que medir en otro: el Quality Plan mide el diff del proyecto, "
     + "y lo que se construye en otro servicio se le pide con nilo request:send --to SERVICIO --from FILE (guía ecosystem-requests)",
+}, "12.0.0": {
+  "relay:watch": "al 30 % de contexto el relevo es inmediato, esté o no el propietario: no queda presencia que vigilar (nilo relay:status)",
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -1258,7 +1259,6 @@ export async function runCli(args) {
     return;
   }
   if (command === "metrics:subagents") { printJson(await summarizeSubagentMetrics({ project: options.project, since: options.since, role: options.role })); return; }
-  if (command === "relay:watch") { printJson(await watchSession({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "relay:status") { printJson(await relayStatus({ project: options.project })); return; }
   if (command === "relay:stop") { printJson(await stopRelay({ project: options.project })); return; }
   if (command === "relay:report") { printJson(await absenceReport({ project: options.project })); return; }

@@ -9,11 +9,12 @@ import { resolveProject } from "#core/paths";
 import { syncAgentIntegration } from "#agents/hooks";
 import { nextAction } from "#work/next";
 import { sessionContextPath } from "#agents/session-context";
-import { absenceReport, executableStep, relayHook, relayStatus, stopRelay, watchSession } from "#agents/relay";
+import { absenceReport, executableStep, relayHook, relayStatus, stopRelay } from "#agents/relay";
+import { readHeld } from "#agents/context-gate";
 import { updateWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { addQuestions } from "#work/human-gate";
-import { RELAY_MARKER, configureAutonomy, readChain, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
+import { RELAY_MARKER, configureAutonomy, readChain, readPresence, recordPresence } from "#agents/relay-state";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
@@ -28,13 +29,13 @@ import { addAuthorizedWorkItem } from "./support/planning.mjs";
 const OWNER = "11111111-aaaa-bbbb-cccc-000000000001";
 const RELAY_SHORT = "abcd1234";
 
-async function fixture(name) {
+async function fixture(name, { unit = true } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-relevo-"));
   const created = join(parent, name);
   await mkdir(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Relevo" }));
   const root = await resolveProject(created);
-  await addAuthorizedWorkItem({ project: root, id: "UNIT-RELEVO", goal: "Unit para probar el relevo autonomo", risk: "low",
+  if (unit) await addAuthorizedWorkItem({ project: root, id: "UNIT-RELEVO", goal: "Unit para probar el relevo autonomo", risk: "low",
     readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   return { root, parent, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
@@ -73,7 +74,7 @@ test("al 30 % sin el propietario, la sesión se releva a una nueva con el mismo 
   await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(25) });
   await measure(data.root, OWNER, 31);
   const cli = fakeCli();
-  const response = await stop(data.root, OWNER, { cli, spawnWatcher: () => assert.fail("ausente: no hay nada que vigilar") });
+  const response = await stop(data.root, OWNER, { cli });
 
   const launch = cli.calls.find((args) => args[0] === "--bg");
   assert.ok(launch, "el relevo abre una sesión en segundo plano");
@@ -97,36 +98,65 @@ test("al 30 % sin el propietario, la sesión se releva a una nueva con el mismo 
   assert.equal((await relayStatus({ project: data.root, deps: { cli } })).live.short_id, RELAY_SHORT);
 });
 
-test("con el propietario presente no releva: pide /clear y vigila por si se va sin hacerlo", async (t) => {
+test("al 30 % el relevo es inmediato también con el propietario presente: el chat dice dónde sigue y cómo volver (C2, 12.0.0)", async (t) => {
   const data = await fixture("presente"); t.after(data.cleanup);
-  const wrote = minutesAgo(2);
-  await recordPresence(data.root, OWNER, "sigue", { now: wrote });
+  await recordPresence(data.root, OWNER, "sigue", { now: minutesAgo(1) });
   await measure(data.root, OWNER, 30);
   const cli = fakeCli();
-  const armed = [];
-  const response = await stop(data.root, OWNER, { cli, spawnWatcher: (_root, session) => { armed.push(session); return 999_999_999; } });
-  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0);
-  assert.match(response.systemMessage, /\/clear/);
-  assert.deepEqual(armed, [OWNER]);
-  const watch = JSON.parse(await readFile(relayPaths(data.root).watch(OWNER), "utf8"));
-  assert.equal(watch.deadline, new Date(wrote.getTime() + 10 * 60_000).toISOString());
-  assert.equal(watch.permission_mode, "default");
+  const response = await stop(data.root, OWNER, { cli });
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 1, "escribir hace un minuto ya no aplaza el relevo");
+  assert.match(response.systemMessage, /nilo-relevo-1/);
+  assert.match(response.systemMessage, new RegExp(`^claude attach ${RELAY_SHORT}$`, "m"));
+  assert.match(response.systemMessage, /^\/clear$/m);
+  assert.equal(cli.detachedCalls.length, 0, "la sesión del propietario nunca se detiene");
+  assert.match(await readFile(join(data.root, ".Nilo", "HANDOFF.md"), "utf8"), /UNIT-RELEVO/, "el estado queda al día");
+});
 
-  // Si escribe antes de que venza, el vigilante no releva.
-  await recordPresence(data.root, OWNER, "sigo aquí");
-  const idle = await watchSession({ project: data.root, sessionId: OWNER,
-    deps: { cli, now: () => new Date(Date.now() + 9 * 60_000), sleep: async () => {} } });
-  assert.equal(idle.status, "idle");
-  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0);
+test("un mensaje retenido sin nadie que lleve el trabajo sale ya en un relevo, que lo recibe al arrancar; con un relevo vivo se guarda y no abre otro", async (t) => {
+  // Sin units abiertas no hay paso que seguir sin el propietario: sólo su mensaje justifica el relevo.
+  const data = await fixture("retenido", { unit: false }); t.after(data.cleanup);
+  await measure(data.root, OWNER, 35);
+  const cli = fakeCli();
+  const prompt = (text) => relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: OWNER, prompt: text, permission_mode: "default" } });
 
-  // Se fue sin hacer /clear: al vencer la presencia, el vigilante releva.
-  await recordPresence(data.root, OWNER, "me voy", { now: minutesAgo(30) });
-  await stop(data.root, OWNER, { cli, now: () => minutesAgo(25), spawnWatcher: () => 999_999_999 });
-  const slept = [];
-  const relayed = await watchSession({ project: data.root, sessionId: OWNER,
-    deps: { cli, sleep: async (ms) => { slept.push(ms); } } });
-  assert.equal(relayed.status, "evaluated");
-  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 1);
+  const first = await prompt("añade el endpoint de saldo");
+  assert.equal(first.decision, "block");
+  assert.match(first.reason, /Tu mensaje pasó a una sesión nueva llamada nilo-relevo-1/);
+  assert.match(first.reason, new RegExp(`^claude attach ${RELAY_SHORT}$`, "m"));
+  const launch = cli.calls.find((args) => args[0] === "--bg");
+  assert.match(launch.at(-1), /atiende el mensaje del propietario/);
+  const [relay] = (await readChain(data.root)).filter((entry) => entry.event === "relay");
+  assert.deepEqual(relay.held, ["añade el endpoint de saldo"]);
+  assert.deepEqual(await readHeld(data.root, OWNER), [], "el mensaje viajó: ya no está retenido");
+  const start = await relayHook({ project: data.root, deps: { cli },
+    input: { hook_event_name: "SessionStart", source: "startup", cwd: data.root, session_id: `${RELAY_SHORT}-0000-0000` } });
+  assert.match(start.hookSpecificOutput.additionalContext, /<mensaje-del-propietario>\nañade el endpoint de saldo\n<\/mensaje-del-propietario>/);
+
+  const second = await prompt("y el de movimientos");
+  assert.equal(second.decision, "block");
+  assert.match(second.reason, /está guardado\. El trabajo sigue en la sesión nilo-relevo-1/);
+  assert.match(second.reason, /^\/clear$/m);
+  assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 1, "con un relevo vivo no se abre otro");
+  assert.deepEqual((await readHeld(data.root, OWNER)).map((entry) => entry.text), ["y el de movimientos"]);
+});
+
+test("al 30 % sin relevo posible el chat dice por qué y pide /clear: autonomía apagada, sin paso ni mensaje, modo no reproducible o sin CLI", async (t) => {
+  const data = await fixture("sin-relevo"); t.after(data.cleanup);
+  await measure(data.root, OWNER, 40);
+  const asks = (response, why) => {
+    assert.match(response.systemMessage, /llegó al límite de memoria \(40 %\)/);
+    assert.match(response.systemMessage, why);
+    assert.match(response.systemMessage, /^\/clear$/m);
+  };
+  await configureAutonomy({ project: data.root, enabled: false });
+  asks(await stop(data.root, OWNER, { cli: fakeCli() }), /trabajo automático está apagado/);
+  await configureAutonomy({ project: data.root, enabled: true });
+  asks(await stop(data.root, OWNER, { cli: fakeCli() }, { permission_mode: "otro" }), /mismos permisos/);
+  asks(await stop(data.root, OWNER, { cli: fakeCli({ launch: { code: null, stdout: "", stderr: "spawn claude ENOENT" } }) }), /no pudo abrir otra sesión/);
+  const idle = await fixture("sin-paso", { unit: false }); t.after(idle.cleanup);
+  await measure(idle.root, OWNER, 40);
+  asks(await stop(idle.root, OWNER, { cli: fakeCli() }), /No queda trabajo que pueda seguir sin ti/);
 });
 
 test("un relevo no adoptado se detiene al relevarse; uno adoptado por el propietario, nunca", async (t) => {
@@ -151,7 +181,7 @@ test("un relevo no adoptado se detiene al relevarse; uno adoptado por el propiet
   const response = await stop(data.root, relaySession, { cli: second });
   assert.equal(second.calls.find((args) => args[0] === "--bg")[4], "nilo-relevo-2");
   assert.deepEqual(second.detachedCalls, [["stop", RELAY_SHORT]]);
-  assert.match(response.systemMessage, /relevo 1 relevado/);
+  assert.match(response.systemMessage, /nilo-relevo-1 llegó al límite de memoria \(32 %\) y se detuvo\. El trabajo sigue solo en una sesión nueva llamada nilo-relevo-2/);
   const chain = await readChain(data.root);
   assert.ok(chain.some((entry) => entry.event === "stopped" && entry.short_id === RELAY_SHORT));
 
@@ -175,7 +205,7 @@ test("no releva con trabajo en segundo plano, la autonomía desactivada, otro re
   assert.deepEqual(await stop(data.root, OWNER, { cli }, { background_tasks: [{ id: "bash-1" }] }), {});
   assert.deepEqual(await stop(data.root, OWNER, { cli }, { session_crons: [{ id: "cron-1" }] }), {});
   await configureAutonomy({ project: data.root, enabled: false });
-  assert.deepEqual(await stop(data.root, OWNER, { cli }), {});
+  assert.match((await stop(data.root, OWNER, { cli })).systemMessage, /apagado/, "sin autonomía no releva: pide /clear");
   await configureAutonomy({ project: data.root, enabled: true });
   assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 0);
 
@@ -208,13 +238,16 @@ test("sin `claude --bg` o con un modo que no se puede reproducir, no releva, lo 
   await measure(data.root, OWNER, 45);
   const cli = fakeCli({ launch: { code: 1, stdout: "", stderr: "error: unknown option '--bg'" } });
   const response = await stop(data.root, OWNER, { cli });
-  assert.match(response.systemMessage, /no pudo relevar.*unknown option/);
+  assert.match(response.systemMessage, /no pudo abrir otra sesión/, "al propietario, en palabras sencillas");
+  assert.doesNotMatch(response.systemMessage, /unknown option/);
   const blocker = (await nextAction({ project: data.root })).blockers.find((entry) => entry.code === "SESSION-RELAY-FAILED");
   assert.match(blocker.detail, /claude --bg no abrió la sesión/);
   assert.equal(blocker.command, "nilo relay:status");
 
   const unknown = await stop(data.root, OWNER, { cli: fakeCli() }, { permission_mode: "otro" });
-  assert.match(unknown.systemMessage, /modo de permisos otro no se puede reproducir/);
+  assert.match(unknown.systemMessage, /mismos permisos/);
+  assert.match((await nextAction({ project: data.root })).blockers.find((entry) => entry.code === "SESSION-RELAY-FAILED").detail,
+    /modo de permisos otro no se puede reproducir/, "el detalle técnico queda para relay:status");
   // Un relevo que sí sale deja atrás el fallo.
   await stop(data.root, OWNER, { cli: fakeCli() });
   assert.equal((await nextAction({ project: data.root })).blockers.some((entry) => entry.code === "SESSION-RELAY-FAILED"), false);
