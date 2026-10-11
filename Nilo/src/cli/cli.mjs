@@ -282,14 +282,16 @@ Uso:
     needed_before work|close. Solo el planner las escribe, con su autoridad de planificacion; quien trabaja
     una unit escala al planner (HUMAN-GATE-PLANNER-ONLY nombra su via). Una pregunta pendiente solo retiene
     lo que afecta: el resto del flujo sigue.
-  nilo human-gate:list [--initiative ID] [--project PATH]
-    Las preguntas pendientes del Human-Gate, por initiative, en lotes de hasta 4 con la forma exacta del
-    parametro questions de la herramienta de opcion multiple (AskUserQuestion), y el comando que registra
-    la respuesta. La recomendada va primera, marcada (Recomendada).
+  nilo human-gate:list [--initiative ID] [--provider claude|codex] [--project PATH]
+    Las preguntas pendientes del Human-Gate, por initiative, en lotes con la forma exacta de la herramienta de
+    opcion multiple del proveedor: AskUserQuestion (Claude Code, hasta 4) o request_user_input (Codex, hasta 3,
+    con id e isOther), y el comando que registra la respuesta. La recomendada va primera, marcada
+    (Recomendada). Sin --provider, el de NILO_PROVIDER, que fija la integracion; sin el, Claude Code.
   nilo human-gate:answer --initiative ID (--answers FILE | --question Q-NNN (--choice LABEL[,LABEL] | --other TEXT) [--note TEXT]) [--project PATH]
     Registra lo que respondio el propietario. FILE es el objeto answers que devuelve la herramienta (clave =
-    pregunta), o {"answers": {...}, "annotations": {...}}; una pregunta que no esta pendiente invalida el
-    fichero entero. Una respuesta que no es una opcion se guarda como texto propio.
+    pregunta en AskUserQuestion, id en request_user_input), o {"answers": {...}, "annotations": {...}}; una
+    pregunta que no esta pendiente invalida el fichero entero. Una respuesta que no es una opcion se guarda
+    como texto propio.
   nilo decision:record --id ID --role planner --agent-id ID --delegation-id UUID --decision TEXT [--project PATH]
     El planner delegado registra su decision sobre una escalacion: requisito ambiguo, alcance o conflicto de
     arquitectura. Su autoridad es la delegacion abierta del orchestrator sobre esa
@@ -1499,7 +1501,7 @@ export async function runCli(args) {
   }
 
   if (command === "human-gate:list") {
-    printJson(await listHumanGates({ project: options.project, initiative: options.initiativeId }));
+    printJson(await listHumanGates({ project: options.project, initiative: options.initiativeId, provider: options.provider }));
     return;
   }
 

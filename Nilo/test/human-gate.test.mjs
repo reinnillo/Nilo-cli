@@ -352,3 +352,54 @@ test("una pregunta de certificación retiene sólo la fase de auditoría", async
   await assert.rejects(addQuestions(data.root, INITIATIVE, [pagos({ header: "Otra", question: "¿Una clave que no es texto?", key: 7 })], PLANNER),
     /HUMAN-GATE-QUESTION-INVALID/);
 });
+
+/**
+ * Codex (P1, 12.0.0): request_user_input acepta hasta 3 preguntas con `id` e
+ * `isOther`, no tiene selección múltiple y responde por `id`. La forma sale del
+ * proveedor (`--provider` o `NILO_PROVIDER`), y la respuesta se reconoce por la suya.
+ */
+test("human-gate:list da los lotes en la forma de request_user_input para Codex, por --provider o por NILO_PROVIDER", async (t) => {
+  const data = await fixture("lotes-codex"); t.after(data.cleanup);
+  await addQuestions(data.root, INITIATIVE, seis(), PLANNER);
+  const saved = process.env.NILO_PROVIDER;
+  t.after(() => { if (saved === undefined) delete process.env.NILO_PROVIDER; else process.env.NILO_PROVIDER = saved; });
+  delete process.env.NILO_PROVIDER;
+  const claude = await listHumanGates({ project: data.root });
+  assert.equal(claude.tool, "AskUserQuestion");
+  for (const listed of [await listHumanGates({ project: data.root, provider: "codex" }),
+    (process.env.NILO_PROVIDER = "codex", await listHumanGates({ project: data.root }))]) {
+    assert.equal(listed.provider, "codex");
+    assert.equal(listed.tool, "request_user_input");
+    const [entry] = listed.initiatives;
+    assert.deepEqual(entry.batches.map((batch) => batch.questions.length), [3, 3], "lotes de 3");
+    assert.ok(entry.batches.every((batch) => batch.isBlocking === true));
+    const [first] = entry.batches[0].questions;
+    assert.deepEqual(Object.keys(first).sort(), ["header", "id", "isOther", "options", "question"]);
+    assert.equal(first.id, "Q-001");
+    assert.equal(first.isOther, true);
+    assert.deepEqual(first.options.map((option) => option.label), ["Opción B (Recomendada)", "Opción A"]);
+    const multi = entry.batches[1].questions[2];
+    assert.match(multi.question, /Puedes elegir más de una: escríbelas en «Otra»/, "sin selección múltiple, la pregunta lo dice");
+  }
+  await assert.rejects(listHumanGates({ project: data.root, provider: "gemini" }), /HUMAN-GATE-PROVIDER/);
+});
+
+test("human-gate:answer acepta la respuesta de Codex por id y la de Claude por texto", async (t) => {
+  const data = await fixture("respuestas-codex"); t.after(data.cleanup);
+  const questions = seis();
+  await addQuestions(data.root, INITIATIVE, questions, PLANNER);
+  await assert.rejects(answerHumanGate({ project: data.root, initiative: INITIATIVE, answers: { "Q-099": { answers: ["Opción A"] } } }),
+    /HUMAN-GATE-QUESTION-UNKNOWN: fixture no tiene pendiente Q-099/);
+  const result = await answerHumanGate({ project: data.root, initiative: INITIATIVE, answers: {
+    "Q-001": { answers: ["Opción B (Recomendada)"] }, "Q-003": { answers: ["Ninguna: lo decido la semana que viene"] },
+    "Q-006": { answers: ["Opción A, Opción B"] } } });
+  assert.deepEqual(result.answered, ["Q-001", "Q-003", "Q-006"]);
+  const gate = await readHumanGate(data.root, INITIATIVE);
+  const choice = (id) => gate.questions.find((question) => question.id === id).answer.choice;
+  assert.equal(choice("Q-001"), "Opción B");
+  assert.deepEqual(choice("Q-003"), { other: "Ninguna: lo decido la semana que viene" });
+  assert.deepEqual(choice("Q-006"), ["Opción A", "Opción B"]);
+  // Y la de Claude, por el texto de la pregunta, sigue igual.
+  await answerHumanGate({ project: data.root, initiative: INITIATIVE, answers: { [questions[1].question]: "Opción A" } });
+  assert.equal((await readHumanGate(data.root, INITIATIVE)).questions[1].answer.choice, "Opción A");
+});

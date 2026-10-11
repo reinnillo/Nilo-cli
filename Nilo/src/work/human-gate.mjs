@@ -26,6 +26,8 @@ import { describeFragments, technicalFragments } from "#core/plain-language";
  * La forma de cada pregunta es la que la herramienta acepta tal cual
  * (AskUserQuestion: `header` de hasta 12 caracteres, de 2 a 4 opciones con
  * etiqueta y descripción): una pregunta que no se puede hacer así no se escribe.
+ * Desde 12.0.0 los lotes salen también en la forma de request_user_input
+ * (Codex), y lo que el propietario lee va en palabras de todos los días.
  * Este módulo es el dueño único del gate: lo valida, lo numera, lo guarda junto
  * al árbol de la initiative y responde qué retiene. Quién puede añadir una
  * pregunta o responderla lo deciden los comandos que lo usan.
@@ -250,20 +252,51 @@ export async function answerQuestions(root, initiativeId, answers, { via } = {})
   });
 }
 
-/** Lo que la herramienta de opción múltiple acepta en cada llamada. */
-export const ASK_BATCH_SIZE = 4;
+/**
+ * La herramienta de opción múltiple de cada proveedor (P1, 12.0.0): cuántas
+ * preguntas acepta por llamada y en qué forma. Claude Code: AskUserQuestion,
+ * hasta 4, con selección múltiple, y responde por el texto de la pregunta.
+ * Codex: request_user_input, hasta 3, con `id` e `isOther`, sin selección
+ * múltiple, y responde por `id`.
+ */
+export const ASK_TOOLS = Object.freeze({
+  claude: { tool: "AskUserQuestion", batch: 4 },
+  codex: { tool: "request_user_input", batch: 3 },
+});
 /** La recomendada va primera y lo dice, como pide la herramienta. */
 export const RECOMMENDED_SUFFIX = " (Recomendada)";
+/** Codex no tiene selección múltiple: la pregunta lo dice, y varias opciones se escriben en «Otra». */
+export const CODEX_MULTI_NOTE = " (Puedes elegir más de una: escríbelas en «Otra».)";
 
-/** Una pregunta en la forma exacta de un elemento de `questions` de AskUserQuestion. */
-export function toolQuestion(question) {
+/**
+ * El proveedor que pregunta: `--provider` o, sin él, el que fijó la integración
+ * en el entorno de sus comandos (`NILO_PROVIDER`); sin ninguno, Claude Code.
+ */
+export function askProvider(provider, env = process.env) {
+  const chosen = provider ?? env.NILO_PROVIDER ?? "claude";
+  if (!ASK_TOOLS[chosen]) throw new Error(`HUMAN-GATE-PROVIDER: ${chosen} no es un proveedor con herramienta de opción múltiple (${Object.keys(ASK_TOOLS).join(", ")})`);
+  return chosen;
+}
+
+/** Una pregunta en la forma exacta de un elemento de `questions` de la herramienta del proveedor. */
+export function toolQuestion(question, provider = "claude") {
   const options = question.options.map((option) => ({ label: option.label, description: option.description }));
   const index = options.findIndex((option) => option.label === question.recommended);
   if (index >= 0) {
     const [recommended] = options.splice(index, 1);
     options.unshift({ ...recommended, label: `${recommended.label}${RECOMMENDED_SUFFIX}` });
   }
+  if (provider === "codex") {
+    return { id: question.id, header: question.header, question: `${question.question}${question.multi_select ? CODEX_MULTI_NOTE : ""}`,
+      isOther: true, options };
+  }
   return { question: question.question, header: question.header, options, multiSelect: question.multi_select };
+}
+
+/** Los lotes de una initiative, tal como los recibe la herramienta del proveedor. */
+function toolBatches(pending, provider) {
+  const batches = chunks(pending.map((question) => toolQuestion(question, provider)), ASK_TOOLS[provider].batch);
+  return provider === "codex" ? batches.map((questions) => ({ questions, isBlocking: true })) : batches;
 }
 
 const chunks = (values, size) => Array.from({ length: Math.ceil(values.length / size) }, (_, index) => values.slice(index * size, (index + 1) * size));
@@ -279,8 +312,9 @@ async function activeInitiatives(root) {
  * listos para la herramienta de opción múltiple, y el comando con el que se
  * registra lo que devuelva.
  */
-export async function listHumanGates({ project = ".", initiative } = {}) {
+export async function listHumanGates({ project = ".", initiative, provider } = {}) {
   const root = await resolveProject(project);
+  const asker = askProvider(provider);
   const ids = initiative === undefined ? await activeInitiatives(root) : [assertString(initiative, "initiative", { pattern: INITIATIVE_ID })];
   const initiatives = [];
   for (const id of ids) {
@@ -289,26 +323,46 @@ export async function listHumanGates({ project = ".", initiative } = {}) {
     initiatives.push({ initiative_id: id,
       questions: pending.map(({ id: questionId, kind, header, question, affects, needed_before: neededBefore, source }) => ({
         id: questionId, kind, header, question, affects, needed_before: neededBefore, source })),
-      batches: chunks(pending.map(toolQuestion), ASK_BATCH_SIZE),
+      batches: toolBatches(pending, asker),
       answer: `nilo human-gate:answer --initiative ${id} --answers FILE` });
   }
-  return { pending: initiatives.reduce((total, entry) => total + entry.questions.length, 0), initiatives };
+  return { pending: initiatives.reduce((total, entry) => total + entry.questions.length, 0), provider: asker, tool: ASK_TOOLS[asker].tool, initiatives };
 }
+
+const cleanLabel = (entry) => (entry.endsWith(RECOMMENDED_SUFFIX) ? entry.slice(0, -RECOMMENDED_SUFFIX.length) : entry).trim();
 
 /** La respuesta de la herramienta a una pregunta: una etiqueta, varias o texto propio ("Other"). */
 function choiceFromTool(question, value) {
   const raw = text(value);
   const labels = question.options.map((option) => option.label);
-  const clean = (entry) => (entry.endsWith(RECOMMENDED_SUFFIX) ? entry.slice(0, -RECOMMENDED_SUFFIX.length) : entry).trim();
   if (question.multi_select) {
-    const parts = raw.split(/,\s*/).map(clean);
+    const parts = raw.split(/,\s*/).map(cleanLabel);
     if (parts.length && parts.every((part) => labels.includes(part))) return { choice: parts };
   }
-  const single = clean(raw);
+  const single = cleanLabel(raw);
   if (labels.includes(single)) return { choice: single };
   if (!raw) throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} no tiene respuesta`);
   return { other: raw };
 }
+
+/**
+ * La respuesta de request_user_input (Codex) a una pregunta: la lista de lo que
+ * eligió o escribió. Etiquetas, una o varias (las varias llegan escritas en
+ * «Otra» en una pregunta de selección múltiple); si no, su texto propio.
+ */
+function choiceFromCodex(question, values) {
+  const entries = values.map((value) => text(value)).filter(Boolean);
+  if (!entries.length) throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} no tiene respuesta`);
+  if (entries.length === 1) return choiceFromTool(question, entries[0]);
+  const labels = question.options.map((option) => option.label);
+  const parts = entries.flatMap((entry) => entry.split(/,\s*/)).map(cleanLabel);
+  if (question.multi_select && parts.every((part) => labels.includes(part))) return { choice: [...new Set(parts)] };
+  return { other: entries.join("; ") };
+}
+
+/** ¿Es la respuesta de request_user_input? Sus claves son ids y cada valor trae `answers`. */
+const codexAnswers = (answers) => Object.values(answers).length > 0
+  && Object.values(answers).every((value) => value && typeof value === "object" && Array.isArray(value.answers));
 
 /**
  * `nilo human-gate:answer`: registra lo que respondió el propietario. Con
@@ -325,8 +379,21 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
     return { initiative_id: initiative, answered: [questionId], pending: pendingQuestions(gate).length };
   }
   if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error("HUMAN-GATE-ANSWER-REQUIRED: --answers es el objeto answers de la herramienta");
-  const pending = new Map(pendingQuestions(await readHumanGate(root, initiative)).map((question) => [question.question, question]));
+  const open = pendingQuestions(await readHumanGate(root, initiative));
+  // Codex responde por id (P1, 12.0.0); Claude Code, por el texto de la pregunta.
+  if (codexAnswers(answers)) {
+    const byId = new Map(open.map((question) => [question.id, question]));
+    const entries = Object.entries(answers).map(([id, value]) => {
+      const question = byId.get(id);
+      if (!question) throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiative} no tiene pendiente ${id}`);
+      return { question_id: question.id, ...choiceFromCodex(question, value.answers), note: null };
+    });
+    const gate = await answerQuestions(root, initiative, entries, { via: "ask" });
+    return { initiative_id: initiative, answered: entries.map((entry) => entry.question_id).sort(), pending: pendingQuestions(gate).length };
+  }
+  const pending = new Map(open.map((question) => [question.question, question]));
   const entries = Object.entries(answers).map(([asked, value]) => {
+
     const question = pending.get(asked);
     if (!question) throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiative} no tiene pendiente "${asked}"`);
     return { question_id: question.id, ...choiceFromTool(question, value), note: annotations?.[asked]?.notes ?? null };
