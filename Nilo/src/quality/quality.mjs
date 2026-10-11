@@ -360,20 +360,19 @@ async function blockRegression(root, initiativeId, item) {
   return { initiative_id: initiativeId, block: block.path, units, developing, closes_block: developing.length === 0 };
 }
 
-export async function buildQualityPlan({ project = ".", diffProject = null, id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
+export async function buildQualityPlan({ project = ".", id, base, head = "HEAD", behavior = id, environment = "unspecified", fixture = "default" }) {
+  // El plan mide el diff del proyecto (L4, 11.0.0): una unit sólo escribe en su
+  // repo, así que no hay candidato que medir en otro.
   const root = await resolveProject(project);
-  // El repositorio de gobierno conserva estado y autoridad; el de diff es una
-  // entrada explícita y no se deduce del write_set.
-  const diffRoot = diffProject ? await resolveProject(diffProject) : root;
   const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
   if (!base) throw new QualityPlanError("QUALITY-PLAN-BASE-REQUIRED", "quality:plan requiere --base");
   let changes;
-  try { changes = changedPaths(diffRoot, base, head); }
-  catch (error) { throw new QualityPlanError("QUALITY-DIFF-PROJECT-INVALID", `QUALITY-DIFF-PROJECT-INVALID: ${diffRoot}: ${error.message}`); }
+  try { changes = changedPaths(root, base, head); }
+  catch (error) { throw new QualityPlanError("QUALITY-DIFF-INVALID", `QUALITY-DIFF-INVALID: ${root}: ${error.message}`); }
   if (!changes.length) {
     // El developer puede entregar con el árbol sin commitear (`code:run` lo
     // acepta), pero el plan mide `base..head`: sin commit no hay diff que medir.
-    const uncommitted = head === "HEAD" ? workingTreePaths(diffRoot).filter((path) => !path.startsWith(".Nilo/")) : [];
+    const uncommitted = head === "HEAD" ? workingTreePaths(root).filter((path) => !path.startsWith(".Nilo/")) : [];
     if (uncommitted.length) {
       const shown = uncommitted.slice(0, 5).join(", ") + (uncommitted.length > 5 ? `, … (+${uncommitted.length - 5})` : "");
       throw new QualityPlanError("QUALITY-CANDIDATE-UNCOMMITTED", `No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
@@ -381,7 +380,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
     }
     throw new QualityPlanError("QUALITY-NO-DIFF", `No hay diff entre ${base} y ${head}`);
   }
-  const workspaceGraph = await buildWorkspaceGraph(diffRoot);
+  const workspaceGraph = await buildWorkspaceGraph(root);
   const classified = changes.map((change) => {
     const workspace = packageForPath(workspaceGraph, change.path);
     return { ...change, ...pathRisk(change), surfaces: surfacesFor(change.path), package: workspace?.path ?? ".", workspace: workspace?.name ?? "." };
@@ -393,7 +392,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   const affectedWorkspaces = affectedWorkspaceNames(workspaceGraph, changes.map((change) => change.path));
   const affectedPackages = [...new Set(classified.map((change) => change.package))].sort();
   const { definitions, excluded: excludedGlobalHealth } = validationDefinitions(config, effectiveRisk);
-  const candidateHead = candidate(diffRoot, head);
+  const candidateHead = candidate(root, head);
   const environmentAllowlist = [...new Set(config.quality?.evidence?.environment_allowlist ?? [])].sort();
   const environmentFingerprint = Object.fromEntries(environmentAllowlist.map((name) => [name, process.env[name] === undefined ? null : sha256(process.env[name])]));
   const selected = definitions.map((definition) => {
@@ -407,7 +406,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
       || scopeParts.some((prefix) => prefix === "." || change.path.startsWith(`${prefix}/`)));
     const files = relevant.length ? relevant : classified;
     const fingerprint = files.map((change) => ({ path: change.path, status: change.status,
-      blob: change.status.startsWith("D") ? "deleted" : git(diffRoot, ["rev-parse", `${candidateHead.commit_sha}:${change.path}`], { optional: true }) ?? "missing" }));
+      blob: change.status.startsWith("D") ? "deleted" : git(root, ["rev-parse", `${candidateHead.commit_sha}:${change.path}`], { optional: true }) ?? "missing" }));
     const dependencyState = {
       packages: workspaceGraph.packages.filter((entry) => dependencyNames.includes(entry.name)).map((entry) => ({ name: entry.name, manifest_sha256: entry.manifest_sha256 })),
       lockfiles: workspaceGraph.lockfiles,
@@ -445,7 +444,7 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   for (const validation of selected) {
     const at = { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd };
     const resolveCwd = async (command) => {
-      try { return await resolveOperationCwd(diffRoot, workspaceGraph, { ...at, command }); }
+      try { return await resolveOperationCwd(root, workspaceGraph, { ...at, command }); }
       catch (error) {
         if (error instanceof OperationCwdError) throw new QualityPlanError(error.code, error.message);
         throw error;
@@ -482,13 +481,13 @@ export async function buildQualityPlan({ project = ".", diffProject = null, id, 
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
   const missingCategories = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
-  const generatedAt = git(diffRoot, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
+  const generatedAt = git(root, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
     validation_scope: "candidate-diff-and-direct-acceptance-only", acceptance: item.acceptance,
     global_health: { command: "nilo validate", candidate_effect: "none", excluded_validations: excludedGlobalHealth },
-    base_sha: candidate(diffRoot, base).commit_sha, head: candidateHead,
-    diff_project: { root: diffRoot, governance_root: root, base_sha: candidate(diffRoot, base).commit_sha, head: candidateHead }, risk: effectiveRisk,
+    base_sha: candidate(root, base).commit_sha, head: candidateHead,
+    risk: effectiveRisk,
     declared_risk: item.risk, derived_risk: derivedRisk, effective_risk: effectiveRisk,
     changed_files: classified.map(({ status, path }) => ({ status, path })),
     affected_packages: affectedPackages, affected_workspaces: affectedWorkspaces, workspace_graph: workspaceGraph,

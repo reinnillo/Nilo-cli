@@ -7,7 +7,7 @@ import { recordTelemetry, runtimeTiming } from "#runtime/telemetry";
 import { readHistory } from "#work/history-store";
 import { unitDirectory } from "#work/unit-ref";
 import { reusableEvidence, validationEvidenceIdentity } from "#quality/quality";
-import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
+import { assertPlanHead } from "#quality/plan-identity";
 import { readHarnessConfig } from "#install/install";
 import { clearCoverageReceipt, COVERAGE_UNPROVEN, verifyCoverage } from "#quality/quality-coverage";
 import { gitBinding, bindingMatches, unitScopePaths, selectExecutionRunner, qualityExecutionContext, runQualityOperation, spawnQualityService } from "#execution/execution";
@@ -175,8 +175,8 @@ const SAME_EXECUTION_KEYS = Object.freeze(["requested_executable", "executable",
  * commit y sin nada sin commitear en la superficie de la unit. Una validación
  * con cobertura o servicio no se reutiliza: su prueba es otra cosa que el exit code.
  */
-function isAcceptanceExecution(acceptance, operation, validation, plan, diffRoot, root) {
-  if (!acceptance || validation.coverage || validation.service || diffRoot !== root) return false;
+function isAcceptanceExecution(acceptance, operation, validation, plan) {
+  if (!acceptance || validation.coverage || validation.service) return false;
   if (acceptance.result?.exit_code !== 0) return false;
   const bound = acceptance.candidate;
   if (bound.commit_sha !== plan.head.commit_sha || bound.tree_sha !== plan.head.tree_sha || (bound.working_tree_entries ?? []).length) return false;
@@ -191,11 +191,10 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
   const plan = await readJson(underRoot(root, planPath));
   if (plan.schema_version !== "2.0.0") throw new Error("quality:run requiere Quality Plan V2");
   assertPlanHead(plan, root);
-  const diffRoot = planDiffRoot(plan, root);
   // La corrida se vincula a la superficie de la unit. Un fichero ajeno escrito
   // mientras corre la suite -un log, la salida de otra herramienta- no dice
   // nada sobre este candidato y marcaba el informe entero como no aislado.
-  const observedBinding = gitBinding(diffRoot);
+  const observedBinding = gitBinding(root);
   if (typeof runId !== "string" || !runId.trim()) throw new Error("quality:run requiere --run-id");
   if (role !== "auditor" && additionalJustifications.length) throw new Error("Sólo Auditor puede solicitar validaciones adicionales");
   const selected = expandSelection(plan, additionalJustifications);
@@ -269,7 +268,7 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
             const previous = await readJson(evidencePath);
             if (reusableEvidence(previous, identity.sha256, { role })) { result = previous; reused = true; }
           }
-          if (!result && isAcceptanceExecution(acceptance, operation, validation, plan, diffRoot, root)) {
+          if (!result && isAcceptanceExecution(acceptance, operation, validation, plan)) {
             // La aceptación que el auditor acaba de ejecutar es esta validación:
             // repetirla gastaría la suite otra vez para obtener la misma evidencia.
             const outcome = acceptance.result;
@@ -350,8 +349,8 @@ export async function executeQualityPlan({ project = ".", qualityPlan, role = "d
     } catch (error) { stopError = error; }
     if (stopError) throw stopError;
   }
-  const bindingUnchanged = bindingMatches(diffRoot, observedBinding);
-  const report = { schema_version: "1.4.0", candidate: plan.head, diff_project: plan.diff_project ?? null, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
+  const bindingUnchanged = bindingMatches(root, observedBinding);
+  const report = { schema_version: "1.4.0", candidate: plan.head, execution_binding: observedBinding, binding_unchanged: bindingUnchanged,
     agent_id: owner, ok: bindingUnchanged && results.length === selected.length && results.every((entry) => new Set(["PASS", "CACHED"]).has(entry.result_status)), work_item_id: plan.work_item_id, run_id: runId, role,
     quality_plan: planPath, quality_plan_sha256: sha256(await readFile(underRoot(root, planPath))), dag, results,
     // El auditor tiene que poder distinguir un PASS aislado de uno que no lo

@@ -18,7 +18,7 @@ import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { assertDockerIsolation, executionLane, projectIsolation } from "#execution/isolation";
 import { readHarnessConfig } from "#install/install";
-import { assertPlanHead, planDiffRoot } from "#quality/plan-identity";
+import { assertPlanHead } from "#quality/plan-identity";
 import { parseCommand } from "#execution/command-line";
 
 export { parseCommand };
@@ -1173,33 +1173,32 @@ function validationsInPlan(plan) {
   return [...new Map(values.map((entry) => [entry.id, entry])).values()];
 }
 
-/** Las operaciones de las validaciones de un Quality Plan, ligadas al candidato del repo de diff. */
+/** Las operaciones de las validaciones de un Quality Plan, ligadas al candidato del proyecto. */
 async function qualityOperations(root, plan, planPath) {
   assertPlanHead(plan, root);
-  const diffRoot = planDiffRoot(plan, root);
   const operations = [];
-  const workspaceGraph = await buildWorkspaceGraph(diffRoot);
+  const workspaceGraph = await buildWorkspaceGraph(root);
   for (const validation of validationsInPlan(plan)) {
     const at = { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd };
-    const cwdFor = (command, resolved) => plannedCwd(diffRoot, workspaceGraph, { ...at, command, resolved });
-    operations.push(await operationFromCommand(diffRoot, `validation:${validation.id}`, validation.command, {
+    const cwdFor = (command, resolved) => plannedCwd(root, workspaceGraph, { ...at, command, resolved });
+    operations.push(await operationFromCommand(root, `validation:${validation.id}`, validation.command, {
       cwd: await cwdFor(validation.command, validation.resolved_cwd), network_policy: validation.network_policy ?? "deny",
       network_allowlist: validation.network_allowlist ?? [], environment_allowlist: validation.environment_allowlist ?? [],
     }));
     if (validation.service) {
       const service = validation.service;
       if (!operations.some((entry) => entry.id === `service:${service.id}:start`)) {
-        operations.push(await operationFromCommand(diffRoot, `service:${service.id}:start`, service.start_command, {
+        operations.push(await operationFromCommand(root, `service:${service.id}:start`, service.start_command, {
           cwd: await cwdFor(service.start_command, validation.service_resolved_cwd?.start), network_policy: service.network_policy ?? "loopback" }));
       }
       if (service.stop_command && !operations.some((entry) => entry.id === `service:${service.id}:stop`)) {
-        operations.push(await operationFromCommand(diffRoot, `service:${service.id}:stop`, service.stop_command, {
+        operations.push(await operationFromCommand(root, `service:${service.id}:stop`, service.stop_command, {
           cwd: await cwdFor(service.stop_command, validation.service_resolved_cwd?.stop), network_policy: service.network_policy ?? "loopback" }));
       }
     }
   }
   return { work_item_id: plan.work_item_id, quality_plan: relative(root, planPath).replaceAll("\\", "/"),
-    candidate: bindingFor(diffRoot), diff_project: plan.diff_project ?? null, operations };
+    candidate: bindingFor(root), operations };
 }
 
 /**
@@ -1214,13 +1213,12 @@ export async function qualityExecutionContext({ project = ".", qualityPlan, runn
   const plan = JSON.parse((await readFile(planPath)).toString("utf8"));
   await requireExecutionClaim(root, plan.work_item_id, { claimId, owner });
   const execution = await qualityOperations(root, plan, planPath);
-  const diffRoot = execution.diff_project?.root ?? root;
   const modes = [];
   for (const operation of execution.operations) {
-    modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: diffRoot, workItemId: execution.work_item_id,
+    modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: root, workItemId: execution.work_item_id,
       claimId, owner, operation, runner })).mode);
   }
-  return { root: diffRoot, governanceRoot: root, execution, authorization_modes: [...new Set(modes)].sort(),
+  return { root, governanceRoot: root, execution, authorization_modes: [...new Set(modes)].sort(),
     operations: new Map(execution.operations.map((entry) => [entry.id, entry])) };
 }
 

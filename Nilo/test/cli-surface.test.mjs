@@ -24,6 +24,7 @@ const NOT_IN_USAGE = Object.freeze({
   "--human-gate": "retirado en 8.0.0: el parser lo rechaza y nombra human-gate:add",
   "--without-runner": "retirado en 8.0.0: el parser lo rechaza y nombra el carril de host del contrato de la unit",
   "--block-audit": "retirado en 9.0.0: el parser lo rechaza, todo bloque se audita entero",
+  "--diff-project": "retirado en 11.0.0: el parser lo rechaza, el Quality Plan mide el diff del proyecto",
   "--session": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
@@ -89,6 +90,16 @@ test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su
     assert.match(result.stderr, new RegExp(`${command} se retiró en 9\.0\.0: .*`), command);
     assert.match(result.stderr, use, command);
   }
+});
+
+// L4 (11.0.0): una unit sólo escribe en su repo, así que no hay candidato que medir en otro.
+test("quality:plan --diff-project se retiró en 11.0.0 y remite a request:send", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(help, /--diff-project/);
+  const result = spawnSync(process.execPath, [cli, "quality:plan", "--id", "X/U-001", "--base", "HEAD", "--diff-project", "../otro"], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /--diff-project se retiró en 11\.0\.0: .*diff del proyecto.*nilo request:send --to SERVICIO/);
 });
 
 // E3 (9.0.0): una categoría sin validación no detiene nada, así que no hay

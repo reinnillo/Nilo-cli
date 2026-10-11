@@ -144,46 +144,27 @@ test("Quality Plan V2 es determinista para el mismo candidato", async (t) => {
   assert.equal(first.schema_version, "2.0.0");
 });
 
-test("quality:run autoriza en gobierno y ejecuta el diff de un repositorio hermano", async (t) => {
-  const data = await fixture("quality-sibling-governance", [{ id: "unit", category: "unit", scope: ".", command: PASS }]);
+// L4 (11.0.0): no hay candidato en otro repo; el plan, su contexto y su informe son del proyecto.
+test("quality:run ejecuta en el proyecto y su informe no lleva diff_project", async (t) => {
+  const data = await candidateFixture("quality-project-root", { validations: [{ id: "unit", category: "unit", scope: ".", command: PASS }] });
   t.after(data.cleanup);
-  const service = join(dirname(data.root), "service");
-  await mkdir(service);
-  git(service, ["init", "--initial-branch=main"]);
-  git(service, ["config", "user.email", "harness@example.invalid"]);
-  git(service, ["config", "user.name", "Harness Test"]);
-  await writeFile(join(service, "service.mjs"), "export const value = 0;\n");
-  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "base"]);
-  const serviceBase = git(service, ["rev-parse", "HEAD"]);
-  await writeFile(join(service, "service.mjs"), "export const value = 1;\n");
-  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "candidate"]);
-  const knowledgePath = join(data.root, ".Nilo", "knowledge", "config.json");
-  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
-  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
-  await writeFile(knowledgePath, `${JSON.stringify(knowledge, null, 2)}\n`);
-  await addAuthorizedWorkItem({ project: data.root, id: "WORK-001", goal: "Cambiar el servicio hermano", risk: "low",
-    readSet: ["../service/**"], writeSet: ["../service/**"], acceptance: ["El servicio queda validado"], tests: [PASS] });
-  const claim = await claimWorkItem({ project: data.root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  const { plan, path } = await buildQualityPlan({ project: data.root, diffProject: service, id: "WORK-001", base: serviceBase });
+  const { plan, path } = await buildQualityPlan({ project: data.root, id: "WORK-001", base: data.base });
+  assert.equal(Object.hasOwn(plan, "diff_project"), false);
   const planPath = relative(data.root, path).replaceAll("\\", "/");
-  const runnerRoots = [];
-  const baseRunner = trustedFixtureRunner();
-  const runnerGovernanceRoots = [];
-  const runner = { ...baseRunner, run: async (operation, executionRoot, governanceRoot) => {
-    runnerRoots.push(executionRoot);
-    runnerGovernanceRoots.push(governanceRoot);
-    return baseRunner.run(operation, executionRoot, governanceRoot);
+  const roots = [];
+  const base = trustedFixtureRunner();
+  const runner = { ...base, run: async (operation, executionRoot, governanceRoot) => {
+    roots.push([executionRoot, governanceRoot]);
+    return base.run(operation, executionRoot, governanceRoot);
   } };
-
-  const context = await qualityExecutionContext({ project: data.root, qualityPlan: planPath, runner,
-    claimId: claim.claim_id, owner: claim.owner });
-  assert.equal(context.root, service);
-  const run = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "sibling-run",
-    executionRunner: runner, claimId: claim.claim_id, owner: claim.owner });
-  assert.equal(plan.diff_project.governance_root, data.root);
+  const context = await qualityExecutionContext({ project: data.root, qualityPlan: planPath, runner, claimId: data.claim.claim_id, owner: data.claim.owner });
+  assert.deepEqual([context.root, context.governanceRoot], [data.root, data.root]);
+  assert.equal(Object.hasOwn(context.execution, "diff_project"), false);
+  const run = await executeQualityPlan({ project: data.root, qualityPlan: planPath, role: "developer", runId: "project-run",
+    executionRunner: runner, claimId: data.claim.claim_id, owner: data.claim.owner });
   assert.equal(run.ok, true);
-  assert.deepEqual(runnerRoots, [service]);
-  assert.deepEqual(runnerGovernanceRoots, [data.root]);
+  assert.equal(Object.hasOwn(run, "diff_project"), false);
+  assert.deepEqual(roots, [[data.root, data.root]]);
 });
 
 test("Quality registra fallo cerrado cuando el runner se cae", async (t) => {

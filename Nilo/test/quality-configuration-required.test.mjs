@@ -124,61 +124,17 @@ test("quality:plan explica que el candidato está sin commitear en vez de decir 
   assert.ok(plan.impact_map.some((entry) => entry.path === "src/feature.mjs"));
 });
 
-test("quality:plan liga el diff de un repositorio hermano sin inferirlo", async (t) => {
-  const { parent, root, base } = await fixture([
-    { id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' },
-  ]);
+test("quality:plan mide el diff del proyecto y ya no escribe diff_project (L4, 11.0.0)", async (t) => {
+  const { parent, root, base } = await fixture([{ id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' }]);
   t.after(() => rm(parent, { recursive: true, force: true }));
-  const service = join(parent, "service");
-  await mkdir(service); git(service, ["init", "--initial-branch=main"]);
-  git(service, ["config", "user.email", "harness@example.invalid"]); git(service, ["config", "user.name", "Harness Test"]);
-  await writeFile(join(service, "service.mjs"), "export const value = 0;\n");
-  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "base"]);
-  const serviceBase = git(service, ["rev-parse", "HEAD"]);
-  await writeFile(join(service, "service.mjs"), "export const value = 1;\n");
-  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "feature"]);
-  const knowledgePath = join(root, ".Nilo", "knowledge", "config.json");
-  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
-  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
-  await writeFile(knowledgePath, `${JSON.stringify(knowledge, null, 2)}\n`);
-  await addAuthorizedWorkItem({ project: root, id: "WORK-001", goal: "Cambiar el servicio hermano", risk: "low",
-    readSet: ["../service/**"], writeSet: ["../service/**"], acceptance: ["Existe"], tests: ['node -e "process.exit(0)"'] });
-
-  await assert.rejects(buildQualityPlan({ project: root, id: "WORK-001", base }), /No hay diff/);
-  const { plan } = await buildQualityPlan({ project: root, diffProject: service, id: "WORK-001", base: serviceBase });
-  assert.equal(plan.diff_project.root, service);
-  assert.equal(plan.diff_project.governance_root, root);
-  assert.deepEqual(plan.changed_files, [{ status: "M", path: "service.mjs" }]);
-  await assert.rejects(buildQualityPlan({ project: root, diffProject: parent, id: "WORK-001", base: serviceBase }), /QUALITY-DIFF-PROJECT-INVALID/);
-});
-
-test("la CLI entrega --diff-project al planificador de un repositorio hermano", async (t) => {
-  const { parent, root } = await fixture([
-    { id: "unit-1", category: "unit", scope: ".", command: 'node -e "process.exit(0)"' },
-  ]);
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  const service = join(parent, "service");
-  await mkdir(service); git(service, ["init", "--initial-branch=main"]);
-  git(service, ["config", "user.email", "harness@example.invalid"]); git(service, ["config", "user.name", "Harness Test"]);
-  await writeFile(join(service, "service.mjs"), "export const value = 0;\n");
-  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "base"]);
-  const serviceBase = git(service, ["rev-parse", "HEAD"]);
-  await writeFile(join(service, "service.mjs"), "export const value = 1;\n");
-  git(service, ["add", "service.mjs"]); git(service, ["commit", "-m", "feature"]);
-  const knowledgePath = join(root, ".Nilo", "knowledge", "config.json");
-  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
-  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
-  await writeFile(knowledgePath, `${JSON.stringify(knowledge, null, 2)}\n`);
-  await addAuthorizedWorkItem({ project: root, id: "WORK-CLI", goal: "Cambiar el servicio hermano", risk: "low",
-    readSet: ["../service/**"], writeSet: ["../service/**"], acceptance: ["Existe"], tests: ['node -e "process.exit(0)"'] });
-
-  const binary = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-  const result = spawnSync(process.execPath, [binary, "quality:plan", "--project", root, "--id", "WORK-CLI",
-    "--base", serviceBase, "--diff-project", service], { cwd: root, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.plan.diff_project.root, service);
-  assert.deepEqual(output.plan.changed_files, [{ status: "M", path: "service.mjs" }]);
+  await addAuthorizedWorkItem({ project: root, id: "WORK-001", goal: "Añadir una función", risk: "low",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Existe"], tests: ['node -e "process.exit(0)"'] });
+  await commit(root, { "src/feature.mjs": "export const value = 1;\n" }, "feature");
+  const { plan } = await buildQualityPlan({ project: root, id: "WORK-001", base });
+  assert.equal(Object.hasOwn(plan, "diff_project"), false);
+  assert.equal(plan.base_sha, base);
+  assert.deepEqual(plan.changed_files.map((entry) => entry.path).filter((path) => path.startsWith("src/")), ["src/feature.mjs"]);
+  await assert.rejects(buildQualityPlan({ project: root, id: "WORK-001", base: "no-es-un-commit" }), /QUALITY-DIFF-INVALID: /);
 });
 
 const PASS = 'node -e "process.exit(0)"';

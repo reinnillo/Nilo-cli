@@ -304,7 +304,7 @@ Uso:
     Con el run de código de la unit abierto, un resultado que el run contradice se rechaza sin escribir
     con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:block:audit o code:run:debug.
   nilo history --id ID [--project PATH]
-  nilo quality:plan --id ID --base SHA [--head SHA] [--diff-project PATH] [--behavior ID] [--environment ID] [--fixture ID]
+  nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
   nilo quality:run --quality-plan PATH --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
     Las validaciones corren sin aprobación, por el carril de la unit (el host, o el runner Docker con
     execution.isolation: docker), con --claim-id/--owner del claim vivo.
@@ -651,6 +651,9 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:place": `${WORK_UPDATE}; FILE trae {"placement": {"initiative": "SLUG", "phase": "P-000", "block": "B-000"}}, con la forma de work:add --from`,
   "work:plan:status": "el estado de una unit no lo escribe la planificación: lo mueven su run (nilo code:run:*), sus claims (nilo claim, nilo release) "
     + "y su historia (nilo history:record), y el de una fase, un bloque o una initiative se deriva del de sus units",
+}, "11.0.0": {
+  "--diff-project": "una unit sólo escribe en su repo, así que no hay candidato que medir en otro: el Quality Plan mide el diff del proyecto, "
+    + "y lo que se construye en otro servicio se le pide con nilo request:send --to SERVICIO --from FILE (guía ecosystem-requests)",
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -795,7 +798,7 @@ function parseArgs(args) {
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--base") options.base = args[++index];
     else if (arg === "--head") options.head = args[++index];
-    else if (arg === "--diff-project") options.diffProject = args[++index];
+    else if (arg === "--diff-project") throw retired("--diff-project");
     else if (arg === "--behavior") options.behavior = args[++index];
     else if (arg === "--environment") options.environment = args[++index];
     else if (arg === "--fixture") options.fixture = args[++index];
