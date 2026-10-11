@@ -501,3 +501,62 @@ test("Stop hace seguir a la sesión con el paso de next mientras haya progreso, 
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   assert.equal(settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, "40");
 });
+
+/**
+ * El relevo de Codex (X3, 12.0.0): `codex exec --json` desacoplado, con un
+ * sandbox que nunca supera los permisos de la sesión relevada, el id leído de
+ * `thread.started`, vivo mientras viva su proceso y retomable con `codex resume`.
+ * `codex` se sustituye siempre (`NILO_CODEX_BIN`): un script que anota sus
+ * argumentos, anuncia su sesión y se queda vivo.
+ */
+test("un relevo de Codex abre codex exec con permisos que nunca suben, lee su id, da codex resume y se detiene al volver el propietario", async (t) => {
+  const data = await fixture("codex"); t.after(data.cleanup);
+  const log = join(data.parent, "codex-calls.jsonl");
+  const fake = join(data.parent, "codex-falso.mjs");
+  await writeFile(fake, [
+    'import { appendFileSync, existsSync, readFileSync } from "node:fs";',
+    `const log = ${JSON.stringify(log)};`,
+    'const n = existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter(Boolean).length : 0;',
+    'appendFileSync(log, JSON.stringify(process.argv.slice(2)) + "\\n");',
+    'process.stdout.write(JSON.stringify({ type: "thread.started", thread_id: `c0de000${n}-1111-2222-3333-444455556666` }) + "\\n");',
+    "setInterval(() => {}, 1000);",
+  ].join("\n"), "utf8");
+  const saved = process.env.NILO_CODEX_BIN;
+  process.env.NILO_CODEX_BIN = fake;
+  t.after(() => { if (saved === undefined) delete process.env.NILO_CODEX_BIN; else process.env.NILO_CODEX_BIN = saved; });
+  await measure(data.root, OWNER, 40);
+  const codexStop = (mode, session = OWNER) => relayHook({ project: data.root, host: "codex",
+    input: { hook_event_name: "Stop", cwd: data.root, session_id: session, permission_mode: mode, background_tasks: [] } });
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+  const sandbox = { default: ["-s", "workspace-write"], acceptEdits: ["-s", "workspace-write"], dontAsk: ["-s", "workspace-write"],
+    plan: ["-s", "read-only"], bypassPermissions: ["--dangerously-bypass-approvals-and-sandbox"] };
+  for (const [mode, flags] of Object.entries(sandbox)) {
+    const response = await codexStop(mode);
+    const call = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line)).at(-1);
+    assert.deepEqual(call.slice(0, 4), ["exec", "--json", "-C", data.root]);
+    assert.deepEqual(call.slice(4, 4 + flags.length), flags, `${mode} → ${flags.join(" ")}: nunca más alto`);
+    assert.ok(call.at(-1).startsWith(RELAY_MARKER));
+    const relay = (await readChain(data.root)).filter((entry) => entry.event === "relay").at(-1);
+    assert.equal(relay.host, "codex");
+    assert.match(relay.session_id, /^c0de000\d-1111/);
+    assert.equal(relay.short_id, relay.session_id.slice(0, 8));
+    assert.ok(alive(relay.pid), "el relevo sigue vivo en su proceso");
+    assert.match(response.systemMessage, new RegExp(`^codex resume ${relay.session_id}$`, "m"));
+    assert.match(response.systemMessage, /^\/new$/m, "en Codex, una conversación nueva es /new");
+    assert.equal((await relayStatus({ project: data.root })).live.attach, `codex resume ${relay.session_id}`);
+    assert.equal((await stopRelay({ project: data.root })).status, "stopped");
+    for (let waited = 0; alive(relay.pid) && waited < 5_000; waited += 100) await new Promise((resolve) => { setTimeout(resolve, 100); });
+    assert.equal(alive(relay.pid), false, "detenerlo termina su proceso");
+  }
+  assert.match((await codexStop("auto")).systemMessage, /mismos permisos/, "un modo sin traducción no se reproduce");
+
+  // El propietario vuelve con una conversación nueva: el relevo de Codex se detiene.
+  await codexStop("default");
+  const relay = (await readChain(data.root)).filter((entry) => entry.event === "relay").at(-1);
+  const start = await relayHook({ project: data.root, host: "codex",
+    input: { hook_event_name: "SessionStart", source: "startup", cwd: data.root, session_id: "77777777-aaaa-bbbb-cccc-000000000007" } });
+  assert.match(start.hookSpecificOutput.additionalContext, new RegExp(`Retomas aquí: el relevo ${relay.name} \\(${relay.short_id}\\) se detuvo`));
+  for (let waited = 0; alive(relay.pid) && waited < 5_000; waited += 100) await new Promise((resolve) => { setTimeout(resolve, 100); });
+  assert.equal(alive(relay.pid), false);
+});

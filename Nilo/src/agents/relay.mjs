@@ -86,13 +86,6 @@ export function executableStep(payload) {
 /** Trabajo en vuelo que despertará a la sesión: no se releva ni se la empuja. */
 const pendingWork = (input) => (input.background_tasks?.length ?? 0) + (input.session_crons?.length ?? 0) > 0;
 
-/** El modelo de la sesión nueva: el de la statusline, con `[1m]` si la ventana es de 1M. */
-function relayModel(measure) {
-  const model = measure?.model;
-  if (!model) return null;
-  return measure.window >= 1_000_000 && !/\[1m\]$/i.test(model) ? `${model}[1m]` : model;
-}
-
 async function regenerateHandoff(root) {
   try {
     await generateCurrent(root);
@@ -130,7 +123,7 @@ export async function relaySession({ root, input, payload, deps, chain, presence
   const own = relayEntryFor(chain, sessionId);
   const n = chain.filter((entry) => entry.event === "relay").length + 1;
   const name = `nilo-relevo-${n}`;
-  const model = relayModel(gate.measured);
+  const model = host.modelFor(gate.measured);
   const launched = await host.launch({ cwd: root, name, mode, model,
     prompt: `${RELAY_MARKER} Relevo ${n} de Nilo: sigue el trabajo${held.length ? " y atiende el mensaje del propietario" : ""}; `
       + "el estado autoritativo llega en el contexto." });
@@ -140,7 +133,8 @@ export async function relaySession({ root, input, payload, deps, chain, presence
   // Lo que hizo la sesión relevada desde que empezó: desde su lanzamiento si era
   // un relevo, o desde el último mensaje del propietario en ella.
   const work = await workSince(root, own?.snapshot ?? (await readPresence(root))[sessionId]?.snapshot ?? null);
-  const entry = await appendChain(root, { event: "relay", host: host.host, n, name, short_id: launched.short, ...(launched.pid ? { pid: launched.pid } : {}),
+  const entry = await appendChain(root, { event: "relay", host: host.host, n, name, short_id: launched.short,
+    ...(launched.id ? { session_id: launched.id } : {}), ...(launched.pid ? { pid: launched.pid } : {}),
     from_session: sessionId, from_short: shortId(sessionId), mode, model,
     measure: { used_pct: gate.verdict.used_pct ?? null, window: gate.verdict.window ?? null, source: gate.verdict.source ?? null },
     step: payload.next?.do ?? null, handoff, ...(held.length ? { held: held.map((prompt) => prompt.text) } : {}),

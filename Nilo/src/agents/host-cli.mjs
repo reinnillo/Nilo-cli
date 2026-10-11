@@ -1,4 +1,8 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, openSync, closeSync } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
+import { delimiter, extname, join } from "node:path";
+import { harnessPaths } from "#core/paths";
 
 /**
  * Adaptador del CLI del proveedor para abrir, encontrar, detener y nombrar
@@ -16,17 +20,46 @@ export const stripAnsi = (text) => String(text ?? "").replace(/\u001b\[[0-9;]*[A
 /** El final legible de una salida que falló, o su código. */
 const failureDetail = (result) => stripAnsi(result.stderr || result.stdout).trim().split("\n").slice(-2).join(" ") || `código ${result.code}`;
 
+/** Un argumento entre comillas para `cmd.exe /s /c`. */
+const cmdQuote = (value) => `"${String(value).replace(/"/g, "\"\"")}"`;
+
+/**
+ * Cómo se lanza un CLI con sus argumentos. Un `.js`/`.mjs` se ejecuta con node,
+ * que es como las pruebas sustituyen al CLI real. En Windows, un nombre sin
+ * ruta se busca en el PATH: un `.exe` se lanza tal cual, y un shim de npm
+ * (`codex.cmd`) sólo arranca a través de `cmd.exe`, con cada argumento entre
+ * comillas.
+ */
+export function invocation(bin, args, env = process.env) {
+  if (/\.m?js$/i.test(bin)) return { command: process.execPath, args: [bin, ...args], verbatim: false };
+  if (process.platform !== "win32" || extname(bin)) {
+    return /\.(?:cmd|bat)$/i.test(bin) ? shim(bin, args, env) : { command: bin, args, verbatim: false };
+  }
+  const extensions = String(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  for (const directory of String(env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean)) {
+    for (const extension of extensions) {
+      const candidate = join(directory, `${bin}${extension.toLowerCase()}`);
+      if (!existsSync(candidate)) continue;
+      return /\.(?:cmd|bat)$/i.test(extension) ? shim(candidate, args, env) : { command: candidate, args, verbatim: false };
+    }
+  }
+  return { command: bin, args, verbatim: false };
+}
+
+function shim(path, args, env) {
+  return { command: env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${[path, ...args].map(cmdQuote).join(" ")}"`], verbatim: true };
+}
+
 /**
  * Ejecutor de un CLI: `run` espera su salida y `detached` lo deja corriendo
- * más allá del proceso que lo lanza. Un `.js`/`.mjs` se ejecuta con node, que
- * es como las pruebas sustituyen al CLI real.
+ * más allá del proceso que lo lanza.
  */
 export function processRunner(bin, env = process.env) {
-  const [command, prefix] = /\.m?js$/i.test(bin) ? [process.execPath, [bin]] : [bin, []];
   const run = (args, { cwd, timeoutMs = 30_000 } = {}) => new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
-    const child = spawn(command, [...prefix, ...args], { cwd, shell: false, windowsHide: true, env });
+    const call = invocation(bin, args, env);
+    const child = spawn(call.command, call.args, { cwd, shell: false, windowsHide: true, env, windowsVerbatimArguments: call.verbatim });
     const timer = setTimeout(() => { child.kill(); resolve({ code: null, stdout, stderr: `${stderr}\nsin respuesta en ${timeoutMs} ms` }); }, timeoutMs);
     timer.unref();
     child.stdout?.on("data", (chunk) => { stdout += chunk; });
@@ -35,10 +68,12 @@ export function processRunner(bin, env = process.env) {
     child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
   });
   // Para detener la propia sesión: el proceso tiene que sobrevivir al hook que lo lanza.
-  const detached = (args, { cwd } = {}) => {
-    const child = spawn(command, [...prefix, ...args], { cwd, shell: false, windowsHide: true, env, detached: true, stdio: "ignore" });
+  const detached = (args, { cwd, stdio = "ignore" } = {}) => {
+    const call = invocation(bin, args, env);
+    const child = spawn(call.command, call.args, { cwd, shell: false, windowsHide: true, env, detached: true, stdio, windowsVerbatimArguments: call.verbatim });
     child.on("error", () => {});
     child.unref();
+    return child;
   };
   return { run, detached };
 }
@@ -76,6 +111,12 @@ function claudeHost(runner) {
     gone: "Claude Code ya no lista la sesión",
     modeFor: (permissionMode) => CLAUDE_MODES[permissionMode] ?? null,
     /** Abre una sesión en segundo plano: `{ ok, short }`, o `{ ok: false, missing, detail }`. */
+    /** El modelo de la sesión nueva: el de la medida, con `[1m]` si la ventana es de 1M. */
+    modelFor(measured) {
+      const model = measured?.model;
+      if (!model) return null;
+      return measured.window >= 1_000_000 && !/\[1m\]$/i.test(model) ? `${model}[1m]` : model;
+    },
     async launch({ cwd, name, mode, model = null, prompt }) {
       const launched = await runner.run(["--bg", "--permission-mode", mode, "-n", name, ...(model ? ["--model", model] : []), prompt],
         { cwd, timeoutMs: 60_000 });
@@ -107,9 +148,109 @@ function claudeHost(runner) {
   };
 }
 
-const HOSTS = Object.freeze({ claude: (deps) => claudeHost(deps.cli ?? claudeCli()) });
+/**
+ * El modo de permisos de Codex para la sesión nueva (X3, 12.0.0). `codex exec`
+ * no tiene aprobaciones: lo que la relevada aprobaba a mano o editaba sin
+ * preguntar queda en el sandbox de escritura del proyecto, nunca más alto; el
+ * modo plan, en sólo lectura; y sólo una sesión sin sandbox releva sin sandbox.
+ */
+const CODEX_MODES = Object.freeze({ default: "workspace-write", acceptEdits: "workspace-write", dontAsk: "workspace-write",
+  plan: "read-only", bypassPermissions: "bypass" });
+const CODEX_MODE_ARGS = Object.freeze({ "workspace-write": ["-s", "workspace-write"], "read-only": ["-s", "read-only"],
+  bypass: ["--dangerously-bypass-approvals-and-sandbox"] });
 
-/** El adaptador de un proveedor; sin proveedor, Claude Code. `deps.cli` sustituye el CLI de Claude. */
+/** Cuánto se espera a que `codex exec` diga el id de su sesión. */
+const CODEX_START_MS = 30_000;
+
+const processAlive = (pid) => {
+  if (!Number.isInteger(pid)) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
+};
+
+/** Termina el proceso de una sesión de Codex y lo que lanzó. */
+function killTree(pid, { detached = false } = {}) {
+  if (process.platform === "win32") {
+    const args = ["/PID", String(pid), "/T", "/F"];
+    if (detached) { spawn("taskkill", args, { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => {}).unref(); return { ok: true }; }
+    const killed = spawnSync("taskkill", args, { windowsHide: true, encoding: "utf8" });
+    return { ok: killed.status === 0 || !processAlive(pid), detail: (killed.stderr || killed.stdout || "").trim() || null };
+  }
+  try { process.kill(-pid, "SIGTERM"); } catch { try { process.kill(pid, "SIGTERM"); } catch (error) { return { ok: !processAlive(pid), detail: error.message }; } }
+  return { ok: true, detail: null };
+}
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+function codexHost(env) {
+  const bin = env.NILO_CODEX_BIN || "codex";
+  const runner = processRunner(bin, env);
+  return {
+    host: "codex",
+    launcher: "codex exec",
+    gone: "el proceso de la sesión de Codex ya terminó",
+    modeFor: (permissionMode) => CODEX_MODES[permissionMode] ?? null,
+    modelFor: (measured) => measured?.model ?? null,
+    /**
+     * Abre `codex exec --json` desacoplado, con su salida en el runtime del
+     * proyecto, y lee el id de la sesión de su evento `thread.started`.
+     */
+    async launch({ cwd, name, mode, model = null, prompt }) {
+      const directory = join(harnessPaths(cwd).runtime, "relay");
+      const output = join(directory, `codex-${name}.jsonl`);
+      const log = join(directory, `codex-${name}.log`);
+      await mkdir(directory, { recursive: true });
+      const out = openSync(output, "w");
+      const err = openSync(log, "w");
+      let failure = null;
+      let exited = null;
+      let child;
+      try {
+        child = runner.detached(["exec", "--json", "-C", cwd, ...CODEX_MODE_ARGS[mode], ...(model ? ["-m", model] : []), prompt],
+          { cwd, stdio: ["ignore", out, err] });
+        child.on("error", (error) => { failure = error; });
+        child.on("exit", (code) => { exited = code; });
+      } finally { closeSync(out); closeSync(err); }
+      for (let waited = 0; waited < CODEX_START_MS; waited += 200) {
+        await sleep(200);
+        if (failure) return { ok: false, missing: failure.code === "ENOENT", detail: failure.message };
+        const started = (await readFile(output, "utf8").catch(() => "")).split("\n").map((line) => {
+          try { return JSON.parse(line); } catch { return null; }
+        }).find((event) => event?.type === "thread.started" && event.thread_id);
+        if (started) return { ok: true, id: started.thread_id, short: String(started.thread_id).slice(0, 8), pid: child.pid };
+        if (exited !== null) {
+          const detail = (await readFile(log, "utf8").catch(() => "")).trim().split("\n").slice(-2).join(" ") || `código ${exited}`;
+          return { ok: false, missing: false, detail };
+        }
+      }
+      killTree(child.pid);
+      return { ok: false, missing: false, detail: `no dijo el id de su sesión en ${CODEX_START_MS / 1000} s` };
+    },
+    /** Una sesión de `codex exec` está viva mientras viva su proceso. */
+    async probe() {
+      return (entry) => ({ known: true, alive: processAlive(entry.pid), session: null });
+    },
+    async stop(_cwd, entry) {
+      const command = process.platform === "win32" ? `taskkill /PID ${entry.pid} /T /F` : `kill ${entry.pid}`;
+      if (!processAlive(entry.pid)) return { ok: true, detail: null, command };
+      const killed = killTree(entry.pid);
+      return { ok: killed.ok, detail: killed.ok ? null : killed.detail ?? "sigue vivo", command };
+    },
+    stopDetached(_cwd, entry) { if (processAlive(entry.pid)) killTree(entry.pid, { detached: true }); },
+    resumeHint: (entry) => `codex resume ${entry.session_id ?? entry.short_id}`,
+    freshChat: "/new",
+  };
+}
+
+const HOSTS = Object.freeze({
+  claude: (deps) => claudeHost(deps.cli ?? claudeCli()),
+  codex: (deps) => codexHost(deps.env ?? process.env),
+});
+
+/**
+ * El adaptador de un proveedor; sin proveedor, Claude Code. `deps.cli` sustituye
+ * el CLI de Claude, y `NILO_CODEX_BIN` (en `deps.env` o el entorno) el de Codex.
+ */
+
 export function hostCli(host = "claude", deps = {}) {
   const make = HOSTS[host ?? "claude"];
   if (!make) throw new Error(`RELAY-HOST-UNKNOWN: Nilo no sabe abrir sesiones de ${host}`);
