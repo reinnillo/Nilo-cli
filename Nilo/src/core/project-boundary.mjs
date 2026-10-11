@@ -1,4 +1,5 @@
-import { isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { access } from "node:fs/promises";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 /**
  * El límite del repo (L1, 11.0.0): una unit, su `code_unit`, un flash y el gate
@@ -46,15 +47,40 @@ function owningService(services, target) {
   return inside.sort((left, right) => right.path.length - left.path.length)[0]?.id ?? null;
 }
 
+/** Lo que marca la raíz de otro repo: su Git o su Nilo. */
+const REPO_MARKERS = [".git", join(".Nilo", "config.json")];
+
+/**
+ * El repo anidado bajo `root` que contiene `path` (C2, 11.0.0), o null. Los
+ * proyectos se anidan (#86: la raíz de un ecosistema puede ser proyecto y tener
+ * sus servicios dentro), así que «bajo el proyecto» no basta: la ruta es del
+ * primer directorio con `.git` o `.Nilo/config.json` entre ella y `root`. De un
+ * patrón se mira su parte estática; lo que no existe todavía no marca nada.
+ */
+async function nestedRepoOf(root, path) {
+  const base = resolve(root);
+  const segments = projectRelative(root, path).split("/");
+  const wildcard = segments.findIndex((segment) => /[*?[!{]/.test(segment));
+  let directory = resolve(base, ...(wildcard < 0 ? segments : segments.slice(0, wildcard)));
+  while (directory !== base && !leavesParent(relative(base, directory))) {
+    for (const marker of REPO_MARKERS) {
+      if (await access(join(directory, marker)).then(() => true, () => false)) return directory;
+    }
+    directory = dirname(directory);
+  }
+  return null;
+}
+
 /**
  * El problema `WRITE-OUTSIDE-PROJECT` de las rutas de escritura de `paths` que
- * salen de `root`, o null si todas están dentro. Nombra cada ruta y, si cae en
- * un servicio del ecosistema, cuál: `services` es una función que los da
- * (`ecosystemServices`) y sólo se llama cuando hay algo que nombrar, porque
- * recorrer el ecosistema cuesta.
+ * salen de `root` —o caen en un repo anidado bajo él—, o null si todas están
+ * dentro. Nombra cada ruta y, si cae en un servicio del ecosistema, cuál:
+ * `services` es una función que los da (`ecosystemServices`) y sólo se llama
+ * cuando hay algo que nombrar, porque recorrer el ecosistema cuesta.
  */
 export async function writeOutsideProblem(root, label, paths = [], { services = async () => [] } = {}) {
-  const outside = paths.filter((path) => outsideProject(root, path));
+  const outside = [];
+  for (const path of paths) if (outsideProject(root, path) || await nestedRepoOf(root, path)) outside.push(path);
   if (!outside.length) return null;
   const known = await services();
   const named = outside.map((path) => {

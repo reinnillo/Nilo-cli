@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { outsideProject } from "#core/project-boundary";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { briefFlash, startFlash } from "#work/flash";
+import { writeDecision } from "#work/reservations";
 import { addAuthorizedWorkItem, updateAuthorizedUnit } from "./support/planning.mjs";
 import { ecosystemFixture } from "./support/ecosystem.mjs";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
@@ -105,4 +106,34 @@ test("flash:brief rechaza rutas fuera del proyecto y guarda las de dentro relati
   }
   const flash = await briefFlash({ project, id, ...brief, paths: [join(project, "src", "precio.mjs"), "./src/a.mjs", "src/../lib/b.mjs"] });
   assert.deepEqual(flash.brief.paths, ["lib/b.mjs", "src/a.mjs", "src/precio.mjs"]);
+});
+
+// C2 (#86): los proyectos se anidan. Desde una raíz que es proyecto, un servicio
+// hijo o un repo Git anidado son otro repo aunque estén bajo ella.
+test("una ruta dentro de un repo anidado bajo el proyecto es de otro repo: work:add, el gate y flash:brief la rechazan", async (t) => {
+  const { root, cleanup } = await ecosystemFixture([{ dir: ".", name: "ITResolve" }, { dir: "RRHH", name: "RRHH" }], { prefix: "nilo-nested-" });
+  t.after(cleanup);
+  await mkdir(join(root, "vendor", "lib", ".git"), { recursive: true });
+  await mkdir(join(root, "vendor", "propio"), { recursive: true });
+  const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
+  git(["add", "."]); git(["commit", "-m", "baseline"]);
+  const servicio = [["RRHH/src/x.mjs"], ["./RRHH/x.mjs"], ["RRHH/**"], ["src/../RRHH/db/**"]];
+  const anidado = [["vendor/lib/x.js"], ["vendor/lib/**"]];
+  for (const writeSet of [...servicio, ...anidado]) {
+    await assert.rejects(unit(root, writeSet), (error) => /WRITE-OUTSIDE-PROJECT/.test(error.message)
+      && (anidado.includes(writeSet) || /\(servicio rrhh\)/.test(error.message)), JSON.stringify(writeSet));
+  }
+  for (const writeSet of [["src/x.mjs"], ["vendor/propio/x.js"], ["vendor/*.js"], ["docs/**"]]) {
+    assert.ok((await unit(root, writeSet)).id, JSON.stringify(writeSet));
+  }
+  for (const path of [join(root, "RRHH", "src", "x.mjs"), "RRHH/x.mjs", join(root, "vendor", "lib", "x.js")]) {
+    const verdict = await writeDecision(root, path, { record: true });
+    assert.equal(verdict.decision, "deny", path);
+    assert.match(verdict.reason, /^WRITE-OUTSIDE-PROJECT: /, path);
+  }
+  assert.equal((await writeDecision(root, join(root, "src", "x.mjs"), { record: true })).decision, "allow");
+  const { id } = await startFlash({ project: root, request: "El checkout cobra mal el IVA: urge corregirlo hoy mismo" });
+  await assert.rejects(briefFlash({ project: root, id, agentId: "orq-1", instruction: "Aplicar el IVA reducido donde corresponde",
+    paths: ["RRHH/precio.mjs"], test: 'node -e "process.exit(0)"', deploy: 'node -e "process.exit(0)"' }), /WRITE-OUTSIDE-PROJECT: .*\(servicio rrhh\)/);
 });
