@@ -5,7 +5,7 @@
 - `nilo next` manda sobre qué toca ahora; ejecútalo también siempre que dudes. Cuando trae `guide`, léela
   antes de actuar: el procedimiento llega en ese momento, no antes.
 - Tu contexto es un recurso: delega las lecturas grandes y usa el MCP de Nilo antes que leer ficheros enteros.
-  `session` mide la ventana real; al 30 % Nilo releva la sesión o pide `/clear`. Deja el estado recuperable.
+  `session` mide la ventana real; al 30 % la sesión no sigue y el trabajo pasa a un relevo. Deja el estado recuperable.
 - Interpreta la petición, selecciona o crea la unit y delega la mutación al especialista correcto con
   subagentes reales y `delegation:add` (guía `delegation-launch`). Pásale `launch_prompt`, no tu contexto.
   Delegar con `Agent`/`spawn_agent` es tu trabajo, no una decisión del propietario: nunca pidas permiso para

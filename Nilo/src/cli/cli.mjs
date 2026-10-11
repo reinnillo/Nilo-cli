@@ -91,18 +91,25 @@ Uso:
     reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
     gate que consulta el write_set al editar (deja escribir dentro y deniega fuera con el comando que lo resuelve;
     nunca pregunta); el indice tras
-    cada edicion; el relevo autonomo de la sesion; la statusline que mide el contexto real; el servidor MCP de
+    cada edicion; el relevo autonomo de la sesion; el limite de contexto (al 30 % la sesion principal no
+    ejecuta mas herramientas); la statusline que mide el contexto real; el servidor MCP de
     solo lectura (nilo mcp) en .mcp.json, pre-aprobado; los comandos de Nilo autorizados con una sola regla,
     Bash(nilo:*); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
     quitan las entradas de Nilo y se conserva lo ajeno. Una statusline previa se guarda y --remove la restaura.
+    Para Codex escribe .codex/hooks.json (relevo y limite de contexto; va al .gitignore) y, en
+    .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
+    NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
+    una vez en /hooks.
   nilo agents:hooks:sync [--project PATH] [--apply]
     Alias de agents:integration.
   nilo relay:status [--project PATH]
-    Relevo autonomo de la sesion: la cadena de relevos, el relevo vivo, su estado segun Claude Code y el ultimo
+    Relevo autonomo de la sesion: la cadena de relevos, el relevo vivo, su estado segun su proveedor y el ultimo
     fallo. Al 30 % de la ventana real la sesion no sigue: un mensaje del propietario se retiene, la sesion
     principal no ejecuta mas herramientas y el trabajo pasa en el acto, este o no el propietario, a una sesion
-    nueva en segundo plano (claude --bg) con contexto 0, que recibe el mensaje retenido; /clear la detiene.
+    nueva en segundo plano (claude --bg, o codex exec en Codex) con contexto 0, que recibe el mensaje retenido;
+    /clear la detiene y devuelve el mensaje.
+
   nilo relay:stop [--project PATH]
     Detiene el relevo vivo (claude stop) y cierra la cadena.
   nilo relay:report [--project PATH]

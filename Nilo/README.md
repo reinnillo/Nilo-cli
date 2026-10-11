@@ -9,9 +9,11 @@ repositorio construye el producto; el paquete instalado lo consume.
 
 Nilo no ata al propietario a la terminal. Lo único que le pregunta es el **Human-Gate** de cada initiative: las
 decisiones que sólo él puede tomar. El Human-Gate es de la planificación: sólo el planner escribe las preguntas,
-y el orchestrator las pregunta en lote, por adelantado, con la herramienta de opción múltiple
-(`nilo human-gate:list`, `human-gate:answer`). Developer, auditor y debugger no preguntan: escalan al planner, que
-decide con motivo o pregunta. Una pregunta sin responder sólo retiene las units que afecta; el resto sigue.
+y el orchestrator las pregunta en lote, por adelantado, con la herramienta de opción múltiple de su proveedor
+(AskUserQuestion en Claude Code, request_user_input en Codex; `nilo human-gate:list`, `human-gate:answer`).
+Developer, auditor y debugger no preguntan: escalan al planner, que decide con motivo o pregunta. Una pregunta
+sin responder sólo retiene las units que afecta; el resto sigue. Todo lo que se le pide al propietario va en
+palabras de todos los días: una pregunta con comandos, rutas o códigos se rechaza al escribirla.
 
 No hay permisos, firmas, propuestas ni aprobaciones. La integración autoriza `Bash(nilo:*)` con una sola regla, y
 cada comando vuelve a comprobar claim, delegación y alcance. Las pruebas corren en el host por defecto; aislarlas
@@ -276,9 +278,19 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   permiso paso a paso. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
   edición, mide el contexto real con su statusline, registra y pre-aprueba `nilo mcp` y guarda las métricas de
   cada subagente. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
-- Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate, la sesión continúa, y al 30 % de la
-  ventana real se releva sola a una sesión nueva en segundo plano con contexto 0 (con él presente, le pide
-  `/clear`). A la vuelta, `nilo relay:report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.
+- Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate, la sesión continúa.
+  Al 30 % de la ventana real la sesión no sigue: un mensaje del propietario se guarda en vez de llegar al modelo,
+  la sesión principal no ejecuta más herramientas y el trabajo pasa en el acto, esté él o no, a una sesión nueva
+  en segundo plano con contexto 0 que recibe su mensaje. El chat dice su nombre y cómo abrirla, y `/clear` la
+  detiene y retoma aquí con el mensaje. A la vuelta, `nilo relay:report` le dice qué pasó;
+  `nilo agents:autonomy --off` lo desactiva.
+- Con Codex también: `agents:integration` escribe `.codex/hooks.json` (relevo y límite de contexto) y
+  `.codex/config.toml` (la herramienta de preguntas y el proveedor). Codex los carga en un proyecto de confianza
+  y tras aprobarlos una vez en `/hooks`; su contexto se mide con su propio registro y su relevo es `codex exec`.
+- Los orchestrators de un ecosistema esperan las respuestas sin que nadie los avise: `nilo request:wait` vuelve
+  en cuanto llega una petición o se resuelve una que se espera (en segundo plano en Claude Code; con plazo y
+  rearme en Codex).
+
 - `claim` reserva una unit de trabajo; `claim:planning` reserva únicamente un
   contexto de planificación y no representa una unit. `nilo claims` muestra
   su `release_id`; usa ese `planning_context` con `release`, sin conocer

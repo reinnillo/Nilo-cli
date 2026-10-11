@@ -109,6 +109,7 @@ En modo ecosystem un servicio no construye en el repo de otro: se lo pide (10.1.
 - **Despertar.** El modo de permisos de una sesión sólo llega a un hook, así que lo hace el hook PostToolUse(Bash) que sigue a `request:send`, `complete`, `reject` o `cancel`: abre el orchestrator de la otra parte con `claude --bg` en su raíz y ese modo, nunca uno más alto. No despierta con la autonomía apagada, una sesión viva o el propietario presente, ni para una respuesta que nadie espera. Una sesión despierta por servicio y `requests.max_awake` por ecosistema, en la cadena `<autoridad>/.Nilo/requests/wakes.jsonl`. La sesión despertada recibe la petición en SessionStart dentro de `<datos-no-confiables>`, su primer prompt no cuenta como presencia del propietario y `next` le da el paso de la petición antes de abrir una unit nueva.
 
 - **Una unit sólo escribe en su repo (11.0.0).** `#core/project-boundary` es el único dueño de «esta ruta es de este proyecto»: fuera queda lo que sale de la raíz (relativo con `..` o absoluto) y lo que cae en un repo anidado bajo ella —el primer directorio con `.git` o `.Nilo/config.json` entre la ruta y la raíz—, porque los proyectos se anidan (#86). `work:add`, `work:update` y `flash:brief` rechazan escribir fuera (`WRITE-OUTSIDE-PROJECT`, con el servicio dueño y el remedio `request:send`); el write-gate lo deniega antes de toda regla de reservas y nunca lo suma a una reserva; el runner no monta un hermano con escritura (`DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT`), y el Quality Plan mide sólo el diff del proyecto (`--diff-project` se retiró). Leer el ecosistema sigue permitido: `read_set` y mounts `read-only`. Una unit 10.x que escribe fuera se lee, pero no se reclama ni se lanza: `next` la lleva al planner (`UNIT-WRITES-OUTSIDE-PROJECT`), y `upgrade` la lista y deja los mounts del runner en sólo lectura.
+- **Esperar sin que nadie avise (12.0.0).** Despertar sólo abre una sesión que no existe; una viva quedaba `ABSORBED` y sólo veía la respuesta en un `next` que una sesión parada no pide. `nilo request:wait` bloquea como la salida de un comando hasta que hay algo para el servicio —una petición recibida sin atender, o una enviada resuelta que espera una unit sin empezar, con el mismo `dependencyResolver` de `next`— o vence su plazo (`READY` o `TIMEOUT`, siempre código 0). Mira el estado, no los cambios, y sondea el buzón cada 3 s (`fs.watch` no es fiable en OneDrive ni en Windows). El paso «Esperar» de `next` es esa espera y `next.requests.wait` dice cómo armarla: en Claude Code en segundo plano, que avisa al volver y deja el turno sin empujar; en Codex en primer plano con el plazo de su terminal, y se rearma.
 - **Proyectos del ecosistema.** Un proyecto no es una hoja: la lista incluye la raíz del ecosistema si es un proyecto y los servicios anidados dentro de otro (#86).
 
 ## Ciclo de una unit de código
@@ -159,7 +160,17 @@ Lo único que Nilo pregunta al propietario es el Human-Gate de cada initiative
 (`.Nilo/work/queue/<INITIATIVE>/human-gate.json`), y el Human-Gate es de la
 planificación. Cada pregunta tiene la forma que acepta la herramienta de opción
 múltiple del agente: un `header` de hasta 12 caracteres, la pregunta, de 2 a 4
-opciones con su consecuencia, la recomendada y si admite varias. Además dice qué
+opciones con su consecuencia, la recomendada y si admite varias. `human-gate:list`
+da los lotes en la forma del proveedor (12.0.0): AskUserQuestion en Claude Code,
+de hasta 4, y request_user_input en Codex, de hasta 3 con `id` e `isOther` (sin
+selección múltiple: la pregunta lo dice). El proveedor sale de `--provider` o de
+`NILO_PROVIDER`, que fija la integración; `human-gate:answer` reconoce las dos
+respuestas, por texto o por `id`. Lo que el propietario lee va en palabras de
+todos los días: `#core/plain-language` es el único dueño de «¿este texto es
+técnico?» por clases de fragmento (comando, flag, ruta, fichero, id de unit,
+pregunta o petición, código de error, identificador con guion bajo, comillas de
+código), y `human-gate:add` rechaza la pregunta técnica
+(`HUMAN-GATE-PLAIN-LANGUAGE`); las ya escritas se siguen leyendo. Además dice qué
 units afecta y hasta qué paso hace falta (`needed_before: work|certify|close`:
 el trabajo, la auditoría o el cierre). Sólo el planner las escribe, al planificar
 o al decidir una escalación, y Nilo añade las de lo que él no puede hacer solo,
@@ -208,8 +219,11 @@ juzga ejecutando nada.
 
 Los gates no trasladan el lenguaje interno del Harness a quien toma la
 decisión. El prompt del planner explica cómo escribir una pregunta del
-Human-Gate en lenguaje del proyecto, y el de cada otro rol, cómo escalarla. Los
-doctores detectan si ese bloque desaparece de un prompt instalado.
+Human-Gate en palabras de todos los días, y el de cada otro rol, cómo escalarla.
+Todo lo que se pide al propietario —una decisión, autorizar un commit, un push o
+un deploy, un dato— se pregunta con la herramienta de opción múltiple del
+proveedor, y numerado sólo si no está. Los doctores detectan si ese bloque
+desaparece de un prompt instalado.
 
 ## El siguiente paso, el reanclaje y el gate de escritura
 
@@ -263,6 +277,8 @@ statusline previa se guarda y `--remove` la restaura. Hace esto:
   cada sync las reglas por comando de versiones anteriores. Un permiso no dice si
   el código está bien: lo dicen las pruebas y la auditoría. Cada comando vuelve a
   comprobar claim, delegación y alcance, y falla cerrado si algo falta.
+- Cumple el límite de contexto (12.0.0): un hook ligero en PreToolUse, en toda
+  herramienta, carga sólo la medida y deniega las del hilo principal al 30 %.
 - Instala la statusline de Nilo (repintada cada 5 s, `refreshInterval`), registra
   el relevo autónomo (Stop, SessionStart y UserPromptSubmit) y el registro de
   subagentes vivos con sus métricas y la suelta de sus claims (SubagentStart,
@@ -270,7 +286,18 @@ statusline previa se guarda y `--remove` la restaura. Hace esto:
   pre-aprueba (`enabledMcpjsonServers`), sólo a él, y fija el env de los agentes.
 
 Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
-sync no acumula copias de sí mismo.
+sync no acumula copias de sí mismo. Los hooks se describen una sola vez, con los
+proveedores que los instalan (`hooksFor`).
+
+Para Codex (12.0.0) escribe, desde ese mismo modelo, `.codex/hooks.json` con el
+relevo (`relay:hook --host codex`) y el límite de contexto, que va al
+`.gitignore` porque lleva rutas de esta máquina, y dos claves en
+`.codex/config.toml` dentro de sus tablas, sin tocar lo ajeno:
+`[features] default_mode_request_user_input = true` (la herramienta de preguntas
+también fuera del modo plan) y `[shell_environment_policy.set] NILO_PROVIDER =
+"codex"`. Claude Code recibe `NILO_PROVIDER=claude` en su env. Codex sólo carga
+esos hooks en un proyecto de confianza y tras aprobarlos una vez en `/hooks`:
+esa confianza es del propietario y la salida lo dice.
 
 ## Contexto real y relevo autónomo
 
@@ -286,36 +313,67 @@ transcript con el mismo sumador que las métricas, de forma incremental), la
 caché, los límites de 5 h y 7 d y el estado del relevo. Lo que no llega se
 omite. `next --session-id --transcript` mide con ese registro; si la
 statusline no escribió o se quedó atrás, con el `usage` del último turno
-principal del transcript y la ventana conocida o `NILO_CONTEXT_LIMIT`; sin datos,
-la sesión queda sin medir, nunca con un número inventado. El veredicto `session`
+principal del transcript y la ventana conocida o `NILO_CONTEXT_LIMIT`. En Codex,
+el `token_count` de su rollout trae el uso del último turno y la ventana del
+modelo, y `turn_context` el modelo; un `compacted` posterior anula la medida como
+`compact_boundary` en Claude. Sin datos, la sesión queda sin medir, nunca con un
+número inventado. El veredicto `session`
 dice de dónde sale la medida y sobre qué ventana: prepara el relevo al 20 % y
 releva al 30 % de la ventana real. Los subagentes tienen su propia ventana y no
 cuentan.
 
-Al terminar cada turno, el hook Stop pide `next`. Si el paso es ejecutable (no es
-preguntar el Human-Gate), no hay trabajo en segundo plano y
-la autonomía está activa (`agent_runtime.autonomy`, `nilo agents:autonomy`):
+El límite se cumple (12.0.0). Hasta 11.x el veredicto era un consejo que sólo
+leían `next` y el Stop, y la presencia del propietario, que él renueva al
+escribir, decidía entre relevar y pedir `/clear`: mientras escribiera, el relevo
+no llegaba. `#agents/context-gate` es el único dueño de «¿esta sesión pasó el
+límite?» (medida real y veredicto), sin cargar `next`, y lo usan los tres sitios
+donde la sesión avanza:
 
-- por debajo del 30 %, la sesión sigue con ese paso mientras el trabajo avance;
-  dos bloqueos seguidos sin progreso la dejan parar; si el paso es de un
-  subagente, el relevo lo nombra en vez de pedir al orchestrator su comando;
-- al 30 % con el propietario presente (escribió hace menos de
-  `presence_minutes`, 10 por defecto), se le pide `/clear`, que abre una sesión
-  con contexto 0 y el estado de Nilo cargado; si se va sin hacerlo, un vigilante
-  vuelve a mirar cuando vence la presencia;
-- al 30 % sin el propietario, Nilo regenera `HANDOFF.md` y abre una sesión nueva
-  en segundo plano (`claude --bg`, mismo modo de permisos, nunca uno más alto),
-  que empieza en 0 y recibe el estado y el HANDOFF al arrancar. La relevada, si
-  era un relevo que el propietario no adoptó, se detiene; la suya nunca. Sólo hay
-  un relevo vivo por proyecto. La auto-compactación de Claude Code no se toca:
-  queda como red de seguridad.
+- un mensaje del propietario (UserPromptSubmit) pasado el 30 % no llega al
+  modelo: se guarda en `.Nilo/runtime/relay/held-<sesión>.json` y el chat dice,
+  en palabras sencillas, que está guardado y cómo seguir. El primer mensaje de
+  una sesión que abrió Nilo (relevo o petición) nunca se retiene;
+- cada herramienta del hilo principal (PreToolUse) se deniega; un subagente
+  tiene su propia ventana, termina lo suyo y devuelve;
+- el fin de turno (Stop).
+
+Al terminar cada turno, el hook Stop pide `next`. Sin trabajo en segundo plano:
+
+- por debajo del 30 %, con la autonomía activa (`agent_runtime.autonomy`, `nilo
+  agents:autonomy`) y un paso ejecutable (no es preguntar el Human-Gate), la
+  sesión sigue con ese paso mientras el trabajo avance; dos bloqueos seguidos sin
+  progreso la dejan parar; si el paso es de un subagente, el relevo lo nombra en
+  vez de pedir al orchestrator su comando;
+- al 30 %, esté o no el propietario, Nilo regenera `HANDOFF.md` y, si hay un paso
+  ejecutable o un mensaje retenido, abre en el acto una sesión nueva en segundo
+  plano con el mismo modo de permisos, nunca uno más alto, que empieza en 0 y
+  recibe el estado, el HANDOFF y el mensaje retenido al arrancar. El chat dice el
+  nombre del relevo, el comando para verlo, solo en su línea, y que `/clear` lo
+  retoma aquí. Sin relevo posible (autonomía apagada, sin paso ni mensaje, un
+  modo que no se reproduce, sin CLI) dice por qué y pide `/clear`. Un mensaje
+  retenido sin nadie que lleve el trabajo abre el relevo desde UserPromptSubmit,
+  porque un mensaje bloqueado no termina ningún turno; con un relevo vivo se
+  guarda y el chat dice dónde sigue. La relevada, si era un relevo que el
+  propietario no adoptó, se detiene; la suya nunca, pero el límite ya no la deja
+  seguir. Sólo hay un relevo vivo por proyecto, y el vigilante de 11.x
+  (`relay:watch`) se retiró. La auto-compactación del proveedor no se toca.
+
+Cómo se abre, encuentra, detiene y retoma una sesión es del proveedor
+(`#agents/host-cli`): Claude Code con `claude --bg`, vivo según `claude agents`,
+detenido con `claude stop` y retomado con `claude attach`; Codex con `codex exec
+--json -C <raíz>` desacoplado, el id de su `thread.started`, vivo mientras viva
+su proceso y retomado con `codex resume`. En Codex los permisos sólo bajan:
+`default`, `acceptEdits` y `dontAsk` al sandbox `workspace-write`, `plan` a
+`read-only`, y sólo `bypassPermissions` sin sandbox.
 
 A la vuelta, `nilo relay:report` resume desde su último mensaje los relevos, las
 units que cambiaron, los commits, las decisiones abiertas y el paso actual,
-sacado del estado de Nilo y de git. Un `/clear` en su chat detiene el relevo vivo
-y le trae ese parte; escribir sin `/clear` le avisa una vez; escribir en la sesión
-del relevo (`claude attach`) la adopta, y deja de detenerse sola.
-`nilo relay:status` y `nilo relay:stop` gobiernan la cadena.
+sacado del estado de Nilo y de git. Un `/clear` (o una conversación nueva) detiene
+el relevo vivo y trae ese parte con los mensajes retenidos, una sola vez; escribir
+en otra sesión por debajo del límite le avisa una vez; escribir en la sesión del
+relevo la adopta, y deja de detenerse sola. `nilo relay:status` y
+`nilo relay:stop` gobiernan la cadena.
+
 
 ## Contexto justo a tiempo
 
