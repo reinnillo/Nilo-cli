@@ -1,5 +1,47 @@
 # Notas de release
 
+## 12.1.0
+
+Nilo trabaja en proyectos que no son un repositorio Git (#87): la raíz de un
+ecosistema cuyos servicios tienen su propio repo, o código heredado que se va a
+retirar. Es una minor: `scm.provider` admite `none`, `init` acepta `--scm` y hay
+tres comandos nuevos (`scm:use`, `scm:status`, `scm:commit`). Con git nada
+cambia.
+
+**El control de versiones es una decisión del proyecto.** `init` siempre escribió
+`scm.provider: git` y nadie lo leía: cada módulo llamaba a git por su cuenta. Sin
+repositorio, `code:run:try` fallaba con el error crudo de git, el alcance de una
+unit salía vacío en silencio y no había forma legítima de cerrar una unit de
+código. Ahora todo el flujo pide al proveedor del proyecto (`scm.provider` de
+`.Nilo/config.json`) el candidato, lo cambiado, la historia y el acto de congelar.
+Con git y sin repositorio, el error es `SCM-REPOSITORY-MISSING` y dice la salida.
+
+**Sin git, instantáneas.** Con `none`, Nilo guarda en `.Nilo/scm/` una cadena de
+instantáneas: cada una es el sha256 de cada fichero con su padre y su mensaje, y
+`HEAD` nombra la última. El run mide contra su instantánea base, el PASS del
+bloque congela una por unit en lugar de un commit, `quality:plan --base` acepta
+su id y los findings se anclan a ellas. Se mide lo de la raíz salvo dependencias,
+salidas de build y repos anidados, así que una raíz de ecosistema mide sólo lo
+suyo. Un flash se congela y se cierra sin push; la identidad de git no bloquea
+`next` y sus comandos responden `SCM-NOT-GIT`; `doctor` dice el proveedor.
+
+**Instalar y cambiar.** `nilo init` en un directorio sin repositorio instala con
+`none` y toma la base; dentro de un repositorio que no empieza en la raíz, el
+error nombra `--scm none`. `nilo scm:use --provider none|git` cambia de proveedor:
+pasar a `none` deja fuera de la base lo que reservan las units en marcha, que
+cuenta como cambio suyo y se audita. `nilo scm:status` dice qué está sin congelar
+y `nilo scm:commit --path RUTA --summary TEXTO` congela sólo esas rutas.
+
+**Feedback.** `harness:feedback` identifica al consumidor por el `origin` del
+proyecto o, si no tiene, por el de la raíz de gobierno de su ecosistema, y el
+error dice dónde miró.
+
+**Actualizar.** `nilo upgrade --apply` pasa a `none` un proyecto con git en la
+configuración cuya raíz no está en ningún repositorio, con su base y sin lo que
+reservan las units en marcha: la unit que tenía el código escrito sin poder
+auditarlo se audita y se cierra. Un proyecto dentro de un repositorio padre
+conserva git; si se quiere medir sin git, `nilo scm:use --provider none`.
+
 ## 12.0.0
 
 El límite de contexto se cumple, los orchestrators esperan respuestas sin que

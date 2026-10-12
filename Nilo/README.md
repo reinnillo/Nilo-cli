@@ -1,4 +1,4 @@
-# Nilo 12.0.0
+# Nilo 12.1.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -198,6 +198,11 @@ nombra, esté él o no. Los orchestrators esperan las respuestas con
 `request:wait`, y todo lo que se pregunta al propietario va con la herramienta
 de opción múltiple de su proveedor y en palabras sencillas. Codex recibe sus
 hooks, su medida de contexto y su relevo.
+
+12.1.0 trabaja en proyectos que no son un repositorio Git: con
+`scm.provider: none`, Nilo mide, congela y audita con instantáneas propias, y una
+unit de código llega a DONE igual que con git. `harness:feedback` toma el origen
+del ecosistema cuando el proyecto no tiene remoto.
 
 ## Distribución privada y actualizaciones
 
