@@ -1,4 +1,4 @@
-# Nilo 11.0.0
+# Nilo 12.0.0
 
 ![Símbolo de Nilo: garza geométrica en vuelo](assets/nilo-heron.svg)
 
@@ -191,6 +191,13 @@ con `request:send`. Leer el ecosistema sigue permitido. `upgrade` lista las unit
 abiertas que escribían fuera, que esperan a que el planner las replanifique, y
 deja los mounts del runner en sólo lectura. La raíz de un ecosistema puede ser
 ella misma un proyecto: sus servicios, también los anidados, se descubren.
+
+12.0.0 hace cumplir el límite de contexto: al 30 % el chat no sigue, el mensaje
+del propietario se guarda y el trabajo pasa en el acto a un relevo que el chat
+nombra, esté él o no. Los orchestrators esperan las respuestas con
+`request:wait`, y todo lo que se pregunta al propietario va con la herramienta
+de opción múltiple de su proveedor y en palabras sencillas. Codex recibe sus
+hooks, su medida de contexto y su relevo.
 
 ## Distribución privada y actualizaciones
 

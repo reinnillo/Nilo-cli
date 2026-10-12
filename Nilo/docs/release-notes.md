@@ -1,5 +1,58 @@
 # Notas de release
 
+## 12.0.0
+
+El límite de contexto se cumple, los orchestrators esperan respuestas sin que
+nadie los avise y todo lo que se pregunta al propietario va en opción múltiple y
+en palabras sencillas, en Claude Code y en Codex. Es una major: al 30 % un
+mensaje del propietario se retiene, el relevo ya no espera a que se vaya, se
+retira `relay:watch`, `human-gate:add` rechaza preguntas técnicas y la
+integración escribe `.codex/`.
+
+**Al 30 % el chat no sigue.** El veredicto `HAND-OFF-NOW` era un consejo: sólo lo
+leían `next` y el hook Stop, y la presencia del propietario, que él renueva al
+escribir, decidía entre relevar y pedir `/clear`. Mientras escribiera, el relevo
+no llegaba nunca. Ahora `context-gate` es el único dueño de «¿esta sesión pasó el
+límite?» y se aplica donde la sesión avanza: un mensaje del propietario no llega
+al modelo (queda guardado y el chat lo dice), y cada herramienta del hilo
+principal se deniega; la de un subagente no, porque tiene su propia ventana. Sin
+medida real no se bloquea nada.
+
+**El relevo es inmediato.** Al 30 %, esté o no el propietario, Nilo deja el estado
+y el HANDOFF al día y, si hay trabajo que seguir sin él o un mensaje suyo
+guardado, abre en el acto una sesión nueva con contexto 0 que recibe ese mensaje.
+El chat dice, para quien no está delante, el nombre del relevo, cómo abrirlo y
+que `/clear` lo retoma aquí; sin relevo posible dice por qué y pide `/clear`. Con
+`/clear` vuelven los mensajes guardados junto con el parte. El vigilante
+(`relay:watch`) se retira: responde como retirado en 12.0.0.
+
+**Codex.** `agents:integration` escribe `.codex/hooks.json` (relevo y límite de
+contexto; va al `.gitignore`) y, en `.codex/config.toml`, la herramienta de
+preguntas fuera del modo plan (`default_mode_request_user_input`) y
+`NILO_PROVIDER=codex`, sin tocar lo ajeno. Codex sólo carga esos hooks en un
+proyecto de confianza y tras aprobarlos una vez en `/hooks`. Su contexto se mide
+con el `token_count` de su rollout, y su relevo es `codex exec` en segundo plano
+con permisos que nunca suben, retomable con `codex resume`.
+
+**Esperar entre orchestrators.** `nilo request:wait` bloquea hasta que hay algo
+para el servicio —una petición recibida sin atender o una enviada resuelta que
+espera una unit sin empezar— o vence su plazo, y devuelve `READY` o `TIMEOUT`. El
+paso «Esperar» de `next` es esa espera: en Claude Code en segundo plano, en Codex
+en primer plano con plazo y rearme.
+
+**Preguntas al propietario.** `human-gate:list` da los lotes en la forma de
+AskUserQuestion o de request_user_input (`--provider` o `NILO_PROVIDER`) y
+`human-gate:answer` acepta las dos respuestas. Una pregunta con comandos, rutas,
+ficheros, ids o códigos se rechaza al escribirla (`HUMAN-GATE-PLAIN-LANGUAGE`);
+las ya escritas se siguen leyendo. Las de Nilo se reescribieron en palabras
+sencillas, y las instrucciones de todos los roles dicen que cualquier cosa que se
+pida al propietario (también autorizar un commit, un push o un deploy) va así.
+
+**Actualizar.** `nilo upgrade --apply` reescribe la integración con los hooks
+nuevos y Codex, reinstala los prompts y retira los ficheros del vigilante, con lo
+que uno de 11.x que siga vivo termina solo. En Codex, aprueba los hooks una vez en
+`/hooks`.
+
 ## 11.0.0
 
 Una unit sólo escribe en su repo. 10.1.0 añadió la petición entre servicios pero
