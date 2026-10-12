@@ -26,7 +26,7 @@ function assertRepositoryRoot(root) {
     throw new Error(`NILO_REPOSITORY_ROOT_REQUIRED: ${root} no es la raíz de su repositorio Git: está en ${prefix} `
       + `dentro de ${toplevel}. Nilo mide candidato, alcance y evidencia con rutas relativas a la raíz del `
       + "repositorio, y desde un subdirectorio contaría los cambios de todo el repositorio. Instala Nilo en "
-      + `${toplevel}, o haz de ${root} su propio repositorio (git init).`);
+      + `${toplevel}, haz de ${root} su propio repositorio (git init), o mídelo sin git con nilo scm:use none.`);
   }
   repositoryRoots.add(key);
 }

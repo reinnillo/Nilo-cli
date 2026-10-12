@@ -386,6 +386,8 @@ test("work:add y work:update sólo admiten peticiones que envió el servicio, qu
 
 test("una unit que espera una petición abierta no se retira hasta cancelarla", async (t) => {
   const { paths } = await eco(t);
+  // Retirarla lista lo que su reserva tiene sin congelar, y con scm git eso se mide en su repositorio (S1, 12.1.0).
+  spawnSync("git", ["init", "-q"], { cwd: paths.billing });
   const waiter = await generalUnit(paths.billing, "Mostrar el saldo en la factura");
   await generalUnit(paths.billing, "Hermana que sigue en el plan de facturación");
   const sent = await send(paths.billing, "core-data", SPEC, { unit: waiter.id });
