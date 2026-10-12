@@ -153,6 +153,6 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     const archive = await archiveRemovedUnit(root, { location, item: removed, tree, left, actor: actor.agent_id });
     return { status: "removed", work_item_id: id, removal, item: removed, archived: archive.archived, queue_removed: archive.queue_removed,
       ...(changes.length ? { working_tree_changes: changes, next: `${changes.length} ruta(s) de su reserva siguen cambiadas sin commitear; `
-        + "Nilo no las revierte: decide quien las ve (git restore o git checkout para descartarlas, o una unit que las asuma)" } : {}) };
+        + "Nilo no las revierte: decide quien las ve (descartarlas o una unit que las asuma)" } : {}) };
   });
 }

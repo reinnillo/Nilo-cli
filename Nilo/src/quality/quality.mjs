@@ -377,7 +377,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
     if (uncommitted.length) {
       const shown = uncommitted.slice(0, 5).join(", ") + (uncommitted.length > 5 ? `, … (+${uncommitted.length - 5})` : "");
       throw new QualityPlanError("QUALITY-CANDIDATE-UNCOMMITTED", `No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
-        + "Haz commit del candidato dentro del write-set de la unit y repite quality:plan.");
+        + `${scm.freezeHint[0].toUpperCase()}${scm.freezeHint.slice(1)} y repite quality:plan.`);
     }
     throw new QualityPlanError("QUALITY-NO-DIFF", `No hay diff entre ${base} y ${head}`);
   }

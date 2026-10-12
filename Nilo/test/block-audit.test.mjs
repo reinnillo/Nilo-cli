@@ -20,6 +20,9 @@ import { auditCategories, auditValidationPlan } from "#quality/audit-validations
 import { createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { createBaseSnapshot } from "#core/snapshot";
+import { scmFor } from "#core/scm";
+import { buildQualityPlan } from "#quality/quality";
 
 /**
  * Auditoría por bloque (8.1.0, #84), la única de código desde 9.0.0 (U1).
@@ -48,12 +51,13 @@ function codeUnit(letra) {
 }
 
 /** Un proyecto con un bloque de tres units de código con write-sets disjuntos. */
-async function bloque(t, name, { risk = "medium", archivos = {} } = {}) {
+async function bloque(t, name, { risk = "medium", archivos = {}, scm = "git" } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-block-audit-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, name);
   for (const letra of LETRAS) await mkdir(join(created, "src", letra), { recursive: true });
-  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Bloque entero" }));
+  // Sin git, la base es la instantánea que se toma abajo, con los ficheros ya escritos.
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Bloque entero", scm }), { baseline: false });
   const configPath = join(created, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.quality.validations = ["unit", "integration", "build"].map((category) => ({ id: category, category, scope: "src", command: "node --version" }));
@@ -69,6 +73,10 @@ async function bloque(t, name, { risk = "medium", archivos = {} } = {}) {
       tests: [unit.acceptance.test_command], codeUnit: unit, assignedRole: "developer", ...placement });
     units.push(item.id);
     await writeFile(join(root, "src", letra, "base.mjs"), `export const ${letra} = 0;\n`, "utf8");
+  }
+  if (scm === "none") {
+    await createBaseSnapshot(root);
+    return { root, units };
   }
   gitIn(root, ["init"]); gitIn(root, ["config", "user.email", "h@e.invalid"]); gitIn(root, ["config", "user.name", "H"]);
   // Después de `git init`: un fichero puede ser `.git/info/exclude`.
@@ -830,4 +838,62 @@ test("un RELATED-FOLLOW-UP sin unit destino abre un seguimiento del bloque que e
     tests: [arreglo.acceptance.test_command], codeUnit: arreglo, assignedRole: "developer" });
   await createFinding({ project: root, id: units[0], findingId: abierto.follow_up.id, ...deuda, targetId: destino.id });
   assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
+});
+
+// --- S4 (12.1.0): sin git (scm.provider none) el bloque se mide, se audita y se cierra igual, con instantáneas ---
+
+test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con lo de su reserva y su objetivo, y las cierra todas", async (t) => {
+  const { root, units } = await bloque(t, "sin-git-bloque", { scm: "none" });
+  const scm = scmFor(root);
+  assert.equal(scm.name, "none");
+  const base = scm.headId();
+  for (const unit of units) {
+    const entregado = await entregar(root, unit, units);
+    assert.deepEqual(entregado.developer?.diff?.changed_paths ?? (await readCodeRun(root, unit)).rounds.at(-1).developer.diff.changed_paths,
+      [RUTAS[units.indexOf(unit)]], `${unit}: la entrega es lo de su reserva`);
+    assert.equal((await readCodeRun(root, unit)).base_commit, base, `${unit}: el run parte de la instantánea base`);
+  }
+  await writeFile(join(root, "NOTAS.md"), "apuntes del propietario\n", "utf8");
+  // Antes del PASS nada está congelado: el plan lo dice con la forma de congelar sin git.
+  await assert.rejects(buildQualityPlan({ project: root, id: units[0], base }),
+    /el candidato tiene cambios sin commitear .*Congela el candidato dentro del write-set de la unit con nilo scm:commit/);
+  const auditado = await auditarBloque(root, units);
+  assert.equal(auditado.verdict, "PASS", JSON.stringify(auditado.findings));
+  const linaje = scm.log(base, "HEAD").reverse();
+  assert.equal(linaje.length, units.length, "una instantánea por unit");
+  for (const [index, unit] of units.entries()) {
+    const { item } = await getWorkItem(root, unit);
+    const { sha, paths } = auditado.commits[unit];
+    assert.deepEqual(paths, [RUTAS[index]]);
+    assert.ok(linaje[index].startsWith(sha.slice(0, 12)), `${unit}: su instantánea, en el orden del bloque`);
+    assert.ok(linaje[index].endsWith(`feat: ${item.goal}`));
+    assert.deepEqual(scm.changedPaths(index ? auditado.commits[units[index - 1]].sha : base, sha).map((change) => change.path), [RUTAS[index]]);
+    assert.deepEqual((await readCodeRun(root, unit)).rounds[0].audit.unit_commit, { sha, paths: [RUTAS[index]] });
+    assert.equal(item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
+  }
+  assert.deepEqual(scm.workingTreePaths(), ["NOTAS.md"], "lo ajeno sigue sin congelar");
+  // El plan de calidad mide entre instantáneas, como entre commits.
+  const { plan } = await buildQualityPlan({ project: root, id: units[0], base });
+  assert.equal(plan.base_sha, base);
+  assert.equal(plan.head.commit_sha, scm.headId());
+  assert.deepEqual(plan.changed_files.map((change) => change.path).sort(), RUTAS);
+});
+
+test("sin git, un DIRECT-CANDIDATE se ancla a la instantánea, el PASS del bloque lo resuelve y su evidencia se verifica", async (t) => {
+  const { root, units } = await bloque(t, "sin-git-hallazgo", { scm: "none" });
+  const b = units[1];
+  for (const unit of units) await entregar(root, unit, units);
+  await createFinding({ project: root, id: b, ...DIRECTO });
+  const sinVerificar = await auditarConHallazgo(root, units);
+  assert.deepEqual([sinVerificar.verdict, sinVerificar.culprits], ["FAIL", [b]]);
+  await entregar(root, b, units, { contenido: 2 });
+  const aprobado = await auditarConHallazgo(root, units, { hallazgo: [verificacion(b, "PASS")] });
+  assert.equal(aprobado.verdict, "PASS", JSON.stringify(aprobado.findings));
+  const resuelto = await estadoDe(root, b);
+  assert.equal(resuelto.status, "RESOLVED");
+  assert.equal(resuelto.resolution.candidate.commit_sha, scmFor(root).headId());
+  assert.equal(scmFor(root).isAncestor(aprobado.commits[b].sha, "HEAD"), true);
+  assert.equal((await getWorkItem(root, b)).item.status, "DONE");
+  const verificado = await verifyFindings(root, b);
+  assert.equal(verificado.ok, true, verificado.errors.join("\n"));
 });

@@ -89,6 +89,17 @@ for (const provider of ["git", "none"]) {
   });
 }
 
+test("cada proveedor dice cómo se recupera y cómo se congela, sin nombrar git cuando no lo hay", async (t) => {
+  const withGit = scmFor(await project(t, "git"));
+  assert.equal(withGit.restoreHint("a.txt", "abc1234"), "git checkout abc1234 -- a.txt");
+  assert.equal(withGit.restoreHint(".Nilo/work/x.json"), "git checkout -- .Nilo/work/x.json");
+  assert.match(withGit.freezeHint, /haz commit/);
+  const without = scmFor(await project(t, "none"));
+  assert.doesNotMatch(without.restoreHint("a.txt", "abc1234"), /git checkout/);
+  assert.match(without.restoreHint("a.txt"), /sin git, .*a\.txt a mano o desde una copia/);
+  assert.match(without.freezeHint, /nilo scm:commit --path RUTA --summary TEXTO/);
+});
+
 test("none: se mide sin repositorio, y un repo padre no cuenta ni falla", async (t) => {
   const parent = await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-parent-")));
   t.after(() => rm(parent, { recursive: true, force: true }));

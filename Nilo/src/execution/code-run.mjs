@@ -893,13 +893,13 @@ function scopeConstraint(scope) {
  * sin ejecutar nada: gastar el comando de aceptación sobre un diff que ya
  * incumple el contrato mide otra cosa y encima da un veredicto ambiguo si pasa.
  */
-function scopeFailures(verification, changes, scope) {
+function scopeFailures(verification, changes, scope, scm) {
   const since = changes.base ? `desde ${changes.base.slice(0, 12)}` : "sin base";
   const evidence = `candidato ${since} con ${verification.changed_count} ruta(s): ${changes.paths.join(", ") || "(ninguna)"}`;
   const constraint = scopeConstraint(scope);
   // Revertir es volver a la base del candidato: lo que sólo deshace la última ronda deja el cambio en el candidato.
   const revert = (path) => (changes.base
-    ? `revierte ${path} a su contenido en la base del candidato (git checkout ${changes.base} -- ${path}; si no existía, bórralo)`
+    ? `revierte ${path} a su contenido en la base del candidato (${scm.restoreHint(path, changes.base)}; si no existía, bórralo)`
     : `revierte ${path}`);
   return verification.violations.map((violation) => ({
     check: `alcance declarado de la unit (${violation.kind})`,
@@ -1031,7 +1031,7 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
       audit: null,
     };
     if (!verification.ok) {
-      round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, { base: diff.base, paths: diff.changed_paths }, document.unit.scope) };
+      round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, { base: diff.base, paths: diff.changed_paths }, document.unit.scope, scmFor(root)) };
     }
     document.rounds.push(round);
     applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
@@ -1481,7 +1481,7 @@ export async function judgeDelivery({ root, id, item, document, agentId, claimId
   let declaredClass = null;
   if (!verification.ok) {
     // El diff ya incumple el contrato: el veredicto no depende de la suite.
-    failures = scopeFailures(verification, changes, scope);
+    failures = scopeFailures(verification, changes, scope, scmFor(root));
   } else {
     assertCheckCoverage(unit.acceptance.checks, acceptanceChecks);
     checks = normalizeCheckResults(acceptanceChecks);

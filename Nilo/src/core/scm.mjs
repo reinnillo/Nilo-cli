@@ -92,6 +92,10 @@ function gitProvider(root) {
       return { ...result, sha: null, command: "git commit" };
     },
     branch: () => git(root, ["rev-parse", "--abbrev-ref", "HEAD"]),
+    /** Cómo se vuelve `path` a su contenido en `base` (o en HEAD). */
+    restoreHint: (path, base = null) => `git checkout ${base ? `${base} ` : ""}-- ${path}`,
+    /** Cómo se congela un candidato. */
+    freezeHint: "haz commit del candidato dentro del write-set de la unit",
     /** Publica la rama en su upstream, o en el primer remoto. `{ pushed, error }`. */
     publish: (branch) => {
       const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { optional: true });
@@ -104,7 +108,7 @@ function gitProvider(root) {
 }
 
 /** Sin repositorio sólo se pregunta si lo hay, la revisión de HEAD (null) y las revisiones entre dos (ninguna). */
-const LENIENT = new Set(["name", "root", "available", "headId", "log"]);
+const LENIENT = new Set(["name", "root", "available", "headId", "log", "restoreHint"]);
 
 function strictOperations(strict, provider) {
   return Object.fromEntries(Object.entries(provider)
@@ -171,6 +175,8 @@ function noneProvider(root) {
       return { exit_code: 0, stdout: "", stderr: "", sha: frozen.id, command: "nilo scm:commit" };
     },
     branch: () => null,
+    restoreHint: (path) => `sin git, Nilo sólo guarda el contenido de lo que congeló: deshaz el cambio de ${path} a mano o desde una copia`,
+    freezeHint: "congela el candidato dentro del write-set de la unit con nilo scm:commit --path RUTA --summary TEXTO",
     /** Sin git no hay a dónde publicar: congelar es el cierre. */
     publish: () => ({ pushed: false, error: null, applicable: false }),
   };

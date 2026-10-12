@@ -2,6 +2,7 @@ import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256 } from "#core/json";
 import { exists } from "#core/paths";
+import { scmFor } from "#core/scm";
 
 /**
  * Diario del almacén de trabajo (I1, 10.0.0): `.Nilo/work/journal/<initiative>.jsonl`.
@@ -145,20 +146,26 @@ export async function storeDrift(root, { initiatives = null, store = WORK_STORE 
   for (const [path, entry] of last) {
     if (entry.sha256 !== null && !onDisk.has(path)) drift.push(divergence(path, entry, null));
   }
-  return drift.sort((left, right) => left.path.localeCompare(right.path));
+  return restorable(root, store, drift).sort((left, right) => left.path.localeCompare(right.path));
 }
 
-/** El remedio de una diferencia: restaurar con git lo que escribió un comando, o quitar lo que no escribió ninguno. */
+/** Cómo se recupera cada fichero lo dice el control de versiones del proyecto: sin git no hay versión anterior. */
+function restorable(root, store, drift) {
+  const scm = scmFor(root);
+  return drift.map((entry) => ({ ...entry, restore: scm.restoreHint(shown(store, entry.path)) }));
+}
+
+/** El remedio de una diferencia: restaurar lo que escribió un comando, o quitar lo que no escribió ninguno. */
 export function driftRemedy(entry, { store = WORK_STORE } = {}) {
   const path = shown(store, entry.path);
-  if (entry.problem === "unreadable") return `${path} tiene la línea ${entry.line} ilegible; restáuralo con git (git checkout -- ${path})`;
-  if (entry.problem === "missing") return `${path} falta y su última escritura fue ${entry.event}; restáuralo con git (git checkout -- ${path})`;
+  if (entry.problem === "unreadable") return `${path} tiene la línea ${entry.line} ilegible; restáuralo (${entry.restore})`;
+  if (entry.problem === "missing") return `${path} falta y su última escritura fue ${entry.event}; restáuralo (${entry.restore})`;
   if (entry.problem === "changed") {
     return `${path} no es lo que escribió ${entry.event} (diario ${short(entry.recorded)}, en disco ${short(entry.actual)}); `
-      + `restáuralo con git (git checkout -- ${path}) y repite el cambio con el comando que lo hace (${store.commands})`;
+      + `restáuralo (${entry.restore}) y repite el cambio con el comando que lo hace (${store.commands})`;
   }
   return `${path} no lo escribió ningún comando de Nilo (${entry.problem === "removed" ? "el diario lo da por quitado" : "sin entrada en el diario"}); `
-    + `quítalo o restáuralo con git, y ${store.create}`;
+    + `quítalo o restáuralo (${entry.restore}), y ${store.create}`;
 }
 
 /** El error de un almacén cambiado por fuera, con cada fichero y su remedio. */
@@ -186,7 +193,7 @@ export async function assertStoreIntegrity(root, options = {}) {
 export async function assertUnchanged(root, relativePath, store = WORK_STORE) {
   const { last } = await journalState(root, store, store.journalOf(relativePath));
   const found = divergence(relativePath, last.get(relativePath), await diskDigest(root, store, relativePath));
-  if (found) throw outOfBandError([found], { store });
+  if (found) throw outOfBandError(restorable(root, store, [found]), { store });
 }
 
 /** La constancia de una escritura: qué comando la hace y por qué agente. Se comprueba antes de escribir nada. */
