@@ -35,6 +35,8 @@ import { getWorkItem } from "#work/work-items";
 import { unitRoleStatus } from "#agents/role-requirements";
 import { VERSION } from "#core/version";
 import { resolveGitAccount, runGh } from "#install/git-identity";
+import { scmProviderName } from "#core/scm";
+import { discoverKnowledge } from "#knowledge/knowledge";
 
 const KINDS = new Set(["bug", "regression", "proposal", "question"]);
 /** Suficiente para un stack trace o una salida de `validate`; no para un log entero. */
@@ -235,10 +237,26 @@ async function repositoryGhIdentity(root, runner) {
   return { login, env: { ...process.env, GH_TOKEN: token.stdout.trim() } };
 }
 
+/**
+ * El repositorio GitHub del consumidor (F1, 12.1.0): el `origin` del proyecto y,
+ * si no tiene (sin git, o un repositorio sin remoto), el de su raíz de gobierno
+ * y el de la raíz del ecosistema. A cada raíz se le pregunta sólo si su control
+ * de versiones es git: sin git, git contestaría por un repo padre. El contexto de
+ * conocimiento es opcional: sin él, sólo cuenta el proyecto.
+ */
 async function consumerRepository(root, runner) {
-  const result = await runner("git", ["remote", "get-url", "origin"], root);
-  if (!result?.ok) throw new Error("FEEDBACK-CONSUMER-ORIGIN-MISSING");
-  return githubRepository(result.stdout);
+  const discovery = await discoverKnowledge(root).catch(() => null);
+  const roots = [...new Set([root, discovery?.authority, discovery?.ecosystem, discovery?.config?.ecosystem_root]
+    .filter(Boolean).map(String))];
+  const looked = [];
+  for (const candidate of roots) {
+    if (scmProviderName(candidate) !== "git") { looked.push(`${candidate} (sin git)`); continue; }
+    const result = await runner("git", ["remote", "get-url", "origin"], candidate);
+    if (result?.ok) return githubRepository(result.stdout);
+    looked.push(`${candidate} (sin origin)`);
+  }
+  throw new Error(`FEEDBACK-CONSUMER-ORIGIN-MISSING: ningún repositorio identifica al consumidor; se miró en ${looked.join(", ")}. `
+    + "El origin de GitHub del proyecto, o el de la raíz de gobierno de su ecosistema, es lo que lo identifica");
 }
 
 function publicationBody(report, consumer) {

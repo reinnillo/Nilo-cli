@@ -10,6 +10,7 @@ import { recordHistory } from "#work/history";
 import { commentFeedback, FEEDBACK_REPOSITORY, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { VERSION } from "#core/version";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { ecosystemFixture } from "./support/ecosystem.mjs";
 
 async function fixture(name) {
   const parent = await mkdtemp(join(tmpdir(), "harness-feedback-"));
@@ -264,5 +265,52 @@ test("harness:feedback:comment redacta y sólo comenta informes propios del trac
     /FEEDBACK-ISSUE-OTHER-CONSUMER: el issue #43 no es un informe de acme\/consumer-app/);
   assert.equal(ajeno.calls.some((call) => call.args[1] === "comment"), false);
   await assert.rejects(() => commentFeedback({ project: data.root, issue: 42, body: " ", runner: ajeno }), /requiere --body/);
+  await nothingSaved(data.root);
+});
+
+// F1 (12.1.0): el consumidor es el origin del proyecto y, si no tiene, el de su
+// raíz de gobierno o la del ecosistema. A una raíz sin git no se le pregunta.
+
+/** gh y git simulados: git sólo tiene origin en las raíces de `origins`. */
+function trackerByRoot(origins) {
+  const calls = [];
+  const runner = async (executable, args, cwd) => {
+    calls.push({ executable, args, cwd });
+    if (executable === "git") return origins[cwd] ? { ok: true, stdout: origins[cwd] } : { ok: false, stdout: "" };
+    if (args[0] === "auth") return { ok: true, stdout: "" };
+    if (args[1] === "create") return { ok: true, stdout: "https://github.com/reinnillo-labs/HARNESS/issues/43\n" };
+    return { ok: true, stdout: "" };
+  };
+  runner.calls = calls;
+  return runner;
+}
+
+async function withScm(root, provider) {
+  const path = join(root, ".Nilo", "config.json");
+  const config = JSON.parse(await read(path));
+  await writeFile(path, `${JSON.stringify({ ...config, scm: { ...config.scm, provider } }, null, 2)}\n`);
+}
+
+for (const provider of ["none", "git"]) {
+  test(`un proyecto ${provider === "none" ? "sin git" : "con git sin remoto"} publica con el origin de la raíz de gobierno de su ecosistema`, async (t) => {
+    const fixture = await ecosystemFixture([{ dir: "billing", name: "billing" }]);
+    t.after(fixture.cleanup);
+    await withScm(fixture.paths.billing, provider);
+    const governance = join(fixture.root, "_governance");
+    const runner = trackerByRoot({ [governance]: "git@github.com:acme/ecosistema.git\n" });
+    const result = await sendFeedback({ project: fixture.paths.billing, title: "Sin remoto propio", detail: "El servicio no tiene origin.", runner });
+    assert.equal(result.consumer_repository, "acme/ecosistema");
+    const asked = runner.calls.filter((call) => call.executable === "git").map((call) => call.cwd);
+    assert.deepEqual(asked, provider === "none" ? [governance] : [fixture.paths.billing, governance], "a la raíz sin git no se le pregunta");
+  });
+}
+
+test("sin origin en ninguna raíz, el error dice dónde miró y por qué no sirvió", async (t) => {
+  const data = await fixture("sin-origen"); t.after(data.cleanup);
+  await withScm(data.root, "none");
+  const runner = trackerByRoot({});
+  await assert.rejects(sendFeedback({ project: data.root, title: "Sin origen", detail: "Nada identifica al consumidor.", runner }),
+    /FEEDBACK-CONSUMER-ORIGIN-MISSING: ningún repositorio identifica al consumidor; se miró en .*sin-origen \(sin git\)/);
+  assert.deepEqual(runner.calls.filter((call) => call.executable === "git"), []);
   await nothingSaved(data.root);
 });
