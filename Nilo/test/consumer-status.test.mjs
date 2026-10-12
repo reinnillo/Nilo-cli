@@ -18,7 +18,8 @@ async function fixture() {
   const parent = await mkdtemp(join(tmpdir(), "nilo-consumer-status-"));
   const root = join(parent, "project");
   await mkdir(root);
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumer status" }));
+  // Sin repositorio, como lo instalaría init (S3, 12.1.0): retirar una unit mide su reserva con el proveedor del proyecto.
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Consumer status", scm: "none" }));
   await addAuthorizedWorkItem({ project: root, id: "UNIT-ALPHA", goal: "Implementar la primera unit del estado local", kind: "general", assignedRole: "planner", risk: "low", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"], initiativeId: "init-status" });
   await addAuthorizedWorkItem({ project: root, id: "UNIT-BRAVO", goal: "Implementar la segunda unit del estado local", kind: "general", assignedRole: "planner", risk: "medium", readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["Funciona"], tests: ["node --test"], dependsOn: ["UNIT-ALPHA"], initiativeId: "init-status" });
   await writeAuthorizedWorkPlan({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [{ id: "init-status", title: "Título no público", status: "READY", phases: [{ title: "Fase no pública", kind: "planeacion", status: "READY", blocks: [{ title: "Bloque no público", status: "READY", units: [
