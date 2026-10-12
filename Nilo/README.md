@@ -251,6 +251,12 @@ nilo validate --project /path/to/project --scope integrity
 git diff --check
 ```
 
+Un proyecto que no es un repositorio Git (la raíz de un ecosistema, código
+heredado que se retirará) se instala igual: `init` lo detecta y lo deja con
+`scm.provider: none`, y Nilo mide, congela y audita con instantáneas propias en
+`.Nilo/scm/`. `nilo scm:status` dice qué está sin congelar, `nilo scm:commit`
+congela rutas y `nilo scm:use --provider git|none` cambia de proveedor.
+
 Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
 `init` no sustituye esa migración.
 

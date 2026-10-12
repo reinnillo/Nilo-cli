@@ -57,7 +57,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Cuándo se despierta a otro servicio? | `src/agents/wake.mjs` (`processWakes`) y `src/agents/wake-state.mjs` (la cadena de despertares) | `test/wake.test.mjs` | — |
 | ¿Quién escribe el almacén de trabajo y qué cambió por fuera? | `src/work/unit-storage.mjs` (`writeUnit`, `writeTree`: único escritor) y `src/work/store-journal.mjs` (el diario y `WORK-STORE-OUT-OF-BAND`) | `test/work-store-journal.test.mjs` | #85 |
 | ¿Esta ruta es de este proyecto? | `src/core/project-boundary.mjs` (`outsideProject`, `writeOutsideProblem`: la raíz y los repos anidados) y `unitWriteOutsideProblem` en `src/work/work-items.mjs` | `test/project-boundary.test.mjs` | #86 |
-| ¿Desde qué raíz mide git el candidato? | `src/core/git.mjs` (`assertRepositoryRoot`, antes de toda operación de la capa) e `init` (`resolveRepositoryRoot`) | `test/repository-root.test.mjs` | #74 |
+| ¿Qué control de versiones tiene el proyecto y desde qué raíz mide? | `scm.provider` de `.Nilo/config.json`, leído sólo por `src/core/scm.mjs` (`scmFor`); `src/core/git.mjs` (`assertRepositoryRoot`) con git; `init`, `mount`, `docs:ensure` y `setup` lo deciden con `resolveInstallTarget` | `test/scm.test.mjs`, `test/scm-contract.test.mjs`, `test/scm-install.test.mjs`, `test/repository-root.test.mjs` | #74, #87 |
 
 - **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un auditor independiente toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
 - **Reserva:** el write-set de una unit es una reserva, no una jaula. La reserva es el write-set más sus extensiones, y está viva mientras la unit no está en `DONE` y tiene un claim de escritura vivo o ya entregó. Lo que cambió una unit es lo que su reserva cubre y difiere de la base de su candidato, commiteado o no: con reservas disjuntas el dueño de cada ruta se sabe sin medirlo.
@@ -65,8 +65,11 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 - **Carril:** `execution.isolation` es la única fuente, `host` por defecto. `nilo isolation docker --apply` es la decisión del propietario de aislar, y sólo entonces se configura y aprovisiona el runner.
 - **Ayuda y parser:** la sintaxis de un comando es su línea de uso más las líneas de continuación que sólo traen flags. `checkCliCommand`, y con él cada comando que emite `next`, se valida contra eso. Un flag que el parser acepta sin estar en ningún uso figura, con su motivo, en la lista de la prueba. Un comando retirado responde con la versión que lo retiró y su reemplazo.
 - **Evidencia perdida:** lo fijado antes de 5.20.1 no tiene copia. Si su contenido ya no existe, el auditor independiente de la unit lo atesta con su motivo (`finding:attest-evidence`), y la verificación lo da como aviso que lo nombra, no como verificado. Una copia alterada no es una pérdida y no se atesta (#66).
-- **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del objeto de git del candidato, de su ruta o de esa copia. Una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
-- **Raíz del repositorio:** un proyecto Nilo es la raíz de su repositorio Git. `init` lo exige y la capa git lo comprueba antes de operar: las rutas de `status` y `diff` son relativas a la raíz del repositorio y cubren el repositorio entero. Un `.Nilo` dentro de otro repositorio falla con `NILO_REPOSITORY_ROOT_REQUIRED`, que nombra la raíz real y las dos salidas. Un worktree vinculado es la raíz de su propio árbol. Los comandos sin git (`validate`, `harness:feedback`) siguen funcionando.
+- **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del candidato (el objeto de git o la instantánea), de su ruta o de esa copia. Una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
+- **Control de versiones:** lo declara `scm.provider` (12.1.0, #87) y el flujo no llama a git: pide al proveedor del proyecto (`scmFor`) el candidato, lo cambiado desde una base, la historia, el contenido en una revisión y el acto de congelar.
+  - **`git`:** un proyecto es la raíz de su repositorio. Las rutas de `status` y `diff` son relativas a la raíz del repositorio y cubren el repositorio entero, así que un `.Nilo` dentro de otro repositorio falla con `NILO_REPOSITORY_ROOT_REQUIRED`, que nombra la raíz real y las salidas. Un worktree vinculado es la raíz de su propio árbol. Sin repositorio, lo que mide, compara o congela falla con `SCM-REPOSITORY-MISSING` en vez de medir nada en silencio.
+  - **`none`:** instantáneas de Nilo en `.Nilo/scm/`. Una instantánea es un manifiesto con el sha256 de cada fichero, su padre y su mensaje; su id es el sha256 de ese cuerpo y hace de commit, y `HEAD` nombra la cabeza. Congelar (`scm:commit`, el PASS de un bloque, un flash) crea una nueva con sólo esas rutas como están, y guarda su contenido; la base guarda hashes, no ficheros. Se mide lo que hay bajo la raíz salvo los directorios generados (la misma lista que el índice) y los repos anidados, así que una raíz de ecosistema con sus servicios dentro sólo mide lo suyo. Dentro de un repositorio padre no se le pregunta nada a git.
+  - `init` lo decide: el que se pide con `--scm`, o git si la raíz es la de un repositorio y `none` si no hay ninguno. `scm:use` lo cambia después; pasar a `none` toma la base dejando fuera lo que reservan las units en marcha, que cuenta como cambio suyo.
 
 ## El árbol de trabajo
 
@@ -453,6 +456,8 @@ Nilo no alterna la cuenta global de `gh` ni de Git: `gh auth switch` afecta a to
 
 Para cuando se olvida, hay guardas. `nilo git:hooks:install --apply` (opt-in) instala `pre-commit` y `pre-push` donde Git los busca —`core.hooksPath` si existe, como el de husky— y encadena el hook que ya hubiera en vez de sustituirlo: `pre-commit` compara el autor efectivo con la cuenta del repo, y `pre-push` revisa el autor y el committer de cada commit que sale y que la credencial de `https://github.com` esté atada a esa cuenta. Si algo no coincide, bloquean con el comando que lo arregla. `agents:hooks:sync` añade la misma comprobación como `PreToolUse` de Claude sobre `Bash` ante `git commit`, `git push` y `gh`, y `next` y `session:start` publican `GIT-IDENTITY-MISMATCH` o `GIT-IDENTITY-UNASSIGNED`. `harness:feedback` ejecuta `gh` con el `GH_TOKEN` de la cuenta del repo. Sin cuentas en el perfil, ninguna guarda bloquea nada.
 
+Sin git (`scm.provider: none`) no hay commits ni pushes que firmar: la identidad no se resuelve ni bloquea `next`, el guard de Claude sólo conserva la redirección al canal de feedback, y `git:identity:*` y `git:hooks:install` responden `SCM-NOT-GIT`.
+
 Lo que ya se commiteó con la cuenta equivocada lo encuentra `nilo git:identity:check`: los commits sin publicar —`@{upstream}..HEAD` o, sin upstream, los que ningún remoto alcanza— cuyo autor o committer no es la cuenta del repo. Propone reescribirlos con un rebase que les pone esa identidad y sólo lo aplica con `--apply` y sin cambios sin commitear en ficheros versionados; si el rebase falla, lo aborta y la historia queda como estaba. Los commits ya publicados se informan y nunca se reescriben.
 
 ## Ejecución y seguridad
@@ -472,7 +477,7 @@ La seguridad no promete controlar lo que el entorno no puede imponer. Los logs s
 
 ## Modo flash
 
-Una urgencia del propietario —un desarrollo, una corrección o un parche de última hora— no puede esperar al árbol, los claims y el bloque. `nilo flash:start --request TEXT` abre un flash con la petición tal como la dio. Nilo investiga y `flash:brief` deja la indicación para el developer. El developer codea y corre una prueba concreta, que `flash:deliver` registra con lo que cambió. Después el orchestrator despliega con `flash:deploy`, sin commit ni push. Todo queda documentado en `.Nilo/work/flash/FLASH-NNN.md` para retomarlo después con el flujo normal. Desplegado, el planner verifica (`flash:verify`) y, con OK, el auditor que no codeó lo juzga (`flash:audit`). Con PASS, `flash:commit` commitea exactamente lo que se probó y desplegó, citando el documento, y lo pushea; si el push falla, repetirlo sólo reintenta el push. Si no pasa, vuelve al developer con el motivo y, tras redesplegar, directamente al auditor. La verificación y la auditoría viven en el registro del flash: ningún paso crea, mueve ni cierra units. Mientras haya un flash abierto, `next` lo conduce antes que cualquier otro trabajo, y el gate de escritura admite sus rutas.
+Una urgencia del propietario —un desarrollo, una corrección o un parche de última hora— no puede esperar al árbol, los claims y el bloque. `nilo flash:start --request TEXT` abre un flash con la petición tal como la dio. Nilo investiga y `flash:brief` deja la indicación para el developer. El developer codea y corre una prueba concreta, que `flash:deliver` registra con lo que cambió. Después el orchestrator despliega con `flash:deploy`, sin commit ni push. Todo queda documentado en `.Nilo/work/flash/FLASH-NNN.md` para retomarlo después con el flujo normal. Desplegado, el planner verifica (`flash:verify`) y, con OK, el auditor que no codeó lo juzga (`flash:audit`). Con PASS, `flash:commit` commitea exactamente lo que se probó y desplegó, citando el documento, y lo pushea; si el push falla, repetirlo sólo reintenta el push. Sin git congela lo probado en una instantánea y el flash queda cerrado: no hay a dónde publicar. Si no pasa, vuelve al developer con el motivo y, tras redesplegar, directamente al auditor. La verificación y la auditoría viven en el registro del flash: ningún paso crea, mueve ni cierra units. Mientras haya un flash abierto, `next` lo conduce antes que cualquier otro trabajo, y el gate de escritura admite sus rutas.
 
 ## Instalación, migración y recuperación
 
@@ -483,9 +488,10 @@ acción y exige elegir aplicar, saltar o salir. El plan no convierte acciones
 externas en permisos implícitos; si una acción no puede ejecutarse bajo sus
 límites, queda omitida o requiere la vía gobernada correspondiente.
 
-`init` monta Nilo en un repositorio: construye un plan y crea archivos faltantes;
-`--dry-run` no escribe. No es un wizard ni una migración. `--project` tiene que ser
-la raíz del repositorio, y es donde vive `.Nilo/`. Un monorepo se gobierna con una
+`init` monta Nilo en un proyecto: construye un plan y crea archivos faltantes;
+`--dry-run` no escribe. No es un wizard ni una migración. Con git, `--project` tiene
+que ser la raíz del repositorio, y es donde vive `.Nilo/`; sin repositorio instala
+con `scm.provider: none` y toma la instantánea base (`--scm` lo fuerza). Un monorepo se gobierna con una
 sola instalación en su raíz: cada unit acota su `write_set` a su paquete. Un
 proyecto que prefiera su propio `.Nilo/` tiene que ser su propio repositorio.
 `upgrade` prepara un preview para actualizar un `.Nilo/` ya existente, toma un
@@ -510,6 +516,12 @@ al modelo nuevo sin borrar evidencia:
   leases de servicios de prueba, guías retiradas y la initiative
   `revisiones-flash` se copian byte a byte a `.Nilo/runtime/legacy-9/` y salen de
   su sitio; el preview nombra lo que vacía.
+
+El `upgrade` a 12.1.0 (`src/install/release-12-1-migration.mjs`) pasa a `none` un
+proyecto con `scm.provider: git` cuya raíz no está en ningún repositorio, con su
+base escrita como un target más y sin lo que reservan las units en marcha. Uno
+dentro de un repositorio que no empieza en él conserva git: lo decide el
+propietario con `scm:use`.
 
 `uninstall` empieza como preview y preserva cualquier archivo modificado. La eliminación no es una vía para borrar documentación humana ni evidencia ajena.
 
