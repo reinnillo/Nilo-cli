@@ -68,20 +68,30 @@ import { requestHook } from "#agents/wake";
 import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest, verifyRequestStore, waitForRequests } from "#work/requests";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
-import { resolveProject, resolveRepositoryRoot, safeRelativePath, underRoot } from "#core/paths";
+import { resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
 
 Uso:
-  nilo init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--dry-run]
+  nilo init [--project PATH] [--name NAME] [--docs-profile standard|minimal] [--scm git|none] [--dry-run]
   nilo setup [--project PATH] [--scope local|global] [--prefix PATH] [--non-interactive] [--json]
   nilo setup:plan [--project PATH] [--scope local|global] [--prefix PATH] [--json]
   nilo setup:apply --plan FILE --action ACTION_ID --apply [--project PATH]
   nilo dashboard [--project PATH]
   nilo mount [mismas opciones que init]
+    Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
+    ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
   nilo docs:ensure [--project PATH] [--dry-run]
+  nilo scm:use --provider git|none [--project PATH]
+    Cambia el control de versiones del proyecto. none toma la instantanea base de lo que hay, salvo lo que
+    reservan las units en marcha, que cuenta como cambio suyo; git exige que la raiz sea la de un repositorio.
+  nilo scm:status [--project PATH]
+    El control de versiones, su cabeza (commit o instantanea) y lo que esta sin congelar fuera de .Nilo.
+  nilo scm:commit --path PATH [--path PATH] --summary TEXT [--project PATH]
+    Congela esas rutas tal como estan, y solo ellas: un commit con git, una instantanea sin el.
   nilo legacy:migrate [--project PATH] [--apply]
   nilo legacy:migrate:rollback --backup ABSOLUTE [--project PATH] [--apply]
   nilo doctor [--project PATH]
@@ -694,6 +704,7 @@ function parseArgs(args) {
     else if (arg === "--name") options.name = args[++index];
     else if (arg === "--mode") options.mode = args[++index];
     else if (arg === "--provider") options.provider = args[++index];
+    else if (arg === "--scm") options.scm = args[++index];
     else if (arg === "--source-id") options.sourceId = args[++index];
     else if (arg === "--model") options.model = args[++index];
     else if (arg === "--skill-decision") options.skillDecisionMode = args[++index];
@@ -1071,6 +1082,10 @@ function printInstall(plan, result) {
   console.log(`CONOCIMIENTO OMITIDO: ${result.omittedKnowledge?.length ?? 0}`);
   for (const entry of result.omittedKnowledge ?? []) console.log(`  - ${entry.path}: ${entry.reason}`);
   console.log(`Proyecto: ${plan.root}`);
+  if (plan.scm === "none") {
+    console.log(`Control de versiones: ninguno (scm.provider none). Nilo mide y congela con instantáneas propias en .Nilo/scm/`
+      + (result.scm ? `; base ${result.scm.head.slice(0, 12)} con ${result.scm.files} ficheros` : "") + ".");
+  }
 }
 
 export async function promptDashboard(input = process.stdin, output = process.stdout) {
@@ -1121,8 +1136,8 @@ export async function runCli(args) {
   }
 
   if (command === "init" || command === "mount") {
-    const project = await resolveRepositoryRoot(options.project ?? ".");
-    const plan = await buildInstallPlan({ ...options, project });
+    const { root: project, scm } = await resolveInstallTarget(options.project ?? ".", options.scm);
+    const plan = await buildInstallPlan({ ...options, project, scm });
     const result = await applyInstallPlan(plan, options);
     printInstall(plan, result);
     return;
@@ -1190,7 +1205,7 @@ export async function runCli(args) {
   }
 
   if (command === "docs:ensure") {
-    const project = await resolveRepositoryRoot(options.project ?? ".");
+    const { root: project } = await resolveInstallTarget(options.project ?? ".");
     let config;
     try {
       config = await readHarnessConfig(options.project);
@@ -1278,6 +1293,9 @@ export async function runCli(args) {
   if (command === "metrics:subagents") { printJson(await summarizeSubagentMetrics({ project: options.project, since: options.since, role: options.role })); return; }
   if (command === "relay:status") { printJson(await relayStatus({ project: options.project })); return; }
   if (command === "relay:stop") { printJson(await stopRelay({ project: options.project })); return; }
+  if (command === "scm:use") { printJson(await useScmProvider(options)); return; }
+  if (command === "scm:status") { printJson(await scmStatus(options)); return; }
+  if (command === "scm:commit") { printJson(await scmCommit(options)); return; }
   if (command === "relay:report") { printJson(await absenceReport({ project: options.project })); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,

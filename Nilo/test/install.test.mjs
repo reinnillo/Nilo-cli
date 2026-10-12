@@ -8,7 +8,7 @@ import { doctor } from "#validation/doctor";
 import { documentationProfiles } from "#install/catalog";
 import { createFileSafely } from "#core/files";
 import { uninstallGenerated } from "#install/uninstall";
-import { DERIVED_VIEW_PATHS, resolveRepositoryRoot } from "#core/paths";
+import { DERIVED_VIEW_PATHS, resolveInstallTarget } from "#core/paths";
 import { applyUpgrade } from "#install/migrations";
 import { validateProject } from "#validation/validate";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -93,8 +93,8 @@ test("la instalación CLI sólo acepta la raíz exacta del repositorio", async (
   t.after(cleanup);
   await mkdir(join(root, ".git"));
   await mkdir(join(root, "packages", "app"), { recursive: true });
-  assert.equal(await resolveRepositoryRoot(root), root);
-  await assert.rejects(resolveRepositoryRoot(join(root, "packages", "app")), /NILO_REPOSITORY_ROOT_REQUIRED/);
+  assert.deepEqual(await resolveInstallTarget(root), { root, scm: "git" });
+  await assert.rejects(resolveInstallTarget(join(root, "packages", "app")), /NILO_REPOSITORY_ROOT_REQUIRED: .*--scm none/);
 });
 
 test("segundo montaje es idempotente", async (t) => {

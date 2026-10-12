@@ -18,20 +18,45 @@ export async function resolveProject(project = ".") {
   return realpath(root);
 }
 
-/** Resolve a user-supplied target only when it is the repository root itself. */
-export async function resolveRepositoryRoot(project = ".") {
-  const root = await resolveProject(project);
+/** El directorio con `.git` más cercano que contiene `root` (él mismo incluido), o null. */
+export async function enclosingRepository(root) {
   let current = root;
   while (true) {
-    if (await exists(join(current, ".git"))) {
-      if (current !== root) throw new Error(`NILO_REPOSITORY_ROOT_REQUIRED: use ${current}`);
-      return current;
-    }
+    if (await exists(join(current, ".git"))) return current;
     const parent = resolve(current, "..");
-    if (parent === current) break;
+    if (parent === current) return null;
     current = parent;
   }
-  throw new Error("NILO_REPOSITORY_REQUIRED: --project debe ser la raíz de un repositorio Git");
+}
+
+/**
+ * Dónde se instala Nilo y con qué control de versiones (S3, 12.1.0). Un proyecto
+ * ya instalado conserva el suyo (se cambia con `scm:use`). Uno nuevo usa el que
+ * se pide (`--scm`) o el que hay: git si la raíz es la de un repositorio, y
+ * `none` (instantáneas de Nilo) si no hay ninguno. Dentro de un repositorio que
+ * no empieza en la raíz, git mediría todo ese repositorio: se instala en su
+ * raíz o se pide `none` a sabiendas.
+ */
+export async function resolveInstallTarget(project = ".", scm = undefined) {
+  if (scm !== undefined && !["git", "none"].includes(scm)) throw new Error(`--scm debe ser git o none, no ${scm}`);
+  const root = await resolveProject(project);
+  const configPath = join(root, ".Nilo", "config.json");
+  const installed = (await exists(configPath)) ? (await readJson(configPath)).scm?.provider ?? "git" : null;
+  if (installed && scm && scm !== installed) {
+    throw new Error(`SCM-PROVIDER-CHANGE: ${root} ya está instalado con scm.provider ${installed}; para cambiarlo, nilo scm:use --provider ${scm}`);
+  }
+  const provider = installed ?? scm;
+  if (provider === "none") return { root, scm: "none" };
+  const repository = await enclosingRepository(root);
+  if (repository === root) return { root, scm: "git" };
+  if (repository) {
+    throw new Error(`NILO_REPOSITORY_ROOT_REQUIRED: ${root} está dentro del repositorio ${repository}, que no empieza en él. `
+      + `Instala Nilo en ${repository}, o mide ${root} sin git con --scm none`);
+  }
+  if (provider === "git") {
+    throw new Error(`NILO_REPOSITORY_REQUIRED: ${root} no es un repositorio Git y se pidió scm git; haz git init, o instala con --scm none`);
+  }
+  return { root, scm: "none" };
 }
 
 export function safeRelativePath(path, label = "ruta") {

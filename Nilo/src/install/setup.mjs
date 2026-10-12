@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { canonicalJson, sha256 } from "#core/json";
 import { publicError } from "#core/errors";
 import { buildInstallPlan, applyInstallPlan } from "#install/install";
+import { resolveInstallTarget } from "#core/paths";
+import { createBaseSnapshot } from "#core/snapshot";
 
 export const SETUP_CODES = Object.freeze({
   PROJECT_PATH_NOT_FOUND: "PROJECT_PATH_NOT_FOUND",
@@ -145,14 +147,16 @@ async function globalPrefixWritable(prefix) {
 }
 
 async function applyLocal(project) {
-  const installPlan = await buildInstallPlan({ project });
+  const { scm } = await resolveInstallTarget(project);
+  const installPlan = await buildInstallPlan({ project, scm });
   const created = [];
   try {
     for (const entry of installPlan.actions) {
       if (entry.action !== "create") continue;
-      const result = await applyInstallPlan({ ...installPlan, actions: [entry] });
+      const result = await applyInstallPlan({ ...installPlan, actions: [entry] }, { baseline: false });
       if (result.created.length) created.push(entry.path);
     }
+    if (scm === "none") await createBaseSnapshot(installPlan.root);
   } catch {
     await Promise.all([...created].reverse().map((path) => rm(path, { force: true })));
     return { status: "failed", code: SETUP_CODES.TOOL_INSTALL_FAILED, created: [] };

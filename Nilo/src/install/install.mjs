@@ -13,6 +13,7 @@ import { exploreProject } from "#knowledge/exploration";
 import { importKnowledge } from "#knowledge/knowledge";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
+import { createBaseSnapshot } from "#core/snapshot";
 
 // Auto-test del propio repositorio del Harness. Categoría `harness`, no `e2e`:
 // una categoría es una obligación de cobertura del Quality Plan, y declararla
@@ -118,7 +119,7 @@ function json(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seedHarnessSelfTest = false }) {
+function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, scm, seedHarnessSelfTest = false }) {
   return {
     $schema: "./schema/config.schema.json",
     schema_version: "2.1.0",
@@ -145,7 +146,7 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, seed
       required: documentsForProfile(docsProfile).map((path) => `${docsRoot}/${path}`),
     },
     scm: {
-      provider: "git",
+      provider: scm,
       required_for_governance: true,
       required_for_bootstrap: false,
     },
@@ -259,6 +260,9 @@ export async function buildInstallPlan({
   date = new Date().toISOString().slice(0, 10),
   docsOnly = false,
   mode = "standalone",
+  // El control de versiones lo decide `resolveInstallTarget` (init, mount, setup);
+  // un proyecto instalado conserva el suyo.
+  scm = "git",
 } = {}) {
   const root = resolve(project);
   if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
@@ -279,6 +283,7 @@ export async function buildInstallPlan({
   const selectedDocsRoot = existingConfig?.paths?.docs ?? ".Nilo/docs";
   const docsRoot = safeProjectPath(root, selectedDocsRoot, "paths.docs");
   const knowledgeMode = existingConfig?.knowledge?.mode ?? mode;
+  const scmProvider = existingConfig?.scm?.provider ?? scm;
   if (!new Set(["standalone", "ecosystem"]).has(knowledgeMode)) throw new Error("--mode debe ser standalone o ecosystem");
   const context = { projectName, docsProfile: effectiveDocsProfile, date, docsRoot };
   const candidates = [];
@@ -296,7 +301,7 @@ export async function buildInstallPlan({
     candidates.push(
       {
         path: join(root, ".Nilo", "config.json"),
-        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, knowledgeMode,
+        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, knowledgeMode, scm: scmProvider,
           seedHarnessSelfTest: await isHarnessProductRepo(root) })),
         kind: "harness",
       },
@@ -521,10 +526,10 @@ export async function buildInstallPlan({
     if (content !== source.content) existingKnowledge.push({ path: source.path, relativePath: source.relativePath });
   }
   if (!docsOnly) existingKnowledge.push(...await memorySources(root));
-  return { root, projectName, docsProfile, actions, exploration, existingKnowledge, docsOnly };
+  return { root, projectName, docsProfile, actions, exploration, existingKnowledge, docsOnly, scm: scmProvider };
 }
 
-export async function applyInstallPlan(plan, { dryRun = false } = {}) {
+export async function applyInstallPlan(plan, { dryRun = false, baseline = true } = {}) {
   const result = { created: [], preserved: [], replaced: [], updated: [], importedKnowledge: [], omittedKnowledge: [], dryRun };
   for (const action of plan.actions) {
     if (action.action === "replace" || action.action === "merge") continue;
@@ -569,7 +574,14 @@ export async function applyInstallPlan(plan, { dryRun = false } = {}) {
   // La integración de agente está activa por defecto (I2, 6.0.0): un proyecto
   // nuevo sale reanclado, medido y con el relevo autónomo.
   if (!dryRun && !plan.docsOnly) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
+  // Sin git, la base contra la que se mide todo es lo que hay al instalar (S3, 12.1.0).
+  if (!dryRun && !plan.docsOnly && baseline && plan.scm === "none") result.scm = scmBaseSummary(await createBaseSnapshot(plan.root));
   return result;
+}
+
+/** Lo que el recibo dice de la instantánea base de un proyecto sin git. */
+export function scmBaseSummary(snapshot) {
+  return { provider: "none", head: snapshot.id, files: Object.keys(snapshot.files).length };
 }
 
 /** Lo que el recibo de init y upgrade dice de la integración escrita. */
