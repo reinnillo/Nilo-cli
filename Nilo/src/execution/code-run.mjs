@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { withLock } from "#core/lock";
-import { candidate, git } from "#core/git";
+import { scmFor } from "#core/scm";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase } from "#work/candidate-base";
@@ -471,7 +471,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     await freezeBriefReads(root, document);
     // Desde dónde se mide el candidato al certificarlo: el plan de calidad mide
     // base..HEAD y una entrega sobre el árbol no recuerda de qué commit partió.
-    document.base_commit = git(root, ["rev-parse", "--verify", "HEAD"], { optional: true });
+    document.base_commit = scmFor(root).headId();
     events.push(logEvent(document, { event: "start" }));
     await writeJsonAtomic(path, document);
     await appendLogEvents(paths, document.unit_id, events);
@@ -832,15 +832,6 @@ async function explainedExtensions(root, unitId, diff, provided, agentId) {
   return extensions.filter((entry) => diff.changed_paths.includes(entry.path)).map(({ path, reason }) => ({ path, reason }));
 }
 
-/** El `--stat` del candidato: lo trackeado frente a su base y lo nuevo sin trackear. */
-function candidateStat(root, base, paths) {
-  if (!paths.length) return "";
-  const tracked = git(root, ["diff", "--stat", ...(base ? [base] : []), "--", ...paths], { optional: true }) ?? "";
-  const created = (git(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true }) ?? "")
-    .split(/\r?\n/).filter(Boolean).map((path) => ` ${path.replaceAll("\\", "/")} | nuevo`);
-  return [tracked, ...created].filter(Boolean).join("\n");
-}
-
 /** Los ficheros que el brief da a leer: los de `read_paths`, priorizados y acotados. */
 async function briefReads(root, document) {
   const scanned = await allowedReadFiles(root, document.unit.scope.read_paths);
@@ -885,7 +876,7 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
     head: committed ? changes.head : null,
     changed_paths: changes.paths,
     excluded_cli_input_paths: excluded.filter((path) => reservationCovers(reservation, path)),
-    stat: candidateStat(root, changes.base, changes.paths),
+    stat: scmFor(root).diffStat(changes.base, changes.paths),
   };
   return { diff, verification: verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }) };
 }
@@ -991,11 +982,12 @@ function deliveryExtensions(value) {
  * Un SHA de HEAD por sí solo no representa cambios sin commitear.
  */
 async function developerCandidate(root, diff) {
+  const scm = scmFor(root);
   if (diff.mode === "commit-range") {
-    return { mode: "git", ...candidate(root, diff.head) };
+    return { mode: "git", ...scm.candidate(diff.head) };
   }
   const files = await contentFingerprint(root, diff.changed_paths);
-  const base = candidate(root);
+  const base = scm.candidate();
   const body = { base, files };
   return { mode: "working-tree", base, files, tree_sha256: sha256(body) };
 }
@@ -1235,7 +1227,7 @@ async function registeredFollowUps(root, unitId) {
  */
 async function openDirectCandidate(root, unitId) {
   const findings = await listFindings(root, unitId).catch(() => []);
-  const head = candidate(root);
+  const head = scmFor(root).candidate();
   return findings.some((entry) => entry.finding?.body?.classification === "DIRECT-CANDIDATE"
     && entry.finding.lifecycle?.status === "OPEN"
     && entry.finding.body.candidate?.commit_sha === head.commit_sha);

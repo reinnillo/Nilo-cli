@@ -1,4 +1,4 @@
-import { candidate, hashWorkingFile, workingTreePaths } from "#core/git";
+import { scmFor } from "#core/scm";
 import { sha256 } from "#core/json";
 import { pathMatchesPattern } from "#execution/code-unit";
 
@@ -28,12 +28,13 @@ function isGeneratedBindingArtifact(path) {
  * exactamente qué se movió.
  */
 export function workingTreeEntries(root, scopePaths = null) {
-  const paths = workingTreePaths(root)
+  const scm = scmFor(root);
+  const paths = scm.workingTreePaths()
     .filter((path) => !isGeneratedBindingArtifact(path))
     .filter((path) => !scopePaths || scopePaths.some((pattern) => pathMatchesPattern(path, pattern)))
     .sort();
   if (paths.length > 1000) throw new Error("working tree excede el límite de 1000 archivos sin commitear");
-  return paths.map((path) => ({ path, sha256: hashWorkingFile(root, path) ?? "deleted" }));
+  return paths.map((path) => ({ path, sha256: scm.hashWorkingFile(path) ?? "deleted" }));
 }
 
 /**
@@ -44,7 +45,7 @@ export function workingTreeEntries(root, scopePaths = null) {
  * deja de valer, y eso no se negocia.
  */
 export function gitBinding(root, { scopePaths = null } = {}) {
-  const current = candidate(root);
+  const current = scmFor(root).candidate();
   return { ...current, working_tree_sha256: sha256(workingTreeEntries(root, scopePaths)),
     working_tree_scope: scopePaths ? [...scopePaths].sort() : null };
 }
@@ -63,7 +64,7 @@ export function bindingMatches(root, recorded) {
 
 /** Qué se movió entre lo aprobado y lo que hay ahora, para que el rechazo sirva. */
 export function bindingDrift(root, recorded) {
-  const current = candidate(root);
+  const current = scmFor(root).candidate();
   if (current.commit_sha !== recorded?.commit_sha || current.tree_sha !== recorded?.tree_sha) {
     return `el candidato pasó de ${recorded?.commit_sha} a ${current.commit_sha}`;
   }

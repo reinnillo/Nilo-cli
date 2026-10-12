@@ -1,4 +1,4 @@
-import { isAncestor, workingTreePaths } from "#core/git";
+import { scmFor } from "#core/scm";
 import { getWorkItem } from "#work/work-items";
 import { readUnitCodeRun } from "#work/candidate";
 import { candidateBase } from "#work/candidate-base";
@@ -38,7 +38,7 @@ export async function inheritedCandidate(root, runs) {
   for (const run of runs) {
     if (run.state === "COMPLETED" && run.transitions?.at(-1)?.event === "audit-pass") break;
     const base = candidateBase(run);
-    if (!base || !isAncestor(root, base, "HEAD")) break;
+    if (!base || !scmFor(root).isAncestor(base, "HEAD")) break;
     chain.push({ run, base });
   }
   if (!chain.length) return null;
@@ -73,6 +73,6 @@ export async function candidateChanges(root, id) {
   return { unit: id, status: item.status, run_state: run?.state ?? null, base, write_set: writeSet,
     extensions: reservation.extensions.map((entry) => ({ path: entry.path, reason: entry.reason ?? null })),
     candidate: paths.map((path) => ({ path, in_scope: inScope(path) })),
-    undelivered: workingTreePaths(root).filter((path) => !candidate.has(path) && !path.startsWith(".Nilo/"))
+    undelivered: scmFor(root).workingTreePaths().filter((path) => !candidate.has(path) && !path.startsWith(".Nilo/"))
       .map((path) => ({ path, in_scope: inScope(path) })) };
 }

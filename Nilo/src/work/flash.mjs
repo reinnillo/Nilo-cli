@@ -4,7 +4,7 @@ import { join, posix, relative } from "node:path";
 import { assertString, describedPattern, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
-import { git, hashWorkingFile, workingTreePaths } from "#core/git";
+import { scmFor } from "#core/scm";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { assertWritesInside, projectRelative } from "#core/project-boundary";
 import { discoverKnowledge } from "#knowledge/knowledge";
@@ -112,8 +112,9 @@ async function save(root, flash) {
 
 /** Lo que el árbol tiene sucio ahora, ruta a ruta, con su contenido: el punto de partida del flash. */
 function treeSnapshot(root) {
-  return Object.fromEntries(workingTreePaths(root).filter((path) => !path.startsWith(".Nilo/") && !path.startsWith(".claude/"))
-    .map((path) => [path, hashWorkingFile(root, path)]));
+  const scm = scmFor(root);
+  return Object.fromEntries(scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/") && !path.startsWith(".claude/"))
+    .map((path) => [path, scm.hashWorkingFile(path)]));
 }
 
 /**
@@ -219,7 +220,7 @@ function flashChanges(root, flash) {
   const current = treeSnapshot(root);
   const changed = [...new Set([...Object.keys(current), ...Object.keys(baseline)])]
     .filter((path) => current[path] !== baseline[path]).sort();
-  const fingerprint = sha256(changed.map((path) => [path, current[path] ?? hashWorkingFile(root, path) ?? null]));
+  const fingerprint = sha256(changed.map((path) => [path, current[path] ?? scmFor(root).hashWorkingFile(path) ?? null]));
   return { changed, fingerprint };
 }
 
@@ -391,23 +392,19 @@ export async function commitFlash({ project = ".", id, agentId, apply = false } 
   // árbol: lo ajeno que apareció después no es del flash. El documento vive en
   // `.Nilo`, que el proyecto no versiona: el commit lo cita.
   const paths = flash.rounds.at(-1).deliveries.at(-1).changed;
-  git(root, ["add", "--", ...paths]);
   const request = flash.requested.text.replace(/\s+/g, " ").trim();
   const short = request.length <= 60 ? request : `${request.slice(0, 60).replace(/\s+\S*$/, "")}…`;
   const subject = `fix(flash): ${short} (${id})`;
-  git(root, ["commit", "-m", subject, "-m", `Cambio flash desplegado, verificado por el planner y auditado.\nDocumento: .Nilo/work/flash/${id}.md`, "--", ...paths]);
-  const committed = { ...flash, commit: { agent_id: agentId, sha: git(root, ["rev-parse", "HEAD"]), branch: git(root, ["rev-parse", "--abbrev-ref", "HEAD"]), pushed: false } };
+  const scm = scmFor(root);
+  const commit = scm.commitPaths(paths, [subject, `Cambio flash desplegado, verificado por el planner y auditado.\nDocumento: .Nilo/work/flash/${id}.md`]);
+  if (commit.exit_code !== 0) throw new Error(`${commit.command} fallo: ${(commit.stderr || commit.stdout).trim()}`);
+  const committed = { ...flash, commit: { agent_id: agentId, sha: commit.sha, branch: scm.branch(), pushed: false } };
   return pushFlash(root, committed, agentId);
 }
 
 /** Pushea el commit del flash; sin push sigue APPROVED y `flash:commit` lo reintenta sin volver a commitear. */
 async function pushFlash(root, flash, agentId) {
-  const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { optional: true });
-  const remote = upstream ? null : (git(root, ["remote"], { optional: true }) ?? "").split(/\r?\n/).filter(Boolean)[0];
-  let pushed = false; let pushError = null;
-  if (upstream || remote) {
-    try { git(root, upstream ? ["push"] : ["push", "-u", remote, flash.commit.branch]); pushed = true; } catch (error) { pushError = error.message; }
-  } else pushError = "el repositorio no tiene remoto";
+  const { pushed, error: pushError } = scmFor(root).publish(flash.commit.branch);
   return withLock(harnessPaths(root).locks, "control", async () => {
     const fresh = await readFlash(root, flash.id);
     return save(root, { ...fresh, status: pushed ? "DONE" : "APPROVED",

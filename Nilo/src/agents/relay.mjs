@@ -1,5 +1,5 @@
 import { readFile, rm } from "node:fs/promises";
-import { git } from "#core/git";
+import { scmFor } from "#core/scm";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
@@ -55,7 +55,7 @@ export async function liveRelay(root, deps = {}, chain = null) {
 /** Foto del estado para saber qué cambió: HEAD y el estado de cada unit. */
 export async function stateSnapshot(root) {
   const items = await listWorkItems(root);
-  return { at: new Date().toISOString(), head: git(root, ["rev-parse", "HEAD"], { optional: true }),
+  return { at: new Date().toISOString(), head: scmFor(root).headId(),
     units: Object.fromEntries(items.map((item) => [item.id, item.status])) };
 }
 
@@ -64,9 +64,8 @@ export async function workSince(root, base) {
   const snapshot = await stateSnapshot(root);
   const units = Object.entries(snapshot.units).filter(([id, status]) => base?.units?.[id] !== status)
     .map(([id, status]) => ({ id, from: base?.units?.[id] ?? null, to: status }));
-  const range = base?.head && snapshot.head && base.head !== snapshot.head ? `${base.head}..${snapshot.head}` : null;
-  const commits = range ? (git(root, ["log", "--oneline", "--no-decorate", range], { optional: true }) ?? "")
-    .split("\n").filter(Boolean).slice(0, 30) : [];
+  const moved = base?.head && snapshot.head && base.head !== snapshot.head;
+  const commits = moved ? scmFor(root).log(base.head, snapshot.head).slice(0, 30) : [];
   return { units, commits, snapshot };
 }
 
@@ -160,7 +159,7 @@ function progressKey(root, payload) {
   const active = payload.active ?? {};
   return sha256({ unit: active.unit_id ?? null, status: active.status ?? null, run: active.code_run?.state ?? null,
     round: active.code_run?.round ?? null, command: payload.next?.command ?? null,
-    head: git(root, ["rev-parse", "HEAD"], { optional: true }) });
+    head: scmFor(root).headId() });
 }
 
 /**

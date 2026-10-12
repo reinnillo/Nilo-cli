@@ -4,12 +4,10 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { UPPER_ID, assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { discoverKnowledge } from "#knowledge/knowledge";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { scmFor } from "#core/scm";
 
 const ID = UPPER_ID;
 const REVISION = /^[0-9a-f]{40,64}$/i;
-const run = promisify(execFile);
 
 function fail(message) { throw new Error(`EXTERNAL-SERVICE-CONTRACT-INVALID: ${message}`); }
 function strings(value, label, { min = 0 } = {}) {
@@ -26,9 +24,11 @@ function immutableDocument(contract) {
   const { contract_sha256, ...unsigned } = contract;
   return sha256(canonicalJson(unsigned));
 }
-async function git(root, args) {
-  try { return (await run("git", ["-C", root, ...args], { encoding: "buffer" })).stdout; }
-  catch { fail(`source.revision no es un commit resoluble: ${args.at(-1)}`); }
+/** Los bytes de `path` en la revisión del servicio, o el fallo que dice que esa revisión no se puede leer. */
+function revisionBytes(scm, revision, path) {
+  const bytes = scm.blobAt(revision, path);
+  if (bytes === null) fail(`source.revision no es un commit resoluble: ${revision}:${path}`);
+  return bytes;
 }
 
 export async function validateExternalServiceContract(project, value, { checkFiles = true } = {}) {
@@ -58,11 +58,12 @@ export async function validateExternalServiceContract(project, value, { checkFil
   if (Date.parse(contract.expires_at) <= Date.now()) throw new Error(`EXTERNAL-SERVICE-CONTRACT-EXPIRED: ${contract.id}`);
   const pathHashes = {};
   if (checkFiles) {
-    await git(sourceRoot, ["cat-file", "-e", `${source.revision}^{commit}`]);
+    const scm = scmFor(sourceRoot);
+    if (!scm.hasRevision(source.revision)) fail(`source.revision no es un commit resoluble: ${source.revision}^{commit}`);
     for (const path of paths) {
       const target = resolve(sourceRoot, path);
       if (!childOf(sourceRoot, target)) fail(`observed_paths sale de source.root: ${path}`);
-      const bytes = await git(sourceRoot, ["show", `${source.revision}:${path}`]);
+      const bytes = revisionBytes(scm, source.revision, path);
       pathHashes[path] = sha256(bytes);
       if (contract.observed_path_sha256?.[path] && contract.observed_path_sha256[path] !== pathHashes[path]) fail(`observed_paths fue mutada en la revisión: ${path}`);
     }

@@ -29,7 +29,7 @@ import { REQUEST_STORE } from "#work/request-store";
 import { requestsOverview } from "#work/requests";
 import { RESTRUCTURE_MARK } from "#work/phase-kinds";
 import { externalMountDiagnostics, mountFlagFor } from "#execution/mount-scope";
-import { git, workingTreePaths } from "#core/git";
+import { scmFor } from "#core/scm";
 import { listAgentSessions, sessionInitiative } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -1014,8 +1014,9 @@ const UNOWNED_LISTED = 10;
  * fuera de `.Nilo/`.
  */
 async function unownedChanges(root) {
-  if (git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) !== "true") return null;
-  const paths = workingTreePaths(root).filter((path) => !path.startsWith(".Nilo/"));
+  const scm = scmFor(root);
+  if (!scm.available()) return null;
+  const paths = scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/"));
   if (!paths.length) return null;
   const reservations = await liveReservations(root);
   const free = paths.filter((path) => !reservations.some((reservation) => reservationCovers(reservation, path))).sort();

@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, resolveProject } from "#core/paths";
-import { git } from "#core/git";
+import { scmFor } from "#core/scm";
 import { createFileSafely } from "#core/files";
 import { sha256, writeJsonAtomic } from "#core/json";
 
@@ -179,9 +179,10 @@ export async function exploreProject(project = ".") {
   // salto en los 5. Una alerta de seguridad que grita sin motivo enseña a
   // ignorarla, asi que se comprueba si git los sigue de verdad.
   const envFiles = files.filter((path) => /(^|\/)\.env(\.|$)/.test(path) && !/\.example$|\.sample$|\.template$/.test(path));
-  const isRepository = git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) === "true";
+  const scm = scmFor(root);
+  const isRepository = scm.available();
   const trackedEnv = isRepository
-    ? envFiles.filter((path) => git(root, ["ls-files", "--error-unmatch", "--", path], { optional: true }) !== null)
+    ? envFiles.filter((path) => scm.isTracked(path))
     : [];
 
   // `tsconfig.json` seguia leyendose solo en la raiz. En un monorepo poliglota

@@ -1,6 +1,6 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
-import { git } from "#core/git";
+import { scmFor } from "#core/scm";
 import { projectRelative, writeOutsideProblem } from "#core/project-boundary";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { ecosystemServices } from "#knowledge/ecosystem";
@@ -289,18 +289,6 @@ export async function writeDecision(root, relativePath, { agentId = null, record
     reason: `${path} no está en ninguna reserva viva: se suma a la reserva de ${own.unit_id}; di en tu entrega por qué lo tocaste` };
 }
 
-const lines = (output) => (output ?? "").split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
-
-/**
- * Lo que el árbol de trabajo tiene distinto de `commit`, fichero a fichero: lo
- * trackeado que difiere (también lo borrado) y lo nuevo sin trackear. Sin commit
- * (un repositorio sin historia) todo lo que hay es nuevo.
- */
-function changedSince(root, commit) {
-  const tracked = commit ? lines(git(root, ["diff", "--name-only", "--no-renames", commit], { optional: true })) : [];
-  return [...new Set([...tracked, ...lines(git(root, ["ls-files", "--others", "--exclude-standard"], { optional: true }))])];
-}
-
 /**
  * Lo que la unit cambió frente a `base`, la base de su candidato: lo que el árbol
  * tiene distinto de ese commit, lo haya commiteado o no, dentro de su reserva.
@@ -311,8 +299,9 @@ function changedSince(root, commit) {
 export function reservedChanges(root, reservation, base = null, { excluded = [] } = {}) {
   const skip = new Set(excluded);
   const own = (path) => !path.startsWith(".Nilo/") && !skip.has(path) && reservationCovers(reservation, path);
-  const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { optional: true }) || null;
-  const paths = changedSince(root, base ?? head).filter(own).sort();
-  const uncommitted = base === head ? paths : changedSince(root, head).filter(own).sort();
+  const scm = scmFor(root);
+  const head = scm.headId();
+  const paths = scm.changedSince(base ?? head).filter(own).sort();
+  const uncommitted = base === head ? paths : scm.changedSince(head).filter(own).sort();
   return { base: base ?? head, head, paths, uncommitted };
 }

@@ -6,7 +6,7 @@ import { BLOCK_AUDIT_SCHEMA_VERSION, blockAuditState, blockAwaitsDiagnosis } fro
 import { auditValidationPlan, missingValidationFollowUp, preexistingFailureFollowUp } from "#quality/audit-validations";
 import { readUnitCodeRun } from "#work/candidate";
 import { releaseBlockClaim } from "#work/claims";
-import { git, gitResult } from "#core/git";
+import { scmFor } from "#core/scm";
 import { uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
 import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
@@ -69,9 +69,9 @@ function findingOf(unit, failure) {
  * si falla, no se registra nada y la auditoría se repite.
  */
 function assertCanCommit(root, block) {
-  const identity = gitResult(root, ["var", "GIT_COMMITTER_IDENT"]);
-  if (identity.exit_code !== 0) {
-    throw new Error(`BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque ${block} (${identity.stderr.trim().split("\n")[0]}); `
+  const identity = scmFor(root).canCommit();
+  if (!identity.ok) {
+    throw new Error(`BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque ${block} (${identity.detail}); `
       + `no se registró ningún veredicto. Configura user.name y user.email y repite nilo code:block:audit --block ${block}`);
   }
 }
@@ -90,14 +90,10 @@ async function commitUnits(root, block, units, agentId) {
     const paths = await uncommittedCandidatePaths(root, unit, await readUnitCodeRun(root, unit));
     if (!paths.length) { commits.set(unit, { sha: null, paths: [] }); continue; }
     const { goal } = (await getWorkItem(root, unit)).item;
-    git(root, ["add", "--", ...paths]);
-    const result = gitResult(root, ["commit", "--only", "-m", `feat: ${goal}`,
-      "-m", `Unit ${unit} del bloque ${block}, auditado entero por ${agentId}.`, "--", ...paths]);
-    if (result.exit_code === 0) commits.set(unit, { sha: git(root, ["rev-parse", "HEAD"]), paths });
-    else {
-      git(root, ["reset", "-q", "--", ...paths]);
-      commits.set(unit, { rejected: { id: "commit", category: "git", command: "git commit", ...result }, paths });
-    }
+    const { sha, command, ...result } = scmFor(root).commitPaths(paths,
+      [`feat: ${goal}`, `Unit ${unit} del bloque ${block}, auditado entero por ${agentId}.`]);
+    if (result.exit_code === 0) commits.set(unit, { sha, paths });
+    else commits.set(unit, { rejected: { id: "commit", category: "git", command, ...result }, paths });
   }
   return commits;
 }

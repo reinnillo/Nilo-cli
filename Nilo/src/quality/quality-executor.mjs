@@ -1,7 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { candidate } from "#core/git";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { recordTelemetry, runtimeTiming } from "#runtime/telemetry";
 import { readHistory } from "#work/history-store";

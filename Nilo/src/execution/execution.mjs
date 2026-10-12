@@ -5,7 +5,7 @@ import { basename, delimiter, dirname, extname, isAbsolute, join, relative, reso
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { runnerVisibilityDiagnostics } from "#execution/mount-scope";
-import { candidate, git } from "#core/git";
+import { scmFor } from "#core/scm";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { WRITE_OUTSIDE_REMEDY } from "#core/project-boundary";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath, writeManagedJson } from "#core/paths";
@@ -533,7 +533,7 @@ async function prepareScratch(workspaceRoot, runner, operation) {
     if (await isDirectory(host)) { paths.push(path); continue; }
     if (await exists(host)) { skipped.push({ path, reason: "existe y no es un directorio" }); continue; }
     if (!(await isDirectory(dirname(host)))) { skipped.push({ path, reason: "su directorio padre no existe" }); continue; }
-    if (git(workspace, ["check-ignore", "-q", "--", path], { optional: true }) === null) {
+    if (!scmFor(workspace).isIgnored(path)) {
       skipped.push({ path, reason: "Git no la ignora y Nilo no crea directorios del proyecto" });
       continue;
     }

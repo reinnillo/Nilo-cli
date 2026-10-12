@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UNIT_REF, UPPER_ID, assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { blobAt, candidate, isAncestor } from "#core/git";
+import { scmFor } from "#core/scm";
 import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { unitDirectory, unitFile } from "#work/unit-ref";
@@ -120,7 +120,7 @@ export async function createFinding({
       paths: normalizedPaths,
       evidence: evidenceEntries,
       target_work_item_id: targetId,
-      candidate: candidate(root),
+      candidate: scmFor(root).candidate(),
       candidate_effect: classification === "DIRECT-CANDIDATE" ? "local" : "none",
       actor_role: actorRole,
       created_at: new Date().toISOString(),
@@ -173,8 +173,8 @@ function sameCandidate(left, right) {
  * hard error, because the recorded proof no longer exists.
  */
 function candidateStillReachable(root, resolutionCandidate, head) {
-  if (sameCandidate(resolutionCandidate, candidate(root, head))) return true;
-  return isAncestor(root, resolutionCandidate?.commit_sha, head);
+  if (sameCandidate(resolutionCandidate, scmFor(root).candidate(head))) return true;
+  return scmFor(root).isAncestor(resolutionCandidate?.commit_sha, head);
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -218,7 +218,7 @@ async function pinFile(root, value, label) {
  * ruta o la copia de `pinFile`. Todo lector de evidencia fijada pasa por aquí.
  */
 async function pinnedContent(root, ref, commitSha = null) {
-  const recorded = commitSha ? blobAt(root, commitSha, ref.path) : null;
+  const recorded = commitSha ? scmFor(root).blobAt(commitSha, ref.path) : null;
   if (recorded && sha256(recorded) === ref.sha256) return { state: "intact", bytes: recorded, from: "git" };
   const absolute = underRoot(root, ref.path);
   const present = await exists(absolute);
@@ -346,7 +346,7 @@ export async function resolveFinding({ project = ".", id, findingId, claimId, ow
     }
     if (Date.parse(claim.expires_at) <= Date.now()) throw new Error("El claim del auditor expiró");
     const { findingPath, finding } = await openDirectFinding(root, harness, id, findingId);
-    const currentCandidate = candidate(root, head);
+    const currentCandidate = scmFor(root).candidate(head);
     if (sameCandidate(currentCandidate, finding.body.candidate) || currentCandidate.tree_sha === finding.body.candidate?.tree_sha) {
       throw new Error("La resolución requiere un candidato nuevo con árbol distinto al finding");
     }
@@ -372,7 +372,7 @@ export async function resolveVerifiedFinding({ project = ".", id, findingId, aud
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const { findingPath, finding } = await openDirectFinding(root, harness, id, findingId);
-    return writeResolution(root, findingPath, finding, { candidate: candidate(root), resolved_at: new Date().toISOString(), resolved_by: auditor,
+    return writeResolution(root, findingPath, finding, { candidate: scmFor(root).candidate(), resolved_at: new Date().toISOString(), resolved_by: auditor,
       evidence: [], block_audit: { block, observed, evidence } });
   });
 }

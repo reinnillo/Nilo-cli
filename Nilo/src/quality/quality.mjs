@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { changedPaths, candidate, git, workingTreePaths } from "#core/git";
+import { scmFor } from "#core/scm";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem } from "#work/work-items";
@@ -367,12 +367,13 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
   if (!base) throw new QualityPlanError("QUALITY-PLAN-BASE-REQUIRED", "quality:plan requiere --base");
   let changes;
-  try { changes = changedPaths(root, base, head); }
+  const scm = scmFor(root);
+  try { changes = scm.changedPaths(base, head); }
   catch (error) { throw new QualityPlanError("QUALITY-DIFF-INVALID", `QUALITY-DIFF-INVALID: ${root}: ${error.message}`); }
   if (!changes.length) {
     // El developer puede entregar con el árbol sin commitear (`code:run` lo
     // acepta), pero el plan mide `base..head`: sin commit no hay diff que medir.
-    const uncommitted = head === "HEAD" ? workingTreePaths(root).filter((path) => !path.startsWith(".Nilo/")) : [];
+    const uncommitted = head === "HEAD" ? scm.workingTreePaths().filter((path) => !path.startsWith(".Nilo/")) : [];
     if (uncommitted.length) {
       const shown = uncommitted.slice(0, 5).join(", ") + (uncommitted.length > 5 ? `, … (+${uncommitted.length - 5})` : "");
       throw new QualityPlanError("QUALITY-CANDIDATE-UNCOMMITTED", `No hay diff entre ${base} y ${head}: el candidato tiene cambios sin commitear (${shown}). `
@@ -392,7 +393,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   const affectedWorkspaces = affectedWorkspaceNames(workspaceGraph, changes.map((change) => change.path));
   const affectedPackages = [...new Set(classified.map((change) => change.package))].sort();
   const { definitions, excluded: excludedGlobalHealth } = validationDefinitions(config, effectiveRisk);
-  const candidateHead = candidate(root, head);
+  const candidateHead = scm.candidate(head);
   const environmentAllowlist = [...new Set(config.quality?.evidence?.environment_allowlist ?? [])].sort();
   const environmentFingerprint = Object.fromEntries(environmentAllowlist.map((name) => [name, process.env[name] === undefined ? null : sha256(process.env[name])]));
   const selected = definitions.map((definition) => {
@@ -406,7 +407,7 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
       || scopeParts.some((prefix) => prefix === "." || change.path.startsWith(`${prefix}/`)));
     const files = relevant.length ? relevant : classified;
     const fingerprint = files.map((change) => ({ path: change.path, status: change.status,
-      blob: change.status.startsWith("D") ? "deleted" : git(root, ["rev-parse", `${candidateHead.commit_sha}:${change.path}`], { optional: true }) ?? "missing" }));
+      blob: change.status.startsWith("D") ? "deleted" : scm.contentId(candidateHead.commit_sha, change.path) ?? "missing" }));
     const dependencyState = {
       packages: workspaceGraph.packages.filter((entry) => dependencyNames.includes(entry.name)).map((entry) => ({ name: entry.name, manifest_sha256: entry.manifest_sha256 })),
       lockfiles: workspaceGraph.lockfiles,
@@ -481,12 +482,12 @@ export async function buildQualityPlan({ project = ".", id, base, head = "HEAD",
   for (const validation of selected) buckets[validation.selection_bucket].push(validation);
   for (const value of Object.values(buckets)) value.sort((a, b) => a.id.localeCompare(b.id));
   const missingCategories = requiredCategories.filter((category) => !buckets.required.some((entry) => entry.category === category));
-  const generatedAt = git(root, ["show", "-s", "--format=%cI", candidateHead.commit_sha]);
+  const generatedAt = scm.revisionDate(candidateHead.commit_sha);
   const body = {
     schema_version: "2.0.0", work_item_id: id, behavior, environment, fixture,
     validation_scope: "candidate-diff-and-direct-acceptance-only", acceptance: item.acceptance,
     global_health: { command: "nilo validate", candidate_effect: "none", excluded_validations: excludedGlobalHealth },
-    base_sha: candidate(root, base).commit_sha, head: candidateHead,
+    base_sha: scm.candidate(base).commit_sha, head: candidateHead,
     risk: effectiveRisk,
     declared_risk: item.risk, derived_risk: derivedRisk, effective_risk: effectiveRisk,
     changed_files: classified.map(({ status, path }) => ({ status, path })),

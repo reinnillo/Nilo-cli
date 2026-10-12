@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { candidate } from "#core/git";
+import { scmFor } from "#core/scm";
 import { sha256 } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
@@ -20,7 +20,7 @@ export function qualityPlanPath(root, id) {
 
 /** Un plan de otro candidato no se ejecuta. */
 export function assertPlanHead(plan, root) {
-  const current = candidate(root);
+  const current = scmFor(root).candidate();
   if (sha256(plan.head) !== sha256(current)) {
     throw new Error(`QUALITY-HEAD-MISMATCH: el plan audita ${plan.head.commit_sha} y el proyecto está en ${current.commit_sha}`);
   }

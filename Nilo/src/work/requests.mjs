@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { relative } from "node:path";
 import { LOWER_ID, REQUEST_ID, assertString } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { git } from "#core/git";
+import { scmFor } from "#core/scm";
 import { normalizeUntrustedText } from "#core/untrusted-text";
 import { discoverKnowledge } from "#knowledge/knowledge";
 import { listEcosystemServices } from "#knowledge/ecosystem";
@@ -309,8 +309,8 @@ async function verifiedEvidence(root, refs) {
   for (const ref of [...new Set(refs)]) {
     if (COMMIT.test(ref)) {
       let found = null;
-      try { found = git(root, ["cat-file", "-e", `${ref}^{commit}`], { optional: true }); } catch (error) { problems.push(`${ref}: ${error.message}`); continue; }
-      if (found === null) problems.push(`${ref} no es un commit de este repositorio`);
+      try { found = scmFor(root).hasRevision(ref); } catch (error) { problems.push(`${ref}: ${error.message}`); continue; }
+      if (!found) problems.push(`${ref} no es un commit de este repositorio`);
       else evidence.push({ kind: "commit", ref });
       continue;
     }
