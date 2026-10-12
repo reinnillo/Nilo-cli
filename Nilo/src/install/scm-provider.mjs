@@ -3,6 +3,7 @@ import { readJson } from "#core/json";
 import { scmFor, scmProviderName } from "#core/scm";
 import { createBaseSnapshot } from "#core/snapshot";
 import { liveReservations, reservationCovers } from "#work/reservations";
+import { unitLocations } from "#work/unit-storage";
 import { scmBaseSummary } from "#install/install";
 
 /**
@@ -16,7 +17,9 @@ import { scmBaseSummary } from "#install/install";
  * como cambio suyo y se audita, en vez de quedar dentro de la base.
  */
 export async function pendingWork(root) {
-  const reservations = await liveReservations(root);
+  // Las units, tal como están en disco: `upgrade` lo pregunta antes de llevarlas al schema vigente.
+  const items = [...(await unitLocations(root)).values()].map((location) => location.item);
+  const reservations = await liveReservations(root, items);
   return (path) => reservations.some((reservation) => reservationCovers(reservation, path));
 }
 

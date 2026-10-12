@@ -135,28 +135,42 @@ export function manifestChanges(before, after) {
     .map((path) => ({ status: !(path in before) ? "A" : !(path in after) ? "D" : "M", path }));
 }
 
-/** Escribe una instantánea y la hace cabeza. */
-function writeSnapshot(root, { parent, message, files }) {
+/** Una instantánea nueva, sin escribir: su id es el sha256 de su cuerpo. */
+function buildSnapshot({ parent, message, files }) {
   const body = { schema_version: SCHEMA_VERSION, parent, message, created_at: new Date().toISOString(), files };
-  const snapshot = { id: sha256(body), tree: sha256(files), ...body };
-  const paths = snapshotPaths(root);
-  writeAtomic(join(paths.snapshots, `${snapshot.id}.json`), `${JSON.stringify(snapshot, null, 2)}\n`);
-  writeAtomic(paths.head, `${snapshot.id}\n`);
+  return { id: sha256(body), tree: sha256(files), ...body };
+}
+
+/** Los ficheros que la guardan y la hacen cabeza, relativos a la raíz. */
+export function snapshotRecords(snapshot) {
+  return [{ path: `.Nilo/scm/snapshots/${snapshot.id}.json`, content: `${JSON.stringify(snapshot, null, 2)}\n` },
+    { path: ".Nilo/scm/HEAD", content: `${snapshot.id}\n` }];
+}
+
+/** Escribe una instantánea y la hace cabeza. */
+function writeSnapshot(root, snapshot) {
+  for (const record of snapshotRecords(snapshot)) writeAtomic(join(root, record.path), record.content);
   return snapshot;
 }
 
 /**
- * La base de un proyecto sin git: lo que hay ahora, menos `pending` (rutas cuyo
- * estado anterior no se conoce, como lo que una unit en marcha escribió sin que
- * nadie lo midiera), que así cuenta como cambio. No guarda contenido.
+ * La base de un proyecto sin git, sin escribirla: lo que hay ahora, menos
+ * `pending` (rutas cuyo estado anterior no se conoce, como lo que una unit en
+ * marcha escribió sin que nadie lo midiera), que así cuenta como cambio. No
+ * guarda contenido. `upgrade` la planifica y la escribe con sus copias.
  */
-export async function createBaseSnapshot(root, { message = "base", pending = () => false } = {}) {
+export function baseSnapshot(root, { message = "base", pending = () => false } = {}) {
+  const files = Object.fromEntries(Object.entries(workingManifest(root)).filter(([path]) => !pending(path)));
+  return buildSnapshot({ parent: null, message, files });
+}
+
+/** Escribe la base si el proyecto no tiene cabeza; si la tiene, la devuelve. */
+export async function createBaseSnapshot(root, options = {}) {
   const paths = snapshotPaths(root);
   mkdirSync(paths.directory, { recursive: true });
   return withLock(paths.directory, "scm", async () => {
     if (headId(root)) return readSnapshot(root, headId(root));
-    const files = Object.fromEntries(Object.entries(workingManifest(root)).filter(([path]) => !pending(path)));
-    return writeSnapshot(root, { parent: null, message, files });
+    return writeSnapshot(root, baseSnapshot(root, options));
   });
 }
 
@@ -184,7 +198,7 @@ export async function commitSnapshot(root, paths, message) {
       if (!existsSync(object)) writeAtomic(object, bytes);
       files[path] = digest;
     }
-    return writeSnapshot(root, { parent, message, files });
+    return writeSnapshot(root, buildSnapshot({ parent, message, files }));
   });
 }
 

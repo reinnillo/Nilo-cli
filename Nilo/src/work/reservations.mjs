@@ -118,11 +118,12 @@ export async function settleReservation(root, item) {
  *
  * Cada una lleva su titular: el claim de escritura vivo, con el `agent_id` del
  * subagente si se ligó (`claim:bind`), o `null` si nadie la trabaja ahora.
+ * `items` son las units ya leídas; sin ellas, las de `listWorkItems`.
  */
-export async function liveReservations(root) {
+export async function liveReservations(root, items = null) {
   const claims = await liveUnitClaims(root);
   const reservations = [];
-  for (const item of await listWorkItems(root)) {
+  for (const item of items ?? await listWorkItems(root)) {
     const reservation = await liveReservation(root, item, claims);
     if (reservation) reservations.push(reservation);
   }

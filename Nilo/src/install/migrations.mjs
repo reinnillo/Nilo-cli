@@ -25,6 +25,7 @@ import { RETIRED_INITIATIVES, convertUnitTo9, currentExecution, legacyArchive } 
 import { convertUnitTo10 } from "#install/release-10-migration";
 import { openUnitsWritingOutside, readOnlyExtraMounts } from "#install/release-11-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
+import { scmMigration } from "#install/release-12-1-migration";
 import { isOpenStatus } from "#work/unit-states";
 
 const TARGET_VERSION = "2.1.0";
@@ -504,14 +505,17 @@ async function treeStandardMigration(root) {
   return { targets, correspondences, trees };
 }
 
-async function buildTargets(discovery, config) {
+async function buildTargets(discovery, config, scm = null) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".Nilo/docs" };
   const nextConfig = transformConfig(config, {
     seedHarnessSelfTest: await isHarnessProductRepo(discovery.project),
   });
+  // 12.1.0 (G1): sin repositorio que lo contenga, el proyecto pasa a medirse con instantáneas.
+  if (scm) nextConfig.scm = { ...nextConfig.scm, provider: "none" };
   const targets = [
     target(discovery.project, ".Nilo/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
+    ...(scm?.records ?? []).map((record) => target(discovery.project, record.path, record.content, "runtime-state")),
     target(discovery.project, ".Nilo/schema/config.schema.json", await renderTemplate("nilo/config.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge.schema.json", await renderTemplate("nilo/knowledge.schema.json", context)),
     target(discovery.project, ".Nilo/schema/storage-record.schema.json", await renderTemplate("nilo/storage-record.schema.json", context)),
@@ -652,7 +656,8 @@ export async function planUpgrade({ project = "." } = {}) {
   const configPath = join(discovery.project, ".Nilo", "config.json");
   const config = await readJson(configPath);
   const nextExecution = currentExecution(config.execution);
-  const targets = await buildTargets(discovery, config);
+  const scm = await scmMigration(discovery.project, config);
+  const targets = await buildTargets(discovery, config, scm);
   // The queue is captured before any target is planned.  No control work-item is
   // created here: the exact captured set is what gets mirrored.
   const queueSnapshot = await snapshotQueue(discovery.project);
@@ -732,6 +737,7 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(unitStates.length ? { unit_states: unitStates } : {}),
     ...(legacy.archived.length ? { legacy_archive: legacy.archived } : {}),
     ...(readOnlyMounts.length ? { mounts_to_read_only: readOnlyMounts } : {}),
+    ...(scm ? { scm: scm.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro del repo) y pide lo del otro servicio con nilo request:send" } } : {}),
     isolation: { mode: nextExecution.isolation, image: nextExecution.runners?.docker?.image ?? null },
