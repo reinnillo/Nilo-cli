@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
+import { SKIP_DIRECTORIES } from "#core/project-boundary";
+import { scmProviderName } from "#core/scm";
 import { SURVEY_SENSITIVE_NAMES, containsSensitiveMaterial } from "#knowledge/knowledge";
 import { extractFile, isTestPath, tokenize } from "#knowledge/index-extractors";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -30,8 +32,6 @@ import { unitRefFromKey } from "#work/unit-ref";
 export const INDEX_SCHEMA_VERSION = "1.1.0";
 export const DEFAULT_INDEX_LIMITS = Object.freeze({ max_files: 50_000, max_file_bytes: 512 * 1024 });
 
-const SKIP_DIRECTORIES = new Set([".git", ".Nilo", ".claude", ".codex", ".agents", "node_modules", ".next", ".nuxt", "dist", "build", "coverage", "vendor",
-  "__pycache__", ".venv", "venv", "target", ".pytest_cache", ".output"]);
 const BINARY_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".icns", ".pdf", ".zip", ".gz",
   ".tgz", ".bz2", ".xz", ".7z", ".rar", ".jar", ".war", ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".lib",
   ".class", ".pyc", ".wasm", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".wav", ".ogg", ".mov", ".avi",
@@ -139,8 +139,10 @@ async function stagedListing(root, session) {
  * consulta; así sólo se miran los modificados y los nuevos.
  */
 async function projectFiles(root, limits, session = null) {
-  // `ls-files -m` hace lo mismo que `diff-files` y tarda cuatro veces más.
-  const [staged, modified, others] = await Promise.all([stagedListing(root, session),
+  // `ls-files -m` hace lo mismo que `diff-files` y tarda cuatro veces más. Sin
+  // git (`scm.provider: none`) no se pregunta a ninguno: un repo padre
+  // contestaría por el suyo.
+  const [staged, modified, others] = scmProviderName(root) === "none" ? [null, null, null] : await Promise.all([stagedListing(root, session),
     git(root, ["diff-files", "--name-only", "--relative", "-z"]), git(root, ["ls-files", "-o", "--exclude-standard", "-z"])]);
   const source = staged === null || modified === null || others === null ? "walk" : "git";
   const clean = new Map();

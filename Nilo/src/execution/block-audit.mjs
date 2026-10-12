@@ -90,7 +90,7 @@ async function commitUnits(root, block, units, agentId) {
     const paths = await uncommittedCandidatePaths(root, unit, await readUnitCodeRun(root, unit));
     if (!paths.length) { commits.set(unit, { sha: null, paths: [] }); continue; }
     const { goal } = (await getWorkItem(root, unit)).item;
-    const { sha, command, ...result } = scmFor(root).commitPaths(paths,
+    const { sha, command, ...result } = await scmFor(root).commitPaths(paths,
       [`feat: ${goal}`, `Unit ${unit} del bloque ${block}, auditado entero por ${agentId}.`]);
     if (result.exit_code === 0) commits.set(unit, { sha, paths });
     else commits.set(unit, { rejected: { id: "commit", category: "git", command, ...result }, paths });

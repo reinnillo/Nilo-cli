@@ -396,7 +396,7 @@ export async function commitFlash({ project = ".", id, agentId, apply = false } 
   const short = request.length <= 60 ? request : `${request.slice(0, 60).replace(/\s+\S*$/, "")}…`;
   const subject = `fix(flash): ${short} (${id})`;
   const scm = scmFor(root);
-  const commit = scm.commitPaths(paths, [subject, `Cambio flash desplegado, verificado por el planner y auditado.\nDocumento: .Nilo/work/flash/${id}.md`]);
+  const commit = await scm.commitPaths(paths, [subject, `Cambio flash desplegado, verificado por el planner y auditado.\nDocumento: .Nilo/work/flash/${id}.md`]);
   if (commit.exit_code !== 0) throw new Error(`${commit.command} fallo: ${(commit.stderr || commit.stdout).trim()}`);
   const committed = { ...flash, commit: { agent_id: agentId, sha: commit.sha, branch: scm.branch(), pushed: false } };
   return pushFlash(root, committed, agentId);

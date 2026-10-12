@@ -152,7 +152,7 @@
       ],
       "properties": {
         "provider": {
-          "const": "git"
+          "enum": ["git", "none"]
         },
         "required_for_governance": {
           "type": "boolean"

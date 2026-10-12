@@ -48,7 +48,15 @@ function owningService(services, target) {
 }
 
 /** Lo que marca la raíz de otro repo: su Git o su Nilo. */
-const REPO_MARKERS = [".git", join(".Nilo", "config.json")];
+export const REPO_MARKERS = [".git", join(".Nilo", "config.json")];
+
+/**
+ * Directorios que no son contenido del proyecto: control de versiones, estado
+ * de Nilo y de los agentes, dependencias, salidas de build y cachés. El índice
+ * del proyecto no los lee y una instantánea sin git no los mide.
+ */
+export const SKIP_DIRECTORIES = new Set([".git", ".Nilo", ".claude", ".codex", ".agents", "node_modules", ".next", ".nuxt", "dist", "build", "coverage", "vendor",
+  "__pycache__", ".venv", "venv", "target", ".pytest_cache", ".output"]);
 
 /**
  * El repo anidado bajo `root` que contiene `path` (C2, 11.0.0), o null. Los

@@ -1,6 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { blobAt, candidate, changedPaths, git, gitResult, hashWorkingFile, isAncestor, workingTreePaths } from "#core/git";
+import { commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotLineage,
+  workingHash, workingManifest } from "#core/snapshot";
 
 /**
  * El control de versiones del proyecto, por un solo sitio (R1, 12.1.0). El flujo
@@ -82,7 +84,7 @@ function gitProvider(root) {
      * el índice no entra). Un commit que falla es el rechazo de un hook: sus rutas
      * salen del índice y se devuelve su salida entera.
      */
-    commitPaths: (paths, messages) => {
+    commitPaths: async (paths, messages) => {
       git(root, ["add", "--", ...paths]);
       const result = gitResult(root, ["commit", "--only", ...messages.flatMap((message) => ["-m", message]), "--", ...paths]);
       if (result.exit_code === 0) return { ...result, sha: git(root, ["rev-parse", "HEAD"]) };
@@ -109,7 +111,72 @@ function strictOperations(strict, provider) {
     .map(([key, value]) => [key, LENIENT.has(key) || typeof value !== "function" ? value : strict(value)]));
 }
 
-const PROVIDERS = { git: gitProvider };
+/**
+ * Sin git (S2, 12.1.0): las instantáneas de Nilo (`#core/snapshot`) responden a
+ * las mismas preguntas. Una revisión es una instantánea (`HEAD`, su id o un
+ * prefijo); `commit_sha` es su id y `tree_sha` el sha256 de su manifiesto.
+ */
+function noneProvider(root) {
+  const snapshot = (revision) => {
+    const found = resolveSnapshot(root, revision);
+    if (!found) {
+      throw new Error(`SCM-REVISION-UNKNOWN: ${revision} no es una instantánea de ${root}`
+        + (revision === "HEAD" ? " (no tiene instantánea base: nilo scm:use none la crea)" : ""));
+    }
+    return found;
+  };
+  const filesAt = (revision) => (revision ? snapshot(revision).files : {});
+  const changedSince = (revision) => manifestChanges(filesAt(revision), workingManifest(root)).map((change) => change.path);
+  return {
+    name: "none",
+    root,
+    available: () => true,
+    headId: () => headId(root),
+    candidate: (revision = "HEAD") => {
+      const found = snapshot(revision);
+      return { commit_sha: found.id, tree_sha: found.tree };
+    },
+    changedPaths: (base, head = "HEAD") => manifestChanges(snapshot(base).files, snapshot(head).files),
+    changedSince,
+    diffStat: (base, paths) => {
+      const before = filesAt(base);
+      return paths.map((path) => {
+        const now = workingHash(root, path);
+        return ` ${path} | ${!(path in before) ? "nuevo" : now === null ? "borrado" : "cambiado"}`;
+      }).join("\n");
+    },
+    workingTreePaths: () => changedSince(headId(root)),
+    hashWorkingFile: (path) => workingHash(root, path),
+    isAncestor: (ancestor, descendant) => {
+      const older = resolveSnapshot(root, ancestor);
+      const newer = resolveSnapshot(root, descendant);
+      return Boolean(older && newer) && snapshotLineage(root, newer).lineage.some((entry) => entry.id === older.id);
+    },
+    blobAt: (revision, path) => snapshotBlob(root, resolveSnapshot(root, revision), path),
+    contentId: (revision, path) => resolveSnapshot(root, revision)?.files?.[path] ?? null,
+    revisionDate: (revision) => snapshot(revision).created_at,
+    hasRevision: (ref) => resolveSnapshot(root, ref) !== null,
+    log: (from, to) => {
+      const older = resolveSnapshot(root, from);
+      const newer = resolveSnapshot(root, to);
+      if (!newer) return [];
+      return snapshotLineage(root, newer, { until: older?.id ?? null }).lineage
+        .map((entry) => `${entry.id.slice(0, 12)} ${entry.message.split("\n")[0]}`);
+    },
+    isIgnored: (path) => excludedFromSnapshot(root, path),
+    isTracked: (path) => Boolean(resolveSnapshot(root, "HEAD")?.files?.[path]),
+    canCommit: () => ({ ok: true }),
+    commitPaths: async (paths, messages) => {
+      const frozen = await commitSnapshot(root, paths, messages.join("\n\n"));
+      return { exit_code: 0, stdout: "", stderr: "", sha: frozen.id, command: "nilo scm:commit" };
+    },
+    branch: () => null,
+    /** Sin git no hay a dónde publicar: congelar es el cierre. */
+    publish: () => ({ pushed: false, error: null, applicable: false }),
+  };
+}
+
+const PROVIDERS = { git: gitProvider, none: noneProvider };
 const configured = new Map();
 
 /**
