@@ -93,10 +93,12 @@ export function renderFlashDocument(flash) {
     lines.push("## Auditoría", "", ...flash.audits.map((entry) => `- ${entry.at} ${entry.agent_id}: ${entry.verdict} — ${entry.notes}`), "");
   }
   if (flash.commit) {
-    lines.push("## Commit", "", `\`${flash.commit.sha}\` en \`${flash.commit.branch}\` (${flash.commit.pushed ? "pusheado" : `sin push: ${flash.commit.push_error}`}), ${flash.commit.at}.`, "");
+    lines.push("## Commit", "", flash.commit.scm === "none"
+      ? `Instantánea de Nilo \`${flash.commit.sha}\` (sin git: no hay a dónde publicar), ${flash.commit.at}.`
+      : `\`${flash.commit.sha}\` en \`${flash.commit.branch}\` (${flash.commit.pushed ? "pusheado" : `sin push: ${flash.commit.push_error}`}), ${flash.commit.at}.`, "");
   }
   lines.push("## Pendiente en el flujo normal", "",
-    flash.status === "DONE" ? "Nada: el cambio quedó auditado, commiteado y pusheado."
+    flash.status === "DONE" ? `Nada: el cambio quedó auditado, ${flash.commit?.scm === "none" ? "congelado" : "commiteado y pusheado"}.`
       : "Este cambio está o estará en producción sin commit. Retómalo con este documento: el planner lo verifica, "
         + "un auditor que no lo codeó lo audita y sólo con su PASS se commitea y pushea.", "");
   return lines.join("\n");
@@ -398,16 +400,20 @@ export async function commitFlash({ project = ".", id, agentId, apply = false } 
   const scm = scmFor(root);
   const commit = await scm.commitPaths(paths, [subject, `Cambio flash desplegado, verificado por el planner y auditado.\nDocumento: .Nilo/work/flash/${id}.md`]);
   if (commit.exit_code !== 0) throw new Error(`${commit.command} fallo: ${(commit.stderr || commit.stdout).trim()}`);
-  const committed = { ...flash, commit: { agent_id: agentId, sha: commit.sha, branch: scm.branch(), pushed: false } };
+  const committed = { ...flash, commit: { agent_id: agentId, sha: commit.sha, branch: scm.branch(), scm: scm.name, pushed: false } };
   return pushFlash(root, committed, agentId);
 }
 
-/** Pushea el commit del flash; sin push sigue APPROVED y `flash:commit` lo reintenta sin volver a commitear. */
+/**
+ * Pushea el commit del flash; sin push sigue APPROVED y `flash:commit` lo
+ * reintenta sin volver a commitear. Sin git no hay a dónde publicar: congelado,
+ * el flash está cerrado.
+ */
 async function pushFlash(root, flash, agentId) {
-  const { pushed, error: pushError } = scmFor(root).publish(flash.commit.branch);
+  const { pushed, applicable, error: pushError } = scmFor(root).publish(flash.commit.branch);
   return withLock(harnessPaths(root).locks, "control", async () => {
     const fresh = await readFlash(root, flash.id);
-    return save(root, { ...fresh, status: pushed ? "DONE" : "APPROVED",
+    return save(root, { ...fresh, status: pushed || !applicable ? "DONE" : "APPROVED",
       commit: { ...flash.commit, agent_id: agentId, pushed, ...(pushError ? { push_error: pushError } : {}), at: now() } });
   });
 }

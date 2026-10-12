@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { git } from "#core/git";
 import { resolveProject } from "#core/paths";
+import { scmProviderName } from "#core/scm";
 import { loadOwnerProfile } from "#governance/owner-profile";
 
 /**
@@ -77,8 +78,25 @@ function ruleMatches(rule, { remote, projectPath }) {
  *   - `ambiguous`: los remotos apuntan a cuentas distintas;
  *   - `unassigned`: hay cuentas pero ninguna regla cubre este repo.
  */
+/**
+ * Sin git (`scm.provider: none`, 12.1.0) no hay commits ni pushes que firmar: no
+ * hay identidad que resolver, ni que comprobar en cada `next`, y no se pregunta
+ * nada a git (un repo padre contestaría por el suyo).
+ */
+function withoutGit(root) {
+  return { root, remotes: [], status: "no-git", account: null, alias: null,
+    reason: "el proyecto no tiene git (scm.provider none): no hay commits ni pushes que firmar" };
+}
+
+/** El error de una identidad que no se puede usar, con lo que falta. */
+function identityError({ root, status, reason }) {
+  if (status === "no-git") return new Error(`SCM-NOT-GIT: ${root}: ${reason}`);
+  return new Error(`GIT-IDENTITY-${status === "ambiguous" ? "AMBIGUOUS" : "UNASSIGNED"}: ${reason}`);
+}
+
 export async function resolveGitAccount(project = ".") {
   const root = await resolveProject(project);
+  if (scmProviderName(root) === "none") return withoutGit(root);
   const profile = await loadOwnerProfile(root);
   const accounts = profile.effective.accounts ?? {};
   const rules = profile.effective.rules ?? [];
@@ -168,6 +186,7 @@ export function identityMismatches(account, effective) {
 
 export async function showGitIdentity({ project = "." } = {}) {
   const resolution = await resolveGitAccount(project);
+  if (resolution.status === "no-git") return { schema_version: "1.0.0", project: resolution.root, status: resolution.status, reason: resolution.reason };
   const effective = effectiveGitIdentity(resolution.root);
   const session = resolution.account ? await ghSession(resolution.account.login, { cwd: resolution.root }) : null;
   const mismatches = identityMismatches(resolution.account, effective);
@@ -215,9 +234,7 @@ function sshCommand(account) {
  */
 export async function applyGitIdentity({ project = ".", apply = false } = {}) {
   const resolution = await resolveGitAccount(project);
-  if (resolution.status !== "resolved") {
-    throw new Error(`GIT-IDENTITY-${resolution.status === "ambiguous" ? "AMBIGUOUS" : "UNASSIGNED"}: ${resolution.reason}`);
-  }
+  if (resolution.status !== "resolved") throw identityError(resolution);
   const { root, account, alias } = resolution;
   const writes = [["user.name", account.name], ["user.email", account.email]];
   if (account.signing_key) writes.push(["user.signingkey", account.signing_key]);
@@ -391,6 +408,7 @@ function hookScript(name) {
  */
 export async function installGitHooks({ project = ".", apply = false } = {}) {
   const root = await resolveProject(project);
+  if (scmProviderName(root) === "none") throw identityError(withoutGit(root));
   const directory = resolve(root, git(root, ["rev-parse", "--git-path", "hooks"]));
   const plan = [];
   for (const name of ["pre-commit", "pre-push"]) {
@@ -410,7 +428,7 @@ export async function installGitHooks({ project = ".", apply = false } = {}) {
 /** Bloqueos de identidad que publican `next` y `session:start`. Sin cuentas, ninguno. */
 export async function gitIdentityBlockers(project = ".") {
   const resolution = await resolveGitAccount(project).catch(() => null);
-  if (!resolution || resolution.status === "no-profile") return [];
+  if (!resolution || resolution.status === "no-profile" || resolution.status === "no-git") return [];
   if (resolution.status !== "resolved") {
     return [{ code: "GIT-IDENTITY-UNASSIGNED", detail: resolution.reason, command: "nilo git:identity:show", owner_decision: true }];
   }
@@ -438,9 +456,7 @@ function commitsIn(root, account, range) {
  */
 export async function checkGitIdentity({ project = ".", apply = false } = {}) {
   const resolution = await resolveGitAccount(project);
-  if (resolution.status !== "resolved") {
-    throw new Error(`GIT-IDENTITY-${resolution.status === "ambiguous" ? "AMBIGUOUS" : "UNASSIGNED"}: ${resolution.reason}`);
-  }
+  if (resolution.status !== "resolved") throw identityError(resolution);
   const { root, account } = resolution;
   const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { optional: true });
   const criterion = upstream ? `upstream ${upstream}` : "alcanzabilidad desde los remotos";

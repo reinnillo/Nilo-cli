@@ -14,13 +14,21 @@ import { writeDecision } from "#work/reservations";
 import { claimWorkItem } from "#work/claims";
 import { executableStep } from "#agents/relay";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { createBaseSnapshot } from "#core/snapshot";
+import { scmFor } from "#core/scm";
 
-async function fixture(t, name) {
+async function fixture(t, name, { scm = "git" } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-flash-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, name);
   await mkdir(created);
-  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Flash" }));
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Flash", scm }), { baseline: false });
+  if (scm === "none") {
+    await mkdir(join(created, "src"), { recursive: true });
+    await writeFile(join(created, "src", "precio.mjs"), "export const precio = (n) => n * 1.21;\n", "utf8");
+    await createBaseSnapshot(created);
+    return { root: await resolveProject(created), git: null };
+  }
   const git = (args) => execFileSync("git", args, { cwd: created, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git(["init"]); git(["config", "user.email", "h@e.invalid"]); git(["config", "user.name", "H"]);
   await mkdir(join(created, "src"), { recursive: true });
@@ -74,8 +82,8 @@ test("la CLI abre y lee un flash", async (t) => {
 });
 
 // X3: el developer codea, la prueba específica pasa y el orchestrator despliega sin commit ni push.
-async function enCodigo(t, name, brief = {}) {
-  const data = await fixture(t, name);
+async function enCodigo(t, name, brief = {}, options = {}) {
+  const data = await fixture(t, name, options);
   const { id } = await startFlash({ project: data.root, request: "El checkout cobra IVA peninsular en Canarias: urge corregirlo hoy" });
   await briefFlash({ project: data.root, id, ...BRIEF, ...brief });
   return { ...data, id };
@@ -196,6 +204,32 @@ test("sólo tras el PASS se commitea y pushea lo del flash, y el flash se cierra
   assert.equal(git(["log", "-1", "--format=%s", hecho.commit.sha]).trim(), "fix(flash): El checkout cobra IVA peninsular en Canarias: urge… (FLASH-001)");
   assert.equal(execFileSync("git", ["--git-dir", remote, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), hecho.commit.sha);
   assert.match(git(["status", "--porcelain"]), /notas-ajenas\.md/, "lo ajeno sigue sin commitear");
+  assert.deepEqual((await listFlashes({ project: root, open: true })).flashes, []);
+});
+
+// S5 (12.1.0): sin git no hay a dónde publicar; congelar lo probado cierra el flash.
+test("sin git, tras el PASS el flash congela sólo lo que se probó y desplegó, y se cierra sin push", async (t) => {
+  const { root, id } = await enCodigo(t, "sin-git", {}, { scm: "none" });
+  const base = scmFor(root).headId();
+  await codear(root);
+  await deliverFlash({ project: root, id, agentId: "dev-1", summary: "Aplica 1.07 en Canarias" });
+  await deployFlash({ project: root, id, agentId: "orq-1", apply: true });
+  await writeFile(join(root, "notas-ajenas.md"), "trabajo de otra unit sin congelar\n", "utf8");
+  await verifyFlash({ project: root, id, agentId: "pla-1", verdict: "OK", notes: "Producción cobra bien en Canarias" });
+  await auditFlash({ project: root, id, agentId: "aud-1", verdict: "PASS", notes: "Correcto" });
+  const hecho = await commitFlash({ project: root, id, agentId: "orq-1", apply: true });
+  assert.equal(hecho.status, "DONE");
+  assert.equal(hecho.commit.scm, "none");
+  assert.equal(hecho.commit.pushed, false);
+  assert.equal(hecho.commit.push_error, undefined);
+  const scm = scmFor(root);
+  assert.equal(scm.headId(), hecho.commit.sha);
+  assert.deepEqual(scm.changedPaths(base, "HEAD").map((change) => change.path), ["src/precio.mjs"], "sólo lo que se probó y se desplegó");
+  assert.match(scm.log(base, "HEAD")[0], /fix\(flash\): El checkout cobra IVA peninsular/);
+  assert.deepEqual(scm.workingTreePaths(), ["notas-ajenas.md"], "lo ajeno sigue sin congelar");
+  const documento = await readFile(join(root, ".Nilo", "work", "flash", `${id}.md`), "utf8");
+  assert.match(documento, /Instantánea de Nilo `[0-9a-f]{64}` \(sin git: no hay a dónde publicar\)/);
+  assert.match(documento, /Nada: el cambio quedó auditado, congelado\./);
   assert.deepEqual((await listFlashes({ project: root, open: true })).flashes, []);
 });
 

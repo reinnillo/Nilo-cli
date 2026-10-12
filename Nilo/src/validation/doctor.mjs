@@ -1,7 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { scmFor } from "#core/scm";
 
 async function exists(path) {
   try {
@@ -12,18 +12,25 @@ async function exists(path) {
   }
 }
 
-function gitAvailable(root) {
-  try {
-    execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
+/**
+ * El control de versiones que declara la configuración, y si puede medir. Con
+ * git sin repositorio el flujo no puede medir ni congelar: se dice la salida.
+ */
+function versionControlCheck(root) {
+  const scm = scmFor(root);
+  if (scm.name === "none") {
+    const head = scm.headId();
+    return { id: "git", status: head ? "PASS" : "WARN", detail: head
+      ? `sin git (scm.provider none): Nilo mide y congela con instantáneas propias; cabeza ${head.slice(0, 12)}`
+      : "sin git (scm.provider none) y sin instantánea base: nilo scm:use --provider none la crea" };
   }
+  // Un proyecto dentro de un repositorio que no empieza en él no se mide: el error dice por qué y qué hacer.
+  let available;
+  try { available = scm.available(); } catch (error) { return { id: "git", status: "WARN", detail: error.message }; }
+  return available
+    ? { id: "git", status: "PASS", detail: "scm.provider git y la raíz es un repositorio" }
+    : { id: "git", status: "WARN", detail: "scm.provider git y la raíz no es un repositorio: el flujo no puede medir ni congelar. "
+      + "git init, o nilo scm:use --provider none para medir con instantáneas de Nilo" };
 }
 
 export async function doctor(project = ".") {
@@ -43,7 +50,7 @@ export async function doctor(project = ".") {
   const docsPath = join(root, config?.paths?.docs ?? "docs");
 
   checks.push({ id: "node", status: "PASS", detail: process.version });
-  checks.push({ id: "git", status: gitAvailable(root) ? "PASS" : "WARN", detail: "Git es opcional para bootstrap y obligatorio para gobierno" });
+  checks.push(versionControlCheck(root));
   checks.push({ id: "config", status: (await exists(configPath)) ? "PASS" : "FAIL", detail: configPath });
   checks.push({ id: "current", status: (await exists(currentPath)) ? "PASS" : "FAIL", detail: currentPath });
   // Las vistas humanas son derivadas y pueden no existir en una instalación

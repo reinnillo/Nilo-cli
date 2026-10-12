@@ -96,13 +96,13 @@ function gitProvider(root) {
     restoreHint: (path, base = null) => `git checkout ${base ? `${base} ` : ""}-- ${path}`,
     /** Cómo se congela un candidato. */
     freezeHint: "haz commit del candidato dentro del write-set de la unit",
-    /** Publica la rama en su upstream, o en el primer remoto. `{ pushed, error }`. */
+    /** Publica la rama en su upstream, o en el primer remoto. `{ pushed, applicable, error }`. */
     publish: (branch) => {
       const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { optional: true });
       const remote = upstream ? null : lines(git(root, ["remote"], { optional: true }))[0];
-      if (!upstream && !remote) return { pushed: false, error: "el repositorio no tiene remoto" };
-      try { git(root, upstream ? ["push"] : ["push", "-u", remote, branch]); return { pushed: true, error: null }; }
-      catch (error) { return { pushed: false, error: error.message }; }
+      if (!upstream && !remote) return { pushed: false, applicable: true, error: "el repositorio no tiene remoto" };
+      try { git(root, upstream ? ["push"] : ["push", "-u", remote, branch]); return { pushed: true, applicable: true, error: null }; }
+      catch (error) { return { pushed: false, applicable: true, error: error.message }; }
     },
   });
 }
