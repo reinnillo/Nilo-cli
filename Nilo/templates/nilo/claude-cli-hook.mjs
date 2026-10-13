@@ -37,12 +37,14 @@ async function logError(detail) {
 const raw = await readStdin();
 let input = {};
 try { input = JSON.parse(raw || "{}"); } catch { process.exit(0); }
-const cwd = input.cwd || process.cwd();
+// Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
+// de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 
 // Ruta absoluta al CLI que generó este hook, fijada en el sync.
 const result = await new Promise((resolve) => {
-  const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "{{NILO_COMMAND}}", ...{{NILO_ARGS}}, "--project", cwd],
-    { cwd, shell: false, windowsHide: true, env: { ...process.env, NILO_AGENT: "1" } });
+  const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "{{NILO_COMMAND}}", ...{{NILO_ARGS}}, "--project", ROOT],
+    { cwd: ROOT, shell: false, windowsHide: true, env: { ...process.env, NILO_AGENT: "1" } });
   let stdout = "";
   let stderr = "";
   const timer = setTimeout(() => { child.kill(); resolve({ code: null, stdout, stderr: `${stderr} sin respuesta en 110 s` }); }, 110_000);

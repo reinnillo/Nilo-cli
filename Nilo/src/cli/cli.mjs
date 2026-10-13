@@ -1313,7 +1313,7 @@ export async function runCli(args) {
     const results = await Promise.allSettled([trackSubagent({ project: options.project, input }),
       input.hook_event_name === "SubagentStop" ? recordSubagentMetrics({ project: options.project, input }) : null,
       // El subagente que termina suelta lo que no entregó (L3, 9.0.0).
-      input.hook_event_name === "SubagentStop" ? releaseAgentClaims({ project: input.cwd || options.project, agentId: input.agent_id }) : null]);
+      input.hook_event_name === "SubagentStop" ? releaseAgentClaims({ project: options.project, agentId: input.agent_id }) : null]);
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
     // Sólo registra, mide y suelta: la respuesta del hook nunca bloquea.

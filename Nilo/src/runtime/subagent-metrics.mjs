@@ -82,7 +82,7 @@ async function delegationFor(root, prompt) {
 
 /** `nilo metrics:subagent:hook`: registra el subagente que terminó. La respuesta del hook es siempre vacía. */
 export async function recordSubagentMetrics({ project = ".", input = {} } = {}) {
-  const root = await resolveProject(input.cwd || project);
+  const root = await resolveProject(project);
   if (!input.agent_transcript_path) return { recorded: false, reason: "sin agent_transcript_path" };
   const metrics = transcriptMetrics(await readFile(input.agent_transcript_path, "utf8"));
   const delegation = await delegationFor(root, metrics.prompt);

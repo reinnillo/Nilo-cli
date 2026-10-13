@@ -442,7 +442,7 @@ export async function claimHook({ project = ".", input = {} } = {}) {
   const output = typeof response === "string" ? response : `${response?.stdout ?? ""}`;
   const claimId = output.match(/"claim_id"\s*:\s*"([^"]+)"/)?.[1];
   if (!claimId) return { bound: [] };
-  return bindClaim({ project: input.cwd || project, claimId, agentId: input.agent_id });
+  return bindClaim({ project, claimId, agentId: input.agent_id });
 }
 
 export async function listClaims(project = ".") {

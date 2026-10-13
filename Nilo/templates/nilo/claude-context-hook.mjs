@@ -104,7 +104,9 @@ async function writeCache(path, entry) {
 }
 
 const input = JSON.parse((await readStdin()) || "{}");
-const cwd = input.cwd || process.cwd();
+// Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
+// de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const event = input.hook_event_name || "SessionStart";
 // Eventos que sólo reciben lo que cambió: cada turno y cada subagente que devuelve (S2, 9.0.0).
 const DELTA_EVENTS = new Set(["UserPromptSubmit", "PostToolUse"]);
@@ -115,11 +117,11 @@ const DELTA_EVENTS = new Set(["UserPromptSubmit", "PostToolUse"]);
 // La medida del contexto la hace Nilo con los datos reales de esta sesión: la
 // statusline guarda la ventana y el uso por session_id, y el transcript da el
 // último turno si la statusline no escribió.
-const args = [String.raw`{{NILO_CLI}}`, "next", "--project", cwd, "--compact"];
+const args = [String.raw`{{NILO_CLI}}`, "next", "--project", ROOT, "--compact"];
 if (input.session_id) args.push("--session-id", String(input.session_id));
 if (input.transcript_path) args.push("--transcript", String(input.transcript_path));
 
-const result = await runNilo(args, cwd);
+const result = await runNilo(args, ROOT);
 const path = input.session_id ? cachePath(input.session_id) : null;
 let payload = null;
 let cause = result.cause ?? null;

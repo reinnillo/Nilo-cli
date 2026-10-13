@@ -14,6 +14,8 @@
 // responde, calla. Contrato: JSON por stdin, JSON por stdout, SIEMPRE exit 0.
 
 import { spawn } from "node:child_process";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -39,12 +41,14 @@ function runNilo(args, cwd) {
 }
 
 const input = JSON.parse((await readStdin()) || "{}");
-const cwd = input.cwd || process.cwd();
+// Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
+// de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const command = String(input.tool_input?.command ?? "");
 
 if (!/\bgit\b[^;&|]*\b(?:commit|push)\b|(?:^|[\s;&|(])gh\s/.test(command)) { process.stdout.write(""); process.exit(0); }
 
-const output = await runNilo([String.raw`{{NILO_CLI}}`, "git:identity:guard", "--hook", "claude", "--command", command, "--project", cwd], cwd);
+const output = await runNilo([String.raw`{{NILO_CLI}}`, "git:identity:guard", "--hook", "claude", "--command", command, "--project", ROOT], ROOT);
 let verdict;
 try { verdict = JSON.parse(output); } catch { verdict = null; }
 if (!verdict || verdict.ok !== false) { process.stdout.write(""); process.exit(0); }

@@ -162,7 +162,7 @@ export async function processWakes(root, { permissionMode = null, cli, now = new
  * lo dice en una línea. Nunca bloquea.
  */
 export async function requestHook({ project = ".", input = {}, deps = {} } = {}) {
-  const root = await resolveProject(input.cwd || project);
+  const root = await resolveProject(project);
   const results = await processWakes(root, { permissionMode: input.permission_mode ?? null, cli: deps.cli, now: deps.now?.() ?? new Date() });
 
   if (!results.length) return {};

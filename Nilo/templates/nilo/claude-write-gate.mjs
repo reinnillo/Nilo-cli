@@ -19,6 +19,8 @@
 // por stdout, SIEMPRE exit 0. Un gate que falla no puede bloquear la sesión.
 
 import { spawn } from "node:child_process";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -47,18 +49,22 @@ const allow = (reason) => JSON.stringify({
 });
 
 const input = JSON.parse((await readStdin()) || "{}");
-const cwd = input.cwd || process.cwd();
+// Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
+// de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
 
 // Sin ruta que evaluar no hay nada que decidir, y callar dejaría pasar el edit
 // igual: es más honesto no pronunciarse.
 if (!target) { process.stdout.write(""); process.exit(0); }
 
-const relative = String(target).replaceAll("\\", "/")
-  .replace(`${String(cwd).replaceAll("\\", "/").replace(/\/+$/, "")}/`, "");
+// Una ruta relativa es del cwd de la herramienta; al gate le llega relativa a la instalación.
+const absolute = isAbsolute(String(target)) ? String(target) : resolve(input.cwd || ROOT, String(target));
+const relative = absolute.replaceAll("\\", "/")
+  .replace(`${String(ROOT).replaceAll("\\", "/").replace(/\/+$/, "")}/`, "");
 
 const agent = typeof input.agent_id === "string" && input.agent_id ? ["--agent-id", input.agent_id] : [];
-const output = await runNilo([String.raw`{{NILO_CLI}}`, "write:gate", "--project", cwd, "--path", relative, ...agent], cwd);
+const output = await runNilo([String.raw`{{NILO_CLI}}`, "write:gate", "--project", ROOT, "--path", relative, ...agent], ROOT);
 if (!output) {
   // Nilo no pudo responder. Callar es lo correcto: un gate roto no debe
   // convertirse en un bloqueo silencioso de todo el trabajo.

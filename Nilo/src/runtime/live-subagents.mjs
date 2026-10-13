@@ -49,7 +49,7 @@ async function writeRegistry(path, sessionId, agents) {
  * escritura van bajo un lock por sesión para que ninguno pise al otro.
  */
 export async function trackSubagent({ project = ".", input = {}, now = new Date() } = {}) {
-  const root = await resolveProject(input.cwd || project);
+  const root = await resolveProject(project);
   const path = liveSubagentsPath(root, input.session_id);
   if (!path) return { tracked: false, reason: "sin session_id" };
   const event = input.hook_event_name;
