@@ -68,7 +68,7 @@ import { requestHook } from "#agents/wake";
 import { acceptRequest, cancelRequest, completeRequest, listRequests, rejectRequest, sendRequest, showRequest, verifyRequestStore, waitForRequests } from "#work/requests";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
-import { resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { containingProject, resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
@@ -628,6 +628,32 @@ const POSITIONAL_COMMANDS = new Set(["tools:ensure", "isolation", "find", "outli
 const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
 
 /**
+ * Sobre qué proyecto trabaja un comando (P1, 12.2.0): la instalación de Nilo que
+ * contiene `--project` (por defecto, el cwd), resuelta aquí una sola vez. Los que
+ * instalan o inicializan trabajan en la carpeta pedida, que todavía no es una
+ * instalación. Los de `INSTALLATION_OPTIONAL` no tratan del estado del proyecto
+ * (ayuda, perfil del usuario, los helpers que llama git, el diagnóstico) y fuera
+ * de una instalación reciben la ruta tal cual. El resto, fuera de una, falla sin
+ * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
+ */
+const INSTALLING = new Set(["init", "mount", "docs:ensure", "setup", "setup:plan", "setup:apply", "knowledge:init",
+  "legacy:migrate", "legacy:migrate:rollback"]);
+const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "tools:status", "owner:show", "owner:set", "git:credential",
+  "git:identity:guard", "upgrade:verify", "status:consumer"]);
+export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
+
+async function commandProject(command, project) {
+  const installed = await containingProject(project ?? ".");
+  if (installed) return installed;
+  if (INSTALLATION_OPTIONAL.has(command)) return project;
+  const path = await resolveProject(project ?? ".");
+  const error = new Error(`NILO-NOT-INSTALLED: ${path} no está en ningún proyecto de Nilo (ni ella ni las carpetas que la contienen, `
+    + `hasta la raíz de su repo, tienen .Nilo/config.json); pasa --project con la raíz del proyecto, o instálalo con nilo init --project ${path}`);
+  error.code = "NILO-NOT-INSTALLED";
+  throw error;
+}
+
+/**
  * Lo que 8.0.0 retiró y su sustituto. Un script o un prompt viejo recibe la vía
  * nueva en el error, no un "desconocido" que obligue a adivinar.
  */
@@ -1133,6 +1159,10 @@ export async function runCli(args) {
   if (options.help || command === "help") {
     console.log(help);
     return;
+  }
+  // Un comando desconocido o retirado responde por su nombre, no por la carpeta.
+  if (!INSTALLING.has(command) && usageEntries().some((entry) => entry.name === command)) {
+    options.project = await commandProject(command, options.project);
   }
 
   if (command === "init" || command === "mount") {

@@ -18,6 +18,26 @@ export async function resolveProject(project = ".") {
   return realpath(root);
 }
 
+/**
+ * La instalación de Nilo que contiene `path` (P1, 12.2.0): el primer directorio,
+ * de la ruta hacia arriba, con `.Nilo/config.json`, o null. Hasta 12.1.0 el
+ * proyecto era la carpeta que se pasara, y un comando lanzado desde una
+ * subcarpeta (el cwd de una sesión que hizo `cd`) dejaba allí su propio `.Nilo/`.
+ * Un `.git` sin Nilo corta la búsqueda: es la raíz de otro repo, sin instalar,
+ * aunque esté dentro de una instalación. Un `.Nilo/` sin `config.json` (la raíz
+ * de un ecosistema, la de gobierno) no es una instalación.
+ */
+export async function containingProject(path = ".") {
+  let current = await resolveProject(path);
+  while (true) {
+    if (await exists(join(current, ".Nilo", "config.json"))) return current;
+    if (await exists(join(current, ".git"))) return null;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
 /** El directorio con `.git` más cercano que contiene `root` (él mismo incluido), o null. */
 export async function enclosingRepository(root) {
   let current = root;
