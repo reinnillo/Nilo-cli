@@ -1,5 +1,51 @@
 # Notas de release
 
+## 12.2.0
+
+Nilo trabaja sobre la instalación que contiene la ruta, no sobre el cwd de la
+sesión, y las sesiones que abre dicen de qué servicio son. Es una minor: cambian
+el nombre de esas sesiones y su primer mensaje, un comando fuera de toda
+instalación falla con `NILO-NOT-INSTALLED`, y hay un comando nuevo,
+`agents:sessions`.
+
+**Sin `.Nilo/` dispersos.** Aparecían carpetas como
+`rrhh-service/.Nilo/runtime/context/agents-<sesión>.json` dentro de un repo, sin
+trackear y sin ser producto. El cwd que Claude Code pasa a los hooks sigue a cada
+`cd` del agente, y cada hook lo usaba como proyecto: un `cd rrhh-service && npm
+test` dejaba allí el registro de subagentes, y el gate de escritura juzgaba las
+rutas contra un proyecto sin units. Ahora cada hook trabaja sobre la instalación
+de la sesión, la del propio hook. El CLI resuelve `--project` (por defecto, el
+cwd) a la instalación que lo contiene, el primer directorio hacia arriba con
+`.Nilo/config.json`, así que `nilo next` o `nilo request:show` desde una
+subcarpeta funcionan. Fuera de toda instalación, un comando que trata del
+proyecto falla con `NILO-NOT-INSTALLED` sin escribir nada; antes fallaba con un
+`ENOENT` crudo después de crear `.Nilo/runtime/`.
+
+**Sesiones con nombre de servicio.** En la lista de sesiones en segundo plano de
+Claude Code sólo se ve el nombre, y `nilo-peticion-REQ-…` o `nilo-relevo-2` no
+decían qué repo trabajaba. Ahora una sesión despertada se llama
+`nilo-<servicio>-peticiones` (por su servicio y su papel, porque atiende también
+las peticiones que llegan mientras vive) y un relevo `nilo-<servicio>-relevo-<n>`.
+El primer mensaje de la despertada nombra emisor y destino y el comando que da la
+petición, `nilo request:show --id REQ`.
+
+**`nilo agents:sessions`.** Lista las sesiones que Nilo abrió en el proyecto o,
+en un ecosistema, en todos sus servicios: servicio, ruta, papel, nombre, id
+corto, peticiones que atiende, si sigue viva y cómo retomarla
+(`claude attach <id>`). Con `--all`, también las cerradas.
+
+**La sesión despertada recibe su petición.** La recibía al arrancar, buscando la
+entrada del despertar por el id que `claude --bg` devuelve, y esa entrada se
+escribe después de lanzar. Si la sesión arrancaba antes, no recibía la petición
+y además se tomaba por el propietario que vuelve: se llevaba sus mensajes
+retenidos y detenía el relevo vivo. Ahora la petición llega con el primer
+mensaje, por el id que éste lleva, y el arranque reconoce la sesión por el
+nombre con que se lanzó.
+
+**Actualizar.** `nilo upgrade --apply` regenera los hooks y retira los `.Nilo/`
+dispersos que sólo tienen `runtime/`, con copia en el backup del upgrade; uno con
+otro contenido, como la raíz de gobierno de un ecosistema, no se toca.
+
 ## 12.1.0
 
 Nilo trabaja en proyectos que no son un repositorio Git (#87): la raíz de un
