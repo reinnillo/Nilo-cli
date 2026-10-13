@@ -14,6 +14,7 @@ import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { absenceReport, relayHook, relayStatus, stopRelay } from "#agents/relay";
+import { listSessions } from "#agents/sessions";
 import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -128,6 +129,10 @@ Uso:
   nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
     Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario
     cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.
+  nilo agents:sessions [--all] [--project PATH]
+    Las sesiones que Nilo abrio en el proyecto o, en un ecosistema, en todos sus servicios: servicio, ruta,
+    papel (peticiones o relevo), nombre (nilo-<servicio>-<papel>), id corto, peticiones que atiende, si sigue
+    viva y como retomarla. Sin --all, solo las que nadie cerro. De solo lectura.
   nilo relay:hook [--host claude|codex] [--project PATH]
     Uso interno del hook de relevo: lee la entrada del hook por stdin y escribe su respuesta. --host dice que
     proveedor ejecuta la sesion (claude por defecto); el hook de Codex pasa --host codex.
@@ -607,7 +612,7 @@ Reglas de instalacion:
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
-  "--dry-run": "dryRun", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply",
+  "--dry-run": "dryRun", "--all": "all", "--non-interactive": "nonInteractive", "--json": "json", "--apply": "apply",
   // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
@@ -1322,6 +1327,7 @@ export async function runCli(args) {
   }
   if (command === "metrics:subagents") { printJson(await summarizeSubagentMetrics({ project: options.project, since: options.since, role: options.role })); return; }
   if (command === "relay:status") { printJson(await relayStatus({ project: options.project })); return; }
+  if (command === "agents:sessions") { printJson(await listSessions({ project: options.project, all: Boolean(options.all) })); return; }
   if (command === "relay:stop") { printJson(await stopRelay({ project: options.project })); return; }
   if (command === "scm:use") { printJson(await useScmProvider(options)); return; }
   if (command === "scm:status") { printJson(await scmStatus(options)); return; }
