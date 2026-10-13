@@ -8,7 +8,7 @@ import { listHumanGates } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { hostCli } from "#agents/host-cli";
 import { clearHeld, contextGate, holdPrompt, readHeld, takeAllHeld } from "#agents/context-gate";
-import { wokenStartContext } from "#agents/wake-state";
+import { isWokenSession, wokenPromptContext } from "#agents/wake-state";
 import { RELAY_MARKER, appendChain, isNiloPrompt, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
   readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, sessionService, shortId } from "#agents/relay-state";
 
@@ -387,14 +387,13 @@ export async function relayHook({ project = ".", host, input: received = {}, dep
     // presencia anterior, no desde este mismo mensaje.
     const notice = isNiloPrompt(input.prompt) ? null : await ownerPromptWithLiveRelay(root, input, deps);
     await recordPresence(root, input.session_id, input.prompt, { snapshot: await stateSnapshot(root), notifiedRelay: notice?.short });
-    return context(notice?.text);
+    // Una sesión que Nilo despertó para una petición (W1, 12.2.0) la recibe con su primer mensaje, que lleva su id.
+    return context((await wokenPromptContext(root, input.prompt)) ?? notice?.text);
   }
   if (event === "SessionStart") {
-    // Una sesión que Nilo despertó para una petición (W3, 10.1.0) empieza en ella, no en el parte del propietario.
-    if (input.source === "startup") {
-      const woken = await wokenStartContext(root, input.session_id);
-      if (woken) return context(woken);
-    }
+    // Una sesión que Nilo despertó (W1, 12.2.0) no es el propietario que vuelve: no recibe sus mensajes
+    // retenidos ni detiene el relevo. Su petición le llega con su primer mensaje.
+    if (input.source === "startup" && await isWokenSession(root, input)) return {};
     const entry = relayEntryFor(await readChain(root), input.session_id);
     if (entry) return context(input.source === "startup" ? await relayStartContext(root, entry) : null);
     if (!["clear", "startup"].includes(input.source)) return {};
