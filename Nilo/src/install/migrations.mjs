@@ -26,6 +26,7 @@ import { convertUnitTo10 } from "#install/release-10-migration";
 import { openUnitsWritingOutside, readOnlyExtraMounts } from "#install/release-11-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
+import { strayHarnessDirectories } from "#install/release-12-2-migration";
 import { isOpenStatus } from "#work/unit-states";
 
 const TARGET_VERSION = "2.1.0";
@@ -693,9 +694,11 @@ export async function planUpgrade({ project = "." } = {}) {
   for (const entry of signed.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
   // 9.0.0 (G1): lo que ya no lee nadie se archiva en `.Nilo/runtime/legacy-9/`.
   const legacy = await legacyArchive(discovery.project);
+  // 12.2.0 (P3): los .Nilo/ que el cwd de una sesión dejó en subcarpetas.
+  const stray = await strayHarnessDirectories(discovery.project);
   for (const entry of legacy.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
-  const retirements = [...await retiredRoleFiles(discovery.project), ...await retiredWatchFiles(discovery.project), ...storage.retirements, ...feedback.retirements,
+  const retirements = [...await retiredRoleFiles(discovery.project), ...await retiredWatchFiles(discovery.project), ...storage.retirements, ...feedback.retirements, ...stray.retirements,
     ...[...signed.retirements, ...legacy.retirements].map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
@@ -738,11 +741,12 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(legacy.archived.length ? { legacy_archive: legacy.archived } : {}),
     ...(readOnlyMounts.length ? { mounts_to_read_only: readOnlyMounts } : {}),
     ...(scm ? { scm: scm.report } : {}),
+    ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro del repo) y pide lo del otro servicio con nilo request:send" } } : {}),
     isolation: { mode: nextExecution.isolation, image: nextExecution.runners?.docker?.image ?? null },
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
+    _directories: [...LEGACY_DIRECTORIES, ...legacy.directories, ...stray.directories], _journaled: journal.journaled, _requestsJournaled: requests.journaled };
 }
 
 async function assertQueueSnapshot(plan) {
