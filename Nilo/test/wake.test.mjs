@@ -56,7 +56,7 @@ test("tras request:send el destino despierta con claude --bg en su raíz y el mo
   assert.equal(result.status, "WOKEN");
   assert.deepEqual(launches(cli).map((call) => call.cwd), [paths.core]);
   const [args] = launches(cli).map((call) => call.args);
-  assert.deepEqual(args.slice(0, 5), ["--bg", "--permission-mode", "acceptEdits", "-n", `nilo-core-data-peticion-${sent.id}`]);
+  assert.deepEqual(args.slice(0, 5), ["--bg", "--permission-mode", "acceptEdits", "-n", "nilo-core-data-peticiones"]);
   assert.match(args[5], new RegExp(`^\\[nilo-peticion\\] ${sent.id} de billing: `));
   const { request } = await showRequest({ project: paths.billing, id: sent.id });
   assert.equal(request.wake.status, "WOKEN");
@@ -118,6 +118,8 @@ test("una sesión viva del servicio absorbe las peticiones nuevas, y requests.ma
   const second = await sendRequest({ project: paths.billing, to: "core-data", spec: SPEC });
   const [absorbed] = await processWakes(paths.billing, { permissionMode: "auto", cli });
   assert.deepEqual([absorbed.request, absorbed.status, absorbed.short_id], [second.id, "ABSORBED", "ab12cd34"]);
+  // La que la absorbe se llama por su servicio y su papel (N2, 12.2.0), no por la primera petición: su nombre sigue siendo cierto.
+  assert.match(absorbed.reason, /ya tiene despierta nilo-core-data-peticiones \(ab12cd34\)/);
   // A otro servicio, con el tope lleno: se aplaza.
   const third = await sendRequest({ project: paths.billing, to: "ledger", spec: SPEC });
   const [deferred] = await processWakes(paths.billing, { permissionMode: "auto", cli });
