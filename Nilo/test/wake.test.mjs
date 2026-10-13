@@ -57,7 +57,8 @@ test("tras request:send el destino despierta con claude --bg en su raíz y el mo
   assert.deepEqual(launches(cli).map((call) => call.cwd), [paths.core]);
   const [args] = launches(cli).map((call) => call.args);
   assert.deepEqual(args.slice(0, 5), ["--bg", "--permission-mode", "acceptEdits", "-n", "nilo-core-data-peticiones"]);
-  assert.match(args[5], new RegExp(`^\\[nilo-peticion\\] ${sent.id} de billing: `));
+  // El primer mensaje nombra emisor y destino, y el comando que da la petición (N3, 12.2.0).
+  assert.match(args[5], new RegExp(`^\\[nilo-peticion\\] ${sent.id} de billing para core-data: atiende .*nilo request:show --id ${sent.id}\\.$`));
   const { request } = await showRequest({ project: paths.billing, id: sent.id });
   assert.equal(request.wake.status, "WOKEN");
   assert.equal(request.wake.short_id, "ab12cd34");
@@ -243,7 +244,7 @@ test("completar o rechazar despierta al emisor sólo si tiene units abiertas que
   const [woken] = await processWakes(paths.core, { permissionMode: "auto", cli });
   assert.deepEqual([woken.request, woken.status, woken.target], [sent.id, "WOKEN", "billing"]);
   assert.deepEqual(launches(cli).map((call) => call.cwd), [paths.billing]);
-  assert.match(launches(cli)[0].args[5], new RegExp(`${sent.id} a core-data quedó COMPLETED`));
+  assert.match(launches(cli)[0].args[5], new RegExp(`${sent.id} de billing para core-data quedó COMPLETED: .*\\(nilo request:show --id ${sent.id}\\)`));
   assert.equal((await readArea(paths.billing, "inbox")).length, before.inbox.length, "una respuesta no crea peticiones");
   assert.equal((await readArea(paths.billing, "outbox")).length, before.outbox.length);
   // La sesión despertada del emisor empieza en la respuesta.
@@ -267,5 +268,6 @@ test("cancelar despierta al destino sólo si tiene units abiertas que la atendí
   const cli = fakeCli({ launch: { code: 0, stdout: "backgrounded · beef0002 · nilo-peticion", stderr: "" } });
   const [woken] = await processWakes(paths.billing, { permissionMode: "auto", cli });
   assert.deepEqual([woken.request, woken.status, woken.target], [sent.id, "WOKEN", "core-data"]);
-  assert.match(launches(cli)[0].args[5], /se canceló: replanifica las units que la atendían/);
+  assert.match(launches(cli)[0].args[5],
+    new RegExp(`${sent.id} de billing para core-data se canceló: replanifica las units que la atendían \\(nilo request:show --id ${sent.id}\\)`));
 });
