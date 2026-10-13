@@ -22,8 +22,8 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test",
-    "check": "node --test && node ./bin/nilo.mjs --help",
+    "test": "node --test --test-concurrency=4",
+    "check": "node --test --test-concurrency=4 && node ./bin/nilo.mjs --help",
     "verify:package": "node ./src/validation/package-verify.mjs",
     "verify:release-docs": "node ./src/validation/release-documentation.mjs",
     "pack:artifact": "npm pack --pack-destination ../artifacts",
