@@ -204,6 +204,16 @@ hooks, su medida de contexto y su relevo.
 unit de código llega a DONE igual que con git. `harness:feedback` toma el origen
 del ecosistema cuando el proyecto no tiene remoto.
 
+12.2.0 trabaja sobre la instalación que contiene la ruta, no sobre el cwd: un
+comando o un hook lanzado desde una subcarpeta ya no deja allí su propio
+`.Nilo/`, fuera de toda instalación el comando falla con `NILO-NOT-INSTALLED`
+sin escribir nada, y `upgrade` retira los `.Nilo/` dispersos que dejaron las
+versiones anteriores. Las sesiones que Nilo abre se llaman
+`nilo-<servicio>-peticiones` o `nilo-<servicio>-relevo-<n>`, y
+`agents:sessions` dice de qué servicio es cada una, dónde trabaja y qué
+peticiones atiende. La sesión despertada recibe su petición con su primer
+mensaje.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
