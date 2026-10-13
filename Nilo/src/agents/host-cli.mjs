@@ -3,6 +3,7 @@ import { existsSync, openSync, closeSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { delimiter, extname, join } from "node:path";
 import { harnessPaths } from "#core/paths";
+import { sessionName } from "#agents/relay-state";
 
 /**
  * Adaptador del CLI del proveedor para abrir, encontrar, detener y nombrar
@@ -110,19 +111,23 @@ function claudeHost(runner) {
     launcher: "claude --bg",
     gone: "Claude Code ya no lista la sesión",
     modeFor: (permissionMode) => CLAUDE_MODES[permissionMode] ?? null,
-    /** Abre una sesión en segundo plano: `{ ok, short }`, o `{ ok: false, missing, detail }`. */
     /** El modelo de la sesión nueva: el de la medida, con `[1m]` si la ventana es de 1M. */
     modelFor(measured) {
       const model = measured?.model;
       if (!model) return null;
       return measured.window >= 1_000_000 && !/\[1m\]$/i.test(model) ? `${model}[1m]` : model;
     },
-    async launch({ cwd, name, mode, model = null, prompt }) {
+    /**
+     * Abre una sesión en segundo plano con el nombre de `session` (N1, 12.2.0):
+     * `{ ok, short, name }`, o `{ ok: false, missing, detail, name }`.
+     */
+    async launch({ cwd, session, mode, model = null, prompt }) {
+      const name = sessionName(session);
       const launched = await runner.run(["--bg", "--permission-mode", mode, "-n", name, ...(model ? ["--model", model] : []), prompt],
         { cwd, timeoutMs: 60_000 });
       const short = stripAnsi(launched.stdout).match(/backgrounded\s*·\s*([0-9a-f]{8})/i)?.[1];
-      if (launched.code === 0 && short) return { ok: true, short };
-      return { ok: false, missing: launched.code === null && /ENOENT/i.test(launched.stderr), detail: failureDetail(launched) };
+      if (launched.code === 0 && short) return { ok: true, short, name };
+      return { ok: false, missing: launched.code === null && /ENOENT/i.test(launched.stderr), detail: failureDetail(launched), name };
     },
     /**
      * Una sola consulta al proveedor y, con ella, si cada entrada sigue viva.
@@ -192,9 +197,11 @@ function codexHost(env) {
     modelFor: (measured) => measured?.model ?? null,
     /**
      * Abre `codex exec --json` desacoplado, con su salida en el runtime del
-     * proyecto, y lee el id de la sesión de su evento `thread.started`.
+     * proyecto con el nombre de `session` (N1, 12.2.0), y lee el id de la sesión de
+     * su evento `thread.started`.
      */
-    async launch({ cwd, name, mode, model = null, prompt }) {
+    async launch({ cwd, session, mode, model = null, prompt }) {
+      const name = sessionName(session);
       const directory = join(harnessPaths(cwd).runtime, "relay");
       const output = join(directory, `codex-${name}.jsonl`);
       const log = join(directory, `codex-${name}.log`);
@@ -212,18 +219,18 @@ function codexHost(env) {
       } finally { closeSync(out); closeSync(err); }
       for (let waited = 0; waited < CODEX_START_MS; waited += 200) {
         await sleep(200);
-        if (failure) return { ok: false, missing: failure.code === "ENOENT", detail: failure.message };
+        if (failure) return { ok: false, missing: failure.code === "ENOENT", detail: failure.message, name };
         const started = (await readFile(output, "utf8").catch(() => "")).split("\n").map((line) => {
           try { return JSON.parse(line); } catch { return null; }
         }).find((event) => event?.type === "thread.started" && event.thread_id);
-        if (started) return { ok: true, id: started.thread_id, short: String(started.thread_id).slice(0, 8), pid: child.pid };
+        if (started) return { ok: true, id: started.thread_id, short: String(started.thread_id).slice(0, 8), pid: child.pid, name };
         if (exited !== null) {
           const detail = (await readFile(log, "utf8").catch(() => "")).trim().split("\n").slice(-2).join(" ") || `código ${exited}`;
-          return { ok: false, missing: false, detail };
+          return { ok: false, missing: false, detail, name };
         }
       }
       killTree(child.pid);
-      return { ok: false, missing: false, detail: `no dijo el id de su sesión en ${CODEX_START_MS / 1000} s` };
+      return { ok: false, missing: false, detail: `no dijo el id de su sesión en ${CODEX_START_MS / 1000} s`, name };
     },
     /** Una sesión de `codex exec` está viva mientras viva su proceso. */
     async probe() {

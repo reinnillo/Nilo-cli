@@ -10,7 +10,7 @@ import { hostCli } from "#agents/host-cli";
 import { clearHeld, contextGate, holdPrompt, readHeld, takeAllHeld } from "#agents/context-gate";
 import { wokenStartContext } from "#agents/wake-state";
 import { RELAY_MARKER, appendChain, isNiloPrompt, autonomySettings, lastPresence, openRelay, presenceOf, readChain,
-  readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, shortId } from "#agents/relay-state";
+  readPresence, recordFailure, recordPresence, relayEntryFor, relayPaths, sessionService, shortId } from "#agents/relay-state";
 
 /**
  * Relevo autónomo de la sesión (A1, 6.0.0).
@@ -121,14 +121,14 @@ export async function relaySession({ root, input, payload, deps, chain, presence
   }
   const own = relayEntryFor(chain, sessionId);
   const n = chain.filter((entry) => entry.event === "relay").length + 1;
-  const name = `nilo-relevo-${n}`;
   const model = host.modelFor(gate.measured);
-  const launched = await host.launch({ cwd: root, name, mode, model,
+  const launched = await host.launch({ cwd: root, session: { service: await sessionService(root), role: "relevo", n }, mode, model,
     prompt: `${RELAY_MARKER} Relevo ${n} de Nilo: sigue el trabajo${held.length ? " y atiende el mensaje del propietario" : ""}; `
       + "el estado autoritativo llega en el contexto." });
   if (!launched.ok) {
     return failRelay(root, sessionId, `${host.launcher} no abrió la sesión (${launched.detail})`, "Nilo no pudo abrir otra sesión para seguir el trabajo.");
   }
+  const { name } = launched;
   // Lo que hizo la sesión relevada desde que empezó: desde su lanzamiento si era
   // un relevo, o desde el último mensaje del propietario en ella.
   const work = await workSince(root, own?.snapshot ?? (await readPresence(root))[sessionId]?.snapshot ?? null);

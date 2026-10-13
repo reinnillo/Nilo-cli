@@ -49,7 +49,7 @@ async function measure(root, sessionId, pct, model = "claude-opus-5-5") {
 }
 
 /** Un `claude` falso en proceso: registra las llamadas y lista las sesiones que lanzó. */
-function fakeCli({ launch = { code: 0, stdout: `\u001b[36mbackgrounded · ${RELAY_SHORT}\u001b[0m · nilo-relevo-1\n` }, sessions = [] } = {}) {
+function fakeCli({ launch = { code: 0, stdout: `\u001b[36mbackgrounded · ${RELAY_SHORT}\u001b[0m · nilo-relevo-relevo-1\n` }, sessions = [] } = {}) {
   const calls = [];
   const detachedCalls = [];
   return { calls, detachedCalls, sessions,
@@ -79,7 +79,7 @@ test("al 30 % sin el propietario, la sesión se releva a una nueva con el mismo 
 
   const launch = cli.calls.find((args) => args[0] === "--bg");
   assert.ok(launch, "el relevo abre una sesión en segundo plano");
-  assert.deepEqual(launch.slice(0, 5), ["--bg", "--permission-mode", "manual", "-n", "nilo-relevo-1"], "default → manual; nunca un modo más alto");
+  assert.deepEqual(launch.slice(0, 5), ["--bg", "--permission-mode", "manual", "-n", "nilo-relevo-relevo-1"], "default → manual; nunca un modo más alto");
   assert.equal(launch[launch.indexOf("--model") + 1], "claude-opus-5-5[1m]", "la ventana de 1M se conserva");
   assert.ok(launch.at(-1).startsWith(RELAY_MARKER), "el primer mensaje del relevo no cuenta como presencia");
   assert.match(response.systemMessage, new RegExp(`claude attach ${RELAY_SHORT}`));
@@ -106,7 +106,7 @@ test("al 30 % el relevo es inmediato también con el propietario presente: el ch
   const cli = fakeCli();
   const response = await stop(data.root, OWNER, { cli });
   assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 1, "escribir hace un minuto ya no aplaza el relevo");
-  assert.match(response.systemMessage, /nilo-relevo-1/);
+  assert.match(response.systemMessage, /nilo-relevo-relevo-1/);
   assert.match(response.systemMessage, new RegExp(`^claude attach ${RELAY_SHORT}$`, "m"));
   assert.match(response.systemMessage, /^\/clear$/m);
   assert.equal(cli.detachedCalls.length, 0, "la sesión del propietario nunca se detiene");
@@ -123,7 +123,7 @@ test("un mensaje retenido sin nadie que lleve el trabajo sale ya en un relevo, q
 
   const first = await prompt("añade el endpoint de saldo");
   assert.equal(first.decision, "block");
-  assert.match(first.reason, /Tu mensaje pasó a una sesión nueva llamada nilo-relevo-1/);
+  assert.match(first.reason, /Tu mensaje pasó a una sesión nueva llamada nilo-relevo-relevo-1/);
   assert.match(first.reason, new RegExp(`^claude attach ${RELAY_SHORT}$`, "m"));
   const launch = cli.calls.find((args) => args[0] === "--bg");
   assert.match(launch.at(-1), /atiende el mensaje del propietario/);
@@ -136,7 +136,7 @@ test("un mensaje retenido sin nadie que lleve el trabajo sale ya en un relevo, q
 
   const second = await prompt("y el de movimientos");
   assert.equal(second.decision, "block");
-  assert.match(second.reason, /está guardado\. El trabajo sigue en la sesión nilo-relevo-1/);
+  assert.match(second.reason, /está guardado\. El trabajo sigue en la sesión nilo-relevo-relevo-1/);
   assert.match(second.reason, /^\/clear$/m);
   assert.equal(cli.calls.filter((args) => args[0] === "--bg").length, 1, "con un relevo vivo no se abre otro");
   assert.deepEqual((await readHeld(data.root, OWNER)).map((entry) => entry.text), ["y el de movimientos"]);
@@ -170,7 +170,7 @@ test("un relevo no adoptado se detiene al relevarse; uno adoptado por el propiet
 
   // El relevo arranca con su identidad y el HANDOFF; su primer mensaje no es presencia.
   const start = await relayHook({ project: data.root, input: { hook_event_name: "SessionStart", source: "startup", cwd: data.root, session_id: relaySession } });
-  assert.match(start.hookSpecificOutput.additionalContext, /Eres nilo-relevo-1/);
+  assert.match(start.hookSpecificOutput.additionalContext, /Eres nilo-relevo-relevo-1/);
   assert.match(start.hookSpecificOutput.additionalContext, /UNIT-RELEVO/);
   await relayHook({ project: data.root, input: { hook_event_name: "UserPromptSubmit", cwd: data.root, session_id: relaySession,
     prompt: `${RELAY_MARKER} Relevo 1 de Nilo: sigue el trabajo` } });
@@ -178,11 +178,11 @@ test("un relevo no adoptado se detiene al relevarse; uno adoptado por el propiet
 
   // El relevo llega al 30 %: lanza el siguiente y se detiene a sí mismo.
   await measure(data.root, relaySession, 32);
-  const second = fakeCli({ launch: { code: 0, stdout: "backgrounded · ef567890 · nilo-relevo-2" }, sessions: cli.sessions });
+  const second = fakeCli({ launch: { code: 0, stdout: "backgrounded · ef567890 · nilo-relevo-relevo-2" }, sessions: cli.sessions });
   const response = await stop(data.root, relaySession, { cli: second });
-  assert.equal(second.calls.find((args) => args[0] === "--bg")[4], "nilo-relevo-2");
+  assert.equal(second.calls.find((args) => args[0] === "--bg")[4], "nilo-relevo-relevo-2");
   assert.deepEqual(second.detachedCalls, [["stop", RELAY_SHORT]]);
-  assert.match(response.systemMessage, /nilo-relevo-1 llegó al límite de memoria \(32 %\) y se detuvo\. El trabajo sigue solo en una sesión nueva llamada nilo-relevo-2/);
+  assert.match(response.systemMessage, /nilo-relevo-relevo-1 llegó al límite de memoria \(32 %\) y se detuvo\. El trabajo sigue solo en una sesión nueva llamada nilo-relevo-relevo-2/);
   const chain = await readChain(data.root);
   assert.ok(chain.some((entry) => entry.event === "stopped" && entry.short_id === RELAY_SHORT));
 
@@ -190,7 +190,7 @@ test("un relevo no adoptado se detiene al relevarse; uno adoptado por el propiet
   const adopted = "ef567890-0000-0000";
   await recordPresence(data.root, adopted, "sigo desde aquí", { now: minutesAgo(40) });
   await measure(data.root, adopted, 33);
-  const third = fakeCli({ launch: { code: 0, stdout: "backgrounded · 99990000 · nilo-relevo-3" }, sessions: second.sessions });
+  const third = fakeCli({ launch: { code: 0, stdout: "backgrounded · 99990000 · nilo-relevo-relevo-3" }, sessions: second.sessions });
   await stop(data.root, adopted, { cli: third });
   assert.equal(third.calls.filter((args) => args[0] === "--bg").length, 1);
   assert.deepEqual(third.detachedCalls, [], "una sesión adoptada es del propietario");
@@ -268,7 +268,7 @@ test("el hook de relevo, ejecutado como lo ejecuta Claude Code, releva con el cl
     'import { appendFileSync } from "node:fs";',
     `appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
     'const args = process.argv.slice(2);',
-    `if (args[0] === "--bg") process.stdout.write("backgrounded · ${RELAY_SHORT} · nilo-relevo-1\\n");`,
+    `if (args[0] === "--bg") process.stdout.write("backgrounded · ${RELAY_SHORT} · nilo-relevo-relevo-1\\n");`,
     'else if (args[0] === "agents") process.stdout.write("[]");',
   ].join("\n"), "utf8");
   await recordPresence(data.root, OWNER, "hola", { now: minutesAgo(60) });
@@ -324,7 +324,7 @@ test("el parte de ausencia resume relevos, units, commits, decisiones abiertas y
 
   const report = await absenceReport({ project: data.root });
   assert.equal(report.relays.length, 1);
-  assert.equal(report.relays[0].name, "nilo-relevo-1");
+  assert.equal(report.relays[0].name, "nilo-relevo-relevo-1");
   assert.deepEqual(report.units, [{ id: "UNIT-RELEVO", from: "READY", to: "BLOCKED" }]);
   assert.equal(report.commits.length, 1);
   assert.match(report.commits[0], /trabajo del relevo/);
@@ -347,14 +347,14 @@ test("un /clear del propietario detiene el relevo vivo, cierra la cadena y le tr
   // En otro chat suyo, por debajo del límite: aviso con el parte, una vez por relevo.
   const other = "33333333-aaaa-bbbb-cccc-000000000003";
   const warned = await prompt("¿qué tal va?", other);
-  assert.match(warned.hookSpecificOutput.additionalContext, /Otra sesión está trabajando: nilo-relevo-1/);
+  assert.match(warned.hookSpecificOutput.additionalContext, /Otra sesión está trabajando: nilo-relevo-relevo-1/);
   assert.deepEqual(await prompt("vale", other), {}, "el aviso no se repite en cada mensaje");
 
   // /clear abre una sesión nueva con otro id: retoma aquí.
   const cleared = "22222222-aaaa-bbbb-cccc-000000000002";
   const start = await relayHook({ project: data.root, deps: { cli },
     input: { hook_event_name: "SessionStart", source: "clear", cwd: data.root, session_id: cleared } });
-  assert.match(start.hookSpecificOutput.additionalContext, /Retomas aquí: el relevo nilo-relevo-1 \(abcd1234\) se detuvo/);
+  assert.match(start.hookSpecificOutput.additionalContext, /Retomas aquí: el relevo nilo-relevo-relevo-1 \(abcd1234\) se detuvo/);
   // El parte va desde su último mensaje, que ya fue posterior al relevo.
   assert.match(start.hookSpecificOutput.additionalContext, /Relevos: ninguno/);
   assert.deepEqual(cli.calls.at(-1), ["stop", RELAY_SHORT]);
@@ -409,7 +409,7 @@ test("los avisos del límite al propietario van en palabras sencillas: sólo los
   messages.push((await stop(data.root, OWNER, { cli })).systemMessage, (await prompt("y esto también")).reason);
   const relayed = `${RELAY_SHORT}-0000-0000`;
   await measure(data.root, relayed, 35);
-  const next = fakeCli({ launch: { code: 0, stdout: "backgrounded · ef567890 · nilo-relevo-2" }, sessions: cli.sessions });
+  const next = fakeCli({ launch: { code: 0, stdout: "backgrounded · ef567890 · nilo-relevo-relevo-2" }, sessions: cli.sessions });
   messages.push((await stop(data.root, relayed, { cli: next })).systemMessage);
 
   const idle = await fixture("llano-sin-paso", { unit: false }); t.after(idle.cleanup);
@@ -439,7 +439,7 @@ test("con /clear vuelven los mensajes retenidos junto con el parte, una sola vez
   const start = await relayHook({ project: data.root, deps: { cli },
     input: { hook_event_name: "SessionStart", source: "clear", cwd: data.root, session_id: cleared } });
   const context = start.hookSpecificOutput.additionalContext;
-  assert.match(context, /Retomas aquí: el relevo nilo-relevo-1 \(abcd1234\) se detuvo/);
+  assert.match(context, /Retomas aquí: el relevo nilo-relevo-relevo-1 \(abcd1234\) se detuvo/);
   assert.match(context, /<mensaje-del-propietario>\nañade el endpoint de saldo\n<\/mensaje-del-propietario>/);
   assert.match(start.systemMessage, /tu mensaje guardado llegó a esta conversación/);
   assert.deepEqual(plainLines(start.systemMessage), []);

@@ -1,8 +1,9 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { safeSessionName } from "#agents/session-context";
+import { serviceId } from "#knowledge/ecosystem";
 
 /**
  * Estado del relevo autónomo: quién está presente, qué sesiones son del
@@ -21,6 +22,25 @@ export const REQUEST_MARKER = "[nilo-peticion]";
 
 /** Si el prompt lo escribió Nilo al abrir una sesión, no el propietario: los dos marcadores se reconocen aquí. */
 export const isNiloPrompt = (prompt) => [RELAY_MARKER, REQUEST_MARKER].some((marker) => String(prompt ?? "").startsWith(marker));
+
+/**
+ * El nombre de toda sesión que Nilo abre (N1, 12.2.0): `nilo-<servicio>-<papel>`,
+ * con el número del relevo detrás. En la lista de sesiones en segundo plano del
+ * proveedor el nombre es lo único que se ve, y hasta 12.1.0 cada llamador lo
+ * armaba sin el servicio: no se sabía qué repo trabajaba. Sólo lo usa el
+ * adaptador del proveedor (`#agents/host-cli`) al lanzar.
+ */
+export const sessionName = ({ service, role, n = null }) => ["nilo", service, role, ...(n === null ? [] : [n])].join("-");
+
+/**
+ * El servicio con el que un proyecto nombra sus sesiones: el id de su
+ * `project.name`, el mismo que el de un servicio de ecosistema, o el de su
+ * carpeta si el nombre no da uno.
+ */
+export async function sessionService(root) {
+  const config = await readJson(harnessPaths(root).config).catch(() => ({}));
+  return serviceId(config.project?.name) ?? serviceId(basename(root)) ?? "proyecto";
+}
 
 /** Por defecto: autonomía activa, y el propietario está presente si escribió hace menos de 10 minutos. */
 export const AUTONOMY_DEFAULTS = Object.freeze({ enabled: true, presence_minutes: 10 });

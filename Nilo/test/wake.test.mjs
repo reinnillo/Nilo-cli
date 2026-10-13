@@ -56,7 +56,7 @@ test("tras request:send el destino despierta con claude --bg en su raíz y el mo
   assert.equal(result.status, "WOKEN");
   assert.deepEqual(launches(cli).map((call) => call.cwd), [paths.core]);
   const [args] = launches(cli).map((call) => call.args);
-  assert.deepEqual(args.slice(0, 5), ["--bg", "--permission-mode", "acceptEdits", "-n", `nilo-peticion-${sent.id}`]);
+  assert.deepEqual(args.slice(0, 5), ["--bg", "--permission-mode", "acceptEdits", "-n", `nilo-core-data-peticion-${sent.id}`]);
   assert.match(args[5], new RegExp(`^\\[nilo-peticion\\] ${sent.id} de billing: `));
   const { request } = await showRequest({ project: paths.billing, id: sent.id });
   assert.equal(request.wake.status, "WOKEN");

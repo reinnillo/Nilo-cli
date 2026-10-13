@@ -127,8 +127,8 @@ async function wakeOne(context, { request, target }, { permissionMode, deps, now
   }
   const mode = host.modeFor(permissionMode);
   if (!mode) return outcome("UNAVAILABLE", `el modo de permisos ${permissionMode ?? "(ninguno)"} de esta sesión no se puede reproducir: nunca se despierta con uno más alto`);
-  const name = `nilo-peticion-${request.id}`;
-  const launched = await host.launch({ cwd: target.path, name, mode, prompt: wakePrompt(request) });
+  const launched = await host.launch({ cwd: target.path, session: { service: target.id, role: `peticion-${request.id}` }, mode, prompt: wakePrompt(request) });
+  const { name } = launched;
   if (launched.missing) {
     return outcome("UNAVAILABLE", `no hay ${host.host} en este host: la petición espera en el buzón a la siguiente sesión de ${target.id}`);
   }
