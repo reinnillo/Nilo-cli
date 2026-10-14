@@ -187,7 +187,11 @@ Quien trabaja una unit no pregunta al propietario: escala al planner por la vía
 de su resultado. El developer, con `BLOCKED` y su motivo o, dentro de un ciclo de
 código, con `code:run:escalate`; el auditor, con la clase del FAIL; el debugger,
 cerrando la sesión sin arreglo con su diagnóstico. El planner decide con motivo
-(`decision:record`) o pregunta, y sólo la unit afectada espera.
+(`decision:record`) o pregunta, y sólo la unit afectada espera. Una unit `BLOCKED`
+que ningún run gobierna, con la decisión registrada después del bloqueo, la
+retoma quien la reclamaría en `READY` (su rol asignado o, sin él, un ejecutor):
+`next` propone ese claim y la tabla de estados lo admite por la misma condición.
+Una unit de código bloqueada por su run sigue la vía del run.
 
 El gate no bloquea el flujo. Una pregunta sin responder retiene sólo las units que
 afecta, y sus dependientes, desde el paso que declara; `next` elige otro trabajo.
