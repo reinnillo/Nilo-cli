@@ -1,5 +1,26 @@
 # Notas de release
 
+## 12.2.1
+
+Una unit `BLOCKED` cuyo bloqueo decidió el planner ya tiene salida (#88). Es un
+patch: la tabla de estados admite un claim que `next` ya proponía.
+
+**El ejecutor retoma la unit decidida.** Desde 9.0.0, una unit general que quien
+la trabajaba devolvió `BLOCKED` la decide el planner y, con su decisión
+registrada después del bloqueo, `next` propone devolverla a su rol con
+`nilo claim`. La tabla de quién reclama desde cada estado sólo admitía desde
+`BLOCKED` al debugger y al orchestrator, así que ese claim fallaba siempre
+(`Rol planner no puede reclamar … desde BLOCKED`). Con la única escalación del
+debugger ya gastada, y el orchestrator sin poder reportar desde `IN_PROGRESS`,
+nadie podía cerrar la unit.
+
+Ahora la condición está en un solo sitio: la unit está `BLOCKED`, ningún run la
+gobierna y hay una decisión registrada después del último bloqueo. Con ella, la
+tabla admite a quien reclamaría la unit en `READY` (su rol asignado o, sin él, un
+ejecutor general), y `next` lee la misma condición para proponer el paso. Una
+decisión anterior al bloqueo no cuenta, otros roles siguen rechazados y una unit
+de código bloqueada por su run sigue la vía del run.
+
 ## 12.2.0
 
 Nilo trabaja sobre la instalación que contiene la ruta, no sobre el cwd de la
