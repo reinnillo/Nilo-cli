@@ -1,4 +1,5 @@
 import { RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT } from "#agents/roles";
+import { decisionRecorded } from "#execution/failure-taxonomy";
 
 /**
  * Dueño del estado de una unit: el catálogo de estados y la tabla de quién la
@@ -91,22 +92,40 @@ export function isAssignedGeneralAuditor(item) {
   return item.kind === "general" && item.assigned_role === "auditor";
 }
 
+/** ¿Ejecuta este rol la unit? El que la reclama en READY: su rol asignado o, sin él, un ejecutor general. */
+function executes(item, role) {
+  if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
+  if (item.assigned_role) return role === item.assigned_role;
+  return UNASSIGNED_EXECUTORS.includes(role);
+}
+
+/**
+ * ¿Está decidido el bloqueo de una unit BLOCKED que ningún run gobierna? Lo
+ * está si el planner (o el rol que decide) registró una decisión después del
+ * último evento que la llevó a BLOCKED; una anterior responde a otra pregunta.
+ * Con un run abierto o FAILED la vía la dicta el run, no esta regla. Es la
+ * condición con que `next` devuelve la unit a su ejecutor y con la que la tabla
+ * le admite el claim: una sola, para que el paso que se propone sea ejecutable.
+ */
+export function blockDecided(item, history, run = null) {
+  if (item.status !== "BLOCKED" || (run && run.state !== "COMPLETED")) return false;
+  const blocked = [...(history?.events ?? [])].reverse().find((event) => event.to === "BLOCKED");
+  return Boolean(blocked) && decisionRecorded(item, blocked.recorded_at);
+}
+
 /**
  * Quién puede reclamar la unit desde su estado: `true`, `false` o
  * `"independent-auditor"` cuando además hace falta que ese auditor no haya
  * entregado parte del candidato (lo decide `auditorIndependence`, que lee el run
- * y el historial).
+ * y el historial). Desde BLOCKED, el debugger y el orchestrator; con el bloqueo
+ * decidido (`blockDecided`), también quien la ejecuta.
  */
-export function claimRule(item, role) {
+export function claimRule(item, role, { decided = false } = {}) {
   const status = item.status;
-  if (status === "READY" || status === "IN_PROGRESS") {
-    if (role === "security-adversary") return item.risk === "l5" && item.security?.phase === "discovery";
-    if (item.assigned_role) return role === item.assigned_role;
-    return UNASSIGNED_EXECUTORS.includes(role);
-  }
+  if (status === "READY" || status === "IN_PROGRESS") return executes(item, role);
   if (status === "AWAITING_AUDIT") return role === "auditor" ? "independent-auditor" : false;
   if (status === "AWAITING_SECURITY_RETEST") return role === "security-adversary";
-  if (status === "BLOCKED") return role === "debugger" || role === "orchestrator";
+  if (status === "BLOCKED") return role === "debugger" || role === "orchestrator" || (decided && executes(item, role));
   return false;
 }
 

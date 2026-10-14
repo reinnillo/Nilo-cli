@@ -12,7 +12,7 @@ import { liveReservations, reservationCovers, writeDecision } from "#work/reserv
 import { launchBatch } from "#work/launch";
 import { listClaims } from "#work/claims";
 import { readHistory } from "#work/history-store";
-import { isOpenStatus, requiresAudit } from "#work/unit-states";
+import { blockDecided, isOpenStatus, requiresAudit } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
 import { fieldClass } from "#work/unit-fields";
 import { requiredRoleStatus } from "#agents/role-requirements";
@@ -455,14 +455,15 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
  * Una unit BLOCKED sin ciclo de código que la gobierne (P2, 9.0.0): quien la
  * trabajaba no pudo decidir algo y la devolvió. Lo decide el planner, con motivo
  * o preguntándolo al propietario reteniendo sólo esta unit; con su decisión
- * registrada después del bloqueo, el rol asignado la retoma. Hasta 8.1.0 el paso
+ * registrada después del bloqueo, la retoma quien la ejecuta (`blockDecided`, la
+ * misma condición con que la tabla le admite el claim). Hasta 8.1.0 el paso
  * era leer el historial, y el rol podía preguntar él mismo al propietario.
  */
-function blockedStep(item, { history = null, delegations = [] } = {}) {
+function blockedStep(item, run, { history = null, delegations = [] } = {}) {
   const blocked = [...(history?.events ?? [])].reverse().find((event) => event.to === "BLOCKED") ?? null;
   const because = blocked ? `el ${blocked.role} ${blocked.agent_id} devolvió ${item.id} BLOCKED${blocked.reason ? `: ${blocked.reason}` : ""}`
     : `${item.id} está BLOCKED`;
-  if (blocked && decisionRecorded(item, blocked.recorded_at)) {
+  if (blockDecided(item, history, run)) {
     return { do: "Devolver la unit a su rol con la decisión del planner",
       command: `nilo claim --id ${item.id} --owner OWNER --role ${item.assigned_role ?? "ROLE"}`,
       why: `${because}; el planner ya registró su decisión (decisions de la unit), y con ella el rol la retoma` };
@@ -483,7 +484,7 @@ function unitStep(item, roles, run, claim, mountDeficits = [], context = {}) {
   if (run && !TERMINAL_RUN_STATES.has(run.state)) return codeRunStep(run, item.id, claim, item, mountDeficits, context);
   const live = claim && !claim.expired;
   if (run?.state === "FAILED" && ["BLOCKED", "READY", "IN_PROGRESS"].includes(item.status)) return failedRunStep(item, run, context.amendment, context.delegations);
-  if (item.status === "BLOCKED") return blockedStep(item, context);
+  if (item.status === "BLOCKED") return blockedStep(item, run, context);
   if (item.status === "AWAITING_AUDIT") {
     const pending = roles.find((entry) => entry.status === "REQUIRED");
     if (item.kind === "code") {

@@ -5,7 +5,8 @@ import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { getWorkItem, outsideWriteRetention, unitWriteOutsideProblem, updateWorkItem } from "#work/work-items";
-import { CLAIM_STARTS, claimRule, isClosed } from "#work/unit-states";
+import { CLAIM_STARTS, blockDecided, claimRule, isClosed } from "#work/unit-states";
+import { readHistoryAt } from "#work/history-store";
 import { dependencyResolver } from "#work/dependency-graph";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
@@ -85,8 +86,16 @@ async function reconcileLegacyAuditingRun(root, item, role) {
   return (await getWorkItem(root, item.id)).item;
 }
 
+/** ¿Decidió el planner el bloqueo de la unit? Sólo se lee de una unit BLOCKED, la única fase donde cambia quién la reclama. */
+async function decidedBlock(root, item) {
+  if (item.status !== "BLOCKED") return false;
+  const paths = harnessPaths(root);
+  const run = await readJson(unitFile(paths.codeRuns, item.id)).catch(() => null);
+  return blockDecided(item, await readHistoryAt(paths, item.id), run?.unit_id === item.id ? run : null);
+}
+
 async function allowedRole(root, item, role, owner) {
-  const rule = claimRule(item, role);
+  const rule = claimRule(item, role, { decided: await decidedBlock(root, item) });
   return rule === "independent-auditor" ? (await auditorIndependence(root, item, owner)).ok : rule;
 }
 
