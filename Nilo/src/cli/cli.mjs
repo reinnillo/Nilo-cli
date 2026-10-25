@@ -50,7 +50,6 @@ import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { approveSkill, installSkill, listSkills, registerSkill, requestSkill, skillDoctor } from "#agents/capabilities";
 import { initializeStorage, inspectStorageRecord, listStorage, processSignals, reviewStorageRecord, storageDoctor, submitSignal, updateStorageRecord, upgradeStorage, watchSignals } from "#runtime/storage";
 import { configureDockerQualityRunner, executionDoctor } from "#execution/execution";
-import { approveConnector, connectorDoctor, listConnectors, registerConnector, revokeConnector } from "#agents/connectors";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
 import { migrateLegacyHarness, rollbackLegacyHarnessMigration } from "#install/legacy-migration";
 import { filesystemDoctor } from "#validation/filesystem-doctor";
@@ -437,11 +436,6 @@ Uso:
     Comenta en un informe propio: otra solución, un workaround, evidencia nueva o una respuesta al mantenedor.
   nilo execution:doctor [--project PATH]
   nilo filesystem:doctor [--project PATH]
-  nilo connectors:register --source ABSOLUTE [--scope PROJECT|ECOSYSTEM]
-  nilo connectors:approve --id ID [--approved-by OWNER] [--expires-in SECONDS] --apply
-  nilo connectors:revoke --id ID [--approved-by OWNER] --reason TEXT --apply
-  nilo connectors:list [--project PATH]
-  nilo connectors:doctor [--project PATH]
   nilo memory:audit --source ABSOLUTE [--source ABSOLUTE]
   nilo memory:purge --project PATH --source ABSOLUTE --label ID --apply
   nilo metrics [--id ID] [--project PATH]
@@ -709,6 +703,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
 }, "13.0.0": {
   "quality:plan": `no hay plan de calidad aparte: ${PROJECT_VALIDATIONS}`,
   "quality:run": `no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
+  ...Object.fromEntries(["connectors:register", "connectors:approve", "connectors:revoke", "connectors:list", "connectors:doctor"]
+    .map((command) => [command, "ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales, y lo que se construye en otro servicio se le pide con nilo request:send"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -805,7 +801,6 @@ function parseArgs(args) {
     else if (arg === "--interval-seconds") options.intervalSeconds = Number(args[++index]);
     else if (arg === "--timeout-seconds") options.timeoutSeconds = Number(args[++index]);
     else if (arg === "--max-runs") options.maxRuns = Number(args[++index]);
-    else if (arg === "--expires-in") options.expiresInSeconds = Number(args[++index]);
     else if (arg === "--label") options.label = args[++index];
     else if (arg === "--query") options.query = args[++index];
     else if (arg === "--max-files") options.maxFiles = Number(args[++index]);
@@ -1760,11 +1755,6 @@ export async function runCli(args) {
   if (command === "storage:doctor") { const report = await storageDoctor(options); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "execution:doctor") { const report = await executionDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
   if (command === "filesystem:doctor") { const report = await filesystemDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
-  if (command === "connectors:register") { printJson(await registerConnector({ ...options, source: options.sourcePaths[0] })); return; }
-  if (command === "connectors:approve") { printJson(await approveConnector(options)); return; }
-  if (command === "connectors:revoke") { printJson(await revokeConnector(options)); return; }
-  if (command === "connectors:list") { printJson(await listConnectors(options.project)); return; }
-  if (command === "connectors:doctor") { const report = await connectorDoctor(options.project); printJson(report); if (!report.ok) process.exitCode = 1; return; }
 
   if (command === "memory:audit") {
     const report = await auditProviderMemory({ sources: options.sourcePaths });

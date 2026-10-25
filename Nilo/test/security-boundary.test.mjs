@@ -12,7 +12,6 @@ import { operationScope } from "#execution/execution-policy";
 import { sha256 } from "#core/json";
 import { claimWorkItem } from "#work/claims";
 
-import { approveConnector, connectorDoctor, registerConnector, requireActiveConnector, revokeConnector } from "#agents/connectors";
 import { addAuthorizedWorkItem, addCodeUnit } from "./support/planning.mjs";
 
 function git(root, args) { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
@@ -164,18 +163,3 @@ test("runner sin aislamiento no puede usar una autorización local implícita", 
     runner: { enforces_network: false, isolates_credentials: false, confines_workspace: false, run: async () => ({ exit_code: 0 }) } }), /ISOLATION-RUNNER-UNAVAILABLE: el runner configurado no acredita/);
 });
 
-test("connectors bloquea drift, vencimiento y revocación", async (t) => {
-  const data = await fixture(); t.after(data.cleanup); const descriptorPath = join(data.root, "connector.json");
-  await writeFile(descriptorPath, JSON.stringify({ id: "fixture.connector", version: "1.0.0", operations: [{ id: "read-events", type: "read", requires_human_approval: false }], endpoints: ["https://example.invalid"], permissions: ["events:read"], secret_names: [] }));
-  await registerConnector({ project: data.root, source: descriptorPath });
-  await assert.rejects(requireActiveConnector(data.root, "fixture.connector", "read-events"), /no activo/);
-  await approveConnector({ project: data.root, id: "fixture.connector", approvedBy: "owner", expiresInSeconds: 3600, apply: true });
-  assert.equal((await requireActiveConnector(data.root, "fixture.connector", "read-events")).operation.type, "read");
-  const catalogPath = join(data.root, ".Nilo", "connectors", "catalog.json"); const catalog = JSON.parse(await readFile(catalogPath, "utf8"));
-  catalog.entries[0].review_expires_at = new Date(Date.now() - 1_000).toISOString(); await writeFile(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
-  const doctor = await connectorDoctor(data.root); assert.equal(doctor.ok, true); assert.match(doctor.warnings.join("\n"), /revisión expirada; ejecución permitida/);
-  const expired = await requireActiveConnector(data.root, "fixture.connector", "read-events");
-  assert.equal(expired.receipt.review_status, "EXPIRED_UNVERIFIED");
-  await revokeConnector({ project: data.root, id: "fixture.connector", approvedBy: "owner", reason: "connector no longer permitted", apply: true });
-  await assert.rejects(requireActiveConnector(data.root, "fixture.connector", "read-events"), /no encontrado|no activo/);
-});

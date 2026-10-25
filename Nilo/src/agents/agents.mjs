@@ -16,7 +16,6 @@ import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-s
 import { readHarnessConfig } from "#install/install";
 import { executionDoctor } from "#execution/execution";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { connectorDoctor } from "#agents/connectors";
 import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, GENERATED_PROFILE_MARKER, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { resolveSkillDecision } from "#agents/capabilities";
 
@@ -58,12 +57,11 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   const claims = await listClaims(root);
   const config = await readHarnessConfig(root);
   const execution = await executionDoctor(root);
-  const connectors = await connectorDoctor(root);
   const roles = await roleMatrixDoctor(root);
   const enforcementReady = config.execution?.mode === "approval-required"
-    && config.execution?.network?.unenforced === "record-only" && execution.ok && connectors.ok && roles.ok;
+    && config.execution?.network?.unenforced === "record-only" && execution.ok && roles.ok;
   const session = {
-    schema_version: "1.0.0",
+    schema_version: "1.1.0",
     session_id: sessionId,
     provider,
     role_profile: providerRoleProfile(provider, "orchestrator"),
@@ -82,7 +80,6 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     supports_subagents: subagents,
     fallback: "DELEGATION-BLOCKED",
     execution_enforcement: enforcementReady ? "APPROVAL-REQUIRED-RECEIPT-RECORDED" : "UNAVAILABLE",
-    connector_inventory: connectors.entries,
     role_matrix: roles.ok ? "COMPLETE" : "INVALID",
     role_count: roles.roles,
     started_at: new Date().toISOString(),

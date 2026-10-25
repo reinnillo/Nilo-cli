@@ -524,7 +524,6 @@ async function buildTargets(discovery, config, scm = null) {
     target(discovery.project, ".Nilo/schema/knowledge-catalog.schema.json", await renderTemplate("nilo/knowledge-catalog.schema.json", context)),
     target(discovery.project, ".Nilo/schema/knowledge-facts.schema.json", await renderTemplate("nilo/knowledge-facts.schema.json", context)),
     target(discovery.project, ".Nilo/schema/usage-event.schema.json", await renderTemplate("nilo/usage-event.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/connector-catalog.schema.json", await renderTemplate("nilo/connector-catalog.schema.json", context)),
     target(discovery.project, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("nilo/execution-proposal.schema.json", context)),
     target(discovery.project, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("nilo/execution-approval.schema.json", context)),
     target(discovery.project, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("nilo/backup-manifest.schema.json", context)),
@@ -542,7 +541,6 @@ async function buildTargets(discovery, config, scm = null) {
     target(discovery.project, ".Nilo/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.project, ".Nilo/storage/config.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, ".Nilo/storage/index/records.json", `${JSON.stringify(await transformedIndex(join(discovery.project, ".Nilo/storage/index/records.json")), null, 2)}\n`),
     target(discovery.project, ".Nilo/storage/.gitignore", "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n"),
-    target(discovery.project, ".Nilo/connectors/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/connectors/catalog.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, ".Nilo/knowledge/project/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.project, ".Nilo/knowledge/project/catalog.json"), "PROJECT"), null, 2)}\n`),
     target(discovery.project, "AGENTS.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
     target(discovery.project, "CLAUDE.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
@@ -571,7 +569,6 @@ async function buildTargets(discovery, config, scm = null) {
       target(discovery.authority, ".Nilo/storage/config.json", `${JSON.stringify(await storageConfig(join(discovery.authority, ".Nilo/storage/config.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
       target(discovery.authority, ".Nilo/storage/index/records.json", `${JSON.stringify(await transformedIndex(join(discovery.authority, ".Nilo/storage/index/records.json")), null, 2)}\n`, "harness", "authority"),
       target(discovery.authority, ".Nilo/storage/.gitignore", "inbox/\nrecords/\nevidence/\nindex/\narchive/\nquarantine/\nautomation/\n", "harness", "authority"),
-      target(discovery.authority, ".Nilo/connectors/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.authority, ".Nilo/connectors/catalog.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
       target(discovery.authority, ".Nilo/knowledge/shared/catalog.json", `${JSON.stringify(await transformedCatalog(join(discovery.authority, ".Nilo/knowledge/shared/catalog.json"), "ECOSYSTEM"), null, 2)}\n`, "harness", "authority"),
     );
     const authorityKnowledgeConfig = join(discovery.authority, ".Nilo/knowledge/config.json");

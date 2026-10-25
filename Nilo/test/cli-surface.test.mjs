@@ -130,6 +130,8 @@ test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", ()
 // lo que lo reemplaza.
 const RETIRED_13 = Object.freeze({
   "quality:plan": /code:block:audit/, "quality:run": /code:block:audit/,
+  "connectors:register": /request:send/, "connectors:approve": /request:send/, "connectors:revoke": /request:send/,
+  "connectors:list": /request:send/, "connectors:doctor": /request:send/,
 });
 
 test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {

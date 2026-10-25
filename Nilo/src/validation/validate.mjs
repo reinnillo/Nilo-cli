@@ -16,7 +16,6 @@ import { agentRuntimeDoctor } from "#agents/agents";
 import { storageDoctor } from "#runtime/storage";
 import { skillDoctor } from "#agents/capabilities";
 import { executionDoctor } from "#execution/execution";
-import { connectorDoctor } from "#agents/connectors";
 
 function check(condition, id, detail, errors) {
   if (!condition) errors.push(`${id}: ${detail}`);
@@ -178,11 +177,6 @@ export async function validateProject(project = ".", { scope = "global-health" }
       errors.push(...execution.errors.map((error) => `execution: ${error}`));
       warnings.push(...execution.warnings.map((warning) => `execution: ${warning}`));
     } catch (error) { errors.push(`execution: ${error.message}`); }
-    try {
-      const connectors = await connectorDoctor(root);
-      errors.push(...connectors.errors.map((error) => `connectors: ${error}`));
-      warnings.push(...connectors.warnings.map((warning) => `connectors: ${warning}`));
-    } catch (error) { errors.push(`connectors: ${error.message}`); }
   }
 
   for (const entry of manifest.managed ?? []) {

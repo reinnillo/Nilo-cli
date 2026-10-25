@@ -57,11 +57,11 @@ test("migración ecosystem reconcilia autoridad y proyecto sin mezclar pertenenc
   delete config.execution; delete config.connectors; await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
   const preview = await applyUpgrade({ project: data.root });
   assert.equal(preview.mode, "ecosystem");
-  assert.ok(preview.actions.some((entry) => entry.label === "authority" && entry.path === ".Nilo/connectors/catalog.json"));
+  assert.ok(preview.actions.some((entry) => entry.label === "authority" && entry.path === ".Nilo/knowledge/shared/catalog.json"));
   const applied = await applyUpgrade({ project: data.root, apply: true });
   assert.equal((await verifyBackup(applied.backup)).ok, true);
-  const authorityCatalog = JSON.parse(await readFile(join(data.parent, "_governance", ".Nilo", "connectors", "catalog.json"), "utf8"));
-  const projectCatalog = JSON.parse(await readFile(join(data.root, ".Nilo", "connectors", "catalog.json"), "utf8"));
+  const authorityCatalog = JSON.parse(await readFile(join(data.parent, "_governance", ".Nilo", "knowledge", "shared", "catalog.json"), "utf8"));
+  const projectCatalog = JSON.parse(await readFile(join(data.root, ".Nilo", "knowledge", "project", "catalog.json"), "utf8"));
   assert.equal(authorityCatalog.scope, "ECOSYSTEM");
   assert.equal(projectCatalog.scope, "PROJECT");
 });

@@ -12,7 +12,6 @@ import { updateWorkItem } from "#work/work-items";
 import { addQualityValidation } from "#quality/quality-validations";
 import { configureAutonomy } from "#agents/relay-state";
 import { approveSkill, registerSkill } from "#agents/capabilities";
-import { approveConnector, registerConnector, revokeConnector } from "#agents/connectors";
 import { publishKnowledgeFact } from "#knowledge/knowledge-facts";
 import { approveKnowledge, proposeKnowledge, syncClaudeAdapter } from "#knowledge/knowledge";
 import { initializeStorage, processSignals, submitSignal, updateStorageRecord } from "#runtime/storage";
@@ -92,18 +91,6 @@ const WRITERS = [
     await registerSkill({ project: root, id: "ui-review", source, version: "1.0.0", scope: "PROJECT" });
     await approveSkill({ project: root, id: "ui-review", approvedBy: "owner", apply: true });
     return ".Nilo/capabilities/catalog.json";
-  }],
-  ["connectors:register, approve y revoke", async ({ root, parent }) => {
-    const source = join(parent, "connector.json");
-    await writeFile(source, JSON.stringify({ id: "fixture.connector", version: "1.0.0",
-      operations: [{ id: "read-events", type: "read", requires_human_approval: false }],
-      endpoints: ["https://example.invalid"], permissions: ["events:read"], secret_names: [] }));
-    await registerConnector({ project: root, source });
-    assert.deepEqual(await drift(root), []);
-    await approveConnector({ project: root, id: "fixture.connector", approvedBy: "owner", apply: true });
-    assert.deepEqual(await drift(root), []);
-    await revokeConnector({ project: root, id: "fixture.connector", approvedBy: "owner", reason: "ya no hace falta", apply: true });
-    return ".Nilo/connectors/catalog.json";
   }],
   ["knowledge:fact:publish", async ({ root }) => {
     await writeFile(join(root, "evidence.txt"), "hecho verificado\n");
