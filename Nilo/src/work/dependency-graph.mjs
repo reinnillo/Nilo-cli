@@ -3,7 +3,7 @@ import { unitLocation } from "#work/unit-storage";
 import { REQUEST_REF } from "#core/json";
 import { readRequestRef, requestServices } from "#work/request-graph";
 import { blockOf } from "#work/blocks";
-import { runAwaitsAudit } from "#work/candidate";
+import { codeRunDeliveries, readUnitCodeRun, runAwaitsAudit } from "#work/candidate";
 
 /**
  * El juicio del grafo de dependencias de las units (A2, 10.0.0): un solo
@@ -60,7 +60,10 @@ function requestVerdict(ref, status) {
  * una dependencia de código se cumple para su hermana de código con la entrega
  * (`satisfied: "delivered"`): una unit de código sólo llega a DONE con el PASS
  * del bloque, y el bloque no se audita hasta que todas entregan, así que exigir
- * DONE dejaba a cada una esperando a la otra. Entre bloques, sin `dependent` (una
+ * DONE dejaba a cada una esperando a la otra. Una dependencia que vuelve a
+ * desarrollo (un FAIL del bloque) deja de cumplir para la hermana que aún no
+ * entregó nada; la que ya entregó construyó sobre ella y sigue, y la siguiente
+ * auditoría del bloque juzga las dos. Entre bloques, sin `dependent` (una
  * petición que espera a sus units) o con una unit general de por medio, que
  * cierra sin la auditoría del bloque, sigue exigiendo DONE.
  */
@@ -76,9 +79,11 @@ export function dependencyResolver(root, { units = [] } = {}) {
     const block = await blockRefOf(dependent.id);
     return block !== null && block === await blockRefOf(item.id);
   };
-  // La regla del bloque: las dos de código, en el mismo bloque, y la dependencia entregada esperando su auditoría.
+  // La regla del bloque: las dos de código, en el mismo bloque, y la dependencia entregada esperando su
+  // auditoría o la hermana ya construida sobre ella.
   const deliveredInBlock = async (item, dependent) => dependent?.kind === "code" && item.kind === "code"
-    && await sameBlock(item, dependent) && await runAwaitsAudit(root, item);
+    && await sameBlock(item, dependent)
+    && (await runAwaitsAudit(root, item) || codeRunDeliveries(await readUnitCodeRun(root, dependent.id)).length > 0);
   return async (ref, dependent = null) => {
     if (REQUEST_REF.test(ref)) {
       if (!known.has(ref)) {

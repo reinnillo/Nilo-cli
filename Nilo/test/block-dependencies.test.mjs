@@ -206,6 +206,40 @@ for (const rechazada of ["c", "b", "a"]) {
   });
 }
 
+test("un FAIL de la dependencia deja seguir a la hermana que ya construyó sobre ella y retiene a la que aún no empezó", async (t) => {
+  // b y c dependen de a.
+  const { root, unit, blocks: [block] } = await proyecto(t, "fail-dependencia", { depende: { b: ["a"], c: ["a"] } });
+  const { a, b, c } = unit;
+  await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: a });
+  for (const id of [a, b, c]) await entregar(root, unit, id);
+  const primera = await auditar(root, block, { fallan: [a, b] });
+  assert.deepEqual([primera.verdict, [...primera.culprits].sort()], ["FAIL", [a, b].sort()]);
+  assert.equal((await readCodeRun(root, a)).state, "DEVELOPING");
+  const retenida = await readCodeRun(root, c);
+  assert.deepEqual([retenida.state, retenida.rounds[0].audit.block.held], ["AUDITING", true], "c se construyó sobre a: espera a juzgarse con su corrección");
+
+  // El planner añade al bloque d, que también depende de a: no empezó, así que a en desarrollo la retiene.
+  const spec = codeUnit("d");
+  await mkdir(join(root, "src", "d"), { recursive: true });
+  const d = (await addAuthorizedWorkItem({ project: root, initiativeId: INITIATIVE, goal: "Construir el helper d de forma verificable",
+    kind: "code", risk: "medium", readSet: spec.scope.read_paths, writeSet: spec.scope.write_paths, acceptance: spec.acceptance.checks,
+    tests: [spec.acceptance.test_command], codeUnit: spec, assignedRole: "developer", phase: "P-000", block: "B-000", dependsOn: [a] })).id;
+  const conD = { ...unit, d };
+  await startCodeRun({ project: root, workItemId: d });
+  await assert.rejects(reclamar(root, d), new RegExp(`depende de ${a} en estado READY`));
+  const lote = await lanzables(root);
+  assert.ok(lote.waiting.some((entry) => entry.unit === d && entry.reason === "depends_on" && entry.on.includes(a)), JSON.stringify(lote));
+
+  // b ya construyó sobre a: su developer la retoma aunque a esté otra vez en desarrollo.
+  await entregar(root, conD, b, { contenido: 2 });
+  await entregar(root, conD, a, { contenido: 2 });
+  // Con a entregada de nuevo, d empieza.
+  await entregar(root, conD, d);
+  const segunda = await auditar(root, block);
+  assert.equal(segunda.verdict, "PASS");
+  for (const id of [a, b, c, d]) assert.equal(await estado(root, id), "DONE");
+});
+
 test("una dependencia en otro bloque sigue exigiendo DONE: la entrega no basta hasta el PASS de su bloque", async (t) => {
   const { root, unit, blocks: [primero] } = await proyecto(t, "otro-bloque", { bloques: [["a", "b"], ["c", "d"]], depende: { c: ["a"] } });
   const { a, b, c } = unit;
