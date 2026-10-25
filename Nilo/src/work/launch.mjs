@@ -15,7 +15,8 @@ import { dependencyResolver } from "#work/dependency-graph";
  * lote es de una initiative (la del foco de `next`) y de su fase abierta: la
  * que dice `phaseGate` (A2), que retiene las units de las fases posteriores. De
  * ella entran las units
- * `READY` sin claim cuyas dependencias están en `DONE`, que el Human-Gate no
+ * `READY` sin claim cuyas dependencias se cumplen (`dependencyResolver`: en
+ * `DONE` o, dentro de su bloque, entregadas), que el Human-Gate no
  * retiene y cuyo write-set no pisa ninguna reserva viva ni la de otra unit ya
  * elegida. La elección es voraz en orden del árbol: dos units que se pisan
  * nunca salen juntas, y la segunda espera a que la primera se cierre.
@@ -48,7 +49,7 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     // Una unit de código con su run en otro estado va por su propio camino (debugger, decisión, enmienda).
     if (run && run.state !== "DEVELOPING") continue;
     const open = [];
-    for (const ref of item.depends_on ?? []) if (!(await dependency(ref)).satisfied) open.push(ref);
+    for (const ref of item.depends_on ?? []) if (!(await dependency(ref, item)).satisfied) open.push(ref);
     if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open }); continue; }
     if (outside.has(item.id)) { waiting.push({ unit: item.id, reason: "write-outside-project", detail: outside.get(item.id) }); continue; }
     if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }

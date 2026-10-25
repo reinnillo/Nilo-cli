@@ -179,7 +179,7 @@ async function assertDependencies(root, { item, next, initiativeId }) {
   const dependency = dependencyResolver(root);
   for (const id of added) {
     if (id === item.id) { problems.push(`${id}: una unit no puede depender de sí misma`); continue; }
-    const { kind, status, satisfied, never } = await dependency(id);
+    const { kind, status, satisfied, never } = await dependency(id, next);
     if (kind === "request") {
       // Una petición a otro servicio (E1, 10.1.0): la envió este servicio, se puede completar y su espera no cierra un ciclo.
       const problem = await requestDependencyProblem(root, id, item.id);

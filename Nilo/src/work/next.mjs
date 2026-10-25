@@ -1067,7 +1067,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   for (const item of open) {
     const blocked = []; const awaiting = [];
     for (const ref of item.depends_on ?? []) {
-      const verdict = await dependency(ref);
+      const verdict = await dependency(ref, item);
       if (verdict.blocking) blocked.push(ref);
       else if (verdict.kind === "request" && !verdict.satisfied) awaiting.push(ref);
     }

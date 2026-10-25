@@ -222,7 +222,7 @@ async function admitClaim(root, paths, active, { id, owner, role, securityAuthor
   }
   const dependency = dependencyResolver(root);
   for (const ref of item.depends_on ?? []) {
-    const { kind, status, satisfied } = await dependency(ref);
+    const { kind, status, satisfied } = await dependency(ref, item);
     if (status === null) throw new Error(kind === "request" ? `Petición inexistente: ${ref}` : `Work-item inexistente: ${ref}`);
     if (!satisfied) throw new Error(`${id} depende de ${ref} en estado ${status}`);
   }

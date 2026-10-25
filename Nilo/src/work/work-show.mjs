@@ -44,7 +44,7 @@ async function dependencies(root, item) {
   const found = [];
   const dependency = dependencyResolver(root);
   for (const ref of item.depends_on ?? []) {
-    const { kind, status, satisfied } = await dependency(ref);
+    const { kind, status, satisfied } = await dependency(ref, item);
     // Una petición vive en el buzón de otro servicio: no se archiva aquí (E1, 10.1.0).
     const location = kind === "unit" ? await unitLocation(root, ref, { archived: true }) : null;
     found.push({ id: ref, kind, status, satisfied, archived: location?.archived === true });

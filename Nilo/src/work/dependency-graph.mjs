@@ -2,6 +2,8 @@ import { isClosed, satisfiesDependency } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
 import { REQUEST_REF } from "#core/json";
 import { readRequestRef, requestServices } from "#work/request-graph";
+import { blockOf } from "#work/blocks";
+import { runAwaitsAudit } from "#work/candidate";
 
 /**
  * El juicio del grafo de dependencias de las units (A2, 10.0.0): un solo
@@ -29,7 +31,8 @@ export function detectCycles(entries, archived = new Map()) {
  * 10.1.0): `satisfied` si ya no la retiene; `never` si no se va a satisfacer
  * (una unit cerrada sin terminar, una petición rechazada o cancelada);
  * `blocking`, el código de lo que la detiene sin que avance sola (una unit
- * `BLOCKED`, `REQUEST-REJECTED`), o null. `status` es el estado de lo referido,
+ * `BLOCKED`, `REQUEST-REJECTED`), o null. `satisfied` es `"delivered"` cuando la cumple
+ * la entrega de una hermana del bloque (12.3.0, `dependencyResolver`). `status` es el estado de lo referido,
  * o null si no existe, y `kind` dice si es una unit o una petición (E1).
  * Hasta 10.1.0 lo decidían `claim`, el lote, `next`, `work:update` y
  * `work:show` cada uno con su lectura: el lote y `next` sólo veían las units
@@ -52,20 +55,43 @@ function requestVerdict(ref, status) {
  * son las que el llamador ya tiene leídas; las demás (archivadas, retiradas)
  * se buscan una vez. Una petición (`request:<servicio>/REQ-…`) se lee en el
  * buzón de su destino, con los servicios del ecosistema leídos una sola vez.
+ *
+ * `dependent` es la unit que declara la referencia. Dentro de un bloque (12.3.0)
+ * una dependencia de código se cumple para su hermana de código con la entrega
+ * (`satisfied: "delivered"`): una unit de código sólo llega a DONE con el PASS
+ * del bloque, y el bloque no se audita hasta que todas entregan, así que exigir
+ * DONE dejaba a cada una esperando a la otra. Entre bloques, sin `dependent` (una
+ * petición que espera a sus units) o con una unit general de por medio, que
+ * cierra sin la auditoría del bloque, sigue exigiendo DONE.
  */
 export function dependencyResolver(root, { units = [] } = {}) {
-  const known = new Map(units.map((unit) => [unit.id, unit.status]));
+  const known = new Map(units.map((unit) => [unit.id, unit]));
+  const blocks = new Map();
   let services = null;
-  return async (ref) => {
+  const blockRefOf = async (id) => {
+    if (!blocks.has(id)) blocks.set(id, (await blockOf(root, id))?.ref ?? null);
+    return blocks.get(id);
+  };
+  const sameBlock = async (item, dependent) => {
+    const block = await blockRefOf(dependent.id);
+    return block !== null && block === await blockRefOf(item.id);
+  };
+  // La regla del bloque: las dos de código, en el mismo bloque, y la dependencia entregada esperando su auditoría.
+  const deliveredInBlock = async (item, dependent) => dependent?.kind === "code" && item.kind === "code"
+    && await sameBlock(item, dependent) && await runAwaitsAudit(root, item);
+  return async (ref, dependent = null) => {
     if (REQUEST_REF.test(ref)) {
       if (!known.has(ref)) {
         services ??= (await requestServices(root)).services;
-        known.set(ref, (await readRequestRef(services, ref))?.status ?? null);
+        known.set(ref, { status: (await readRequestRef(services, ref))?.status ?? null });
       }
-      return requestVerdict(ref, known.get(ref));
+      return requestVerdict(ref, known.get(ref).status);
     }
-    if (!known.has(ref)) known.set(ref, (await unitLocation(root, ref, { archived: true }))?.item.status ?? null);
-    return unitVerdict(ref, known.get(ref));
+    if (!known.has(ref)) known.set(ref, (await unitLocation(root, ref, { archived: true }))?.item ?? null);
+    const item = known.get(ref);
+    const verdict = unitVerdict(ref, item?.status ?? null);
+    if (verdict.satisfied || verdict.never || !item || !(await deliveredInBlock(item, dependent))) return verdict;
+    return { ...verdict, satisfied: "delivered", blocking: null };
   };
 }
 
