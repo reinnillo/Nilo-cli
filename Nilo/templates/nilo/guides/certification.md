@@ -1,7 +1,8 @@
 # Guía: auditar
 
 El código se audita por bloque: entras cuando todas las units de código del bloque entregaron, y las juzgas
-juntas. Una unit general del bloque no te espera ni la esperas. El PASS lleva las units a `DONE` en el mismo
+juntas. Una unit general del bloque no te espera ni la esperas. Dentro del bloque una unit puede depender de una
+hermana: se construyó sobre su entrega sin juzgar, así que juzgas las dos sobre el mismo árbol. El PASS lleva las units a `DONE` en el mismo
 comando que da el veredicto: no hay recibo ni cierre aparte.
 
 1. `nilo claim --block INITIATIVE/B-000 --owner AGENT_ID --role auditor` toma todas sus units de código sin
@@ -16,9 +17,10 @@ comando que da el veredicto: no hay recibo ni cierre aparte.
    aprobación.
    - Si una unit reprueba, vuelve sólo ella a su developer con sus hallazgos, y Nilo suelta tu claim del bloque.
      Las demás esperan, y la siguiente auditoría del bloque las vuelve a juzgar.
-   - Con todas en PASS, Nilo hace un commit por unit con lo de su reserva, sus units quedan en `DONE` y
-     tu claim se suelta solo. Si un hook de git rechaza el commit de una unit, esa vuelve a su developer como un FAIL
-     con la salida del hook, y las demás se cierran. Sin identidad de git (`BLOCK-COMMIT-FAILED`) no se registra nada:
+   - Con todas en PASS, Nilo hace un commit por unit con lo de su reserva, en orden de dependencias, sus units
+     quedan en `DONE` y tu claim se suelta solo. Si un hook de git rechaza el commit de una unit, esa vuelve a su
+     developer como un FAIL con la salida del hook; las que dependen de ella en el bloque esperan a juzgarse con su
+     corrección, y las demás se cierran. Sin identidad de git (`BLOCK-COMMIT-FAILED`) no se registra nada:
      configúrala y repite el comando.
    - Si no puedes juzgar una unit sin un diagnóstico (un fallo que no sabes atribuir), pide el debugger sobre
      ella: `nilo code:run:debug:open --id UNIT --claim-id UUID --reason TEXT`. Suelta tu claim del bloque entero
