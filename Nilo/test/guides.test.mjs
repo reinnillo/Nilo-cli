@@ -69,13 +69,13 @@ test("roles:doctor exige las guías que next nombra, y upgrade las repone con pr
   await rm(join(data.root, ".Nilo", "guides"), { recursive: true, force: true });
   const roto = await roleMatrixDoctor(data.root);
   assert.equal(roto.ok, false);
-  assert.ok(roto.errors.some((error) => /guide certification: next la nombra y falta/.test(error)));
+  assert.ok(roto.errors.some((error) => /guide audit: next la nombra y falta/.test(error)));
   // Sin la guía instalada, next sigue apuntando a algo legible: la del paquete.
-  assert.equal((await readGuide({ project: data.root, topic: "certification" })).source, "package");
+  assert.equal((await readGuide({ project: data.root, topic: "audit" })).source, "package");
 
   const preview = await applyUpgrade({ project: data.root });
-  assert.ok(preview.actions.some((entry) => entry.path === ".Nilo/guides/certification.md" && entry.action === "create"));
-  await assert.rejects(() => readFile(join(data.root, ".Nilo", "guides", "certification.md")), "preview no escribe");
+  assert.ok(preview.actions.some((entry) => entry.path === ".Nilo/guides/audit.md" && entry.action === "create"));
+  await assert.rejects(() => readFile(join(data.root, ".Nilo", "guides", "audit.md")), "preview no escribe");
   await applyUpgrade({ project: data.root, apply: true });
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
 });

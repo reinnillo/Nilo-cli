@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { canonicalJson } from "#core/json";
 import { verifySignedEnvelope } from "#governance/approval-authority";
 import { confinedPath } from "#core/paths";
-import { requiredQualityCategories, validationEvidenceIdentity } from "#quality/quality";
 
 test("a signed envelope outlives its window but not a revocation or a forged body", () => {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -28,18 +27,4 @@ test("confinement rejects a symlink into another directory", async (t) => {
   await symlink(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
   await assert.rejects(confinedPath(root, "escape/secret"), /SYMLINK-ESCAPE/);
   assert.equal(await confinedPath(root, "."), root);
-});
-
-test("auth and data require security and integration even when lint exists", () => {
-  assert.deepEqual(requiredQualityCategories(["authentication-authorization"], "high"), ["e2e", "integration", "security", "unit"]);
-  assert.deepEqual(requiredQualityCategories(["data"], "critical"), ["integration", "security", "unit"]);
-  assert.deepEqual(requiredQualityCategories(["local-code"], "docs"), []);
-});
-
-test("same diff after rebase and changed execution inputs invalidate evidence", () => {
-  const validation = { command: "node test.mjs", surface_fingerprint: "same-diff", dependency_fingerprint: "same-manifest" };
-  const context = { work_item_id: "UNIT", head: { commit_sha: "before", tree_sha: "tree1" } };
-  const original = validationEvidenceIdentity(context, validation).sha256;
-  assert.notEqual(validationEvidenceIdentity({ ...context, head: { commit_sha: "after", tree_sha: "tree2" } }, validation).sha256, original);
-  assert.notEqual(validationEvidenceIdentity({ ...context, evidence_context: { execution_binding: "dirty-helper" } }, validation).sha256, original);
 });

@@ -8,10 +8,9 @@
  * quien creaba la unit y nadie lo cuestionaba, y `handoff` llegaba a renderizar
  * "- Pendiente de definir" donde debía ir la aceptación.
  *
- * No es cosmético. `requiredQualityCategories` lee el texto de la aceptación
- * para decidir qué categorías de validación son obligatorias, así que una
- * aceptación vacía deja el Quality Plan decidiendo sólo por nombres de fichero.
- * Y el riesgo declarado decide por sí solo si entra el auditor.
+ * No es cosmético. La aceptación es lo que el auditor ejecuta y juzga, así que
+ * una aceptación vacía deja la unit sin criterio con que aprobarla. Y el riesgo
+ * declarado decide por sí solo si entra el auditor y qué validaciones corre.
  *
  * La asimetría es deliberada:
  *
@@ -31,8 +30,8 @@ const ORDER = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"])
 const LEVEL = Object.freeze(Object.fromEntries(ORDER.map((value, index) => [value, index])));
 
 /**
- * Reglas del Quality Plan aplicadas al alcance, pero ordenadas por
- * especificidad: gana la regla más concreta.
+ * Reglas de superficie aplicadas al alcance, ordenadas por especificidad:
+ * gana la regla más concreta.
  *
  * El orden importa y se corrigió con datos. Poner el gobierno primero hacía que
  * `.Nilo/docs/README.md` derivara `critical`: documentación es documentación
@@ -96,8 +95,7 @@ export function reviewUnitDefinition(item) {
     advisory.push(`riesgo declarado ${declared} por encima de ${derived.level}, que es lo que justifica el alcance: ${derived.reason}`);
   }
 
-  // Una unit sin aceptación deja al Quality Plan decidiendo por nombres de
-  // fichero, y a nadie con criterio para certificarla.
+  // Una unit sin aceptación no deja a nadie con criterio para auditarla.
   const acceptance = (item?.acceptance ?? []).filter((value) => typeof value === "string" && value.trim());
   const tests = (item?.tests ?? []).filter((value) => typeof value === "string" && value.trim());
   const demanding = LEVEL[declared] >= LEVEL.high;

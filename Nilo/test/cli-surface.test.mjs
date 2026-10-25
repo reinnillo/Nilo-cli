@@ -24,7 +24,7 @@ const NOT_IN_USAGE = Object.freeze({
   "--human-gate": "retirado en 8.0.0: el parser lo rechaza y nombra human-gate:add",
   "--without-runner": "retirado en 8.0.0: el parser lo rechaza y nombra el carril de host del contrato de la unit",
   "--block-audit": "retirado en 9.0.0: el parser lo rechaza, todo bloque se audita entero",
-  "--diff-project": "retirado en 11.0.0: el parser lo rechaza, el Quality Plan mide el diff del proyecto",
+  "--diff-project": "retirado en 11.0.0: el parser lo rechaza, la auditoría juzga el diff del proyecto",
   "--session": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
@@ -65,12 +65,12 @@ test("cada flag que acepta el parser está en algún uso de la ayuda o en la lis
 
 test("la sintaxis de un comando sigue en sus líneas de continuación, y la prosa no cuenta", () => {
   const syntax = (name) => usageEntries().filter((entry) => entry.name === name).map((entry) => entry.syntax).join(" | ");
-  assert.match(syntax("quality:validation:add"), /--apply/, "--apply está en la última línea de quality:validation:add");
-  assert.match(syntax("quality:validation:add"), /--coverage-requires CONTADOR=N/);
+  assert.match(syntax("quality:validation:add"), /--apply/);
+  assert.match(syntax("work:add"), /--safe-test COMMAND/, "--safe-test está en la última línea de continuación de work:add");
   assert.match(syntax("delegation:add"), /--skill-decision none\|use\|request --skill-reason TEXT/);
   assert.doesNotMatch(syntax("delegation:add"), /debe coincidir/, "la frase que empieza por --model es prosa");
   assert.equal(checkCliCommand("nilo quality:validation:add --id V --category unit --scope . --command X").ok, false, "sin --apply falta un obligatorio");
-  assert.equal(checkCliCommand("nilo quality:validation:add --id V --category unit --scope . --command X --coverage-requires a=1 --apply").ok, true);
+  assert.equal(checkCliCommand("nilo quality:validation:add --id V --category unit --scope . --command X --apply").ok, true);
 });
 
 // E1 (9.0.0): los comandos de la unit corren por su carril sin propuesta ni
@@ -79,8 +79,8 @@ test("la sintaxis de un comando sigue en sus líneas de continuación, y la pros
 test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su reemplazo", () => {
   const cli = new URL("../bin/nilo.mjs", import.meta.url);
   const help = spawnSync(process.execPath, [fileURLToPath(cli), "--help"], { encoding: "utf8" }).stdout;
-  const replacement = { "execution:plan": /code:block:audit.*quality:run/, "execution:approve": /no hay aprobaciones/,
-    "execution:rebind": /no hay aprobaciones/, "execution:run": /code:block:audit.*quality:run/, "quality:approve": /quality:run --quality-plan/,
+  const replacement = { "execution:plan": /code:block:audit.*validaciones del proyecto/, "execution:approve": /no hay aprobaciones/,
+    "execution:rebind": /no hay aprobaciones/, "execution:run": /code:block:audit.*validaciones del proyecto/, "quality:approve": /no hay aprobaciones.*nilo code:block:audit/,
     "test:postgres:provision": /en su propio comando/, "test:postgres:release": /en su propio comando/,
     "code:run:audit": /se audita con su bloque: nilo code:block:audit --block/ };
   for (const [command, use] of Object.entries(replacement)) {
@@ -93,11 +93,11 @@ test("los comandos de propuestas y aprobaciones se retiraron en 9.0.0 y dicen su
 });
 
 // L4 (11.0.0): una unit sólo escribe en su repo, así que no hay candidato que medir en otro.
-test("quality:plan --diff-project se retiró en 11.0.0 y remite a request:send", () => {
+test("--diff-project se retiró en 11.0.0 y remite a request:send", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
   assert.doesNotMatch(help, /--diff-project/);
-  const result = spawnSync(process.execPath, [cli, "quality:plan", "--id", "X/U-001", "--base", "HEAD", "--diff-project", "../otro"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [cli, "next", "--diff-project", "../otro"], { encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /--diff-project se retiró en 11\.0\.0: .*diff del proyecto.*nilo request:send --to SERVICIO/);
 });
@@ -120,8 +120,26 @@ test("quality:waive se retiró en 9.0.0 y owner:waive deja de apuntar a él", ()
   assert.doesNotMatch(help, /quality:waive/);
   const waive = spawnSync(process.execPath, [cli, "quality:waive"], { encoding: "utf8" });
   assert.notEqual(waive.status, 0);
-  assert.match(waive.stderr, /quality:waive se retiró en 9\.0\.0: .*no detiene la unit.*missing_required_categories/);
+  assert.match(waive.stderr, /quality:waive se retiró en 9\.0\.0: .*no detiene la unit.*seguimiento/);
   const owner = spawnSync(process.execPath, [cli, "owner:waive"], { encoding: "utf8" });
   assert.match(owner.stderr, /owner:waive se retiró en 8\.0\.0: /);
   assert.doesNotMatch(owner.stderr, /quality:waive/);
+});
+
+// 13.0.0: lo que el flujo no llamaba se retira. Cada comando sale de la ayuda y, si se invoca, dice la versión y
+// lo que lo reemplaza.
+const RETIRED_13 = Object.freeze({
+  "quality:plan": /code:block:audit/, "quality:run": /code:block:audit/,
+});
+
+test("cada comando retirado en 13.0.0 sale de la ayuda y responde con la versión y su reemplazo", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  for (const [command, use] of Object.entries(RETIRED_13)) {
+    assert.doesNotMatch(help, new RegExp(`nilo ${command}(\\s|$)`, "m"), `${command} sigue en la ayuda`);
+    const result = spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
+    assert.notEqual(result.status, 0, command);
+    assert.match(result.stderr, new RegExp(`${command} se retiró en 13\\.0\\.0: `), command);
+    assert.match(result.stderr, use, command);
+  }
 });

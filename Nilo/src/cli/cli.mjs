@@ -37,8 +37,6 @@ import { answerHumanGate, declareQuestions, listHumanGates } from "#work/human-g
 import { recordRoleDecision } from "#work/role-decision";
 import { ensureTools, setIsolation, toolsStatus } from "#install/provision";
 import { auditFlash, briefFlash, commitFlash, deliverFlash, deployFlash, listFlashes, showFlash, startFlash, verifyFlash } from "#work/flash";
-import { buildQualityPlan } from "#quality/quality";
-import { executeQualityPlan, loadJustifications } from "#quality/quality-executor";
 import { collectMetrics } from "#runtime/metrics";
 import { acceptFindingLimitation, attestLostEvidence, createFinding, listFindings, resolveFinding, verifyFindings } from "#governance/findings";
 import { addQualityValidation, listQualityValidations, removeQualityValidation } from "#quality/quality-validations";
@@ -328,10 +326,6 @@ Uso:
     Con el run de código de la unit abierto, un resultado que el run contradice se rechaza sin escribir
     con RUN-OWNS-UNIT-TRANSITION: va por code:run:develop, code:block:audit o code:run:debug.
   nilo history --id ID [--project PATH]
-  nilo quality:plan --id ID --base SHA [--head SHA] [--behavior ID] [--environment ID] [--fixture ID]
-  nilo quality:run --quality-plan PATH --role developer|auditor --run-id ID [--claim-id UUID --owner OWNER] [--execution-runner docker] [--additional-justification PATH] [--budget-justification PATH]
-    Las validaciones corren sin aprobación, por el carril de la unit (el host, o el runner Docker con
-    execution.isolation: docker), con --claim-id/--owner del claim vivo.
   nilo quality:runner:configure --image REFERENCIA [--path RUTA] [--extra-mount RUTA:read-only|ephemeral] [--scratch RUTA] [--project PATH] --apply
     (solo con execution.isolation: docker; acepta REPO:TAG, REPO@sha256:DIGEST o un image id; Nilo consulta Docker,
      fija la referencia inmutable y verifica el aislamiento antes de escribir.
@@ -350,9 +344,9 @@ Uso:
      bajo RUTA corre en ella (gana el ámbito más largo); las demás, en la del
      proyecto. Sirve a un monorepo con dos toolchains, p. ej. Node y Python)
   nilo quality:validation:list [--project PATH]
-  nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND
-    [--cost-class low|medium|high] [--depends-on ID]
-    [--coverage-receipt PATH --coverage-requires CONTADOR=N] --apply
+  nilo quality:validation:add --id ID --category CATEGORY --scope SCOPE --command COMMAND --apply
+    La auditoria corre una vez por bloque las validaciones de las categorias que pide el riesgo de sus units
+    (unit desde low, integration desde high).
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
   nilo knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
@@ -593,7 +587,7 @@ Uso:
 
 Salida para agentes:
   Con --compact o NILO_AGENT=1 (lo fijan los hooks de agents:hooks:sync) la salida JSON va en una linea.
-  delegation:add, claim, session:start, code:run:* y quality:plan|run
+  delegation:add, claim, session:start y code:run:*
   devuelven solo identificadores, rutas y resultado, mas ref: la ruta del documento completo.
   launch_contract lleva un codigo estable (LAUNCH-*) en vez del texto de instruccion. --full devuelve la salida de siempre.
 
@@ -665,7 +659,8 @@ async function commandProject(command, project) {
 const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit (el host, o el runner Docker con execution.isolation: docker)";
 
 const HOST_DEFAULT = "las pruebas corren en el host por defecto, sin firma ni aprobación; el aislamiento con Docker lo activa el propietario con nilo isolation docker --apply";
-const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y el Quality Plan la deja en missing_required_categories con el quality:validation:add con el que la registra el planner";
+const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que el planner la registre con nilo quality:validation:add";
+const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
 const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID";
 
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
@@ -680,12 +675,12 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "owner:waive": CATEGORY_GAP,
   "owner:attest-evidence": "la pérdida la atesta el auditor independiente: nilo finding:attest-evidence --id ID --finding-id ID --reason TEXT --claim-id UUID --owner AUDITOR",
 }, "9.0.0": {
-  "execution:plan": `la aceptación (code:run:develop, code:block:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
+  "execution:plan": `la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
   "execution:approve": `no hay aprobaciones de ejecución: la aceptación y las validaciones ${UNIT_LANE}`,
   "execution:rebind": `no hay aprobaciones de ejecución que reatar: la aceptación y las validaciones ${UNIT_LANE}`,
-  "execution:run": `la aceptación (code:run:develop, code:block:audit) y las validaciones (quality:run) ${UNIT_LANE}`,
-  "quality:approve": `las validaciones del Quality Plan ${UNIT_LANE}: nilo quality:run --quality-plan PATH`,
-  "test:postgres:provision": "el servicio de prueba lo levanta la prueba o el proyecto en su propio comando (p. ej. docker compose); con el runner Docker, una validación con service en harness.json lo arranca quality:run",
+  "execution:run": `la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
+  "quality:approve": `no hay aprobaciones: ${PROJECT_VALIDATIONS}`,
+  "test:postgres:provision": "el servicio de prueba lo levanta la prueba o el proyecto en su propio comando (p. ej. docker compose)",
   "test:postgres:release": "el servicio de prueba lo levanta y lo para la prueba o el proyecto en su propio comando",
   "audit:create": "no hay recibos: el PASS de code:block:audit lleva sus units a DONE; en una unit general, nilo history:record --role auditor --outcome PASS",
   "audit:verify": "no hay recibos que verificar: la trazabilidad es el commit de la unit y el registro de su auditoría (nilo code:run:show --id ID)",
@@ -707,10 +702,13 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "work:plan:status": "el estado de una unit no lo escribe la planificación: lo mueven su run (nilo code:run:*), sus claims (nilo claim, nilo release) "
     + "y su historia (nilo history:record), y el de una fase, un bloque o una initiative se deriva del de sus units",
 }, "11.0.0": {
-  "--diff-project": "una unit sólo escribe en su repo, así que no hay candidato que medir en otro: el Quality Plan mide el diff del proyecto, "
+  "--diff-project": "una unit sólo escribe en su repo, así que no hay candidato que medir en otro: la auditoría juzga el diff del proyecto, "
     + "y lo que se construye en otro servicio se le pide con nilo request:send --to SERVICIO --from FILE (guía ecosystem-requests)",
 }, "12.0.0": {
   "relay:watch": "al 30 % de contexto el relevo es inmediato, esté o no el propietario: no queda presencia que vigilar (nilo relay:status)",
+}, "13.0.0": {
+  "quality:plan": `no hay plan de calidad aparte: ${PROJECT_VALIDATIONS}`,
+  "quality:run": `no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -724,7 +722,7 @@ function retired(name) {
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   if (RETIRED.has(command)) throw retired(command);
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], coverageRequires: [], additionalJustificationPaths: [], extraMounts: [], scratchPaths: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], sourcePaths: [], securitySurfaces: [], targets: [], permissions: [], dependsOn: [], extraMounts: [], scratchPaths: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -835,9 +833,6 @@ function parseArgs(args) {
     else if (arg === "--assigned-role") options.assignedRole = args[++index];
     else if (arg === "--depends-on") options.dependsOn.push(args[++index]);
     else if (arg === "--category") options.category = args[++index];
-    else if (arg === "--cost-class") options.costClass = args[++index];
-    else if (arg === "--coverage-receipt") options.coverageReceipt = args[++index];
-    else if (arg === "--coverage-requires") options.coverageRequires.push(args[++index]);
     else if (arg === "--risk") options.risk = args[++index];
     else if (arg === "--read") options.readSet.push(args[++index]);
     else if (arg === "--write") options.writeSet.push(args[++index]);
@@ -856,19 +851,13 @@ function parseArgs(args) {
     else if (arg === "--reason") options.reason = args[++index];
     else if (arg === "--file") options.file = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
-    else if (arg === "--base") options.base = args[++index];
     else if (arg === "--head") options.head = args[++index];
     else if (arg === "--diff-project") throw retired("--diff-project");
-    else if (arg === "--behavior") options.behavior = args[++index];
     else if (arg === "--environment") options.environment = args[++index];
-    else if (arg === "--fixture") options.fixture = args[++index];
-    else if (arg === "--additional-justification") options.additionalJustificationPaths.push(args[++index]);
-    else if (arg === "--budget-justification") options.budgetJustificationPath = args[++index];
     else if (arg === "--backup") options.backup = args[++index];
     else if (arg === "--tokens") options.tokens = Number(args[++index]);
     else if (arg === "--cost") options.cost = Number(args[++index]);
     else if (arg === "--verdict") options.verdict = args[++index];
-    else if (arg === "--quality-plan") options.qualityPlan = args[++index];
     else if (arg === "--finding-id") options.findingId = args[++index];
     else if (arg === "--classification") options.classification = args[++index];
     else if (arg === "--summary") options.summary = args[++index];
@@ -885,7 +874,6 @@ function parseArgs(args) {
     else if (arg === "--objective") options.objective = args[++index];
     else if (arg === "--expires-at") options.expiresAt = args[++index];
     else if (arg === "--proposal") options.proposal = args[++index];
-    else if (arg === "--execution-runner") options.executionRunnerName = args[++index];
     else if (arg === "--image") options.image = args[++index];
     else if (arg === "--command") options.command = args[++index];
     else if (arg === "--detail") options.detail = args[++index];
@@ -1598,25 +1586,16 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "quality:plan") {
-    printJson(await buildQualityPlan(options));
-    return;
-  }
-
-  if (command === "quality:run") {
-    const additionalJustifications = await loadJustifications(options.project, options.additionalJustificationPaths);
-    const budgetJustification = options.budgetJustificationPath
-      ? (await loadJustifications(options.project, [options.budgetJustificationPath]))[0] : null;
-    printJson(await executeQualityPlan({ ...options, additionalJustifications, budgetJustification }));
-    return;
-  }
-
   if (command === "quality:runner:configure") { printJson(await configureDockerQualityRunner(options)); return; }
 
 
   if (command === "quality:validation:list") { printJson(await listQualityValidations(options.project)); return; }
 
-  if (command === "quality:validation:add") { printJson(await addQualityValidation(options)); return; }
+  if (command === "quality:validation:add") {
+    printJson(await addQualityValidation({ project: options.project, id: options.id, category: options.category, scope: options.scope,
+      command: options.command, apply: options.apply }));
+    return;
+  }
 
   if (command === "quality:validation:remove") { printJson(await removeQualityValidation(options)); return; }
 

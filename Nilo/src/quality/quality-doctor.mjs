@@ -1,6 +1,5 @@
 import { readHarnessConfig } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { buildValidationDag } from "#quality/quality-executor";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { configuredQualityRunner } from "#execution/execution";
 import { projectIsolation } from "#execution/isolation";
@@ -37,13 +36,13 @@ function setupDecision(item) {
     // Las validaciones del proyecto las registra el planner al planificar (E3, 9.0.0).
     actor: "planner",
     decision: "Registrar las pruebas que el proyecto ya usa para las categorías que exige esta unidad.",
-    impact: "La unidad avanza igual, pero sus categorías obligatorias quedan sin evidencia en el Quality Plan (missing_required_categories).",
-    recommendation: "Registrar con quality:validation:add las validaciones V2 que el proyecto realmente usa; Nilo no inventará comandos de prueba.",
+    impact: "La unidad avanza igual, pero su auditoría abre un seguimiento del bloque por cada categoría que pide su riesgo y no tiene validación.",
+    recommendation: "Registrar con quality:validation:add las validaciones que el proyecto realmente usa; Nilo no inventará comandos de prueba.",
     options: [
-      "Registrar las validaciones V2: la auditoría las ejecuta.",
+      "Registrar las validaciones: la auditoría las ejecuta.",
       "Corregir el riesgo si fue clasificado por encima de su impacto real: cambia las categorías exigidas.",
     ],
-    if_undecided: "La unidad avanza y sus categorías sin validación quedan nombradas en el Quality Plan.",
+    if_undecided: "La unidad avanza y su auditoría nombra las categorías sin validación como seguimientos del bloque.",
   };
 }
 
@@ -51,19 +50,14 @@ export async function qualityDoctor(project = ".") {
   const root = await resolveProject(project);
   const config = await readHarnessConfig(root);
   const validations = config.quality?.validations ?? [];
-  const scheduler = config.quality?.scheduler ?? {};
-  const capacity = { max_concurrency: scheduler.max_concurrency, cpu_units: scheduler.max_cpu_units, memory_mb: scheduler.max_memory_mb };
   const errors = [];
   const warnings = [];
   const decisions = [];
-  let dag = null;
-  try { dag = buildValidationDag(validations, capacity); } catch (error) { errors.push(error.message); }
   const graph = await buildWorkspaceGraph(root);
   const knownScopes = new Set([".", ...graph.packages.flatMap((entry) => [entry.name, entry.path])]);
   for (const validation of validations) {
     for (const scope of (validation.scope ?? ".").split(",")) if (!knownScopes.has(scope)) warnings.push(`${validation.id}: scope no detectado ${scope}; la validación se ejecutará en la raíz del proyecto`);
   }
-  if (!(config.quality?.evidence?.environment_allowlist ?? []).length) warnings.push("evidence.environment_allowlist está vacía");
   const units = await listWorkItems(root);
   const audited = units.filter((item) => isOpenStatus(item.status) && requiresAudit(item));
   const mountDeficits = await runnerVisibilityDiagnostics(root, audited);
@@ -90,7 +84,7 @@ export async function qualityDoctor(project = ".") {
     warnings.push(`ISOLATION-RUNNER-UNAVAILABLE: ${audited.length} unit(s) que exigen auditoría corren en el runner Docker; `
       + (runner ? `el runner ${runner.name} no acredita aislamiento completo` : "no hay runner Docker que ejecute"));
   }
-  return { schema_version: "1.7.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
+  return { schema_version: "2.0.0", ok: errors.length === 0, errors, warnings, validations: validations.length,
     decisions, isolation, isolation_verified: isolationVerified, runner: runner?.name ?? null,
-    workspace_packages: graph.packages.length, graph_sha256: graph.graph_sha256, scheduler: dag?.capacity ?? capacity, waves: dag?.layers.length ?? null };
+    workspace_packages: graph.packages.length, graph_sha256: graph.graph_sha256 };
 }

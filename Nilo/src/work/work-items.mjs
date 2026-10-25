@@ -481,7 +481,7 @@ export async function reviewNewWorkItem(root, { goal, risk = "medium", readSet =
   await validateExternalContractsForUnit({ project: root, unit: item.code_unit });
   await validatePathScope(root, item, { writing: true });
   // Una unit mal definida arrastra su defecto a todo lo que viene despues: el
-  // Quality Plan lee su aceptacion y el gate de auditoria lee su riesgo.
+  // auditor ejecuta su aceptacion y el gate de auditoria lee su riesgo.
   const definition = addOversizeSignals(reviewUnitDefinition(item), item);
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {

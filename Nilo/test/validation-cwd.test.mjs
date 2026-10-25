@@ -1,25 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { delimiter, join, relative } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { sha256 } from "#core/json";
-import { qualityExecutionContext } from "#execution/execution";
-import { operationScope } from "#execution/execution-policy";
-import { buildQualityPlan } from "#quality/quality";
-import { claimWorkItem } from "#work/claims";
-import { gitIn, proyecto } from "./support/code-cycle.mjs";
+import { readHarnessConfig } from "#install/install";
+import { auditValidationPlan } from "#quality/audit-validations";
+import { getWorkItem } from "#work/work-items";
+import { proyecto } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
  * Desde dónde corre cada validación (5.18.0, E1).
  *
- * El cwd se decidía al aprobar, leyendo el texto del comando, así que el plan
- * que firma el propietario y lee el auditor no decía dónde iba a correr nada, y
- * cada forma nueva de comando pedía otro caso (#29, #58). Ahora se resuelve al
- * construir el plan y queda en cada validación. La tabla fija el cwd que daba la
- * regla antes de moverla: una forma que hoy funciona no cambia de sitio, ni su
- * operación de hash.
+ * El cwd se decidía al aprobar, leyendo el texto del comando, y cada forma nueva
+ * de comando pedía otro caso (#29, #58). La regla es una (`resolveOperationCwd`)
+ * y la aplica la auditoría al elegir las validaciones del bloque. La tabla fija
+ * el cwd que daba la regla antes de moverla: una forma que hoy funciona no
+ * cambia de sitio.
  */
 
 const SCOPE = "apps/api";
@@ -44,19 +41,6 @@ const FORMAS = [
 ];
 const DECLARADO = ["cwd-declarado", "npm test", "apps/web"];
 
-/** Ejecutables de mentira para las toolchains que la máquina no tenga: la ejecución los resuelve en el PATH. */
-async function toolchains(parent) {
-  const bin = join(parent, "bin");
-  await mkdir(bin, { recursive: true });
-  for (const name of ["pnpm", "yarn", "bun", "python", "make"]) {
-    if (process.platform === "win32") await writeFile(join(bin, `${name}.cmd`), "@exit /b 0\r\n", "utf8");
-    else await writeFile(join(bin, name), "#!/bin/sh\nexit 0\n", { encoding: "utf8", mode: 0o755 });
-  }
-  const previous = process.env.PATH;
-  process.env.PATH = `${bin}${delimiter}${previous}`;
-  return () => { process.env.PATH = previous; };
-}
-
 async function proyectoConPaquetes(parent) {
   const root = await proyecto(parent, "formas", { kind: "general" });
   await mkdir(join(root, "apps", "api", "e2e"), { recursive: true });
@@ -70,63 +54,40 @@ async function proyectoConPaquetes(parent) {
   const configPath = join(root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.quality.validations = [
-    // Las categorías rotan para que el plan quede READY con cualquier riesgo derivado.
-    ...FORMAS.map(([id, command], index) => ({ id, category: ["unit", "integration", "build", "lint"][index % 4], scope: SCOPE, command })),
+    ...FORMAS.map(([id, command]) => ({ id, category: "unit", scope: SCOPE, command })),
     { id: DECLARADO[0], category: "unit", scope: SCOPE, cwd: DECLARADO[2], command: DECLARADO[1] },
   ];
-  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}
+`, "utf8");
   await addAuthorizedWorkItem({ project: root, id: "UNIT-CWD", goal: "Cambiar la API", risk: "medium", readSet: ["apps/**"],
     writeSet: ["apps/**"], acceptance: ["La API responde"], tests: ["node --version"] });
-  gitIn(root, ["add", "-A"]); gitIn(root, ["commit", "-m", "paquetes"]);
-  const base = gitIn(root, ["rev-parse", "HEAD"]);
-  await writeFile(join(root, "apps", "api", "index.mjs"), "export const api = 1;\n", "utf8");
-  gitIn(root, ["add", "-A"]); gitIn(root, ["commit", "-m", "candidato"]);
-  const claim = await claimWorkItem({ project: root, id: "UNIT-CWD", owner: "dev-cwd", role: "developer", ttlSeconds: 900 });
-  return { root, base, claim };
+  return root;
 }
 
-const validaciones = (plan) => [...plan.required, ...plan.recommended, ...plan.prohibited_unless_justified];
-
-const AISLADO = { enforces_network: true, isolates_credentials: true, confines_workspace: true };
-
-async function operaciones(root, planPath, claim) {
-  const { execution } = await qualityExecutionContext({ project: root, qualityPlan: planPath, runner: AISLADO,
-    claimId: claim.claim_id, owner: claim.owner });
-  return Object.fromEntries(execution.operations.map((operation) => [operation.id.replace(/^validation:/, ""),
-    { cwd: operation.cwd, hash: sha256(operationScope(operation)) }]));
+async function cwdsDeLaAuditoria(root) {
+  const { item } = await getWorkItem(root, "UNIT-CWD");
+  const { validations } = await auditValidationPlan(root, await readHarnessConfig(root), [item]);
+  return Object.fromEntries(validations.map((validation) => [validation.id, validation.cwd]));
 }
 
-test("el plan dice dónde corre cada validación, y es donde corre", async (t) => {
+test("la auditoría corre cada validación donde dice la regla, para cada forma de comando", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-cwd-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
-  t.after(await toolchains(parent));
-  const { root, base, claim } = await proyectoConPaquetes(parent);
-  const { path, plan } = await buildQualityPlan({ project: root, id: "UNIT-CWD", base });
-  const planPath = relative(root, path).replaceAll("\\", "/");
-
-  const enPlan = Object.fromEntries(validaciones(plan).map((validation) => [validation.id, validation.resolved_cwd]));
+  const root = await proyectoConPaquetes(parent);
   const esperado = Object.fromEntries([...FORMAS, DECLARADO].map(([id, , cwd]) => [id, cwd]));
-  assert.deepEqual(enPlan, esperado, "el plan no declara el cwd de cada validación o lo resuelve distinto");
-  const ejecutadas = await operaciones(root, planPath, claim);
-  assert.deepEqual(Object.fromEntries(Object.entries(ejecutadas).map(([id, entry]) => [id, entry.cwd])), esperado,
-    "la ejecución no corre donde dice el plan");
-
-  // Un plan persistido antes de 5.18.0 no trae el cwd: se ejecuta con la regla, que da lo mismo y el mismo hash.
-  const antiguo = JSON.parse(await readFile(path, "utf8"));
-  for (const validation of validaciones(antiguo)) delete validation.resolved_cwd;
-  await writeFile(path, JSON.stringify(antiguo), "utf8");
-  assert.deepEqual(await operaciones(root, planPath, claim), ejecutadas);
+  assert.deepEqual(await cwdsDeLaAuditoria(root), esperado);
 });
 
-test("un cwd resuelto que sale del proyecto no se ejecuta", async (t) => {
+test("un cwd declarado que no existe o sale del proyecto no se ejecuta", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "nilo-cwd-fuera-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
-  t.after(await toolchains(parent));
-  const { root, base, claim } = await proyectoConPaquetes(parent);
-  const { path } = await buildQualityPlan({ project: root, id: "UNIT-CWD", base });
-  const plan = JSON.parse(await readFile(path, "utf8"));
-  plan.required[0].resolved_cwd = "../fuera";
-  await writeFile(path, JSON.stringify(plan), "utf8");
-  await assert.rejects(qualityExecutionContext({ project: root, qualityPlan: relative(root, path).replaceAll("\\", "/"), runner: AISLADO,
-    claimId: claim.claim_id, owner: claim.owner }), /cwd/);
+  const root = await proyectoConPaquetes(parent);
+  const configPath = join(root, ".Nilo", "config.json");
+  for (const cwd of ["apps/nada", "../fuera"]) {
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    config.quality.validations = config.quality.validations.map((entry) => (entry.id === DECLARADO[0] ? { ...entry, cwd } : entry));
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}
+`, "utf8");
+    await assert.rejects(cwdsDeLaAuditoria(root), /cwd/, cwd);
+  }
 });

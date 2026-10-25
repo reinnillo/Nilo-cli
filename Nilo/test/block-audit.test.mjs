@@ -22,7 +22,6 @@ import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, delegar, ejecuta, gitIn }
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { createBaseSnapshot } from "#core/snapshot";
 import { scmFor } from "#core/scm";
-import { buildQualityPlan } from "#quality/quality";
 
 /**
  * Auditoría por bloque (8.1.0, #84), la única de código desde 9.0.0 (U1).
@@ -854,9 +853,6 @@ test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con 
     assert.equal((await readCodeRun(root, unit)).base_commit, base, `${unit}: el run parte de la instantánea base`);
   }
   await writeFile(join(root, "NOTAS.md"), "apuntes del propietario\n", "utf8");
-  // Antes del PASS nada está congelado: el plan lo dice con la forma de congelar sin git.
-  await assert.rejects(buildQualityPlan({ project: root, id: units[0], base }),
-    /el candidato tiene cambios sin commitear .*Congela el candidato dentro del write-set de la unit con nilo scm:commit/);
   const auditado = await auditarBloque(root, units);
   assert.equal(auditado.verdict, "PASS", JSON.stringify(auditado.findings));
   const linaje = scm.log(base, "HEAD").reverse();
@@ -872,11 +868,7 @@ test("sin git, con el bloque en PASS Nilo congela una instantánea por unit con 
     assert.equal(item.status, "DONE", `${unit} se cierra con el PASS del bloque`);
   }
   assert.deepEqual(scm.workingTreePaths(), ["NOTAS.md"], "lo ajeno sigue sin congelar");
-  // El plan de calidad mide entre instantáneas, como entre commits.
-  const { plan } = await buildQualityPlan({ project: root, id: units[0], base });
-  assert.equal(plan.base_sha, base);
-  assert.equal(plan.head.commit_sha, scm.headId());
-  assert.deepEqual(plan.changed_files.map((change) => change.path).sort(), RUTAS);
+  assert.deepEqual(scm.changedPaths(base, scm.headId()).map((change) => change.path).sort(), RUTAS, "las instantáneas se miden entre sí, como los commits");
 });
 
 test("sin git, un DIRECT-CANDIDATE se ancla a la instantánea, el PASS del bloque lo resuelve y su evidencia se verifica", async (t) => {

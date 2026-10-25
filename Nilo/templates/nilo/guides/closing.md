@@ -10,7 +10,7 @@ No hay cierre aparte: una unit llega a `DONE` con el PASS del auditor o, si no e
 - `UNRELATED-EVIDENCE` no crea deuda ni bloquea el candidato. Un fallo de salud global no amplía el alcance.
 - Rechaza deuda técnica sin unit responsable.
 - Un finding `DIRECT-CANDIDATE` abierto reprueba la entrega: el PASS no llega hasta resolverlo (guía
-  `certification`).
+  `audit`).
 - Una pregunta del Human-Gate con `needed_before: close` retiene el paso que lleva la unit a `DONE`. No esperes
   con la unit: `next` sigue con otro trabajo, y cuando el propietario esté se la preguntas en lote (guía
   `human-gate`).

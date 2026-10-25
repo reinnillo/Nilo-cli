@@ -6,7 +6,7 @@
  *
  * El candidato es todo lo que el run entregó, no la última ronda. Un run abierto
  * sobre otro sin certificar hereda su base: el trabajo anterior sigue formando
- * parte del candidato y no puede desaparecer del plan de calidad.
+ * parte del candidato y no puede desaparecer de lo que se audita.
  */
 export function candidateBase(run) {
   const first = (run?.rounds ?? []).find((round) => round.developer);

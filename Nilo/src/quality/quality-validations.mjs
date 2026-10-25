@@ -1,7 +1,6 @@
 import { parseCommand } from "#execution/execution";
 import { assertString, describedPattern, readJson } from "#core/json";
-import { harnessPaths, resolveProject, safeRelativePath, writeManagedJson } from "#core/paths";
-import { coverageDeclaration } from "#quality/quality-coverage";
+import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { withLock } from "#core/lock";
 
 const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
@@ -9,12 +8,11 @@ const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
 
 // Mirrors templates/nilo/config.schema.json. Kept as an explicit list so a
 // bad category fails here, with a readable message, instead of surviving until
-// some later plan quietly refuses to select the validation.
+// an audit quietly never selects the validation.
 const CATEGORIES = Object.freeze([
   "developer", "auditor_analysis", "lint", "typecheck", "unit", "integration", "e2e",
   "visual", "a11y", "build", "coverage", "security", "harness", "debugger", "orchestration", "other",
 ]);
-const COST_CLASSES = Object.freeze(["low", "medium", "high"]);
 
 /**
  * Entrypoint del CLI del Harness, invocado como binario o como script de node.
@@ -44,7 +42,7 @@ function tokenize(command) {
 /**
  * Tokeniza como lo hace quien ejecuta la validación.
  *
- * El Quality Run llega a `spawn` con `shell: false` a través de `parseCommand`,
+ * La auditoría llega a `spawn` con `shell: false` a través de `parseCommand`,
  * así que ése -y no un tokenizador paralelo- es el argv real del comando. Si
  * `parseCommand` lo rechaza, el comando no puede ejecutarse por el carril
  * gobernado; se cae al tokenizador permisivo para seguir juzgando la cadena en
@@ -95,14 +93,14 @@ function harnessCommandArgv(argv) {
  *
  * `nilo validate` mide salud global: su propio informe declara
  * `candidate_effect: none` y falla por estado de la cola que ningún commit del
- * candidato puede reparar. Declararlo como validación de un Quality Run cierra
+ * candidato puede reparar. Declararlo como validación de la auditoría cierra
  * un candado circular: el finding que la unit quiere resolver hace fallar la
  * validación que la resolución exige en PASS.
  *
  * La detección es sobre argv tokenizado y no sobre `String.includes`, porque la
  * subcadena "validate" aparece en comandos legítimos que no son salud global
  * (`node --test test/validate.test.mjs`). Punto único de verdad para el rechazo
- * en `quality:validation:add` y para el filtro del Quality Plan.
+ * en `quality:validation:add`.
  *
  * Regla de diseño: el predicado interpreta el comando igual que quien lo
  * ejecuta. Por eso el subcomando es `argv[0]` -que es de donde `parseArgs` lo
@@ -148,21 +146,7 @@ export async function listQualityValidations(project = ".") {
   return { schema_version: "1.0.0", validations: readValidations(config), categories: [...CATEGORIES] };
 }
 
-/** `--coverage-requires contador=N` -> { contador: N }. */
-export function parseCoverageRequires(values = []) {
-  const requires = {};
-  for (const value of values) {
-    const match = /^([A-Za-z][A-Za-z0-9_]*)=([0-9]+)$/.exec(String(value).trim());
-    if (!match) throw new Error(`--coverage-requires espera contador=N, recibido: ${value}`);
-    requires[match[1]] = Number(match[2]);
-  }
-  return requires;
-}
-
-export async function addQualityValidation({
-  project = ".", id, category, scope, command, costClass = null, dependsOn = [], apply = false,
-  coverageReceipt = null, coverageRequires = [],
-}) {
+export async function addQualityValidation({ project = ".", id, category, scope, command, apply = false }) {
   assertString(id, "id", { pattern: VALIDATION_ID });
   assertString(category, "category");
   assertString(scope, "scope");
@@ -171,11 +155,8 @@ export async function addQualityValidation({
   if (isGlobalHealthCommand(command)) {
     throw new Error(`QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING: ${command} ejecuta la salud global del Harness `
       + "(nilo validate declara candidate_effect=none y falla por estado de la cola ajeno al diff), "
-      + "asi que no puede ser una validacion vinculante de un Quality Run. La forma vinculante es "
+      + "asi que no puede ser una validacion vinculante de la auditoria. La forma vinculante es "
       + "validate --scope integrity.");
-  }
-  if (costClass !== null && !COST_CLASSES.includes(costClass)) {
-    throw new Error(`estimated_cost_class desconocido: ${costClass} (low, medium o high)`);
   }
   if (!apply) throw new Error("quality:validation:add requiere --apply");
 
@@ -185,22 +166,7 @@ export async function addQualityValidation({
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     if (validations.some((entry) => entry.id === id)) throw new Error(`Ya existe una validacion con id ${id}`);
-    const missing = dependsOn.filter((dependency) => !validations.some((entry) => entry.id === dependency));
-    if (missing.length) throw new Error(`depends_on referencia validaciones inexistentes: ${missing.join(", ")}`);
-
     const validation = { id, category, scope, command };
-    if (costClass) validation.estimated_cost_class = costClass;
-    if (dependsOn.length) validation.depends_on = [...new Set(dependsOn)].sort();
-    if (coverageReceipt || coverageRequires.length) {
-      if (!coverageReceipt) throw new Error("--coverage-requires exige tambien --coverage-receipt");
-      if (!coverageRequires.length) throw new Error("--coverage-receipt exige al menos un --coverage-requires contador=N");
-      validation.coverage = {
-        receipt: safeRelativePath(coverageReceipt, "coverage-receipt"),
-        requires: parseCoverageRequires(coverageRequires),
-      };
-      // Falla aqui, con un mensaje legible, en vez de en mitad de un Quality Run.
-      coverageDeclaration(validation);
-    }
     const result = await writeValidations(root, config, [...validations, validation]);
     return { schema_version: "1.0.0", added: validation, ...result };
   });
@@ -217,11 +183,7 @@ export async function removeQualityValidation({ project = ".", id, apply = false
     const validations = readValidations(config);
     const removed = validations.find((entry) => entry.id === id);
     if (!removed) throw new Error(`No existe una validacion con id ${id}`);
-    const dependents = validations.filter((entry) => (entry.depends_on ?? []).includes(id)).map((entry) => entry.id);
-    if (dependents.length) throw new Error(`No se puede quitar ${id}: ${dependents.join(", ")} depende de ella`);
     const result = await writeValidations(root, config, validations.filter((entry) => entry.id !== id));
     return { schema_version: "1.0.0", removed, ...result };
   });
 }
-
-export const qualityValidationConstants = Object.freeze({ categories: [...CATEGORIES], cost_classes: [...COST_CLASSES] });

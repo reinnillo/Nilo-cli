@@ -114,19 +114,6 @@ function brief(value) {
   return { ...rest, ...pick(context, ["allowed_read_files_total", "allowed_read_files_omitted", "allowed_read_files_truncated"]) };
 }
 
-function qualityPlan(value) {
-  if (!value?.plan) return essentials(value);
-  return { path: value.path, ...essentials(value.plan, ["work_item_id", "base", "head"]),
-    validations: (value.plan.validations ?? value.plan.selected_validations ?? []).length,
-    ...(value.pinned_by ? { pinned_by: value.pinned_by } : {}) };
-}
-
-function qualityRun(value) {
-  const results = value?.results ?? value?.validations;
-  return { ...essentials(value, ["run_id", "role", "quality_plan"]),
-    ...(Array.isArray(results) ? { results: results.map((entry) => pick(entry, ["id", "validation_id", "result_status", "exit_code"])) } : {}) };
-}
-
 const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
@@ -135,7 +122,6 @@ const PROJECTIONS = Object.freeze({
   "code:run:start": codeRun, "code:run:show": codeRun, "code:run:develop": codeRun,
   "code:run:debug": codeRun, "code:run:debug:open": codeRun, "code:run:recover": codeRun, "code:run:escalate": codeRun,
   "code:run:brief": brief, brief,
-  "quality:plan": qualityPlan, "quality:run": qualityRun,
   next: compactNext,
 });
 

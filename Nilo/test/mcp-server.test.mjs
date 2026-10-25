@@ -76,7 +76,7 @@ test("el servidor MCP abre por stdio, lista sólo lecturas y responde find y nex
   assert.equal(next.result.structuredContent.active.unit_id, "UNIT-MCP");
   assert.equal(next.result.structuredContent.project, undefined, "compacto: sin ruta absoluta");
 
-  const guide = await mcp.request("tools/call", { name: "guide", arguments: { topic: "certification" } });
+  const guide = await mcp.request("tools/call", { name: "guide", arguments: { topic: "audit" } });
   assert.match(guide.result.content[0].text, /^# Guía: auditar\n/);
   assert.equal(mcp.extra.length, 0, "una notificación no se responde");
 });

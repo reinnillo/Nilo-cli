@@ -9,20 +9,16 @@ import { scmFor } from "#core/scm";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { WRITE_OUTSIDE_REMEDY } from "#core/project-boundary";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath, writeManagedJson } from "#core/paths";
-import { requireExecutionClaim } from "#work/claims";
 import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries } from "#execution/candidate-binding";
 
 export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries };
 import { authorizeOperation } from "#execution/execution-policy";
-import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { assertDockerIsolation, executionLane, projectIsolation } from "#execution/isolation";
 import { readHarnessConfig } from "#install/install";
-import { assertPlanHead } from "#quality/plan-identity";
 import { parseCommand } from "#execution/command-line";
 
 export { parseCommand };
-import { plannedCwd } from "#execution/operation-cwd";
 import { isClosed, isOpenStatus } from "#work/unit-states";
 
 const NETWORK_POLICIES = new Set(["deny", "loopback", "allowlist", "unrestricted"]);
@@ -1115,14 +1111,6 @@ function spawnCaptured(operation, root, { runner, governanceRoot = root } = {}) 
   });
 }
 
-function spawnChild(operation, root, { runner } = {}) {
-  if (runner?.enforces_network && runner.spawn) return runner.spawn(operationForRunner(operation, runner), root);
-  if (runner?.enforces_network) throw new Error("RUNNER-SERVICE-UNSUPPORTED");
-  const invocation = localInvocation(operation);
-  return spawn(invocation.executable, invocation.args, { cwd: underRoot(root, operation.cwd), shell: false,
-    windowsHide: true, env: sanitizedEnvironment(operation.environment_allowlist), stdio: "ignore" });
-}
-
 /**
  * Carril de una operación de la unit, sin propuesta ni aprobación (9.0.0).
  *
@@ -1166,75 +1154,4 @@ export async function executionDoctor(project = ".") {
   }
   for (const deficit of mountDeficits) warnings.push(`${deficit.code}: ${deficit.unit_id} ${deficit.mode} ${deficit.path}${deficit.detail ? ` (${deficit.detail})` : ""}`);
   return { ok: true, isolation, isolation_verified: isolated, runner: runner?.name ?? null, errors: [], warnings, decisions: mountDeficits };
-}
-
-function validationsInPlan(plan) {
-  const values = [...(plan.required ?? []), ...(plan.recommended ?? []), ...(plan.prohibited_unless_justified ?? [])];
-  return [...new Map(values.map((entry) => [entry.id, entry])).values()];
-}
-
-/** Las operaciones de las validaciones de un Quality Plan, ligadas al candidato del proyecto. */
-async function qualityOperations(root, plan, planPath) {
-  assertPlanHead(plan, root);
-  const operations = [];
-  const workspaceGraph = await buildWorkspaceGraph(root);
-  for (const validation of validationsInPlan(plan)) {
-    const at = { id: `validación ${validation.id}`, scope: validation.scope, cwd: validation.cwd };
-    const cwdFor = (command, resolved) => plannedCwd(root, workspaceGraph, { ...at, command, resolved });
-    operations.push(await operationFromCommand(root, `validation:${validation.id}`, validation.command, {
-      cwd: await cwdFor(validation.command, validation.resolved_cwd), network_policy: validation.network_policy ?? "deny",
-      network_allowlist: validation.network_allowlist ?? [], environment_allowlist: validation.environment_allowlist ?? [],
-    }));
-    if (validation.service) {
-      const service = validation.service;
-      if (!operations.some((entry) => entry.id === `service:${service.id}:start`)) {
-        operations.push(await operationFromCommand(root, `service:${service.id}:start`, service.start_command, {
-          cwd: await cwdFor(service.start_command, validation.service_resolved_cwd?.start), network_policy: service.network_policy ?? "loopback" }));
-      }
-      if (service.stop_command && !operations.some((entry) => entry.id === `service:${service.id}:stop`)) {
-        operations.push(await operationFromCommand(root, `service:${service.id}:stop`, service.stop_command, {
-          cwd: await cwdFor(service.stop_command, validation.service_resolved_cwd?.stop), network_policy: service.network_policy ?? "loopback" }));
-      }
-    }
-  }
-  return { work_item_id: plan.work_item_id, quality_plan: relative(root, planPath).replaceAll("\\", "/"),
-    candidate: bindingFor(root), operations };
-}
-
-/**
- * Contexto de ejecución de un Quality Plan: sus operaciones, cada una con el
- * carril que le da la política de la unit (el host, o el runner Docker).
- * No hay aprobación: lo que no tiene carril falla aquí, antes de ejecutar nada.
- */
-export async function qualityExecutionContext({ project = ".", qualityPlan, runner, claimId, owner } = {}) {
-  if (!qualityPlan) throw new Error("quality:run requiere --quality-plan");
-  const root = await resolveProject(project);
-  const planPath = underRoot(root, safeRelativePath(qualityPlan, "quality-plan"));
-  const plan = JSON.parse((await readFile(planPath)).toString("utf8"));
-  await requireExecutionClaim(root, plan.work_item_id, { claimId, owner });
-  const execution = await qualityOperations(root, plan, planPath);
-  const modes = [];
-  for (const operation of execution.operations) {
-    modes.push((await authorizeOperation({ governanceRoot: root, executionRoot: root, workItemId: execution.work_item_id,
-      claimId, owner, operation, runner })).mode);
-  }
-  return { root, governanceRoot: root, execution, authorization_modes: [...new Set(modes)].sort(),
-    operations: new Map(execution.operations.map((entry) => [entry.id, entry])) };
-}
-
-export async function runQualityOperation(context, id, runner) {
-  const operation = context.operations.get(id);
-  if (!operation) throw new Error(`operación fuera del Quality Plan: ${id}`);
-  await confinedPath(context.root, operation.cwd);
-  await verifyExecutable(operation, context.root);
-  const result = await spawnCaptured(operation, context.root, { runner, governanceRoot: context.governanceRoot });
-  return { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" };
-}
-
-export async function spawnQualityService(context, id, runner) {
-  const operation = context.operations.get(id);
-  if (!operation) throw new Error(`operación fuera del Quality Plan: ${id}`);
-  await confinedPath(context.root, operation.cwd);
-  await verifyExecutable(operation, context.root);
-  return spawnChild(operation, context.root, { runner });
 }

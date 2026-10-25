@@ -469,8 +469,8 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     document.round = 1;
     applyTransition(document, "start", { actor: "harness", reason: "primera ronda del implementador" });
     await freezeBriefReads(root, document);
-    // Desde dónde se mide el candidato al certificarlo: el plan de calidad mide
-    // base..HEAD y una entrega sobre el árbol no recuerda de qué commit partió.
+    // Desde dónde se mide el candidato: la entrega se mide contra base..HEAD y
+    // una entrega sobre el árbol no recuerda de qué commit partió.
     document.base_commit = scmFor(root).headId();
     events.push(logEvent(document, { event: "start" }));
     await writeJsonAtomic(path, document);

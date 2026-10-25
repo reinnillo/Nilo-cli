@@ -1,5 +1,5 @@
 import { mkdir, readFile, readdir, rename } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
@@ -8,7 +8,7 @@ import { runtimeTiming } from "#runtime/telemetry";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { runContradiction } from "#execution/code-run-status";
 import { archiveDoneWork } from "#work/work-plan";
-import { unitDirectory, unitFile } from "#work/unit-ref";
+import { unitFile } from "#work/unit-ref";
 import { isAssignedGeneralAuditor, isClosed, isCompleted, recordRule, requiresAudit } from "#work/unit-states";
 import { handOffDoneClaim } from "#work/claim-files";
 import { completeUnitDelegations } from "#agents/delegation-store";
@@ -273,51 +273,6 @@ export async function contentFingerprint(root, paths = []) {
     files.push({ path, content_sha256: content === null ? "deleted" : sha256(content) });
   }
   return files;
-}
-
-/** ¿Conserva el quality plan los bytes que el recibo fijó? Si no, `close` nunca lo aceptará (#55). */
-async function receiptPlanHolds(root, body) {
-  const pinned = body?.quality_plan;
-  if (!pinned?.path) return false;
-  const bytes = await readFile(join(root, pinned.path)).catch(() => null);
-  return bytes !== null && sha256(bytes) === pinned.sha256;
-}
-
-async function passReceipts(root, id) {
-  const directory = unitDirectory(join(harnessPaths(root).runtime, "audits"), id);
-  if (!(await exists(directory))) return [];
-  const receipts = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) {
-    const body = (await readJson(join(directory, name)).catch(() => null))?.body;
-    if (body?.verdict === "PASS" && body.work_item_id === id) receipts.push({ body, path: relative(root, join(directory, name)).replaceAll("\\", "/") });
-  }
-  return receipts;
-}
-
-/**
- * Recibo PASS que fija los bytes actuales de ese plan. `quality:plan` no lo
- * reescribe: el plan no es reproducible (presupuesto y evidencia cambian con
- * cada ejecución) y otro sha256 dejaba el recibo sin valor (#55).
- */
-export async function pinningReceipt(root, id, planPath) {
-  for (const receipt of await passReceipts(root, id)) {
-    if (receipt.body.quality_plan?.path === planPath && await receiptPlanHolds(root, receipt.body)) return receipt.path;
-  }
-  return null;
-}
-
-/**
- * Recibo PASS emitido para ese PASS: el mismo acto (run_id) o posterior a él.
- * Uno cuyo plan ya no coincide no cuenta: `close` lo rechaza, y darlo por
- * emitido cerraba la única ventana que permite firmar otro (#55).
- */
-export async function passReceiptFor(root, id, pass) {
-  if (!pass) return null;
-  for (const { body, path } of await passReceipts(root, id)) {
-    if (body.run_id !== pass.run_id && !(Date.parse(body.created_at) >= Date.parse(pass.recorded_at))) continue;
-    if (await receiptPlanHolds(root, body)) return path;
-  }
-  return null;
 }
 
 /** Mueve eventos antiguos sin sobrescribir una versión ya migrada. */

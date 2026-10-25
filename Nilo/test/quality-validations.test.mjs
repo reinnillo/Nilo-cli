@@ -27,9 +27,9 @@ test("declarar una validacion no deja el config gestionado en deriva", async (t)
   t.after(cleanup);
   assert.deepEqual(configDrift(await validateProject(root)), []);
 
-  const added = await addQualityValidation({ project: root, id: "e2e-web", ...E2E, costClass: "high", apply: true });
-  assert.equal(added.added.id, "e2e-web");
-  assert.equal(added.added.estimated_cost_class, "high");
+  const added = await addQualityValidation({ project: root, id: "e2e-web", ...E2E, apply: true });
+  // Lo que la auditoría lee de una validación, y nada más (13.0.0: sin coste, dependencias ni cobertura).
+  assert.deepEqual(added.added, { id: "e2e-web", ...E2E });
   assert.match(added.config_sha256, /^[a-f0-9]{64}$/);
 
   // La propiedad que hace gobernado al cambio: el manifest vuelve a coincidir
@@ -66,35 +66,11 @@ test("el comando rechaza categoria, duplicado y mutacion sin --apply", async (t)
   await assert.rejects(addQualityValidation({ project: root, id: "e2e-web", ...E2E, category: "smoke", apply: true }),
     /Categoria desconocida/);
   await assert.rejects(addQualityValidation({ project: root, id: "E2E-Web", ...E2E, apply: true }), /formato inválido: E2E-Web \(esperado: minúsculas/);
-  await assert.rejects(addQualityValidation({ project: root, id: "e2e-web", ...E2E, costClass: "enorme", apply: true }),
-    /estimated_cost_class desconocido/);
 
   await addQualityValidation({ project: root, id: "e2e-web", ...E2E, apply: true });
   await assert.rejects(addQualityValidation({ project: root, id: "e2e-web", ...E2E, apply: true }), /Ya existe una validacion/);
   await assert.rejects(removeQualityValidation({ project: root, id: "e2e-web" }), /requiere --apply/);
   await assert.rejects(removeQualityValidation({ project: root, id: "inexistente", apply: true }), /No existe una validacion/);
-});
-
-test("depends_on debe existir y protege contra quitar una dependencia en uso", async (t) => {
-  const { root, cleanup } = await fixture("depends");
-  t.after(cleanup);
-  await assert.rejects(addQualityValidation({ project: root, id: "visual-web", ...E2E, category: "visual",
-    dependsOn: ["build-web"], apply: true }), /depends_on referencia validaciones inexistentes/);
-
-  await addQualityValidation({ project: root, id: "build-web", category: "build", scope: "apps/web",
-    command: "pnpm build", apply: true });
-  const added = await addQualityValidation({ project: root, id: "visual-web", ...E2E, category: "visual",
-    dependsOn: ["build-web"], apply: true });
-  assert.deepEqual(added.added.depends_on, ["build-web"]);
-
-  await assert.rejects(removeQualityValidation({ project: root, id: "build-web", apply: true }),
-    /visual-web depende de ella/);
-  await removeQualityValidation({ project: root, id: "visual-web", apply: true });
-  await removeQualityValidation({ project: root, id: "build-web", apply: true });
-  const remaining = (await listQualityValidations(root)).validations.map((entry) => entry.id);
-  assert.equal(remaining.includes("build-web"), false);
-  assert.equal(remaining.includes("visual-web"), false);
-  assert.deepEqual(configDrift(await validateProject(root)), []);
 });
 
 test("una validacion no puede declarar la salud global del arnes como gate vinculante", async (t) => {

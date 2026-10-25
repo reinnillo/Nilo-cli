@@ -9,9 +9,7 @@ import { claimWorkItem, listClaims, releaseClaim } from "#work/claims";
 import { generateCurrent } from "#work/handoff";
 import { recordHistory } from "#work/history";
 import { validateProject } from "#validation/validate";
-import { execFileSync, spawn } from "node:child_process";
-import { buildQualityPlan } from "#quality/quality";
-import { executeQualityPlan } from "#quality/quality-executor";
+import { execFileSync } from "node:child_process";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { listDelegations } from "#agents/delegation-store";
 import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
@@ -19,34 +17,6 @@ import { createSecurityAuthorization, verifySecurityAuthorization } from "#gover
 import { initializeKnowledge } from "#knowledge/knowledge";
 import { addAuthorizedWorkItem, authorizeInHumanGate } from "./support/planning.mjs";
 import { alterarEvidenciaFijada } from "./support/findings.mjs";
-
-/** Mirrors a host-owned runner: only such a runner earns an implicit local authorization. */
-function trustedFixtureRunner() {
-  return {
-    enforces_network: true, isolates_credentials: true, confines_workspace: true,
-    run(operation, root) {
-      return new Promise((resolve) => {
-        const started_at = new Date().toISOString(); let stdout = ""; let stderr = "";
-        const child = spawn(operation.executable, operation.args,
-          { cwd: join(root, operation.cwd), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-        child.stdout.on("data", (chunk) => { stdout += chunk; });
-        child.stderr.on("data", (chunk) => { stderr += chunk; });
-        const settle = (exit_code, error) => resolve({ exit_code, stdout, stderr: error ?? stderr, started_at,
-          finished_at: new Date().toISOString(), enforcement: { network_enforced: true } });
-        child.on("error", (error) => settle(-1, error.message));
-        child.on("close", (code) => settle(code ?? -1));
-      });
-    },
-  };
-}
-
-async function governedQualityRun({ claimId, owner, ...options }) {
-  return executeQualityPlan({ executionRunner: trustedFixtureRunner(), ...options, claimId, owner });
-}
-
-const FAILED_RUNNER = { enforces_network: true, isolates_credentials: true, confines_workspace: true,
-  run: async () => { const now = new Date().toISOString();
-  return { exit_code: 1, stdout: "", stderr: "controlled failure", started_at: now, finished_at: now }; } };
 
 async function fixture(name = "runtime") {
   const parent = await mkdtemp(join(tmpdir(), "nilo-runtime-"));
@@ -232,45 +202,6 @@ test("validate detecta handoff manipulado", async (t) => {
   assert.match(report.errors.join("\n"), /handoff/);
 });
 
-test("quality y auditoria independiente usan el candidato exacto y el PASS cierra la unit", async (t) => {
-  const { root, cleanup } = await fixture("close");
-  t.after(cleanup);
-  git(root, ["init"]);
-  git(root, ["config", "user.email", "harness@example.invalid"]);
-  git(root, ["config", "user.name", "Harness Test"]);
-  const configPath = join(root, ".Nilo", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.quality.validations = [
-    { id: "unit", category: "unit", scope: "src", command: "node --test" },
-    { id: "integration", category: "integration", scope: "src", command: "node --test" },
-    { id: "build", category: "build", scope: "src", command: "node --test" },
-  ];
-  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-  git(root, ["add", "."]);
-  git(root, ["commit", "-m", "baseline"]);
-  const base = git(root, ["rev-parse", "HEAD"]);
-
-  await add(root, "WORK-001", ["src/**"], "high");
-  const developer = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev", role: "developer", ttlSeconds: 60 });
-  await mkdir(join(root, "src"));
-  await writeFile(join(root, "src", "feature.js"), "export const ready = true;\n", "utf8");
-  git(root, ["add", "src/feature.js"]);
-  git(root, ["commit", "-m", "feat: candidate"]);
-  await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev", evidence: ["node --test PASS"] });
-  await releaseClaim({ project: root, id: "WORK-001", claimId: developer.claim_id, owner: "dev" });
-
-  const quality = await buildQualityPlan({ project: root, id: "WORK-001", base, environment: "test" });
-  assert.deepEqual(quality.plan.missing_required_categories, []);
-  assert.equal(quality.plan.validation_scope, "candidate-diff-and-direct-acceptance-only");
-  assert.equal(quality.plan.global_health.candidate_effect, "none");
-  const auditor = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  const run = await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
-  assert.equal(run.ok, true, JSON.stringify(run.results));
-  assert.deepEqual(run.candidate, quality.plan.head,"el auditor ejecuta sobre el candidato que fijó el plan");
-  await recordHistory({ project: root, id: "WORK-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit", evidence: [run.path] });
-  assert.equal((await getWorkItem(root, "WORK-001")).item.status, "DONE");
-});
-
 test("RELATED-FOLLOW-UP sin destino abre su seguimiento, y con destino crea la relacion bidireccional", async (t) => {
   const { root, cleanup } = await fixture("findings");
   t.after(cleanup);
@@ -368,16 +299,13 @@ test("finding DIRECT conserva body histórico y sólo OPEN->RESOLVED con retest 
   ];
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   git(root, ["add", "."]); git(root, ["commit", "-m", "baseline"]);
-  const base = git(root, ["rev-parse", "HEAD"]);
   await add(root, "WORK-001", ["src/**"], "high");
   const developerA = await claimWorkItem({ project: root, id: "WORK-001", owner: "dev-a", role: "developer", ttlSeconds: 60 });
   await mkdir(join(root, "src")); await writeFile(join(root, "src", "feature.js"), "export const safe = false;\n");
   await recordHistory({ project: root, id: "WORK-001", role: "developer", outcome: "COMPLETED", runId: "dev-a", agentId: "dev-a" });
   await releaseClaim({ project: root, id: "WORK-001", claimId: developerA.claim_id, owner: "dev-a" });
   git(root, ["add", "."]); git(root, ["commit", "-m", "candidate vulnerable"]);
-  await buildQualityPlan({ project: root, id: "WORK-001", base });
   const auditorA = await claimWorkItem({ project: root, id: "WORK-001", owner: "audit-a", role: "auditor", ttlSeconds: 60 });
-  await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/WORK-001.json", role: "auditor", runId: "audit-a", executionRunner: FAILED_RUNNER, claimId: auditorA.claim_id, owner: "audit-a" });
   await mkdir(join(root, ".Nilo", "runtime", "evidence"), { recursive: true });
   const historicalPath = join(root, ".Nilo", "runtime", "evidence", "reproduction.txt");
   await writeFile(historicalPath, "reproducción directa\n");
@@ -659,7 +587,6 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "baseline"]);
-  const base = git(root, ["rev-parse", "HEAD"]);
   await addAuthorizedWorkItem({ placed: true,
     project: root,
     id: "SEC-001",
@@ -683,10 +610,8 @@ test("mitigation L5 pasa developer, auditor y mismo retest seguro", async (t) =>
   git(root, ["commit", "-m", "fix: tenant isolation"]);
   await recordHistory({ project: root, id: "SEC-001", role: "developer", outcome: "COMPLETED", runId: "run-dev", agentId: "dev" });
   await releaseClaim({ project: root, id: "SEC-001", claimId: developer.claim_id, owner: "dev" });
-  await buildQualityPlan({ project: root, id: "SEC-001", base });
   const auditor = await claimWorkItem({ project: root, id: "SEC-001", owner: "audit", role: "auditor", ttlSeconds: 60 });
-  const run = await governedQualityRun({ project: root, qualityPlan: ".Nilo/runtime/quality/plans/SEC-001.json", role: "auditor", runId: "run-audit", claimId: auditor.claim_id, owner: "audit" });
-  await recordHistory({ project: root, id: "SEC-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit", evidence: [run.path] });
+  await recordHistory({ project: root, id: "SEC-001", role: "auditor", outcome: "PASS", runId: "run-audit", agentId: "audit", evidence: ["node --test PASS"] });
   await releaseClaim({ project: root, id: "SEC-001", claimId: auditor.claim_id, owner: "audit" });
   // El PASS de una mitigación L5 no la cierra: espera el mismo retest seguro.
   assert.equal((await getWorkItem(root, "SEC-001")).item.status, "AWAITING_SECURITY_RETEST");

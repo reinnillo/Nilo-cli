@@ -888,7 +888,7 @@ async function humanGateHolds(root, items, initiativeOf) {
 const BLOCKER_GUIDES = Object.freeze({ "NO-PATH-TO-DONE": "harness-feedback" });
 const COMMAND_GUIDES = Object.freeze([
   [/^nilo code:run:debug\b/, "debugging"],
-  [/^nilo (?:code:block:audit|code:block:show|quality:plan|quality:run)\b/, "certification"],
+  [/^nilo code:block:(?:audit|show)\b/, "audit"],
   [/^nilo (?:tools:ensure|quality:runner:configure)\b/, "provisioning"],
   [/^nilo human-gate:/, "human-gate"],
   [/^nilo flash:/, "flash"],

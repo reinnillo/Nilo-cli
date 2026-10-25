@@ -74,7 +74,6 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
     "knowledge-catalog.schema.json": "knowledge-catalog-2.0.0",
     "knowledge-facts.schema.json": "knowledge-facts-2.1.0",
     "knowledge.schema.json": "knowledge-2.0.0",
-    "quality-plan.schema.json": "quality-plan-2.0.0-adaptive-1.4",
     "request.schema.json": "request-1.0.0",
     "role-catalog.schema.json": "role-catalog-2.0.0",
     "security-authorization.schema.json": "security-authorization-1.2.0",
@@ -83,7 +82,6 @@ test("los IDs de schemas usan URN Nilo y conservan cada nombre y version", async
     "storage-record.schema.json": "storage-record-2.0.0",
     "telemetry.schema.json": "telemetry-1.4.0",
     "usage-event.schema.json": "usage-event-1.0.0",
-    "validation-justification.schema.json": "validation-justification-1.3.0",
     "work-item.schema.json": "work-item-1.5.0",
     "work-plan.schema.json": "work-plan-3.0.0",
   };

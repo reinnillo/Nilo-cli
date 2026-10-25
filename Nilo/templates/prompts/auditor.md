@@ -14,4 +14,4 @@
 - Auditas un bloque entero: tomas el bloque (`claim --block`), juzgas todas sus units de código en un solo
   `code:block:audit` con los checks de cada una etiquetados con su `unit`. El orden completo hasta DONE, los
   findings `DIRECT-CANDIDATE` abiertos, cómo escribir el veredicto y cómo pedir el debugger están en
-  `nilo guide certification`.
+  `nilo guide audit`.

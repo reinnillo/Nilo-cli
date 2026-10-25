@@ -15,10 +15,9 @@ import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
 import { createBaseSnapshot } from "#core/snapshot";
 
-// Auto-test del propio repositorio del Harness. Categoría `harness`, no `e2e`:
-// una categoría es una obligación de cobertura del Quality Plan, y declararla
-// `e2e` hacía que esta prueba de instalación tapara el hueco de esa categoría en
-// un candidato de riesgo auth.
+// Auto-test del propio repositorio del Harness. Categoría `harness`, no `unit` ni
+// `integration`: la auditoría corre las de las categorías que pide el riesgo, y
+// esta prueba de instalación no es la suite de ningún candidato.
 export const HARNESS_SELF_TEST = Object.freeze({
   id: "harness-install", category: "harness", scope: "harness-install", command: "node --test test/install.test.mjs",
 });
@@ -372,16 +371,6 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       {
-        path: join(root, ".Nilo", "schema", "quality-plan.schema.json"),
-        content: await renderTemplate("nilo/quality-plan.schema.json", context),
-        kind: "harness",
-      },
-      {
-        path: join(root, ".Nilo", "schema", "validation-justification.schema.json"),
-        content: await renderTemplate("nilo/validation-justification.schema.json", context),
-        kind: "harness",
-      },
-      {
         path: join(root, ".Nilo", "schema", "telemetry.schema.json"),
         content: await renderTemplate("nilo/telemetry.schema.json", context),
         kind: "harness",
@@ -512,8 +501,7 @@ export async function buildInstallPlan({
   // El Harness se instala muchas veces sobre codigo que ya lleva tiempo vivo. Si
   // el proyecto no esta vacio, la instalacion trae ademas lo que se puede
   // afirmar leyendo sus ficheros: stack observado y, sobre todo, lo que falta.
-  // Sin esto la adopcion es a ciegas y el primer Quality Plan decide
-  // obligaciones a partir de nombres de fichero.
+  // Sin esto la adopcion es a ciegas.
   const exploration = await exists(join(root, "package.json")) || (await readdir(root).catch(() => []))
     .some((entry) => !entry.startsWith(".") && entry !== "node_modules")
     ? await exploreProject(root)

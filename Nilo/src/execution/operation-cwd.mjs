@@ -5,13 +5,11 @@ import { parseCommand } from "#execution/command-line";
 import { resolveScopePackage } from "#execution/workspace-graph";
 
 /**
- * Desde dónde corre una validación del Quality Plan (5.18.0, E1).
+ * Desde dónde corre una validación del proyecto (5.18.0, E1).
  *
- * La regla se aplica una vez, al construir el plan, y el resultado queda en
- * cada validación (`resolved_cwd`): el propietario y el auditor ven dónde va a
- * correr cada comando antes de aprobarlo, y la ejecución no vuelve a leer el
- * texto del comando. Antes se decidía al aprobar, y cada forma nueva de comando
- * pedía otro caso sin que el plan lo mostrara (#29, #58).
+ * Una sola regla para quien la ejecuta: el `cwd` declarado manda y, sin él, el
+ * scope y el texto del comando lo deciden. Antes se decidía caso a caso, y cada
+ * forma nueva de comando pedía otro (#29, #58).
  */
 
 /** Un cwd que no se puede usar: declarado o resuelto, no existe o sale del proyecto. */
@@ -87,21 +85,4 @@ export async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd
   if (await definesScript(root, candidatePath, target.script)) return candidatePath;
   if (await definesScript(root, ".", target.script)) return ".";
   return candidatePath;
-}
-
-
-/**
- * El cwd con que se ejecuta la validación: el que resolvió el plan, comprobado
- * contra el árbol que va a correr. Un plan persistido antes de 5.18.0 no lo
- * trae y un recibo puede fijarlo (#55): ése se resuelve con la misma regla.
- */
-export async function plannedCwd(root, workspaceGraph, { id, scope, cwd: declared, resolved, command }) {
-  if (resolved === undefined) return resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: declared, command });
-  let path;
-  try { path = safeRelativePath(resolved, "cwd") || "."; }
-  catch (error) { throw new OperationCwdError(`${id}: cwd resuelto inválido (${resolved}): ${error.message}`); }
-  if (path !== "." && !(await exists(underRoot(root, path)))) {
-    throw new OperationCwdError(`${id}: cwd ${declared ? "declarado" : "resuelto"} no existe (${path})`);
-  }
-  return path;
 }

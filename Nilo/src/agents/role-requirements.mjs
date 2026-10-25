@@ -20,7 +20,7 @@ import { AUDITED_RISKS, isClosed } from "#work/unit-states";
  * El orquestador puede anadir roles; no puede quitar los derivados.
  */
 
-/** Superficies del write-set, con las mismas reglas que usa el Quality Plan. */
+/** Superficies que toca el write-set. */
 export function surfacesForPaths(paths = []) {
   const result = new Set();
   for (const path of paths) {

@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import { exists, safeRelativePath } from "#core/paths";
+import { exists } from "#core/paths";
 import { readJson, sha256 } from "#core/json";
 
 const SKIP = new Set([".git", ".Nilo", "node_modules", ".next", "dist", "build", "coverage"]);
@@ -56,35 +56,6 @@ export async function buildWorkspaceGraph(root) {
   }
   const body = { schema_version: "1.4.0", adapters, packages: packages.sort((a, b) => a.path.localeCompare(b.path)), lockfiles, toolchain_files };
   return { ...body, graph_sha256: sha256(body) };
-}
-
-export function packageForPath(graph, path) {
-  const normalized = safeRelativePath(path);
-  return [...graph.packages].sort((a, b) => b.path.length - a.path.length)
-    .find((entry) => entry.path === "." || normalized === entry.path || normalized.startsWith(`${entry.path}/`)) ?? null;
-}
-
-export function affectedWorkspaceNames(graph, changedPaths) {
-  const direct = new Set(changedPaths.map((path) => packageForPath(graph, path)?.name).filter(Boolean));
-  const affected = new Set(direct);
-  const queue = [...direct];
-  while (queue.length) {
-    const current = queue.shift();
-    const node = graph.packages.find((entry) => entry.name === current);
-    for (const dependent of node?.dependents ?? []) if (!affected.has(dependent)) { affected.add(dependent); queue.push(dependent); }
-  }
-  return { direct: [...direct].sort(), transitive: [...affected].sort() };
-}
-
-export function dependencyClosure(graph, packageNames) {
-  const closure = new Set(packageNames);
-  const queue = [...packageNames];
-  while (queue.length) {
-    const current = queue.shift();
-    const node = graph.packages.find((entry) => entry.name === current);
-    for (const dependency of node?.dependencies ?? []) if (!closure.has(dependency)) { closure.add(dependency); queue.push(dependency); }
-  }
-  return [...closure].sort();
 }
 
 export function resolveScopePackage(graph, scope) {

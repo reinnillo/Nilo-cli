@@ -187,7 +187,7 @@ test("el ciclo completo llega a DONE usando sólo la salida compacta", async (t)
   }
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE", `no llegó a DONE: ${trail.join(" → ")}`);
   assert.ok((await readCodeRun(root, UNIT)).state === "COMPLETED");
-  assert.ok(guides.has("claim-handoff") && guides.has("certification") && guides.has("delegation-launch"), `guías nombradas: ${[...guides].join(", ")}`);
+  assert.ok(guides.has("claim-handoff") && guides.has("audit") && guides.has("delegation-launch"), `guías nombradas: ${[...guides].join(", ")}`);
   for (const paso of ["code:run:develop", "code:block:audit"]) {
     assert.ok(trail.includes(paso), `el recorrido no pasó por ${paso}: ${trail.join(" → ")}`);
   }
