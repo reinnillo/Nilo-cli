@@ -9,7 +9,7 @@ import { unitFile } from "#work/unit-ref";
 import { claimBlock, claimWorkItem } from "#work/claims";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { createDelegation, startAgentSession } from "#agents/agents";
-import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
+import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { auditBlock } from "#execution/block-audit";
 import { blockAuditState } from "#work/block-state";
 import { nextAction } from "#work/next";
@@ -113,13 +113,27 @@ async function auditar(root, block, { fallan = [] } = {}) {
   return auditBlock({ project: root, block, agentId: AUDITOR, claimId: claim.claim_id, delegationId: delegacion.delegation_id, checkResults, runCommand: ejecuta() });
 }
 
+/** Las rutas de cada commit desde la base, del más antiguo al más nuevo. */
+function commitsDesde(root, base) {
+  return gitIn(root, ["rev-list", "--reverse", `${base}..HEAD`]).split("\n").filter(Boolean)
+    .map((sha) => gitIn(root, ["show", "--name-only", "--format=", sha]).split("\n").filter(Boolean));
+}
+
+/** Un pre-commit que rechaza el commit que contiene `ruta`. */
+async function hookQueRechaza(root, ruta) {
+  await writeFile(join(root, ".git", "hooks", "pre-commit"),
+    `#!/bin/sh\nif git diff --cached --name-only | grep -q -e '${ruta}'; then echo "hook: lint rechaza el helper" >&2; exit 1; fi\nexit 0\n`,
+    { encoding: "utf8", mode: 0o755 });
+}
+
 const estado = async (root, id) => (await getWorkItem(root, id)).item.status;
 const lanzables = async (root) => (await nextAction({ project: root })).launch;
 
-test("una cadena a → b → c dentro de un bloque se lanza y entrega sin intervención, y se audita una sola vez", async (t) => {
+test("una cadena a → b → c dentro de un bloque se lanza y entrega sin intervención, se audita una sola vez y se commitea en orden de dependencias", async (t) => {
   // a depende de b y b de c: el orden del árbol es el contrario al de construcción.
   const { root, unit, blocks: [block] } = await proyecto(t, "cadena", { depende: { a: ["b"], b: ["c"] } });
   const { a, b, c } = unit;
+  const base = gitIn(root, ["rev-parse", "HEAD"]);
   await startAgentSession({ project: root, provider: "claude", supportsSubagents: true, workItemId: c });
   const antes = await lanzables(root);
   assert.deepEqual(antes.units.map((entry) => entry.unit), [c]);
@@ -137,19 +151,60 @@ test("una cadena a → b → c dentro de un bloque se lanza y entrega sin interv
 
   const auditado = await auditar(root, block);
   assert.equal(auditado.verdict, "PASS");
+  assert.deepEqual(commitsDesde(root, base), [["src/c/helper.mjs"], ["src/b/helper.mjs"], ["src/a/helper.mjs"]],
+    "c antes que b y b antes que a: ningún commit lleva código que use lo que aún no está en la historia");
   for (const id of [a, b, c]) assert.equal(await estado(root, id), "DONE");
 });
 
-test("work:update admite que una unit ya entregada dependa de una hermana entregada del bloque", async (t) => {
+test("work:update admite que una unit ya entregada dependa de una hermana entregada del bloque, y el commit las ordena", async (t) => {
   // Hasta 12.3.0 la dependencia se rechazaba: la unit ya había pasado el control de su claim y la hermana no estaba en DONE.
-  const { root, unit } = await proyecto(t, "update-entregada", { bloques: [["a", "b"]] });
+  const { root, unit, blocks: [block] } = await proyecto(t, "update-entregada", { bloques: [["a", "b"]] });
   const { a, b } = unit;
+  const base = gitIn(root, ["rev-parse", "HEAD"]);
   await entregar(root, unit, b);
   await entregar(root, unit, a);
   assert.equal(await estado(root, a), "AWAITING_AUDIT");
   const { item } = await relink(root, a, [b]);
   assert.deepEqual(item.depends_on, [b]);
+  assert.equal((await auditar(root, block)).verdict, "PASS");
+  assert.deepEqual(commitsDesde(root, base), [["src/b/helper.mjs"], ["src/a/helper.mjs"]]);
 });
+
+// Un rechazo en cualquier eslabón: lo que depende de él no se commitea sin él y espera a juzgarse con su corrección.
+for (const rechazada of ["c", "b", "a"]) {
+  test(`un hook que rechaza el commit de ${rechazada} en la cadena a → b → c retiene lo que depende de ella y commitea lo anterior`, async (t) => {
+    const { root, unit, blocks: [block] } = await proyecto(t, `rechazo-${rechazada}`, { depende: { a: ["b"], b: ["c"] } });
+    const base = gitIn(root, ["rev-parse", "HEAD"]);
+    const orden = ["c", "b", "a"];
+    for (const letra of orden) await entregar(root, unit, unit[letra]);
+    await hookQueRechaza(root, `src/${rechazada}/helper.mjs`);
+    const anteriores = orden.slice(0, orden.indexOf(rechazada));
+    const dependientes = orden.slice(orden.indexOf(rechazada) + 1);
+
+    const auditado = await auditar(root, block);
+    assert.deepEqual([auditado.verdict, auditado.culprits], ["FAIL", [unit[rechazada]]]);
+    assert.deepEqual(commitsDesde(root, base), anteriores.map((letra) => [`src/${letra}/helper.mjs`]));
+    for (const letra of anteriores) assert.equal(await estado(root, unit[letra]), "DONE", `${letra} se commitea y se cierra`);
+    const culpable = await readCodeRun(root, unit[rechazada]);
+    assert.deepEqual([culpable.state, culpable.round], ["DEVELOPING", 2]);
+    for (const letra of dependientes) {
+      const run = await readCodeRun(root, unit[letra]);
+      assert.deepEqual([run.state, run.round, run.rounds[0].audit.result, run.rounds[0].audit.block.held], ["AUDITING", 1, "PASS", true],
+        `${letra} se construyó sobre ${rechazada}: no se commitea sin ella ni gasta ronda, y espera a juzgarse con su corrección`);
+      assert.equal(await estado(root, unit[letra]), "AWAITING_AUDIT");
+      assert.equal(auditado.commits?.[unit[letra]], undefined, `${letra} no intenta su commit`);
+      assert.equal(auditado.units.find((entry) => entry.unit === unit[letra]).held, true);
+    }
+
+    // La corrección de la culpable vuelve a juntar el bloque: una auditoría juzga lo que queda y lo commitea en orden.
+    await rm(join(root, ".git", "hooks", "pre-commit"));
+    await entregar(root, unit, unit[rechazada], { contenido: 2 });
+    const segunda = await auditar(root, block);
+    assert.equal(segunda.verdict, "PASS");
+    assert.deepEqual(commitsDesde(root, base), orden.map((letra) => [`src/${letra}/helper.mjs`]));
+    for (const letra of orden) assert.equal(await estado(root, unit[letra]), "DONE");
+  });
+}
 
 test("una dependencia en otro bloque sigue exigiendo DONE: la entrega no basta hasta el PASS de su bloque", async (t) => {
   const { root, unit, blocks: [primero] } = await proyecto(t, "otro-bloque", { bloques: [["a", "b"], ["c", "d"]], depende: { c: ["a"] } });
