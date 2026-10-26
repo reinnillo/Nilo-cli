@@ -5,8 +5,8 @@ import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/pa
 import { listWorkItems } from "#work/work-items";
 import { assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree, writeUnit } from "#work/unit-storage";
 import { requirePlanningAuthority } from "#work/planning-authority";
-import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, singleUnitBlockError,
-  blocksThatFit, treeBlocks, treeUnits } from "#work/unit-placement";
+import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree,
+  treeBlocks, treeUnits } from "#work/unit-placement";
 import { RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { isClosed, isOpenStatus, treeStatus } from "#work/unit-states";
@@ -21,8 +21,8 @@ const derive = (children) => children.some((x) => x.status === "BLOCKED") ? "BLO
  * declaraciones y ámbitos, todos los errores a la vez; con `whole`, también los
  * bloques de una unit) y aquí sólo se deriva el estado de cada nodo del de sus units.
  */
-function validateInitiative(value, items, options) {
-  const tree = assertInitiativeTree(assertObject(value, "work-plan.initiative"), items, options);
+function validateInitiative(value, items) {
+  const tree = assertInitiativeTree(assertObject(value, "work-plan.initiative"), items);
   const level = (node, plural, child) => {
     const children = node[plural].map(child);
     return { ...node, status: derive(children), [plural]: children };
@@ -31,11 +31,11 @@ function validateInitiative(value, items, options) {
   return level(tree, "phases", (phase) => level(phase, "blocks", (block) => level(block, "units", unit)));
 }
 
-export function validateWorkPlan(value, items = [], options = {}) {
+export function validateWorkPlan(value, items = []) {
   const plan = assertObject(value, "work-plan");
   if (plan.schema_version !== "2.0.0" || plan.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 en .Nilo/work/work-plan.json");
   if (!Array.isArray(plan.initiatives)) throw new Error("work-plan.initiatives debe ser una lista");
-  const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateInitiative(x, map, options));
+  const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateInitiative(x, map));
   if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error("work-plan.initiatives contiene ids duplicados");
   const allRows = rows({ initiatives });
   if (new Set(allRows.map((row) => row.unit.work_item_id)).size !== allRows.length) throw new Error("work-plan contiene una unit en más de un block");
@@ -591,32 +591,6 @@ export async function phaseGate(project = ".", items = null) {
   return held;
 }
 
-/**
- * Las units que no se lanzan porque su bloque tiene sólo a ellas (A3, 9.0.0):
- * `unit → { initiative, phase, block, fits, error }`, con `fits` los bloques de su fase donde cabe. El bloque se cuenta con lo ya
- * archivado, porque una unit hermana que terminó no lo deja en una. Sólo se
- * retiene lo que está por abrir (`unopened`); un árbol marcado para reestructurar
- * queda fuera. `claim` no lo mira: es la forma del plan y la corrige el planner.
- */
-export async function singleUnitBlocks(project = ".", items = null) {
-  const root = await resolveProject(project);
-  const byId = new Map((items ?? await listWorkItems(root)).map((item) => [item.id, item]));
-  const startable = await unopened(root, new Map([...byId].map(([id, item]) => [id, item.status])));
-  const held = new Map();
-  for (const tree of await activeTrees(harnessPaths(root))) {
-    if (isMarkedForRestructure(tree)) continue;
-    const archived = new Map(treeBlocks(await readArchivedTree(root, tree.id)).map(({ block }) => [block.id, block.units ?? []]));
-    for (const { phase, block } of treeBlocks(tree)) {
-      const units = new Set([...(block.units ?? []), ...(archived.get(block.id) ?? [])].map((unit) => unit?.work_item_id).filter(Boolean));
-      const [only] = units;
-      if (units.size !== 1 || !startable.has(only)) continue;
-      held.set(only, { initiative: tree.id, phase: phase.id, block: block.id, fits: blocksThatFit(phase, block, byId.get(only)),
-        error: singleUnitBlockError(tree.id, phase, block, byId.get(only)) });
-    }
-  }
-  return held;
-}
-
 /** El rechazo de abrir una unit retenida por `phaseGate`: qué fase está abierta y qué le falta. */
 export function phaseNotOpenError(id, gate) {
   return new Error(`WORK-PHASE-NOT-OPEN: ${id} es de la fase ${gate.phase} de ${gate.initiative} y la fase ${gate.open} sigue abierta `
@@ -673,7 +647,7 @@ export async function writeWorkPlan({ project = ".", plan, agentId, claimId, del
   };
   await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, touches: touched });
   // El planner escribe el árbol entero: sin bloques de una unit (A3, 9.0.0).
-  const normalized = validateWorkPlan(numbered, await listWorkItems(root), { whole: true });
+  const normalized = validateWorkPlan(numbered, await listWorkItems(root));
   const locations = await unitLocations(root);
   for (const row of rows(normalized)) {
     if (locations.get(row.unit.work_item_id)?.initiative_id !== row.initiative.id) {

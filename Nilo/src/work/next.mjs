@@ -20,7 +20,7 @@ import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/fa
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { NEW_NODE_FLAGS, placementFile, unitPosition } from "#work/unit-placement";
-import { phaseGate, restructurePending, singleUnitBlocks, workTreeOrder } from "#work/work-plan";
+import { phaseGate, restructurePending, workTreeOrder } from "#work/work-plan";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { REQUEST_STORE } from "#work/request-store";
 import { requestsOverview } from "#work/requests";
@@ -643,23 +643,6 @@ async function outsideWriteStep(root, claims, unitId, problem, initiative) {
 }
 
 /**
- * Un bloque de una unit no se lanza (A3, 9.0.0): el planner suma la unit a otro
- * bloque de su fase que la admita o completa el suyo con otra unit. Sólo sale
- * cuando no queda otro trabajo que abrir; el lote lo muestra antes, esperando.
- */
-async function singleBlockStep(root, claims, unitId, single) {
-  const { prerequisites, identity } = await plannerRoute(root, claims, { context: single.initiative });
-  const place = `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`;
-  const add = `nilo work:add --from PATH ${identity}`;
-  const into = single.fits.map((block) => placementFile({ initiative: single.initiative, phase: single.phase, block }));
-  return { do: `Completar el bloque ${single.block} de ${single.initiative}: un bloque se lanza con al menos dos units`,
-    command: single.fits.length ? place : add,
-    alternatives: single.fits.length ? [add] : [],
-    prerequisites,
-    why: `${single.error}. Lo decide el planner${into.length ? `; para sumarla, PATH trae ${into.join(" o ")}` : ""}` };
-}
-
-/**
  * Un árbol anterior al estándar de fases no admite units nuevas: antes de
  * planificar más en él, el planner lo reescribe tipado. Sus units ya creadas se
  * siguen eligiendo; esto sólo sale cuando no queda trabajo elegible.
@@ -1076,9 +1059,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // Una fase no se abre hasta cerrar la anterior (A2, 9.0.0): sus units READY
   // esperan, y lo que se elige o se lanza sale de las que se pueden abrir.
   const phases = await phaseGate(root, items);
-  // Y un bloque se lanza con al menos dos units (A3, 9.0.0): el de una sola vuelve al planner.
-  const singles = await singleUnitBlocks(root, items);
-  const startable = eligible.filter((item) => !phases.has(item.id) && !singles.has(item.id));
+  const startable = eligible.filter((item) => !phases.has(item.id));
 
   // El foco es la initiative que trabaja la última sesión del orchestrator (#79):
   // sin él, `next` ordenaba todo el proyecto y ofrecía una unit de backlog
@@ -1125,9 +1106,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       command: `nilo work:show --id ${unit}` });
   }
 
-  // Lo único que queda por abrir está en un bloque de una unit: el planner lo completa.
-  const pendingSingles = eligible.filter((item) => singles.has(item.id) && !phases.has(item.id));
-  const single = pendingSingles.find(inFocus) ?? pendingSingles[0] ?? null;
   /** El paso de una unit y lo que hace falta para describirla. */
   const plan = async (item) => {
     const run = await readCodeRun(root, item.id).catch(() => null);
@@ -1156,7 +1134,7 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
   // El lote es de la initiative de la primera candidata (L4): la del foco si lo hay.
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
-    items, order, initiativeOf, claims, holds, phases, singles, outside: outsideWrites, agents }) : null;
+    items, order, initiativeOf, claims, holds, phases, outside: outsideWrites, agents }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
@@ -1205,8 +1183,6 @@ export async function nextAction({ project = ".", contextTokens, contextLimit, s
       command: REQUEST_WAIT_COMMAND, alternatives: [`nilo request:show --id ${REQUEST_REF.exec(refs[0])[2]}`],
       why: `${[...awaitingRequests.keys()].join(", ")} esperan peticiones abiertas en otros servicios (${unit}: ${refs.join(", ")}); `
         + `no queda otra unit elegible aquí. ${REQUEST_WAIT_HOW}` };
-  } else if (single) {
-    step = await singleBlockStep(root, claims, single.id, singles.get(single.id));
   } else if (restructure.length) {
     // Antes de planificar más: el árbol legado no admite units nuevas.
     step = await restructureStep(root, claims, restructure[0]);

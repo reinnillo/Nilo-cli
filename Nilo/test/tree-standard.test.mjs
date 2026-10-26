@@ -58,16 +58,12 @@ function withSession(tree) {
     sessions: [{ id: "S-000", title: "Sesión", status: "READY", goal: "Analizar", blocks }] })) };
 }
 
-// A3 (9.0.0): sin topes por nivel. Un árbol que crece de a una unit tiene
-// bloques de una; escrito entero, un bloque de una unit es WORK-TREE-BLOCK-SINGLE.
-test("sin topes: un bloque admite cualquier número de units y una fase cualquier número de bloques", () => {
-  for (const [blocks, units] of [[1, 1], [1, 2], [1, 9], [9, 2], [12, 12]]) {
+// A3 (9.0.0): sin topes por nivel. F2 (15.0.0): tampoco mínimo; un pedido
+// suelto es un bloque de una unit.
+test("sin topes ni mínimo: un bloque admite cualquier número de units, también una, y una fase cualquier número de bloques", () => {
+  for (const [blocks, units] of [[1, 1], [9, 1], [1, 2], [1, 9], [9, 2], [12, 12]]) {
     const { tree, items } = built({ blocks, units });
-    const whole = units > 1 ? [] : [/^WORK-TREE-BLOCK-SINGLE: el bloque B-000 «Bloque» de P-000 en estandar-arbol tiene una sola unit \(estandar-arbol\/U-000\)/];
-    assert.deepEqual(initiativeTreeErrors(tree, items), [], `${blocks}·${units} creciendo`);
-    const written = initiativeTreeErrors(tree, items, { whole: true });
-    assert.equal(written.length, whole.length * blocks, `${blocks}·${units} escrito entero: ${written.join("\n")}`);
-    for (const [index, pattern] of whole.entries()) assert.match(written[index], pattern);
+    assert.deepEqual(initiativeTreeErrors(tree, items), [], `${blocks}·${units}`);
   }
 });
 
@@ -117,12 +113,12 @@ test("work:add y work:add --from rechazan declarar cómo se audita un bloque", a
     blockTitle: "Bloque", block: { title: "Bloque", scope: ["docs/**"], audit: "block" } }), /audit no es un campo que el bloque declare \(declara scope\)/);
 });
 
-test("un árbol marcado para reestructurar está exento de declaraciones, ámbitos y del mínimo del bloque", () => {
+test("un árbol marcado para reestructurar está exento de declaraciones y ámbitos", () => {
   const { tree: base, items } = built({ blocks: 4, units: 1 });
   const legacy = { ...base, restructure_required: { reason: "anterior al estándar", marked_at: "2026-09-27T00:00:00.000Z" },
     phases: base.phases.map(({ deliverable, exit_criteria, ...phase }) => ({ ...phase, kind: null,
       blocks: phase.blocks.map(({ scope, ...block }) => block) })) };
-  assert.deepEqual(initiativeTreeErrors(legacy, items, { whole: true }), []);
+  assert.deepEqual(initiativeTreeErrors(legacy, items), []);
 });
 
 test("work:add hace crecer un bloque sin tope, de a una unit", async (t) => {
@@ -154,7 +150,7 @@ test("una fase sin exit_criteria y una unit fuera del ámbito de su bloque se re
   await assert.rejects(readFile(join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json")), /ENOENT/);
 });
 
-test("work:plan:write rechaza un bloque de una unit con dónde sumarla, y escribe el mismo árbol sin él", async (t) => {
+test("work:plan:write escribe un árbol con un bloque de una unit y el mismo árbol con los bloques unidos", async (t) => {
   const { parent, root } = await fixture();
   t.after(() => rm(parent, { recursive: true, force: true }));
   const refs = [];
@@ -163,16 +159,9 @@ test("work:plan:write rechaza un bloque de una unit con dónde sumarla, y escrib
   refs.push((await addAuthorizedWorkItem({ ...unit("e"), project: root, phase: "P-000", ...BLOCK })).id);
   const current = await tree(root);
   const plan = (initiative) => ({ project: root, plan: { $schema: "../schema/work-plan.schema.json", schema_version: "2.0.0", initiatives: [initiative] } });
-  const path = join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json");
-  const before = await readFile(path, "utf8");
-  await assert.rejects(writeAuthorizedWorkPlan(plan(current)), (error) => {
-    assert.deepEqual(error.errors, ["WORK-TREE-BLOCK-SINGLE: el bloque B-001 «Bloque» de P-000 en estandar-arbol tiene una sola unit (estandar-arbol/U-004) "
-      + "y un bloque se lanza con al menos dos: súmala a B-000, de su misma fase (nilo work:update --id estandar-arbol/U-004 --from FILE --reason TEXT, "
-      + 'con FILE {"placement":{"initiative":"estandar-arbol","phase":"P-000","block":"B-000"}}), '
-      + "o añade al bloque otra unit de su entrega (work:add --phase P-000 --block B-001), partiendo estandar-arbol/U-004 si son dos"]);
-    return true;
-  });
-  assert.equal(await readFile(path, "utf8"), before, "el rechazo no escribe");
+  // F2 (15.0.0): el bloque B-001, de una sola unit, se escribe tal cual.
+  const single = await writeAuthorizedWorkPlan(plan(current));
+  assert.deepEqual(single.initiatives[0].phases[0].blocks.map((block) => block.units.length), [4, 1]);
   // Sin tope: las cinco en un bloque se escriben.
   const [phase] = current.phases;
   const joined = { ...current, phases: [{ ...phase, blocks: [{ ...phase.blocks[0], units: phase.blocks.flatMap((block) => block.units) }] }] };
@@ -192,7 +181,6 @@ test("el mismo árbol inválido lo rechazan work:add, work:update (contrato y pl
   const b = await addAuthorizedWorkItem({ ...unit("b"), project: root, phase: "P-000", ...BLOCK });
   const b2 = await addAuthorizedWorkItem({ ...unit("b2"), project: root, phase: "P-000", block: "B-001" });
   // Editado a mano: la fase pierde su criterio de salida y un bloque su ámbito.
-  // Dos units por bloque: el árbol escrito entero no suma WORK-TREE-BLOCK-SINGLE (A3).
   const path = join(root, ".Nilo", "work", "queue", INITIATIVE, "initiative.json");
   const valid = await tree(root);
   const { exit_criteria: dropped, ...phase } = valid.phases[0];
