@@ -80,8 +80,7 @@ test("human-gate:add rechaza una pregunta técnica en su texto, cabecera u opcio
 });
 
 test("la pregunta de seguridad que escribe Nilo pasa el validador", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const security = await readFile(new URL("../src/governance/security.mjs", import.meta.url), "utf8");
-  const template = security.match(/question: `(¿Autorizas[^`]+)`/)[1].replace("${environment}", "staging");
-  assert.deepEqual(technicalFragments(template), [], template);
+  // Desde 14.0.0 (R3) es una constante: la pregunta que añade el claim de la prueba activa del hack.
+  const { ACTIVE_TEST_QUESTION } = await import("#governance/security");
+  assert.deepEqual(technicalFragments(ACTIVE_TEST_QUESTION), [], ACTIVE_TEST_QUESTION);
 });
