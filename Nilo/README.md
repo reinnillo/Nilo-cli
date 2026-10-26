@@ -59,22 +59,28 @@ unit, no la memoria del orchestrator, y el auditor nunca queda por debajo del tr
   perfiles nativos `nilo-<rol>` de Claude Code, y un hook completa las credenciales (`--agent-id`, `--claim-id`,
   `--delegation-id`, `--planning-context`) de cada comando de Nilo desde el claim de quien llama.
 
-## Contexto justo a tiempo e índice del proyecto
+## Contexto justo a tiempo, una sola fuente y una sola memoria
 
 Cada agente recibe sólo lo que necesita cuando lo necesita. El hook de contexto reinyecta el estado sólo si
-cambió; el adaptador ocupa 1,6 KB y los prompts de rol son su núcleo, con el procedimiento en guías que `next`
-nombra y `nilo guide TEMA` imprime. Con `NILO_AGENT=1` la salida de los comandos del ciclo es compacta, y
-`nilo brief --role ROL --id UNIT` da a cada rol su contexto acotado.
+cambió; el adaptador es uno solo, `AGENTS.md`, que Codex lee y `CLAUDE.md` importa con `@AGENTS.md`, y los
+prompts de rol son su núcleo, con el procedimiento en guías que `next` nombra y `nilo guide TEMA` imprime. Con
+`NILO_AGENT=1` la salida de los comandos del ciclo es compacta, y `nilo brief --role ROL --id UNIT` da a cada rol
+su contexto acotado.
 
-`nilo index` construye un índice derivado del proyecto —definiciones, imports, encabezados y pruebas por
-lenguaje, sin contenido ni ficheros sensibles— y `nilo find|outline|related|where` responden `ruta:línea` en
-torno a 100 ms sobre 10.000 ficheros. `nilo mcp` sirve esas lecturas como herramientas MCP de sólo lectura,
-con el índice en memoria y texto compacto, más `symbol`, `read`, `changes`, `write_check` y `context`.
+La memoria del proyecto es la memoria automática del proveedor, llevada a `.Nilo/memory/`: su índice
+`MEMORY.md` entra solo en cada sesión de Claude Code, y `AGENTS.md` lleva a Codex a él. Nilo la cura:
+`nilo memory:add` escribe un hecho por fichero con las fuentes que cita y su sha256, y una línea por entrada en
+un índice que cabe en lo que el proveedor carga (200 líneas, 25 KB). El PASS de un bloque marca obsoletas las
+entradas que citan lo que commitea si su contenido cambió, y `next` propone ponerlas al día; `nilo memory:list`
+dice además las duplicadas y lo que cambió fuera del flujo. Los briefs citan las entradas que hablan de lo que la
+unit toca. El índice propio de Nilo (`index`, `find`, `outline`, `related`, `where`) y `nilo mcp` se
+retiraron en 17.0.0.
 
 ## Perfil del propietario y cuenta Git por repo
 
 El propietario tiene un perfil: `~/.nilo/OWNER.md` con su identidad y sus cuentas Git, y `.Nilo/OWNER.md`, que
-se commitea sin datos personales. Sólo `nilo owner:set` lo escribe: el write-gate de Claude deniega editarlo y
+se commitea sin datos personales. Sus preferencias de trabajo no van ahí sino en la memoria del proyecto
+(`nilo memory:add --type feedback`). Sólo `nilo owner:set` lo escribe: el write-gate de Claude deniega editarlo y
 una edición a mano lo deja en deriva hasta reconfirmarlo. Una decisión queda a nombre del agente que actúa
 (`approver.source: agent`) o de quien nombre `--approved-by`, nunca del perfil.
 
@@ -284,7 +290,8 @@ No confundas instalar el CLI, preparar el entorno y montar Nilo en un proyecto:
 | Montar Nilo en el proyecto | `nilo init --project PATH ...` | No interactivo: primero usa `--dry-run`; luego informa qué creó, preservó o reemplazó, y lo que falta del entorno (Node 20, git, GitHub CLI) con cómo tenerlo. |
 
 `init` no instala herramientas: dice lo que falta y para qué lo usa Nilo. Las instrucciones que reemplaza
-(`CLAUDE.md`, `AGENTS.md`) las guarda antes, byte a byte, en `.Nilo/runtime/replaced-instructions/`.
+(`CLAUDE.md`, `AGENTS.md`) las guarda antes, byte a byte, en `.Nilo/runtime/replaced-instructions/`; después
+`AGENTS.md` lleva el adaptador y `CLAUDE.md` sólo lo importa.
 
 Para montar o actualizar el estado de un proyecto, revisa primero su árbol de
 trabajo y no descartes cambios locales:
@@ -334,9 +341,8 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   lote.
 - La integración de agente está activa por defecto: `init` la instala y `upgrade` la activa. Instala los hooks
   de reanclaje y autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, para que el flujo no pida
-  permiso paso a paso. Reinyecta el estado sólo cuando cambia, refresca el índice tras cada
-  edición, mide el contexto real con su statusline, registra y pre-aprueba `nilo mcp`, guarda las métricas de
-  cada subagente, fija la sesión principal en Opus 5.5 high e instala los perfiles nativos de cada rol. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
+  permiso paso a paso. Reinyecta el estado sólo cuando cambia, lleva la memoria automática a `.Nilo/memory/`
+  (`autoMemoryDirectory`), mide el contexto real con su statusline, guarda las métricas de cada subagente, fija la sesión principal en Opus 5.5 high e instala los perfiles nativos de cada rol. Va a `.claude/settings.local.json`; `nilo agents:integration --remove` la quita.
 - Nilo sigue sin el propietario: mientras haya un paso que no es preguntarle el Human-Gate y el trabajo avance, la
   sesión continúa. El contexto no corta nada: la compactación es la del proveedor y `next` vuelve al compactar. A la
   vuelta, `nilo report` le dice qué pasó; `nilo agents:autonomy --off` lo desactiva.

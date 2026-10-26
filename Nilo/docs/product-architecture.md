@@ -66,7 +66,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 - **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del candidato (el objeto de git o la instantánea), de su ruta o de esa copia. Una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
 - **Control de versiones:** lo declara `scm.provider` (12.1.0, #87) y el flujo no llama a git: pide al proveedor del proyecto (`scmFor`) el candidato, lo cambiado desde una base, la historia, el contenido en una revisión y el acto de congelar.
   - **`git`:** un proyecto es la raíz de su repositorio. Las rutas de `status` y `diff` son relativas a la raíz del repositorio y cubren el repositorio entero, así que un `.Nilo` dentro de otro repositorio falla con `NILO_REPOSITORY_ROOT_REQUIRED`, que nombra la raíz real y las salidas. Un worktree vinculado es la raíz de su propio árbol. Sin repositorio, lo que mide, compara o congela falla con `SCM-REPOSITORY-MISSING` en vez de medir nada en silencio.
-  - **`none`:** instantáneas de Nilo en `.Nilo/scm/`. Una instantánea es un manifiesto con el sha256 de cada fichero, su padre y su mensaje; su id es el sha256 de ese cuerpo y hace de commit, y `HEAD` nombra la cabeza. Congelar (`scm:commit`, el PASS de un bloque) crea una nueva con sólo esas rutas como están, y guarda su contenido; la base guarda hashes, no ficheros. Se mide lo que hay bajo la raíz salvo los directorios generados (la misma lista que el índice) y los repos anidados, que mide cada uno su git. Dentro de un repositorio padre no se le pregunta nada a git.
+  - **`none`:** instantáneas de Nilo en `.Nilo/scm/`. Una instantánea es un manifiesto con el sha256 de cada fichero, su padre y su mensaje; su id es el sha256 de ese cuerpo y hace de commit, y `HEAD` nombra la cabeza. Congelar (`scm:commit`, el PASS de un bloque) crea una nueva con sólo esas rutas como están, y guarda su contenido; la base guarda hashes, no ficheros. Se mide lo que hay bajo la raíz salvo los directorios generados (`SKIP_DIRECTORIES`) y los repos anidados, que mide cada uno su git. Dentro de un repositorio padre no se le pregunta nada a git.
   - **Varios repos (16.0.0).** `scmFor` es el proveedor de la instalación: la raíz con el suyo y cada directorio con `.git` bajo ella (sin bajar a los generados ni a otra instalación). Cada ruta se mide en el repo más profundo que la contiene, con rutas relativas a la instalación, y una revisión es la de cada repo (`repos:<ruta>@<id>;…`; con un solo repo, la suya). Congelar hace un commit en cada repo que toca, con su identidad, y dice cuál hizo cada uno.
   - `init` lo decide: el que se pide con `--scm`, o git si la raíz es la de un repositorio y `none` si no hay ninguno. `scm:use` lo cambia después; pasar a `none` toma la base dejando fuera lo que reservan las units en marcha, que cuenta como cambio suyo.
 
@@ -284,8 +284,8 @@ statusline previa se guarda y `--remove` la restaura. Hace esto:
   unit y su agente, y `forbidden_paths` sigue prohibido. Sin unit propia (el
   orchestrator) se escribe sólo fuera de las reservas vivas. También deniega el
   perfil del propietario (`OWNER.md` y su confirmación en `.Nilo/runtime`) y las
-  vistas derivadas del plan. `next --write-path` y el `write_check` del MCP dan el
-  mismo veredicto sin registrar nada.
+  vistas derivadas del plan. `next --write-path` da el mismo veredicto sin
+  registrar nada.
 - Autoriza los comandos de Nilo con una sola regla, `Bash(nilo:*)`, y quita en
   cada sync las reglas por comando de versiones anteriores. Un permiso no dice si
   el código está bien: lo dicen las pruebas y la auditoría. Cada comando vuelve a
@@ -293,8 +293,10 @@ statusline previa se guarda y `--remove` la restaura. Hace esto:
 - Instala la statusline de Nilo (repintada cada 5 s, `refreshInterval`), registra
   la autonomía (Stop y UserPromptSubmit, `autonomy:hook`) y el registro de
   subagentes vivos con sus métricas y la suelta de sus claims (SubagentStart,
-  SubagentStop y SessionStart), registra `nilo mcp` en `.mcp.json` y lo
-  pre-aprueba (`enabledMcpjsonServers`), sólo a él, y fija el env de los agentes.
+  SubagentStop y SessionStart), lleva la memoria automática a `.Nilo/memory/`
+  (`autoMemoryDirectory`, ruta absoluta de esta máquina; una propia se guarda y
+  `--remove` la devuelve) y fija el env de los agentes. Quita el servidor `nilo`
+  que versiones anteriores registraron en `.mcp.json` y conserva los demás.
 
 Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
 sync no acumula copias de sí mismo. Los hooks se describen una sola vez, con los
@@ -379,10 +381,11 @@ Cada pieza que entra en la ventana de un agente tiene un techo en bytes,
 declarado en una única tabla de `test/context-budget.test.mjs`; subirlo exige
 editarla con su motivo.
 
-- **Adaptador y prompts.** `CLAUDE.md`/`AGENTS.md` sólo llevan lo que toda sesión
-  necesita: la línea que un subagente lanzado usa para ignorarlos, la identidad
+- **Adaptador y prompts.** `AGENTS.md` es la única fuente de instrucciones:
+  Codex la lee y `CLAUDE.md` sólo la importa (`@AGENTS.md`), así que no hay dos
+  copias que diverjan. Lleva sólo lo que toda sesión necesita: la línea que un subagente lanzado usa para ignorarlos, la identidad
   del orchestrator (la sesión principal, de principio a fin), preflight de `next`
-  y fuentes de verdad. Cada prompt de rol es su núcleo —autoridad, límites,
+  dónde está la memoria y fuentes de verdad. Cada prompt de rol es su núcleo —autoridad, límites,
   contrato del catálogo y su bloque de decisiones, que `roles:doctor` exige—. El
   procedimiento de un momento del ciclo vive en `.Nilo/guides/<tema>.md`; `next`
   lo nombra en `guide` cuando el estado lo pide y `nilo guide TEMA` lo imprime.
@@ -392,39 +395,42 @@ editarla con su motivo.
   identificadores, rutas y resultado más `ref` al documento completo. `--full` y
   la salida sin variable no cambian.
 - **Briefs.** `nilo brief --role ROL --id UNIT` arma, desde el estado persistido
-  y el índice, lo que cada rol necesita ahora, acotado por presupuesto y con lo
-  omitido declarado. Sólo cita rutas, símbolos y rangos dentro del alcance de la
-  unit; nunca contenido. `delegation:add` devuelve `brief_command` para que el
+  y la memoria del proyecto, lo que cada rol necesita ahora, acotado por
+  presupuesto y con lo omitido declarado. Sólo cita rutas, entradas de la memoria
+  y rangos dentro del alcance de la unit; nunca contenido. `delegation:add` devuelve `brief_command` para que el
   subagente pida su propio contexto.
 
-## Índice del proyecto
+## Memoria del proyecto
 
-`nilo index` construye en `.Nilo/runtime/index/` un índice derivado y
-descartable: por fichero, lenguaje, tamaño, fecha, hash, definiciones de nivel
-superior con su rango, imports, encabezados y términos, nunca contenido. Se
-construye por código, sin IA, red ni ejecución del proyecto; lista lo que git
-conoce más lo nuevo no ignorado y excluye `.Nilo`, binarios, ficheros grandes y
-sensibles. Toda consulta refresca antes lo que cambió —con git, un fichero limpio
-cuyo blob coincide ni se mira— y declara la edad del índice y sus límites; el
-hook de edición refresca además el fichero tocado. `find`, `outline`, `related`
-y `where` responden `ruta:línea` con una línea leída del disco, marcada como dato
-no confiable. Con índice, cada ronda del developer fija al abrirse su lectura
-priorizada (lo que importa lo que escribe, sus pruebas y sus importadores), y
-`code:unit:validate` avisa de rutas inexistentes, radio de impacto y una
-aceptación que no ejecuta las pruebas relacionadas.
+Hay una sola memoria: la automática del proveedor, que la integración lleva a
+`.Nilo/memory/` para que Codex también la vea. Su índice, `MEMORY.md`, entra
+solo en cada sesión de Claude Code (las primeras 200 líneas o 25 KB), y
+`AGENTS.md` lleva a Codex a leerlo. Hasta 16.0.0 Nilo mantenía un índice propio
+del código (`index`, `find`, `outline`, `related`, `where` y `nilo mcp`), que
+sólo respondía si el modelo lo llamaba; 17.0.0 lo retira y `upgrade` quita su
+hook y el índice derivado.
 
-`nilo mcp` sirve por stdio, sin red, las mismas lecturas (`next`, `brief`,
-`guide` y las consultas del índice) y cinco más: `symbol` (el código de una
-definición, acotado), `read` (un rango de líneas con las exclusiones del
-índice), `changes` (lo que el candidato de una unit cambió en su reserva, con
-cada extensión y su motivo), `write_check` (el veredicto del gate de escritura) y
-`context` (la medida de la sesión). No expone mutaciones ni ejecución; todas
-declaran `readOnlyHint` y el proyecto se fija al arrancar. El índice vive en
-memoria del servidor: cada consulta sólo mira los modificados y los no
-rastreados, relista el índice de git cuando cambia y persiste sólo si algo
-cambió. El texto para el modelo es compacto (`ruta:línea  fragmento`, agrupado
-por fichero); el resultado entero va en `structuredContent`. La integración lo
-registra y lo pre-aprueba.
+Nilo le da a la memoria nativa lo que no tiene:
+
+- **Formato.** `nilo memory:add` escribe un hecho por fichero con el
+  frontmatter nativo (`name`, `description`, `metadata.type`) y las fuentes que
+  cita con su sha256, y deriva `MEMORY.md` de los ficheros: una línea por
+  entrada. Rechaza secretos, fuentes sensibles o fuera de la instalación, una
+  descripción que ya tiene otra entrada y lo que dejaría el índice fuera de lo
+  que el proveedor carga. Una entrada escrita por el proveedor, sin fuentes, se
+  lee igual.
+- **Obsolescencia.** El PASS de un bloque, al commitear, marca obsoleta cada
+  entrada que cita una ruta del commit cuyo contenido ya no es el que citó: en su
+  fichero y en su línea del índice, que el modelo ve al abrir sesión. Sólo se
+  hashean las fuentes que el commit tocó. Reescribirla con `memory:add` la
+  renueva.
+- **Curación.** `next` propone poner al día las obsoletas, fundir las
+  duplicadas (`memory:remove` y `memory:add`) y devolver el índice a su
+  presupuesto; sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
+  `nilo memory:list` dice además las fuentes que cambiaron fuera del flujo.
+- **Briefs.** Cada brief lista las entradas que citan rutas que la unit deja leer
+  o escribir, y la ronda del developer prioriza la lectura con las otras fuentes
+  de esas entradas.
 
 ## Métricas de subagentes
 
@@ -437,7 +443,7 @@ ni bloquean.
 
 ## Perfil del propietario
 
-El propietario tiene un perfil en dos niveles. `~/.nilo/OWNER.md` (o `NILO_HOME`) guarda su identidad, sus cuentas Git y sus valores por defecto. `.Nilo/OWNER.md`, que se commitea, sólo referencia su alias (`owner`) y fija la cuenta Git del repo; no lleva correos, claves ni tokens. El formato es un frontmatter JSON entre `---`, que Nilo lee, seguido de prosa libre, que Nilo conserva. Nilo no guarda secretos: los tokens siguen en el llavero de `gh` o de SSH.
+El propietario tiene un perfil en dos niveles. `~/.nilo/OWNER.md` (o `NILO_HOME`) guarda su identidad y sus cuentas Git; las preferencias de trabajo van en la memoria del proyecto (`--type feedback`), y `owner:set` rechaza `defaults` con esa vía. `.Nilo/OWNER.md`, que se commitea, sólo referencia su alias (`owner`) y fija la cuenta Git del repo; no lleva correos, claves ni tokens. El formato es un frontmatter JSON entre `---`, que Nilo lee, seguido de prosa libre, que Nilo conserva. Nilo no guarda secretos: los tokens siguen en el llavero de `gh` o de SSH.
 
 Un archivo que el agente puede editar no es autoridad. Por eso sólo `nilo owner:set` escribe el perfil, y queda fuera del auto-allow de la integración de agente; el write-gate de Claude deniega editar cualquiera de los dos `OWNER.md`; y Nilo registra el hash de cada frontmatter. Si cambia por fuera de `owner:set`, el nivel queda en deriva (`OWNER-PROFILE-DRIFT` en `next`) y no aporta identidad hasta que `nilo owner:set --scope NIVEL --apply` lo reconfirme. Sin perfil, o con la plantilla vacía que crea `init`, todo se comporta como si no existiera.
 

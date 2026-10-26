@@ -228,19 +228,19 @@ valida `code:run:develop`: `summary`, `files_changed`, `assumptions` y
 `direct_tests` (`command`, `exit_code`, `stdout`, `stderr` reales). El brief no
 concede lectura ni escritura y no altera el write-set. Cuando la lista de
 lectura excede el límite se prioriza lo que el contrato nombra y el developer
-pide ampliación justificada en vez de adivinar. Con el índice construido, la
-ronda fija al abrirse el orden de lo que rodea a lo que se escribe (sus imports,
-sus pruebas y sus importadores), y así `prompt_sha256` sigue siendo el del brief
-entregado. La lista no señala ficheros con nombre sensible.
+pide ampliación justificada en vez de adivinar. La ronda fija al abrirse el
+orden de lo que rodea a lo que se escribe según la memoria del proyecto (las
+otras fuentes que citan las entradas que hablan de lo que se escribe), y así
+`prompt_sha256` sigue siendo el del brief entregado. La lista no señala ficheros
+con nombre sensible.
 
 `code:run:brief` es el alias del brief de developer de `nilo brief`, que añade
-los esquemas de símbolos de lo que se lee. Los demás roles tienen el suyo:
-auditor (candidato, checks, aceptación, pruebas relacionadas y `direct_tests`
-marcados como no verificados), debugger (rondas fallidas, clase, hipótesis y
-rangos de línea) y planner (posición en el árbol, units relacionadas, rutas
-candidatas con sus dependientes, stack, contratos externos y módulos
-afectados). Cada brief tiene presupuesto en bytes y declara lo que omitió y cómo
-pedirlo.
+las entradas de la memoria que citan lo que la unit lee o escribe. Los demás
+roles tienen el suyo: auditor (candidato, checks, aceptación, memoria y
+`direct_tests` marcados como no verificados), debugger (rondas fallidas, clase,
+hipótesis y rangos de línea) y planner (posición en el árbol, units
+relacionadas, stack, contratos externos y memoria). Cada brief tiene
+presupuesto en bytes y declara lo que omitió y cómo pedirlo.
 
 ## Perfil de ejecución y selección de tier
 

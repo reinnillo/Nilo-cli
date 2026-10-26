@@ -1,5 +1,16 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 17.0.0
+
+- Una sola fuente de instrucciones: `AGENTS.md` lleva el adaptador y `CLAUDE.md` sólo lo importa (`@AGENTS.md`).
+- Una sola memoria: la automática del proveedor, en `.Nilo/memory/` (la integración fija `autoMemoryDirectory`), con
+  su índice `MEMORY.md`. Se escribe con `nilo memory:add`, citando las fuentes con su hash; el PASS de un bloque
+  marca obsoleto lo que cambió y `next` propone ponerlo al día. Lo que la sección de Knowledge Registry dice de
+  prohibir las memorias del proveedor describe versiones anteriores.
+- Se retiran el índice del proyecto (`index`, `find`, `outline`, `related`, `where`), su hook y `nilo mcp`. `upgrade`
+  quita el hook y el índice derivado, y la integración quita el servidor `nilo` de `.mcp.json`.
+- `OWNER.md` es identidad y cuentas Git; las preferencias de trabajo van en la memoria (`--type feedback`).
+
 ## Nilo 16.0.0
 
 - Un solo modo: una instalación por raíz de trabajo cubre los repos que hay bajo ella. Una unit escribe en
