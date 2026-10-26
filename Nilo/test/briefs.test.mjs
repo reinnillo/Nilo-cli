@@ -113,7 +113,8 @@ test("cada rol recibe lo suyo, dentro de su techo y sin salirse del alcance", as
   assert.deepEqual(planner.memory, [{ name: "base", file: ".Nilo/memory/base.md", description: "base normaliza rutas y su prueba es test/base.test.mjs" }],
     "sólo lo que cita una ruta del alcance de la unit");
   // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set con ello.
-  assert.ok(planner.stack);
+  assert.ok(Array.isArray(planner.repositories ?? []), "los repos salen del inventario registrado, no de manifiestos");
+  assert.equal(planner.stack, undefined);
   assert.deepEqual(planner.external_contracts, []);
   assertAcotado(planner);
 

@@ -42,7 +42,7 @@ function fakeExecutor(responses) {
  */
 test("el catálogo de sondas es cerrado y cada tipo corre su consulta fija, con los parámetros como argumentos aparte", async (t) => {
   const root = await fixture(t);
-  assert.deepEqual(PROBE_TYPE_IDS, ["repos", "containers", "processes", "ports", "schedules", "proxy", "traffic", "schema", "storage", "compare",
+  assert.deepEqual(PROBE_TYPE_IDS, ["inventory", "repos", "containers", "processes", "ports", "schedules", "proxy", "traffic", "schema", "storage", "compare",
     "usage", "definitions", "http"]);
   assert.deepEqual(probeCatalog().map((entry) => entry.type), PROBE_TYPE_IDS);
   await assert.rejects(runProbe({ project: root, type: "shell", executor: fakeExecutor({}).executor }), /PROBE-TYPE-UNKNOWN/);
@@ -84,7 +84,7 @@ test("cada corrida queda registrada con su id, tipo, host, hora, código de sali
   assert.deepEqual(stored, probe);
   assert.deepEqual(await readProbe(root, probe.id), probe);
   assert.equal(await readProbe(root, "../config"), null, "un id que no es de sonda no se lee");
-  assert.deepEqual((await listProbes(root)).map((entry) => entry.id), [probe.id]);
+  assert.deepEqual((await listProbes(root)).filter((entry) => entry.type === "ports").map((entry) => entry.id), [probe.id]);
 });
 
 test("una sonda que no se puede correr queda unavailable con su motivo: sin el programa, sin permisos o sin consulta en la plataforma", async (t) => {

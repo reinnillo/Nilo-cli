@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { SENSITIVE_NAMES, containsSensitiveMaterial, redactUntrustedText } from "#core/untrusted-text";
+import { inventoryProject } from "#knowledge/exploration";
 
 /**
  * Las sondas de la exploración (X1, 18.0.0): la verdad es lo que corre, no lo
@@ -58,6 +59,9 @@ const SECTION = "## ";
  * (un compose inválido), no que la sonda no pudo correr.
  */
 export const PROBE_TYPES = Object.freeze({
+  inventory: probeType("el inventario de la instalación: cada repo con su estado y su último commit, y los restos que se prueban por fichero", {}, {
+    linux: null, win32: null,
+  }, null, { local: async (root) => { const { project: _project, ...inventory } = await inventoryProject(root); return inventory; } }),
   repos: probeType("cada repo git bajo una ruta de la máquina, con su estado y su último commit", {
     path: param(PATTERNS.path, { required: true, description: "la ruta bajo la que buscar repos" }),
   }, {
@@ -143,9 +147,9 @@ export const PROBE_TYPES = Object.freeze({
 
 export const PROBE_TYPE_IDS = Object.freeze(Object.keys(PROBE_TYPES));
 
-function probeType(purpose, params, platforms, summarize, { acceptsExit = false, requiresOneOf = null } = {}) {
+function probeType(purpose, params, platforms, summarize, { acceptsExit = false, requiresOneOf = null, local = null } = {}) {
   return Object.freeze({ purpose, params: Object.freeze(params), platforms: Object.freeze(platforms), summarize, accepts_exit: acceptsExit,
-    requires_one_of: requiresOneOf });
+    requires_one_of: requiresOneOf, local });
 }
 
 /** Un script fijo de sh: los parámetros llegan como `$1`, `$2`…, nunca dentro del texto. */
@@ -294,6 +298,12 @@ export async function runProbe({ project = ".", type, params: input = {}, host =
   const definition = PROBE_TYPES[type];
   const started = new Date().toISOString();
   const base = { schema_version: PROBE_SCHEMA_VERSION, id: `${type}-${randomUUID().slice(0, 8)}`, type, host: host ?? "local", platform: target, params, started_at: started };
+  // Lo que se prueba en el proceso (el inventario de la instalación) no corre comandos ni sale de la máquina.
+  if (definition.local) {
+    if (host) return recordProbe(root, { ...base, status: "unavailable", reason: `${type} sólo se corre en la instalación, no por ssh`, exit_code: null, output: "" });
+    const summary = clean(await definition.local(root, params));
+    return recordProbe(root, { ...base, status: "ok", reason: null, exit_code: 0, output: JSON.stringify(summary), summary });
+  }
   const build = definition.platforms[target];
   const commands = build ? build(params) : null;
   if (!commands) {
@@ -353,13 +363,18 @@ export async function listProbes(root) {
   return probes.sort((left, right) => String(left.started_at).localeCompare(String(right.started_at)));
 }
 
+/** La última corrida con resultado de un tipo, o null. */
+export async function latestProbe(root, type) {
+  return (await listProbes(root)).filter((probe) => probe.type === type && probe.status === "ok").at(-1) ?? null;
+}
+
 /** El catálogo como lo lee un agente: cada tipo, qué responde, sus parámetros y dónde corre. */
 export function probeCatalog() {
   return PROBE_TYPE_IDS.map((type) => {
     const definition = PROBE_TYPES[type];
     return { type, purpose: definition.purpose,
       params: Object.entries(definition.params).map(([name, spec]) => ({ name, required: spec.required, ...(spec.fallback ? { default: spec.fallback } : {}), description: spec.description })),
-      platforms: Object.entries(definition.platforms).filter(([, build]) => build).map(([name]) => name) };
+      platforms: definition.local ? ["instalación"] : Object.entries(definition.platforms).filter(([, build]) => build).map(([name]) => name) };
   });
 }
 

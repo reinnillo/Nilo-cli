@@ -4,7 +4,7 @@ import { readInitiativeTree, locateUnitInTree, treeBlocks } from "#work/unit-pla
 import { developerBrief, readCodeRun } from "#execution/code-run";
 import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
-import { exploreProject } from "#knowledge/exploration";
+import { latestProbe } from "#knowledge/probes";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { memoryFor } from "#knowledge/memory";
 import { BRIEF_ROLES, retiredRoleError } from "#agents/roles";
@@ -134,18 +134,20 @@ async function plannerSections(root, item, run, scope, initiativeId) {
   const related = open.filter((entry) => siblings.has(entry.id) || (item.depends_on ?? []).includes(entry.id) || (entry.depends_on ?? []).includes(item.id))
     .map((entry) => ({ id: entry.id, status: entry.status, goal: entry.goal }));
   // Lo que investigaba el architect (P1, 9.0.0): el planner fija el write-set
-  // con el stack, los contratos externos y quién usa lo que la unit toca.
-  const explored = await exploreProject(root).catch(() => null);
+  // con los repos que hay, los contratos externos y quién usa lo que la unit
+  // toca. Desde 18.0.0 los repos salen del inventario registrado, no de leer
+  // manifiestos en cada brief, y lo que la exploración probó está en la memoria.
+  const inventory = await latestProbe(root, "inventory").catch(() => null);
   const contracts = await validateExternalContractsForUnit({ project: root, unit: run?.unit ?? item.code_unit ?? {} }).catch((error) => [{ error: error.message }]);
   const sections = { position: placement ? { initiative: initiativeId, phase: placement.phase, block: placement.block } : null,
     depends_on: item.depends_on ?? [], related_units: related.slice(0, MAX_LISTED),
-    stack: explored?.stack ?? null,
-    ...(explored?.gaps?.length ? { gaps: explored.gaps.slice(0, MAX_LISTED) } : {}),
+    repositories: (inventory?.summary?.repositories ?? []).slice(0, MAX_LISTED).map((repo) => ({ path: repo.path, branch: repo.branch,
+      modified: repo.modified.length, untracked: repo.untracked.length })),
     external_contracts: contracts.map((contract) => contract.error ? contract
       : { contract_id: contract.contract_id, service_id: contract.service_id, aspects: Object.keys(contract.limits ?? {}) }),
     memory: await memorySection(root, scope) };
-  return { sections, drop: ["gaps", "memory", "related_units"],
-    how: { gaps: "nilo project:explore", memory: MEMORY_HOW, related_units: "nilo work:list" } };
+  return { sections, drop: ["repositories", "memory", "related_units"],
+    how: { repositories: "nilo explore:probe --type inventory", memory: MEMORY_HOW, related_units: "nilo work:list" } };
 }
 
 // El agente UI/UX trabaja su unit de código con el mismo ciclo que el developer (R1, 14.0.0).

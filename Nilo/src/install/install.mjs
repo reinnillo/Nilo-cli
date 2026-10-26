@@ -1,4 +1,4 @@
-import { access, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { documentsForProfile } from "#install/catalog";
@@ -9,7 +9,7 @@ import { sha256 } from "#core/json";
 import { isDerivedView } from "#core/paths";
 import { PRODUCT_NAME, VERSION } from "#core/version";
 import { ownershipDocument, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
-import { exploreProject } from "#knowledge/exploration";
+import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
 import { createBaseSnapshot } from "#core/snapshot";
@@ -351,14 +351,6 @@ export async function buildInstallPlan({
       action: (await exists(manifestPath)) ? "preserve" : "create",
     });
   }
-  // El Harness se instala muchas veces sobre codigo que ya lleva tiempo vivo. Si
-  // el proyecto no esta vacio, la instalacion trae ademas lo que se puede
-  // afirmar leyendo sus ficheros: stack observado y, sobre todo, lo que falta.
-  // Sin esto la adopcion es a ciegas.
-  const exploration = await exists(join(root, "package.json")) || (await readdir(root).catch(() => []))
-    .some((entry) => !entry.startsWith(".") && entry !== "node_modules")
-    ? await exploreProject(root)
-    : null;
   // Las instrucciones que la instalación reemplaza (CLAUDE.md, AGENTS.md) se guardan antes, byte a byte.
   const replacedInstructions = [];
   for (const source of officialInstructionSources(root, actions)) {
@@ -366,7 +358,7 @@ export async function buildInstallPlan({
     const content = await readFile(source.path, "utf8");
     if (content !== source.content) replacedInstructions.push({ path: source.path, relativePath: source.relativePath });
   }
-  return { root, projectName, docsProfile, actions, exploration, replacedInstructions, docsOnly, scm: scmProvider };
+  return { root, projectName, docsProfile, actions, replacedInstructions, docsOnly, scm: scmProvider };
 }
 
 export async function applyInstallPlan(plan, { dryRun = false, baseline = true } = {}) {
@@ -409,6 +401,13 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
   if (!dryRun && !plan.docsOnly) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
   // Sin git, la base contra la que se mide todo es lo que hay al instalar (S3, 12.1.0).
   if (!dryRun && !plan.docsOnly && baseline && plan.scm === "none") result.scm = scmBaseSummary(await createBaseSnapshot(plan.root));
+  // La primera evidencia de la exploración (X2, 18.0.0): el inventario de los
+  // repos y de los restos que se prueban por fichero, registrado como sonda.
+  // Hasta 17.0.0 aquí se leían manifiestos y se afirmaba lo que decían.
+  if (!dryRun && !plan.docsOnly) {
+    const inventory = await runProbe({ project: plan.root, type: "inventory" });
+    result.inventory = { probe: inventory.id, repositories: inventory.summary.repositories.length, leftovers: inventory.summary.leftovers.length };
+  }
   return result;
 }
 

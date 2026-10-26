@@ -89,21 +89,6 @@ test("la exploracion observa y propone, nunca decide", async (t) => {
   assert.equal(report.stack.containerized, true);
 });
 
-test("instalar sobre un proyecto existente trae su exploracion; sobre uno vacio no", async (t) => {
-  const conCodigo = await project({
-    "package.json": { name: "legacy" },
-    "src/app.js": "module.exports = {};",
-  }); t.after(conCodigo.cleanup);
-  const plan = await buildInstallPlan({ project: conCodigo.root, name: "Legacy" });
-  assert.ok(plan.exploration, "un proyecto con codigo debe explorarse al instalar");
-  assert.ok(plan.exploration.gaps.some((entry) => entry.id === "sin-pruebas"));
-
-  const vacio = await mkdtemp(join(tmpdir(), "harness-exploration-vacio-"));
-  t.after(() => rm(vacio, { recursive: true, force: true }));
-  const limpio = await buildInstallPlan({ project: vacio, name: "Nuevo" });
-  assert.equal(limpio.exploration, null, "un proyecto vacio no tiene nada que explorar");
-});
-
 test("el recorrido ignora node_modules y no se sale del proyecto", async (t) => {
   const data = await project({
     "package.json": { name: "app" },
