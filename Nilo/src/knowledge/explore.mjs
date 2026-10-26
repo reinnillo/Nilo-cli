@@ -5,6 +5,7 @@ import { resolveProject } from "#core/paths";
 import { readProbe, runProbe } from "#knowledge/probes";
 import { appendRun, currentRun, updateRun } from "#knowledge/exploration-runs";
 import { explorationOutputs } from "#knowledge/exploration-outputs";
+import { writeExplorationReport } from "#knowledge/exploration-report";
 import { listClaims } from "#work/claims";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -174,7 +175,9 @@ export async function classifyExploration({ project = ".", agentId } = {}) {
   // Lo descubierto llega a donde el flujo lo lee (S1): memoria, validaciones, despliegue e interfaz.
   const outputs = await explorationOutputs(root, run.id);
   const classified = await updateRun(root, run.id, { classified_at: new Date().toISOString(), classified_by: agentId, outputs });
-  return { run: classified.id, findings: findings.length, asked, outputs,
+  // El informe sale ya con el lote (S2): con él la exploración deja de retener el resto del trabajo (F1).
+  const report = await writeExplorationReport({ project: root });
+  return { run: classified.id, findings: findings.length, asked, outputs, report: report.file,
     ...(asked.length ? { human_gate: `nilo human-gate:list --initiative ${EXPLORATION_INITIATIVE}`,
       then: `suelta el claim de ${run.planning_unit}; con las respuestas, reclámala y corre nilo explore:apply` }
       : { then: `nada que preguntar: nilo explore:apply planifica la verificación` }) };
@@ -364,6 +367,7 @@ export async function applyExploration({ project = ".", agentId } = {}) {
     verification = placed.unit.id;
   }
   const applied = await updateRun(root, run.id, { applied_at: new Date().toISOString(), applied_by: agentId, verification_unit: verification });
+  await writeExplorationReport({ project: root });
   return { run: applied.id, created, verification, denied: denied.map((finding) => finding.id),
     improvements: asked.filter((finding) => finding.class === "mejora").map((finding) => ({ finding: finding.id, choice: choice(finding) })),
     then: `registra la entrega de ${run.planning_unit} con nilo history:record` };

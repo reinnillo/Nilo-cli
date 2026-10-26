@@ -27,6 +27,7 @@ import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
+import { writeExplorationReport } from "#knowledge/exploration-report";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
@@ -173,6 +174,11 @@ Uso:
   nilo explore:verify --finding H-NNN [--project PATH]
     La aceptacion de una unit de limpieza (--finding repetible): la autorizacion sigue concedida y el efecto se ve.
     Lo publicado sin registrar sigue igual a lo que corre; lo demas cambio o ya no existe. Sale con 1 si no.
+  nilo explore:report [--project PATH]
+    Genera EXPLORACION.md en la raiz desde los hallazgos y las respuestas del propietario: los problemas reales, lo
+    limpiado, lo que espera decision, lo no verificado con lo que falto y las mejoras por gravedad; repetida la
+    exploracion, que se resolvio frente a la anterior. No se edita a mano: classify y apply lo regeneran, y next
+    propone regenerarlo cuando el registro cambia.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
@@ -1151,6 +1157,7 @@ export async function runCli(args) {
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
   if (command === "explore") { printJson(await startExploration({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:classify") { printJson(await classifyExploration({ project: options.project, agentId: options.agentId })); return; }
+  if (command === "explore:report") { printJson(await writeExplorationReport({ project: options.project })); return; }
   if (command === "explore:apply") { printJson(await applyExploration({ project: options.project, agentId: options.agentId })); return; }
   if (command === "explore:verify") {
     const verified = await verifyExploration({ project: options.project, findings: options.findings ?? [] });
