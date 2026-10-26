@@ -16,9 +16,8 @@ sin responder sólo retiene las units que afecta; el resto sigue. Todo lo que se
 palabras de todos los días: una pregunta con comandos, rutas o códigos se rechaza al escribirla.
 
 No hay permisos, firmas, propuestas ni aprobaciones. La integración autoriza `Bash(nilo:*)` con una sola regla, y
-cada comando vuelve a comprobar claim, delegación y alcance. Las pruebas corren en el host por defecto; aislarlas
-en Docker es una decisión del propietario (`nilo isolation docker --apply`), y sólo entonces Nilo aprovisiona el
-runner. La calidad la garantizan el contrato de la unit, las pruebas, el auditor que no codeó y los hallazgos.
+cada comando vuelve a comprobar claim, delegación y alcance. Las pruebas corren en el host. La calidad la
+garantizan el contrato de la unit, las pruebas, el auditor que no codeó y los hallazgos.
 
 Una urgencia de última hora abre un **flash** (`nilo flash:start`): Nilo investiga, el developer codea con una
 prueba concreta y el orchestrator despliega sin commit ni push, dejándolo documentado. Después el planner
@@ -41,19 +40,6 @@ Todo bloque se audita entero. Cuando todas sus units de código entregaron, un s
 devuelve al developer sólo esa unit; cada una tiene 3, después entra el debugger y, si sigue, el planner. Con el
 bloque en PASS, Nilo hace un commit por unit con lo de su reserva, y las units quedan en `DONE`. El debugger se
 pide cuando hace falta, desde desarrollo o auditoría, sin gastar ronda.
-
-## Runner Docker opcional
-
-Con `isolation: docker`, el runner aislado ejecuta exactamente el executable que declara la unit
-(`--entrypoint`), da a las cachés de herramientas un tmpfs escribible dentro de `/workspace` (`.vite-temp`,
-`.vite`, `.vitest`, `.cache` y lo que se declare con `--scratch RUTA`) y, con `--extra-mount RUTA:ephemeral`, una
-copia escribible de un directorio que se borra al terminar. El proyecto del host nunca es escribible. Un
-executable ausente en la imagen o un EROFS se clasifican como infraestructura sin gastar rondas, con el comando
-que lo arregla. Una prueba que necesita el host (p. ej. Docker real) la declara el planner en el contrato de la
-unit (`code_unit.acceptance.runner: host`). Con `host`, Nilo no deja configurar el runner (`ISOLATION-HOST`).
-
-El feedback va sólo por issue: `nilo harness:feedback` lo abre en un paso y no guarda nada en el proyecto, y lo
-que sigue se comenta en el mismo issue con `harness:feedback:comment`, `:show` y `:list`.
 
 ## Contexto justo a tiempo e índice del proyecto
 
@@ -91,17 +77,18 @@ publicación falla, no queda nada a medias y se repite el comando. El issue se c
 aun si el label opcional `nilo-feedback` no existe; el etiquetado se intenta
 después y no invalida una publicación ya confirmada.
 
+El feedback va sólo por issue: `nilo harness:feedback` lo abre en un paso y no guarda nada en el proyecto, y lo
+que sigue se comenta en el mismo issue con `harness:feedback:comment`, `:show` y `:list`.
+
 ## Servicios de prueba
 
 La aceptación y las validaciones corren sin propuesta ni aprobación. Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta y lo para en su propio comando (p. ej. con `docker compose`). Si un claim de developer se liberó antes de registrar una ronda, use `nilo code:run:recover --id UNIT --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`.
 
 ## Auditoría con repositorios hermanos
 
-Con `isolation: docker`, el runner sólo monta la raíz del proyecto y los repositorios hermanos declarados en `execution.runners.docker.extra_mounts`. `nilo quality:runner:configure` valida esa declaración; no descubre ni monta repositorios automáticamente. Cada mount es relativo, canónico y con el mínimo modo necesario: una ruta externa ausente o un `write_set` bajo un mount de sólo lectura se detiene en `quality:doctor`/`execution:doctor` con el comando que monta lo que falta.
+Las pruebas corren en el host: una unit lee los repositorios hermanos que declara en su `read_set` tal como están en
+disco, y sólo escribe en su repo. Lo que se construye en otro servicio se le pide con `request:send`.
 
-Si la imagen pineada desaparece del host (p. ej. tras un `docker image prune`), la auditoría falla con `DOCKER-LOCAL-PINNED-IMAGE-UNAVAILABLE` y nombra la imagen. Nilo la recupera solo con `nilo tools:ensure runner --apply`: descarga la referencia `REPO@sha256:DIGEST` ya registrada, o reconstruye desde la toolchain la que se construyó en local.
-
-Un proyecto con units en dos toolchains (p. ej. `web/` en Node y `service/` en Python) registra una imagen por directorio: `nilo quality:runner:configure --image python:3.12-slim --path service --apply` la guarda en `execution.runners.docker.scoped_images` y conserva la del proyecto. Una unit cuyo `write_set` cae entero bajo un ámbito corre en su imagen (gana el más largo); las demás, en la del proyecto. La ejecución registra imagen y ámbito (`image_scope`), y `tools:ensure runner` recupera también las de cada ámbito. El perfil endurecido, los mounts y los scratch son los mismos para todas.
 ## Distribución de una sola vía
 
 El producto fluye del productor al consumidor mediante un artefacto publicado y
@@ -214,6 +201,14 @@ versiones anteriores. Las sesiones que Nilo abre se llaman
 peticiones atiende. La sesión despertada recibe su petición con su primer
 mensaje.
 
+13.0.0 retira lo que el flujo no llamaba: el Quality Plan (`quality:plan|run`; las validaciones registradas las corre
+la auditoría del bloque), los conectores, el registro de skills y el rol `skill-curator` (las skills son del
+proveedor), el storage de señales y `logs:*`, `usage:*`, el catálogo de knowledge, sus hechos y `context:build`
+(queda `knowledge:init`, el localizador del ecosistema), `dashboard` y `status:consumer`, el runner Docker con su
+aprovisionamiento (las pruebas corren en el host) y `setup` (lo informa `init`). Cada comando retirado responde con
+la versión y su reemplazo. `upgrade` archiva byte a byte su estado y el `config.json` de antes en
+`.Nilo/runtime/legacy-13/` y deja el config en su forma 3.0.0; un proyecto anterior a 11.0.0 sube primero con 12.x.
+
 ## Distribución privada y actualizaciones
 
 La organización entrega un tarball y su checksum por un canal privado. No se
@@ -242,6 +237,7 @@ npm install -g /ruta/al/nilo-cli-X.Y.Z.tgz --prefix ~/.local
 
 Comprueba el checksum suministrado junto al artefacto antes de instalarlo.
 
+
 ## Tres flujos distintos
 
 No confundas instalar el CLI, preparar el entorno y montar Nilo en un proyecto:
@@ -249,12 +245,10 @@ No confundas instalar el CLI, preparar el entorno y montar Nilo en un proyecto:
 | Objetivo | Comando | Interacción |
 |---|---|---|
 | Instalar el CLI recibido | `npm install -g ...` | npm instala el tarball; Nilo no muestra un asistente. |
-| Preparar el entorno | `nilo setup --project PATH` | Interactivo: pregunta alcance, muestra cada acción y permite aplicar, saltar o salir. |
-| Montar Nilo en el proyecto | `nilo init --project PATH ...` | No interactivo: primero usa `--dry-run`; luego informa qué creó, preservó o reemplazó. |
+| Montar Nilo en el proyecto | `nilo init --project PATH ...` | No interactivo: primero usa `--dry-run`; luego informa qué creó, preservó o reemplazó, y lo que falta del entorno (Node 20, git, GitHub CLI) con cómo tenerlo. |
 
-`nilo setup` se ejecuta después de instalar el CLI. No instala ni publica un
-release; prepara únicamente las acciones que el plan local permite y cada una
-requiere una decisión explícita.
+`init` no instala herramientas: dice lo que falta y para qué lo usa Nilo. Las instrucciones que reemplaza
+(`CLAUDE.md`, `AGENTS.md`) las guarda antes, byte a byte, en `.Nilo/runtime/replaced-instructions/`.
 
 Para montar o actualizar el estado de un proyecto, revisa primero su árbol de
 trabajo y no descartes cambios locales:
@@ -291,8 +285,9 @@ Para actualizar un `.Nilo/` ya montado, usa `nilo upgrade` y revisa su preview;
   (2 sesiones por run) y, si sigue, el planner.
 - `code:block:audit` y `code:block:show`: un auditor por bloque, checks por unit, la culpable sola de vuelta al
   developer, las demás esperando sin gastar ronda y, con el PASS, un commit por unit.
-- La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) la atesta el
-  auditor independiente (`finding:attest-evidence`): queda como aviso que lo nombra, nunca como verificada.
+- La evidencia que fijó un finding y ya no se puede recuperar (fijada antes de 5.20.1, sin copia) se restaura con
+  el contenido que se fijó; una pérdida que un auditor atestó hasta 12.x queda como aviso que lo nombra, nunca como
+  verificada.
 - Una auditoría se sostiene en los dos sentidos: un check en PASS exige `observed` y `evidence`, no sólo el
   FAIL. Los `direct_tests` del implementador se guardan como lo que son —declaración que el arnés no
   ejecutó— y se contrastan con la única ejecución real cuando declaran el mismo comando.

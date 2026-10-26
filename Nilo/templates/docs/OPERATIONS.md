@@ -8,8 +8,8 @@ TODO: disponibilidad, latencia, frescura, capacidad y error budget.
 
 TODO: logs, métricas, trazas, dashboards y alertas accionables.
 
-El Harness registra tiempos runtime y métricas de Developer, Auditor, validaciones, orquestación, Debugger,
-ciclos, cache, builds, E2E y duplicados. Consultar con `nilo metrics`.
+El Harness registra las métricas por rol de cada unit, su enrutamiento y recuperación y lo que miden sus
+subagentes. Consultar con `nilo metrics`; el uso y el coste los da el proveedor.
 
 `.Nilo/sessions/` guarda las sesiones de agente (`session:start`); evidencia y artefactos auxiliares viven
 en `.Nilo/runtime/evidence/`.
@@ -18,9 +18,9 @@ en `.Nilo/runtime/evidence/`.
 
 TODO: degradación, dependencia caída, saturación, datos corruptos y recuperación.
 
-Antes de ejecutar herramientas externas: revisar `execution:doctor`, `connectors:doctor` y `roles:doctor`, mostrar al
-propietario ejecutable, argumentos, cwd, entorno y red, y consumir una aprobación exacta. `storage:inspect`
-es analysis-only y no concede red, comandos ni herramientas mutables.
+Los comandos de una unit corren en el host, contenidos en red y entorno, con el claim de la unit; antes de una
+herramienta externa con efectos fuera del proyecto, el propietario la autoriza (`security:authorize` para una
+prueba activa). `roles:doctor` revisa la matriz de roles.
 
 ## Backups y restauración
 

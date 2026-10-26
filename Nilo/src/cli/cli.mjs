@@ -555,7 +555,7 @@ async function commandProject(command, project) {
 }
 
 /**
- * Lo que 8.0.0 retiró y su sustituto. Un script o un prompt viejo recibe la vía
+ * Lo que cada versión retiró y su sustituto. Un script o un prompt viejo recibe la vía
  * nueva en el error, no un "desconocido" que obligue a adivinar.
  */
 const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit: el host";

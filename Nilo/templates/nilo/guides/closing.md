@@ -14,5 +14,5 @@ No hay cierre aparte: una unit llega a `DONE` con el PASS del auditor o, si no e
 - Una pregunta del Human-Gate con `needed_before: close` retiene el paso que lleva la unit a `DONE`. No esperes
   con la unit: `next` sigue con otro trabajo, y cuando el propietario esté se la preguntas en lote (guía
   `human-gate`).
-- Antes de decir "terminado": pruebas, `git diff --check` (con git), findings, `generate`, `context:build`,
-  `knowledge:doctor` y `validate`. Si falta un gate, reporta el bloqueo exacto.
+- Antes de decir "terminado": pruebas, `git diff --check` (con git), findings, `generate` y `validate`. Si falta
+  un gate, reporta el bloqueo exacto.

@@ -1,5 +1,15 @@
 # {{PROJECT_NAME}} — upgrades del Harness
 
+## Nilo 13.0.0
+
+- Se retira lo que el flujo no llamaba: el Quality Plan (las validaciones registradas las corre la auditoría del
+  bloque), los conectores, el registro de skills y el rol `skill-curator`, el storage de señales y los logs, el
+  uso importado, el catálogo de knowledge con sus hechos y su contexto compilado, `dashboard`, el runner Docker
+  y `setup`. Las secciones de abajo describen versiones anteriores.
+- Las pruebas corren en el host. `init` dice lo que falta del entorno y no instala herramientas.
+- `upgrade` archiva byte a byte el estado de lo retirado y el `config.json` de antes en `.Nilo/runtime/legacy-13/`,
+  y deja el config en su forma 3.0.0. Un proyecto anterior a 11.0.0 sube primero con 12.x.
+
 ## Nilo 9.0.0
 
 - Sin certificación, recibos, propuestas, aprobaciones de ejecución ni exenciones: el PASS del auditor del bloque

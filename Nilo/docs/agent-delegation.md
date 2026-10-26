@@ -185,8 +185,8 @@ operativo vigente. Lo que explica cómo se llegó a él vive aquí.
 - Desde 5.0.0 toda unit nace ubicada en el árbol. `UNASSIGNED` dejó de ser un
   destino de creación y `work:add` rechaza la ubicación omitida con
   `UNIT-PLACEMENT-REQUIRED`. Las units anteriores a 5.0.0 se consultan con
-  `nilo work:placement` y se reubican con `work:update` y `placement` (hasta
-  10.0.0, `work:place --apply`).
+  `nilo work:review` (hasta 13.0.0, `work:placement`) y se reubican con `work:update` y `placement`
+  (hasta 10.0.0, `work:place --apply`).
 - Desde 10.0.0 el planner tiene un CRUD de units: `work:add` crea (y guarda
   `created_by`), `work:show` lee, `work:update` cambia cualquier campo suyo con
   una sola constancia en `changes[]` y `work:remove` retira lo que no entregó

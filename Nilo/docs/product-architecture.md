@@ -16,16 +16,15 @@ El código se separa por dominios bajo `src/`. Las importaciones internas usan e
 |---|---|
 | `core` | Rutas, archivos, JSON, hashes y utilidades sin dependencia de dominio. |
 | `cli` | Parseo de argumentos y presentación; coordina, no es dependencia interna. |
-| `install` | Planes de montaje, setup, upgrade, backup, rollback y desinstalación segura. |
-| `knowledge` | Descubrimiento, importación, confianza, contexto y conocimiento compartido. |
+| `install` | Planes de montaje, entorno, upgrade, backup, rollback y desinstalación segura. |
+| `knowledge` | Localizador del proyecto y del ecosistema, índice del proyecto, exploración y contratos externos. |
 | `work` | Units y sus estados, árbol y fases, claims, reservas, lote lanzable, historia, handoff y plan de trabajo. |
-| `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, skills y conectores aprobados. |
-| `execution` | Carril de ejecución (host o Docker), flujo developer–auditor–debugger y auditoría por bloque. |
+| `agents` | Perfiles de rol, sesiones, delegaciones, briefs, hooks, relevo y guías. |
+| `execution` | Carril de ejecución (el host), flujo developer–auditor–debugger y auditoría por bloque. |
 | `quality` | Validaciones del proyecto, las que pide el riesgo en una auditoría y el candidato de una unit. |
 | `governance` | Hallazgos, evidencia, seguridad y perfil del propietario. |
-| `runtime` | Logs, uso, métricas y storage. El feedback no se guarda aquí: va por issue. |
+| `runtime` | Métricas por rol, de enrutamiento y de subagentes. El feedback no se guarda aquí: va por issue. |
 | `validation` | Doctor, integridad del proyecto, filesystem y payload distribuible. |
-| `ui` | Estado para consumidor y dashboard local. |
 
 ## Invariantes con un solo dueño
 
@@ -39,15 +38,14 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿De quién es una ruta y quién puede escribirla? | `src/work/reservations.mjs` (`writeDecision`, `liveReservations`, `reservedChanges`) | `test/reservations.test.mjs` | #64, #65, #71, #84 |
 | ¿Qué se puede lanzar a la vez? | `src/work/launch.mjs` (`launchBatch`) | `test/launch.test.mjs` | — |
 | ¿Qué fase de una initiative está abierta? | `src/work/work-plan.mjs` (`phaseGate`, `singleUnitBlocks`) | `test/phase-order.test.mjs` y `test/tree-standard.test.mjs` | — |
-| ¿Dónde corren las pruebas? | `src/execution/isolation.mjs` (`projectIsolation`, `executionLane`) | `test/host-lane.test.mjs` | #42 |
+| ¿Dónde corren las pruebas? | `src/execution/execution-policy.mjs` (`authorizeOperation`: el host) | `test/host-lane.test.mjs` | #42 |
 | ¿Están instaladas las dependencias que declara el lockfile? | `src/execution/dependency-drift.mjs` | `test/dependency-drift.test.mjs` | — |
 | ¿Qué corre una auditoría además de la aceptación? | `src/quality/audit-validations.mjs` (`auditCategories`, `auditValidationPlan`) | `test/block-audit.test.mjs` | — |
 | ¿Cómo se audita y commitea un bloque? | `src/work/blocks.mjs` (sus units) y `src/execution/block-audit.mjs` (`blockAuditState`, `auditBlock`) | `test/block-audit.test.mjs` | #84 |
 | ¿Cuándo entra el debugger y cuántas veces? | `src/execution/code-run.mjs` (`openDebuggingTask`, `MAX_DEBUG_SESSIONS`) | `test/debugger-on-demand.test.mjs` | — |
-| ¿Qué puede escribir `runner.user` dentro del contenedor? | `src/execution/execution.mjs` (`containerMounts`, `mountArgs`) | `test/docker-integration.test.mjs` | #42, #45, #47, #48, #49, #53 |
 | ¿Desde dónde corre una validación? | `src/execution/operation-cwd.mjs` (`resolveOperationCwd`) | `test/validation-cwd.test.mjs` | #29, #58 |
 | ¿Qué flags acepta un comando? | `src/cli/cli.mjs` (`usageEntries` y `parseArgs`) | `test/cli-surface.test.mjs` | #32 |
-| ¿Qué prueba la evidencia que fija un finding? | `src/governance/findings.mjs` (`pinFile` al fijar, `pinnedContent` al verificar, `lostEvidence` para atestar) y `src/governance/evidence-attestation.mjs` (el registro del auditor) | `test/findings-durability.test.mjs` | #63, #66 |
+| ¿Qué prueba la evidencia que fija un finding? | `src/governance/findings.mjs` (`pinFile` al fijar, `pinnedContent` al verificar) y `src/governance/evidence-attestation.mjs` (las atestaciones de hasta 12.x) | `test/findings-durability.test.mjs` | #63, #66 |
 | ¿Quién mueve la fase de una unit con run abierto? | `src/execution/code-run-status.mjs` (`unitStatusForRunState` al reconciliar, `runContradiction` antes de que un escritor fuera del run la mueva) | `test/run-owned-transitions.test.mjs` | #68, #69 |
 | ¿Qué es cada campo de una unit y quién lo cambia? | `src/work/unit-fields.mjs` (`UNIT_FIELDS`: una clase por propiedad del schema, `identity`, `contract`, `planning`, `placement`, `runtime` o `legacy`) | `test/unit-fields.test.mjs` | #70, #85 |
 | ¿Cómo cambia y se retira una unit existente? | `src/work/work-update.mjs` (`work:update`: la regla de cada clase, constancia única en `changes[]`, cierre del run abierto si cambia el contrato) y `src/work/work-remove.mjs` (`work:remove`: estado `REMOVED`, referencias abiertas), y `decidesContract` en `failure-taxonomy.mjs` para cuándo `next` lo propone | `test/work-update.test.mjs`, `test/work-update-dependencies.test.mjs` y `test/work-remove.test.mjs` | #70, #85 |
@@ -64,9 +62,9 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 - **Estado de la unit:** los estados son `READY`, `IN_PROGRESS`, `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, `BLOCKED`, `DONE` y, desde 10.0.0, `REMOVED`: una unit retirada está cerrada pero no satisface a quien depende de ella, y cada lector pregunta por lo que significa (`isClosed`, `satisfiesDependency`, `isDelivered`), no por el literal. Pasa por un auditor independiente toda unit de código y toda unit de riesgo `high` o mayor (`requiresAudit`); las demás llegan a `DONE` con su entrega. Desde cada estado abierto hay un rol que puede continuar, y siguiendo sólo a `next` toda combinación llega a `DONE` o a una pregunta del propietario.
 - **Reserva:** el write-set de una unit es una reserva, no una jaula. La reserva es el write-set más sus extensiones, y está viva mientras la unit no está en `DONE` y tiene un claim de escritura vivo o ya entregó. Lo que cambió una unit es lo que su reserva cubre y difiere de la base de su candidato, commiteado o no: con reservas disjuntas el dueño de cada ruta se sabe sin medirlo.
 - **Lote:** el lote es de la initiative en foco y de su fase abierta. Entran sus units `READY` sin claim con las dependencias cumplidas (en `DONE` o, dentro de su bloque, entregadas), sin pregunta pendiente y cuyo write-set no pisa una reserva viva ni la de otra unit ya elegida; la elección es voraz en orden del árbol. Lo que espera lleva su motivo (`depends_on`, `human-gate`, `reservation`, `block-single`, `write-outside-project`).
-- **Carril:** `execution.isolation` es la única fuente, `host` por defecto. `nilo isolation docker --apply` es la decisión del propietario de aislar, y sólo entonces se configura y aprovisiona el runner.
+- **Carril:** el host, el único desde 13.0.0. `authorizeOperation` exige el claim de la unit y una operación contenida; no hay runner que configurar.
 - **Ayuda y parser:** la sintaxis de un comando es su línea de uso más las líneas de continuación que sólo traen flags. `checkCliCommand`, y con él cada comando que emite `next`, se valida contra eso. Un flag que el parser acepta sin estar en ningún uso figura, con su motivo, en la lista de la prueba. Un comando retirado responde con la versión que lo retiró y su reemplazo.
-- **Evidencia perdida:** lo fijado antes de 5.20.1 no tiene copia. Si su contenido ya no existe, el auditor independiente de la unit lo atesta con su motivo (`finding:attest-evidence`), y la verificación lo da como aviso que lo nombra, no como verificado. Una copia alterada no es una pérdida y no se atesta (#66).
+- **Evidencia perdida:** lo fijado antes de 5.20.1 no tiene copia. Si su contenido ya no existe, se restaura con el que se fijó: desde 13.0.0 una pérdida no se atesta. Una atestación registrada hasta 12.x se sigue leyendo como aviso que nombra al auditor, no como verificado (#66).
 - **Evidencia de un finding:** lo que prueba es el contenido fijado, no la ruta. Al fijarlo se guarda una copia en `.Nilo/runtime/finding-evidence/<sha256>`, y la verificación lo recupera del candidato (el objeto de git o la instantánea), de su ruta o de esa copia. Una ruta cambiada con la copia intacta es un aviso; una copia alterada es un error.
 - **Control de versiones:** lo declara `scm.provider` (12.1.0, #87) y el flujo no llama a git: pide al proveedor del proyecto (`scmFor`) el candidato, lo cambiado desde una base, la historia, el contenido en una revisión y el acto de congelar.
   - **`git`:** un proyecto es la raíz de su repositorio. Las rutas de `status` y `diff` son relativas a la raíz del repositorio y cubren el repositorio entero, así que un `.Nilo` dentro de otro repositorio falla con `NILO_REPOSITORY_ROOT_REQUIRED`, que nombra la raíz real y las salidas. Un worktree vinculado es la raíz de su propio árbol. Sin repositorio, lo que mide, compara o congela falla con `SCM-REPOSITORY-MISSING` en vez de medir nada en silencio.
@@ -107,13 +105,13 @@ Una unit que declara una integración externa enlaza contratos inmutables bajo `
 
 En modo ecosystem un servicio no construye en el repo de otro: se lo pide (10.1.0), y desde 11.0.0 es la única vía. Antes, lo único representable era una unit de A con rutas de B en su `write_set`, y entonces decidía A lo que se hacía en B, fuera de los claims, el diario y las auditorías de B.
 
-- **Servicios.** `#knowledge/ecosystem` enumera los proyectos con `.Nilo/config.json` bajo `ecosystem_root`, una sola vez para `storage`, la reconciliación de conocimiento y las peticiones. El id de un servicio es su `project.name` en minúsculas con la forma de `LOWER_ID`; dos iguales son `ECOSYSTEM-SERVICE-DUPLICATE`. Admite peticiones con Nilo 10.1.0 o posterior.
+- **Servicios.** `#knowledge/ecosystem` enumera los proyectos con `.Nilo/config.json` bajo `ecosystem_root`, una sola vez para las peticiones y las sesiones del ecosistema. El id de un servicio es su `project.name` en minúsculas con la forma de `LOWER_ID`; dos iguales son `ECOSYSTEM-SERVICE-DUPLICATE`. Admite peticiones con Nilo 10.1.0 o posterior.
 - **El buzón.** Una petición vive en el servicio que la atiende, `.Nilo/requests/inbox/REQ-….json`, y ésa es la única fuente de verdad de su estado. El emisor guarda sólo la referencia (`outbox/`) y lee el estado del destino. La procedencia (servicio, unit que la espera, sesión, agente con claim vivo) la pone Nilo, no el fichero, y el texto se normaliza como dato no confiable. Como el almacén de trabajo, el buzón tiene diario y sólo cambia con `request:*`: lo editado a mano es `REQUEST-STORE-OUT-OF-BAND` y el gate de escritura niega `.Nilo/requests/`.
 - **Ciclo de vida.** `SENT` → `ACCEPTED` (el destino liga units que creó su planner) → `COMPLETED` (con esas units en `DONE` y evidencia que existe en su repo), o `REJECTED` por el destino, o `CANCELLED` por el emisor mientras no esté completada. Quién actúa lo dice dónde corre el comando.
 - **Esperas.** `depends_on` admite `request:SERVICIO/REQ-…` (schema de unit 1.5.0). `dependencyResolver` la lee en el buzón del destino: `COMPLETED` la satisface; `REJECTED` y `CANCELLED` no la satisfarán nunca y son `REQUEST-REJECTED` en `next`, con el paso del planner. `request-graph` recorre las esperas entre servicios —una unit espera sus dependencias y las peticiones que envió; una petición abierta, las units que la atienden— y rechaza la que cerraría un ciclo (`REQUEST-WAIT-CYCLE`). `requests.max_hops` acota cuántas peticiones encadena una petición.
 - **Despertar.** El modo de permisos de una sesión sólo llega a un hook, así que lo hace el hook PostToolUse(Bash) que sigue a `request:send`, `complete`, `reject` o `cancel`: abre el orchestrator de la otra parte con `claude --bg` en su raíz y ese modo, nunca uno más alto. No despierta con la autonomía apagada, una sesión viva o el propietario presente, ni para una respuesta que nadie espera. Una sesión despierta por servicio y `requests.max_awake` por ecosistema, en la cadena `<autoridad>/.Nilo/requests/wakes.jsonl`. La sesión despertada se llama `nilo-<servicio>-peticiones` (por su servicio y su papel, porque absorbe las peticiones siguientes) y su primer mensaje nombra emisor, destino y `request:show`. Recibe la petición con ese mensaje, por el id que lleva, dentro de `<datos-no-confiables>` (12.2.0): hasta 12.1.0 la recibía en SessionStart buscando la entrada del despertar, que se escribe después de lanzar. SessionStart la reconoce por `session_title`, el nombre con que se lanzó, y no la trata como el propietario que vuelve (no toma sus mensajes retenidos ni detiene el relevo). Su primer prompt no cuenta como presencia del propietario y `next` le da el paso de la petición antes de abrir una unit nueva. `nilo agents:sessions` lista las sesiones que Nilo abrió en todo el ecosistema con su servicio, ruta, peticiones y si siguen vivas.
 
-- **Una unit sólo escribe en su repo (11.0.0).** `#core/project-boundary` es el único dueño de «esta ruta es de este proyecto»: fuera queda lo que sale de la raíz (relativo con `..` o absoluto) y lo que cae en un repo anidado bajo ella —el primer directorio con `.git` o `.Nilo/config.json` entre la ruta y la raíz—, porque los proyectos se anidan (#86). `work:add`, `work:update` y `flash:brief` rechazan escribir fuera (`WRITE-OUTSIDE-PROJECT`, con el servicio dueño y el remedio `request:send`); el write-gate lo deniega antes de toda regla de reservas y nunca lo suma a una reserva; el runner no monta un hermano con escritura (`DOCKER-EXTRA-MOUNT-WRITE-OUTSIDE-PROJECT`), y el Quality Plan mide sólo el diff del proyecto (`--diff-project` se retiró). Leer el ecosistema sigue permitido: `read_set` y mounts `read-only`. Una unit 10.x que escribe fuera se lee, pero no se reclama ni se lanza: `next` la lleva al planner (`UNIT-WRITES-OUTSIDE-PROJECT`), y `upgrade` la lista y deja los mounts del runner en sólo lectura.
+- **Una unit sólo escribe en su repo (11.0.0).** `#core/project-boundary` es el único dueño de «esta ruta es de este proyecto»: fuera queda lo que sale de la raíz (relativo con `..` o absoluto) y lo que cae en un repo anidado bajo ella —el primer directorio con `.git` o `.Nilo/config.json` entre la ruta y la raíz—, porque los proyectos se anidan (#86). `work:add`, `work:update` y `flash:brief` rechazan escribir fuera (`WRITE-OUTSIDE-PROJECT`, con el servicio dueño y el remedio `request:send`); el write-gate lo deniega antes de toda regla de reservas y nunca lo suma a una reserva; la auditoría juzga sólo el diff del proyecto (`--diff-project` se retiró). Leer el ecosistema sigue permitido con el `read_set`. Una unit de antes que escribe fuera se lee, pero no se reclama ni se lanza: `next` la lleva al planner (`UNIT-WRITES-OUTSIDE-PROJECT`), y `upgrade` la lista.
 - **Esperar sin que nadie avise (12.0.0).** Despertar sólo abre una sesión que no existe; una viva quedaba `ABSORBED` y sólo veía la respuesta en un `next` que una sesión parada no pide. `nilo request:wait` bloquea como la salida de un comando hasta que hay algo para el servicio —una petición recibida sin atender, o una enviada resuelta que espera una unit sin empezar, con el mismo `dependencyResolver` de `next`— o vence su plazo (`READY` o `TIMEOUT`, siempre código 0). Mira el estado, no los cambios, y sondea el buzón cada 3 s (`fs.watch` no es fiable en OneDrive ni en Windows). El paso «Esperar» de `next` es esa espera y `next.requests.wait` dice cómo armarla: en Claude Code en segundo plano, que avisa al volver y deja el turno sin empujar; en Codex en primer plano con el plazo de su terminal, y se rearma.
 - **Sobre qué proyecto trabaja un comando (12.2.0).** La instalación que contiene `--project` (por defecto el cwd): el primer directorio, hacia arriba, con `.Nilo/config.json` (`containingProject`); un `.git` sin Nilo corta la búsqueda. El CLI la resuelve una vez antes de despachar, salvo en los comandos que instalan, y fuera de toda instalación un comando que trata del proyecto falla con `NILO-NOT-INSTALLED` sin escribir nada. Los hooks trabajan sobre la instalación de la sesión, la del propio hook, no sobre el cwd que Claude Code les manda, que sigue a cada `cd`. Así no aparecen `.Nilo/` en subcarpetas; los que dejaron versiones anteriores los retira `upgrade` si sólo tienen `runtime/`.
 - **Proyectos del ecosistema.** Un proyecto no es una hoja: la lista incluye la raíz del ecosistema si es un proyecto y los servicios anidados dentro de otro (#86).
@@ -181,8 +179,7 @@ código), y `human-gate:add` rechaza la pregunta técnica
 (`HUMAN-GATE-PLAIN-LANGUAGE`); las ya escritas se siguen leyendo. Además dice qué
 units afecta y hasta qué paso hace falta (`needed_before: work|certify|close`:
 el trabajo, la auditoría o el cierre). Sólo el planner las escribe, al planificar
-o al decidir una escalación, y Nilo añade las de lo que él no puede hacer solo,
-como instalar Docker con privilegios. Otro rol que intenta escribir una recibe
+o al decidir una escalación. Otro rol que intenta escribir una recibe
 `HUMAN-GATE-PLANNER-ONLY` con su vía de escalación.
 
 Quien trabaja una unit no pregunta al propietario: escala al planner por la vía
@@ -474,14 +471,12 @@ Lo que ya se commiteó con la cuenta equivocada lo encuentra `nilo git:identity:
 
 Los comandos de una unit —su aceptación, `code:run:try` y las validaciones del proyecto— corren por el carril de la unit, sin propuesta, aprobación ni firma. Hasta 8.1.0 cada ejecución pasaba por una proposal aprobada y la certificación exigía el runner Docker con un recibo firmado; esa maquinaria no decía si el código estaba bien, y la configuración que exigía era la que un agente terminaba tocando para que una prueba pasara. 9.0.0 la retira entera: `execution:plan|approve|rebind|run`, los grants del broker, las clases `sensitive` y `release`, `audit:create|verify`, `close` y `close:prepare`, `candidate:isolate|list|release` y `quality:approve|waive`.
 
-El carril lo decide `execution.isolation`:
-
-- **`host`, por defecto.** La operación corre en el host contenida en entorno, con los permisos y la red del agente, y queda registrada como `unit-local-host` sin verificar el aislamiento.
-- **`docker`, la decisión del propietario** (`nilo isolation docker --apply`). Nilo aprovisiona el runner sin preguntar: `nilo tools:ensure runner --apply` instala Docker si falta, lo arranca, construye una imagen desde la toolchain del proyecto (Node de `.nvmrc`, `engines` o el host; el gestor de `packageManager`; Python si lo hay), la etiqueta con la huella de esa toolchain y la registra. Lo que el sistema reserva a una persona —la ventana de administrador, `sudo`, un reinicio— queda `PENDING` y entra como autorización en el Human-Gate. `nilo quality:runner:configure --image REFERENCIA --apply` registra una imagen propia: fija la referencia inmutable, verifica las capacidades de aislamiento antes de escribir y restablece usuario no privilegiado, rootfs y workspace de sólo lectura, `no-new-privileges` y `cap-drop ALL`. Un monorepo registra imágenes por directorio con `--path RUTA`. Una unit cuya prueba necesita el host (p. ej. Docker real) lo declara en su contrato (`code_unit.acceptance.runner: host`). Sin un runner que funcione, la ejecución falla con `ISOLATION-RUNNER-UNAVAILABLE`, que nombra lo que falta y las dos salidas; un runner presente que no aísla se rechaza en cualquier modo.
-
-Con `host`, `quality:runner:configure`, `tools:ensure` y `--execution-runner docker` se rechazan (`ISOLATION-HOST`): un agente no reconfigura el runner para que una prueba pase. `nilo isolation host --apply` vuelve al host conservando la configuración del runner para volver a ella.
-
-El runner Docker monta `/workspace` de sólo lectura y sólo puede exponer un repositorio hermano declarado como `extra_mounts`. Cada ruta del contenedor tiene una clase (`workspace`, `ephemeral`, `excluded`, `external`, `tmp`, `scratch`), y `mountArgs` es la única traducción a `--mount`/`--tmpfs`. Un hermano se monta en su misma ruta del host (en Windows, su forma posix `/c/...`). Los doctores reportan mount ausente o modo insuficiente antes de ejecutar; los déficits de mounts sólo existen con un contenedor, así que con `host` no se piden. Una auditoría que falla por uno de ellos queda BLOCKED como infraestructura y no gasta ronda.
+Desde 13.0.0 el carril es uno: el host. La operación corre contenida en entorno (sin el heredado) y con red `deny`
+o `loopback` declarada, con los permisos del agente, y queda registrada como `unit-local-host` sin verificar el
+aislamiento. 13.0.0 retiró el runner Docker (`isolation`, `tools:ensure|status`, `quality:runner:configure`,
+`execution:doctor`, los mounts y el aprovisionamiento): sólo corría con `isolation: docker`, y el propietario
+eligió el host. Un `execution.isolation: docker` o un `code_unit.acceptance.runner: host` de antes se leen y no
+cambian nada.
 
 La seguridad no promete controlar lo que el entorno no puede imponer. Los logs se acotan y redactan; las credenciales no se copian a registros ni a feedback. Un hallazgo de seguridad pasa por autorización, evidencia y revisión, no por una ejecución implícita.
 
@@ -491,12 +486,10 @@ Una urgencia del propietario —un desarrollo, una corrección o un parche de ú
 
 ## Instalación, migración y recuperación
 
-Hay tres límites operativos que no se mezclan. `npm install -g` instala el CLI
-desde un tarball; no ejecuta un asistente de Nilo. `nilo setup` se ejecuta
-después y es el flujo interactivo: pide alcance local o global, presenta cada
-acción y exige elegir aplicar, saltar o salir. El plan no convierte acciones
-externas en permisos implícitos; si una acción no puede ejecutarse bajo sus
-límites, queda omitida o requiere la vía gobernada correspondiente.
+Hay dos límites operativos que no se mezclan. `npm install -g` instala el CLI desde un tarball; no ejecuta un
+asistente de Nilo. `init` monta Nilo en un proyecto y, al terminar, dice lo que falta del entorno (Node 20, git
+salvo con `--scm none`, GitHub CLI), para qué lo usa Nilo y cómo tenerlo; no instala herramientas (`setup` se
+fundió en `init` en 13.0.0).
 
 `init` monta Nilo en un proyecto: construye un plan y crea archivos faltantes;
 `--dry-run` no escribe. No es un wizard ni una migración. Con git, `--project` tiene
@@ -509,23 +502,19 @@ snapshot estable y respalda cada target antes de aplicar. Si falla, restaura el
 backup comprobado. `rollback` acepta sólo backups dentro del proyecto y
 autoridades permitidas; no es un restaurador genérico de archivos.
 
-El `upgrade` a 9.0.0 (`src/install/release-9-migration.mjs`) lleva un proyecto 8.x
-al modelo nuevo sin borrar evidencia:
+Desde 13.0.0, `upgrade` sólo sube un proyecto en 11.0.0 o posterior: lee la versión del manifest y rechaza uno
+anterior sin escribir nada (`UPGRADE-FROM-TOO-OLD`), nombrando el paso intermedio, subirlo con 12.x. Las
+conversiones de 2.2.0, 8.x, 9.x y 10.x salieron con él.
 
-- aplana las sesiones del árbol conservando los números y el orden de fases,
-  bloques y units, y mapea la fase `analisis` a `planeacion`;
-- una unit que esperaba el cierre retirado (`AWAITING_ORCHESTRATOR`) va donde la
-  dejaría 9.0.0 con la misma regla de `DONE`: a `DONE`; a `AWAITING_AUDIT` con su
-  run de vuelta en auditoría si le falta un hallazgo resuelto o el auditor; o al
-  planner;
-- el runner pasa a `host` salvo que el proyecto ya declare `isolation`, y la
-  imagen configurada se conserva para `isolation: docker`;
-- las units del architect pasan al planner, y su prompt y el perfil de subagente
-  que Nilo generó se retiran;
-- las propuestas, aprobaciones, recibos de auditoría y de cierre, exenciones,
-  leases de servicios de prueba, guías retiradas y la initiative
-  `revisiones-flash` se copian byte a byte a `.Nilo/runtime/legacy-9/` y salen de
-  su sitio; el preview nombra lo que vacía.
+El `upgrade` a 13.0.0 (`src/install/release-13-migration.mjs`) archiva lo retirado sin borrarlo:
+
+- el estado del storage, los conectores, el registro de skills, la telemetría, el uso, el contexto compilado y
+  el catálogo de knowledge, con el `config.json` de antes, se copian byte a byte a `.Nilo/runtime/legacy-13/`
+  (también en la autoridad de un ecosistema) y salen de su sitio; el preview los nombra;
+- los schemas y las guías que el producto instalaba para ellos se retiran;
+- el config pasa a 3.0.0: la política fija del paquete (`CANONICAL_CONFIG`, la misma que escribe `init`) y lo
+  que es del proyecto; un proyecto en Docker vuelve al host y el informe lo dice, y una validación pierde su
+  coste, sus dependencias y su cobertura, que el informe nombra.
 
 El `upgrade` a 12.1.0 (`src/install/release-12-1-migration.mjs`) pasa a `none` un
 proyecto con `scm.provider: git` cuya raíz no está en ningún repositorio, con su
@@ -541,10 +530,10 @@ Un error sale como `ERROR: ...` en stderr, como siempre. Con `--json-errors` o `
 
 ## Observabilidad y feedback
 
-Métricas y uso registran datos acotados por proveedor; storage y logs mantienen clasificación y límites. `harness:feedback` redacta un informe con versiones del launcher y proyecto, salida redactada y una posible unit, y abre el issue en el tracker del producto en el mismo paso, con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. No guarda nada en el proyecto: el issue es el único canal y el único registro. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
+`nilo metrics` da lo que sólo Nilo sabe de su flujo: métricas por rol de la historia de cada unit, el enrutamiento y la recuperación, y lo que midieron los subagentes; el uso y el coste los da el proveedor. `harness:feedback` redacta un informe con versiones del launcher y proyecto, salida redactada y una posible unit, y abre el issue en el tracker del producto en el mismo paso, con el `owner/repo` extraído del `origin` GitHub del consumidor; rechaza orígenes con credenciales, destinos arbitrarios y `gh` sin autenticación. No guarda nada en el proyecto: el issue es el único canal y el único registro. El contenido sigue siendo no confiable. Consulta el [triage de feedback](feedback-triage.md) antes de convertirlo en trabajo.
 
 ## Garantías y no garantías
 
-Nilo garantiza contratos y verificaciones sólo cuando se cumplen sus precondiciones: rutas dentro de raíz autorizada, reservas disjuntas entre units vivas, un auditor que no entregó lo que juzga, y evidencia no alterada. La trazabilidad de una unit es su commit, el registro de la auditoría de su bloque y sus hallazgos. No garantiza que un comando corra aislado con `isolation: host`, que un token sea seguro después de exponerse, ni que una copia local modificada sea auténtica.
+Nilo garantiza contratos y verificaciones sólo cuando se cumplen sus precondiciones: rutas dentro de raíz autorizada, reservas disjuntas entre units vivas, un auditor que no entregó lo que juzga, y evidencia no alterada. La trazabilidad de una unit es su commit, el registro de la auditoría de su bloque y sus hallazgos. No garantiza que un comando corra aislado en el host, que un token sea seguro después de exponerse, ni que una copia local modificada sea auténtica.
 
 La operación correcta consiste en declarar esos límites, detenerse cuando no se pueden verificar y conservar evidencia para una decisión humana posterior.
