@@ -186,11 +186,11 @@ test("L1: una unit entregada conserva su reserva sin claim, y ni el gate ni un c
     /RESERVATION-CONFLICT: el write-set de UNIT-DOCS pisa la reserva viva de UNIT-HERMANA/);
 });
 
-test("L1: el hook liga el claim sólo cuando un subagente acaba de correr nilo claim, y no lo reata a otro", async (t) => {
+test("L1: el hook liga el claim sólo cuando un subagente acaba de correr nilo claim (o claim:planning, S2), y no lo reata a otro", async (t) => {
   const { root, claims } = await enParalelo(t, "ligue");
   const sinLigar = { bound: [] };
   assert.deepEqual(await ligar(root, claims[UNIT], "ag-unit", "git status"), sinLigar);
-  assert.deepEqual(await ligar(root, claims[UNIT], "ag-unit", "nilo claim:planning --planning-context X --owner p"), sinLigar);
+  assert.deepEqual(await ligar(root, claims[UNIT], "ag-unit", "nilo claims --project ."), sinLigar, "otro comando que empieza por claim no liga");
   assert.deepEqual(await claimHook({ project: root, input: { hook_event_name: "PostToolUse", cwd: root,
     tool_input: { command: `nilo claim --id ${UNIT} --owner dev-unit --role developer` },
     tool_response: { stdout: JSON.stringify({ claim_id: claims[UNIT].claim_id }) } } }), sinLigar, "sin agent_id es el orchestrator");

@@ -249,7 +249,8 @@ test("en un proyecto vacío, next da la secuencia real hasta la primera unit y e
     ejecutados.push(args[0]);
     await cli([...args, "--project", root]);
   }
-  assert.deepEqual(ejecutados, ["claim:planning", "delegation:add", "work:add"]);
+  // El planner delegado reclama su contexto él mismo (S2, 14.0.0).
+  assert.deepEqual(ejecutados, ["delegation:add", "claim:planning", "work:add"]);
   assert.equal((await getWorkItem(root, "iniciativa-n1/U-000")).item.status, "READY");
 });
 
@@ -281,7 +282,7 @@ test("con sólo una sesión ligada a una unit, next delega la planificación des
     ejecutados.push(args[0]);
     await cli([...args, "--project", root]);
   }
-  assert.deepEqual(ejecutados, ["claim:planning", "delegation:add", "work:add"]);
+  assert.deepEqual(ejecutados, ["delegation:add", "claim:planning", "work:add"]);
   assert.equal((await getWorkItem(root, "iniciativa-n1/U-000")).item.status, "READY");
 });
 

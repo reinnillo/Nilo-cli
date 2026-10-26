@@ -14,6 +14,7 @@ import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { uiPathsCommand } from "#work/ui-paths";
+import { credentialsHook } from "#agents/credentials";
 import { absenceReport, relayHook, relayStatus, stopRelay } from "#agents/relay";
 import { listSessions } from "#agents/sessions";
 import { configureAutonomy } from "#agents/relay-state";
@@ -338,6 +339,10 @@ Uso:
   nilo request:verify [--project PATH]
     El buzón (.Nilo/requests) es lo que escribieron sus comandos según su diario; lo cambiado por fuera es
     REQUEST-STORE-OUT-OF-BAND, con el remedio de cada fichero.
+  nilo credentials:hook [--project PATH]
+    Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id, --delegation-id y
+    --planning-context de un comando de Nilo desde el claim vivo del agent_id que llama (y el --session-id de
+    delegation:add en la sesión principal). Sólo flags ausentes, nunca un comando que no es de Nilo.
   nilo session:hook [--host claude|codex] [--project PATH]
     Uso interno del hook de SessionStart: abre la sesión del orchestrator con el session_id de la entrada
     (idempotente al reanudar, tras /clear o al compactar) y le dice su --session-id.
@@ -819,6 +824,11 @@ function usageContinuation(line) {
  * primera línea, y un flag documentado en la segunda no contaba ni como
  * obligatorio ni como conocido (5.18.0, L1).
  */
+/** Los flags que documenta el uso de un comando: los únicos que el hook de credenciales completa. */
+export function acceptedFlags(name) {
+  return [...new Set(usageEntries().filter((entry) => entry.name === name).flatMap(({ syntax }) => [...syntax.matchAll(/--[a-z0-9-]+/g)].map((match) => match[0])))];
+}
+
 export function usageEntries() {
   const entries = [];
   let current = null;
@@ -1079,6 +1089,12 @@ export async function runCli(args) {
   // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
   if (command === "mcp") { await serveMcp({ project: options.project }); return; }
   // La respuesta es la del hook de Claude Code: JSON en una línea, sin el modo agente.
+  if (command === "credentials:hook") {
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    process.stdout.write(JSON.stringify(await credentialsHook({ project: options.project, input: JSON.parse(raw || "{}"), accepts: acceptedFlags })));
+    return;
+  }
   if (command === "session:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;

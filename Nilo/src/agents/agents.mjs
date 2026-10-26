@@ -366,9 +366,10 @@ function delegationBlocked(session) {
 function subagentLaunchPrompt({ role, id, planningContext, block = null, briefCommand, objective, agentId, delegationId }) {
   const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${id ?? (block ? `del bloque ${block.ref}` : `del planning-context ${planningContext}`)}.`;
   const register = `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
+  // El planner también reclama su contexto él mismo (S2, 14.0.0): así queda ligado y el hook completa sus credenciales.
   const claim = block
     ? ` Antes de nada reclama el bloque tú: \`nilo claim --block ${block.ref} --owner ${agentId} --role ${role}\`. ${register}`
-    : id === undefined ? ""
+    : id === undefined ? ` Antes de nada reclama el contexto tú: \`nilo claim:planning --planning-context ${planningContext} --owner ${agentId}\`. ${register}`
       : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}\`. ${register}`;
   const context = block
     ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`

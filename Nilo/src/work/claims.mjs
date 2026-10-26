@@ -439,8 +439,12 @@ export async function bindClaim({ project = ".", claimId, agentId }) {
   });
 }
 
-/** `nilo claim` en una línea de Bash: el binario, la ruta a `nilo.mjs` o el comando del paquete, seguido de `claim`. */
-const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?:\s|$)/;
+/**
+ * `nilo claim` o `nilo claim:planning` en una línea de Bash: el binario, la ruta a
+ * `nilo.mjs` o el comando del paquete. El de planificación también se liga
+ * (S2, 14.0.0): así el arnés sabe quién es el planner y completa sus credenciales.
+ */
+const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?::planning)?(?:\s|$)/;
 
 /**
  * El hook PostToolUse de Bash (L1, 9.0.0): cuando un subagente acaba de tomar un

@@ -31,7 +31,7 @@ import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#a
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook|session-hook)|codex-(?:relay|session)-hook|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook)|codex-(?:relay|session)-hook|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -58,6 +58,8 @@ const HOOKS = Object.freeze([
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
   // Límite de contexto (C1, 12.0.0): al 30 % la sesión principal no ejecuta más herramientas.
   { event: "PreToolUse", handler: "gate", providers: BOTH },
+  // Credenciales resueltas (S2, 14.0.0): completa las de un comando de Nilo desde el claim del agent_id.
+  { event: "PreToolUse", handler: "credentials", matcher: "Bash", providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
   { event: "PreToolUse", handler: "git", matcher: "Bash", providers: CLAUDE },
   // Índice del proyecto (K5): tras cada edición, sólo el fichero tocado.
@@ -113,6 +115,8 @@ const HANDLERS = Object.freeze({
   // necesita más margen que un reanclaje.
   relay: { file: "claude-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", timeout: 120 },
   codexRelay: { file: "codex-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", args: ["--host", "codex"], timeout: 120 },
+  // Corre en cada Bash: el filtro (`match`) evita arrancar la CLI si el comando no es de Nilo.
+  credentials: { file: "claude-credential-hook.mjs", template: "claude-cli-hook.mjs", command: "credentials:hook", match: "(^|\\s)nilo\\s", timeout: 15 },
   session: { file: "claude-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "claude"], timeout: 30 },
   codexSession: { file: "codex-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "codex"], timeout: 30 },
   subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30 },
@@ -351,7 +355,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(paths.hooks, definition.file),
-      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? []))
+      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "")
         .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)).replaceAll("{{NILO_GATE}}", gateModule()) };
   }
 

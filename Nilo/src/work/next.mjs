@@ -527,27 +527,33 @@ function unitStep(item, roles, run, claim, context = {}) {
 async function plannerRoute(root, claims, { context: wanted = null } = {}) {
   const planning = claims.find((claim) => claim.work_item_id === null && claim.role === "planner"
     && (wanted === null || claim.planning_context === wanted));
-  const context = wanted ?? planning?.planning_context ?? "INITIATIVE";
-  const planner = planning?.owner ?? "PLANNER";
+  // La delegación va antes que el claim (S2, 14.0.0): el planner delegado es quien reclama el contexto,
+  // así que sin claim el contexto es el de la delegación abierta.
+  const planners = (await listDelegations(root).catch(() => [])).filter((entry) => entry.status === "DISPATCHED"
+    && entry.to_role === "planner" && entry.planning_context && (wanted === null || entry.planning_context === wanted))
+    .sort((left, right) => Date.parse(left.dispatched_at ?? 0) - Date.parse(right.dispatched_at ?? 0));
+  const context = wanted ?? planning?.planning_context ?? planners.at(-1)?.planning_context ?? "INITIATIVE";
   // Cualquier sesión de orchestrator delega planificación, también una ligada a una unit (#67).
   const sessions = (await listAgentSessions(root).catch(() => [])).filter((session) => session.default_role === "orchestrator");
   const session = sessions.find((entry) => entry.planning_context === context) ?? sessions.find((entry) => !entry.work_item_id)
     ?? sessions[0] ?? null;
-  const delegation = planning ? (await listDelegations(root).catch(() => [])).find((entry) => entry.status === "DISPATCHED"
-    && entry.to_role === "planner" && entry.planning_context === context && entry.agent_id === planner) : null;
+  const delegation = planners.filter((entry) => entry.planning_context === context && (!planning || entry.agent_id === planning.owner)).at(-1) ?? null;
+  const planner = planning?.owner ?? delegation?.agent_id ?? "PLANNER";
   const prerequisites = [];
   if (!session && !delegation) {
     prerequisites.push({ do: "Abrir la sesión del orchestrator",
       command: "nilo agents:integration --apply", why: "la sesión del orchestrator la abre el hook de SessionStart de la integración: instálala y abre una sesión nueva" });
   }
-  if (!planning) {
-    prerequisites.push({ do: "Reclamar el contexto de planificación para el planner",
-      command: `nilo claim:planning --planning-context ${context} --owner ${planner}` });
-  }
   if (!delegation) {
     prerequisites.push({ do: "Delegar la planificación al planner",
       command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --planning-context ${context} --role planner `
         + `--agent-id ${planner} --mode sequential --objective TEXT` });
+  }
+  // El contexto lo reclama el planner con su agent_id (S2, 14.0.0): queda ligado y el hook completa sus credenciales.
+  if (!planning) {
+    prerequisites.push({ do: "El planner reclama el contexto de planificación",
+      command: `nilo claim:planning --planning-context ${context} --owner ${planner}`,
+      actor: { role: "planner", agent_id: planner } });
   }
   const identity = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
     + `--planning-context ${context}`;
