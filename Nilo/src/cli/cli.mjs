@@ -16,8 +16,7 @@ import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { uiPathsCommand } from "#work/ui-paths";
 import { configureDeploy, runDeploy } from "#execution/deploy";
 import { credentialsHook } from "#agents/caller-identity";
-import { absenceReport, relayHook, relayStatus, stopRelay } from "#agents/relay";
-import { listSessions } from "#agents/sessions";
+import { absenceReport, autonomyHook } from "#agents/relay";
 import { configureAutonomy } from "#agents/relay-state";
 import { recordSubagentMetrics, summarizeSubagentMetrics } from "#runtime/subagent-metrics";
 import { trackSubagent } from "#runtime/live-subagents";
@@ -85,36 +84,27 @@ Uso:
     reinyectan el estado de next al abrir sesion (incluido tras /clear), en cada turno y antes de compactar; un
     gate que consulta el write_set al editar (deja escribir dentro y deniega fuera con el comando que lo resuelve;
     nunca pregunta); el indice tras
-    cada edicion; el relevo autonomo de la sesion; la statusline que mide el contexto real; el servidor MCP de
+    cada edicion; la autonomia de la sesion (sigue sin el propietario mientras el trabajo avance); la statusline que mide
+    el contexto real; el servidor MCP de
     solo lectura (nilo mcp) en .mcp.json, pre-aprobado; los comandos de Nilo autorizados con una sola regla,
     Bash(nilo:*); y el env de los agentes. Todo va a
     .claude/settings.local.json, que lleva rutas de esta maquina y no se comparte; de .claude/settings.json se
     quitan las entradas de Nilo y se conserva lo ajeno. Una statusline previa se guarda y --remove la restaura.
-    Para Codex escribe .codex/hooks.json (relevo; va al .gitignore) y, en
+    Para Codex escribe .codex/hooks.json (autonomia y apertura de sesion; va al .gitignore) y, en
     .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
     NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
     una vez en /hooks.
   nilo agents:hooks:sync [--project PATH] [--apply]
     Alias de agents:integration.
-  nilo relay:status [--project PATH]
-    Relevo autonomo de la sesion: la cadena de relevos, el relevo vivo, su estado segun su proveedor y el ultimo
-    fallo.
-
-  nilo relay:stop [--project PATH]
-    Detiene el relevo vivo (claude stop) y cierra la cadena.
-  nilo relay:report [--project PATH]
-    Parte de ausencia: relevos, units que cambiaron, commits, preguntas del Human-Gate sin responder y paso actual
-    desde la ultima vez que el propietario escribio. Sale del estado de Nilo y de git, no de la conversacion.
+  nilo report [--project PATH]
+    Parte de ausencia: units que cambiaron, commits, preguntas del Human-Gate sin responder y paso actual desde la
+    ultima vez que el propietario escribio. Sale del estado de Nilo y de git, no de la conversacion.
   nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
     Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario
     cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.
-  nilo agents:sessions [--all] [--project PATH]
-    Las sesiones que Nilo abrio en el proyecto o, en un ecosistema, en todos sus servicios: servicio, ruta,
-    papel (peticiones o relevo), nombre (nilo-<servicio>-<papel>), id corto, peticiones que atiende, si sigue
-    viva y como retomarla. Sin --all, solo las que nadie cerro. De solo lectura.
-  nilo relay:hook [--host claude|codex] [--project PATH]
-    Uso interno del hook de relevo: lee la entrada del hook por stdin y escribe su respuesta. --host dice que
-    proveedor ejecuta la sesion (claude por defecto); el hook de Codex pasa --host codex.
+  nilo autonomy:hook [--project PATH]
+    Uso interno del hook de autonomia (Claude Code y Codex): lee la entrada del hook por stdin y escribe su respuesta.
+    En UserPromptSubmit registra la presencia del propietario; en Stop hace seguir a la sesion con el paso de next.
   nilo mcp [--project PATH]
     Servidor MCP por stdio, sin red: herramientas next, brief, guide, find, outline, related y where con
     esquemas tipados. No expone mutaciones, ejecucion ni aprobaciones; el proyecto se fija al arrancar.
@@ -500,7 +490,7 @@ Reglas de instalacion:
 
 /** Flags sin valor: parseArgs las fija a true y checkCliCommand no les busca valor. */
 const BOOLEAN_FLAGS = Object.freeze({
-  "--dry-run": "dryRun", "--all": "all", "--apply": "apply", "--handoff": "handoff",
+  "--dry-run": "dryRun", "--apply": "apply", "--handoff": "handoff",
   // `--renew-claim` no hace nada desde 8.0.0 (esperar al propietario ya no
   // retiene claims), pero el hook de contexto que instaló 7.x lo pasa en cada
   // turno hasta que `upgrade` lo resincroniza: rechazarlo dejaría al agente sin
@@ -602,7 +592,7 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   "--diff-project": "una unit sólo escribe en su repo, así que no hay candidato que medir en otro: la auditoría juzga el diff del proyecto, "
     + "y lo que se construye en otro servicio se le pide con nilo request:send --to SERVICIO --from FILE (guía ecosystem-requests)",
 }, "12.0.0": {
-  "relay:watch": "al 30 % de contexto el relevo es inmediato, esté o no el propietario: no queda presencia que vigilar (nilo relay:status)",
+  "relay:watch": "no queda presencia que vigilar: desde 15.0.0 no hay relevo, y la sesión sigue con la compactación del proveedor",
 }, "13.0.0": {
   "quality:plan": `no hay plan de calidad aparte: ${PROJECT_VALIDATIONS}`,
   "quality:run": `no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
@@ -647,6 +637,10 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
     "flash:list"].map((command) => [command, "hay un solo flujo: un pedido de una unit lo escribe el orchestrator (nilo work:add --from PATH) y va "
       + "al developer y al auditor sin planner, y lo aprobado se despliega después del juez (nilo deploy:config, nilo deploy); los flashes "
       + "que había los archivó nilo upgrade --apply en .Nilo/runtime/legacy-15"])),
+  ...Object.fromEntries(["relay:status", "relay:stop", "agents:sessions"].map((command) => [command, "no hay relevo: sin límite de contexto la sesión sigue "
+    + "con la compactación del proveedor y next se reinyecta al compactar; la sesión que Nilo despierta para una petición la dice nilo request:show"])),
+  "relay:report": "el parte de ausencia es nilo report",
+  "relay:hook": "el hook de autonomía es nilo autonomy:hook; nilo agents:integration --apply reescribe los hooks",
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -1091,10 +1085,10 @@ export async function runCli(args) {
     process.stdout.write(JSON.stringify(await sessionHook({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") })));
     return;
   }
-  if (command === "relay:hook") {
+  if (command === "autonomy:hook") {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
-    process.stdout.write(JSON.stringify(await relayHook({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") })));
+    process.stdout.write(JSON.stringify(await autonomyHook({ project: options.project, input: JSON.parse(raw || "{}") })));
     return;
   }
   if (command === "write:gate") {
@@ -1134,13 +1128,10 @@ export async function runCli(args) {
     return;
   }
   if (command === "metrics:subagents") { printJson(await summarizeSubagentMetrics({ project: options.project, since: options.since, role: options.role })); return; }
-  if (command === "relay:status") { printJson(await relayStatus({ project: options.project })); return; }
-  if (command === "agents:sessions") { printJson(await listSessions({ project: options.project, all: Boolean(options.all) })); return; }
-  if (command === "relay:stop") { printJson(await stopRelay({ project: options.project })); return; }
   if (command === "scm:use") { printJson(await useScmProvider(options)); return; }
   if (command === "scm:status") { printJson(await scmStatus(options)); return; }
   if (command === "scm:commit") { printJson(await scmCommit(options)); return; }
-  if (command === "relay:report") { printJson(await absenceReport({ project: options.project })); return; }
+  if (command === "report") { printJson(await absenceReport({ project: options.project })); return; }
   if (command === "agents:autonomy") {
     printJson(await configureAutonomy({ project: options.project, enabled: options.on ? true : options.off ? false : undefined,
       presenceMinutes: options.presenceMinutes }));

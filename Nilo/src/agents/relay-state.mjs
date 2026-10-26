@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
@@ -6,26 +6,23 @@ import { safeSessionName } from "#agents/session-context";
 import { serviceId } from "#knowledge/ecosystem";
 
 /**
- * Estado del relevo autónomo: quién está presente, qué sesiones son del
- * propietario y la cadena de relevos. Vive en `.Nilo/runtime/relay` y es de
- * esta máquina: describe sesiones de Claude Code vivas aquí, no el plan.
+ * Estado de la autonomía de la sesión: quién está presente y el progreso con
+ * que Stop decide seguir. Vive en `.Nilo/runtime/relay` (el nombre es de cuando
+ * guardaba también la cadena de relevos, que 15.0.0 retira) y es de esta
+ * máquina: describe sesiones vivas aquí, no el plan.
  *
- * Aquí no se decide nada; las decisiones son de `#agents/relay`, que lee este
- * estado junto con `next`. `next` lee sólo el último fallo, para decir que la
- * sesión no se pudo relevar.
+ * Aquí no se decide nada; las decisiones son de `#agents/relay`.
  */
 
-/** Prefijo del prompt de una sesión de relevo: su primer mensaje no es del propietario. */
-export const RELAY_MARKER = "[nilo-relevo]";
-/** Prefijo del prompt de una sesión despertada para atender una petición (W3, 10.1.0): tampoco lo escribe el propietario. */
+/** Prefijo del prompt de una sesión despertada para atender una petición (W3, 10.1.0): no lo escribe el propietario. */
 export const REQUEST_MARKER = "[nilo-peticion]";
 
-/** Si el prompt lo escribió Nilo al abrir una sesión, no el propietario: los dos marcadores se reconocen aquí. */
-export const isNiloPrompt = (prompt) => [RELAY_MARKER, REQUEST_MARKER].some((marker) => String(prompt ?? "").startsWith(marker));
+/** Si el prompt lo escribió Nilo al despertar una sesión, no el propietario. */
+export const isNiloPrompt = (prompt) => String(prompt ?? "").startsWith(REQUEST_MARKER);
 
 /**
  * El nombre de toda sesión que Nilo abre (N1, 12.2.0): `nilo-<servicio>-<papel>`,
- * con el número del relevo detrás. En la lista de sesiones en segundo plano del
+ * con un número detrás si lo lleva. En la lista de sesiones en segundo plano del
  * proveedor el nombre es lo único que se ve, y hasta 12.1.0 cada llamador lo
  * armaba sin el servicio: no se sabía qué repo trabajaba. Sólo lo usa el
  * adaptador del proveedor (`#agents/host-cli`) al lanzar.
@@ -47,13 +44,9 @@ export const AUTONOMY_DEFAULTS = Object.freeze({ enabled: true, presence_minutes
 
 export function relayPaths(root) {
   const directory = join(harnessPaths(root).runtime, "relay");
-  return { directory, presence: join(directory, "presence.json"), chain: join(directory, "chain.jsonl"),
-    failure: join(directory, "failure.json"),
+  return { directory, presence: join(directory, "presence.json"),
     progress: (sessionId) => join(directory, `progress-${safeSessionName(sessionId) ?? "sin-sesion"}.json`) };
 }
-
-/** El id corto de Claude Code: los 8 primeros caracteres del sessionId. */
-export const shortId = (sessionId) => String(sessionId ?? "").slice(0, 8);
 
 /** La autonomía es del proyecto: `agent_runtime.autonomy` en la config, con los valores por defecto. */
 export async function autonomySettings(root) {
@@ -86,28 +79,18 @@ export async function readPresence(root) {
 }
 
 /**
- * Registra un mensaje del propietario en una sesión. Una sesión en la que el
- * propietario escribió alguna vez es suya (adoptada): nunca se detiene sola.
- * El primer mensaje de un relevo lo escribe Nilo, no el propietario.
+ * Registra un mensaje del propietario en una sesión, con la foto del estado en
+ * ese momento: de ahí cuenta el parte de ausencia. El primer mensaje de una
+ * sesión despertada lo escribe Nilo, no el propietario.
  */
-export async function recordPresence(root, sessionId, prompt, { now = new Date(), snapshot = null, notifiedRelay = null } = {}) {
+export async function recordPresence(root, sessionId, prompt, { now = new Date(), snapshot = null } = {}) {
   if (!sessionId || isNiloPrompt(prompt)) return null;
   const sessions = await readPresence(root);
-  // A qué relevo vivo ya se le avisó en esta sesión: el aviso va una vez por relevo.
-  const notified = notifiedRelay ?? sessions[sessionId]?.notified_relay ?? null;
-  const entry = { last_prompt_at: now.toISOString(), ...(snapshot ? { snapshot } : {}), ...(notified ? { notified_relay: notified } : {}) };
+  const entry = { last_prompt_at: now.toISOString(), ...(snapshot ? { snapshot } : {}) };
   sessions[sessionId] = entry;
   await mkdir(relayPaths(root).directory, { recursive: true });
   await writeJsonAtomic(relayPaths(root).presence, { sessions });
   return entry;
-}
-
-/** ¿Está el propietario en esta sesión ahora, y es suya? */
-export function presenceOf(sessions, sessionId, { now = new Date(), minutes = AUTONOMY_DEFAULTS.presence_minutes } = {}) {
-  const entry = sessions[sessionId];
-  if (!entry) return { adopted: false, present: false, last_prompt_at: null };
-  const age = now.getTime() - Date.parse(entry.last_prompt_at);
-  return { adopted: true, present: Number.isFinite(age) && age < minutes * 60_000, last_prompt_at: entry.last_prompt_at };
 }
 
 /** La última vez que el propietario escribió en cualquier sesión del proyecto, con su foto del estado. */
@@ -115,60 +98,4 @@ export function lastPresence(sessions) {
   return Object.entries(sessions).map(([session_id, entry]) => ({ session_id, ...entry }))
     .filter((entry) => !Number.isNaN(Date.parse(entry.last_prompt_at)))
     .sort((left, right) => Date.parse(right.last_prompt_at) - Date.parse(left.last_prompt_at))[0] ?? null;
-}
-
-export async function readChain(root) {
-  const path = relayPaths(root).chain;
-  if (!(await exists(path))) return [];
-  return (await readFile(path, "utf8")).split("\n").filter(Boolean).flatMap((line) => {
-    try { return [JSON.parse(line)]; } catch { return []; }
-  });
-}
-
-export async function appendChain(root, entry) {
-  await mkdir(relayPaths(root).directory, { recursive: true });
-  const line = { at: new Date().toISOString(), ...entry };
-  await appendFile(relayPaths(root).chain, `${JSON.stringify(line)}\n`, "utf8");
-  return line;
-}
-
-/**
- * El último relevo lanzado que nadie cerró ni detuvo. Si sigue vivo lo dice
- * Claude Code (`claude agents --json`), no la cadena.
- */
-export function openRelay(chain) {
-  const relays = chain.filter((entry) => entry.event === "relay");
-  const last = relays.at(-1);
-  if (!last) return null;
-  const ended = chain.some((entry) => ["stopped", "closed"].includes(entry.event) && entry.short_id === last.short_id
-    && Date.parse(entry.at) >= Date.parse(last.at));
-  return ended ? null : last;
-}
-
-/** ¿Es esta sesión la de un relevo? Se reconoce por el id corto que devolvió `claude --bg`. */
-export function relayEntryFor(chain, sessionId) {
-  const short = shortId(sessionId);
-  return short ? chain.filter((entry) => entry.event === "relay").findLast((entry) => entry.short_id === short) ?? null : null;
-}
-
-export async function recordFailure(root, failure) {
-  await mkdir(relayPaths(root).directory, { recursive: true });
-  const entry = { at: new Date().toISOString(), ...failure };
-  await writeJsonAtomic(relayPaths(root).failure, entry);
-  await appendChain(root, { event: "failed", ...failure });
-  return entry;
-}
-
-/**
- * El último intento de relevo que falló y que ningún relevo posterior superó.
- * `next` lo publica: una sesión que debía relevarse y no pudo está esperando.
- */
-export async function pendingFailure(root) {
-  const path = relayPaths(root).failure;
-  if (!(await exists(path))) return null;
-  const failure = await readJson(path).catch(() => null);
-  if (!failure) return null;
-  const relays = (await readChain(root)).filter((entry) => entry.event === "relay");
-  const superseded = relays.some((entry) => Date.parse(entry.at) > Date.parse(failure.at));
-  return superseded ? null : failure;
 }

@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { syncAgentIntegration } from "#agents/hooks";
 import { sessionContextPath } from "#agents/session-context";
-import { absenceReport, executableStep, relayHook } from "#agents/relay";
+import { absenceReport, executableStep, autonomyHook } from "#agents/relay";
 import { updateWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { addQuestions } from "#work/human-gate";
@@ -51,9 +51,9 @@ function fakeCli() {
 }
 
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000);
-const stop = (root, sessionId, deps, extra = {}) => relayHook({ project: root, deps,
+const stop = (root, sessionId, deps, extra = {}) => autonomyHook({ project: root, deps,
   input: { hook_event_name: "Stop", cwd: root, session_id: sessionId, permission_mode: "default", stop_hook_active: false, background_tasks: [], ...extra } });
-const prompt = (root, text, deps, session = OWNER) => relayHook({ project: root, deps,
+const prompt = (root, text, deps, session = OWNER) => autonomyHook({ project: root, deps,
   input: { hook_event_name: "UserPromptSubmit", cwd: root, session_id: session, prompt: text, permission_mode: "default" } });
 
 test("el contexto no corta nada: a cualquier medida el mensaje del propietario llega y Stop sigue en la misma sesión", async (t) => {
@@ -103,9 +103,9 @@ test("el hook, ejecutado como lo ejecuta Claude Code, hace seguir la sesión y u
   const applied = await syncAgentIntegration({ project: data.root, apply: true });
   assert.ok(applied.events.some((entry) => entry.event === "Stop"));
   const settings = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
-  assert.match(settings.hooks.Stop[0].hooks[0].command, /claude-relay-hook\.mjs/);
+  assert.match(settings.hooks.Stop[0].hooks[0].command, /claude-autonomy-hook\.mjs/);
   await measure(data.root, OWNER, 50);
-  const hook = join(data.root, ".Nilo", "hooks", "claude-relay-hook.mjs");
+  const hook = join(data.root, ".Nilo", "hooks", "claude-autonomy-hook.mjs");
   const run = (input) => new Promise((resolve) => {
     const child = execFile(process.execPath, [hook], (error, stdout) => resolve({ error, stdout }));
     child.stdin.end(JSON.stringify(input));

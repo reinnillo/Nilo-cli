@@ -1,53 +1,26 @@
-import { readFile, rm } from "node:fs/promises";
 import { scmFor } from "#core/scm";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { exists, resolveProject } from "#core/paths";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { hostCli } from "#agents/host-cli";
-import { isWokenSession, wokenPromptContext } from "#agents/wake-state";
-import { appendChain, isNiloPrompt, autonomySettings, lastPresence, openRelay, readChain,
-  readPresence, recordPresence, relayEntryFor, relayPaths, shortId } from "#agents/relay-state";
+import { wokenPromptContext } from "#agents/wake-state";
+import { isNiloPrompt, autonomySettings, lastPresence, readPresence, recordPresence, relayPaths } from "#agents/relay-state";
 
 /**
- * Relevo autónomo de la sesión (A1, 6.0.0).
+ * Autonomía de la sesión (A2 y A3, 6.0.0): seguir sin el propietario y el parte
+ * de lo que pasó mientras no estaba.
  *
- * La política era «no llegar a compactar»: al llegar al umbral el agente
- * escribía el HANDOFF y paraba, y una persona tenía que escribir `/clear` o
- * abrir otra sesión. Sin el propietario, el trabajo se quedaba parado. Ningún
- * hook puede ejecutar `/clear`, pero Claude Code puede abrir una sesión nueva en
- * segundo plano (`claude --bg`), que empieza con el contexto en 0 y recibe el
- * estado de Nilo del SessionStart, igual que tras un `/clear`.
+ * Hasta 14.x aquí vivía también el relevo: al límite de contexto, la sesión
+ * pasaba el trabajo a otra nueva en segundo plano (`claude --bg`, `codex exec`)
+ * y la cadena de relevos decía quién lo llevaba. Sin límite (C1, 15.0.0) no hay
+ * a quién relevar (C2): la compactación es la del proveedor, `next` se
+ * reinyecta al compactar y el trabajo sigue en la misma sesión.
  *
- * Desde 15.0.0 (C1) no hay límite de contexto que lance un relevo: la
- * compactación es la del proveedor y `next` se reinyecta al compactar.
- *
- * Aquí vive cada decisión: cuándo seguir sin el propietario y cuándo dejar
- * parar. El estado (presencia, cadena) es de `#agents/relay-state`; el CLI del
- * proveedor se invoca sólo a través de su adaptador (`#agents/host-cli`), que
- * las pruebas sustituyen.
+ * Queda cada decisión de seguir: al terminar un turno con un paso ejecutable que
+ * no es del propietario, Stop hace seguir a la sesión mientras el trabajo avance.
+ * El estado (presencia, progreso) es de `#agents/relay-state`.
  */
-
-/** El adaptador del proveedor de una entrada de la cadena: sin `host`, Claude Code. */
-export const hostOf = (entry, deps = {}) => hostCli(entry?.host ?? "claude", deps);
-
-/**
- * El relevo abierto y si sigue vivo. Uno que su proveedor ya no ve vivo se
- * cierra en la cadena; si no se puede saber, cuenta como vivo: nunca dos relevos.
- */
-export async function liveRelay(root, deps = {}, chain = null) {
-  const entries = chain ?? await readChain(root);
-  const open = openRelay(entries);
-  if (!open) return null;
-  const host = hostOf(open, deps);
-  const { known, alive, session } = (await host.probe(root))(open);
-  if (!alive) {
-    await appendChain(root, { event: "closed", short_id: open.short_id, reason: host.gone });
-    return null;
-  }
-  return { ...open, session, known, resume: host.resumeHint(open) };
-}
 
 /** Foto del estado para saber qué cambió: HEAD y el estado de cada unit. */
 export async function stateSnapshot(root) {
@@ -79,7 +52,7 @@ export function executableStep(payload) {
   return { ok: true };
 }
 
-/** Trabajo en vuelo que despertará a la sesión: no se releva ni se la empuja. */
+/** Trabajo en vuelo que despertará a la sesión: no se la empuja. */
 const pendingWork = (input) => (input.background_tasks?.length ?? 0) + (input.session_crons?.length ?? 0) > 0;
 
 /** Bloqueos seguidos sin progreso tras los que la sesión deja de empujarse y para. */
@@ -117,30 +90,15 @@ async function continueSession(root, input, payload) {
       unchanged ? "El estado no cambió desde el último aviso: si no puedes avanzar, dilo y para." : null].filter(Boolean).join(" ") };
 }
 
-const hookDeps = (deps = {}) => ({ ...deps, now: deps.now ?? (() => new Date()) });
-
 /**
  * Qué hacer al terminar un turno. Devuelve la respuesta del hook: `{}` deja
  * parar.
  */
-export async function evaluateTurnEnd({ root, input, deps: given }) {
-  const deps = hookDeps(given);
+export async function evaluateTurnEnd({ root, input }) {
   if (!input.session_id || pendingWork(input)) return {};
-  const live = await liveRelay(root, deps);
-  // Otra sesión lleva el trabajo: ésta ni sigue ni se releva, para no pisarse.
-  if (live && live.short_id !== shortId(input.session_id)) return {};
   if (!(await autonomySettings(root)).enabled) return {};
   const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path });
   return executableStep(payload).ok ? continueSession(root, input, payload) : {};
-}
-
-/** Contexto que recibe una sesión de relevo al arrancar: quién es y el HANDOFF. */
-async function relayStartContext(root, entry) {
-  const handoff = await readFile(harnessPaths(root).handoff, "utf8").catch(() => null);
-  return [`<nilo-relevo n="${entry.n}">`,
-    `Eres ${entry.name}: una sesión nueva que sigue el trabajo de ${entry.from_short}. No hay conversación previa; `
-      + "lo que sabes está en el estado de Nilo y en este HANDOFF. Sigue el paso de `next`.",
-    handoff ? handoff.trim() : "(sin HANDOFF.md)", "</nilo-relevo>"].join("\n");
 }
 
 /** Las preguntas del Human-Gate sin responder: lo único que el trabajo autónomo espera del propietario. */
@@ -150,128 +108,33 @@ async function pendingHumanGate(root) {
 }
 
 /**
- * Parte de ausencia (A3): lo que pasó desde la última vez que el propietario
- * escribió, sacado del estado de Nilo y de git, no de ninguna conversación.
+ * `nilo report`, el parte de ausencia (A3): lo que pasó desde la última vez que
+ * el propietario escribió, sacado del estado de Nilo y de git, no de ninguna
+ * conversación.
  */
 export async function absenceReport({ project = ".", since = null } = {}) {
   const root = await resolveProject(project);
   const presence = since ?? lastPresence(await readPresence(root));
-  const from = presence?.last_prompt_at ?? null;
-  const chain = await readChain(root);
-  const relays = chain.filter((entry) => entry.event === "relay" && (!from || Date.parse(entry.at) >= Date.parse(from)));
-  const work = await workSince(root, presence?.snapshot ?? relays[0]?.snapshot ?? null);
+  const work = await workSince(root, presence?.snapshot ?? null);
   const payload = await nextAction({ project: root });
-  return { since: from, relays: relays.map(({ n, name, short_id, at, measure, step }) => ({ n, name, short_id, at, used_pct: measure?.used_pct ?? null, step })),
-    units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
+  return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
     next: payload.next ? { do: payload.next.do, command: payload.next.command } : null };
 }
 
-function reportText(report, notice) {
-  const list = (values, render, empty = "ninguno") => (values.length ? values.map(render).join("; ") : empty);
-  return [`<nilo-parte-de-ausencia desde="${report.since ?? "el inicio"}">`, notice,
-    `Relevos: ${list(report.relays, (entry) => `${entry.name} (${entry.short_id}) ${entry.at}${entry.used_pct === null ? "" : ` al ${entry.used_pct} %`}`)}`,
-    `Units: ${list(report.units, (entry) => `${entry.id} ${entry.from ?? "nueva"}→${entry.to}`, "sin cambios")}`,
-    `Commits: ${list(report.commits.slice(0, 10), (entry) => entry)}${report.commits.length > 10 ? ` y ${report.commits.length - 10} más` : ""}`,
-    `Preguntas del Human-Gate sin responder: ${list(report.human_gate, (entry) => `${entry.initiative_id} ${entry.id}: ${entry.question}`, "ninguna")}`,
-    `Paso actual: ${report.next ? `${report.next.do} — ${report.next.command}` : "ninguno"}`,
-    "</nilo-parte-de-ausencia>"].filter(Boolean).join("\n");
-}
-
 /**
- * El propietario vuelve con `/clear` o con una sesión nueva: retoma aquí. Un
- * relevo vivo que no adoptó se detiene y la cadena se cierra; uno adoptado es
- * su otra sesión y sigue.
+ * `nilo autonomy:hook`: presencia del propietario en UserPromptSubmit (y la
+ * petición de una sesión que Nilo despertó, con su primer mensaje) y la
+ * decisión de seguir en Stop. Nunca bloquea un mensaje del propietario.
  */
-async function ownerReturnReport(root, input, deps) {
-  const chain = await readChain(root);
-  const live = await liveRelay(root, deps, chain);
-  const since = lastPresence(await readPresence(root));
-  await rm(relayPaths(root).failure, { force: true });
-  if (!live) return null;
-  const adopted = Object.keys(await readPresence(root)).some((session) => shortId(session) === live.short_id);
-  if (adopted) {
-    return reportText(await absenceReport({ project: root, since }), `El relevo ${live.name} (${live.short_id}) es una sesión tuya `
-      + `(escribiste en ella) y sigue viva: no se detiene. Si trabajas aquí, no piséis la misma unit; \`${live.resume}\` la abre.`);
-  }
-  const stopped = await hostOf(live, deps).stop(root, live);
-  await appendChain(root, { event: "closed", short_id: live.short_id, by_session: input.session_id,
-    reason: stopped.ok ? "el propietario retomó el trabajo en su chat" : `${stopped.command} falló: ${stopped.detail}` });
-  return reportText(await absenceReport({ project: root, since }), stopped.ok
-    ? `Retomas aquí: el relevo ${live.name} (${live.short_id}) se detuvo y la cadena quedó cerrada.`
-    : `No se pudo detener el relevo ${live.name} (${live.short_id}); detenlo con \`nilo relay:stop\` antes de seguir aquí.`);
-}
-
-/**
- * El propietario escribe en una sesión mientras otra lleva el trabajo: se le
- * dice una vez por relevo, con el parte, para que elija dónde seguir.
- */
-async function ownerPromptWithLiveRelay(root, input, deps) {
-  const live = await liveRelay(root, deps);
-  if (!live || live.short_id === shortId(input.session_id)) return null;
-  const sessions = await readPresence(root);
-  if (sessions[input.session_id]?.notified_relay === live.short_id) return null;
-  const report = await absenceReport({ project: root, since: lastPresence(sessions) });
-  return { short: live.short_id, text: reportText(report, `Otra sesión está trabajando: ${live.name} (${live.short_id}). Para retomar aquí, `
-    + `escribe /clear (la detiene y te trae el estado); para seguir en ella, \`${live.resume}\`.`) };
-}
-
-/**
- * Respuesta del hook de relevo para cada evento: presencia y aviso en
- * UserPromptSubmit, arranque del relevo o vuelta del propietario en
- * SessionStart, y decisión en Stop.
- */
-export async function relayHook({ project = ".", host, input: received = {}, deps: given } = {}) {
-  // El proveedor que ejecuta la sesión lo dice su hook (X3, 12.0.0); sin él, Claude Code.
-  const input = host ? { ...received, host } : received;
+export async function autonomyHook({ project = ".", input = {} } = {}) {
   const root = await resolveProject(project);
   const event = input.hook_event_name;
-  const deps = hookDeps(given);
-  const context = (text) => (text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : {});
   if (event === "UserPromptSubmit") {
-    // El aviso se calcula antes de registrar el mensaje: el parte va desde la
-    // presencia anterior, no desde este mismo mensaje.
-    const notice = isNiloPrompt(input.prompt) ? null : await ownerPromptWithLiveRelay(root, input, deps);
-    await recordPresence(root, input.session_id, input.prompt, { snapshot: await stateSnapshot(root), notifiedRelay: notice?.short });
+    await recordPresence(root, input.session_id, input.prompt, { snapshot: isNiloPrompt(input.prompt) ? null : await stateSnapshot(root) });
     // Una sesión que Nilo despertó para una petición (W1, 12.2.0) la recibe con su primer mensaje, que lleva su id.
-    return context((await wokenPromptContext(root, input.prompt)) ?? notice?.text);
+    const woken = await wokenPromptContext(root, input.prompt);
+    return woken ? { hookSpecificOutput: { hookEventName: event, additionalContext: woken } } : {};
   }
-  if (event === "SessionStart") {
-    // Una sesión que Nilo despertó (W1, 12.2.0) no es el propietario que vuelve: no detiene el relevo.
-    // Su petición le llega con su primer mensaje.
-    if (input.source === "startup" && await isWokenSession(root, input)) return {};
-    const entry = relayEntryFor(await readChain(root), input.session_id);
-    if (entry) return context(input.source === "startup" ? await relayStartContext(root, entry) : null);
-    if (!["clear", "startup"].includes(input.source)) return {};
-    return context(await ownerReturnReport(root, input, deps));
-  }
-  if (event === "Stop") return evaluateTurnEnd({ root, input, deps: given });
+  if (event === "Stop") return evaluateTurnEnd({ root, input });
   return {};
-}
-
-/** `nilo relay:status`: la cadena, el relevo vivo y su estado según Claude Code. */
-export async function relayStatus({ project = ".", deps } = {}) {
-  const root = await resolveProject(project);
-  const chain = await readChain(root);
-  const live = await liveRelay(root, deps, chain);
-  const failure = (await exists(relayPaths(root).failure)) ? await readJson(relayPaths(root).failure).catch(() => null) : null;
-  const relays = chain.filter((entry) => entry.event === "relay");
-  const presence = lastPresence(await readPresence(root));
-  return { autonomy: await autonomySettings(root), relays: relays.length,
-    live: live ? { name: live.name, short_id: live.short_id, since: live.at, step: live.step,
-      status: live.session?.status ?? (live.known ? null : "desconocido"), state: live.session?.state ?? null,
-      attach: live.resume } : null,
-    last_owner_prompt_at: presence?.last_prompt_at ?? null,
-    last_failure: failure, recent: chain.slice(-10) };
-}
-
-/** `nilo relay:stop`: detiene el relevo vivo y cierra la cadena. */
-export async function stopRelay({ project = ".", deps } = {}) {
-  const root = await resolveProject(project);
-  const live = await liveRelay(root, deps);
-  if (!live) return { status: "no-relay" };
-  const stopped = await hostOf(live, deps).stop(root, live);
-  if (!stopped.ok) throw new Error(`RELAY-STOP-FAILED: ${stopped.command}: ${stopped.detail}`);
-
-  await appendChain(root, { event: "stopped", short_id: live.short_id, reason: "nilo relay:stop" });
-  return { status: "stopped", name: live.name, short_id: live.short_id };
 }

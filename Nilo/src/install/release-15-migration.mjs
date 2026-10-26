@@ -26,7 +26,9 @@ export const LEGACY_ARCHIVE_15 = ".Nilo/runtime/legacy-15";
 const RETIRED_DIRECTORIES = Object.freeze([".Nilo/work/flash"]);
 export const RETIRED_HARNESS_FILES_15 = Object.freeze([".Nilo/guides/flash.md", ".Nilo/hooks/context-gate.mjs",
   // C3: el handoff es bajo demanda (nilo generate --handoff); el que quedó de 14.x es una foto vieja.
-  ".Nilo/HANDOFF.md", ".Nilo/runtime/handoff-source.json"]);
+  ".Nilo/HANDOFF.md", ".Nilo/runtime/handoff-source.json",
+  // C2: el hook del relevo pasa a ser el de autonomía; agents:integration escribe los nuevos.
+  ".Nilo/hooks/claude-relay-hook.mjs", ".Nilo/hooks/codex-relay-hook.mjs"]);
 
 /** Los flashes que no llegaron a DONE: lo que quedó en producción sin auditar ni commitear. */
 async function openFlashes(root) {
@@ -40,19 +42,27 @@ async function openFlashes(root) {
   return open;
 }
 
-/** Los mensajes del propietario que el límite retuvo y ninguna sesión recibió. */
-async function heldPrompts(root) {
+/**
+ * Lo que dejó el relevo en `.Nilo/runtime/relay`: los mensajes del propietario
+ * que el límite retuvo y ninguna sesión recibió (C1), y la cadena de relevos, su
+ * último fallo y la salida de los relevos de Codex (C2). La presencia y el
+ * progreso se quedan: son de la autonomía.
+ */
+async function relayState(root) {
   const directory = join(root, ".Nilo", "runtime", "relay");
   if (!(await exists(directory))) return { files: [], prompts: [] };
-  const files = (await readdir(directory)).filter((entry) => /^held-.+\.json$/.test(entry)).sort().map((name) => `.Nilo/runtime/relay/${name}`);
+  const names = await readdir(directory);
+  const held = names.filter((entry) => /^held-.+\.json$/.test(entry)).sort().map((name) => `.Nilo/runtime/relay/${name}`);
+  const relay = names.filter((entry) => ["chain.jsonl", "failure.json"].includes(entry) || /^codex-.+\.(?:jsonl|log)$/.test(entry)).sort()
+    .map((name) => `.Nilo/runtime/relay/${name}`);
   const prompts = [];
-  for (const file of files) prompts.push(...((await readJson(join(root, file)).catch(() => null))?.prompts ?? []));
-  return { files, prompts: prompts.sort((left, right) => Date.parse(left.at) - Date.parse(right.at)) };
+  for (const file of held) prompts.push(...((await readJson(join(root, file)).catch(() => null))?.prompts ?? []));
+  return { files: [...held, ...relay], prompts: prompts.sort((left, right) => Date.parse(left.at) - Date.parse(right.at)) };
 }
 
 export async function release15Archive(root) {
   const open = await openFlashes(root);
-  const held = await heldPrompts(root);
+  const held = await relayState(root);
   const archive = await archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_15, directories: RETIRED_DIRECTORIES, files: held.files,
     harnessFiles: RETIRED_HARNESS_FILES_15 });
   const report = {

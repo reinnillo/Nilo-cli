@@ -153,8 +153,8 @@ const full = [
   "Estado real del proyecto segun Nilo, recalculado ahora. Si tu contexto o el",
   "resumen de una compactacion dicen otra cosa, manda este payload. Ejecuta el",
   "comando de `next` en vez de inferir el siguiente paso de la documentacion.",
-  "Politica de sesion: `session` mide tu contexto real y su `action` dice cuando preparar el relevo y",
-  "cuando relevar; no trabajes hasta la compactacion. En los turnos siguientes solo recibes el estado cuando cambia.",
+  "Politica de sesion: `session` mide tu contexto real; al compactar, este estado vuelve con `next`.",
+  "En los turnos siguientes solo recibes el estado cuando cambia.",
   state,
   "</nilo-estado-autoritativo>",
 ].join("\n");

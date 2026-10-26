@@ -34,7 +34,7 @@ test("un proyecto nuevo sale de init con la integración instalada y al día", a
   assert.equal(data.installed.agentIntegration.status, "configured");
   assert.equal(data.installed.agentIntegration.settings, ".claude/settings.local.json");
   const local = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
-  assert.ok(local.hooks.Stop?.length, "el relevo autónomo queda registrado");
+  assert.ok(local.hooks.Stop?.length, "la autonomía queda registrada");
   assert.match(local.statusLine.command, /claude-statusline\.mjs/);
   assert.deepEqual(local.enabledMcpjsonServers, ["nilo"]);
   assert.equal(JSON.parse(await readFile(record(data.root), "utf8")).version, VERSION);
@@ -146,8 +146,8 @@ test("init instala los perfiles nativos de cada rol delegable, upgrade los repon
 });
 
 /**
- * Codex (X2, 12.0.0): la misma integración escribe sus hooks (relevo y límite de
- * contexto) en `.codex/hooks.json` y sus dos claves en `.codex/config.toml`,
+ * Codex (X2, 12.0.0): la misma integración escribe sus hooks (autonomía y apertura de
+ * sesión) en `.codex/hooks.json` y sus dos claves en `.codex/config.toml`,
  * conservando lo ajeno, sin duplicar en un segundo sync y quitándolo con --remove.
  */
 test("agents:integration instala los hooks y la configuración de Codex sin tocar lo ajeno, y dice que Codex pide confiar en ellos", async (t) => {
@@ -171,13 +171,14 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
     assert.deepEqual(hooks.hooks.PreToolUse[0], foreignHook, "el hook del propietario se conserva");
     // Sin límite de contexto (C1, 15.0.0): ningún hook de Nilo en PreToolUse de Codex.
     assert.equal(hooks.hooks.PreToolUse.length, 1, `sólo el hook del propietario (pase ${pass + 1})`);
-    for (const event of ["UserPromptSubmit", "SessionStart", "Stop"]) {
-      const relay = hooks.hooks[event].filter((entry) => /codex-relay-hook\.mjs/.test(entry.hooks[0].command));
-      assert.equal(relay.length, 1, `el relevo en ${event} una sola vez`);
+    // La autonomía (C2, 15.0.0: sin relevo) en presencia y fin de turno, una sola vez.
+    for (const event of ["UserPromptSubmit", "Stop"]) {
+      const autonomy = hooks.hooks[event].filter((entry) => /codex-autonomy-hook\.mjs/.test(entry.hooks[0].command));
+      assert.equal(autonomy.length, 1, `la autonomía en ${event} una sola vez`);
     }
-    // Y la apertura de la sesión (S1, 14.0.0), también una sola vez.
+    // Y la apertura de la sesión (S1, 14.0.0), también una sola vez, sola en SessionStart.
     assert.equal(hooks.hooks.SessionStart.filter((entry) => /codex-session-hook\.mjs/.test(entry.hooks[0].command)).length, 1);
-    assert.equal(hooks.hooks.SessionStart.length, 2);
+    assert.equal(hooks.hooks.SessionStart.length, 1);
     const config = await readFile(configPath, "utf8");
     assert.equal((config.match(/^\[features\]$/gm) ?? []).length, 1, "un [features] propio recibe la clave dentro");
     assert.match(config, /\[features\]\nweb_search = true\ndefault_mode_request_user_input = true\n/);
@@ -185,8 +186,8 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
     assert.match(config, /\[mcp_servers\.propio\]\ncommand = "propio"/);
     assert.equal((config.match(/NILO_PROVIDER/g) ?? []).length, 1);
   }
-  const relayHookFile = await readFile(join(data.root, ".Nilo", "hooks", "codex-relay-hook.mjs"), "utf8");
-  assert.match(relayHookFile, /"relay:hook", \.\.\.\["--host","codex"\]/);
+  const autonomyHookFile = await readFile(join(data.root, ".Nilo", "hooks", "codex-autonomy-hook.mjs"), "utf8");
+  assert.match(autonomyHookFile, /"autonomy:hook", \.\.\.\[\]/);
   assert.match(await readFile(join(data.root, ".gitignore"), "utf8"), /^\/\.codex\/hooks\.json$/m, "lleva rutas de esta máquina");
   const local = JSON.parse(await readFile(join(data.root, ".claude", "settings.local.json"), "utf8"));
   assert.equal(local.env.NILO_PROVIDER, "claude");

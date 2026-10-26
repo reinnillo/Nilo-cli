@@ -176,7 +176,7 @@ export const MCP_TOOLS = Object.freeze([
   { name: "write_check", description: "Si escribir en una ruta pisa la reserva viva de una unit, para el orchestrator (el mismo veredicto que next --write-path, sin registrar nada).",
     inputSchema: { type: "object", properties: { path: string("Ruta relativa al proyecto") }, required: ["path"], additionalProperties: false },
     run: async (server, input) => (await nextAction({ project: server.root, writePath: input.path })).write },
-  { name: "context", description: "El contexto real de la sesión (statusline de Nilo), si toca preparar o hacer el relevo, y dónde está la unit activa, cuánto mide su initiative y con quién está.",
+  { name: "context", description: "El contexto real de la sesión (statusline de Nilo) y dónde está la unit activa, cuánto mide su initiative y con quién está.",
     inputSchema: { type: "object", properties: { session_id: string("Sesión de Claude Code; por defecto la de este servidor") }, additionalProperties: false },
     run: async (server, input) => {
       const context = await sessionContext(server.root, input);

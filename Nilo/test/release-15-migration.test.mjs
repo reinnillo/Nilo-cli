@@ -56,10 +56,17 @@ test("upgrade archiva los mensajes que el límite de contexto retuvo, los dice y
   await mkdir(join(root, ".Nilo", "runtime", "relay"), { recursive: true });
   await writeFile(join(root, heldPath), JSON.stringify(held), "utf8");
   await writeFile(join(root, ".Nilo", "hooks", "context-gate.mjs"), "// gate de 14.x\n", "utf8");
+  // C2: la cadena de relevos, su último fallo y el hook del relevo de 14.x.
+  const chain = `${JSON.stringify({ event: "relay", n: 1, short_id: "feed0001" })}\n`;
+  await writeFile(join(root, ".Nilo", "runtime", "relay", "chain.jsonl"), chain, "utf8");
+  await writeFile(join(root, ".Nilo", "hooks", "claude-relay-hook.mjs"), "// relevo de 14.x\n", "utf8");
   const preview = await applyUpgrade({ project: root });
   assert.deepEqual(preview.legacy_15.held_prompts, held.prompts);
   await applyUpgrade({ project: root, apply: true });
   assert.equal(await exists(join(root, heldPath)), false);
   assert.deepEqual(JSON.parse(await readFile(join(root, ".Nilo", "runtime", "legacy-15", "runtime", "relay", "held-s-1.json"), "utf8")), held);
-  assert.equal(await exists(join(root, ".Nilo", "hooks", "context-gate.mjs")), false);
+  assert.equal(await readFile(join(root, ".Nilo", "runtime", "legacy-15", "runtime", "relay", "chain.jsonl"), "utf8"), chain);
+  assert.equal(await exists(join(root, ".Nilo", "runtime", "relay", "chain.jsonl")), false);
+  for (const hook of ["context-gate.mjs", "claude-relay-hook.mjs"]) assert.equal(await exists(join(root, ".Nilo", "hooks", hook)), false, hook);
+  assert.equal(await exists(join(root, ".Nilo", "hooks", "claude-autonomy-hook.mjs")), true);
 });

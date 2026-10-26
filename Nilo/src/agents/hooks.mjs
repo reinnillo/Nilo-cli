@@ -31,7 +31,7 @@ import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#a
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook)|codex-(?:relay|session)-hook|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook)|codex-(?:relay|autonomy|session)-hook|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -70,15 +70,12 @@ const HOOKS = Object.freeze([
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
   { event: "PostToolUse", handler: "context", matcher: "Agent|Task", providers: CLAUDE },
-  // Relevo autónomo (A1): presencia del propietario, arranque de un relevo y la
-  // decisión al terminar cada turno.
-  { event: "UserPromptSubmit", handler: "relay", providers: CLAUDE },
-  { event: "SessionStart", handler: "relay", providers: CLAUDE },
-  { event: "Stop", handler: "relay", providers: CLAUDE },
-  // El relevo de Codex (X2, 12.0.0): el mismo hook, con su proveedor.
-  { event: "UserPromptSubmit", handler: "codexRelay", providers: CODEX },
-  { event: "SessionStart", handler: "codexRelay", providers: CODEX },
-  { event: "Stop", handler: "codexRelay", providers: CODEX },
+  // Autonomía (A2): presencia del propietario y la decisión de seguir al terminar
+  // cada turno. Sin relevo desde 15.0.0 (C2): el mismo hook en los dos proveedores.
+  { event: "UserPromptSubmit", handler: "autonomy", providers: CLAUDE },
+  { event: "Stop", handler: "autonomy", providers: CLAUDE },
+  { event: "UserPromptSubmit", handler: "codexAutonomy", providers: CODEX },
+  { event: "Stop", handler: "codexAutonomy", providers: CODEX },
   // Subagentes (S1, SL1): cada uno se registra vivo al arrancar, deja sus métricas
   // al terminar y sale del registro; al abrir sesión el registro empieza vacío.
   // Nunca bloquea.
@@ -104,12 +101,11 @@ const HANDLERS = Object.freeze({
   git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
   index: { file: "claude-index-hook.mjs", template: "claude-index-hook.mjs" },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
-  // Despertar abre una sesión con `claude --bg`: el margen del relevo.
+  // Despertar abre una sesión con `claude --bg`: necesita margen.
   requests: { file: "claude-request-hook.mjs", template: "claude-request-hook.mjs", timeout: 120 },
-  // Lanzar un relevo abre una sesión con `claude --bg` y regenera el HANDOFF:
-  // necesita más margen que un reanclaje.
-  relay: { file: "claude-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", timeout: 120 },
-  codexRelay: { file: "codex-relay-hook.mjs", template: "claude-cli-hook.mjs", command: "relay:hook", args: ["--host", "codex"], timeout: 120 },
+  // Stop calcula next: el margen del reanclaje.
+  autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
+  codexAutonomy: { file: "codex-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5 },
   // Corre en cada Bash: el filtro (`match`) evita arrancar la CLI si el comando no es de Nilo.
   credentials: { file: "claude-credential-hook.mjs", template: "claude-cli-hook.mjs", command: "credentials:hook", match: "(^|\\s)nilo\\s", timeout: 15 },
   session: { file: "claude-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "claude"], timeout: 30 },
@@ -250,7 +246,7 @@ const CODEX_HOOKS_GITIGNORE = "/.codex/hooks.json";
 
 /** Lo que Codex exige antes de cargar los hooks de un proyecto: es una frontera de seguridad del propietario. */
 export const CODEX_TRUST = "Codex sólo carga estos hooks en un proyecto de confianza y después de aprobarlos una vez en /hooks; "
-  + "hasta entonces sigue sin el límite de contexto ni el relevo.";
+  + "hasta entonces la sesión no sigue sola sin el propietario.";
 
 const readText = async (path) => ((await exists(path)) ? readFile(path, "utf8") : null);
 
@@ -327,7 +323,7 @@ export async function agentIntegrationStatus(project = ".") {
 /**
  * Integración de agente de Nilo con Claude Code, en un solo sync (I1, 6.0.0).
  *
- * Hooks de reanclaje, gate de escritura, índice y relevo; los perfiles nativos
+ * Hooks de reanclaje, gate de escritura, índice y autonomía; los perfiles nativos
  * de subagente (`.claude/agents/nilo-<rol>.md`); el modelo y el
  * esfuerzo de la sesión principal (los del orchestrator); la statusline que
  * mide el contexto real; el servidor MCP de sólo lectura, pre-aprobado; todos

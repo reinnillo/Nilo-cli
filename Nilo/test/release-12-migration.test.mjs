@@ -63,7 +63,7 @@ test("upgrade de 11.0.0: reescribe la integración con el gate y Codex, reinstal
   assert.equal(local.hooks.PreToolUse.some((entry) => /context-gate\.mjs/.test(entry.hooks[0].command)), false);
   assert.equal(local.env.NILO_PROVIDER, "claude");
   const codex = JSON.parse(await readFile(join(root, ".codex", "hooks.json"), "utf8"));
-  assert.ok(codex.hooks.Stop.some((entry) => /codex-relay-hook\.mjs/.test(entry.hooks[0].command)));
+  assert.ok(codex.hooks.Stop.some((entry) => /codex-autonomy-hook\.mjs/.test(entry.hooks[0].command)));
   assert.match(await readFile(join(root, ".codex", "config.toml"), "utf8"), /default_mode_request_user_input = true/);
   assert.equal((await roleMatrixDoctor(root)).ok, true);
   assert.deepEqual((await readdir(relayPaths(root).directory)).filter((name) => name.startsWith("watch-")), []);

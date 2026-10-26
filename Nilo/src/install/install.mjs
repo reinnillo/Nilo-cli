@@ -424,7 +424,7 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
     else result.preserved.push(action.relativePath);
   }
   // La integración de agente está activa por defecto (I2, 6.0.0): un proyecto
-  // nuevo sale reanclado, medido y con el relevo autónomo.
+  // nuevo sale reanclado, medido y con la autonomía de la sesión.
   if (!dryRun && !plan.docsOnly) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
   // Sin git, la base contra la que se mide todo es lo que hay al instalar (S3, 12.1.0).
   if (!dryRun && !plan.docsOnly && baseline && plan.scm === "none") result.scm = scmBaseSummary(await createBaseSnapshot(plan.root));

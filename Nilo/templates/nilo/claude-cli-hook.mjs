@@ -3,7 +3,7 @@
 //
 // Hook cuya decisión es de un comando de Nilo: `nilo {{NILO_COMMAND}}`. Este
 // fichero sólo le pasa la entrada del hook por stdin y devuelve su respuesta.
-// La apertura de la sesión (session:hook), el relevo autónomo (relay:hook; los de Codex con --host codex) y las
+// La apertura de la sesión (session:hook), la autonomía (autonomy:hook, también en Codex) y las
 // métricas de subagentes (metrics:subagent:hook) se generan de esta plantilla.
 //
 // Contrato del hook: JSON por stdin, JSON por stdout y SIEMPRE código 0. Un

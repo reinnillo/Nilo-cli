@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { sessionName, sessionService } from "#agents/relay-state";
-import { hostCli } from "#agents/host-cli";
 
 /**
  * El nombre de toda sesión que Nilo abre (N1, 12.2.0). En la lista de sesiones
@@ -13,8 +12,8 @@ import { hostCli } from "#agents/host-cli";
  * no se sabía qué repo trabajaba. Ahora lo arma el adaptador con el servicio.
  */
 
-test("el nombre lleva el servicio, el papel y, en un relevo, su número", () => {
-  assert.equal(sessionName({ service: "rmh-auth", role: "relevo", n: 2 }), "nilo-rmh-auth-relevo-2");
+test("el nombre lleva el servicio, el papel y, si lo hay, su número", () => {
+  assert.equal(sessionName({ service: "rmh-auth", role: "peticiones", n: 2 }), "nilo-rmh-auth-peticiones-2");
   assert.equal(sessionName({ service: "rrhh", role: "peticiones" }), "nilo-rrhh-peticiones");
 });
 
@@ -28,17 +27,4 @@ test("el servicio de un proyecto es el id de su project.name, o el de su carpeta
   };
   assert.equal(await sessionService(await project("a", "Servicio RRHH")), "servicio-rrhh");
   assert.equal(await sessionService(await project("RRHH", "")), "rrhh");
-});
-
-test("el adaptador de Codex lanza y nombra sus ficheros con el nombre de la sesión", async (t) => {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), "nilo-names-codex-")));
-  // El proceso desacoplado puede tardar en soltar la carpeta en Windows.
-  t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  const fake = join(parent, "codex-falso.mjs");
-  await writeFile(fake, "process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'cafe0001-aaaa' }) + '\\n');\n");
-  const host = hostCli("codex", { env: { ...process.env, NILO_CODEX_BIN: fake } });
-  const launched = await host.launch({ cwd: parent, session: { service: "rrhh", role: "relevo", n: 1 }, mode: "workspace-write", prompt: "hola" });
-  assert.equal(launched.ok, true);
-  assert.equal(launched.name, "nilo-rrhh-relevo-1");
-  assert.match(await readFile(join(parent, ".Nilo", "runtime", "relay", "codex-nilo-rrhh-relevo-1.jsonl"), "utf8"), /thread\.started/);
 });

@@ -45,10 +45,11 @@ test("el sync registra los cuatro eventos con la forma que el esquema exige", as
     assert.equal(context.length, 1);
     assert.equal(context[0].hooks[0].type, "command");
   }
-  // El relevo (A1) escucha la presencia, el arranque y el fin de cada turno.
-  for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
-    assert.equal(settings.hooks[event].filter((entry) => /claude-relay-hook\.mjs/.test(entry.hooks[0].command)).length, 1);
+  // La autonomía (A2; sin relevo desde 15.0.0) escucha la presencia y el fin de cada turno.
+  for (const event of ["UserPromptSubmit", "Stop"]) {
+    assert.equal(settings.hooks[event].filter((entry) => /claude-autonomy-hook\.mjs/.test(entry.hooks[0].command)).length, 1);
   }
+  assert.equal(settings.hooks.SessionStart.some((entry) => /claude-(?:relay|autonomy)-hook\.mjs/.test(entry.hooks[0].command)), false);
   // El gate de escritura sólo se aplica a las herramientas que escriben.
   const [gate] = settings.hooks.PreToolUse;
   assert.equal(gate.matcher, "Edit|Write|NotebookEdit");
@@ -77,7 +78,7 @@ test("el sync conserva los hooks ajenos y es idempotente", async (t) => {
 
   const settings = await settingsOf(data.root);
   assert.equal(settings.theme, "dark");
-  assert.equal(settings.hooks.SessionStart.length, 5, "el ajeno, el de sesión, el de contexto, el de relevo y el de subagentes");
+  assert.equal(settings.hooks.SessionStart.length, 4, "el ajeno, el de sesión, el de contexto y el de subagentes");
   assert.equal(settings.hooks.SessionStart[0].hooks[0].command, "echo mio");
   assert.equal(settings.hooks.SessionStart.filter((entry) => entry.hooks[0].command.includes("claude-context")).length, 1);
 });

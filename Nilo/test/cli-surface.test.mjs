@@ -107,14 +107,22 @@ test("--diff-project se retiró en 11.0.0 y remite a request:send", () => {
   assert.match(result.stderr, /--diff-project se retiró en 11\.0\.0: .*diff del proyecto.*nilo request:send --to SERVICIO/);
 });
 
-// C2 (12.0.0): al 30 % el relevo es inmediato, esté o no el propietario: no queda presencia que vigilar.
-test("relay:watch se retiró en 12.0.0 y remite a relay:status", () => {
+// C2 (12.0.0) y 15.0.0: el relevo y sus comandos se retiraron; el parte es nilo report.
+test("relay:watch, relay:status, relay:stop, relay:hook, relay:report y agents:sessions se retiraron y dicen su vía", () => {
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
-  assert.doesNotMatch(help, /relay:watch/);
-  const result = spawnSync(process.execPath, [cli, "relay:watch", "--session-id", "s-1"], { encoding: "utf8" });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /relay:watch se retiró en 12\.0\.0: .*relevo es inmediato.*nilo relay:status/);
+  assert.doesNotMatch(help, /relay:|agents:sessions/);
+  assert.match(help, /nilo report \[--project PATH\]/);
+  assert.match(help, /nilo autonomy:hook \[--project PATH\]/);
+  const retired = (command) => spawnSync(process.execPath, [cli, command], { encoding: "utf8" });
+  assert.match(retired("relay:watch").stderr, /relay:watch se retiró en 12\.0\.0: .*no hay relevo/);
+  for (const command of ["relay:status", "relay:stop", "agents:sessions"]) {
+    const result = retired(command);
+    assert.notEqual(result.status, 0, command);
+    assert.match(result.stderr, new RegExp(`${command} se retiró en 15\\.0\\.0: no hay relevo`), command);
+  }
+  assert.match(retired("relay:report").stderr, /relay:report se retiró en 15\.0\.0: el parte de ausencia es nilo report/);
+  assert.match(retired("relay:hook").stderr, /relay:hook se retiró en 15\.0\.0: .*nilo autonomy:hook/);
 });
 
 // E3 (9.0.0): una categoría sin validación no detiene nada, así que no hay

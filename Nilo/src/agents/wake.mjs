@@ -1,5 +1,4 @@
 import { resolveProject } from "#core/paths";
-import { liveRelay } from "#agents/relay";
 import { hostCli } from "#agents/host-cli";
 import { REQUEST_MARKER, autonomySettings, lastPresence, readPresence } from "#agents/relay-state";
 import { appendWake, openWakes, readWakes, wakeAuthority } from "#agents/wake-state";
@@ -15,7 +14,7 @@ import { isOpenStatus } from "#work/unit-states";
  * repo, que es justo lo que las peticiones vienen a quitar. Tras un comando que
  * deja un despertar pendiente (`request:send`), el hook PostToolUse(Bash) de la
  * sesión que lo ejecutó abre una sesión del orchestrator del destino en segundo
- * plano, con `claude --bg` en su raíz, la misma pieza que el relevo. El modo de
+ * plano, con `claude --bg` en su raíz (`#agents/host-cli`). El modo de
  * permisos es el de esa sesión, nunca uno más alto, y sólo lo conoce el hook.
  *
  * No se despierta a nadie si el destino tiene la autonomía apagada, una sesión
@@ -123,8 +122,6 @@ async function wakeOne(context, { request, target }, { permissionMode, deps, now
   if (presence && now.getTime() - Date.parse(presence.last_prompt_at) < autonomy.presence_minutes * 60_000) {
     return outcome("SKIPPED", `el propietario está presente en ${target.id}: la petición le llega en next`);
   }
-  const relay = await liveRelay(target.path, deps);
-  if (relay) return outcome("ABSORBED", `${target.id} tiene una sesión viva (${relay.name ?? relay.short_id}) que la ve en next`, { short_id: relay.short_id });
   // Una sola sesión despertada por servicio (W2): la que sigue viva absorbe las peticiones nuevas.
   const awake = await awakeSessions(authority, host);
   const own = awake.get(target.id);
