@@ -32,7 +32,6 @@ test("monta harness sin sembrar documentación humana vacía", async (t) => {
   assert.ok(result.created.includes(".Nilo/UPGRADES.md"));
   assert.ok(result.created.includes(".Nilo/prompts/security-adversary.md"));
   assert.ok(result.created.includes(".Nilo/schema/work-item.schema.json"));
-  assert.ok(result.created.includes(".Nilo/schema/consumer-status.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/code-unit.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/knowledge.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/finding-verification.schema.json"));
@@ -50,8 +49,6 @@ test("monta harness sin sembrar documentación humana vacía", async (t) => {
   assert.deepEqual(codeRule.then.required, ["code_unit"]);
   const codeUnitSchema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "code-unit.schema.json"), "utf8"));
   assert.equal(codeUnitSchema.$id, "urn:nilo:schema:code-unit-1.0.0");
-  const consumerStatusSchema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "consumer-status.schema.json"), "utf8"));
-  assert.equal(consumerStatusSchema.$id, "urn:nilo:schema:consumer-status-2.0.0");
   assert.deepEqual(codeUnitSchema.required, ["id", "title", "objective", "scope", "contract", "implementation_guidance", "acceptance"]);
   // Un proyecto cualquiera no recibe el auto-test del Harness: su comando no
   // existiría allí y la selección del plan es por categoría, no por scope.
@@ -224,119 +221,11 @@ test("el auto-test del Harness sólo se siembra en el repositorio del propio Har
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Harness Like" }));
   const config = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8"));
   // Categoría `harness`: una prueba de instalación no ejerce ningún camino
-  // end-to-end, y declararla `e2e` la haría cubrir esa obligación del Quality Plan.
+  // end-to-end ni es la suite de un candidato: la auditoría no la corre por riesgo.
   assert.deepEqual(config.quality.validations,
     [{ id: "harness-install", category: "harness", scope: "harness-install", command: "node --test test/install.test.mjs" }]);
 });
 
-test("el final de instalación informa la URL y comando para relanzar", async (t) => {
-  const { root, cleanup } = await fixture("dashboard-setup");
-  t.after(cleanup);
-  // Verify that the project directory is set up for testing
-  const plan = await buildInstallPlan({ project: root, name: "Dashboard Setup Test" });
-  const result = await applyInstallPlan(plan);
-  assert.ok(result.created.length > 0, "debería crear archivos");
-  assert.ok(result.created.includes(".Nilo/config.json"), "config.json debería existir");
-  // Verify dashboard command is available and works with the project
-  const { startDashboard } = await import("#ui/dashboard");
-  const dashboard = await startDashboard({ project: root });
-  t.after(dashboard.close);
-  assert.ok(dashboard.url, "dashboard debería retornar una URL");
-  assert.match(dashboard.url, /^http:\/\/(127\.0\.0\.1|::1):\d+\/$/);
-  assert.ok(typeof dashboard.close === "function", "debería tener función close");
-});
-
-test("se puede declinar abrir navegador sin afectar la instalación completada", async (t) => {
-  const { root, cleanup } = await fixture("decline-dashboard");
-  t.after(cleanup);
-  // Install harness normally
-  const plan = await buildInstallPlan({ project: root, name: "Decline Test" });
-  const result = await applyInstallPlan(plan);
-  assert.ok(result.created.includes(".Nilo/config.json"));
-
-  // Test launchDashboard with "no" response
-  const { launchDashboard } = await import("#cli/cli");
-  const { Readable } = await import("node:stream");
-
-  // Create a mock input stream that responds "no"
-  const inputStream = new Readable();
-  inputStream.push("no\n");
-  inputStream.push(null);
-
-  // Create a mock output stream to capture output
-  let capturedOutput = "";
-  const outputStream = {
-    write(chunk) { capturedOutput += chunk; }
-  };
-
-  const dashboardResult = await launchDashboard(root, inputStream, outputStream);
-
-  // Verify declination was handled correctly
-  assert.equal(dashboardResult.success, false, "launchDashboard debería retornar success: false al declinar");
-  assert.equal(dashboardResult.url, null, "no debería haber URL al declinar");
-  assert.match(capturedOutput, /Dashboard no se ha lanzado/, "output debería informar que no se lanzó");
-  assert.match(capturedOutput, /nilo dashboard/, "output debería incluir comando de relanzamiento");
-
-  // Verify harness is still installed and working
-  const { buildConsumerStatus } = await import("#ui/consumer-status");
-  const status = await buildConsumerStatus(root);
-  assert.ok(status, "consumer status debería estar disponible tras declinar");
-  assert.equal(status.project.name, "Decline Test");
-});
-
-test("los errores del dashboard preservan el resultado de instalación exitosa", async (t) => {
-  const { root, cleanup } = await fixture("dashboard-error");
-  t.after(cleanup);
-  // First install harness to have a valid project
-  const installResult = await applyInstallPlan(await buildInstallPlan({ project: root, name: "Error Test" }));
-  assert.ok(installResult.created.includes(".Nilo/config.json"), "proyecto debería estar instalado");
-
-  // Test launchDashboard with a failing startDashboard mock
-  const { launchDashboard } = await import("#cli/cli");
-  const { Readable } = await import("node:stream");
-
-  // Create a mock input stream that responds "si" to open dashboard
-  const inputStream = new Readable();
-  inputStream.push("si\n");
-  inputStream.push(null);
-
-  // Create a mock output stream to capture output
-  let capturedOutput = "";
-  const outputStream = {
-    write(chunk) { capturedOutput += chunk; }
-  };
-
-  // Create a failing mock for startDashboard
-  const failingStartDashboard = async () => {
-    throw new Error("puerto ocupado");
-  };
-
-  // Call launchDashboard with the failing mock
-  const dashboardResult = await launchDashboard(root, inputStream, outputStream, failingStartDashboard);
-
-  // Verify error was handled correctly
-  assert.equal(dashboardResult.success, false, "launchDashboard debería retornar success: false al fallar");
-  assert.equal(dashboardResult.url, null, "no debería haber URL al fallar");
-  assert.ok(dashboardResult.error, "debería contener el mensaje de error");
-  assert.match(dashboardResult.error, /puerto ocupado/, "error debería mencionar la razón del fallo");
-  assert.match(capturedOutput, /No se pudo lanzar el dashboard/, "output debería informar del error");
-  assert.match(capturedOutput, /La instalación se completó exitosamente/, "output debería confirmar que instalación sigue siendo exitosa");
-  assert.match(capturedOutput, /nilo dashboard/, "output debería incluir comando de relanzamiento");
-
-  // Verify harness is still properly installed after dashboard error
-  const { doctor } = await import("#validation/doctor");
-  const report = await doctor(root);
-  assert.equal(report.ok, true, "doctor debería reportar salud después del error del dashboard");
-
-  // Verify project config is still intact
-  const config = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8"));
-  assert.equal(config.project.name, "Error Test", "configuración del proyecto debería estar intacta");
-});
-
-// `init` y `upgrade` clasifican igual qué es gestionado: la misma lista de
-// vistas derivadas y los mismos adapters de raiz. Antes, `init` fijaba el hash
-// de `.Nilo/work/index.json` (deriva en cuanto el arbol se regeneraba) y no
-// el de `AGENTS.md`/`CLAUDE.md`, que `upgrade` si gestionaba.
 const hashChecked = (manifest) => manifest.managed
   .filter((entry) => entry.kind !== "documentation" && entry.kind !== "runtime-state")
   .map((entry) => `${entry.path} ${entry.kind}`).sort();

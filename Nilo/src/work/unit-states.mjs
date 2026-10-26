@@ -71,7 +71,7 @@ export const isOpenStatus = (status) => !isClosed(status);
 /** La unit sigue en el plan: todas salvo la retirada, que salió del árbol. */
 export const isPlanned = (status) => status !== "REMOVED";
 
-/** Los estados de una unit del plan, los que informa la proyección del plan (`consumer-status`). */
+/** Los estados de una unit del plan, los que informa la proyección del plan. */
 export const PLANNED_STATUSES = Object.freeze(UNIT_STATUSES.filter(isPlanned));
 export const isActiveStatus = (status) => ACTIVE_STATUSES.includes(status);
 

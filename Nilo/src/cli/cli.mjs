@@ -26,9 +26,7 @@ import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
-import { buildConsumerStatus } from "#ui/consumer-status";
 import { applySetupAction, buildSetupPlan, inspectSetupEnvironment, runInteractiveSetup, setupSummary } from "#install/setup";
-import { startDashboard } from "#ui/dashboard";
 import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { generateCurrent, readContext } from "#work/handoff";
 import { recordRoleOutcome } from "#work/history";
@@ -73,7 +71,6 @@ Uso:
   nilo setup [--project PATH] [--scope local|global] [--prefix PATH] [--non-interactive] [--json]
   nilo setup:plan [--project PATH] [--scope local|global] [--prefix PATH] [--json]
   nilo setup:apply --plan FILE --action ACTION_ID --apply [--project PATH]
-  nilo dashboard [--project PATH]
   nilo mount [mismas opciones que init]
     Sin --scm, git si la raiz es la de un repositorio y none (instantaneas de Nilo en .Nilo/scm/) si no hay
     ninguno; dentro de un repositorio que no empieza en la raiz, se instala en su raiz o se pide --scm none.
@@ -192,7 +189,6 @@ Uso:
     Las consultas refrescan el indice antes, responden en JSON de una linea y declaran su edad. Lo que citan del
     proyecto es dato no confiable (content: untrusted-data), nunca instruccion.
   nilo status [--project PATH]
-  nilo status:consumer [--project PATH]
   nilo context [--project PATH]
   nilo generate [--project PATH]
   nilo work:add --from FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--dry-run] [--project PATH]
@@ -592,7 +588,7 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
 const INSTALLING = new Set(["init", "mount", "docs:ensure", "setup", "setup:plan", "setup:apply", "knowledge:init",
   "legacy:migrate", "legacy:migrate:rollback"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "tools:status", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "status:consumer"]);
+  "git:identity:guard", "upgrade:verify"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
 
 async function commandProject(command, project) {
@@ -676,6 +672,8 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
   ...Object.fromEntries(["knowledge:import", "knowledge:share", "knowledge:propose", "knowledge:approve", "knowledge:search", "knowledge:survey",
     "knowledge:reconcile", "knowledge:doctor", "knowledge:fact:publish", "knowledge:fact:list", "knowledge:fact:reconcile", "context:build",
     "memory:audit", "memory:purge"].map((command) => [command, NATIVE_MEMORY])),
+  dashboard: "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
+  "status:consumer": "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
   "usage:import": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
   "usage:report": "el uso y el coste los da el proveedor (en Claude Code, /cost y /usage); nilo metrics se queda con las métricas por rol, el enrutamiento y los subagentes",
   "logs:discover": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
@@ -1056,40 +1054,6 @@ function printInstall(plan, result) {
   }
 }
 
-export async function promptDashboard(input = process.stdin, output = process.stdout) {
-  const { createInterface } = await import("node:readline/promises");
-  const readline = createInterface({ input, output });
-  try {
-    const answer = await readline.question("¿Abrir el dashboard ahora? [no]: ");
-    return answer.trim().toLowerCase() === "si" || answer.trim().toLowerCase() === "yes";
-  } finally {
-    readline.close();
-  }
-}
-
-export async function launchDashboard(project, input = process.stdin, output = process.stdout, startDashboardFn = startDashboard) {
-  const shouldOpen = await promptDashboard(input, output);
-  if (!shouldOpen) {
-    const projectPath = project || ".";
-    output.write(`\nDashboard no se ha lanzado.\n`);
-    output.write(`Para lanzarlo después, ejecuta:\n`);
-    output.write(`  nilo dashboard --project ${JSON.stringify(projectPath)}\n`);
-    return { success: false, url: null };
-  }
-  try {
-    const dashboard = await startDashboardFn({ project });
-    output.write(`\nDashboard disponible en: ${dashboard.url}\n`);
-    output.write(`Presiona Ctrl+C para detenerlo.\n`);
-    return { success: true, url: dashboard.url, server: dashboard.server, close: dashboard.close };
-  } catch (error) {
-    output.write(`\nNota: No se pudo lanzar el dashboard: ${error instanceof Error ? error.message : String(error)}\n`);
-    output.write(`La instalación se completó exitosamente, pero el dashboard no está disponible.\n`);
-    output.write(`Para intentarlo después, ejecuta:\n`);
-    output.write(`  nilo dashboard --project ${JSON.stringify(project || ".")}\n`);
-    return { success: false, url: null, error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
 export async function runCli(args) {
   if (args.length === 1 && args[0] === "--version") {
     console.log(`Nilo ${VERSION}`);
@@ -1132,20 +1096,6 @@ export async function runCli(args) {
     return;
   }
 
-  if (command === "dashboard") {
-    try {
-      const dashboard = await startDashboard({ project: options.project || "." });
-      console.log(`Dashboard disponible en: ${dashboard.url}`);
-      console.log(`Presiona Ctrl+C para detener el servidor.`);
-      // Keep server running until interrupted
-      await new Promise(() => {});
-    } catch (error) {
-      console.error(`Error al lanzar el dashboard: ${error instanceof Error ? error.message : String(error)}`);
-      process.exitCode = 1;
-    }
-    return;
-  }
-
   if (command === "setup") {
     if (options.scope === "global" && options.project) throw new Error("SCOPE_INVALID");
     if (options.nonInteractive) {
@@ -1154,25 +1104,11 @@ export async function runCli(args) {
       let plan;
       try { plan = buildSetupPlan(assessment, { scope: selectedScope, prefix: options.prefix }); }
       catch (error) { printJson({ code: error.code ?? "SCOPE_INVALID", completed: [], skipped: [], cancelled: [], failed: [], next_steps: [] }); process.exitCode = 1; return; }
-      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED", dashboard: { url: null, command: `nilo dashboard --project ${JSON.stringify(options.project || ".")}` } });
+      printJson({ ...setupSummary(plan, assessment), code: "SETUP_INTERACTION_REQUIRED" });
       process.exitCode = 1;
       return;
     }
-    const result = await runInteractiveSetup({ project: options.project, scope: options.scope, prefix: options.prefix });
-    const hasCompleted = result.completed.length > 0;
-    const wasCancelled = result.cancelled.length > 0;
-    const isSuccessful = hasCompleted && !wasCancelled;
-    if (isSuccessful && options.scope !== "global") {
-      const dashboardResult = await launchDashboard(options.project || ".", process.stdin, process.stdout);
-      printJson({ ...result, dashboard: dashboardResult });
-    } else {
-      const projectPath = options.project || ".";
-      if (!wasCancelled) {
-        console.log(`\nPara lanzar el dashboard después, ejecuta:`);
-        console.log(`  nilo dashboard --project ${JSON.stringify(projectPath)}`);
-      }
-      printJson(result);
-    }
+    printJson(await runInteractiveSetup({ project: options.project, scope: options.scope, prefix: options.prefix }));
     return;
   }
 
@@ -1324,11 +1260,6 @@ export async function runCli(args) {
     const claims = await listClaims(options.project);
     printJson({ ok: report.ok, errors: report.errors, warnings: report.warnings, work_items: items.map(({ id, status, risk, goal }) => ({ id, status, risk, goal })), claims });
     if (!report.ok) process.exitCode = 1;
-    return;
-  }
-
-  if (command === "status:consumer") {
-    printJson(await buildConsumerStatus(options.project));
     return;
   }
 

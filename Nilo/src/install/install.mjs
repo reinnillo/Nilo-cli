@@ -310,11 +310,6 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       {
-        path: join(root, ".Nilo", "schema", "consumer-status.schema.json"),
-        content: await renderTemplate("nilo/consumer-status.schema.json", context),
-        kind: "harness",
-      },
-      {
         path: join(root, ".Nilo", "schema", "initiative-plan.schema.json"),
         content: await renderTemplate("nilo/initiative-plan.schema.json", context),
         kind: "harness",
