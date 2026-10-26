@@ -40,7 +40,6 @@ import { addQualityValidation, listQualityValidations, removeQualityValidation }
 import { uninstallGenerated } from "#install/uninstall";
 import { VERSION } from "#core/version";
 import { qualityDoctor } from "#quality/quality-doctor";
-import { discoverKnowledge, initializeKnowledge } from "#knowledge/knowledge";
 import { agentRuntimeDoctor, createDelegation, listAgentSessions, listRoles, roleMatrixDoctor, sessionHook } from "#agents/agents";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
@@ -50,7 +49,6 @@ import { blockAuditState } from "#work/block-state";
 import { developerBrief, openDebuggingTask, readCodeRun, readCodeRunLog, recordDebuggerRound, recordDeveloperRound, recoverCodeRun, escalateCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
-import { listEcosystemServices } from "#knowledge/ecosystem";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
 import { containingProject, resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
@@ -315,12 +313,6 @@ Uso:
     (unit desde low, integration desde high).
   nilo quality:validation:remove --id ID --apply
   nilo quality:doctor [--project PATH]
-  nilo knowledge:init --mode standalone|ecosystem [--project PATH] [--ecosystem-id ID] [--governance-root PATH]
-    Escribe el localizador del proyecto (.Nilo/knowledge/config.json) o, con ecosystem, el del ecosistema y el
-    .Nilo/ecosystem.json que lo señala; no pisa uno que exista.
-  nilo ecosystem:services [--project PATH]
-    Los servicios del ecosistema: id (project.name en minúsculas), ruta, versión de Nilo y si admiten peticiones
-    (Nilo >= 10.1.0). Dos con el mismo id son ECOSYSTEM-SERVICE-DUPLICATE; en standalone, ECOSYSTEM-REQUIRED.
   nilo credentials:hook [--project PATH]
     Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id, --delegation-id y
     --planning-context de un comando de Nilo desde el claim vivo del agent_id que llama (y el --session-id de
@@ -492,7 +484,7 @@ const COMPACT_BY_DEFAULT = new Set(["find", "outline", "related", "where"]);
  * de una instalación reciben la ruta tal cual. El resto, fuera de una, falla sin
  * escribir nada: hasta 12.1.0 dejaba un `.Nilo/runtime/` en la carpeta.
  */
-const INSTALLING = new Set(["init", "mount", "docs:ensure", "knowledge:init"]);
+const INSTALLING = new Set(["init", "mount", "docs:ensure"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "guide", "doctor", "owner:show", "owner:set", "git:credential",
   "git:identity:guard", "upgrade:verify"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -520,7 +512,7 @@ const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la 
 const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
 const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
 const NATIVE_MEMORY = "el catálogo de conocimiento era un registro paralelo a la memoria nativa del proveedor y ningún paso del flujo lo leía: "
-  + "lo durable del proyecto va en su documentación (.Nilo/docs) y en la memoria del proveedor; queda nilo knowledge:init, el localizador del ecosistema";
+  + "lo durable del proyecto va en su documentación (.Nilo/docs) y en la memoria del proveedor";
 const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --agent-id ID --claim-id UUID --delegation-id UUID";
 
 const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
@@ -618,6 +610,9 @@ const RETIRED_BY_VERSION = Object.freeze({ "8.0.0": {
     "request:wait", "request:verify", "request:hook"].map((command) => [command, "hay una instalación por raíz de trabajo y una unit escribe en "
       + "cualquier repo bajo ella, así que no hay otro servicio al que pedir: lo que se construye en otro repo es una unit de la misma instalación "
       + "(nilo work:add --from PATH); las peticiones que había las listó nilo upgrade --apply para el planner"])),
+  ...Object.fromEntries(["knowledge:init", "ecosystem:services", "--ecosystem-id", "--governance-root"].map((name) => [name,
+    "hay un solo modo: una instalación por raíz de trabajo (nilo init en esa raíz) cubre los repos que hay bajo ella, y no hay "
+      + "localizador de ecosistema ni servicios que listar; un ecosistema de antes lo convierte nilo upgrade --apply en su raíz"])),
 } });
 
 const RETIRED = new Map(Object.entries(RETIRED_BY_VERSION)
@@ -644,6 +639,7 @@ function parseArgs(args) {
     else if (arg === "--scm") options.scm = args[++index];
     else if (arg === "--model") options.model = args[++index];
     else if (arg === "--skill-decision" || arg === "--skill-reason" || arg === "--skill-id") throw retired(arg);
+    else if (arg === "--ecosystem-id" || arg === "--governance-root") throw retired(arg);
     else if (arg === "--value") options.value = args[++index];
     else if (arg === "--field") options.field = args[++index];
     else if (arg === "--from") options.from = args[++index];
@@ -667,8 +663,6 @@ function parseArgs(args) {
     else if (arg === "--block") options.block = args[++index];
     else if (arg === "--block-title") options.blockTitle = args[++index];
     else if (arg === "--approved-by") options.approvedBy = args[++index];
-    else if (arg === "--ecosystem-id") options.ecosystemId = args[++index];
-    else if (arg === "--governance-root") options.governanceRoot = args[++index];
     else if (arg === "--scope") options.scope = args[++index];
     else if (arg === "--issue") options.issue = args[++index];
     else if (arg === "--body") options.body = args[++index];
@@ -1352,16 +1346,6 @@ export async function runCli(args) {
     const report = await qualityDoctor(options.project);
     printJson(report);
     if (!report.ok) process.exitCode = 1;
-    return;
-  }
-
-  if (command === "knowledge:init") {
-    printJson(await initializeKnowledge(options));
-    return;
-  }
-
-  if (command === "ecosystem:services") {
-    printJson(await listEcosystemServices(await discoverKnowledge(options.project)));
     return;
   }
 

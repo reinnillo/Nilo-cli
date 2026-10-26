@@ -101,7 +101,7 @@ test("upgrade a 13.0.0 archiva byte a byte el estado de lo retirado, deja el con
   for (const section of ["skills", "signal_storage", "observability", "connectors"]) assert.equal(section in config, false, section);
   assert.deepEqual(Object.keys(config.execution).filter((key) => ["isolation", "runners"].includes(key)), []);
   assert.deepEqual(config.paths.storage ?? config.paths.connectors, undefined);
-  assert.deepEqual(config.knowledge, { mode: "standalone", discovery: "project-only" });
+  assert.equal(config.knowledge, undefined, "sin modo desde 16.0.0 (U1)");
   assert.deepEqual(config.agent_runtime.autonomy, { enabled: true, presence_minutes: 15 }, "la autonomía es del proyecto y se conserva");
   assert.equal("skill_decision_required" in config.agent_runtime, false);
   assert.deepEqual(config.quality, { validations: [{ id: "suite", category: "unit", scope: ".", command: "node --version" },

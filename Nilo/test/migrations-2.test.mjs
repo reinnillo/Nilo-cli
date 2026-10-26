@@ -6,8 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, unlink, writeFile } from "node:f
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { initializeKnowledge } from "#knowledge/knowledge";
-import { applyUpgrade, rollbackUpgrade, verifyBackup } from "#install/migrations";
+import { applyUpgrade, rollbackUpgrade, verifyBackup, versionAtLeast } from "#install/migrations";
 import { sha256 } from "#core/json";
 import { addWorkItem, getWorkItem, listWorkItems } from "#work/work-items";
 import { inspectInitiativesWorkspace, reconcileWorkTree, validateInitiativesWorkspace, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
@@ -17,14 +16,10 @@ import { roleMatrixDoctor } from "#agents/agents";
 import { createFinding, verifyFindings } from "#governance/findings";
 import { addAuthorizedWorkItem, withoutJournal, writeAuthorizedWorkPlan } from "./support/planning.mjs";
 
-async function installed(prefix, mode = "standalone") {
+async function installed(prefix) {
   const parent = await mkdtemp(join(tmpdir(), prefix));
-  const root = mode === "ecosystem" ? join(parent, "service") : parent;
-  if (mode === "ecosystem") {
-    await mkdir(root);
-    await initializeKnowledge({ project: parent, mode: "ecosystem", ecosystemId: "fixture", governanceRoot: "_governance" });
-  }
-  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Migration Fixture", mode, docsProfile: "minimal" }));
+  const root = parent;
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Migration Fixture", docsProfile: "minimal" }));
   return { parent, root, cleanup: () => rm(parent, { recursive: true, force: true }) };
 }
 
@@ -50,24 +45,24 @@ for (const version of ["1.5.0", "1.6.0", "1.7.0"]) {
   });
 }
 
-test("migración ecosystem reconcilia autoridad y proyecto sin mezclar pertenencia", async (t) => {
-  const data = await installed("harness-migration-ecosystem-", "ecosystem"); t.after(data.cleanup);
+test("upgrade archiva el localizador de conocimiento y saca knowledge del config (U1, 16.0.0)", async (t) => {
+  const data = await installed("harness-migration-knowledge-"); t.after(data.cleanup);
   const configPath = join(data.root, ".Nilo", "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8")); config.schema_version = "1.7.0";
-  delete config.execution; delete config.connectors; await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  // El localizador de la autoridad, como lo dejaba knowledge:init antes de 13.0.0 (R6).
-  const locatorPath = join(data.parent, "_governance", ".Nilo", "knowledge", "config.json");
-  const locator = JSON.parse(await readFile(locatorPath, "utf8"));
-  await writeFile(locatorPath, `${JSON.stringify({ ...locator, schema_version: "2.0.0", memory_policy: "harness-only",
-    external_provider_memory: "forbidden", catalogs: ["shared/catalog.json", "project/catalog.json"] }, null, 2)}\n`);
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  await writeFile(configPath, `${JSON.stringify({ ...config, knowledge: { mode: "standalone", discovery: "project-only" } }, null, 2)}\n`);
+  const locator = `${JSON.stringify({ schema_version: "3.0.0", mode: "standalone", id: "fixture", ecosystem_root: ".", authority_root: ".", discovery: "project-only" }, null, 2)}\n`;
+  await mkdir(join(data.root, ".Nilo", "knowledge"), { recursive: true });
+  await writeFile(join(data.root, ".Nilo", "knowledge", "config.json"), locator);
+  await writeFile(join(data.root, ".Nilo", "schema", "knowledge.schema.json"), "{}\n");
   const preview = await applyUpgrade({ project: data.root });
-  assert.equal(preview.mode, "ecosystem");
-  assert.ok(preview.actions.some((entry) => entry.label === "authority" && entry.path === ".Nilo/knowledge/config.json" && entry.action === "update"));
+  assert.equal(preview.mode, "installation");
   const applied = await applyUpgrade({ project: data.root, apply: true });
   assert.equal((await verifyBackup(applied.backup)).ok, true);
-  assert.deepEqual(JSON.parse(await readFile(locatorPath, "utf8")), { ...locator, schema_version: "3.0.0" },
-    "la autoridad conserva su localizador, sin la política ni los catálogos del registro de conocimiento");
-  assert.equal(await exists(join(data.root, ".Nilo", "knowledge", "project", "catalog.json")), false, "el proyecto no recibe catálogo");
+  assert.equal(JSON.parse(await readFile(configPath, "utf8")).knowledge, undefined);
+  assert.equal(await exists(join(data.root, ".Nilo", "knowledge", "config.json")), false);
+  assert.equal(await readFile(join(data.root, ".Nilo", "runtime", "legacy-16", "knowledge", "config.json"), "utf8"), locator);
+  assert.equal(await exists(join(data.root, ".Nilo", "schema", "knowledge.schema.json")), false);
+  assert.equal((await applyUpgrade({ project: data.root })).idempotent, true);
 });
 
 test("upgrade instala el schema referenciado por work-item para code_unit", async (t) => {
@@ -354,3 +349,13 @@ test("una vista derivada no puede fijarse como evidencia ni bloquear por deriva"
   assert.ok(report.warnings.some((entry) => String(entry).includes("no verificable por ser una vista derivada")), report.warnings.join("; "));
 });
 
+
+test("la versión mínima de upgrade se compara por partes, y una ilegible no la cumple", () => {
+  assert.equal(versionAtLeast("10.1.0", "10.1.0"), true);
+  assert.equal(versionAtLeast("10.10.0", "10.1.0"), true);
+  assert.equal(versionAtLeast("11.0.0", "10.1.0"), true);
+  assert.equal(versionAtLeast("10.0.9", "10.1.0"), false);
+  assert.equal(versionAtLeast("9.9.9", "10.1.0"), false);
+  assert.equal(versionAtLeast(null, "10.1.0"), false);
+  assert.equal(versionAtLeast("x", "10.1.0"), false);
+});

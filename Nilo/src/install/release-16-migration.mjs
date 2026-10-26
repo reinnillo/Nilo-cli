@@ -14,6 +14,9 @@ import { archiveRetired } from "#install/release-13-migration";
  *   para que el planner haga su trabajo con units, y una unit que esperaba una
  *   petición deja de esperarla (lo dice el informe). Se retiran su hook, su
  *   guía y su schema.
+ * - Los modos (U1): el modo lo declaraba el localizador de conocimiento
+ *   (`.Nilo/knowledge/config.json`), que se archiva, y su schema se retira. El
+ *   `config.json` deja de llevar `knowledge` (`config13`).
  *
  * Puro respecto al disco, como `release15Archive`: devuelve contenido, retiradas
  * e informe para que `upgrade` los escriba con su backup y su rollback.
@@ -23,7 +26,8 @@ export const LEGACY_ARCHIVE_16 = ".Nilo/runtime/legacy-16";
 
 const RETIRED_DIRECTORIES = Object.freeze([".Nilo/requests"]);
 export const RETIRED_HARNESS_FILES_16 = Object.freeze([".Nilo/guides/ecosystem-requests.md", ".Nilo/hooks/claude-request-hook.mjs",
-  ".Nilo/schema/request.schema.json"]);
+  ".Nilo/schema/request.schema.json", ".Nilo/schema/knowledge.schema.json"]);
+const RETIRED_FILES = Object.freeze([".Nilo/knowledge/config.json"]);
 
 /** Una dependencia de `depends_on` que espera una petición a otro servicio (`request:<servicio>/REQ-…`). */
 const isRequestDependency = (ref) => typeof ref === "string" && ref.startsWith("request:");
@@ -62,7 +66,7 @@ export async function openRequests(root) {
 
 export async function release16Archive(root) {
   const open = await openRequests(root);
-  const archive = await archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_16, directories: RETIRED_DIRECTORIES,
+  const archive = await archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_16, directories: RETIRED_DIRECTORIES, files: RETIRED_FILES,
     harnessFiles: RETIRED_HARNESS_FILES_16 });
   const report = open.length ? { open_requests: open, archive: `${LEGACY_ARCHIVE_16}/requests`,
     next: "las peticiones entre servicios se retiraron: lo que pedía cada una abierta lo planifica el planner como units de esta instalación "

@@ -12,7 +12,6 @@
     "paths",
     "documentation",
     "scm",
-    "knowledge",
     "agent_runtime",
     "execution",
     "quality",
@@ -150,28 +149,6 @@
         },
         "required_for_bootstrap": {
           "type": "boolean"
-        }
-      }
-    },
-    "knowledge": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "mode",
-        "discovery"
-      ],
-      "properties": {
-        "mode": {
-          "enum": [
-            "standalone",
-            "ecosystem"
-          ]
-        },
-        "discovery": {
-          "enum": [
-            "project-only",
-            "ancestor-locator"
-          ]
         }
       }
     },

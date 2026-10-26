@@ -30,11 +30,6 @@ async function proyecto10(t) {
   process.env.NILO_HOME = join(parent, "home");
   const root = await proyecto(parent, "proyecto");
   await mkdir(join(parent, "otro"), { recursive: true });
-  // Un ecosistema: en 10.x su alcance de escritura llegaba al hermano.
-  const knowledgePath = join(root, ".Nilo", "knowledge", "config.json");
-  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
-  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
-  await writeFile(knowledgePath, `${JSON.stringify(knowledge, null, 2)}\n`);
   const cerrada = (await withClosedSibling(root, UNIT)).id;
   // Y una hermana abierta que escribe en su repo: el lote se arma con ella.
   await addAuthorizedWorkItem({ project: root, id: "UNIT-PROPIA", goal: "Unit que escribe sólo en su repo", risk: "medium", kind: "code",

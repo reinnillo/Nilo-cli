@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { INITIATIVE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
-import { discoverKnowledge } from "#knowledge/knowledge";
 import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, DEFAULT_CODE_ROLE, isCodeRole, retiredRoleError } from "#agents/roles";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
@@ -16,7 +15,6 @@ import { pathsOverlap, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from
 import { assertOrchestratorScope, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile } from "#work/execution-profile";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
-import { ecosystemServices } from "#knowledge/ecosystem";
 import { writeOutsideProblem } from "#core/project-boundary";
 import { uiPathsProblem } from "#work/ui-paths";
 
@@ -159,9 +157,8 @@ export function unitWritePaths(item) {
  * `next` (una unit anterior a 11.0.0 que escribe en un hermano no se abre: se
  * lleva al planner).
  */
-export async function unitWriteOutsideProblem(root, item, { discovery = null } = {}) {
-  return writeOutsideProblem(root, "work-item.write_set / code_unit.scope.write_paths", unitWritePaths(item),
-    { services: async () => ecosystemServices(discovery ?? await discoverKnowledge(root)) });
+export async function unitWriteOutsideProblem(root, item) {
+  return writeOutsideProblem(root, "work-item.write_set / code_unit.scope.write_paths", unitWritePaths(item));
 }
 
 /** Por qué una unit abierta que escribe fuera no se abre, y lo que hace el planner (G1, 11.0.0). */
@@ -171,29 +168,22 @@ export function outsideWriteRetention(id, problem) {
 }
 
 /**
- * El alcance de una unit. Leer llega al ecosistema; escribir, desde 11.0.0,
- * sólo al proyecto (`WRITE-OUTSIDE-PROJECT`). `writing` lo pide quien crea o
- * cambia la unit: una unit cerrada que escribió en un hermano antes de 11.0.0
- * se sigue leyendo, porque su evidencia es historia.
+ * El alcance de una unit: lee y escribe dentro de la instalación (U1, 16.0.0;
+ * hasta entonces leer llegaba al ecosistema). Se comprueba al escribirla
+ * (`writing`, quien la crea o la cambia): una unit cerrada que leyó o escribió
+ * fuera antes de 16.0.0 se sigue leyendo, porque su evidencia es historia, y una
+ * abierta que escribe fuera no se abre (`unitWriteOutsideProblem`).
  */
 export async function validatePathScope(root, item, { writing = false } = {}) {
-  const discovery = await discoverKnowledge(root);
-  if (writing) {
-    const problem = await unitWriteOutsideProblem(root, item, { discovery });
-    if (problem) throw Object.assign(new Error(problem), { code: "WRITE-OUTSIDE-PROJECT" });
-    // La interfaz es del agente UI/UX (R2, 14.0.0).
-    const ui = await uiPathsProblem(root, item, unitWritePaths(item));
-    if (ui) throw Object.assign(new Error(ui), { code: "UI-PATHS-RESERVED" });
-  }
-  const scopeRoot = discovery.config.mode === "ecosystem" ? resolve(discovery.config.ecosystem_root) : root;
-  for (const [field, values] of [["read_set", item.read_set], ["write_set", item.write_set]]) {
-    for (const value of values) {
-      const target = resolve(root, value);
-      const child = relative(scopeRoot, target);
-      if (child.startsWith("..") || isAbsolute(child)) {
-        throw new Error(`work-item.${field} sale del alcance ${discovery.config.mode}: ${value}`);
-      }
-    }
+  if (!writing) return item;
+  const problem = await unitWriteOutsideProblem(root, item);
+  if (problem) throw Object.assign(new Error(problem), { code: "WRITE-OUTSIDE-PROJECT" });
+  // La interfaz es del agente UI/UX (R2, 14.0.0).
+  const ui = await uiPathsProblem(root, item, unitWritePaths(item));
+  if (ui) throw Object.assign(new Error(ui), { code: "UI-PATHS-RESERVED" });
+  for (const value of item.read_set ?? []) {
+    const child = relative(root, resolve(root, value));
+    if (child.startsWith("..") || isAbsolute(child)) throw new Error(`work-item.read_set sale de la instalación: ${value}`);
   }
   return item;
 }

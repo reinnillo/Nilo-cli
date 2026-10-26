@@ -33,9 +33,10 @@ test("monta harness sin sembrar documentación humana vacía", async (t) => {
   assert.ok(result.created.includes(".Nilo/prompts/hack.md"));
   assert.ok(result.created.includes(".Nilo/schema/work-item.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/code-unit.schema.json"));
-  assert.ok(result.created.includes(".Nilo/schema/knowledge.schema.json"));
   assert.ok(result.created.includes(".Nilo/schema/finding-verification.schema.json"));
-  assert.ok(result.created.includes(".Nilo/knowledge/config.json"));
+  // Un solo modo (U1, 16.0.0): sin localizador de conocimiento ni modo en el config.
+  assert.ok(!result.created.some((path) => path.startsWith(".Nilo/knowledge/") || path === ".Nilo/schema/knowledge.schema.json"));
+  assert.equal(JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8")).knowledge, undefined);
   assert.ok(result.replaced.includes("CLAUDE.md"));
   assert.ok(result.replaced.includes("AGENTS.md"));
   assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));

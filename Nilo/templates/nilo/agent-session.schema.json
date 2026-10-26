@@ -3,7 +3,7 @@
   "$id": "urn:nilo:schema:agent-session-1.1.0",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "session_id", "provider", "default_role", "status", "project", "knowledge_mode", "work_item_id", "work_item_status", "risk", "conflicts", "supports_subagents", "fallback", "execution_enforcement", "role_matrix", "role_count", "started_at"],
+  "required": ["schema_version", "session_id", "provider", "default_role", "status", "project", "work_item_id", "work_item_status", "risk", "conflicts", "supports_subagents", "fallback", "execution_enforcement", "role_matrix", "role_count", "started_at"],
   "properties": {
     "schema_version": { "const": "1.1.0" },
     "session_id": { "type": "string", "minLength": 3 },
@@ -11,7 +11,6 @@
     "default_role": { "const": "orchestrator" },
     "status": { "enum": ["READY", "READ_ONLY"] },
     "project": { "type": "string", "minLength": 1 },
-    "knowledge_mode": { "enum": ["standalone", "ecosystem"] },
     "work_item_id": { "type": ["string", "null"] },
     "work_item_status": { "type": ["string", "null"] },
     "risk": { "type": ["string", "null"] },

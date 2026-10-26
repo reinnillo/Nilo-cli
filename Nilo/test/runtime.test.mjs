@@ -15,7 +15,6 @@ import { listDelegations } from "#agents/delegation-store";
 import { acceptFindingLimitation, createFinding, resolveFinding, verifyFindings } from "#governance/findings";
 import { ACTIVE_TEST_QUESTION } from "#governance/security";
 import { DENY, answerQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
-import { initializeKnowledge } from "#knowledge/knowledge";
 import { addAuthorizedWorkItem, authorizeInHumanGate } from "./support/planning.mjs";
 import { alterarEvidenciaFijada } from "./support/findings.mjs";
 
@@ -72,37 +71,21 @@ test("work-item actualiza current, y el handoff se calcula o se escribe sólo al
   assert.equal(report.ok, true, report.errors.join("\n"));
 });
 
-test("ecosystem permite leer entre proyectos, escribir sólo en el propio y nunca salir del ecosistema", async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "nilo-ecosystem-scope-"));
+test("una unit lee y escribe dentro de la instalación: fuera de ella no se admite ni leer ni escribir (U1, 16.0.0)", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-installation-scope-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const project = join(parent, "service-a");
   await mkdir(project);
   await mkdir(join(parent, "auth-service"));
-  await initializeKnowledge({ project: parent, mode: "ecosystem", ecosystemId: "suite", governanceRoot: "_governance" });
-  await applyInstallPlan(await buildInstallPlan({ project, name: "Service A", mode: "ecosystem" }));
-  await addAuthorizedWorkItem({ placed: true,
-    project,
-    id: "SERVICE-A-CROSS-SERVICE",
-    goal: "Agregar un permiso central sin duplicar autoridad local",
-    risk: "high",
-    readSet: ["../auth-service/routes/permissions.py"],
-    writeSet: ["src/permissions.py"],
-    acceptance: ["El permiso usa auth-service"],
-    tests: ["npm test"],
-  });
-  await assert.rejects(() => addAuthorizedWorkItem({ placed: true,
-    project,
-    id: "SERVICE-A-WRITES-SIBLING",
-    goal: "Escribir la migración en el repo del servicio hermano",
-    readSet: ["../auth-service/routes/permissions.py"],
-    writeSet: ["../auth-service/db/migrations/099_service_permission.sql"],
-  }), /WRITE-OUTSIDE-PROJECT/);
-  await assert.rejects(() => addAuthorizedWorkItem({ placed: true,
-    project,
-    id: "SERVICE-A-ESCAPE",
-    goal: "Intentar una ruta que debe rechazarse fuera del ecosistema",
-    readSet: ["../../outside.txt"],
-  }), /sale del alcance ecosystem/);
+  await applyInstallPlan(await buildInstallPlan({ project, name: "Service A" }));
+  await addAuthorizedWorkItem({ placed: true, project, id: "SERVICE-A-OWN", goal: "Agregar un permiso central sin duplicar autoridad local",
+    risk: "high", readSet: ["src/**"], writeSet: ["src/permissions.py"], acceptance: ["El permiso existe"], tests: ["npm test"] });
+  await assert.rejects(() => addAuthorizedWorkItem({ placed: true, project, id: "SERVICE-A-WRITES-SIBLING",
+    goal: "Escribir la migración en el repo del servicio hermano", readSet: ["src/**"],
+    writeSet: ["../auth-service/db/migrations/099_service_permission.sql"] }), /WRITE-OUTSIDE-PROJECT/);
+  await assert.rejects(() => addAuthorizedWorkItem({ placed: true, project, id: "SERVICE-A-READS-SIBLING",
+    goal: "Leer el servicio hermano de fuera de la instalación", readSet: ["../auth-service/routes/permissions.py"],
+    writeSet: ["src/permissions.py"] }), /work-item.read_set sale de la instalación/);
 });
 
 test("claims rechazan write-sets solapados y permiten conjuntos disjuntos", async (t) => {

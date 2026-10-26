@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { assertString, canonicalJson, readJson, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
-import { discoverKnowledge } from "#knowledge/knowledge";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { buildPlanningProjection } from "#work/planning-projection";
@@ -44,7 +43,6 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   assertString(sessionId, "session-id");
   const subagents = providerSupportsSubagents(provider, { supportsSubagents, withoutSubagents });
   const root = await resolveProject(project);
-  const discovery = await discoverKnowledge(root);
   const items = await listWorkItems(root);
   const candidates = items.filter((item) => isOpenStatus(item.status));
   if (planningContext !== undefined) assertString(planningContext, "planning-context");
@@ -68,7 +66,6 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     default_role: "orchestrator",
     status: enforcementReady ? "READY" : "READ_ONLY",
     project: root,
-    knowledge_mode: discovery.config.mode,
     work_item_id: active?.id ?? null,
     ...(planningContext === undefined ? {} : { planning_context: planningContext }),
     initiative_id: initiativeId,

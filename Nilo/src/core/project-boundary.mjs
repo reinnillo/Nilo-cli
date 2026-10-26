@@ -39,12 +39,6 @@ export function projectRelative(root, path) {
 /** El remedio de una escritura fuera del repo. */
 export const WRITE_OUTSIDE_REMEDY = "una unit sólo escribe en su repo";
 
-/** El servicio de `services` (`[{ id, path }]`) que contiene la ruta absoluta `target`, o null. */
-function owningService(services, target) {
-  const inside = services.filter((service) => service.id && service.path && !leavesParent(relative(resolve(service.path), target)));
-  return inside.sort((left, right) => right.path.length - left.path.length)[0]?.id ?? null;
-}
-
 /** Lo que marca la raíz de otro repo: su Git o su Nilo. */
 export const REPO_MARKERS = [".git", join(".Nilo", "config.json")];
 
@@ -80,25 +74,18 @@ async function nestedRepoOf(root, path) {
 /**
  * El problema `WRITE-OUTSIDE-PROJECT` de las rutas de escritura de `paths` que
  * salen de `root` —o caen en un repo anidado bajo él—, o null si todas están
- * dentro. Nombra cada ruta y, si cae en un servicio del ecosistema, cuál:
- * `services` es una función que los da (`ecosystemServices`) y sólo se llama
- * cuando hay algo que nombrar, porque recorrer el ecosistema cuesta.
+ * dentro, nombrando cada una.
  */
-export async function writeOutsideProblem(root, label, paths = [], { services = async () => [] } = {}) {
+export async function writeOutsideProblem(root, label, paths = []) {
   const outside = [];
   for (const path of paths) if (outsideProject(root, path) || await nestedRepoOf(root, path)) outside.push(path);
   if (!outside.length) return null;
-  const known = await services();
-  const named = outside.map((path) => {
-    const owner = owningService(known, resolve(root, normalized(path)));
-    return owner ? `${path} (servicio ${owner})` : path;
-  });
-  return `WRITE-OUTSIDE-PROJECT: ${label} sale del proyecto: ${named.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`;
+  return `WRITE-OUTSIDE-PROJECT: ${label} sale del proyecto: ${outside.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`;
 }
 
 /** Falla con el problema de `writeOutsideProblem` si lo hay: quien declara una escritura no la guarda. */
-export async function assertWritesInside(root, label, paths = [], options = {}) {
-  const problem = await writeOutsideProblem(root, label, paths, options);
+export async function assertWritesInside(root, label, paths = []) {
+  const problem = await writeOutsideProblem(root, label, paths);
   if (!problem) return;
   const error = new Error(problem);
   error.code = "WRITE-OUTSIDE-PROJECT";

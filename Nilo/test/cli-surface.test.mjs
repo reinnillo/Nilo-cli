@@ -30,6 +30,8 @@ const NOT_IN_USAGE = Object.freeze({
   "--image": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
   "--extra-mount": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
   "--scratch": "retirado en 13.0.0: el parser lo rechaza, no hay runner Docker",
+  "--ecosystem-id": "retirado en 16.0.0: el parser lo rechaza, hay un solo modo",
+  "--governance-root": "retirado en 16.0.0: el parser lo rechaza, hay un solo modo",
   "--session": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-title": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
   "--session-goal": "retirado en 9.0.0 (A1): la ubicación lo rechaza con UNIT-PLACEMENT-SESSION-RETIRED y la forma nueva",
@@ -123,6 +125,18 @@ test("relay:watch, relay:status, relay:stop, relay:hook, relay:report y agents:s
   }
   assert.match(retired("relay:report").stderr, /relay:report se retiró en 15\.0\.0: el parte de ausencia es nilo report/);
   assert.match(retired("relay:hook").stderr, /relay:hook se retiró en 15\.0\.0: .*nilo autonomy:hook/);
+});
+
+// U1 (16.0.0): hay un solo modo; no hay localizador de ecosistema ni servicios que listar.
+test("knowledge:init, ecosystem:services y sus flags se retiraron en 16.0.0 y dicen que hay una instalación por raíz", () => {
+  const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(help, /knowledge:init|ecosystem:services|--ecosystem-id|--governance-root|standalone\|ecosystem/);
+  for (const args of [["knowledge:init"], ["ecosystem:services"], ["next", "--ecosystem-id", "x"], ["next", "--governance-root", "x"]]) {
+    const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    assert.notEqual(result.status, 0, args.join(" "));
+    assert.match(result.stderr, /se retiró en 16\.0\.0: hay un solo modo: una instalación por raíz de trabajo/, args.join(" "));
+  }
 });
 
 // U4 (16.0.0): una instalación por raíz de trabajo; no hay otro servicio al que pedir.

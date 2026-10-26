@@ -61,7 +61,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
 
   // El config de 13.0.0 (M1): sólo sus secciones, y la política fija tal como la da el paquete. Uno anterior lo
   // sube upgrade: validarlo con sus secciones retiradas sería aceptar dos formas del mismo fichero.
-  const configFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "knowledge", "agent_runtime",
+  const configFields = ["$schema", "schema_version", "project", "adoption", "paths", "documentation", "scm", "agent_runtime",
     "execution", "quality", "validation", "security_adversary"];
   if (config.schema_version !== CANONICAL_CONFIG.version) {
     errors.push(`config-version: ${config.schema_version} no es ${CANONICAL_CONFIG.version}; súbelo con nilo upgrade --apply`);

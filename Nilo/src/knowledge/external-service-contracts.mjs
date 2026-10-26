@@ -3,7 +3,6 @@ import { constants } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { UPPER_ID, assertObject, assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
-import { discoverKnowledge } from "#knowledge/knowledge";
 import { scmFor } from "#core/scm";
 
 const ID = UPPER_ID;
@@ -40,10 +39,9 @@ export async function validateExternalServiceContract(project, value, { checkFil
   assertString(source.id, "external-service-contract.source.id", { pattern: ID });
   assertString(source.root, "external-service-contract.source.root");
   if (!REVISION.test(source.revision ?? "")) fail("source.revision debe ser un SHA o digest hexadecimal");
-  const discovery = await discoverKnowledge(root);
-  const ecosystem = resolve(root, discovery.config.ecosystem_root ?? ".");
+  // El código del servicio es el de un repo bajo la instalación (U1, 16.0.0): lo que el proyecto tiene autorizado leer.
   const sourceRoot = resolve(root, source.root);
-  if (!childOf(ecosystem, sourceRoot) || sourceRoot === root) fail("source.root debe nombrar un servicio hermano dentro del ecosistema, no la raíz de gobierno");
+  if (!childOf(root, sourceRoot) || sourceRoot === root) fail("source.root debe nombrar el repo del servicio bajo la instalación, no su raíz");
   const paths = strings(contract.observed_paths, "observed_paths", { min: 1 });
   const observations = assertObject(contract.observations, "external-service-contract.observations");
   for (const key of ["operation", "request_response", "identity", "authorization", "network"]) {

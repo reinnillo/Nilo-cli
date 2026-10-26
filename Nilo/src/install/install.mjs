@@ -83,7 +83,7 @@ function json(value) {
 /**
  * La política fija del `config.json` (13.0.0): la escribe `init` y la repone
  * `upgrade` (`config13`). Es la única fuente: lo que es del proyecto (nombre,
- * adopción, documentación, scm, conocimiento, autonomía y validaciones) va aparte.
+ * adopción, documentación, scm, autonomía y validaciones) va aparte.
  */
 export const CANONICAL_CONFIG = Object.freeze({
   version: "3.0.0",
@@ -121,7 +121,7 @@ export const CANONICAL_CONFIG = Object.freeze({
   }),
 });
 
-function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, scm, seedHarnessSelfTest = false }) {
+function initialConfig({ projectName, docsProfile, docsRoot, scm, seedHarnessSelfTest = false }) {
   return {
     $schema: "./schema/config.schema.json",
     schema_version: CANONICAL_CONFIG.version,
@@ -141,10 +141,6 @@ function initialConfig({ projectName, docsProfile, docsRoot, knowledgeMode, scm,
       provider: scm,
       required_for_governance: true,
       required_for_bootstrap: false,
-    },
-    knowledge: {
-      mode: knowledgeMode,
-      discovery: knowledgeMode === "ecosystem" ? "ancestor-locator" : "project-only",
     },
     agent_runtime: { ...CANONICAL_CONFIG.agentRuntime },
     execution: CANONICAL_CONFIG.execution,
@@ -174,7 +170,6 @@ export async function buildInstallPlan({
   docsProfile,
   date = new Date().toISOString().slice(0, 10),
   docsOnly = false,
-  mode = "standalone",
   // El control de versiones lo decide `resolveInstallTarget` (init, mount, setup);
   // un proyecto instalado conserva el suyo.
   scm = "git",
@@ -197,9 +192,7 @@ export async function buildInstallPlan({
   // evidence to inventory/reconcile, never a reason to create a second authority.
   const selectedDocsRoot = existingConfig?.paths?.docs ?? ".Nilo/docs";
   const docsRoot = safeProjectPath(root, selectedDocsRoot, "paths.docs");
-  const knowledgeMode = existingConfig?.knowledge?.mode ?? mode;
   const scmProvider = existingConfig?.scm?.provider ?? scm;
-  if (!new Set(["standalone", "ecosystem"]).has(knowledgeMode)) throw new Error("--mode debe ser standalone o ecosystem");
   const context = { projectName, docsProfile: effectiveDocsProfile, date, docsRoot };
   const candidates = [];
   const profileDocuments = documentsForProfile(effectiveDocsProfile);
@@ -216,7 +209,7 @@ export async function buildInstallPlan({
     candidates.push(
       {
         path: join(root, ".Nilo", "config.json"),
-        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, knowledgeMode, scm: scmProvider,
+        content: json(initialConfig({ projectName, docsProfile: effectiveDocsProfile, docsRoot, scm: scmProvider,
           seedHarnessSelfTest: await isHarnessProductRepo(root) })),
         kind: "harness",
       },
@@ -271,11 +264,6 @@ export async function buildInstallPlan({
         kind: "harness",
       },
       { path: join(root, ".Nilo", "schema", "finding-verification.schema.json"), content: await renderTemplate("nilo/finding-verification.schema.json", context), kind: "harness" },
-      {
-        path: join(root, ".Nilo", "schema", "knowledge.schema.json"),
-        content: await renderTemplate("nilo/knowledge.schema.json", context),
-        kind: "harness",
-      },
       { path: join(root, ".Nilo", "schema", "agent-session.schema.json"), content: await renderTemplate("nilo/agent-session.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "delegation.schema.json"), content: await renderTemplate("nilo/delegation.schema.json", context), kind: "harness" },
       { path: join(root, ".Nilo", "schema", "execution-proposal.schema.json"), content: await renderTemplate("nilo/execution-proposal.schema.json", context), kind: "harness" },
@@ -316,16 +304,6 @@ export async function buildInstallPlan({
     }
     for (const topic of GUIDE_TOPICS) {
       candidates.push({ path: join(root, ".Nilo", "guides", `${topic}.md`), content: await renderTemplate(guideTemplate(topic), context), kind: "harness" });
-    }
-    if (knowledgeMode === "standalone") {
-      candidates.push(
-        {
-          path: join(root, ".Nilo", "knowledge", "config.json"),
-          content: json({ schema_version: "3.0.0", mode: "standalone", id: projectName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
-            ecosystem_root: ".", authority_root: ".", discovery: "project-only" }),
-          kind: "harness",
-        },
-      );
     }
   }
 

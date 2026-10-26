@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { PROJECT_RESOLUTION, runCli, usageEntries } from "#cli/cli";
 import { containingProject, exists } from "#core/paths";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
-import { ecosystemFixture } from "./support/ecosystem.mjs";
 
 /**
  * Sobre qué proyecto trabaja un comando (P1, 12.2.0). Hasta 12.1.0 era la
@@ -106,9 +105,8 @@ test("un repo anidado sin instalar y un .Nilo sin config.json no son la instalac
   assert.equal(await containingProject(nested), null);
   assert.match(nilo(["next"], nested).stderr, /NILO-NOT-INSTALLED/);
   assert.equal(await exists(join(root, "vendor-repo", ".Nilo")), false);
-  // La raíz de un ecosistema tiene .Nilo/ecosystem.json y no es una instalación.
-  const { root: ecosystem, paths } = await ecosystemFixture([{ dir: "billing", name: "billing" }]);
-  t.after(() => rm(ecosystem, { recursive: true, force: true }));
-  assert.equal(await containingProject(join(ecosystem, "_governance")), null);
-  assert.equal(await containingProject(join(paths.billing, "src")).catch(() => "no existe"), "no existe");
+  // Un .Nilo/ sin config.json (el estado que dejó una sesión, o la raíz de un ecosistema de antes de 16.0.0) no es una instalación.
+  const bare = await temporary(t, "nilo-bare-");
+  await mkdir(join(bare, ".Nilo", "runtime"), { recursive: true });
+  assert.equal(await containingProject(join(bare)), null);
 });

@@ -112,8 +112,8 @@ const VALIDATION_FIELDS = Object.freeze(["id", "category", "scope", "command", "
 /**
  * El `config.json` de 13.0.0 (M1): sin las secciones de lo retirado y con la
  * política fija que da el paquete (`canonical`). Lo que es del proyecto se
- * conserva: nombre, adopción, documentación, control de versiones, modo de
- * conocimiento, autonomía y validaciones, éstas con sólo lo que la auditoría lee.
+ * conserva: nombre, adopción, documentación, control de versiones, autonomía y
+ * validaciones, éstas con sólo lo que la auditoría lee.
  * El informe dice lo que cambia de comportamiento: un proyecto en Docker vuelve
  * al host, y una validación pierde su coste, sus dependencias o su cobertura.
  */
@@ -132,8 +132,6 @@ export function config13(config, canonical) {
     paths: { ...canonical.defaultPaths, docs: config.paths?.docs ?? canonical.defaultPaths.docs },
     documentation: config.documentation,
     scm: config.scm,
-    knowledge: { mode: config.knowledge?.mode ?? "standalone",
-      discovery: config.knowledge?.discovery ?? (config.knowledge?.mode === "ecosystem" ? "ancestor-locator" : "project-only") },
     // Los canónicos van primero para que lo que el proyecto ya eligió (y su autonomía) los gane; lo retirado sale.
     agent_runtime: Object.fromEntries(Object.entries({ ...canonical.agentRuntime, ...(config.agent_runtime ?? {}) })
       .filter(([key]) => key in canonical.agentRuntime || key === "autonomy")),

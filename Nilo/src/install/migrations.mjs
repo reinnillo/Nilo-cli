@@ -1,7 +1,6 @@
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { discoverKnowledge } from "#knowledge/knowledge";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { renderRolePrompt, renderTemplate } from "#install/templates";
@@ -26,9 +25,12 @@ import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
 import { isOpenStatus } from "#work/unit-states";
-import { versionAtLeast } from "#knowledge/ecosystem";
 
 const TARGET_VERSION = "2.1.0";
+// El modo del plan y del backup: desde 16.0.0 hay uno solo, la instalación con los repos que hay bajo ella.
+// Un backup de antes dice standalone o ecosystem, y se sigue verificando.
+const INSTALLATION_MODE = "installation";
+const BACKUP_MODES = new Set(["standalone", "ecosystem", INSTALLATION_MODE]);
 const LEGACY_CONFIGS = new Set(["1.5.0", "1.6.0", "1.7.0", "2.0.0", "2.0.1", "2.0.2", "2.1.0", CANONICAL_CONFIG.version]);
 
 function normalized(path) { return path.replaceAll("\\", "/"); }
@@ -66,18 +68,6 @@ function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
     ...(config.quality?.validations ?? []).filter((entry) => !HARNESS_SELF_TEST_IDS.includes(entry?.id)),
     ...(seedHarnessSelfTest ? [HARNESS_SELF_TEST] : []),
   ] } }, CANONICAL_CONFIG);
-}
-
-async function transformedKnowledgeConfig(path, root) {
-  const config = await readJson(path);
-  const portable = (value, fallback) => {
-    const absolute = value ? (isAbsolute(value) ? value : resolve(root, value)) : fallback;
-    return normalized(relative(root, absolute) || ".");
-  };
-  // 13.0.0 (R6): el localizador se queda sin la política y los catálogos del registro de conocimiento.
-  const { memory_policy: _policy, external_provider_memory: _memory, catalogs: _catalogs, ...locator } = config;
-  return { ...locator, schema_version: "3.0.0",
-    ecosystem_root: portable(config.ecosystem_root, root), authority_root: portable(config.authority_root, root) };
 }
 
 function target(root, path, content, kind = "harness", label = "project") {
@@ -302,57 +292,48 @@ async function treeStandardMigration(root) {
   return { targets, correspondences, trees };
 }
 
-async function buildTargets(discovery, config, scm = null) {
+async function buildTargets(root, config, scm = null) {
   const context = { projectName: config.project?.name ?? "Project", docsProfile: config.documentation?.profile ?? "standard",
     date: new Date().toISOString().slice(0, 10), docsRoot: ".Nilo/docs" };
   const { config: nextConfig, report: configReport } = transformConfig(config, {
-    seedHarnessSelfTest: await isHarnessProductRepo(discovery.project),
+    seedHarnessSelfTest: await isHarnessProductRepo(root),
   });
   // 12.1.0 (G1): sin repositorio que lo contenga, el proyecto pasa a medirse con instantáneas.
   if (scm) nextConfig.scm = { ...nextConfig.scm, provider: "none" };
   const targets = [
-    target(discovery.project, ".Nilo/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
-    ...(scm?.records ?? []).map((record) => target(discovery.project, record.path, record.content, "runtime-state")),
-    target(discovery.project, ".Nilo/schema/config.schema.json", await renderTemplate("nilo/config.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/knowledge.schema.json", await renderTemplate("nilo/knowledge.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("nilo/execution-proposal.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("nilo/execution-approval.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("nilo/backup-manifest.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/role-catalog.schema.json", await renderTemplate("nilo/role-catalog.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/agent-session.schema.json", await renderTemplate("nilo/agent-session.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/delegation.schema.json", await renderTemplate("nilo/delegation.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/code-unit.schema.json", await renderTemplate("nilo/code-unit.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/external-service-contract.schema.json", await renderTemplate("nilo/external-service-contract.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/work-item.schema.json", await renderTemplate("nilo/work-item.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/work-plan.schema.json", await renderTemplate("nilo/work-plan.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
-    target(discovery.project, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
-    target(discovery.project, "AGENTS.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
-    target(discovery.project, "CLAUDE.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
-    target(discovery.project, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
-    target(discovery.project, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
-    target(discovery.project, ".Nilo/ROLES.md", await renderTemplate("nilo/ROLES.md", context)),
-    target(discovery.project, ".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
+    target(root, ".Nilo/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
+    ...(scm?.records ?? []).map((record) => target(root, record.path, record.content, "runtime-state")),
+    target(root, ".Nilo/schema/config.schema.json", await renderTemplate("nilo/config.schema.json", context)),
+    target(root, ".Nilo/schema/execution-proposal.schema.json", await renderTemplate("nilo/execution-proposal.schema.json", context)),
+    target(root, ".Nilo/schema/execution-approval.schema.json", await renderTemplate("nilo/execution-approval.schema.json", context)),
+    target(root, ".Nilo/schema/backup-manifest.schema.json", await renderTemplate("nilo/backup-manifest.schema.json", context)),
+    target(root, ".Nilo/schema/role-catalog.schema.json", await renderTemplate("nilo/role-catalog.schema.json", context)),
+    target(root, ".Nilo/schema/agent-session.schema.json", await renderTemplate("nilo/agent-session.schema.json", context)),
+    target(root, ".Nilo/schema/delegation.schema.json", await renderTemplate("nilo/delegation.schema.json", context)),
+    target(root, ".Nilo/schema/code-unit.schema.json", await renderTemplate("nilo/code-unit.schema.json", context)),
+    target(root, ".Nilo/schema/external-service-contract.schema.json", await renderTemplate("nilo/external-service-contract.schema.json", context)),
+    target(root, ".Nilo/schema/work-item.schema.json", await renderTemplate("nilo/work-item.schema.json", context)),
+    target(root, ".Nilo/schema/work-plan.schema.json", await renderTemplate("nilo/work-plan.schema.json", context)),
+    target(root, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
+    target(root, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
+    target(root, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
+    target(root, "AGENTS.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
+    target(root, "CLAUDE.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
+    target(root, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
+    target(root, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
+    target(root, ".Nilo/ROLES.md", await renderTemplate("nilo/ROLES.md", context)),
+    target(root, ".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
-  if (!(await exists(join(discovery.project, ".Nilo/work/work-plan.json")))) {
-    targets.push(target(discovery.project, ".Nilo/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] }, null, 2)}\n`));
+  if (!(await exists(join(root, ".Nilo/work/work-plan.json")))) {
+    targets.push(target(root, ".Nilo/work/work-plan.json", `${JSON.stringify({ $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] }, null, 2)}\n`));
   }
-  targets.push(...await findingLifecycleTargets(discovery.project));
+  targets.push(...await findingLifecycleTargets(root));
   for (const role of ROLE_IDS) {
-    targets.push(target(discovery.project, `.Nilo/prompts/${role}.md`, await renderRolePrompt(role, context)));
+    targets.push(target(root, `.Nilo/prompts/${role}.md`, await renderRolePrompt(role, context)));
   }
   // 5.13.0: el procedimiento sale de los prompts a guías bajo demanda.
   for (const topic of GUIDE_TOPICS) {
-    targets.push(target(discovery.project, `.Nilo/guides/${topic}.md`, await renderTemplate(guideTemplate(topic), context)));
-  }
-  const projectKnowledgeConfig = join(discovery.project, ".Nilo/knowledge/config.json");
-  if (await exists(projectKnowledgeConfig)) targets.push(target(discovery.project, ".Nilo/knowledge/config.json",
-    `${JSON.stringify(await transformedKnowledgeConfig(projectKnowledgeConfig, discovery.project), null, 2)}\n`));
-  if (discovery.config.mode === "ecosystem" && discovery.authority !== discovery.project) {
-    const authorityKnowledgeConfig = join(discovery.authority, ".Nilo/knowledge/config.json");
-    if (await exists(authorityKnowledgeConfig)) targets.push(target(discovery.authority, ".Nilo/knowledge/config.json",
-      `${JSON.stringify(await transformedKnowledgeConfig(authorityKnowledgeConfig, discovery.authority), null, 2)}\n`, "harness", "authority"));
+    targets.push(target(root, `.Nilo/guides/${topic}.md`, await renderTemplate(guideTemplate(topic), context)));
   }
   return { targets, configReport };
 }
@@ -427,6 +408,15 @@ async function buildManifest(root, targets, retirements = []) {
   return { path, content: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) };
 }
 
+const versionParts = (version) => String(version).split(/[.-]/).slice(0, 3).map((part) => Number.parseInt(part, 10));
+/** Si `version` (x.y.z) es al menos `minimum`; una versión ilegible no lo es. */
+export function versionAtLeast(version, minimum) {
+  const have = versionParts(version); const need = versionParts(minimum);
+  if (have.length < 3 || have.some((part) => !Number.isInteger(part))) return false;
+  for (let index = 0; index < 3; index += 1) if (have[index] !== need[index]) return have[index] > need[index];
+  return true;
+}
+
 /** La primera versión desde la que se sube a esta: las conversiones de antes salieron en 13.0.0 (M2). */
 export const UPGRADE_FROM = "11.0.0";
 
@@ -445,15 +435,14 @@ async function assertUpgradableVersion(project) {
 
 export async function planUpgrade({ project = "." } = {}) {
   const root = await resolveProject(project);
-  const discovery = await discoverKnowledge(root);
-  await assertUpgradableVersion(discovery.project);
-  const configPath = join(discovery.project, ".Nilo", "config.json");
+  await assertUpgradableVersion(root);
+  const configPath = join(root, ".Nilo", "config.json");
   const config = await readJson(configPath);
-  const scm = await scmMigration(discovery.project, config);
-  const { targets, configReport } = await buildTargets(discovery, config, scm);
+  const scm = await scmMigration(root, config);
+  const { targets, configReport } = await buildTargets(root, config, scm);
   // The queue is captured before any target is planned.  No control work-item is
   // created here: the exact captured set is what gets mirrored.
-  const queueSnapshot = await snapshotQueue(discovery.project);
+  const queueSnapshot = await snapshotQueue(root);
   // La agrupacion en iniciativas vive ahora en el propio arbol de directorios,
   // no en un fichero regenerable, asi que el indice puede reconstruirse siempre
   // sin destruir curacion. Se acabo la rama "workspace curado".
@@ -462,60 +451,54 @@ export async function planUpgrade({ project = "." } = {}) {
   const requestDependencies = [];
   const preserved = [];
   {
-    const units = await migrateUnits(discovery.project);
+    const units = await migrateUnits(root);
     targets.push(...units.targets);
     unitStates.push(...units.states);
     requestDependencies.push(...units.requestDependencies);
     // El índice se deriva de las units como quedan.
     const patched = { ...queueSnapshot, entries: queueSnapshot.entries
       .map((entry) => (units.changes.has(entry.id) ? { ...entry, ...units.changes.get(entry.id) } : entry)) };
-    preserved.push(...await archivePreservation(discovery.project, patched.entries));
+    preserved.push(...await archivePreservation(root, patched.entries));
     // 7.0.0: los árboles se renumeran y se marcan antes de derivar el índice,
     // que se construye con ellos, no con los de disco.
-    const standard = await treeStandardMigration(discovery.project);
+    const standard = await treeStandardMigration(root);
     targets.push(...standard.targets);
     treeRenumbering.push(...standard.correspondences);
-    const workspace = await buildInitiativesWorkspace(discovery.project, patched, { trees: standard.trees });
-    for (const file of workspace.files) targets.push(target(discovery.project, `.Nilo/work/${file.path}`, file.content, "runtime-state"));
+    const workspace = await buildInitiativesWorkspace(root, patched, { trees: standard.trees });
+    for (const file of workspace.files) targets.push(target(root, `.Nilo/work/${file.path}`, file.content, "runtime-state"));
   }
   const workspaceRegenerated = true;
   // 12.2.0 (P3): los .Nilo/ que el cwd de una sesión dejó en subcarpetas.
-  const stray = await strayHarnessDirectories(discovery.project);
+  const stray = await strayHarnessDirectories(root);
   // 13.0.0 (M1): el estado de lo retirado, y el config de antes, se archivan en `.Nilo/runtime/legacy-13/`.
   const configBytes = config.schema_version === CANONICAL_CONFIG.version ? null : await readFile(configPath);
-  const installations = [{ label: "project", root: discovery.project, configBytes },
-    ...(discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo")) ? [{ label: "authority", root: discovery.authority, configBytes: null }] : [])];
   const legacy13 = [];
-  for (const installation of installations) {
-    const archive = await release13Archive(installation.root, { configBytes: installation.configBytes });
-    for (const entry of archive.targets) targets.push(target(installation.root, entry.relative_path, entry.content, "runtime-state", installation.label));
-    legacy13.push({ ...installation, ...archive });
+  {
+    const archive = await release13Archive(root, { configBytes });
+    for (const entry of archive.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+    legacy13.push({ label: "project", root, configBytes, ...archive });
   }
   // 15.0.0: lo que retira el flujo único se archiva en `.Nilo/runtime/legacy-15/`.
-  const legacy15 = await release15Archive(discovery.project);
-  for (const entry of legacy15.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
+  const legacy15 = await release15Archive(root);
+  for (const entry of legacy15.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 16.0.0: el buzón de peticiones se archiva en `.Nilo/runtime/legacy-16/`.
-  const legacy16 = await release16Archive(discovery.project);
-  for (const entry of legacy16.targets) targets.push(target(discovery.project, entry.relative_path, entry.content, "runtime-state"));
+  const legacy16 = await release16Archive(root);
+  for (const entry of legacy16.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
-  const retirements = [...await retiredRoleFiles(discovery.project), ...await retiredWatchFiles(discovery.project), ...stray.retirements,
+  const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
-    ...legacy15.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry })),
-    ...legacy16.retirements.map((entry) => ({ label: "project", root: discovery.project, ...entry }))];
+    ...legacy15.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
+    ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry }))];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
   const storeWrites = [...targets.map((item) => ({ item, sha256: sha256(item.content) })), ...retirements.map((item) => ({ item, sha256: null }))]
-    .filter(({ item }) => samePath(item.root, discovery.project) && item.relative_path.startsWith(work))
+    .filter(({ item }) => samePath(item.root, root) && item.relative_path.startsWith(work))
     .map(({ item, sha256: digest }) => ({ path: item.relative_path.slice(work.length), sha256: digest }));
-  const journal = await upgradeJournal(discovery.project, storeWrites);
-  for (const file of journal.files) targets.push(target(discovery.project, `${work}${file.path}`, file.content, "runtime-state"));
-  const projectManifest = await buildManifest(discovery.project, targets, retirements);
-  targets.push(target(discovery.project, ".Nilo/manifest.json", projectManifest.content));
-  if (discovery.authority !== discovery.project && await exists(join(discovery.authority, ".Nilo", "manifest.json"))) {
-    const authorityManifest = await buildManifest(discovery.authority, targets, retirements);
-    targets.push(target(discovery.authority, ".Nilo/manifest.json", authorityManifest.content, "harness", "authority"));
-  }
+  const journal = await upgradeJournal(root, storeWrites);
+  for (const file of journal.files) targets.push(target(root, `${work}${file.path}`, file.content, "runtime-state"));
+  const projectManifest = await buildManifest(root, targets, retirements);
+  targets.push(target(root, ".Nilo/manifest.json", projectManifest.content));
   const actions = [];
   for (const item of targets) {
     const before = await currentHash(item.path);
@@ -528,9 +511,9 @@ export async function planUpgrade({ project = "." } = {}) {
       before_sha256: await currentHash(item.path), after_sha256: null, kind: "harness" });
   }
   // 11.0.0 (G1): las units abiertas que escriben fuera, que esperan al planner.
-  const writingOutside = await openUnitsWritingOutside(discovery.project, queueSnapshot.entries);
-  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: discovery.project,
-    mode: discovery.config.mode, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
+  const writingOutside = await openUnitsWritingOutside(root, queueSnapshot.entries);
+  const planBody = { schema_version: TARGET_VERSION, migration: "universal-to-2.1.0", project: root,
+    mode: INSTALLATION_MODE, from: config.schema_version, to: TARGET_VERSION, actions, created_at: new Date().toISOString() };
   return { ...planBody,
     ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}),
     ...(unitStates.length ? { unit_states: unitStates } : {}),
@@ -614,13 +597,13 @@ async function assertPhysicalContainment(root, path, label) {
   return lexical;
 }
 
-async function validateBackupManifest(manifest, backupRoot, { project = null, allowedRoots = null } = {}) {
+async function validateBackupManifest(manifest, backupRoot, { project = null } = {}) {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("backup manifest inválido");
   for (const field of ["schema_version", "backup_id", "project", "mode", "migration_plan_sha256", "created_at", "entries", "authority_roots", "manifest_sha256"]) {
     if (!(field in manifest)) throw new Error(`backup manifest sin ${field}`);
   }
   if (manifest.schema_version !== TARGET_VERSION || !isAbsolute(manifest.project)) throw new Error("backup manifest schema/project inválido");
-  if (!new Set(["standalone", "ecosystem"]).has(manifest.mode)) throw new Error("backup manifest mode inválido");
+  if (!BACKUP_MODES.has(manifest.mode)) throw new Error("backup manifest mode inválido");
   if (!Array.isArray(manifest.authority_roots) || !manifest.authority_roots.length || manifest.authority_roots.some((root) => !isAbsolute(root))) {
     throw new Error("backup manifest authority_roots inválido");
   }
@@ -631,9 +614,8 @@ async function validateBackupManifest(manifest, backupRoot, { project = null, al
   const manifestRoots = manifest.authority_roots.map((root) => resolve(root));
   if (!manifestRoots.some((root) => samePath(root, manifest.project))) throw new Error("backup no autoriza project root");
   if (manifest.mode === "standalone" && manifestRoots.length !== 1) throw new Error("backup standalone contiene autoridades extra");
-  if (allowedRoots) {
-    for (const root of manifestRoots) if (!allowedRoots.some((allowed) => samePath(root, allowed))) throw new Error(`target_root fuera de autoridad permitida: ${root}`);
-  }
+  // Una instalación sólo responde por lo que hay bajo ella.
+  if (manifest.mode === INSTALLATION_MODE) for (const root of manifestRoots) assertContained(manifest.project, root, "target_root");
   const targets = new Set(); const backups = new Set();
   for (const entry of manifest.entries) {
     if (!entry || typeof entry !== "object" || !isAbsolute(entry.target_root) || !manifestRoots.some((root) => samePath(root, entry.target_root))) {
@@ -744,15 +726,13 @@ function resolveBackupRoot(project, backup) {
 
 export async function rollbackUpgrade({ project = ".", backup, apply = false } = {}) {
   const root = await resolveProject(project);
-  const discovery = await discoverKnowledge(root);
   const backupRoot = resolveBackupRoot(root, backup);
-  const allowedRoots = [discovery.project, ...(discovery.config.mode === "ecosystem" ? [discovery.authority] : [])];
-  await verifyBackup(backupRoot, { project: root, allowedRoots });
+  await verifyBackup(backupRoot, { project: root });
   const manifest = await readJson(join(backupRoot, "backup-manifest.json"));
   const actions = manifest.entries.map((entry) => ({ target: underRoot(entry.target_root, safeRelativePath(entry.relative_path, "relative_path")), action: entry.existed ? "restore" : "remove-created",
     expected_sha256: entry.backup_sha256 }));
   if (!apply) return { applied: false, backup: backupRoot, actions };
-  await restoreBackup(backupRoot, { project: root, allowedRoots });
+  await restoreBackup(backupRoot, { project: root });
   const receipt = { schema_version: TARGET_VERSION, backup: backupRoot, rolled_back_at: new Date().toISOString(), actions };
   await writeJsonAtomic(join(backupRoot, "rollback-receipt.json"), receipt);
   return { applied: true, backup: backupRoot, actions, receipt };

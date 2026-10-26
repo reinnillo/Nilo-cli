@@ -2028,17 +2028,12 @@ const ENOENT_HERMANO = "Error: ENOENT: no such file or directory, open '/workspa
 
 async function unitConHermano(data) {
   const unit = unidad({ id: "CODE-UNIT-HERMANO" });
-  const knowledgePath = join(data.root, ".Nilo", "knowledge", "config.json");
-  const knowledge = JSON.parse(await readFile(knowledgePath, "utf8"));
-  knowledge.mode = "ecosystem"; knowledge.ecosystem_root = ".."; knowledge.authority_root = ".";
-  await writeFile(knowledgePath, `${JSON.stringify(knowledge)}
-`, "utf8");
-  // La superficie hermana se lee: escribir en otro repo no se admite (11.0.0). Su
-  // bloque es propio, como lo era cuando su write_set salía del de la demo.
+  // La superficie del repo hermano, bajo la instalación, se lee. Su bloque es
+  // propio, como lo era cuando su write_set salía del de la demo.
   const demo = await blockOf(data.root, unidad().id);
   await addAuthorizedWorkItem({ project: data.root, id: unit.id, goal: "Desarrollar la unit con superficie en el repo hermano",
     initiativeId: demo.initiative_id, phase: demo.path.split("/")[0], blockTitle: "Bloque de la superficie hermana",
-    kind: "code", codeUnit: unit, risk: "medium", readSet: [...unit.scope.read_paths, "../core-data-service/database/**"],
+    kind: "code", codeUnit: unit, risk: "medium", readSet: [...unit.scope.read_paths, "core-data-service/database/**"],
     writeSet: unit.scope.write_paths, acceptance: unit.acceptance.checks,
     tests: [unit.acceptance.test_command], assignedRole: "developer" });
   return startPersistedCodeRun({ project: data.root, unit });
