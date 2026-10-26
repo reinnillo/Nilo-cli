@@ -256,6 +256,28 @@ function productionCleanup(finding) {
   };
 }
 
+/**
+ * La unit que verifica la limpieza (C2, 18.0.0), del auditor: el humo de cada
+ * sitio y API afectados por sonda, y que lo que debía cerrarse ya no llega. Lo
+ * durable va a la memoria, lo pendiente a units y la vuelta atrás que quedó, al
+ * hallazgo.
+ */
+function verificationUnit(findings) {
+  const smoke = [...new Set(findings.flatMap((finding) => finding.smoke ?? []))];
+  return {
+    goal: `Verificar la limpieza autorizada: ${findings.map((finding) => finding.id).join(", ")}`,
+    kind: "general", risk: "medium", deliverable: "report", assignedRole: "auditor", writeSet: [EXPLORATION_SCOPE],
+    acceptance: [
+      smoke.length ? `Humo, con nilo explore:probe --type http --param url=URL, de cada sitio y API afectados: ${smoke.join(", ")}.`
+        : "Humo, con nilo explore:probe --type http, de cada sitio y API que tocó la limpieza.",
+      `Lo que debía cerrarse ya no llega, por sonda (ports y http): ${findings.map((finding) => `${finding.id} (${finding.subject})`).join("; ")}.`,
+      "Lo durable que se aprendió va a la memoria con nilo memory:add, citando sus fuentes.",
+      "Lo que quedó pendiente lo planifica el planner como units nuevas; esta unit sólo lo dice en su entrega.",
+      "La vuelta atrás de cada limpieza queda en su hallazgo: nilo explore:finding --id H-NNN --rollback TEXT.",
+    ],
+  };
+}
+
 /** Coloca una unit compuesta: la primera abre su fase y su bloque, las siguientes van en ellos. */
 async function placeComposed(root, spec, opening, where, createdBy) {
   const placement = where ? { phase: where.phase.id, block: where.block.id } : opening;
@@ -330,8 +352,16 @@ export async function applyExploration({ project = ".", agentId } = {}) {
     where = placed.where;
     await link(placed.unit, [finding]);
   }
-  const applied = await updateRun(root, run.id, { applied_at: new Date().toISOString(), applied_by: agentId });
-  return { run: applied.id, created, denied: denied.map((finding) => finding.id),
+  // La verificación (C2): sin humo, una limpieza puede dejar caído lo que tocó.
+  let verification = null;
+  if (authorized.length) {
+    const placed = await placeComposed(root, verificationUnit(authorized), { phaseTitle: "Verificación de la limpieza", phaseKind: "verificacion",
+      phaseDeliverable: "El humo de lo afectado y el registro de lo que quedó", phaseExitCriteria: "Lo afectado responde y lo cerrado ya no llega",
+      blockTitle: "Humo y registro", blockScope: [EXPLORATION_SCOPE] }, null, createdBy);
+    verification = placed.unit.id;
+  }
+  const applied = await updateRun(root, run.id, { applied_at: new Date().toISOString(), applied_by: agentId, verification_unit: verification });
+  return { run: applied.id, created, verification, denied: denied.map((finding) => finding.id),
     improvements: asked.filter((finding) => finding.class === "mejora").map((finding) => ({ finding: finding.id, choice: choice(finding) })),
     then: `registra la entrega de ${run.planning_unit} con nilo history:record` };
 }

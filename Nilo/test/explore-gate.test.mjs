@@ -51,7 +51,7 @@ export async function classifiedFixture(t) {
     severity: "alta", subject: "location /old", title: "Una dirección vieja de la web lleva a un servicio apagado",
     proof: "La dirección apunta a un servicio que ya no responde", consequence: "Quien la visite dejará de ver un error y recibirá la página principal",
     impact: "location /old → 127.0.0.1:4000 sin listener", action: "quitar location /old de infra/app.conf y recargar nginx",
-    mutates: true, effect: "produccion", paths: ["infra/app.conf"], evidence: [{ probe: proxy }, { probe: ports }] } })).finding;
+    mutates: true, effect: "produccion", paths: ["infra/app.conf"], smoke: ["https://app.example/", "https://app.example/old"], evidence: [{ probe: proxy }, { probe: ports }] } })).finding;
   findings.mejora = (await recordExplorationFinding({ project: root, input: { dimension: "pruebas", category: null, class: "mejora", severity: "alta",
     subject: "pruebas de punta a punta", title: "No hay pruebas que recorran la aplicación entera", proof: "El repositorio sólo tiene pruebas sueltas",
     impact: "sin e2e", action: "añadir playwright", evidence: [{ probe: ports }] } })).finding;
@@ -161,6 +161,26 @@ test("lo que toca producción se entrega como un programa auditado en la fase de
   assert.match(item.acceptance.join("\n"), /diff: lo que cambiaría frente a lo vivo, sin comentarios/);
   const { tree } = await readInitiativeTree(root, EXPLORATION_INITIATIVE);
   // La exploración ya cerrada se archiva; la limpieza va detrás de la clasificación, primero los repos.
-  assert.deepEqual(tree.phases.map((phase) => phase.kind), ["planeacion", "desarrollo", "entrega"]);
+  assert.deepEqual(tree.phases.map((phase) => phase.kind), ["planeacion", "desarrollo", "entrega", "verificacion"]);
   assert.equal((await readExplorationFinding(root, findings.mejora.id)).decision, "later");
+});
+
+/** C2 (18.0.0): la verificación hace humo de lo afectado y deja registrado lo que quedó. */
+test("la limpieza autorizada termina en una verificación del auditor con el humo de cada sitio afectado", async (t) => {
+  const { root, findings } = await classifiedFixture(t);
+  await classifyExploration({ project: root, agentId: PLANNER });
+  const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
+  await answerQuestions(root, EXPLORATION_INITIATIVE, pendingQuestions(gate).map((entry) => ({ question_id: entry.id,
+    choice: entry.kind === "authorization" ? AUTHORIZE : "Descartarla" })), { via: "cli" });
+  const applied = await applyExploration({ project: root, agentId: PLANNER });
+  const { item } = await getWorkItem(root, applied.verification);
+  assert.deepEqual({ role: item.assigned_role, kind: item.kind, deliverable: item.deliverable }, { role: "auditor", kind: "general", deliverable: "report" });
+  const contract = item.acceptance.join(" | ");
+  assert.ok(contract.includes("https://app.example/, https://app.example/old"), "el humo de cada sitio afectado, por sonda");
+  assert.ok(contract.includes(findings.ruta.id + " (location /old)"), "lo que debía cerrarse");
+  assert.match(contract, /nilo memory:add/);
+  assert.match(contract, /--rollback TEXT/);
+  const { tree } = await readInitiativeTree(root, EXPLORATION_INITIATIVE);
+  assert.equal(locateUnitInTree(tree, applied.verification).phase.kind, "verificacion", "va detrás de la limpieza");
+  assert.equal((await readExplorationFinding(root, findings.mejora.id)).decision, "dropped");
 });

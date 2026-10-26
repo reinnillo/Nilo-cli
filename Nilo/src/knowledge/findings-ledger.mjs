@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject, scopedRelativePath, underRoot } f
 import { withLock } from "#core/lock";
 import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { describeFragments, technicalFragments } from "#core/plain-language";
-import { readProbe } from "#knowledge/probes";
+import { probeParams, readProbe } from "#knowledge/probes";
 import { currentRun } from "#knowledge/exploration-runs";
 
 /**
@@ -177,6 +177,12 @@ export async function normalizeFinding(root, input) {
     try { paths.push(scopedRelativePath(String(raw).replaceAll("\\", "/").replace(/^\.\//, ""), "paths")); } catch (error) { problems.push(error.message); }
   }
   if (mutates && effect === "repositorio" && !paths.length) problems.push("un hallazgo que cambia un repositorio nombra en paths las rutas que toca");
+  // Los sitios y las API que la limpieza afecta: la verificación les hace humo (C2).
+  const smoke = [];
+  for (const raw of Array.isArray(value.smoke) ? value.smoke : []) {
+    try { smoke.push(probeParams("http", { url: String(raw) }).url); } catch { problems.push(`smoke es una lista de direcciones http(s): ${raw}`); }
+  }
+  if (smoke.length && !mutates) problems.push("smoke sólo va en un hallazgo que muta: es lo que se comprueba después de limpiar");
   const missing = text(value.missing);
   if (kind === "no-verificado" && missing.length < 3) problems.push("un hallazgo no-verificado dice en missing qué prueba faltó");
 
@@ -222,7 +228,7 @@ export async function normalizeFinding(root, input) {
   if (problems.length) throw findingError("FINDING-INVALID", problems.join("; "));
   return { dimension, category, class: kind, severity, subject: text(value.subject), title: text(value.title), proof: text(value.proof),
     ...(mutates || text(value.consequence) ? { consequence: text(value.consequence) } : {}), impact: text(value.impact), action: text(value.action),
-    mutates, ...(mutates ? { effect, deletes } : {}), paths: [...new Set(paths)].sort(), evidence,
+    mutates, ...(mutates ? { effect, deletes } : {}), paths: [...new Set(paths)].sort(), ...(smoke.length ? { smoke: [...new Set(smoke)] } : {}), evidence,
     ...(kind === "no-verificado" ? { missing } : {}), ...(discovered ? { discovered } : {}) };
 }
 
