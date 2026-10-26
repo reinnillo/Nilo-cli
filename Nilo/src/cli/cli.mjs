@@ -51,10 +51,11 @@ import { reviewCodeUnit } from "#execution/code-unit";
 import { readExternalServiceContract, recordExternalServiceContract, validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { readFile } from "node:fs/promises";
 import { readJson, sha256 } from "#core/json";
-import { containingProject, resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { containingProject, exists, resolveInstallTarget, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { ECOSYSTEM_LOCATOR } from "#install/release-16-migration";
 import { scmCommit, scmStatus, useScmProvider } from "#install/scm-provider";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 const help = `Nilo ${VERSION}
 
@@ -495,6 +496,8 @@ async function commandProject(command, project) {
   if (installed) return installed;
   if (INSTALLATION_OPTIONAL.has(command)) return project;
   const path = await resolveProject(project ?? ".");
+  // La raíz de un ecosistema de antes de 16.0.0 no es una instalación, pero upgrade dice cómo lo será (M1).
+  if (command === "upgrade" && await exists(join(path, ECOSYSTEM_LOCATOR))) return path;
   const error = new Error(`NILO-NOT-INSTALLED: ${path} no está en ningún proyecto de Nilo (ni ella ni las carpetas que la contienen, `
     + `tienen .Nilo/config.json); pasa --project con la raíz del proyecto, o instálalo con nilo init --project ${path}`);
   error.code = "NILO-NOT-INSTALLED";

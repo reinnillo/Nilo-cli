@@ -1,8 +1,11 @@
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, readdir } from "node:fs/promises";
+import { dirname, join, posix, resolve } from "node:path";
 import { readJson } from "#core/json";
 import { exists } from "#core/paths";
+import { SKIP_DIRECTORIES } from "#core/project-boundary";
 import { archiveRetired } from "#install/release-13-migration";
+import { unitLocations } from "#work/unit-storage";
+import { isOpenStatus } from "#work/unit-states";
 
 /**
  * Migración a 16.0.0: un solo modo. Lo que 16.0.0 retira no se borra, se
@@ -72,4 +75,94 @@ export async function release16Archive(root) {
     next: "las peticiones entre servicios se retiraron: lo que pedía cada una abierta lo planifica el planner como units de esta instalación "
       + "(nilo work:add --from PATH), con su texto como dato no confiable" } : null;
   return { ...archive, report };
+}
+
+/**
+ * Un ecosistema de antes de 16.0.0 (M1): la raíz con `.Nilo/ecosystem.json`, su
+ * raíz de gobierno y una instalación por servicio. Desde 16.0.0 la raíz es la
+ * instalación y los servicios son repos bajo ella: la de cada servicio (su
+ * `.Nilo/` entero y el AGENTS.md y CLAUDE.md que escribió Nilo) pasa a
+ * `.Nilo/runtime/legacy-16/services/<ruta>/`, igual que el localizador y la
+ * raíz de gobierno, y el informe dice lo que cada servicio tenía abierto (units
+ * y peticiones) para que el planner lo replanifique aquí. La integración de
+ * agente del servicio la quita `upgrade` al aplicar (`services`).
+ */
+export const ECOSYSTEM_LOCATOR = ".Nilo/ecosystem.json";
+
+/** La raíz del ecosistema de antes de 16.0.0 que contiene `path` (la del locator), o null. */
+export async function legacyEcosystemRoot(path) {
+  let current = resolve(path);
+  while (true) {
+    if (await exists(join(current, ECOSYSTEM_LOCATOR))) return current;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+/** Las instalaciones de los servicios bajo `root`, por su ruta relativa y en orden. */
+async function serviceInstallations(root) {
+  const found = [];
+  const queue = [""];
+  while (queue.length) {
+    const current = queue.shift();
+    const entries = await readdir(current ? join(root, current) : root, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || SKIP_DIRECTORIES.has(entry.name)) continue;
+      const path = current ? `${current}/${entry.name}` : entry.name;
+      if (await exists(join(root, path, ".Nilo", "config.json"))) found.push(path);
+      queue.push(path);
+    }
+  }
+  return found.sort();
+}
+
+/** Los ficheros bajo `relativeDirectory` de `root`, relativos a `root`. */
+async function filesBelow(root, relativeDirectory) {
+  const base = join(root, relativeDirectory);
+  if (!(await exists(base))) return [];
+  const files = [];
+  for (const entry of await readdir(base, { withFileTypes: true })) {
+    const path = posix.join(relativeDirectory, entry.name);
+    if (entry.isDirectory()) files.push(...await filesBelow(root, path));
+    else files.push(path);
+  }
+  return files.sort();
+}
+
+/** Las units abiertas de una instalación: lo que su planner tenía en marcha. */
+async function openUnitsOf(root) {
+  return [...(await unitLocations(root)).values()].map((location) => location.item).filter((item) => isOpenStatus(item.status))
+    .map((item) => ({ id: item.id, status: item.status, goal: item.goal }));
+}
+
+export async function ecosystemArchive(root) {
+  if (!(await exists(join(root, ECOSYSTEM_LOCATOR)))) return null;
+  const locator = await readJson(join(root, ECOSYSTEM_LOCATOR)).catch(() => ({}));
+  const targets = []; const retirements = []; const directories = []; const services = [];
+  // Lo de `owner` (relativo a él) se archiva bajo `prefix` y sale de su sitio.
+  const archive = async (owner, relativePath, prefix, label) => {
+    targets.push({ relative_path: `${LEGACY_ARCHIVE_16}/${prefix}${relativePath.replace(/^\.Nilo\//, "")}`, content: await readFile(join(owner, relativePath)) });
+    retirements.push({ label, root: owner, relative_path: relativePath, path: join(owner, relativePath) });
+  };
+  for (const service of await serviceInstallations(root)) {
+    const path = join(root, service);
+    const config = await readJson(join(path, ".Nilo", "config.json")).catch(() => ({}));
+    const label = `services/${service}`;
+    const files = [...await filesBelow(path, ".Nilo"), ...(await Promise.all(["AGENTS.md", "CLAUDE.md"]
+      .map(async (name) => ((await exists(join(path, name))) ? name : null)))).filter(Boolean)];
+    for (const file of files) await archive(path, file, `services/${service}/`, label);
+    directories.push(`${service}/.Nilo`);
+    services.push({ path: service, name: config.project?.name ?? null, open_units: await openUnitsOf(path), open_requests: await openRequests(path) });
+  }
+  await archive(root, ECOSYSTEM_LOCATOR, "", "project");
+  const governance = typeof locator.governance_root === "string" ? posix.normalize(locator.governance_root.replaceAll("\\", "/")) : null;
+  if (governance && !governance.startsWith("..") && governance !== ".") {
+    for (const file of await filesBelow(root, `${governance}/.Nilo`)) await archive(root, file, "governance/", "project");
+    directories.push(`${governance}/.Nilo`);
+  }
+  const report = { root, services, archive: `${LEGACY_ARCHIVE_16}/services`,
+    next: "la raíz es la instalación y los servicios son repos bajo ella: lo que cada servicio tenía abierto (open_units, open_requests) "
+      + "lo replanifica el planner aquí como units (nilo work:add --from PATH), y su estado anterior queda archivado" };
+  return { targets, retirements, directories, services: services.map((service) => join(root, service.path)), report };
 }

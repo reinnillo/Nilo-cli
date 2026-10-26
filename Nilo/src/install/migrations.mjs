@@ -16,11 +16,11 @@ import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
-import { agentIntegrationStatus, syncAgentIntegration } from "#agents/hooks";
+import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { openUnitsWritingOutside } from "#install/release-11-migration";
 import { config13, release13Archive } from "#install/release-13-migration";
 import { release15Archive } from "#install/release-15-migration";
-import { release16Archive, withoutRequestDependencies } from "#install/release-16-migration";
+import { ECOSYSTEM_LOCATOR, ecosystemArchive, legacyEcosystemRoot, release16Archive, withoutRequestDependencies } from "#install/release-16-migration";
 import { retiredWatchFiles } from "#install/release-12-migration";
 import { scmMigration } from "#install/release-12-1-migration";
 import { strayHarnessDirectories } from "#install/release-12-2-migration";
@@ -433,10 +433,29 @@ async function assertUpgradableVersion(project) {
     + "Súbelo primero a 12.x (npx -y nilo-cli@12 upgrade --apply --project RUTA) y después con esta versión");
 }
 
+/**
+ * Un ecosistema de antes de 16.0.0 se sube por su raíz (M1, 16.0.0), que pasa a
+ * ser la instalación: sin instalar, se instala primero; en un servicio, se dice
+ * cuál es su raíz. Subir un servicio solo lo dejaría como otra instalación
+ * anidada bajo la de la raíz.
+ */
+async function assertEcosystemRoot(root, config) {
+  if (!config) {
+    if (!(await exists(join(root, ECOSYSTEM_LOCATOR)))) return;
+    throw new Error(`UPGRADE-ECOSYSTEM-ROOT-INSTALL: ${root} es la raíz de un ecosistema de antes de 16.0.0 y desde 16.0.0 es la instalación de todos sus servicios. `
+      + `Instálala con nilo init --project ${root} y después sube con nilo upgrade --apply --project ${root}`);
+  }
+  if (config.knowledge?.mode !== "ecosystem" || await exists(join(root, ECOSYSTEM_LOCATOR))) return;
+  const ecosystem = await legacyEcosystemRoot(dirname(root));
+  throw new Error(`UPGRADE-ECOSYSTEM-SERVICE: ${root} es un servicio del ecosistema${ecosystem ? ` de ${ecosystem}` : ""}; desde 16.0.0 hay una instalación por raíz `
+    + `y se sube la raíz, que archiva la de cada servicio: nilo upgrade --apply --project ${ecosystem ?? "RAÍZ"}`);
+}
+
 export async function planUpgrade({ project = "." } = {}) {
   const root = await resolveProject(project);
-  await assertUpgradableVersion(root);
   const configPath = join(root, ".Nilo", "config.json");
+  await assertEcosystemRoot(root, await readJson(configPath).catch(() => null));
+  await assertUpgradableVersion(root);
   const config = await readJson(configPath);
   const scm = await scmMigration(root, config);
   const { targets, configReport } = await buildTargets(root, config, scm);
@@ -484,11 +503,14 @@ export async function planUpgrade({ project = "." } = {}) {
   // 16.0.0: el buzón de peticiones se archiva en `.Nilo/runtime/legacy-16/`.
   const legacy16 = await release16Archive(root);
   for (const entry of legacy16.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+  // M1: en la raíz de un ecosistema de antes, las instalaciones de sus servicios, el localizador y el gobierno.
+  const ecosystem = await ecosystemArchive(root);
+  for (const entry of ecosystem?.targets ?? []) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
     ...legacy15.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
-    ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry }))];
+    ...legacy16.retirements.map((entry) => ({ label: "project", root: root, ...entry })), ...(ecosystem?.retirements ?? [])];
   // Lo que el upgrade escribe del almacén de trabajo queda en su diario, y un
   // proyecto sin diario (anterior a 10.0.0) lo adopta tal como queda (I1, 10.0.0).
   const work = ".Nilo/work/";
@@ -520,7 +542,7 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(legacy13.some((entry) => entry.archived.length) ? { legacy_13: Object.fromEntries(legacy13.filter((entry) => entry.archived.length)
       .map((entry) => [entry.label, entry.archived])) } : {}),
     ...(legacy15.report ? { legacy_15: legacy15.report } : {}),
-    ...(legacy16.report || requestDependencies.length ? { legacy_16: { ...(legacy16.report ?? {}),
+    ...(legacy16.report || requestDependencies.length || ecosystem ? { legacy_16: { ...(legacy16.report ?? {}), ...(ecosystem ? { ecosystem: ecosystem.report } : {}),
       ...(requestDependencies.length ? { request_dependencies: requestDependencies,
         request_dependencies_next: "estas units dejan de esperar la petición a otro servicio: el planner decide si su trabajo es otra unit de la que dependan (nilo work:update)" } : {}) } } : {}),
     ...configReport,
@@ -529,7 +551,8 @@ export async function planUpgrade({ project = "." } = {}) {
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)" } } : {}),
     workspace_regenerated: workspaceRegenerated, queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories], _journaled: journal.journaled };
+    _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories, ...(ecosystem?.directories ?? [])],
+    _services: ecosystem?.services ?? [], _journaled: journal.journaled };
 }
 
 async function assertQueueSnapshot(plan) {
@@ -680,6 +703,9 @@ export async function applyUpgrade({ project = ".", apply = false } = {}) {
     }
     // Después de escribir: si algo falla antes, el rollback restaura y estos
     // ficheros no llegaron a desaparecer.
+    // La integración de agente de cada servicio apunta a su .Nilo, que sale (M1): se quita antes, mientras
+    // conserva lo que restaura (su statusline). Vive fuera del backup, como la de la raíz.
+    for (const service of plan._services ?? []) await removeAgentIntegration({ project: service, apply: true });
     for (const item of plan._retirements ?? []) await rm(item.path, { force: true });
     // Borrar los ficheros deja el directorio vacío en pie, y "eliminar el queue"
     // significa que deje de existir. Sólo se retira si ya no queda nada dentro.
