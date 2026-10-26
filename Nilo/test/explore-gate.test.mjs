@@ -8,11 +8,13 @@ import { resolveProject } from "#core/paths";
 import { createDelegation, startAgentSession } from "#agents/agents";
 import { claimWorkItem } from "#work/claims";
 import { recordRoleOutcome } from "#work/history";
-import { listHumanGates, pendingQuestions, readHumanGate, unitHolds } from "#work/human-gate";
+import { AUTHORIZE, DENY, answerQuestions, listHumanGates, pendingQuestions, readHumanGate, requireAuthorization, unitHolds } from "#work/human-gate";
+import { getWorkItem } from "#work/work-items";
+import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { technicalFragments } from "#core/plain-language";
 import { recordProbe } from "#knowledge/probes";
 import { readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
-import { EXPLORATION_INITIATIVE, classifyExploration, startExploration } from "#knowledge/explore";
+import { EXPLORATION_INITIATIVE, applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-gate-explorar-${process.pid}`);
 const PLANNER = "clasificador-a";
@@ -99,4 +101,66 @@ test("explore:classify lleva al Human-Gate en un solo lote lo que muta y cada me
   await assert.rejects(classifyExploration({ project: root, agentId: PLANNER }), /EXPLORE-CLASSIFIED/);
   await assert.rejects(recordExplorationFinding({ project: root, id: findings.resto.id, input: { ...findings.resto, evidence: findings.resto.evidence.map((entry) => entry.probe ? { probe: entry.probe } : { source: `${entry.file}:${entry.line}` }) } }),
     /FINDING-ASKED/, "lo preguntado no se reescribe: es lo que respondió el propietario");
+});
+
+/**
+ * C1 (18.0.0): con el lote respondido, la limpieza autorizada nace ligada a su
+ * pregunta; una denegada no crea nada.
+ */
+test("explore:apply crea la limpieza sólo de lo autorizado, ligada a su pregunta, y explore:verify es su aceptación", async (t) => {
+  const { root, opened, findings } = await classifiedFixture(t);
+  await classifyExploration({ project: root, agentId: PLANNER });
+  await assert.rejects(applyExploration({ project: root, agentId: PLANNER }), /EXPLORE-AWAITING-OWNER/, "sin las respuestas no se planifica nada");
+  const question = async (finding) => (await readExplorationFinding(root, finding.id)).gate.question_id;
+  await answerQuestions(root, EXPLORATION_INITIATIVE, [
+    { question_id: await question(findings.resto), choice: AUTHORIZE },
+    { question_id: await question(findings.ruta), choice: DENY },
+    { question_id: await question(findings.mejora), choice: "Llevarla al trabajo" }], { via: "cli" });
+  const applied = await applyExploration({ project: root, agentId: PLANNER });
+  assert.deepEqual(applied.created.map((entry) => entry.findings), [[findings.resto.id]], "sólo lo autorizado tiene unit");
+  assert.deepEqual(applied.denied, [findings.ruta.id]);
+  const [{ unit: cleanup }] = applied.created;
+  const { item } = await getWorkItem(root, cleanup);
+  assert.equal(item.kind, "code");
+  assert.deepEqual(item.code_unit.scope.write_paths, ["web/dist.prev-1/**"], "sólo las rutas del hallazgo");
+  assert.equal(item.code_unit.acceptance.test_command, `nilo explore:verify --finding ${findings.resto.id}`);
+  const { tree } = await readInitiativeTree(root, EXPLORATION_INITIATIVE);
+  assert.equal(locateUnitInTree(tree, cleanup).phase.kind, "desarrollo");
+
+  const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
+  const byId = (id) => gate.questions.find((entry) => entry.id === id);
+  assert.deepEqual(byId(await question(findings.resto)).affects, [opened.planning_unit, cleanup].sort(), "affects apunta a la unit de limpieza");
+  assert.deepEqual(byId(await question(findings.ruta)).affects, [opened.planning_unit], "la denegada no se liga a nada");
+  assert.equal((await requireAuthorization(root, cleanup)).question_id, await question(findings.resto), "requireAuthorization la encuentra respondida");
+  assert.equal(pendingQuestions(gate).length, 0, "no se añadió ninguna pregunta al ejecutar");
+  assert.equal((await readExplorationFinding(root, findings.resto.id)).cleanup_unit, cleanup);
+  assert.equal((await readExplorationFinding(root, findings.ruta.id)).decision, "denied");
+  assert.equal((await readExplorationFinding(root, findings.mejora.id)).decision, "approved");
+  await assert.rejects(applyExploration({ project: root, agentId: PLANNER }), /EXPLORE-APPLIED/);
+
+  const before = await verifyExploration({ project: root, findings: [findings.resto.id, findings.ruta.id] });
+  assert.equal(before.ok, false);
+  assert.match(before.results[0].problems.join("; "), /sigue existiendo/);
+  assert.match(before.results[1].problems.join("; "), /no tiene unit de limpieza/);
+  await rm(join(root, "web", "dist.prev-1"), { recursive: true, force: true });
+  assert.deepEqual(await verifyExploration({ project: root, findings: [findings.resto.id] }), { ok: true, results: [{ finding: findings.resto.id, ok: true }] });
+});
+
+test("lo que toca producción se entrega como un programa auditado en la fase de entrega", async (t) => {
+  const { root, findings } = await classifiedFixture(t);
+  await classifyExploration({ project: root, agentId: PLANNER });
+  const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
+  await answerQuestions(root, EXPLORATION_INITIATIVE, pendingQuestions(gate).map((entry) => ({ question_id: entry.id,
+    choice: entry.kind === "authorization" ? AUTHORIZE : "Más adelante" })), { via: "cli" });
+  const applied = await applyExploration({ project: root, agentId: PLANNER });
+  const production = applied.created.find((entry) => entry.findings.includes(findings.ruta.id));
+  const { item } = await getWorkItem(root, production.unit);
+  assert.deepEqual({ kind: item.kind, risk: item.risk, write: item.write_set }, { kind: "general", risk: "high", write: [".Nilo/exploration/programs"] },
+    "un programa en .Nilo que audita el auditor");
+  assert.match(item.acceptance.join("\n"), /respalda, prueba \(nginx -t o equivalente\), recarga y vuelve atrás/);
+  assert.match(item.acceptance.join("\n"), /diff: lo que cambiaría frente a lo vivo, sin comentarios/);
+  const { tree } = await readInitiativeTree(root, EXPLORATION_INITIATIVE);
+  // La exploración ya cerrada se archiva; la limpieza va detrás de la clasificación, primero los repos.
+  assert.deepEqual(tree.phases.map((phase) => phase.kind), ["planeacion", "desarrollo", "entrega"]);
+  assert.equal((await readExplorationFinding(root, findings.mejora.id)).decision, "later");
 });

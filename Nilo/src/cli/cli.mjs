@@ -26,7 +26,7 @@ import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedba
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
 import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
-import { classifyExploration, startExploration } from "#knowledge/explore";
+import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
 import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
@@ -165,6 +165,14 @@ Uso:
     corrida que muta (una autorizacion) y cada mejora (una decision). Nilo compone cada pregunta de los campos del
     hallazgo, en palabras de todos los dias: que es, la prueba y que pasa si se hace. Las preguntas retienen la unit
     de clasificacion hasta que el propietario responda; el resto del flujo sigue.
+  nilo explore:apply --agent-id ID [--project PATH]
+    Con el lote respondido, la limpieza autorizada entra al plan de exploracion-proyecto: una unit de codigo por tema
+    (proxy, programas, definiciones, documentacion, publicado, datos, seguridad, restos) con las rutas de sus
+    hallazgos, cuya aceptacion es explore:verify, y una unit de entrega por hallazgo que toca produccion, datos o algo
+    vivo, que entrega su programa y su diff. Cada unit nace ligada a su autorizacion; una denegada no crea nada.
+  nilo explore:verify --finding H-NNN [--project PATH]
+    La aceptacion de una unit de limpieza (--finding repetible): la autorizacion sigue concedida y el efecto se ve.
+    Lo publicado sin registrar sigue igual a lo que corre; lo demas cambio o ya no existe. Sale con 1 si no.
   nilo explore:probe [--project PATH]
     El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
   nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
@@ -682,6 +690,7 @@ function parseArgs(args) {
     else if (arg === "--host") options.host = args[++index];
     else if (arg === "--param") options.params.push(args[++index]);
     else if (arg === "--request") options.request = args[++index];
+    else if (arg === "--finding") (options.findings ??= []).push(args[++index]);
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--planning-context") options.planningContext = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
@@ -1141,6 +1150,13 @@ export async function runCli(args) {
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
   if (command === "explore") { printJson(await startExploration({ project: options.project, sessionId: options.sessionId })); return; }
   if (command === "explore:classify") { printJson(await classifyExploration({ project: options.project, agentId: options.agentId })); return; }
+  if (command === "explore:apply") { printJson(await applyExploration({ project: options.project, agentId: options.agentId })); return; }
+  if (command === "explore:verify") {
+    const verified = await verifyExploration({ project: options.project, findings: options.findings ?? [] });
+    printJson(verified);
+    if (!verified.ok) process.exitCode = 1;
+    return;
+  }
   if (command === "explore:finding") {
     if (options.from === undefined) {
       if (options.id === undefined || (options.request === undefined && options.rollback === undefined)) {

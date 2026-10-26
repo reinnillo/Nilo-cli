@@ -1,13 +1,17 @@
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
+import { readProbe, runProbe } from "#knowledge/probes";
 import { appendRun, currentRun, updateRun } from "#knowledge/exploration-runs";
 import { listClaims } from "#work/claims";
 import { listDelegations } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
-import { addQuestions } from "#work/human-gate";
+import { AUTHORIZE, addQuestions, linkAuthorization, readHumanGate, requireAuthorization } from "#work/human-gate";
 import { createComposedUnit } from "#work/work-items";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
-import { DIMENSIONS, DIMENSION_IDS, annotateExplorationFinding, listExplorationFindings } from "#knowledge/findings-ledger";
+import { DIMENSIONS, DIMENSION_IDS, annotateExplorationFinding, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 
 /**
  * `nilo explore` (E2, 18.0.0): el paso que entiende el proyecto contra lo que
@@ -171,4 +175,199 @@ export async function classifyExploration({ project = ".", agentId } = {}) {
     ...(asked.length ? { human_gate: `nilo human-gate:list --initiative ${EXPLORATION_INITIATIVE}`,
       then: `suelta el claim de ${run.planning_unit}; con las respuestas, reclámala y corre nilo explore:apply` }
       : { then: `nada que preguntar: nilo explore:apply planifica la verificación` }) };
+}
+
+/**
+ * Los temas de la limpieza en un repo (C1): cada uno es una unit, y su PASS
+ * commitea por repo y por tema, sólo las rutas de sus hallazgos (el commit por
+ * unit y por repo de 16.0.0).
+ */
+const REPOSITORY_THEMES = Object.freeze([
+  ["proxy", "la fuente del proxy", ["ruta-del-proxy"]],
+  ["programas", "los programas", ["programa-cumplido", "programa-peligroso"]],
+  ["definiciones", "las definiciones de servicios", ["definicion-que-miente", "servicio-duplicado"]],
+  ["documentacion", "la documentación", ["documentacion-que-engana"]],
+  ["publicado", "lo publicado sin registrar", ["publicado-sin-registrar"]],
+  ["datos", "las migraciones aplicadas a mano", ["migracion-a-mano"]],
+  ["seguridad", "lo que expone secretos", ["seguridad"]],
+  ["restos", "los restos y las piezas sin uso", ["resto", "pieza-sin-uso"]],
+]);
+
+const themeOf = (finding) => REPOSITORY_THEMES.find(([, , categories]) => categories.includes(finding.category)) ?? REPOSITORY_THEMES.at(-1);
+
+/** Las rutas de escritura de un hallazgo: un directorio se cubre entero. */
+async function writePatterns(root, paths) {
+  const patterns = [];
+  for (const path of paths) {
+    const directory = await stat(join(root, path)).then((entry) => entry.isDirectory()).catch(() => false);
+    patterns.push(directory ? `${path}/**` : path);
+  }
+  return [...new Set(patterns)].sort();
+}
+
+export const PROGRAMS_DIRECTORY = ".Nilo/exploration/programs";
+
+const CLEANUP_FORBIDDEN = Object.freeze(["Tocar rutas que no son de un hallazgo autorizado", "Editar SQL que ya se aplicó",
+  "Reconstruir servicios o quitar huérfanos con una lista de servicios desactualizada", "Borrar sin la sonda de uso del hallazgo"]);
+
+/** La unit de código que limpia en los repos los hallazgos autorizados de un tema. */
+async function repositoryCleanup(root, [theme, title], findings) {
+  const writes = await writePatterns(root, findings.flatMap((finding) => finding.paths));
+  const verify = `nilo explore:verify ${findings.map((finding) => `--finding ${finding.id}`).join(" ")}`;
+  return {
+    goal: `Limpiar en los repositorios ${title}: ${findings.map((finding) => finding.id).join(", ")}`,
+    kind: "code",
+    // Lo que work:add --from deriva del code_unit, dicho aquí: alcance, aceptación y prueba.
+    readSet: writes, writeSet: writes, tests: [verify], acceptance: findings.map((finding) => `${finding.id}: ${finding.title}`),
+    codeUnit: {
+      title: `Limpieza de ${title}`,
+      objective: { outcome: findings.map((finding) => `${finding.id}: ${finding.action}`).join("; "),
+        non_goals: ["Cambiar lo que el propietario no autorizó", "Mejorar el código de paso"] },
+      scope: { read_paths: writes, write_paths: writes, forbidden_paths: [], max_files_changed: 200 },
+      contract: { inputs: findings.map((finding) => `${finding.id} (${finding.subject}), autorizado en ${finding.gate.question_id}`),
+        outputs: findings.map((finding) => finding.action),
+        invariants: ["Sólo cambian las rutas de los hallazgos autorizados", "Cada hallazgo autorizado queda resuelto como dice su acción"],
+        edge_cases: findings.filter((finding) => finding.deletes).map((finding) => `${finding.id} borra: su sonda de uso dijo que nadie lo usa`) },
+      implementation_guidance: { required: findings.map((finding) => finding.action), forbidden: [...CLEANUP_FORBIDDEN],
+        references: findings.map((finding) => `.Nilo/exploration/findings/${finding.id}.json`) },
+      acceptance: { checks: findings.map((finding) => `${finding.id}: ${finding.title}`), test_command: verify },
+    },
+    executionProfile: { deterministic: true, ambiguity: "low", architecture_dependency: false,
+      justification: `Limpieza de ${theme} acotada a las rutas de hallazgos autorizados y comprobada por su prueba` },
+    theme, writes,
+  };
+}
+
+/** La unit que entrega como programa lo que necesita root o toca producción, datos o algo vivo. */
+function productionCleanup(finding) {
+  const program = `${PROGRAMS_DIRECTORY}/${finding.id}`;
+  return {
+    goal: `Entregar el programa que resuelve ${finding.id} en producción: ${finding.subject}`,
+    kind: "general", risk: "high", deliverable: "report", assignedRole: "planner", writeSet: [PROGRAMS_DIRECTORY],
+    // La prueba que no lo ejecuta: que el programa es sh válido. Correrlo es del propietario, con root.
+    tests: [`sh -n ${program}.sh`],
+    acceptance: [
+      `Qué hace: ${finding.action}. Autorizado por el propietario en ${finding.gate.question_id}.`,
+      `Antes del programa, ${program}.diff: lo que cambiaría frente a lo vivo, sin comentarios.`,
+      `El programa, ${program}.sh: idempotente; respalda, prueba (nginx -t o equivalente), recarga y vuelve atrás solo si falla.`,
+      "El auditor rechaza el programa al que le falte el respaldo, la prueba, la recarga o la vuelta atrás.",
+      "El esqueleto está en la guía: nilo guide explore.",
+    ],
+  };
+}
+
+/** Coloca una unit compuesta: la primera abre su fase y su bloque, las siguientes van en ellos. */
+async function placeComposed(root, spec, opening, where, createdBy) {
+  const placement = where ? { phase: where.phase.id, block: where.block.id } : opening;
+  const unit = await createComposedUnit(root, { ...spec, initiativeId: EXPLORATION_INITIATIVE, ...placement }, { createdBy });
+  return { unit, where: where ?? locateUnitInTree((await readInitiativeTree(root, EXPLORATION_INITIATIVE)).tree, unit.id) };
+}
+
+/**
+ * `nilo explore:apply` (C1, 18.0.0): con el lote respondido, la limpieza
+ * autorizada entra al plan de la misma initiative.
+ *
+ * - Lo que cambia un repo: una unit de código por tema, en `desarrollo`, con
+ *   las rutas de sus hallazgos. Su aceptación es `nilo explore:verify`.
+ * - Lo que toca producción, datos o algo vivo: una unit en `entrega` por
+ *   hallazgo, que entrega su programa y su diff, y que audita el auditor.
+ *
+ * Cada unit nace ligada a sus preguntas (`linkAuthorization`) y se comprueba con
+ * `requireAuthorization`. Una autorización denegada no crea nada; una mejora
+ * aprobada queda como pedido para el flujo.
+ */
+export async function applyExploration({ project = ".", agentId } = {}) {
+  const root = await resolveProject(project);
+  const { run, createdBy } = await requireClassifier(root, agentId);
+  if (!run.classified_at) throw new Error(`EXPLORE-NOT-CLASSIFIED: ${run.id} no se clasificó; corre nilo explore:classify`);
+  if (run.applied_at) throw new Error(`EXPLORE-APPLIED: ${run.id} ya se aplicó (${run.applied_at})`);
+  const gate = await readHumanGate(root, EXPLORATION_INITIATIVE);
+  const asked = (await listExplorationFindings(root, { run: run.id })).filter((finding) => finding.gate);
+  const answers = new Map(asked.map((finding) => [finding.id, gate.questions.find((question) => question.id === finding.gate.question_id)]));
+  const waiting = asked.filter((finding) => !answers.get(finding.id)?.answer);
+  if (waiting.length) {
+    throw new Error(`EXPLORE-AWAITING-OWNER: ${waiting.map((finding) => `${finding.id} (${finding.gate.question_id})`).join(", ")} sigue sin respuesta; `
+      + `pregúntalo con nilo human-gate:list --initiative ${EXPLORATION_INITIATIVE}`);
+  }
+  const choice = (finding) => answers.get(finding.id).answer.choice;
+  const authorized = asked.filter((finding) => finding.mutates && choice(finding) === AUTHORIZE);
+  const denied = asked.filter((finding) => finding.mutates && choice(finding) !== AUTHORIZE);
+  for (const finding of denied) await annotateExplorationFinding(root, finding.id, { decision: "denied" });
+  for (const finding of asked.filter((entry) => entry.class === "mejora")) {
+    await annotateExplorationFinding(root, finding.id, { decision: choice(finding) === IMPROVEMENT_OPTIONS.take ? "approved"
+      : choice(finding) === IMPROVEMENT_OPTIONS.drop ? "dropped" : "later" });
+  }
+  const created = [];
+  const link = async (unit, findings) => {
+    for (const finding of findings) {
+      await linkAuthorization(root, EXPLORATION_INITIATIVE, finding.gate.question_id, unit.id);
+      await annotateExplorationFinding(root, finding.id, { decision: "authorized", cleanup_unit: unit.id });
+    }
+    const authorization = await requireAuthorization(root, unit.id);
+    created.push({ unit: unit.id, findings: findings.map((finding) => finding.id), authorization: authorization.question_id });
+  };
+  const repository = authorized.filter((finding) => finding.effect === "repositorio");
+  const specs = [];
+  for (const theme of REPOSITORY_THEMES) {
+    const findings = repository.filter((finding) => themeOf(finding) === theme);
+    if (findings.length) specs.push([await repositoryCleanup(root, theme, findings), findings]);
+  }
+  const blockScope = [...new Set(specs.flatMap(([spec]) => spec.writes))].sort();
+  let where = null;
+  for (const [{ theme: _theme, writes: _writes, ...spec }, findings] of specs) {
+    const placed = await placeComposed(root, spec, { phaseTitle: "Limpieza en los repositorios", phaseKind: "desarrollo",
+      phaseDeliverable: "Los repositorios sin lo que el propietario autorizó quitar", phaseExitCriteria: "Cada limpieza autorizada pasó su prueba y se commiteó",
+      blockTitle: "Limpieza por tema", blockScope }, where, createdBy);
+    where = placed.where;
+    await link(placed.unit, findings);
+  }
+  where = null;
+  for (const finding of authorized.filter((entry) => entry.effect !== "repositorio")) {
+    const placed = await placeComposed(root, productionCleanup(finding), { phaseTitle: "Entrega en producción", phaseKind: "entrega",
+      phaseDeliverable: "Un programa auditado por cada cambio autorizado en producción",
+      phaseExitCriteria: "Cada programa tiene su diff, su respaldo, su prueba, su recarga y su vuelta atrás",
+      blockTitle: "Programas de producción", blockScope: [PROGRAMS_DIRECTORY] }, where, createdBy);
+    where = placed.where;
+    await link(placed.unit, [finding]);
+  }
+  const applied = await updateRun(root, run.id, { applied_at: new Date().toISOString(), applied_by: agentId });
+  return { run: applied.id, created, denied: denied.map((finding) => finding.id),
+    improvements: asked.filter((finding) => finding.class === "mejora").map((finding) => ({ finding: finding.id, choice: choice(finding) })),
+    then: `registra la entrega de ${run.planning_unit} con nilo history:record` };
+}
+
+/**
+ * `nilo explore:verify --finding H-NNN` (C1): la aceptación de una unit de
+ * limpieza. La autorización sigue respondida (`requireAuthorization`) y el
+ * efecto se ve: lo publicado sin registrar sigue igual a lo que corre (se
+ * vuelven a correr sus sondas compare) y lo demás cambió o ya no existe.
+ */
+export async function verifyExploration({ project = ".", findings: ids = [], executor } = {}) {
+  const root = await resolveProject(project);
+  if (!ids.length) throw new Error("EXPLORE-VERIFY: --finding H-NNN (repetible) nombra lo que se limpió");
+  const results = [];
+  for (const id of ids) {
+    const finding = await readExplorationFinding(root, id);
+    const problems = [];
+    if (!finding.cleanup_unit) problems.push("no tiene unit de limpieza: no se autorizó o no se aplicó");
+    else await requireAuthorization(root, finding.cleanup_unit).catch((error) => problems.push(error.message));
+    if (finding.class === "publicado-sin-registrar") {
+      for (const evidence of finding.evidence.filter((entry) => entry.type === "compare")) {
+        const original = await readProbe(root, evidence.probe);
+        const again = await runProbe({ project: root, type: "compare", params: original.params, host: original.host === "local" ? null : original.host,
+          ...(executor ? { executor } : {}) });
+        if (again.summary?.equal !== true) problems.push(`${original.params.file} ya no es igual a lo que corre (${again.id})`);
+      }
+    } else {
+      for (const evidence of finding.evidence.filter((entry) => entry.file)) {
+        const current = await readFile(join(root, evidence.file)).then((bytes) => sha256(bytes)).catch(() => null);
+        if (current === evidence.sha256) problems.push(`${evidence.file} sigue como estaba cuando se registró el hallazgo`);
+      }
+      if (finding.deletes) {
+        for (const path of finding.paths) if (await stat(join(root, path)).then(() => true).catch(() => false)) problems.push(`${path} sigue existiendo`);
+      }
+    }
+    results.push({ finding: id, ok: problems.length === 0, ...(problems.length ? { problems } : {}) });
+  }
+  return { ok: results.every((result) => result.ok), results };
 }

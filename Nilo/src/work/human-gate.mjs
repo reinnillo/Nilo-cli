@@ -417,6 +417,28 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
 }
 
 /**
+ * Liga una autorización ya concedida a la unit que la ejecutará (C1, 18.0.0).
+ *
+ * La exploración pregunta al clasificar, cuando la unit de limpieza todavía no
+ * existe: nace sólo si el propietario autoriza, y una denegada no crea nada.
+ * Al nacer, se suma al `affects` de su pregunta; la respuesta no cambia, que es
+ * la prueba de lo que se autorizó. Con eso `requireAuthorization` la encuentra
+ * respondida, por la misma vía que cualquier otra.
+ */
+export async function linkAuthorization(root, initiativeId, questionId, unitId) {
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const gate = await readHumanGate(root, initiativeId);
+    const question = gate.questions.find((entry) => entry.id === questionId);
+    if (!question || question.kind !== "authorization") throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiativeId} no tiene la autorización ${questionId}`);
+    if (!question.answer) throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${questionId} sigue sin respuesta`);
+    if (question.answer.choice !== AUTHORIZE) throw new Error(`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario no autorizó ${questionId}: no se liga ninguna unit`);
+    if (!(await initiativeUnits(root, initiativeId)).has(unitId)) throw invalid(`${questionId}: ${unitId} no es una unit de ${initiativeId}`);
+    return writeGate(root, { ...gate, questions: gate.questions.map((entry) => (entry.id === questionId
+      ? { ...entry, affects: [...new Set([...entry.affects, unitId])].sort() } : entry)) });
+  });
+}
+
+/**
  * Las fases del Human-Gate en que está una unit. Desde 9.0.0 no hay cierre
  * aparte: lleva a DONE el PASS del auditor o, si la unit no lo exige, su
  * entrega, así que `close` retiene ese paso. Única regla para `next` y el handoff.

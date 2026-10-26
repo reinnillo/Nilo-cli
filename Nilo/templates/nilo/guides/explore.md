@@ -64,3 +64,37 @@ inventario), nunca en claro.
 - **arquitectura, pruebas, metodologia, interfaz:** lo vigente y las mejoras, por gravedad. Lo que descubras que
   el flujo debe saber va en `discovered` de un hallazgo vigente: la validación que el proyecto corre, su comando de
   despliegue o las rutas de su interfaz.
+
+## Clasificación (la unit de planeacion)
+
+1. Revisa los hallazgos (`nilo explore:findings`) y reescribe con `nilo explore:finding --id H-NNN --from FILE` los
+   que no se sostengan.
+2. `nilo explore:classify`: Nilo compone el lote del Human-Gate. Pregunta una autorización por cada hallazgo que
+   muta y una decisión por cada mejora, en palabras de todos los días (qué es, la prueba y qué pasa si se quita).
+   También escribe `EXPLORACION.md` y las salidas: la memoria por dimensión, las validaciones, el despliegue y las
+   rutas de interfaz.
+3. Suelta el claim. La unit queda retenida hasta que el propietario responda; el resto del flujo sigue.
+4. Con las respuestas, reclámala otra vez y corre `nilo explore:apply`. Crea una unit de limpieza por tema y por
+   autorización concedida, y la verificación. Una denegada no crea nada.
+
+## Limpieza y verificación
+
+- Lo que cambia un repo es una unit de código: sólo las rutas del hallazgo, y el PASS commitea por repo. Su
+  aceptación es `nilo explore:verify --finding H-NNN`.
+- Lo que necesita root se entrega como un programa idempotente en `.Nilo/exploration/programs/`. Respalda,
+  prueba (`nginx -t` o equivalente), recarga y vuelve atrás solo si falla. Antes de él va el diff de lo que
+  cambiaría frente a lo vivo, sin comentarios. El auditor lo exige.
+
+```sh
+#!/bin/sh
+set -eu
+BACKUP="/var/backups/nilo-$(date +%Y%m%d%H%M%S)"
+mkdir -p "$BACKUP" && cp -a /etc/nginx "$BACKUP/"           # respaldo
+# … el cambio, idempotente: no falla ni duplica si ya está hecho …
+if nginx -t; then systemctl reload nginx                    # prueba y recarga
+else rm -rf /etc/nginx && cp -a "$BACKUP/nginx" /etc/nginx; exit 1; fi   # vuelta atrás
+```
+
+- La verificación hace el humo de cada sitio y API afectados con `http`, y comprueba con `ports` y `http` que las
+  rutas y los puertos que debían cerrarse ya no llegan. Lo durable va a la memoria (`nilo memory:add`), lo
+  pendiente a units y la vuelta atrás al hallazgo (`nilo explore:finding --id H-NNN --rollback TEXT`).
