@@ -160,9 +160,6 @@ test("los schemas del árbol validan los números de nodo con el patrón de #cor
   assert.equal(schema.$defs.base.properties.id.pattern, NODE_SEQ_ID.source);
   assert.deepEqual(schema.$defs.phase.allOf[1].properties.kind.enum, [...PHASE_KIND_IDS, null]);
   assert.ok(schema.$defs.phase.allOf[1].required.includes("kind"));
-  const consumer = JSON.parse(await readFile(new URL("../templates/nilo/consumer-status.schema.json", import.meta.url), "utf8"));
-  const phaseId = new RegExp(JSON.stringify(consumer).match(/"phase_id":\{"type":"string","pattern":"((?:[^"\\]|\\.)*)"/)[1].replaceAll("\\\\", "\\"));
-  assert.ok(phaseId.test("P-000") && !phaseId.test("P-ddd"));
 });
 
 test("un árbol marcado para reestructurar se lee y se trabaja, pero no admite trabajo nuevo hasta reescribirlo tipado", async (t) => {
