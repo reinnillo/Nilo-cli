@@ -50,7 +50,7 @@ test("instalacion nueva valida de extremo a extremo", async (t) => {
   t.after(cleanup);
   const report = await validateProject(root);
   assert.equal(report.ok, true, report.errors.join("\n"));
-  assert.equal(report.counts.documents, 0);
+  assert.equal(report.counts.documents, undefined, "la instalación ya no siembra documentos (F2, 18.0.0)");
 });
 
 // C3 (15.0.0): HANDOFF.md es bajo demanda; cada comando deja al día sólo CURRENT.json.
