@@ -14,6 +14,8 @@ import { flashWritable, openFlashes } from "#work/flash";
 import { isOwnerAuthorityPath } from "#governance/owner-profile";
 import { WORK_STORE_DRAFTS, isStorePath, isWorkStorePath } from "#work/store-journal";
 import { REQUEST_STORE } from "#work/request-store";
+import { isUiPath, readUiPaths } from "#work/ui-paths";
+import { UI_ROLE } from "#agents/roles";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 
 /**
@@ -148,8 +150,9 @@ async function agentUnits(root, agentId) {
   const bound = (await liveUnitClaims(root)).filter((claim) => claim.agent_id === agentId);
   if (!bound.length) return [];
   const items = new Map((await listWorkItems(root)).map((item) => [item.id, item]));
-  return [...new Set(bound.filter((claim) => items.has(claim.work_item_id) && claimWrites(claim, items.get(claim.work_item_id)))
-    .map((claim) => claim.work_item_id))];
+  const ids = new Set(bound.filter((claim) => items.has(claim.work_item_id) && claimWrites(claim, items.get(claim.work_item_id)))
+    .map((claim) => claim.work_item_id));
+  return [...ids].map((id) => items.get(id));
 }
 
 const holderOf = (reservation) => (reservation.holder
@@ -263,8 +266,15 @@ export async function writeDecision(root, relativePath, { agentId = null, record
   const flash = (await openFlashes(root)).find((entry) => flashWritable(entry, path));
   if (flash) return { decision: "allow", reason: `dentro de las rutas del flash ${flash.id}, que se está codeando` };
 
+  const units = await agentUnits(root, agentId);
+  // La interfaz es del agente UI/UX (R2, 14.0.0): sólo la escribe quien trabaja una unit suya.
+  const uiPaths = await readUiPaths(root);
+  if (isUiPath(uiPaths, path) && !units.some((unit) => unit.assigned_role === UI_ROLE)) {
+    return { decision: "deny", reason: `${path} es interfaz (config.ui.paths): sólo la escribe el agente UI/UX en una unit suya. `
+      + "Si hace falta, devuélvelo al planner para que la planifique como unit del ui-ux." };
+  }
   const reservations = await liveReservations(root);
-  const mine = await agentUnits(root, agentId);
+  const mine = units.map((unit) => unit.id);
   const own = mine.length === 1 ? reservations.find((entry) => entry.unit_id === mine[0]) ?? null : null;
   if (own && reservationCovers(own, path)) {
     if (own.forbidden_paths.some((pattern) => pathMatchesPattern(path, pattern))) {

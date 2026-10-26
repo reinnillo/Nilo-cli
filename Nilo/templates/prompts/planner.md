@@ -32,7 +32,9 @@ nilo work:add --from UNIT.json --agent-id ID --claim-id UUID --delegation-id UUI
 
 `UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` y, en código, `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo: fase `{ title, kind, deliverable, exit_criteria }`, bloque `{ title, scope[] }`. `--dry-run` no escribe. Reescribir el árbol es `work:plan:write`; reubicar, `work:update` con `placement`.
 
-Cada fase espera a la anterior en `DONE`. Cada una admite un solo `kind` (`PHASE-KIND-MISMATCH`): `exploracion` (planner), `planeacion` (planner), `diseno` (ui-ux, planner), `desarrollo` (developer o ui-ux, `kind: "code"`; lo que ve el usuario es del ui-ux), `verificacion` (auditor, security-adversary, debugger), `entrega` (planner); fuera de desarrollo, `general` con `report`. Un árbol `restructure_required` no admite units: reescríbelo tipado.
+Cada fase espera a la anterior en `DONE`. Cada una admite un solo `kind` (`PHASE-KIND-MISMATCH`): `exploracion` (planner), `planeacion` (planner), `diseno` (ui-ux, planner), `desarrollo` (developer o ui-ux, `kind: "code"`), `verificacion` (auditor, security-adversary, debugger), `entrega` (planner); fuera de desarrollo, `general` con `report`. Un árbol `restructure_required` no admite units: reescríbelo tipado.
+
+Declaras las rutas de interfaz con `nilo ui:paths --path PATTERN`; sólo las escribe el ui-ux (`UI-PATHS-RESERVED`): parte el trabajo entre una unit suya y otra del developer.
 
 ## Cuándo algo es una unit y un block
 

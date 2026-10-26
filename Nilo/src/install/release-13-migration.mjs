@@ -128,6 +128,8 @@ export function config13(config, canonical) {
     quality: { validations },
     validation: canonical.validation,
     security_adversary: canonical.securityAdversary,
+    // Las rutas de interfaz son del proyecto (R2, 14.0.0).
+    ...(config.ui ? { ui: config.ui } : {}),
   };
   const report = {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",

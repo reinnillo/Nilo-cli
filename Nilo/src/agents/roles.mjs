@@ -67,6 +67,8 @@ export const RETIRED_ROLE_REPLACEMENT = Object.freeze({ "frontend-developer": "d
  */
 export const CODE_ROLES = Object.freeze(["developer", "ui-ux"]);
 export const DEFAULT_CODE_ROLE = "developer";
+/** El dueño exclusivo de las rutas de interfaz (`config.ui.paths`, R2 14.0.0). */
+export const UI_ROLE = "ui-ux";
 export const isCodeRole = (role) => CODE_ROLES.includes(role);
 
 /**

@@ -13,6 +13,7 @@ import { roleBrief } from "#agents/briefs";
 import { readGuide } from "#agents/guides";
 import { serveMcp } from "#agents/mcp-server";
 import { removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
+import { uiPathsCommand } from "#work/ui-paths";
 import { absenceReport, relayHook, relayStatus, stopRelay } from "#agents/relay";
 import { listSessions } from "#agents/sessions";
 import { configureAutonomy } from "#agents/relay-state";
@@ -180,6 +181,9 @@ Uso:
   nilo status [--project PATH]
   nilo context [--project PATH]
   nilo generate [--project PATH]
+  nilo ui:paths [--path PATTERN ...] [--project PATH]
+    Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Sólo el agente UI/UX las
+    escribe: work:add y work:update rechazan una unit de otro rol que las toque, y el gate de escritura la edición.
   nilo work:add --from FILE --agent-id ID --claim-id UUID --delegation-id UUID --planning-context CONTEXT [--dry-run] [--project PATH]
     La unit en un JSON del proyecto: goal, kind, risk, deliverable, placement {initiative, phase, block},
     depends_on, security y, con kind=code, code_unit sin id (objeto o ruta) y execution_profile {deterministic,
@@ -1138,6 +1142,7 @@ export async function runCli(args) {
     return;
   }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
+  if (command === "ui:paths") { printJson(await uiPathsCommand(options)); return; }
   if (command === "git:identity:show") { printJson(await showGitIdentity(options)); return; }
   if (command === "git:identity:apply") { printJson(await applyGitIdentity(options)); return; }
   if (command === "git:hooks:install") { printJson(await installGitHooks(options)); return; }

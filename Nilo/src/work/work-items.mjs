@@ -19,6 +19,7 @@ import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSe
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
 import { ecosystemServices } from "#knowledge/ecosystem";
 import { writeOutsideProblem } from "#core/project-boundary";
+import { uiPathsProblem } from "#work/ui-paths";
 
 /**
  * Detecta y agrega señales de sobredimensión a la revisión de una unit.
@@ -182,6 +183,9 @@ export async function validatePathScope(root, item, { writing = false } = {}) {
   if (writing) {
     const problem = await unitWriteOutsideProblem(root, item, { discovery });
     if (problem) throw Object.assign(new Error(problem), { code: "WRITE-OUTSIDE-PROJECT" });
+    // La interfaz es del agente UI/UX (R2, 14.0.0).
+    const ui = await uiPathsProblem(root, item, unitWritePaths(item));
+    if (ui) throw Object.assign(new Error(ui), { code: "UI-PATHS-RESERVED" });
   }
   const scopeRoot = discovery.config.mode === "ecosystem" ? resolve(discovery.config.ecosystem_root) : root;
   for (const [field, values] of [["read_set", item.read_set], ["write_set", item.write_set]]) {
