@@ -50,6 +50,19 @@ function safeProjectPath(root, configuredPath, label) {
 
 const ROOT_GITIGNORE_ENTRIES = Object.freeze(["/.Nilo/", "/AGENTS.md", "/CLAUDE.md"]);
 
+/**
+ * Lo único que lleva CLAUDE.md (I1, 17.0.0): Claude Code lo resuelve cargando
+ * AGENTS.md, y Codex lee AGENTS.md directamente. Hasta 16.0.0 los dos llevaban
+ * una copia del adaptador que podía divergir.
+ */
+export const CLAUDE_IMPORT = "@AGENTS.md\n";
+
+/** Los adaptadores de raíz que escriben `init` y `upgrade`: una sola fuente, AGENTS.md, y su import. */
+export async function instructionAdapters(context) {
+  return [{ relativePath: "AGENTS.md", content: await renderTemplate("root/INSTRUCTIONS.md", context) },
+    { relativePath: "CLAUDE.md", content: CLAUDE_IMPORT }];
+}
+
 function officialInstructionSources(root, actions) {
   return actions
     .filter((action) => action.kind === "integration" && action.relativePath !== ".gitignore")
@@ -287,16 +300,7 @@ export async function buildInstallPlan({
         content: await renderTemplate("nilo/runtime.gitignore", context),
         kind: "harness",
       },
-      {
-        path: join(root, "AGENTS.md"),
-        content: await renderTemplate("root/INSTRUCTIONS.md", context),
-        kind: "integration",
-      },
-      {
-        path: join(root, "CLAUDE.md"),
-        content: await renderTemplate("root/INSTRUCTIONS.md", context),
-        kind: "integration",
-      },
+      ...(await instructionAdapters(context)).map((adapter) => ({ path: join(root, adapter.relativePath), content: adapter.content, kind: "integration" })),
     );
     for (const role of ROLE_IDS) {
       candidates.push({ path: join(root, ".Nilo", "prompts", `${role}.md`),

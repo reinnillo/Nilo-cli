@@ -85,7 +85,8 @@ async function proyecto() {
 /** Mide cada pieza del presupuesto sobre el proyecto sintético. */
 async function medir(root) {
   const measured = {};
-  const adapter = await readFile(join(root, "CLAUDE.md"), "utf8");
+  // CLAUDE.md importa AGENTS.md (I1, 17.0.0): la sesión carga los dos.
+  const adapter = await readFile(join(root, "CLAUDE.md"), "utf8") + await readFile(join(root, "AGENTS.md"), "utf8");
   measured.adapter = bytes(adapter);
   for (const role of ["orchestrator", ...DELEGATE_ROLE_IDS]) {
     measured[`role:${role}`] = bytes(adapter) + bytes(await readFile(join(root, ".Nilo", "prompts", `${role}.md`), "utf8"));

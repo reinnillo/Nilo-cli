@@ -39,7 +39,7 @@ test("monta harness sin sembrar documentación humana vacía", async (t) => {
   assert.equal(JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8")).knowledge, undefined);
   assert.ok(result.replaced.includes("CLAUDE.md"));
   assert.ok(result.replaced.includes("AGENTS.md"));
-  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));
+  assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
   assert.ok(result.updated.includes(".gitignore"));
   const config = JSON.parse(await readFile(join(root, ".Nilo", "config.json"), "utf8"));
   const workItemSchema = JSON.parse(await readFile(join(root, ".Nilo", "schema", "work-item.schema.json"), "utf8"));
@@ -123,7 +123,7 @@ test("guarda byte a byte las instrucciones que reemplaza y no toca la memoria de
     assert.equal(await readFile(join(root, entry.preserved_at), "utf8"), content, `${path} se guarda tal cual`);
   }
   assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /Nilo abre tu sesión al arrancar/);
-  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), await readFile(join(root, "CLAUDE.md"), "utf8"));
+  assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
   assert.equal(await readFile(join(root, ".claude", "nested", "memory", "architecture.md"), "utf8"), "El servicio de pagos es aislado.\n");
   assert.equal(await exists(join(root, ".Nilo", "knowledge", "project", "catalog.json")), false, "no hay catálogo");
   const gitignore = await readFile(join(root, ".gitignore"), "utf8");

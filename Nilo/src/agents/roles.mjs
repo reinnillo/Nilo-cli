@@ -345,7 +345,7 @@ export function roleContractBlock(roleId) {
 }
 
 /**
- * El adaptador (`CLAUDE.md`/`AGENTS.md`) es del orchestrator, pero Claude Code
+ * El adaptador (`AGENTS.md`, que `CLAUDE.md` importa) es del orchestrator, pero Claude Code
  * y Codex también lo cargan en los subagentes: un developer lanzado leía "eres
  * orchestrator, no implementes producto". La instrucción de lanzamiento empieza
  * con esta marca y el adaptador le dice a quien la reciba que lo ignore; las dos

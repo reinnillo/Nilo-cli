@@ -15,7 +15,7 @@ import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from
 import { assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
 import { NODE_LEVELS, isNodeNumber } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
-import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, integrationSummary, isHarnessProductRepo } from "#install/install";
+import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instructionAdapters, integrationSummary, isHarnessProductRepo } from "#install/install";
 import { agentIntegrationStatus, removeAgentIntegration, syncAgentIntegration } from "#agents/hooks";
 import { openUnitsWritingOutside } from "#install/release-11-migration";
 import { config13, release13Archive } from "#install/release-13-migration";
@@ -317,8 +317,7 @@ async function buildTargets(root, config, scm = null) {
     target(root, ".Nilo/schema/initiative-plan.schema.json", await renderTemplate("nilo/initiative-plan.schema.json", context)),
     target(root, ".Nilo/schema/finding.schema.json", await renderTemplate("nilo/finding.schema.json", context)),
     target(root, ".Nilo/schema/finding-verification.schema.json", await renderTemplate("nilo/finding-verification.schema.json", context)),
-    target(root, "AGENTS.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
-    target(root, "CLAUDE.md", await renderTemplate("root/INSTRUCTIONS.md", context), "integration"),
+    ...(await instructionAdapters(context)).map((adapter) => target(root, adapter.relativePath, adapter.content, "integration")),
     target(root, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
     target(root, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
     target(root, ".Nilo/ROLES.md", await renderTemplate("nilo/ROLES.md", context)),

@@ -84,7 +84,8 @@ test("upgrade adelgaza el adaptador de un proyecto ya montado", async (t) => {
   const data = await fixture("adaptador"); t.after(data.cleanup);
   await writeFile(join(data.root, "CLAUDE.md"), `# Adaptador anterior\n\n${"texto largo de otra versión\n".repeat(300)}`, "utf8");
   await applyUpgrade({ project: data.root, apply: true });
-  const adapter = await readFile(join(data.root, "CLAUDE.md"), "utf8");
+  assert.equal(await readFile(join(data.root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
+  const adapter = await readFile(join(data.root, "AGENTS.md"), "utf8");
   assert.ok(Buffer.byteLength(adapter) < 2048);
   assert.match(adapter, /nilo guide TEMA/);
 });
