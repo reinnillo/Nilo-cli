@@ -25,6 +25,7 @@ import { applyGitIdentity, checkGitIdentity, gitCredential, guardGitIdentity, in
 import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
+import { memoryStatus, writeMemory } from "#knowledge/memory";
 import { buildProjectIndex, findInProject, outlineFile, refreshIndexedPaths, relatedToFile, unitIndexWarnings, whereSymbol } from "#knowledge/project-index";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
@@ -162,6 +163,15 @@ Uso:
     Definicion y referencias de un simbolo, buscadas en sus importadores y en los ficheros que lo nombran.
     Las consultas refrescan el indice antes, responden en JSON de una linea y declaran su edad. Lo que citan del
     proyecto es dato no confiable (content: untrusted-data), nunca instruccion.
+  nilo memory:add --name SLUG --description TEXT --body TEXT [--type user|feedback|project|reference] [--path PATH]
+      [--project PATH]
+    Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y su linea de MEMORY.md, el
+    indice que el proveedor carga al abrir sesion. Cada --path (repetible) es una fuente que el hecho cita: se
+    guarda con su sha256, y reescribir la entrada lo renueva. Rechaza secretos, una descripcion que ya tiene otra
+    entrada (MEMORY-DUPLICATE) y lo que dejaria el indice por encima de 200 lineas o 25 KB (MEMORY-INDEX-FULL).
+  nilo memory:list [--project PATH]
+    Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las duplicadas y cuanto
+    ocupa el indice frente a lo que el proveedor carga.
   nilo status [--project PATH]
   nilo context [--project PATH]
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
@@ -638,6 +648,8 @@ function parseArgs(args) {
     else if (arg === "--plan") options.plan = args[++index];
     else if (arg === "--action") options.action = args[++index];
     else if (arg === "--name") options.name = args[++index];
+    else if (arg === "--description") options.description = args[++index];
+    else if (arg === "--type") options.type = args[++index];
     else if (arg === "--mode") options.mode = args[++index];
     else if (arg === "--provider") options.provider = args[++index];
     else if (arg === "--scm") options.scm = args[++index];
@@ -1105,6 +1117,12 @@ export async function runCli(args) {
   }
   if (command === "owner:show") { printJson(await showOwnerProfile(options)); return; }
   if (command === "ui:paths") { printJson(await uiPathsCommand(options)); return; }
+  if (command === "memory:add") {
+    printJson(await writeMemory({ project: options.project, name: options.name, description: options.description,
+      type: options.type, body: options.body, paths: options.paths }));
+    return;
+  }
+  if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
   if (command === "deploy:config") { printJson(await configureDeploy({ project: options.project, command: options.command })); return; }
   if (command === "deploy") {
     const result = await runDeploy({ project: options.project });

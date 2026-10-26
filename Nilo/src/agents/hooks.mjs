@@ -8,6 +8,7 @@ import { VERSION } from "#core/version";
 import { CODEX_SETTINGS, hasNiloSettings, withNiloSettings, withoutNiloSettings } from "#agents/codex-config";
 import { DELEGATE_ROLE_IDS, RETIRED_ROLE_IDS, providerRoleProfile } from "#agents/roles";
 import { nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
+import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
 
 
 /**
@@ -168,9 +169,6 @@ export function sessionModelSettings() {
   const profile = providerRoleProfile("claude", "orchestrator");
   return { model: profile.model, effortLevel: profile.thinking };
 }
-
-/** Dónde vive la memoria del proyecto, relativa a la instalación. */
-export const MEMORY_DIRECTORY = ".Nilo/memory";
 
 /**
  * Una sola memoria (M1, 17.0.0): la memoria automática de Claude Code vive en
@@ -409,7 +407,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
     session: { ...sessionModelSettings(), replaced: replaced(Object.keys(sessionModelSettings())) },
-    memory: { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/MEMORY.md`, replaced: replaced(Object.keys(memorySettings(root))) },
+    memory: { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, replaced: replaced(Object.keys(memorySettings(root))) },
     codex: { hooks: ".codex/hooks.json", config: ".codex/config.toml",
       events: codexEvents.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
       preserved_hooks: Object.fromEntries(codexEvents.map(({ event }) => [event, withoutNiloHooks(codexCurrent.hooks)[event]?.length ?? 0])),

@@ -31,7 +31,7 @@ test("la ayuda de work:add describe la ubicación como obligatoria y que Nilo as
 test("help ya no expone lo retirado en 13.0.0 ni las clases de ejecución", () => {
   const result = spawnSync(process.execPath, [join(root, "bin", "nilo.mjs"), "--help"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0);
-  assert.doesNotMatch(result.stdout, /--skill-decision|skills:|storage:|logs:|usage:|knowledge:fact|context:build|memory:/);
+  assert.doesNotMatch(result.stdout, /--skill-decision|skills:|storage:|logs:|usage:|knowledge:fact|context:build|memory:audit|memory:purge/);
   // Las clases de ejecución se retiraron con las propuestas (E1, 9.0.0): los comandos de una unit corren por su carril.
   assert.doesNotMatch(result.stdout, /--execution-class/);
 });
