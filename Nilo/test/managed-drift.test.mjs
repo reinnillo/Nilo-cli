@@ -11,7 +11,6 @@ import { archiveDoneWork, reconcileWorkTree } from "#work/work-plan";
 import { updateWorkItem } from "#work/work-items";
 import { addQualityValidation } from "#quality/quality-validations";
 import { configureAutonomy } from "#agents/relay-state";
-import { approveSkill, registerSkill } from "#agents/capabilities";
 import { publishKnowledgeFact } from "#knowledge/knowledge-facts";
 import { approveKnowledge, proposeKnowledge, syncClaudeAdapter } from "#knowledge/knowledge";
 import { initializeStorage, processSignals, submitSignal, updateStorageRecord } from "#runtime/storage";
@@ -84,14 +83,6 @@ const WRITERS = [
     await configureDockerQualityRunner({ project: root, image: `nilo-test@sha256:${digest}`, apply: true, invoke: dockerInspect });
     return ".Nilo/config.json";
   }],
-  ["skills:approve", async ({ root, parent }) => {
-    const source = join(parent, "skill");
-    await mkdir(source);
-    await writeFile(join(source, "SKILL.md"), "# Skill\nRevisa fixtures locales.\n");
-    await registerSkill({ project: root, id: "ui-review", source, version: "1.0.0", scope: "PROJECT" });
-    await approveSkill({ project: root, id: "ui-review", approvedBy: "owner", apply: true });
-    return ".Nilo/capabilities/catalog.json";
-  }],
   ["knowledge:fact:publish", async ({ root }) => {
     await writeFile(join(root, "evidence.txt"), "hecho verificado\n");
     await publishKnowledgeFact({ project: root, key: "service.port", value: 8080, verifiedBy: "owner", apply: true,
@@ -131,13 +122,13 @@ for (const [name, write] of WRITERS) {
 }
 
 test("la escritura se reestampa en el manifest de la instalación dueña del fichero", async (t) => {
-  // Un catálogo ECOSYSTEM vive en el `.Nilo/` de la autoridad: su huella es la
+  // Un fichero gestionado de la autoridad vive en su `.Nilo/`: su huella es la
   // del manifest de esa instalación, no la del proyecto que ejecutó el comando.
   const project = await fixture(); t.after(project.cleanup);
   const authority = await fixture(); t.after(authority.cleanup);
   const before = await readJson(join(project.root, ".Nilo", "manifest.json"));
-  const catalog = join(authority.root, ".Nilo", "capabilities", "catalog.json");
-  const stamped = await writeManagedJson(catalog, { ...(await readJson(catalog)), entries: [] , note: "ecosystem" });
+  const catalog = join(authority.root, ".Nilo", "roles", "catalog.json");
+  const stamped = await writeManagedJson(catalog, { ...(await readJson(catalog)), note: "ecosystem" });
   assert.equal(stamped, sha256(await readFile(catalog)));
   assert.deepEqual(await drift(authority.root), []);
   assert.deepEqual(await readJson(join(project.root, ".Nilo", "manifest.json")), before);
