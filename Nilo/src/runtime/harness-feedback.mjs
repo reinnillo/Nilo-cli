@@ -30,7 +30,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readJson, sha256 } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
-import { redactStorageText } from "#runtime/storage";
+import { redactUntrustedText } from "#core/untrusted-text";
 import { getWorkItem } from "#work/work-items";
 import { unitRoleStatus } from "#agents/role-requirements";
 import { VERSION } from "#core/version";
@@ -49,7 +49,7 @@ const FEEDBACK_LABEL = "nilo-feedback";
 const ISSUE_URL = /^https:\/\/github\.com\/reinnillo-labs\/HARNESS\/issues\/(\d+)\/?$/;
 
 function clean(value, field, max) {
-  const text = redactStorageText(String(value ?? ""))
+  const text = redactUntrustedText(String(value ?? ""))
     .normalize("NFC")
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
   if (!text.trim()) throw new Error(`harness:feedback requiere ${field}`);
@@ -117,7 +117,7 @@ async function capture(root, relativePath) {
   if (!relativePath) return null;
   const absolute = underRoot(root, relativePath);
   const raw = await readFile(absolute, "utf8");
-  const redacted = redactStorageText(raw).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  const redacted = redactUntrustedText(raw).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
   const truncated = redacted.length > MAX_CAPTURE_CHARS;
   return {
     path: relativePath,
@@ -265,7 +265,7 @@ function publicationBody(report, consumer) {
 
 /** Un fallo de publicación: el motivo real, redactado, y que nada quedó guardado. */
 function publishFailure(stderr) {
-  const detail = redactStorageText(String(stderr ?? ""))
+  const detail = redactUntrustedText(String(stderr ?? ""))
     .normalize("NFC")
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .trim()
