@@ -170,6 +170,8 @@ export function harnessPaths(root) {
     agents: join(harness, "runtime", "agents"),
     recovery: join(harness, "runtime", "recovery"),
     locks: join(harness, "runtime", "locks"),
+    // La exploración (18.0.0): sondas, hallazgos, corridas y programas de limpieza.
+    exploration: join(harness, "exploration"),
   };
 }
 

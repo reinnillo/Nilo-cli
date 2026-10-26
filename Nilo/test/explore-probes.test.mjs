@@ -1,0 +1,195 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { resolveProject } from "#core/paths";
+import { PROBE_TYPE_IDS, listProbes, parseAccessLine, parseNginx, probeArgv, probeCatalog, probeParams, readProbe, runProbe,
+  summarizeTrafficAt } from "#knowledge/probes";
+
+process.env.NILO_HOME = join(tmpdir(), `nilo-home-sondas-${process.pid}`);
+const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
+const hash = (text) => createHash("sha256").update(text).digest("hex");
+
+async function fixture(t) {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-sondas-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const created = join(parent, "proyecto");
+  await mkdir(created, { recursive: true });
+  await applyInstallPlan(await buildInstallPlan({ project: created, name: "Sondas", scm: "none" }));
+  return resolveProject(created);
+}
+
+/** Un ejecutor simulado: responde por el primer argumento y anota cada argv. */
+function fakeExecutor(responses) {
+  const calls = [];
+  const executor = async (argv) => {
+    calls.push(argv);
+    const key = argv[0] === "ssh" ? "ssh" : argv[0];
+    const response = typeof responses[key] === "function" ? responses[key](argv) : responses[key];
+    return response ?? { code: null, stdout: "", stderr: "", missing: true };
+  };
+  return { executor, calls };
+}
+
+/**
+ * El catálogo es cerrado (X1, 18.0.0): el agente elige el tipo y sus parámetros,
+ * nunca el comando, y un parámetro viaja como argumento aparte con su patrón.
+ */
+test("el catálogo de sondas es cerrado y cada tipo corre su consulta fija, con los parámetros como argumentos aparte", async (t) => {
+  const root = await fixture(t);
+  assert.deepEqual(PROBE_TYPE_IDS, ["repos", "containers", "processes", "ports", "schedules", "proxy", "traffic", "schema", "storage", "compare",
+    "usage", "definitions", "http"]);
+  assert.deepEqual(probeCatalog().map((entry) => entry.type), PROBE_TYPE_IDS);
+  await assert.rejects(runProbe({ project: root, type: "shell", executor: fakeExecutor({}).executor }), /PROBE-TYPE-UNKNOWN/);
+  // Un parámetro que no es del tipo, o que no cumple su patrón, no llega a ejecutarse.
+  assert.throws(() => probeParams("ports", { command: "rm -rf /" }), /PROBE-PARAM-UNKNOWN/);
+  for (const route of ["/api; rm -rf /", "/x$(id)", "/a`b`", "api/sin-barra", "/a|b"]) {
+    assert.throws(() => probeParams("traffic", { route }), /PROBE-PARAM-INVALID/, route);
+  }
+  assert.throws(() => probeParams("traffic", {}), /PROBE-PARAM-REQUIRED/);
+  assert.throws(() => probeParams("compare", { file: "--help", target: "/etc/x" }), /PROBE-PARAM-INVALID/, "un valor no puede pasar por flag");
+
+  const { executor, calls } = fakeExecutor({ sh: { code: 0, stdout: "## first /var/log/nginx/access.log\n## lines\n", stderr: "" } });
+  await runProbe({ project: root, type: "traffic", params: { route: "/api/old" }, executor, platform: "linux" });
+  const [argv] = calls;
+  assert.deepEqual(argv.slice(0, 2), ["sh", "-c"]);
+  assert.doesNotMatch(argv[2], /\/api\/old/, "la ruta no se interpola en el script");
+  assert.deepEqual(argv.slice(3), ["nilo-probe", "/api/old", "/var/log/nginx/access.log*"]);
+
+  const ports = fakeExecutor({ ss: { code: 0, stdout: "LISTEN 0 511 0.0.0.0:80 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:3000 0.0.0.0:*\n", stderr: "" } });
+  const probe = await runProbe({ project: root, type: "ports", executor: ports.executor, platform: "linux" });
+  assert.deepEqual(ports.calls, [["ss", "-ltnH"]]);
+  assert.deepEqual(probe.summary.listening, [80, 3000]);
+  const windows = fakeExecutor({ netstat: { code: 0, stdout: "  TCP    0.0.0.0:135    0.0.0.0:0    LISTENING    1012\n  TCP    10.0.0.2:51000    1.1.1.1:443    ESTABLISHED    4\n", stderr: "" } });
+  assert.deepEqual((await runProbe({ project: root, type: "ports", executor: windows.executor, platform: "win32" })).summary.listening, [135]);
+});
+
+test("cada corrida queda registrada con su id, tipo, host, hora, código de salida y el sha256 de su salida", async (t) => {
+  const root = await fixture(t);
+  const stdout = "LISTEN 0 511 0.0.0.0:443 0.0.0.0:*\n";
+  const probe = await runProbe({ project: root, type: "ports", executor: fakeExecutor({ ss: { code: 0, stdout, stderr: "" } }).executor, platform: "linux" });
+  assert.match(probe.id, /^ports-[0-9a-f]{8}$/);
+  assert.equal(probe.status, "ok");
+  assert.equal(probe.exit_code, 0);
+  assert.equal(probe.host, "local");
+  assert.ok(Date.parse(probe.started_at) <= Date.parse(probe.finished_at));
+  assert.equal(probe.output_sha256, hash(`## ss\n${stdout}`), "la huella es la de la salida entera");
+  assert.equal(probe.output_bytes, Buffer.byteLength(`## ss\n${stdout}`));
+  const stored = JSON.parse(await readFile(join(root, ".Nilo", "exploration", "probes", `${probe.id}.json`), "utf8"));
+  assert.deepEqual(stored, probe);
+  assert.deepEqual(await readProbe(root, probe.id), probe);
+  assert.equal(await readProbe(root, "../config"), null, "un id que no es de sonda no se lee");
+  assert.deepEqual((await listProbes(root)).map((entry) => entry.id), [probe.id]);
+});
+
+test("una sonda que no se puede correr queda unavailable con su motivo: sin el programa, sin permisos o sin consulta en la plataforma", async (t) => {
+  const root = await fixture(t);
+  const missing = await runProbe({ project: root, type: "containers", executor: fakeExecutor({}).executor, platform: "linux" });
+  assert.equal(missing.status, "unavailable");
+  assert.match(missing.reason, /no está docker en esta máquina/);
+  assert.equal(missing.summary, null);
+
+  const denied = await runProbe({ project: root, type: "proxy",
+    executor: fakeExecutor({ nginx: { code: 1, stdout: "", stderr: "nginx: [alert] could not open error log file: open() \"/var/log/nginx/error.log\" failed (13: Permission denied)\n" } }).executor,
+    platform: "linux" });
+  assert.equal(denied.status, "unavailable");
+  assert.equal(denied.exit_code, 1);
+  assert.match(denied.reason, /nginx salió con 1: .*Permission denied/);
+
+  const noLogs = await runProbe({ project: root, type: "traffic", params: { route: "/" },
+    executor: fakeExecutor({ sh: { code: 3, stdout: "", stderr: "no hay access logs que leer\n" } }).executor, platform: "linux" });
+  assert.equal(noLogs.status, "unavailable");
+  assert.match(noLogs.reason, /no hay access logs que leer/);
+
+  const windows = await runProbe({ project: root, type: "traffic", params: { route: "/" }, executor: fakeExecutor({}).executor, platform: "win32" });
+  assert.equal(windows.status, "unavailable");
+  assert.match(windows.reason, /traffic no tiene consulta en Windows/);
+
+  // Un compose inválido es un resultado, no una sonda que no corrió.
+  const invalid = await runProbe({ project: root, type: "definitions", params: { file: "compose.yaml" },
+    executor: fakeExecutor({ docker: { code: 15, stdout: "", stderr: "service \"api\" refers to undefined volume datos\n" } }).executor, platform: "linux" });
+  assert.equal(invalid.status, "ok");
+  assert.deepEqual({ valid: invalid.summary.valid, problem: invalid.summary.problem }, { valid: false, problem: "service \"api\" refers to undefined volume datos" });
+});
+
+test("--host corre la misma consulta por ssh contra el alias, con cada argumento entre comillas", async (t) => {
+  const root = await fixture(t);
+  assert.deepEqual(probeArgv(["sh", "-c", "echo \"$1\"", "nilo-probe", "it's"], "prod"),
+    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "prod", "--", "'sh' '-c' 'echo \"$1\"' 'nilo-probe' 'it'\\''s'"]);
+  const { executor, calls } = fakeExecutor({ ssh: { code: 0, stdout: "LISTEN 0 511 0.0.0.0:8080 0.0.0.0:*\n", stderr: "" } });
+  // Un servidor por ssh es Linux aunque Nilo corra en Windows.
+  const probe = await runProbe({ project: root, type: "ports", host: "prod", executor, platform: "win32" });
+  assert.deepEqual(calls, [["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "prod", "--", "'ss' '-ltnH'"]]);
+  assert.deepEqual({ host: probe.host, platform: probe.platform, listening: probe.summary.listening }, { host: "prod", platform: "linux", listening: [8080] });
+  for (const host of ["-oProxyCommand=x", "prod;id", "user@host name"]) {
+    await assert.rejects(runProbe({ project: root, type: "ports", host, executor }), /PROBE-HOST-INVALID/, host);
+  }
+});
+
+test("ninguna salida guarda un secreto en claro: el resumen y el extracto van redactados y el resto sólo deja su huella", async (t) => {
+  const root = await fixture(t);
+  const ps = ["root 1 node node server.js --password=s3cr3t-Valor-Largo",
+    "app 2 worker worker --db postgres://admin:hunter2-largo@db:5432/app", "app 3 aws aws --key AKIAABCDEFGHIJKLMNOP",
+    "app 4 cat -----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA", "-----END RSA PRIVATE KEY-----"].join("\n");
+  const probe = await runProbe({ project: root, type: "processes", executor: fakeExecutor({ ps: { code: 0, stdout: ps, stderr: "" } }).executor, platform: "linux" });
+  assert.equal(probe.status, "ok");
+  const stored = await readFile(join(root, ".Nilo", "exploration", "probes", `${probe.id}.json`), "utf8");
+  for (const secret of ["s3cr3t-Valor-Largo", "hunter2-largo", "AKIAABCDEFGHIJKLMNOP", "MIIEowIBAAKCAQEA"]) assert.ok(!stored.includes(secret), secret);
+  assert.equal(probe.output_sha256, hash(`## ps\n${ps}\n## pm2\n\n## systemd\n`), "la salida en claro sólo deja su huella");
+  assert.equal(probe.summary.processes.length, 4, "la clave privada, redactada entera, ocupa una sola línea");
+
+  // Por la CLI, lo que se imprime es el mismo registro: sin el secreto.
+  const listing = execFileSync(process.execPath, [CLI, "explore:probe", "--project", root], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(listing).types.map((entry) => entry.type), PROBE_TYPE_IDS);
+});
+
+test("el tráfico separa personas, bots y el propio servidor en su ventana, y dice cuántos días cubren los logs", () => {
+  const now = Date.parse("2026-10-26T12:00:00Z");
+  const line = (ip, day, path, status, agent, referer = "-") => `${ip} - - [${day}/Oct/2026:10:00:00 +0000] "GET ${path} HTTP/1.1" ${status} 512 "${referer}" "${agent}"`;
+  assert.deepEqual(parseAccessLine(line("1.2.3.4", "20", "/api/old", 200, "Mozilla/5.0")).who, "person");
+  const output = ["## first /var/log/nginx/access.log.2.gz", line("9.9.9.9", "10", "/", 200, "Mozilla/5.0"),
+    "## first /var/log/nginx/access.log", line("9.9.9.9", "24", "/", 200, "Mozilla/5.0"), "## lines",
+    line("1.2.3.4", "12", "/api/old", 200, "Mozilla/5.0"), line("1.2.3.4", "21", "/api/old/x", 404, "Mozilla/5.0", "https://app.example/"),
+    line("5.6.7.8", "22", "/api/old", 200, "Googlebot/2.1"), line("127.0.0.1", "23", "/api/old", 200, "curl/8.0"),
+    line("1.2.3.4", "23", "/api/older", 200, "Mozilla/5.0")].join("\n");
+  const summary = summarizeTrafficAt({ traffic: { code: 0, stdout: output, stderr: "" } }, { route: "/api/old" }, now);
+  assert.deepEqual({ coverage: summary.coverage.days, requests: summary.requests, people: summary.people, bots: summary.bots, self: summary.self },
+    { coverage: 16, requests: 3, people: 1, bots: 1, self: 1 }, "la del día 12 queda fuera de 7 días y /api/older no es /api/old");
+  assert.deepEqual(summary.statuses, { 200: 2, 404: 1 });
+  assert.deepEqual(summary.referers, [{ referer: "https://app.example/", times: 1 }]);
+  const env = summarizeTrafficAt({ traffic: { code: 0, stdout: `## lines\n${line("1.2.3.4", "25", "/.env", 200, "Mozilla/5.0")}`, stderr: "" } }, { route: "/.env" }, now);
+  assert.deepEqual(env.credential.sizes, [512], "un 200 a un nombre de credencial trae su tamaño para comprobarlo antes de alarmar");
+});
+
+test("el proxy vivo da cada ruta con su puerto y si escucha, y su diferencia con la fuente versionada", async (t) => {
+  const root = await fixture(t);
+  const app = "upstream api { server 127.0.0.1:3001; }\nserver {\n  listen 443 ssl;\n  server_name app.example;\n  location / { proxy_pass http://127.0.0.1:3000; }\n  location /api/ { proxy_pass http://api; }\n  location /old { proxy_pass http://127.0.0.1:4000/; }\n}\n";
+  assert.deepEqual(parseNginx(app).map((server) => server.locations.map((route) => [route.path, route.ports])),
+    [[["/", [3000]], ["/api/", [3001]], ["/old", [4000]]]]);
+  await mkdir(join(root, "infra", "nginx"), { recursive: true });
+  await writeFile(join(root, "infra", "nginx", "app.conf"), app.replace("4000", "4100"), "utf8");
+  await writeFile(join(root, "infra", "nginx", "legacy.conf"), "server { listen 80; }\n", "utf8");
+  const nginx = `nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\n# configuration file /etc/nginx/nginx.conf:\nhttp { include sites/*; }\n\n# configuration file /etc/nginx/sites/app.conf:\n${app}`;
+  const { executor } = fakeExecutor({ nginx: { code: 0, stdout: nginx, stderr: "" },
+    ss: { code: 0, stdout: "LISTEN 0 511 127.0.0.1:3000 0.0.0.0:*\nLISTEN 0 511 127.0.0.1:3001 0.0.0.0:*\n", stderr: "" } });
+  const probe = await runProbe({ project: root, type: "proxy", params: { source: "infra/nginx" }, executor, platform: "linux" });
+  assert.deepEqual(probe.summary.routes.map((route) => [route.location, route.listening]), [["/", true], ["/api/", true], ["/old", false]]);
+  assert.equal(probe.summary.dead_routes, 1);
+  assert.deepEqual(probe.summary.source, { directory: "infra/nginx", same: [], different: [{ live: "/etc/nginx/sites/app.conf", source: "infra/nginx/app.conf" }],
+    only_live: ["/etc/nginx/nginx.conf"], only_source: ["infra/nginx/legacy.conf"] });
+});
+
+test("compare dice si el fichero del repo es el que corre, sólo por sha256", async (t) => {
+  const root = await fixture(t);
+  await writeFile(join(root, "server.js"), "console.log('vivo')\n", "utf8");
+  const digest = hash("console.log('vivo')\n");
+  const { executor, calls } = fakeExecutor({ docker: { code: 0, stdout: `${digest}  /app/server.js\n`, stderr: "" } });
+  const probe = await runProbe({ project: root, type: "compare", params: { file: "server.js", target: "/app/server.js", container: "api" }, executor, platform: "linux" });
+  assert.deepEqual(calls, [["docker", "exec", "api", "sha256sum", "/app/server.js"]]);
+  assert.deepEqual({ equal: probe.summary.equal, file: probe.summary.file_sha256, target: probe.summary.target_sha256 }, { equal: true, file: digest, target: digest });
+});

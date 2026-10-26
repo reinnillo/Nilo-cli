@@ -1,0 +1,649 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
+import { SENSITIVE_NAMES, containsSensitiveMaterial, redactUntrustedText } from "#core/untrusted-text";
+
+/**
+ * Las sondas de la exploración (X1, 18.0.0): la verdad es lo que corre, no lo
+ * que dicen los ficheros.
+ *
+ * Hasta 17.0.0 nada consultaba el sistema vivo: el análisis tras `init` leía
+ * manifiestos, y un compose desactualizado o una ruta del proxy hacia un puerto
+ * que ya ocupa otro servicio pasaban por ciertos. Aquí está el catálogo cerrado
+ * de lo que la exploración puede preguntar a una máquina, cada tipo con su
+ * consulta fija por plataforma, y el registro de cada corrida como evidencia.
+ *
+ * La sólo lectura se garantiza por construcción: el agente elige el tipo y sus
+ * parámetros, nunca el comando. Cada parámetro tiene su patrón y viaja como un
+ * argumento aparte, nunca interpolado en un script. Con `--host` la misma
+ * consulta corre por ssh contra un alias del propietario (un servidor Linux).
+ *
+ * Cada corrida queda en `.Nilo/exploration/probes/` con su id, tipo, host,
+ * hora, código de salida y el sha256 de su salida. Lo que se guarda de la
+ * salida es un resumen y un extracto, los dos redactados: un secreto se reduce
+ * a su huella y nunca se guarda ni se imprime en claro. Una sonda que no se
+ * puede correr (sin Docker, sin permisos, sin logs) queda `unavailable` con su
+ * motivo, y no prueba nada.
+ */
+
+export const PROBE_DIRECTORY = ".Nilo/exploration/probes";
+export const PROBE_SCHEMA_VERSION = "1.0.0";
+/** Lo que se guarda de la salida en claro, ya redactado: el resto sólo deja su huella. */
+export const PROBE_EXCERPT_MAX = 4000;
+const LISTED_MAX = 200;
+const TIMEOUT_MS = 60_000;
+
+const PATTERNS = Object.freeze({
+  path: /^[\w./@:+~-]+$/,
+  glob: /^[\w./@:+~*?-]+$/,
+  route: /^\/[\w./%~+@:-]*$/,
+  name: /^[\w.-]{1,128}$/,
+  days: /^\d{1,3}$/,
+  url: /^https?:\/\/[\w.-]+(?::\d{1,5})?(?:\/[\w./%~+@:?&=-]*)?$/,
+});
+const HOST = /^[A-Za-z0-9][\w.@-]{0,127}$/;
+
+const param = (pattern, { required = false, fallback = undefined, description }) => Object.freeze({ pattern, required, fallback, description });
+
+/** Una línea de sección dentro de la salida de una sonda de varios comandos. */
+const SECTION = "## ";
+
+/**
+ * El catálogo. Cada tipo: qué responde, sus parámetros y, por plataforma, sus
+ * comandos (lista de `{ label, argv, optional }`) o `null` si en ella no tiene
+ * consulta. `accepts_exit` dice que un código distinto de cero es el resultado
+ * (un compose inválido), no que la sonda no pudo correr.
+ */
+export const PROBE_TYPES = Object.freeze({
+  repos: probeType("cada repo git bajo una ruta de la máquina, con su estado y su último commit", {
+    path: param(PATTERNS.path, { required: true, description: "la ruta bajo la que buscar repos" }),
+  }, {
+    linux: ({ path }) => [sh("repos", REPOS_SCRIPT, path)],
+    win32: null,
+  }, summarizeRepos),
+  containers: probeType("los contenedores, también los parados, con sus etiquetas de compose, puertos y montajes", {}, {
+    linux: () => [{ label: "containers", argv: ["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"] }],
+    win32: () => [{ label: "containers", argv: ["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"] }],
+  }, summarizeContainers),
+  processes: probeType("los procesos, PM2 y systemd", {}, {
+    linux: () => [{ label: "ps", argv: ["ps", "-eo", "user=,pid=,comm=,args="] },
+      { label: "pm2", argv: ["pm2", "jlist"], optional: true },
+      { label: "systemd", argv: ["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain"], optional: true }],
+    win32: () => [{ label: "tasklist", argv: ["tasklist", "/fo", "csv", "/nh"] }],
+  }, summarizeProcesses),
+  ports: probeType("los puertos TCP que escuchan", {}, {
+    linux: () => [{ label: "ss", argv: ["ss", "-ltnH"] }],
+    win32: () => [{ label: "netstat", argv: ["netstat", "-ano", "-p", "tcp"] }],
+  }, summarizePorts),
+  schedules: probeType("las tareas programadas: crontab, cron.d y timers de systemd", {}, {
+    linux: () => [{ label: "crontab", argv: ["crontab", "-l"], optional: true },
+      { label: "cron.d", argv: ["ls", "-1", "/etc/cron.d"], optional: true },
+      { label: "timers", argv: ["systemctl", "list-timers", "--all", "--no-legend", "--plain"], optional: true }],
+    win32: () => [{ label: "schtasks", argv: ["schtasks", "/query", "/fo", "csv", "/nh"] }],
+  }, summarizeSchedules),
+  proxy: probeType("el proxy vivo (nginx -T): cada ruta con el puerto al que apunta y si escucha, y su diferencia con la fuente versionada", {
+    source: param(PATTERNS.path, { description: "la carpeta del repo con la fuente versionada del proxy, relativa a la instalación" }),
+  }, {
+    linux: () => [{ label: "nginx", argv: ["nginx", "-T"] }, { label: "ss", argv: ["ss", "-ltnH"], optional: true }],
+    win32: null,
+  }, summarizeProxy),
+  traffic: probeType("quién pidió una ruta en los access logs: personas, bots y el propio servidor, con estado, referer y la ventana que cubren", {
+    route: param(PATTERNS.route, { required: true, description: "la ruta pedida, p. ej. /api/old" }),
+    days: param(PATTERNS.days, { fallback: "7", description: "la ventana en días; «muerto» exige 7 o más" }),
+    logs: param(PATTERNS.glob, { fallback: "/var/log/nginx/access.log*", description: "los access logs, con comodines" }),
+  }, {
+    linux: ({ route, logs }) => [sh("traffic", TRAFFIC_SCRIPT, route, logs)],
+    win32: null,
+  }, summarizeTraffic),
+  schema: probeType("el esquema de una base PostgreSQL: columnas, roles y permisos", {
+    database: param(PATTERNS.name, { required: true, description: "la base" }),
+    user: param(PATTERNS.name, { fallback: "postgres", description: "el usuario con que se consulta" }),
+    container: param(PATTERNS.name, { description: "el contenedor donde corre, si corre en uno" }),
+  }, {
+    linux: schemaCommands,
+    win32: schemaCommands,
+  }, summarizeSchema),
+  storage: probeType("las imágenes, los volúmenes huérfanos y la caché de compilación de Docker", {}, {
+    linux: storageCommands,
+    win32: storageCommands,
+  }, summarizeStorage),
+  compare: probeType("si un fichero del repo es el mismo que corre en un contenedor o en la máquina, por sha256", {
+    file: param(PATTERNS.path, { required: true, description: "el fichero del repo, relativo a la instalación" }),
+    target: param(PATTERNS.path, { required: true, description: "la ruta del fichero vivo" }),
+    container: param(PATTERNS.name, { description: "el contenedor que lo tiene" }),
+  }, {
+    linux: ({ target, container }) => [{ label: "sha256", argv: container ? ["docker", "exec", container, "sha256sum", target] : ["sha256sum", target] }],
+    win32: ({ target, container }) => (container ? [{ label: "sha256", argv: ["docker", "exec", container, "sha256sum", target] }] : null),
+  }, summarizeCompare),
+  usage: probeType("quién usa una ruta o un volumen: montajes de contenedores, ficheros abiertos y procesos", {
+    path: param(PATTERNS.path, { description: "la ruta" }),
+    volume: param(PATTERNS.name, { description: "el volumen de Docker" }),
+  }, {
+    linux: ({ path, volume }) => (volume
+      ? [{ label: "containers", argv: ["docker", "ps", "-a", "--filter", `volume=${volume}`, "--format", "{{.Names}}"] }]
+      : [sh("usage", USAGE_SCRIPT, path)]),
+    win32: ({ volume }) => (volume ? [{ label: "containers", argv: ["docker", "ps", "-a", "--filter", `volume=${volume}`, "--format", "{{.Names}}"] }] : null),
+  }, summarizeUsage, { requiresOneOf: ["path", "volume"] }),
+  definitions: probeType("si un fichero compose es válido según su propio validador (docker compose config -q)", {
+    file: param(PATTERNS.path, { required: true, description: "el fichero compose" }),
+  }, {
+    linux: ({ file }) => [{ label: "compose", argv: ["docker", "compose", "-f", file, "config", "-q"] }],
+    win32: ({ file }) => [{ label: "compose", argv: ["docker", "compose", "-f", file, "config", "-q"] }],
+  }, summarizeDefinitions, { acceptsExit: true }),
+  http: probeType("qué responde una dirección: estado, tipo de contenido y tamaño, sin guardar el cuerpo", {
+    url: param(PATTERNS.url, { required: true, description: "la dirección" }),
+  }, {
+    linux: ({ url }) => [{ label: "curl", argv: ["curl", "-sS", "-o", "/dev/null", "--max-time", "15", "-w", CURL_FORMAT, url] }],
+    win32: ({ url }) => [{ label: "curl", argv: ["curl", "-sS", "-o", "NUL", "--max-time", "15", "-w", CURL_FORMAT, url] }],
+  }, summarizeHttp),
+});
+
+export const PROBE_TYPE_IDS = Object.freeze(Object.keys(PROBE_TYPES));
+
+function probeType(purpose, params, platforms, summarize, { acceptsExit = false, requiresOneOf = null } = {}) {
+  return Object.freeze({ purpose, params: Object.freeze(params), platforms: Object.freeze(platforms), summarize, accepts_exit: acceptsExit,
+    requires_one_of: requiresOneOf });
+}
+
+/** Un script fijo de sh: los parámetros llegan como `$1`, `$2`…, nunca dentro del texto. */
+function sh(label, script, ...args) {
+  return { label, argv: ["sh", "-c", script, "nilo-probe", ...args] };
+}
+
+const REPOS_SCRIPT = [
+  "find \"$1\" -maxdepth 5 -name .git -prune -print 2>/dev/null | while read -r g; do",
+  "  d=$(dirname \"$g\"); printf '## %s\\n' \"$d\";",
+  "  git -C \"$d\" status --porcelain=v1 -b 2>/dev/null; printf '## last\\n';",
+  "  git -C \"$d\" log -1 --format='%H%x09%cI%x09%s' 2>/dev/null;",
+  "done",
+].join("\n");
+
+// `$2` va sin comillas a propósito: es el patrón de los logs (comodines), y su
+// propio patrón de parámetro sólo admite caracteres de ruta.
+const TRAFFIC_SCRIPT = [
+  "route=\"$1\"; found=0",
+  "for f in $2; do [ -f \"$f\" ] || continue; found=1; printf '## first %s\\n' \"$f\"; zcat -f \"$f\" 2>/dev/null | head -n 1; done",
+  "[ \"$found\" = 1 ] || { echo 'no hay access logs que leer' >&2; exit 3; }",
+  "printf '## lines\\n'",
+  "for f in $2; do [ -f \"$f\" ] || continue; zcat -f \"$f\" 2>/dev/null | grep -F -- \"$route\"; done | tail -n 50000",
+].join("\n");
+
+const USAGE_SCRIPT = [
+  "p=\"$1\"; printf '## mounts\\n'",
+  "for c in $(docker ps -aq 2>/dev/null); do docker inspect --format '{{.Name}}{{range .Mounts}} {{.Source}}{{end}}' \"$c\" 2>/dev/null; done | grep -F -- \"$p\"",
+  "printf '## open\\n'; lsof -nP +D \"$p\" 2>/dev/null | tail -n +2 | head -n 50",
+  "printf '## cwd\\n'; ls -l /proc/[0-9]*/cwd 2>/dev/null | grep -F -- \"$p\" | head -n 50",
+  "exit 0",
+].join("\n");
+
+const CURL_FORMAT = "%{http_code}\\t%{content_type}\\t%{size_download}\\t%{redirect_url}";
+
+const SCHEMA_SQL = [
+  "select 'column', table_schema || '.' || table_name, column_name, data_type from information_schema.columns",
+  "where table_schema not in ('pg_catalog', 'information_schema')",
+  "union all select 'role', rolname, case when rolsuper then 'super' else '' end, case when rolcanlogin then 'login' else '' end",
+  "from pg_roles where rolname !~ '^pg_'",
+  "union all select 'grant', table_schema || '.' || table_name, grantee, privilege_type from information_schema.role_table_grants",
+  "where table_schema not in ('pg_catalog', 'information_schema')",
+].join(" ");
+
+function schemaCommands({ database, user, container }) {
+  const psql = ["psql", "-U", user, "-d", database, "-At", "-F", "\t", "-c", SCHEMA_SQL];
+  return [{ label: "psql", argv: container ? ["docker", "exec", container, ...psql] : psql }];
+}
+
+function storageCommands() {
+  return [{ label: "images", argv: ["docker", "image", "ls", "--format", "{{json .}}"] },
+    { label: "volumes", argv: ["docker", "volume", "ls", "-f", "dangling=true", "--format", "{{json .}}"], optional: true },
+    { label: "df", argv: ["docker", "system", "df", "--format", "{{json .}}"], optional: true }];
+}
+
+function probeError(code, detail) {
+  const error = new Error(`${code}: ${detail}`);
+  error.code = code;
+  return error;
+}
+
+/** Los parámetros de una sonda: sólo los del catálogo, cada uno con su patrón. */
+export function probeParams(type, input = {}) {
+  const definition = PROBE_TYPES[type];
+  if (!definition) throw probeError("PROBE-TYPE-UNKNOWN", `${JSON.stringify(type ?? null)} no es un tipo de sonda (${PROBE_TYPE_IDS.join(", ")})`);
+  const unknown = Object.keys(input).filter((name) => !Object.hasOwn(definition.params, name));
+  if (unknown.length) {
+    throw probeError("PROBE-PARAM-UNKNOWN", `${type} no admite ${unknown.join(", ")}; admite ${Object.keys(definition.params).join(", ") || "ningún parámetro"}`);
+  }
+  const params = {};
+  for (const [name, spec] of Object.entries(definition.params)) {
+    const value = input[name] ?? spec.fallback;
+    if (value === undefined || value === null || value === "") {
+      if (spec.required) throw probeError("PROBE-PARAM-REQUIRED", `${type} necesita ${name}: ${spec.description}`);
+      continue;
+    }
+    if (typeof value !== "string" || !spec.pattern.test(value) || value.startsWith("-")) {
+      throw probeError("PROBE-PARAM-INVALID", `${name}=${JSON.stringify(value)} no es válido para ${type}: ${spec.description}`);
+    }
+    params[name] = value;
+  }
+  if (definition.requires_one_of && !definition.requires_one_of.some((name) => params[name] !== undefined)) {
+    throw probeError("PROBE-PARAM-REQUIRED", `${type} necesita uno de ${definition.requires_one_of.join(" o ")}`);
+  }
+  return params;
+}
+
+/** `--param nombre=valor` repetible, como llega del CLI. */
+export function parseProbeParams(entries = []) {
+  const params = {};
+  for (const entry of entries) {
+    const at = String(entry).indexOf("=");
+    if (at < 1) throw probeError("PROBE-PARAM-INVALID", `--param es nombre=valor: ${entry}`);
+    params[String(entry).slice(0, at)] = String(entry).slice(at + 1);
+  }
+  return params;
+}
+
+/** Un argumento para la shell remota de ssh: entre comillas simples, con las suyas escapadas. */
+const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
+
+/** El argv con que se corre un comando: tal cual en la máquina, o por ssh contra el alias. */
+export function probeArgv(argv, host = null) {
+  if (!host) return argv;
+  return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "--", argv.map(quote).join(" ")];
+}
+
+/** El ejecutor de verdad: sin shell, con plazo y sin heredar una ventana. */
+export function defaultProbeExecutor(argv, { timeoutMs = TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    execFile(argv[0], argv.slice(1), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, windowsHide: true, shell: false },
+      (error, stdout, stderr) => {
+        if (error?.code === "ENOENT") return resolve({ code: null, stdout: "", stderr: "", missing: true });
+        resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout: stdout ?? "", stderr: stderr ?? "", missing: false });
+      });
+  });
+}
+
+const firstLine = (text) => redactUntrustedText(String(text ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "").slice(0, 200);
+
+/** Cualquier texto de un resumen, redactado y acotado: la salida de una sonda es de otro. */
+function clean(value) {
+  if (typeof value === "string") return redactUntrustedText(value).slice(0, 500);
+  if (Array.isArray(value)) return value.slice(0, LISTED_MAX).map(clean);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, clean(entry)]));
+  return value;
+}
+
+/** El extracto que se guarda: redactado y, si aun así lleva algo con forma de secreto, ninguno. */
+function excerptOf(text) {
+  const redacted = redactUntrustedText(text).slice(0, PROBE_EXCERPT_MAX);
+  return containsSensitiveMaterial(redacted) ? null : redacted;
+}
+
+/**
+ * `nilo explore:probe`: corre la consulta fija del tipo, en la máquina o por
+ * ssh, y la registra. `executor` y `platform` son para las pruebas.
+ */
+export async function runProbe({ project = ".", type, params: input = {}, host = null, executor = defaultProbeExecutor, platform = process.platform } = {}) {
+  const root = await resolveProject(project);
+  const params = probeParams(type, input);
+  if (host !== null && host !== undefined && (typeof host !== "string" || !HOST.test(host))) {
+    throw probeError("PROBE-HOST-INVALID", `--host es un alias de ssh que declara el propietario (letras, números, . _ @ -): ${host}`);
+  }
+  const target = host ? "linux" : (platform === "win32" ? "win32" : "linux");
+  const definition = PROBE_TYPES[type];
+  const started = new Date().toISOString();
+  const base = { schema_version: PROBE_SCHEMA_VERSION, id: `${type}-${randomUUID().slice(0, 8)}`, type, host: host ?? "local", platform: target, params, started_at: started };
+  const build = definition.platforms[target];
+  const commands = build ? build(params) : null;
+  if (!commands) {
+    return recordProbe(root, { ...base, status: "unavailable", reason: `${type} no tiene consulta en ${target === "win32" ? "Windows" : "Linux"}`,
+      exit_code: null, output: "" });
+  }
+  const sections = [];
+  let primary = null;
+  for (const command of commands) {
+    const result = await executor(probeArgv(command.argv, host), { timeoutMs: TIMEOUT_MS });
+    if (!primary && !command.optional) primary = { command, result };
+    sections.push({ label: command.label, result });
+    if (!command.optional && (result.missing || (result.code !== 0 && !definition.accepts_exit))) break;
+  }
+  const output = sections.map(({ label, result }) => `${SECTION}${label}\n${result.stdout}`).join("\n");
+  const failed = primary && (primary.result.missing || (primary.result.code !== 0 && !definition.accepts_exit));
+  if (failed) {
+    const { command, result } = primary;
+    const reason = result.missing ? `no está ${command.argv[0]} en ${host ?? "esta máquina"}`
+      : `${command.argv[0]} salió con ${result.code}${firstLine(result.stderr) ? `: ${firstLine(result.stderr)}` : ""}`;
+    return recordProbe(root, { ...base, status: "unavailable", reason, exit_code: result.code, output });
+  }
+  // El resumen se saca de la salida ya redactada: un secreto partido en varias
+  // líneas (una clave privada) sólo se reconoce entero.
+  const outputs = Object.fromEntries(sections.map(({ label, result }) => [label, { ...result, stdout: redactUntrustedText(result.stdout) }]));
+  const summary = clean(await definition.summarize(outputs, params, { root, host }));
+  return recordProbe(root, { ...base, status: "ok", reason: null, exit_code: primary?.result.code ?? 0, output, summary });
+}
+
+/**
+ * Registra una corrida: la huella de la salida entera, su tamaño y, ya
+ * redactados, el resumen y un extracto. La salida en claro no se guarda.
+ * La usa también el inventario de la instalación (X2), que corre en el proceso.
+ */
+export async function recordProbe(root, { output = "", summary = null, ...probe }) {
+  const record = { ...probe, finished_at: new Date().toISOString(), output_sha256: sha256(output), output_bytes: Buffer.byteLength(output, "utf8"),
+    summary, excerpt: probe.status === "ok" ? excerptOf(output) : null };
+  await writeJsonAtomic(join(harnessPaths(root).exploration, "probes", `${record.id}.json`), record);
+  return record;
+}
+
+export const PROBE_ID = /^[a-z]+-[0-9a-f]{8}$/;
+
+/** Una corrida registrada, o null si no existe. */
+export async function readProbe(root, id) {
+  if (typeof id !== "string" || !PROBE_ID.test(id)) return null;
+  const path = join(harnessPaths(root).exploration, "probes", `${id}.json`);
+  return (await exists(path)) ? readJson(path) : null;
+}
+
+/** Las corridas registradas, de la más antigua a la más reciente. */
+export async function listProbes(root) {
+  const directory = join(harnessPaths(root).exploration, "probes");
+  const names = await readdir(directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
+  const probes = [];
+  for (const name of names.filter((entry) => entry.endsWith(".json"))) probes.push(await readJson(join(directory, name)));
+  return probes.sort((left, right) => String(left.started_at).localeCompare(String(right.started_at)));
+}
+
+/** El catálogo como lo lee un agente: cada tipo, qué responde, sus parámetros y dónde corre. */
+export function probeCatalog() {
+  return PROBE_TYPE_IDS.map((type) => {
+    const definition = PROBE_TYPES[type];
+    return { type, purpose: definition.purpose,
+      params: Object.entries(definition.params).map(([name, spec]) => ({ name, required: spec.required, ...(spec.fallback ? { default: spec.fallback } : {}), description: spec.description })),
+      platforms: Object.entries(definition.platforms).filter(([, build]) => build).map(([name]) => name) };
+  });
+}
+
+// ── Resúmenes ────────────────────────────────────────────────────────────
+
+const lines = (text) => String(text ?? "").split(/\r?\n/).filter((line) => line.trim());
+
+/** Las secciones `## nombre` de una salida de script. */
+function sectionsOf(text) {
+  const found = [];
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (line.startsWith(SECTION)) found.push({ title: line.slice(SECTION.length).trim(), lines: [] });
+    else if (found.length && line.trim()) found.at(-1).lines.push(line);
+  }
+  return found;
+}
+
+function summarizeRepos({ repos }) {
+  const found = [];
+  for (const section of sectionsOf(repos.stdout)) {
+    if (section.title === "last") {
+      const [hash, date, ...subject] = (section.lines[0] ?? "").split("\t");
+      if (found.length) found.at(-1).last_commit = hash ? { hash, date, subject: subject.join("\t") } : null;
+      continue;
+    }
+    const [branch, ...changes] = section.lines;
+    found.push({ path: section.title, branch: branch?.replace(/^## /, "") ?? null,
+      modified: changes.filter((line) => !line.startsWith("??")).length, untracked: changes.filter((line) => line.startsWith("??")).length,
+      changes: changes.slice(0, 50).map((line) => line.slice(3)), last_commit: null });
+  }
+  return { repos: found };
+}
+
+const jsonLines = (text) => lines(text).map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+
+/** `a=b,c=d` de `docker ps --format json` a un objeto. */
+function labelsOf(text) {
+  return Object.fromEntries(String(text ?? "").split(",").map((pair) => pair.split("=")).filter(([key]) => key).map(([key, ...value]) => [key.trim(), value.join("=")]));
+}
+
+function summarizeContainers({ containers }) {
+  return { containers: jsonLines(containers.stdout).map((entry) => {
+    const labels = labelsOf(entry.Labels);
+    return { name: entry.Names, image: entry.Image, state: entry.State, status: entry.Status, ports: entry.Ports || "",
+      mounts: String(entry.Mounts ?? "").split(",").map((mount) => mount.trim()).filter(Boolean),
+      compose: labels["com.docker.compose.project"] ? { project: labels["com.docker.compose.project"], service: labels["com.docker.compose.service"] ?? null,
+        working_dir: labels["com.docker.compose.project.working_dir"] ?? null, config_files: labels["com.docker.compose.project.config_files"] ?? null } : null };
+  }) };
+}
+
+function summarizeProcesses({ ps, pm2, systemd, tasklist }) {
+  if (tasklist) {
+    return { processes: lines(tasklist.stdout).map((line) => line.split("\",\"").map((cell) => cell.replaceAll("\"", "")))
+      .map(([name, pid]) => ({ name, pid: Number(pid) })) };
+  }
+  const processes = lines(ps.stdout).map((line) => {
+    const [user, pid, command, ...args] = line.trim().split(/\s+/);
+    return { user, pid: Number(pid), command, args: args.join(" ") };
+  });
+  let managed = [];
+  if (pm2 && pm2.code === 0) {
+    try { managed = JSON.parse(pm2.stdout).map((app) => ({ name: app.name, status: app.pm2_env?.status ?? null, cwd: app.pm2_env?.pm_cwd ?? null, restarts: app.pm2_env?.restart_time ?? null })); }
+    catch { managed = []; }
+  }
+  const services = systemd && systemd.code === 0 ? lines(systemd.stdout).map((line) => {
+    const [unit, load, active, sub] = line.trim().split(/\s+/);
+    return { unit, load, active, sub };
+  }) : [];
+  return { processes, pm2: managed, systemd: services };
+}
+
+/** Los puertos TCP que escuchan, de `ss -ltnH` o de `netstat -ano`. */
+export function listeningPorts(output, { windows = false } = {}) {
+  const ports = new Set();
+  for (const line of lines(output)) {
+    const columns = line.trim().split(/\s+/);
+    const local = windows ? (columns[0] === "TCP" && columns[3] === "LISTENING" ? columns[1] : null) : columns[3];
+    const port = Number(String(local ?? "").split(":").at(-1));
+    if (Number.isInteger(port) && port > 0) ports.add(port);
+  }
+  return [...ports].sort((left, right) => left - right);
+}
+
+function summarizePorts({ ss, netstat }) {
+  return { listening: netstat ? listeningPorts(netstat.stdout, { windows: true }) : listeningPorts(ss.stdout) };
+}
+
+function summarizeSchedules({ crontab, "cron.d": cronD, timers, schtasks }) {
+  if (schtasks) return { tasks: lines(schtasks.stdout).map((line) => line.split("\",\"")[0].replaceAll("\"", "")) };
+  return { crontab: crontab?.code === 0 ? lines(crontab.stdout).filter((line) => !line.trim().startsWith("#")) : [],
+    cron_d: cronD?.code === 0 ? lines(cronD.stdout) : [],
+    timers: timers?.code === 0 ? lines(timers.stdout).map((line) => line.trim().split(/\s+/).find((cell) => cell.endsWith(".timer")) ?? line.trim()) : [] };
+}
+
+/** Los ficheros que imprime `nginx -T`, cada uno con su contenido. */
+function nginxFiles(output) {
+  const files = [];
+  for (const line of String(output ?? "").split(/\r?\n/)) {
+    const match = /^# configuration file (.+):$/.exec(line);
+    if (match) files.push({ path: match[1], lines: [] });
+    else if (files.length) files.at(-1).lines.push(line);
+  }
+  return files.map((file) => ({ path: file.path, content: `${file.lines.join("\n").replace(/\n+$/, "")}\n` }));
+}
+
+/** El puerto de un destino `proxy_pass`: el suyo, o los de su upstream. */
+function targetPorts(target, upstreams) {
+  const match = /^https?:\/\/([^/:]+)(?::(\d+))?/.exec(target ?? "");
+  if (!match) return [];
+  if (match[2]) return [Number(match[2])];
+  return upstreams.get(match[1]) ?? [];
+}
+
+/** Lo que dice una configuración de nginx: sus servidores y, en cada `location`, a qué apunta. */
+export function parseNginx(content) {
+  const upstreams = new Map();
+  const servers = [];
+  // Cada sentencia termina en `;`, abre un bloque con `{` o lo cierra con `}`:
+  // una línea puede llevar varias (`location / { proxy_pass …; }`).
+  const stack = [];
+  const top = (kind) => [...stack].reverse().find((entry) => entry.kind === kind) ?? null;
+  const source = String(content ?? "").split(/\r?\n/).map((line) => line.replace(/#.*$/, "")).join("\n");
+  let statement = "";
+  for (const char of source) {
+    if (char !== ";" && char !== "{" && char !== "}") { statement += char; continue; }
+    const words = statement.trim().split(/\s+/).filter(Boolean);
+    statement = "";
+    if (char === "}") { stack.pop(); continue; }
+    if (char === "{") {
+      const [name, ...args] = words;
+      if (name === "upstream") { upstreams.set(args[0], []); stack.push({ kind: "upstream", name: args[0] }); }
+      else if (name === "server" && !top("upstream")) { const server = { server_names: [], listen: [], locations: [] }; servers.push(server); stack.push({ kind: "server", server }); }
+      else if (name === "location" && top("server")) {
+        const location = { path: args.at(-1), proxy_pass: null, ports: [] };
+        top("server").server.locations.push(location);
+        stack.push({ kind: "location", location });
+      } else stack.push({ kind: name ?? "block" });
+      continue;
+    }
+    const [name, ...args] = words;
+    const upstream = top("upstream");
+    if (name === "server" && upstream && stack.at(-1) === upstream) {
+      const port = Number(String(args[0]).split(":").at(-1));
+      if (Number.isInteger(port)) upstreams.get(upstream.name).push(port);
+    } else if (name === "server_name" && top("server")) top("server").server.server_names.push(...args);
+    else if (name === "listen" && top("server")) top("server").server.listen.push(args.join(" "));
+    else if (name === "proxy_pass" && top("location")) top("location").location.proxy_pass = args[0];
+  }
+  for (const entry of servers) for (const route of entry.locations) route.ports = targetPorts(route.proxy_pass, upstreams);
+  return servers;
+}
+
+async function sourceFiles(root, source) {
+  const base = underRoot(root, source);
+  const found = [];
+  const queue = [""];
+  while (queue.length && found.length < 500) {
+    const prefix = queue.shift();
+    const entries = await readdir(join(base, prefix), { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) queue.push(relative);
+      else found.push({ path: `${source.replace(/\/$/, "")}/${relative}`, name: entry.name, sha256: sha256(await readFile(join(base, relative))) });
+    }
+  }
+  return found;
+}
+
+async function summarizeProxy({ nginx, ss }, params, { root }) {
+  const files = nginxFiles(nginx.stdout);
+  const listening = ss?.code === 0 ? new Set(listeningPorts(ss.stdout)) : null;
+  const routes = files.flatMap((file) => parseNginx(file.content).flatMap((server) => server.locations.map((route) => ({
+    file: file.path, server_names: server.server_names, location: route.path, proxy_pass: route.proxy_pass, ports: route.ports,
+    listening: listening && route.ports.length ? route.ports.every((port) => listening.has(port)) : null }))));
+  const live = files.map((file) => ({ path: file.path, name: file.path.split("/").at(-1), sha256: sha256(file.content) }));
+  let source = null;
+  if (params.source) {
+    const versioned = await sourceFiles(root, params.source);
+    const byName = new Map(versioned.map((file) => [file.name, file]));
+    const liveNames = new Set(live.map((file) => file.name));
+    source = { directory: params.source,
+      same: live.filter((file) => byName.get(file.name)?.sha256 === file.sha256).map((file) => file.path),
+      different: live.filter((file) => byName.has(file.name) && byName.get(file.name).sha256 !== file.sha256).map((file) => ({ live: file.path, source: byName.get(file.name).path })),
+      only_live: live.filter((file) => !byName.has(file.name)).map((file) => file.path),
+      only_source: versioned.filter((file) => !liveNames.has(file.name)).map((file) => file.path) };
+  }
+  return { files: live, routes, listening_checked: listening !== null, dead_routes: routes.filter((route) => route.listening === false).length, source };
+}
+
+const BOT = /bot|crawl|spider|slurp|curl|wget|python-requests|httpclient|go-http-client|uptime|monitor|headless|scanner|zgrab|masscan|nmap/i;
+const SELF = /^(127\.|::1$|localhost$)/;
+const LOG_LINE = /^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\d+|-)(?: "([^"]*)" "([^"]*)")?/;
+
+/** `10/Oct/2026:13:55:36 +0000` de un access log, en milisegundos. */
+function logTime(value) {
+  const match = /^(\d{2})\/(\w{3})\/(\d{4}):(\d{2}:\d{2}:\d{2}) ([+-]\d{4})$/.exec(value ?? "");
+  return match ? Date.parse(`${match[1]} ${match[2]} ${match[3]} ${match[4]} ${match[5]}`) : NaN;
+}
+
+/** Una línea de un access log (formato combined), o null. */
+export function parseAccessLine(line) {
+  const match = LOG_LINE.exec(line ?? "");
+  if (!match) return null;
+  const [, ip, time, method, path, status, bytes, referer = "", agent = ""] = match;
+  const at = logTime(time);
+  return { ip, at, method, path, status: Number(status), bytes: bytes === "-" ? 0 : Number(bytes), referer, agent,
+    who: SELF.test(ip) ? "self" : BOT.test(agent) ? "bot" : "person" };
+}
+
+const DAY = 86_400_000;
+
+function summarizeTraffic({ traffic }, { route, days, logs }, _context, now = Date.now()) {
+  const window = Number(days);
+  const sections = sectionsOf(traffic.stdout);
+  const firsts = sections.filter((section) => section.title.startsWith("first ")).map((section) => parseAccessLine(section.lines[0])?.at).filter(Number.isFinite);
+  const from = firsts.length ? Math.min(...firsts) : null;
+  const requests = (sections.find((section) => section.title === "lines")?.lines ?? []).map(parseAccessLine)
+    .filter((entry) => entry && (entry.path === route || entry.path.startsWith(route.endsWith("/") ? route : `${route}/`) || entry.path.startsWith(`${route}?`)));
+  const inWindow = requests.filter((entry) => Number.isFinite(entry.at) && entry.at >= now - window * DAY);
+  const count = (who) => inWindow.filter((entry) => entry.who === who).length;
+  const statuses = {};
+  for (const entry of inWindow) statuses[entry.status] = (statuses[entry.status] ?? 0) + 1;
+  const referers = {};
+  for (const entry of inWindow.filter((request) => request.who === "person" && request.referer && request.referer !== "-")) referers[entry.referer] = (referers[entry.referer] ?? 0) + 1;
+  const at = (entry) => (entry ? new Date(entry.at).toISOString() : null);
+  const people = inWindow.filter((entry) => entry.who === "person");
+  // Un 200 a un nombre de credencial casi siempre es el fallback HTML: se dan el
+  // tamaño de cada respuesta y la sonda http dice el tipo de contenido.
+  const credential = route.split("/").some((segment) => SENSITIVE_NAMES.test(segment))
+    ? { ok_responses: inWindow.filter((entry) => entry.status === 200).length,
+      sizes: [...new Set(inWindow.filter((entry) => entry.status === 200).map((entry) => entry.bytes))].slice(0, 20),
+      check: "mira el tipo de contenido y el tamaño con la sonda http antes de alarmar" }
+    : null;
+  return { route, logs, window_days: window,
+    coverage: { from: from === null ? null : new Date(from).toISOString(), days: from === null ? 0 : Math.floor((now - from) / DAY) },
+    requests: inWindow.length, people: count("person"), bots: count("bot"), self: count("self"), statuses,
+    first: at(inWindow[0]), last: at(inWindow.at(-1)), last_person: at(people.at(-1)),
+    referers: Object.entries(referers).sort((left, right) => right[1] - left[1]).slice(0, 5).map(([referer, times]) => ({ referer, times })),
+    ...(credential ? { credential } : {}) };
+}
+
+function summarizeSchema({ psql }) {
+  const tables = {}; const roles = []; let grants = 0;
+  for (const line of lines(psql.stdout)) {
+    const [kind, subject, second, third] = line.split("\t");
+    if (kind === "column") (tables[subject] ??= []).push(`${second} ${third}`);
+    else if (kind === "role") roles.push({ name: subject, superuser: second === "super", login: third === "login" });
+    else if (kind === "grant") grants += 1;
+  }
+  return { tables, roles, grants };
+}
+
+function summarizeStorage({ images, volumes, df }) {
+  return { images: jsonLines(images.stdout).map((entry) => ({ repository: entry.Repository, tag: entry.Tag, id: entry.ID, size: entry.Size, created: entry.CreatedSince })),
+    dangling_volumes: volumes?.code === 0 ? jsonLines(volumes.stdout).map((entry) => entry.Name) : [],
+    usage: df?.code === 0 ? jsonLines(df.stdout).map((entry) => ({ type: entry.Type, total: entry.TotalCount, size: entry.Size, reclaimable: entry.Reclaimable })) : [] };
+}
+
+async function summarizeCompare({ sha256: live }, { file, target, container }, { root }) {
+  const local = await readFile(underRoot(root, file)).then((bytes) => sha256(bytes)).catch(() => null);
+  const remote = /^([0-9a-f]{64})\b/.exec(live.stdout.trim())?.[1] ?? null;
+  return { file, file_sha256: local, target, ...(container ? { container } : {}), target_sha256: remote, equal: Boolean(local && remote && local === remote) };
+}
+
+function summarizeUsage({ usage, containers }, { path, volume }) {
+  if (containers) {
+    const names = lines(containers.stdout);
+    return { volume, containers: names, in_use: names.length > 0 };
+  }
+  const sections = Object.fromEntries(sectionsOf(usage.stdout).map((section) => [section.title, section.lines]));
+  const mounted = (sections.mounts ?? []).map((line) => line.trim().split(/\s+/)[0].replace(/^\//, ""));
+  const open = (sections.open ?? []).length;
+  const processes = (sections.cwd ?? []).length;
+  return { path, containers: mounted, open_files: open, processes, in_use: mounted.length > 0 || open > 0 || processes > 0 };
+}
+
+function summarizeDefinitions({ compose }, { file }) {
+  return { file, valid: compose.code === 0, problem: compose.code === 0 ? null : firstLine(compose.stderr) || `salió con ${compose.code}` };
+}
+
+function summarizeHttp({ curl }, { url }) {
+  const [status, contentType, size, redirect] = curl.stdout.trim().split("\t");
+  return { url, status: Number(status), content_type: contentType || null, size: Number(size), redirect: redirect || null };
+}
+
+/** Para las pruebas: el resumen de tráfico con un instante fijo. */
+export const summarizeTrafficAt = (outputs, params, now) => summarizeTraffic(outputs, probeParams("traffic", params), {}, now);

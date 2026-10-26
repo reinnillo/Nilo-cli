@@ -25,6 +25,7 @@ import { unitRoleStatus } from "#agents/role-requirements";
 import { commentFeedback, listFeedback, removedPublish, sendFeedback, showFeedback } from "#runtime/harness-feedback";
 import { exploreAndDocument, exploreProject } from "#knowledge/exploration";
 import { memoryStatus, removeMemory, writeMemory } from "#knowledge/memory";
+import { parseProbeParams, probeCatalog, runProbe } from "#knowledge/probes";
 import { archiveDoneWork, readWorkPlan, rebuildWorkIndex, reconcileWorkTree, searchWork, verifyWorkTree, writeWorkPlan } from "#work/work-plan";
 import { inspectEnvironment } from "#install/environment";
 import { claimBlock, claimHook, claimPlanningContext, claimWorkItem, listClaims, releaseAgentClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
@@ -151,6 +152,14 @@ Uso:
     citan lo que commitea si su contenido cambio, y next propone ponerlas al dia.
   nilo memory:remove --name SLUG [--project PATH]
     Borra una entrada (la que se fundio en otra) y su linea de MEMORY.md.
+  nilo explore:probe [--project PATH]
+    El catalogo de sondas de la exploracion: cada tipo, que responde, sus parametros y en que plataforma corre.
+  nilo explore:probe --type TYPE [--param NOMBRE=VALOR] [--host ALIAS] [--project PATH]
+    Corre la consulta fija de solo lectura del tipo (repos, containers, processes, ports, schedules, proxy, traffic,
+    schema, storage, compare, usage, definitions, http) en esta maquina o, con --host, por ssh contra el alias de un
+    servidor Linux, y la registra en .Nilo/exploration/probes/ con su id, hora, codigo de salida y el sha256 de su
+    salida. Guarda un resumen y un extracto redactados: ningun secreto en claro. Sin Docker, sin permisos o sin
+    logs queda unavailable con su motivo, y no prueba nada. --param (repetible) da cada parametro del catalogo.
   nilo status [--project PATH]
   nilo context [--project PATH]
     El handoff del estado actual (unit, Human-Gate, objetivo, alcance, aceptacion y pruebas), calculado al pedirlo.
@@ -621,7 +630,7 @@ function retired(name) {
 function parseArgs(args) {
   const command = args[0] && !args[0].startsWith("--") ? args[0] : "help";
   if (RETIRED.has(command)) throw retired(command);
-  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], dependsOn: [] };
+  const options = { readSet: [], writeSet: [], acceptance: [], tests: [], evidence: [], paths: [], securitySurfaces: [], dependsOn: [], params: [] };
   for (let index = command === "help" ? 0 : 1; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(BOOLEAN_FLAGS, arg)) options[BOOLEAN_FLAGS[arg]] = true;
@@ -645,6 +654,7 @@ function parseArgs(args) {
     else if (arg === "--repository") options.repository = args[++index];
     else if (arg === "--session-id") options.sessionId = args[++index];
     else if (arg === "--host") options.host = args[++index];
+    else if (arg === "--param") options.params.push(args[++index]);
     else if (arg === "--delegation-id") options.delegationId = args[++index];
     else if (arg === "--planning-context") options.planningContext = args[++index];
     else if (arg === "--initiative") options.initiativeId = args[++index];
@@ -1102,6 +1112,11 @@ export async function runCli(args) {
   }
   if (command === "memory:list") { printJson(await memoryStatus({ project: options.project })); return; }
   if (command === "memory:remove") { printJson(await removeMemory({ project: options.project, name: options.name })); return; }
+  if (command === "explore:probe") {
+    printJson(options.type === undefined ? { types: probeCatalog() }
+      : await runProbe({ project: options.project, type: options.type, params: parseProbeParams(options.params), host: options.host ?? null }));
+    return;
+  }
   if (command === "deploy:config") { printJson(await configureDeploy({ project: options.project, command: options.command })); return; }
   if (command === "deploy") {
     const result = await runDeploy({ project: options.project });
