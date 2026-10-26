@@ -553,7 +553,9 @@ async function plannerRoute(root, claims, { context: wanted = null } = {}) {
   if (!planning) {
     prerequisites.push({ do: "El planner reclama el contexto de planificación",
       command: `nilo claim:planning --planning-context ${context} --owner ${planner}`,
-      actor: { role: "planner", agent_id: planner } });
+      actor: { role: "planner", agent_id: planner },
+      why: delegation ? `lo toma el planner delegado ${planner} con su agent_id, no el orchestrator; si no está en marcha, relánzalo con su launch_prompt`
+        : "lo toma el planner que delegues, con su agent_id: su launch_prompt se lo pide" });
   }
   const identity = `--agent-id ${planner} --claim-id ${planning?.claim_id ?? "UUID"} --delegation-id ${delegation?.delegation_id ?? "UUID"} `
     + `--planning-context ${context}`;

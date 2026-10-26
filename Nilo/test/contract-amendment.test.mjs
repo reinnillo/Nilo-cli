@@ -193,9 +193,13 @@ async function aceptarLimitacion(root, findingId) {
 
 function assertAmendStep(step) {
   assert.match(step.command, new RegExp(`^nilo work:update --id ${UNIT} --from PATH --reason TEXT --agent-id \\S+ --claim-id \\S+ --delegation-id \\S+ --planning-context fixture$`));
+  // El planner de la initiative ya está delegado: no se pide otra delegación, sino
+  // que él reclame el contexto (S2, 14.0.0), relanzándolo si no está en marcha.
   const prerequisites = step.prerequisites.map((entry) => entry.command).join("\n");
-  assert.match(prerequisites, /nilo claim:planning --planning-context fixture/);
-  assert.match(prerequisites, /nilo delegation:add .*--planning-context fixture --role planner/);
+  assert.doesNotMatch(prerequisites, /nilo delegation:add/);
+  const claim = step.prerequisites.find((entry) => entry.command.startsWith("nilo claim:planning --planning-context fixture"));
+  assert.deepEqual(claim.actor, { role: "planner", agent_id: "test-planner" });
+  assert.match(claim.why, /relánzalo con su launch_prompt/);
 }
 
 for (const [failureClass, route] of [["AMBIGUOUS_REQUIREMENT", "planner-decision"], ["CROSS_MODULE_REGRESSION", "scope-decision"]]) {
