@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { SKIP_DIRECTORIES } from "#core/project-boundary";
 import { scmProviderName } from "#core/scm";
-import { SURVEY_SENSITIVE_NAMES, containsSensitiveMaterial } from "#knowledge/knowledge";
+import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { extractFile, isTestPath, tokenize } from "#knowledge/index-extractors";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { unitRefFromKey } from "#work/unit-ref";
@@ -53,7 +53,7 @@ function extensionOf(path) {
 export function excludedByPath(path) {
   const segments = path.split("/");
   if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment))) return "skipped-directory";
-  if (segments.some((segment) => SURVEY_SENSITIVE_NAMES.test(segment))) return "sensitive-name";
+  if (segments.some((segment) => SENSITIVE_NAMES.test(segment))) return "sensitive-name";
   if (BINARY_EXTENSIONS.has(extensionOf(path))) return "binary";
   return null;
 }

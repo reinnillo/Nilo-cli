@@ -26,7 +26,7 @@ import { runnerDiagnostics } from "#execution/runner-diagnostics";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { delegationCovers } from "#agents/delegation-scope";
 import { blockOf } from "#work/blocks";
-import { SURVEY_SENSITIVE_NAMES } from "#knowledge/knowledge";
+import { SENSITIVE_NAMES } from "#core/untrusted-text";
 import { relatedReadPaths } from "#knowledge/project-index";
 
 /**
@@ -601,7 +601,7 @@ async function allowedReadFiles(root, patterns, limit = MAX_READ_FILES) {
       } else if (entry.isFile() && patterns.some((pattern) => pathMatchesPattern(relativePath, pattern))
         // Un brief no señala al developer un .env o una clave aunque read_paths
         // los cubra: si los necesita, que lo pida con motivo.
-        && !relativePath.split("/").some((segment) => SURVEY_SENSITIVE_NAMES.test(segment))) {
+        && !relativePath.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) {
         if (matches.length >= limit) { truncated = true; break; }
         matches.push(relativePath);
       }

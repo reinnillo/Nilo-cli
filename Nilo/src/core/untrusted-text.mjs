@@ -27,3 +27,18 @@ export function normalizeUntrustedText(value, field = "contenido", { max = MAX_U
   if (text.length > max) throw new Error(`${field} excede ${max} caracteres`);
   return text;
 }
+
+/**
+ * Ficheros que no se leen ni se indexan por su nombre: entornos, claves, credenciales,
+ * secretos, cookies y tokens. Vivía en el catálogo de knowledge hasta 13.0.0; lo usan
+ * el índice del proyecto y el brief del developer.
+ */
+export const SENSITIVE_NAMES = /(^|[._-])(\.env|id_rsa|id_ed25519|credentials?|secrets?|private[_-]?key|cookies?|tokens?)([._-]|$)/i;
+
+/** ¿El texto lleva un secreto con formato conocido? Se descarta entero, no se redacta. */
+export function containsSensitiveMaterial(text) {
+  return /-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text)
+    || /\b(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*["']?[^\s"']{8,}/i.test(text)
+    || /\b(?:postgres(?:ql)?|mysql|mongodb):\/\/[^\s/:]+:[^\s@]+@/i.test(text)
+    || /\bAKIA[0-9A-Z]{16}\b/.test(text);
+}

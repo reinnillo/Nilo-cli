@@ -11,6 +11,7 @@ import { unitLocation } from "#work/unit-storage";
 import { resolveApprover } from "#governance/owner-profile";
 import { isClosed } from "#work/unit-states";
 import { ecosystemProjectRoots } from "#knowledge/ecosystem";
+import { SENSITIVE_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 
 const MODES = new Set(["standalone", "ecosystem"]);
 const FORBIDDEN_BASENAMES = new Set(["/", ".", "..", "home", "alexander", ".claude", "projects"]);
@@ -33,7 +34,6 @@ function knowledgeRoot(project) { return join(project, ".Nilo", "knowledge"); }
 
 const SURVEY_EXTENSIONS = new Set([".md", ".txt", ".sql", ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", ".yml", ".yaml", ".toml", ".sh"]);
 const SURVEY_SKIP_DIRECTORIES = new Set([".git", ".svn", ".claude", ".codex", ".agents", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", ".output", "__pycache__", ".pytest_cache", ".venv", "venv", "storage", "uploads", "volumes"]);
-export const SURVEY_SENSITIVE_NAMES = /(^|[._-])(\.env|id_rsa|id_ed25519|credentials?|secrets?|private[_-]?key|cookies?|tokens?)([._-]|$)/i;
 const SURVEY_CATEGORIES = {
   identity_permissions: /\b(permission|permissions|permiso|permisos|role|roles|rol|auth|authz|rbac|zitadel|scope|scopes|tenant)\b/i,
   architecture: /\b(architecture|arquitectura|microservice|microservicio|service boundary|domain owner|dueño del dominio)\b/i,
@@ -66,13 +66,6 @@ function taskCategories(text) {
   if (/test|prueba|fixture|auditor/.test(normalized)) result.push("testing");
   if (/arquitect|dominio|microserv/.test(normalized)) result.push("architecture");
   return [...new Set(result)];
-}
-
-export function containsSensitiveMaterial(text) {
-  return /-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text)
-    || /\b(password|passwd|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*["']?[^\s"']{8,}/i.test(text)
-    || /\b(?:postgres(?:ql)?|mysql|mongodb):\/\/[^\s/:]+:[^\s@]+@/i.test(text)
-    || /\bAKIA[0-9A-Z]{16}\b/.test(text);
 }
 
 function parseContractMetadata(text) {
@@ -223,11 +216,11 @@ export async function surveyEcosystem({ project = ".", maxFiles = 2500 } = {}) {
       const path = join(directory, entry.name);
       const rel = relative(ecosystemRoot, path).replaceAll("\\", "/");
       if (entry.isDirectory()) {
-        if (SURVEY_SKIP_DIRECTORIES.has(entry.name) || entry.name === ".Nilo" || SURVEY_SENSITIVE_NAMES.test(entry.name)) continue;
+        if (SURVEY_SKIP_DIRECTORIES.has(entry.name) || entry.name === ".Nilo" || SENSITIVE_NAMES.test(entry.name)) continue;
         queue.push(path);
         continue;
       }
-      if (!entry.isFile() || !SURVEY_EXTENSIONS.has(extname(entry.name).toLowerCase()) || SURVEY_SENSITIVE_NAMES.test(entry.name)) continue;
+      if (!entry.isFile() || !SURVEY_EXTENSIONS.has(extname(entry.name).toLowerCase()) || SENSITIVE_NAMES.test(entry.name)) continue;
       const info = await stat(path).catch(() => null);
       if (!info || info.size > 512 * 1024) continue;
       const bytes = await readFile(path).catch(() => null);
@@ -360,7 +353,7 @@ export async function importKnowledge({ project = ".", source, label, scope = "E
   const omitted = [];
   for (const path of sourceFiles) {
     const rel = sourceStat.isDirectory() ? relative(sourceRoot, path) : basename(path);
-    if (SURVEY_SENSITIVE_NAMES.test(rel)) { omitted.push({ path: rel, reason: "sensitive-name" }); continue; }
+    if (SENSITIVE_NAMES.test(rel)) { omitted.push({ path: rel, reason: "sensitive-name" }); continue; }
     const sourceBytes = await readFile(path);
     if (sourceBytes.includes(0)) { omitted.push({ path: rel, reason: "binary" }); continue; }
     if (containsSensitiveMaterial(sourceBytes.toString("utf8"))) { omitted.push({ path: rel, reason: "sensitive-content" }); continue; }
@@ -409,7 +402,7 @@ async function retrieveTaskContext(discovery, entries, workItemId) {
   const references = [];
   for (const entry of entries.filter((candidate) => candidate.status === "REFERENCE")) {
     const path = join(entry.base, entry.path);
-    if (!(await exists(path)) || SURVEY_SENSITIVE_NAMES.test(basename(path))) continue;
+    if (!(await exists(path)) || SENSITIVE_NAMES.test(basename(path))) continue;
     const value = await readFile(path, "utf8").catch(() => "");
     if (!value || containsSensitiveMaterial(value)) continue;
     const metadata = `${entry.id}\n${entry.kind}\n${entry.path}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
